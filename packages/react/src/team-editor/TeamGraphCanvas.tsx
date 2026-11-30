@@ -914,9 +914,7 @@ export function TeamGraphCanvas({
                       className="fill-muted-foreground"
                       fontSize={11}
                     >
-                      {edge.kind === 'control'
-                        ? portText(nodes.get(edge.from), edge.label.text, portName)
-                        : t(`links.${edge.label.text}`)}
+                      {t(`links.${edge.label.text}`)}
                     </text>
                   ) : null}
                 </g>
