@@ -1,10 +1,10 @@
 import type { CorralDefinition, CorralNode } from '@corral/contracts';
 import { type Diagnostic, isBox } from '@corral/core';
-import { type DragEvent as ReactDragEvent, useMemo, useState } from 'react';
+import { Fragment, type DragEvent as ReactDragEvent, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { formatShortcut, useIsMac } from '../design-kit/components/ui/command-menu.tsx';
 import { Button, Keycap, KitBadge, useSize } from '../design-kit/index.ts';
 import { focusRing } from '../design-kit/lib/focus.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
 import { cn } from '../design-kit/lib/utils.ts';
 import {
   ChevronDown,
@@ -93,6 +93,7 @@ export function StructureTree({
   stacked = false,
 }: StructureTreeProps) {
   const t = useTranslations('TeamEditor');
+  const mac = useIsMac();
   const size = useSize();
   const [over, setOver] = useState<string | null>(null);
   const reviewLoops = useMemo(() => requiredReviewLoopIds(definition.nodes), [definition.nodes]);
@@ -234,12 +235,7 @@ export function StructureTree({
         )}
         {...dropProps(null, '__top')}
       >
-        <span
-          className={cn(size.type.body, 'grow truncate text-foreground')}
-          style={{ fontVariationSettings: fontWeights.semibold }}
-        >
-          {definition.name}
-        </span>
+        <span className="grow" />
         {hasWorkAgent && (
           <button
             type="button"
@@ -295,8 +291,13 @@ export function StructureTree({
         </Button>
         <Button variant="ghost" size="compact" className="justify-start" onClick={onCommands}>
           <Command /> {t('commands')}
-          <span className="ml-auto">
-            <Keycap>⌘K</Keycap>
+          <span className="ml-auto inline-flex items-center gap-0.5">
+            {formatShortcut('mod+k', mac).map((key, index) => (
+              <Fragment key={key}>
+                {index && !mac ? '+' : null}
+                <Keycap>{key}</Keycap>
+              </Fragment>
+            ))}
           </span>
         </Button>
       </footer>

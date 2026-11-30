@@ -45,8 +45,8 @@ test('the blank team keeps its request and lets you edit it from the narrow test
     .getByRole('button', { name: /^Request\b/ })
     .click();
   const settings = editorSettings(page);
-  await settings.getByRole('textbox', { name: 'Brief', exact: true }).fill('Compare build logs');
-  await settings.getByRole('textbox', { name: /^Criteria/ }).fill('Include timestamps');
+  await settings.getByRole('textbox', { name: 'Request', exact: true }).fill('Compare build logs');
+  await settings.getByRole('textbox', { name: /^Completion criteria/ }).fill('Include timestamps');
   await addAgentAndOutput(page);
   await saveNewTeam(page);
   const save = page.getByRole('button', { name: 'Save', exact: true });
@@ -57,10 +57,10 @@ test('the blank team keeps its request and lets you edit it from the narrow test
   await expect(run.getByText('Compare build logs', { exact: true })).toBeVisible();
   await run.getByRole('button', { name: 'Edit request', exact: true }).click();
   const teamSettings = page.getByRole('complementary', { name: 'Settings', exact: true });
-  const request = teamSettings.getByRole('textbox', { name: 'Brief', exact: true });
+  const request = teamSettings.getByRole('textbox', { name: 'Request', exact: true });
   await expect(request).toBeFocused();
   await expect(request).toHaveValue('Compare build logs');
-  await expect(teamSettings.getByRole('textbox', { name: /^Criteria/ })).toHaveValue(
+  await expect(teamSettings.getByRole('textbox', { name: /^Completion criteria/ })).toHaveValue(
     'Include timestamps',
   );
   await request.fill('Compare test logs');

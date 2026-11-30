@@ -16,6 +16,13 @@ import {
 } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
+// A composition row is named by everything it shows (team-composition.md), so a seat is found by
+// the start of its name.
+const seatRow = (page: Page, seat: string) =>
+  page
+    .getByRole('list', { name: 'Team composition', exact: true })
+    .getByRole('button', { name: new RegExp(`^${seat}\\b`) });
+
 // The team assistant proposes only with a model (docs/specs/features/team-assistant.md). These
 // tests connect the fake OpenAI and answer the assistant's request in the browser, so the
 // proposal is the one written here and no provider is reached.
@@ -187,12 +194,12 @@ test('a composed proposal is refined in the conversation, fills the unsaved draf
   await expect(page.getByRole('button', { name: 'Apply to draft', exact: true })).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Earlier proposal', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Apply to draft', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Security scope', exact: true })).toBeFocused();
+  await expect(seatRow(page, 'Security scope')).toBeFocused();
   await expect(
     page.getByRole('heading', { level: 1, name: 'Security PR review', exact: true }),
   ).toBeVisible();
   for (const seat of ['Injection check', 'Secrets check', 'Summary writer', 'Final check'])
-    await expect(page.getByRole('button', { name: seat, exact: true })).toBeVisible();
+    await expect(seatRow(page, seat)).toBeVisible();
   expect(await savedTeams(page)).toHaveLength(0);
   await saveNewTeam(page);
   expect(await savedTeams(page)).toHaveLength(1);
@@ -250,7 +257,7 @@ test('a team that starts with work in parallel is applied, saved without problem
   await expect(shown.getByRole('list', { name: 'In parallel', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Apply to draft', exact: true }).click();
   for (const seat of ['Injection check', 'Secrets check', 'Summary writer'])
-    await expect(page.getByRole('button', { name: seat, exact: true })).toBeVisible();
+    await expect(seatRow(page, seat)).toBeVisible();
   await saveNewTeam(page);
   await expect(page.getByRole('button', { name: 'No problems', exact: true })).toBeVisible();
   await openFlowGraph(page);

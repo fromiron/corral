@@ -222,10 +222,7 @@ function TemplatePicker({ current }: { current: DemoTemplateId }) {
   const t = useTranslations('Demo');
   const navigate = useNavigate();
   return (
-    <div className="flex items-center gap-2 text-caption">
-      <span aria-hidden="true" className="text-muted-foreground">
-        {t('template')}
-      </span>
+    <div className="flex items-center text-caption">
       <Select
         variant="chip"
         label={t('template')}
@@ -335,6 +332,7 @@ function Editor({
       newOperationId: () => crypto.randomUUID(),
       ...(live &&
         !localAssistant && { onConnectModel: () => void navigate(settings.link('models')) }),
+      ...(mode === 'server' && !live && { modelsOff: true }),
       onBrowseTemplates: () =>
         void navigate({ to: '/library/templates', search: { project: projectId } }),
     };
@@ -347,6 +345,7 @@ function Editor({
     navigate,
     settings,
     projectId,
+    mode,
     live,
     localAssistant,
   ]);
@@ -763,6 +762,11 @@ function Editor({
                 <Ellipsis />
               </MenuTrigger>
               <MenuPopup align="end">
+                {saved.record && !inSession ? (
+                  <MenuItem disabled={openingSession} onClick={() => void openConversation()}>
+                    {tr('openTeamConversation')}
+                  </MenuItem>
+                ) : null}
                 <MenuItem onClick={() => setImportOpen(true)}>{t('importAgent')}</MenuItem>
                 {saved.record ? <MenuItem onClick={exportFile}>{t('export')}</MenuItem> : null}
               </MenuPopup>

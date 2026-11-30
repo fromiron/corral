@@ -18,7 +18,10 @@
     {
       "name": "live",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["corral", "dev"],
+      "runtimeArgs": [
+        "corral",
+        "dev"
+      ],
       "port": 4317
     },
     {
@@ -69,7 +72,15 @@
     {
       "name": "editor-concepts",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["-m", "http.server", "4400", "--bind", "127.0.0.1", "--directory", "prototypes/team-editor"],
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4400",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "prototypes/team-editor"
+      ],
       "port": 4400
     },
     {

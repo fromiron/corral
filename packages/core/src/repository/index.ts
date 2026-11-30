@@ -75,7 +75,36 @@ export type SessionEntryState =
   | 'undelivered'
   | 'dismissed';
 
+export type SessionEntryDismissalReason =
+  | 'removed'
+  | 'edited'
+  | 'another_run_ended'
+  | 'newer_push'
+  | 'watch_ended';
+export interface SessionEntryDismissal {
+  by: 'person' | 'corral';
+  reason: SessionEntryDismissalReason;
+}
+const DISMISSALS: Record<SessionEntryDismissalReason, SessionEntryDismissal['by']> = {
+  removed: 'person',
+  edited: 'person',
+  another_run_ended: 'corral',
+  newer_push: 'corral',
+  watch_ended: 'corral',
+};
+export const validDismissal = (value: unknown): value is SessionEntryDismissal => {
+  const d = value as Partial<SessionEntryDismissal> | null;
+  return (
+    typeof d === 'object' &&
+    d !== null &&
+    Object.keys(d).length === 2 &&
+    Object.hasOwn(DISMISSALS, d.reason ?? '') &&
+    DISMISSALS[d.reason as SessionEntryDismissalReason] === d.by
+  );
+};
+
 export interface SessionEntry {
+  dismissal?: SessionEntryDismissal;
   /** A handoff can only be launched through its pinned receipt, never generic entry retry. */
   meetingHandoff?: MeetingHandoffOrigin;
   harness?: HarnessBindingRef;
@@ -156,6 +185,7 @@ export interface SessionEntryChange {
   detail?: string | null;
   refusal?: CommandError | null;
   auto?: SessionEntryAuto | null;
+  dismissal?: SessionEntryDismissal | null;
 }
 
 export interface WorkSession {
@@ -763,6 +793,11 @@ export function planSessionEntryUpdate(
     return { ok: false, error: 'not_found', message: `Session ${sessionId} does not exist.` };
   if (change.refusal != null && !CommandError.safeParse(change.refusal).success)
     return { ok: false, error: 'invalid', message: 'invalid refusal diagnostics' };
+  if (
+    change.dismissal != null &&
+    (change.state !== 'dismissed' || !validDismissal(change.dismissal))
+  )
+    return { ok: false, error: 'invalid', message: 'a dismissal names who dismissed and why' };
   const entry = current.entries.find((e) => e.entryId === entryId);
   if (!entry)
     return { ok: false, error: 'not_found', message: `Session ${sessionId} has no ${entryId}.` };
@@ -771,7 +806,7 @@ export function planSessionEntryUpdate(
     entry.state !== 'queued' &&
     !(entry.state !== 'started' && change.state === 'started' && change.runId)
   ) {
-    const same = (['state', 'runId', 'detail', 'refusal', 'auto'] as const).every(
+    const same = (['state', 'runId', 'detail', 'refusal', 'auto', 'dismissal'] as const).every(
       (key) =>
         change[key] === undefined ||
         canonicalJson(change[key] ?? null) === canonicalJson(entry[key] ?? null),
@@ -789,21 +824,26 @@ export function planSessionEntryUpdate(
     session: {
       ...current,
       updatedAt: now,
-      entries: current.entries.map((e) =>
-        e.entryId === entryId
-          ? {
-              ...e,
-              state: change.state,
-              ...(change.runId !== undefined ? { runId: change.runId } : {}),
-              ...(change.detail !== undefined ? { detail: change.detail } : {}),
-              ...(change.refusal !== undefined
-                ? { refusal: change.refusal ? CommandError.parse(change.refusal) : null }
-                : {}),
-              ...(change.auto !== undefined ? { auto: change.auto } : {}),
-            }
-          : e,
-      ),
+      entries: current.entries.map((e) => (e.entryId === entryId ? changedEntry(e, change) : e)),
     },
+  };
+}
+
+function changedEntry(
+  { dismissal, ...entry }: SessionEntry,
+  change: SessionEntryChange,
+): SessionEntry {
+  const kept = change.dismissal ?? (change.state === 'dismissed' ? dismissal : undefined);
+  return {
+    ...entry,
+    state: change.state,
+    ...(change.runId !== undefined ? { runId: change.runId } : {}),
+    ...(change.detail !== undefined ? { detail: change.detail } : {}),
+    ...(change.refusal !== undefined
+      ? { refusal: change.refusal ? CommandError.parse(change.refusal) : null }
+      : {}),
+    ...(change.auto !== undefined ? { auto: change.auto } : {}),
+    ...(kept ? { dismissal: kept } : {}),
   };
 }
 
@@ -968,11 +1008,46 @@ const StoredRecord = z.strictObject({
   updatedAt: z.string(),
 });
 
+const StoredCorralLimits = CorralDefinition.shape.limits
+  .extend({
+    maxModelCalls: z.unknown().optional(),
+    maxOutputTokens: z.unknown().optional(),
+    maxOutputTokensPerCall: z.unknown().optional(),
+    modelTimeoutMs: z.unknown().optional(),
+    runDeadlineMs: z.unknown().optional(),
+  })
+  .transform(
+    ({
+      maxModelCalls: _maxModelCalls,
+      maxOutputTokens: _maxOutputTokens,
+      maxOutputTokensPerCall: _maxOutputTokensPerCall,
+      modelTimeoutMs: _modelTimeoutMs,
+      runDeadlineMs: _runDeadlineMs,
+      ...limits
+    }) => limits,
+  );
+export const StoredCorralDefinitionDraft = CorralDefinitionDraft.extend({
+  limits: StoredCorralLimits,
+});
+export const StoredCorralDefinition = CorralDefinition.extend({ limits: StoredCorralLimits });
+const LegacyStoredRecord = StoredRecord.extend({ definition: StoredCorralDefinitionDraft });
+const LegacyBrowserRecord = LegacyStoredRecord.extend({
+  layout: z.unknown().optional(),
+  layoutRevision: z.unknown().optional(),
+}).transform(({ layout: _layout, layoutRevision: _layoutRevision, ...record }) => record);
+
 /** Validates a stored record; storage adapters call it so bad rows fail loudly. */
-export function parseCorralRecord(value: unknown, corralId: string): CorralRecord {
+export function parseCorralRecord(
+  value: unknown,
+  corralId: string,
+  storage: 'sqlite' | 'browser' = 'sqlite',
+): CorralRecord {
   const parsed = StoredRecord.safeParse(value);
-  if (!parsed.success) throw new Error(`Saved Corral ${corralId} cannot be read.`);
-  return parsed.data;
+  if (parsed.success) return parsed.data;
+  const legacySchema = storage === 'browser' ? LegacyBrowserRecord : LegacyStoredRecord;
+  const legacy = legacySchema.safeParse(value);
+  if (!legacy.success) throw new Error(`Saved Corral ${corralId} cannot be read.`);
+  return { ...legacy.data, definitionHash: definitionHash(legacy.data.definition) };
 }
 
 /**
@@ -1180,16 +1255,20 @@ export function createKeyValueCorralRepository(
   };
   const read = (corralId: string): CorralRecord | null => {
     const raw = store.getItem(recordKey(corralId));
-    return raw === null ? null : parseCorralRecord(safeJson(raw), corralId);
+    return raw === null ? null : parseCorralRecord(safeJson(raw), corralId, 'browser');
   };
   const firstDefinitionHash = (corralId: string): string | null => {
     const raw = store.getItem(revisionKey(corralId, 1));
     if (raw === null) return null;
-    const draft = CorralDefinitionDraft.safeParse(safeJson(raw));
+    const draft = StoredCorralDefinitionDraft.safeParse(safeJson(raw));
     return draft.success ? definitionHash(draft.data) : null;
   };
-  const write = (record: CorralRecord): SaveResult | null => {
+  const write = (record: CorralRecord, previous: CorralRecord | null = null): SaveResult | null => {
     try {
+      if (previous) {
+        const key = revisionKey(previous.corralId, previous.definitionRevision);
+        if (store.getItem(key) === null) store.setItem(key, JSON.stringify(previous.definition));
+      }
       store.setItem(
         revisionKey(record.corralId, record.definitionRevision),
         JSON.stringify(record.definition),
@@ -1214,8 +1293,8 @@ export function createKeyValueCorralRepository(
     newCorralId: options.newCorralId,
     firstDefinitionHash,
   });
-  const persist = (result: SaveResult): SaveResult =>
-    result.ok && result.changed.definition ? (write(result.record) ?? result) : result;
+  const persist = (result: SaveResult, previous: CorralRecord | null = null): SaveResult =>
+    result.ok && result.changed.definition ? (write(result.record, previous) ?? result) : result;
 
   return {
     async list() {
@@ -1238,8 +1317,13 @@ export function createKeyValueCorralRepository(
     },
 
     async getRevision(corralId, definitionRevision) {
+      const current = read(corralId);
+      if (current && definitionRevision > current.definitionRevision) return null;
       const raw = store.getItem(revisionKey(corralId, definitionRevision));
-      return raw === null ? null : (CorralDefinition.safeParse(safeJson(raw)).data ?? null);
+      if (raw !== null) return StoredCorralDefinition.safeParse(safeJson(raw)).data ?? null;
+      return current?.definitionRevision === definitionRevision
+        ? (CorralDefinition.safeParse(current.definition).data ?? null)
+        : null;
     },
 
     async save(request) {
@@ -1252,7 +1336,7 @@ export function createKeyValueCorralRepository(
         request.expectedDefinitionRevision === null && request.createId === undefined
           ? null
           : read(request.definition.id);
-      return persist(planSave(current, request, context()));
+      return persist(planSave(current, request, context()), current);
     },
 
     async duplicate(corralId, name) {

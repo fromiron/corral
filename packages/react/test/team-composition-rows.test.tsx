@@ -109,7 +109,7 @@ describe('Team composition rows', () => {
     ).not.toBeInTheDocument();
     expect(node('review_loop')).toHaveTextContent('up to 2 rounds');
     expect(node('review_decision')).toHaveTextContent(/Review.*pass → Report.*revise → implement/i);
-    expect(node('output')).toHaveAccessibleName('Final result');
+    expect(node('output')).toHaveAccessibleName('Final result draft · implement');
     expect(node('output')).toHaveTextContent(/draft · implement/);
     const add = button('Add agent');
     expect(
@@ -244,11 +244,11 @@ describe('Team composition rows', () => {
       observation: { targets: { kind: 'all' }, review: { ...DEFAULT_ADVISOR_REVIEW, interval: 3 } },
     };
     setup(d);
-    expect(node('output')).toHaveAccessibleDescription(
-      'draft · implement · Submit after review passes · notes · design',
+    expect(node('output')).toHaveAccessibleName(
+      'Final result draft · implement · Submit after review passes · notes · design',
     );
-    expect(node('review_loop')).toHaveAccessibleDescription(
-      'up to 2 rounds · No final submission if it does not pass',
+    expect(node('review_loop')).toHaveAccessibleName(
+      / up to 2 rounds · No final submission if it does not pass$/,
     );
     expect(button(/Shared Outrider · Entire team/)).toHaveTextContent(
       /Output review · Observes every 3 model requests/,
@@ -283,8 +283,8 @@ describe('Team composition rows', () => {
     expect(row(node('library')).queryByRole('button', { name: /Collapse|Expand/ })).toBeNull();
     await userEvent.click(within(disconnected).getByRole('button', { name: 'Show in flow graph' }));
     expect(props.onShowInGraph).toHaveBeenCalledWith('library');
-    expect(node('output')).toHaveAccessibleName('Final result · Output');
-    expect(node('unused')).toHaveAccessibleName('Final result · Appendix');
+    expect(node('output')).toHaveAccessibleName(/^Final result · Output /);
+    expect(node('unused')).toHaveAccessibleName(/^Final result · Appendix /);
     expect(node('output')).toHaveTextContent('draft · verdict');
     expect(node('output')).toHaveTextContent('findings · attack_a');
     expect(node('unused')).toHaveTextContent('Choose a result');

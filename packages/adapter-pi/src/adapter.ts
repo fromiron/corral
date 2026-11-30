@@ -742,7 +742,7 @@ class WorkerExecution {
         });
         return;
       case 'settled': {
-        const failure = providerFailure(frame.error);
+        const failure = frame.failure ?? providerFailure(frame.error);
         const cause =
           failure.status !== null
             ? `HTTP ${failure.status} (${failure.code})`

@@ -36,11 +36,6 @@ Ultra(복수 모델 협업·후보 비교·후보 경쟁)는 제거됐다. 새 �
 
 내장 design Skill의 [NOTICE](../../apps/server/resources/builtin/design/NOTICE.md)는 고정 upstream과 복사 범위를 기록한다. 이 고지와 LICENSE를 문서 정리 대상으로 제거하지 않는다. 업데이트·rollback은 기존 버전·hash·신뢰 경계를 보존한다.
 
-## 의존성과 출처
-
-설치 버전은 각 package.json과 pnpm-lock, 검사 입력은 [dependency lock](../dependency-lock.json)을 확인한다. 과거 외부 제품·버전 조사는 기본 읽기 경로가 아니다.
-
-실제 차용물 고지는 [THIRD-PARTY-NOTICES](../../THIRD-PARTY-NOTICES)에 유지한다. 외형이 바뀌었다는 이유만으로 코드·본문의 차용 관계가 사라졌다고 판단하지 않는다.
 
 ## 실패 안내
 

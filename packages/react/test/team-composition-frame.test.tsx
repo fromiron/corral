@@ -83,6 +83,35 @@ it('shares selection and collapsed boxes without modifying the draft, undo or th
   expect(editor.getState().past).toEqual([]);
 });
 
+it('names each composition row by everything it shows, in order', () => {
+  mount();
+  // A11Y-02: the visible words of a row are its accessible name; only its problem is a description.
+  const research = row('research');
+  const parts = [...research.querySelectorAll('[id$="-name"], [id$="-summary"], [id$="-result"]')];
+  expect(parts).toHaveLength(3);
+  expect(research).toHaveAccessibleName(parts.map((part) => part.textContent).join(' '));
+  expect(research.getAttribute('aria-describedby')).toBeNull();
+});
+
+it('opens team settings on the request and completion criteria, with run limits folded under their values', async () => {
+  const { user } = mount();
+  const panel = sheet();
+  expect(within(panel).getByRole('textbox', { name: 'Request' })).toBeVisible();
+  expect(within(panel).getByRole('textbox', { name: /^Completion criteria/ })).toBeVisible();
+  expect(within(panel).queryByRole('spinbutton', { name: 'Delegation depth' })).toBeNull();
+  const limits = within(panel).getByRole('button', { name: /^Run limits/ });
+  expect(limits).toHaveAttribute('aria-expanded', 'false');
+  expect(limits).toHaveTextContent('Delegation depth 2 · Agents started 12');
+  await user.click(limits);
+  expect(limits).toHaveAttribute('aria-expanded', 'true');
+  await vi.waitFor(() =>
+    expect(within(panel).getByRole('spinbutton', { name: 'Delegation depth' })).toBeVisible(),
+  );
+  // The path bar and the Name field already say the team's name; the list head does not repeat it.
+  const head = required(document.querySelector('[data-composition-row]'));
+  expect(head.textContent).not.toContain(research().definition.name);
+});
+
 it('adds the first agent and its bound result together; inserting another offers its output without replacing the first', async () => {
   const draft = emptyDraft();
   const { editor, user } = mount(draft);

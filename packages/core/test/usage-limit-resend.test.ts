@@ -112,6 +112,40 @@ const failed = (resetAt: string | null, status = 'failed') =>
     },
   }) as unknown as RunProjection;
 
+it('measures the ten minutes from the failure, so a run that ends late near the reset still resends', () => {
+  const projection = failed(RESET);
+  const execution = projection.executions.exec_1 as { usageLimit?: object };
+  execution.usageLimit = { resetAt: RESET, failedAt: '2026-11-25T10:20:00.000Z' };
+  const endedLate = Date.parse('2026-11-25T10:40:00.000Z');
+  const copy = resendEntry(session([entry('e1')]), 'run_failed', projection, endedLate);
+  expect(copy?.resend?.notBefore).toBe('2026-11-25T10:43:00.000Z');
+  execution.usageLimit = { resetAt: RESET, failedAt: '2026-11-25T10:35:00.000Z' };
+  expect(resendEntry(session([entry('e1')]), 'run_failed', projection, endedLate)).toBeNull();
+});
+
+it('measures several limited executions from the earliest failure to the latest reset, whatever their order', () => {
+  const limited = (...limits: { resetAt: string; failedAt: string }[]) =>
+    ({
+      status: 'failed',
+      executionOrder: limits.map((_, i) => `exec_${i}`),
+      executions: Object.fromEntries(
+        limits.map((usageLimit, i) => [`exec_${i}`, { status: 'failed', usageLimit }]),
+      ),
+    }) as unknown as RunProjection;
+  const early = { resetAt: RESET, failedAt: '2026-11-25T10:20:00.000Z' };
+  const late = { resetAt: RESET, failedAt: '2026-11-25T10:40:00.000Z' };
+  const ended = Date.parse('2026-11-25T10:41:00.000Z');
+  for (const projection of [limited(early, late), limited(late, early)])
+    expect(
+      resendEntry(session([entry('e1')]), 'run_failed', projection, ended)?.resend?.notBefore,
+    ).toBe('2026-11-25T10:43:00.000Z');
+  const later = { resetAt: '2026-11-25T10:45:00.000Z', failedAt: '2026-11-25T10:43:00.000Z' };
+  expect(
+    resendEntry(session([entry('e1')]), 'run_failed', limited(early, later), ended)?.resend
+      ?.notBefore,
+  ).toBe('2026-11-25T10:46:00.000Z');
+});
+
 it('copies the request that started the failed run, to start one minute after the reset', () => {
   const attachment = {
     kind: 'text_attachment',
@@ -240,7 +274,21 @@ it('is removed once another run of the session ended after the failed one', () =
   ).toEqual({ kind: 'dismiss' });
 });
 
-it('waits for a person when the session is archived, auto start is off or a day passed', () => {
+it('keeps a copy a day past its time as a card, even after another run of the session ended', () => {
+  expect(
+    resendStep(waiting, session([waiting]), 'run_other', at('2026-11-26T10:43:00.001Z')),
+  ).toEqual({
+    kind: 'stale',
+  });
+  // Before its time, another run that ended still makes the copy moot.
+  expect(
+    resendStep(waiting, session([waiting]), 'run_other', at('2026-11-25T10:30:00.000Z')),
+  ).toEqual({
+    kind: 'dismiss',
+  });
+});
+
+it('waits for a person when the session is archived or auto start is off; a day past, it no longer holds the queue', () => {
   const due = at('2026-11-25T11:00:00.000Z');
   expect(resendStep(waiting, session([waiting], { archivedAt: 'x' }), 'run_failed', due)).toEqual({
     kind: 'hold',
@@ -250,5 +298,5 @@ it('waits for a person when the session is archived, auto start is off or a day 
   });
   expect(
     resendStep(waiting, session([waiting]), 'run_failed', at('2026-11-26T10:43:00.001Z')),
-  ).toEqual({ kind: 'hold' });
+  ).toEqual({ kind: 'stale' });
 });

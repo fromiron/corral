@@ -859,7 +859,7 @@ export function TeamAssistant({
                 : 'px-2 py-2 text-[length:var(--fs-subtitle,14px)] leading-[var(--lh-subtitle,20px)]'
             }
           >
-            {t(host.onConnectModel ? 'connect' : 'localServer')}
+            {t(host.onConnectModel ? 'connect' : host.modelsOff ? 'modelsOff' : 'localServer')}
           </span>
           {/* The height of the input's action row, which is empty here. */}
           <span aria-hidden className={compact ? 'h-6' : 'h-7'} />

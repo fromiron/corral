@@ -1,16 +1,12 @@
 import { createHash } from 'node:crypto';
-import {
-  type Clock,
-  CorralDefinition,
-  CorralDefinitionDraft,
-  canonicalJson,
-} from '@corral/contracts';
+import { type Clock, type CorralDefinition, canonicalJson } from '@corral/contracts';
 import {
   type CorralRecord,
   type CorralRepository,
   type CorralSummary,
   DEFAULT_PROJECT_ID,
   type DefinitionSource,
+  definitionHash,
   type NewSession,
   type NewSessionEntry,
   type ProjectChange,
@@ -32,6 +28,8 @@ import {
   type SessionChange,
   type SessionEntryChange,
   type SessionResult,
+  StoredCorralDefinition,
+  StoredCorralDefinitionDraft,
   sortProjects,
   sortSessions,
   type WorkSession,
@@ -74,9 +72,6 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
       ),
       definition: db.prepare(
         'SELECT definition_json FROM definition_versions WHERE corral_id = ? AND revision = ?',
-      ),
-      firstDefinitionHash: db.prepare(
-        'SELECT definition_hash FROM definition_versions WHERE corral_id = ? AND revision = 1',
       ),
       upsertCorral: db.prepare(
         `INSERT INTO corrals (id, name, definition_revision, updated_at, project_id)
@@ -377,7 +372,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
       | { definition_json: string }
       | undefined;
     if (!row) return null;
-    const parsed = CorralDefinition.safeParse(readJson(row.definition_json, corralId));
+    const parsed = StoredCorralDefinition.safeParse(readJson(row.definition_json, corralId));
     return parsed.success ? parsed.data : null;
   }
 
@@ -390,10 +385,10 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
   }
 
   private readonly firstDefinitionHash = (corralId: string): string | null => {
-    const row = this.sql.firstDefinitionHash.get(corralId) as
-      | { definition_hash: string }
-      | undefined;
-    return row?.definition_hash ?? null;
+    const row = this.sql.definition.get(corralId, 1) as { definition_json: string } | undefined;
+    if (!row) return null;
+    const parsed = StoredCorralDefinitionDraft.safeParse(readJson(row.definition_json, corralId));
+    return parsed.success ? definitionHash(parsed.data) : null;
   };
 
   private read(corralId: string): CorralRecord | null {
@@ -414,7 +409,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
         corralId: row.id,
         projectId: row.project_id ?? DEFAULT_PROJECT_ID,
         name: row.name,
-        definition: CorralDefinitionDraft.safeParse(readJson(row.definition_json, row.id)).data,
+        definition: readJson(row.definition_json, row.id),
         definitionRevision: row.definition_revision,
         definitionHash: row.definition_hash,
         updatedAt: row.updated_at,

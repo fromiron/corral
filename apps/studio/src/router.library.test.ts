@@ -23,6 +23,12 @@ async function open(
   return { router, history };
 }
 
+it('opens a blank new team for a template name it does not know', async () => {
+  const { router } = await open(['/corrals/new/edit?project=project_a&template=nope']);
+  expect(router.state.matches.at(-1)?.status).toBe('success');
+  expect(router.state.matches.at(-1)?.loaderData).toMatchObject({ newTemplate: 'blank' });
+});
+
 it('opens the Teams view for /library, keeping its search', async () => {
   const { router, history } = await open(['/inbox', '/library?project=project_a']);
   expect(router.state.location.pathname).toBe('/library/teams');

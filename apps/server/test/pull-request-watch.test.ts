@@ -72,8 +72,11 @@ async function setup(options: { started?: boolean; failSave?: () => boolean } = 
       options.failSave?.()
         ? Promise.resolve({ ok: false, error: 'storage_unavailable', message: 'disk' })
         : repository.addSessionEntry(id, entry),
-    dismissEntry: async (id, entryId) => {
-      await repository.updateSessionEntry(id, entryId, { state: 'dismissed' });
+    dismissEntry: async (id, entryId, reason) => {
+      await repository.updateSessionEntry(id, entryId, {
+        state: 'dismissed',
+        dismissal: { by: 'corral', reason },
+      });
     },
     read: (id) =>
       watcher.observe(id, { branch: 'corral/login-fix', base: 'main' }, [current], 'server'),
@@ -144,7 +147,9 @@ it('keeps one unstarted wake, and removes it when the head moves', async () => {
   expect((await f.wakes()).filter((wake) => wake.state === 'queued')).toHaveLength(1);
   f.set(pr({ headRefOid: HEAD_B, statusCheckRollup: [] }));
   await f.sweep();
-  expect((await f.wakes()).map((wake) => wake.state)).toEqual(['dismissed']);
+  expect((await f.wakes()).map((wake) => [wake.state, wake.dismissal?.reason])).toEqual([
+    ['dismissed', 'newer_push'],
+  ]);
 });
 
 it('stops after three wakes in a row and asks the person, until the person sends a request', async () => {
@@ -238,5 +243,7 @@ it('ends the watch, and drops its unstarted wake, once the session is archived',
     .prepare('SELECT ended_at FROM pull_request_watches WHERE session_id=?')
     .get(f.sessionId) as { ended_at: string | null };
   expect(ended.ended_at).not.toBeNull();
-  expect((await f.wakes()).map((wake) => wake.state)).toEqual(['dismissed']);
+  expect((await f.wakes()).map((wake) => [wake.state, wake.dismissal?.reason])).toEqual([
+    ['dismissed', 'watch_ended'],
+  ]);
 });

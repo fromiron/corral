@@ -13,6 +13,7 @@ import {
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { Type } from 'typebox';
 import { z } from 'zod';
+import { providerFailure } from './ported/dsh/retry.ts';
 import type { StartFrame, WorkerTool } from './protocol.ts';
 
 type PromptStart = Omit<StartFrame, 'protocolVersion' | 'tools'> & { tools: readonly string[] };
@@ -531,6 +532,11 @@ export function unfinished(message: Pick<AssistantMessage, 'stopReason'>): boole
 
 export function textOf(message: AssistantMessage): string {
   return message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
+}
+
+export function settledFailure(text: string) {
+  const { code, status, resetAt } = providerFailure(text);
+  return { error: safe(text), failure: { code, status, resetAt: resetAt ?? null } };
 }
 
 /** Provider errors can echo request details; keep a short message without credentials. */

@@ -225,6 +225,7 @@ export function WorkTab({
                   carriedHere={placement.carriesActions.has(entry.entryId)}
                   runOnly={placement.runOnly.has(entry.entryId)}
                   sourceShown={placement.sourced.has(entry.entryId)}
+                  resendDropped={placement.resendDropped.get(entry.entryId)}
                   runsListed={runsListed}
                   arriving={Boolean(entry.runId && arriving.has(entry.runId))}
                 />

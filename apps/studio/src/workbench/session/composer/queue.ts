@@ -256,6 +256,7 @@ export function useQueuedRequests({
   const remove = async (entry: SessionEntry) => {
     await services.repository.updateSessionEntry(session.sessionId, entry.entryId, {
       state: 'dismissed',
+      dismissal: { by: 'person', reason: 'removed' },
     });
     await deps.invalidate();
   };
@@ -265,6 +266,7 @@ export function useQueuedRequests({
     await services.repository.updateSessionEntry(session.sessionId, entry.entryId, {
       state: 'dismissed',
       detail: 'edited',
+      dismissal: { by: 'person', reason: 'edited' },
     });
     await deps.invalidate();
   };

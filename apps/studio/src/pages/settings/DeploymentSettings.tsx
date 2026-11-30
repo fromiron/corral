@@ -35,6 +35,7 @@ export function DeploymentSettings({
 }) {
   const t = useTranslations('Deployment');
   const [draft, setDraft] = useState(empty);
+  const [opened, setOpened] = useState(empty);
   const [editing, setEditing] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const add = useRef<HTMLButtonElement>(null);
@@ -43,7 +44,7 @@ export function DeploymentSettings({
   const [notice, setNotice] = useState('');
   const run = useSettingsTask(`project-deployments:${projectId}`);
   const confirmLeave = useSettingsForm({
-    dirty: JSON.stringify(draft) !== JSON.stringify(empty),
+    dirty: JSON.stringify(draft) !== JSON.stringify(editing ? opened : empty),
     pending: busy,
     save: saveDraft,
   });
@@ -130,7 +131,7 @@ export function DeploymentSettings({
               onEdit={() => {
                 setError('');
                 setEditing(profile.id);
-                setDraft({
+                const values = {
                   id: profile.id,
                   name: profile.name,
                   environment: profile.environment,
@@ -138,7 +139,9 @@ export function DeploymentSettings({
                   readbackArgv: profile.readbackArgv.join('\n'),
                   envRefs: profile.envRefs.join(', '),
                   seconds: String(profile.timeoutMs / 1000),
-                });
+                };
+                setOpened(values);
+                setDraft(values);
                 setDialogOpen(true);
               }}
               onRemove={() => {

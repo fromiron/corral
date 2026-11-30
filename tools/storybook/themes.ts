@@ -8,6 +8,13 @@ import { BUILTIN_THEMES } from '../../apps/studio/src/workbench/themes/builtin.t
 const root = join(import.meta.dirname, '..', '..');
 const appearances = ['light', 'dark', ...BUILTIN_THEMES.map((theme) => `builtin:${theme.id}`)];
 const only = process.argv.slice(2);
+const unknown = only.filter((name) => !appearances.includes(name));
+if (unknown.length) {
+  console.error(
+    `Unknown appearance: ${unknown.join(', ')}. Choose from: ${appearances.join(', ')}`,
+  );
+  process.exit(1);
+}
 const failed: string[] = [];
 for (const appearance of appearances.filter((name) => !only.length || only.includes(name))) {
   console.log(`\n▶ ${appearance}`);

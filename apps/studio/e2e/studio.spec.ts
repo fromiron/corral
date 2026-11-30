@@ -87,9 +87,11 @@ test('leaving a new Corral prompts only for an edited draft and never creates a 
   await collapseTeamAssistant(page);
   const roster = page.getByRole('list', { name: 'Team composition', exact: true });
   await roster.getByRole('button', { name: /^Request\b/ }).click();
-  const brief = settings(page).getByRole('textbox', { name: 'Brief', exact: true });
+  const brief = settings(page).getByRole('textbox', { name: 'Request', exact: true });
   await expect(brief).toHaveValue('');
-  await expect(settings(page).getByRole('textbox', { name: /^Criteria/ })).toHaveValue('');
+  await expect(settings(page).getByRole('textbox', { name: /^Completion criteria/ })).toHaveValue(
+    '',
+  );
   await brief.fill('Leave this request unsaved.');
   await library.click();
   await expect(leaving).toBeVisible();
@@ -123,7 +125,7 @@ test('steps dropped on an empty canvas and connected run as drawn', async ({ pag
   await buildAgentToOutput(page);
   const brief = 'Compare notebook formats for field notes.';
   await page.getByRole('button', { name: 'Team settings', exact: true }).click();
-  await settings(page).getByRole('textbox', { name: 'Brief', exact: true }).fill(brief);
+  await settings(page).getByRole('textbox', { name: 'Request', exact: true }).fill(brief);
   const panel = await startTestRun(page);
 
   await expect(page.getByTestId('run-status')).toContainText('Completed');
