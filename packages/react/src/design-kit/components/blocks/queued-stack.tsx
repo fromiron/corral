@@ -95,6 +95,7 @@ interface QueuedStackProps {
   /** Extra controls for a card (e.g. the host's "Start now"), shown before
    *  edit and remove. A press on them never drags, expands or edits the card. */
   renderActions?: (item: QueuedMessage) => ReactNode;
+  renderMeta?: (item: QueuedMessage) => ReactNode;
   /** Localized tooltips, names and counts; the source English is the default. */
   labels?: Partial<QueuedStackLabels>;
 }
@@ -107,6 +108,7 @@ export function QueuedStack({
   bottom,
   morphLayoutId,
   renderActions,
+  renderMeta,
   labels: labelOverrides,
 }: QueuedStackProps) {
   const labels = { ...defaultLabels, ...labelOverrides };
@@ -378,6 +380,7 @@ export function QueuedStack({
                     <span className="pointer-events-none min-w-0 flex-1 truncate">
                       {item.text || labels.attachments(item.files.length)}
                     </span>
+                    {renderMeta?.(item)}
                     {/* Edit and remove: shown on hover or focus (always on
                         touch). Otherwise they stay in the tab order but
                         invisible over the card's end, so the text gets the

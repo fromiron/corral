@@ -257,6 +257,21 @@ it('shows when a request that failed on a usage limit is sent again, and still s
   vi.useRealTimers();
 });
 
+it('keeps the resend time on the card, not among the actions that wait for a pointer', async () => {
+  vi.useFakeTimers({ now: new Date('2026-11-25T09:00:00.000Z'), toFake: ['Date'] });
+  const view = await mount([
+    entry('resend', 'Summarize the report', {
+      resend: { of: 'sent', runId: 'run_failed', notBefore: '2026-11-25T10:43:00.000Z' },
+    }),
+  ]);
+  const time = [...view.container.querySelectorAll('span')].find(
+    (span) => span.textContent?.startsWith('Resends at 10:43') && span.children.length === 0,
+  );
+  expect(time).toBeTruthy();
+  expect(time?.closest('.opacity-0')).toBeNull();
+  vi.useRealTimers();
+});
+
 it('names the day of a resend that is not today', async () => {
   vi.useFakeTimers({ now: new Date('2026-11-25T09:00:00.000Z'), toFake: ['Date'] });
   const view = await mount([
