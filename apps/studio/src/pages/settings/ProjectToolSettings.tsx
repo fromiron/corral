@@ -35,6 +35,7 @@ export function ProjectToolSettings({
   const t = useTranslations('Harness'),
     heading = useId();
   const [draft, setDraft] = useState(empty);
+  const [opened, setOpened] = useState(empty);
   const [editing, setEditing] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const addLsp = useRef<HTMLButtonElement>(null);
@@ -45,7 +46,7 @@ export function ProjectToolSettings({
   const [unread, setUnread] = useState<Record<string, true>>({});
   const runSettingsTask = useSettingsTask(`project-tools:${projectId}`);
   const confirmLeave = useSettingsForm({
-    dirty: JSON.stringify(draft) !== JSON.stringify(empty),
+    dirty: JSON.stringify(draft) !== JSON.stringify(editing ? opened : empty),
     pending: busy,
     save: saveDraft,
   });
@@ -190,14 +191,16 @@ export function ProjectToolSettings({
                           const server = tool as RegisteredLspServer;
                           setError('');
                           setEditing(server.id);
-                          setDraft({
+                          const values = {
                             id: server.id,
                             name: server.name,
                             argv: server.argv.join('\n'),
                             languages: server.languageIds.join(', '),
                             extensions: server.fileExtensions.join(', '),
                             seconds: String(server.timeoutMs / 1000),
-                          });
+                          };
+                          setOpened(values);
+                          setDraft(values);
                           setDialogOpen(true);
                         },
                         onRemove: () => {

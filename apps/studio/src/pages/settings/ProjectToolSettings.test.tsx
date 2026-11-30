@@ -6,13 +6,18 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ProjectToolSettings } from './ProjectToolSettings.tsx';
 
+// What the screen tells the unsaved-changes guard: the guard itself needs the settings frame.
+const forms = vi.hoisted(() => ({ dirty: [] as boolean[] }));
 vi.mock('use-intl', () => ({
   useTranslations: (namespace: string) => (key: string) => `${namespace}.${key}`,
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => ({}) }));
 vi.mock('../FilesViews.tsx', () => ({ WORKSPACE_CHANGED: 'corral:workspace-changed' }));
 vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
-  useSettingsForm: () => async () => true,
+  useSettingsForm: (form: { dirty: boolean }) => {
+    forms.dirty.push(form.dirty);
+    return async () => true;
+  },
   useSettingsTask: () => async (task: () => Promise<void>) => task(),
 }));
 
@@ -247,4 +252,24 @@ it("reads a tool's command when its row first opens, and keeps trust, edit and r
   await act(async () => toggle.click());
   await act(async () => toggle.click());
   expect(inspectProjectTool).toHaveBeenCalledOnce();
+});
+
+it('opening a saved language server to edit it is not an unsaved change until a field changes', async () => {
+  const inspectProjectTool = vi.fn(async () => ({
+    command: { argv: ['typescript-language-server', '--stdio'] },
+    fingerprint: 'f'.repeat(64),
+    trustedAt: null,
+  }));
+  const container = await show(toolConfig([languageServer]), {
+    inspectProjectTool,
+  } as unknown as Partial<HarnessApi>);
+  const toggle = container.querySelector<HTMLButtonElement>('li button[aria-expanded]');
+  await act(async () => toggle?.click());
+  forms.dirty.length = 0;
+  await act(async () => buttonNamed(container, 'Harness.editTool')?.click());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (!dialog) throw new Error('No dialog');
+  expect(forms.dirty).not.toContain(true);
+  await fill(dialog, 'Harness.lspName', 'Renamed');
+  expect(forms.dirty).toContain(true);
 });
