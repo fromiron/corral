@@ -47,6 +47,17 @@ function chain(length: number): EditorDraft {
     ({ draft, nodeId } = ok(placeStep(draft, 'agent', { kind: 'after', nodeId })));
   return draft;
 }
+it('names each palette step in a kit tooltip, not the browser title', async () => {
+  renderEditor(emptyDraft());
+  const review = within(screen.getByRole('toolbar', { name: 'Steps' })).getByRole('button', {
+    name: 'Add Review',
+  });
+  expect(review).not.toHaveAttribute('title');
+  review.focus();
+  const tip = await screen.findByRole('tooltip');
+  expect(tip).toHaveTextContent('Review · Passes the work or sends it back');
+});
+
 function renderEditor(
   draft: EditorDraft,
   profiles?: { profileId: string; label: string; available: boolean }[],
