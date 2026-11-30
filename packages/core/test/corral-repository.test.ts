@@ -42,6 +42,77 @@ function setup() {
 
 describeCorralRepositoryContract('key-value (browser)', () => setup().repo);
 
+function legacyBrowserDefinition() {
+  const definition = { ...team(), id: 'corral_legacy' };
+  return {
+    ...definition,
+    limits: {
+      ...definition.limits,
+      maxModelCalls: 40,
+      maxOutputTokens: 64000,
+      maxOutputTokensPerCall: 4096,
+      modelTimeoutMs: 180000,
+      runDeadlineMs: 3600000,
+    },
+  };
+}
+
+it('opens a legacy browser team and preserves its revision when it is next edited', async () => {
+  const { repo, store } = setup();
+  const legacy = legacyBrowserDefinition();
+  const definition = { ...team(), id: legacy.id };
+  const key = `corral:v1:corral:${definition.id}`;
+  const record = JSON.stringify({
+    corralId: definition.id,
+    name: definition.name,
+    definition: legacy,
+    definitionHash: definitionHash(legacy),
+    definitionRevision: 1,
+    layout: { schemaVersion: '0.1', nodes: {}, viewport: { x: 0, y: 0, zoom: 1 } },
+    layoutRevision: 2,
+    updatedAt: '2026-10-15T00:00:00.000Z',
+  });
+  store.setItem('corral:v1:index', JSON.stringify([definition.id]));
+  store.setItem(key, record);
+
+  expect(await repo.list()).toMatchObject([{ corralId: definition.id, definitionRevision: 1 }]);
+  expect(await repo.get(definition.id)).toMatchObject({
+    projectId: 'default',
+    definition,
+    definitionHash: definitionHash(definition),
+    definitionRevision: 1,
+  });
+  expect(await repo.getRevision(definition.id, 1)).toEqual(definition);
+  expect(await repo.getRevision(definition.id, 2)).toBeNull();
+  expect(await repo.save({ definition, expectedDefinitionRevision: 1 })).toMatchObject({
+    ok: true,
+    changed: { definition: false },
+  });
+  expect(store.getItem(key)).toBe(record);
+
+  const edited = { ...definition, name: 'Updated team' };
+  expect(await repo.save({ definition: edited, expectedDefinitionRevision: 1 })).toMatchObject({
+    ok: true,
+    record: { definitionRevision: 2 },
+  });
+  expect(await repo.getRevision(definition.id, 1)).toEqual(definition);
+  expect(await repo.getRevision(definition.id, 2)).toEqual(edited);
+});
+
+it('reads a legacy browser revision while rejecting unknown definition fields', async () => {
+  const { repo, store } = setup();
+  const legacy = legacyBrowserDefinition();
+  const key = `corral:v1:definition:${legacy.id}:1`;
+  const original = JSON.stringify(legacy);
+  store.setItem(key, original);
+  expect(await repo.getRevision(legacy.id, 1)).toEqual({ ...team(), id: legacy.id });
+  expect(store.getItem(key)).toBe(original);
+
+  const broken = { ...legacy, limits: { ...legacy.limits, unknownLimit: 1 } };
+  store.setItem(key, JSON.stringify(broken));
+  expect(await repo.getRevision(legacy.id, 1)).toBeNull();
+});
+
 it('stable creation retries an interrupted first save without reporting an unlisted team', async () => {
   const { repo, store } = setup();
   const createId = 'corral_0001';

@@ -104,6 +104,66 @@ const settled = (p: RunProjection) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status);
 
 describe('SQLite database', () => {
+  it('opens a legacy Corral revision and keeps its stored bytes when the team is edited', async () => {
+    const db = openDatabase(':memory:');
+    const repo = repository(db);
+    const createId = 'corral_legacy';
+    const createRequest = {
+      createId,
+      definition: { ...CorralDefinition.parse(researchTeam), id: createId },
+      expectedDefinitionRevision: null,
+    };
+    const saved = await repo.save(createRequest);
+    if (!saved.ok) throw new Error(saved.message);
+    const { corralId, definition } = saved.record;
+    const legacy = {
+      ...definition,
+      limits: {
+        ...definition.limits,
+        maxModelCalls: 40,
+        maxOutputTokens: 64000,
+        maxOutputTokensPerCall: 4096,
+        modelTimeoutMs: 180000,
+        runDeadlineMs: 3600000,
+      },
+    };
+    const originalRow = {
+      definition_json: JSON.stringify(legacy),
+      definition_hash: definitionHash(legacy),
+    };
+    db.prepare(
+      `UPDATE definition_versions SET definition_json = ?, definition_hash = ?
+       WHERE corral_id = ? AND revision = 1`,
+    ).run(originalRow.definition_json, originalRow.definition_hash, corralId);
+
+    expect(await repo.get(corralId)).toEqual(saved.record);
+    expect(await repo.getRevision(corralId, 1)).toEqual(definition);
+    expect(await repo.save({ definition, expectedDefinitionRevision: 1 })).toMatchObject({
+      ok: true,
+      changed: { definition: false },
+    });
+
+    const edited = { ...definition, name: 'Updated team' };
+    expect(await repo.save({ definition: edited, expectedDefinitionRevision: 1 })).toMatchObject({
+      ok: true,
+      record: { definitionRevision: 2 },
+    });
+    expect(repo.getDefinition(corralId, 1)).toEqual(definition);
+    expect(repo.getDefinition(corralId, 2)).toEqual(edited);
+    expect(await repo.save(createRequest)).toMatchObject({
+      ok: true,
+      record: { definitionRevision: 2 },
+      changed: { definition: false },
+    });
+    expect(
+      db
+        .prepare(
+          'SELECT definition_json, definition_hash FROM definition_versions WHERE corral_id = ? AND revision = 1',
+        )
+        .get(corralId),
+    ).toEqual(originalRow);
+  });
+
   it('reopens a project original and its original creation receipt after editing it', async () => {
     const file = tempFile();
     const options = { clock: new FakeClock(), newAgentId: () => 'agent_reopen' };
