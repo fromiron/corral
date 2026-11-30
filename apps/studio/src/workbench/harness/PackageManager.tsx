@@ -176,7 +176,7 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
   }
 
   return (
-    <section className="flex flex-col gap-4 border-t border-line pt-6" aria-label={t('title')}>
+    <section className="flex flex-col gap-4 border-t border-border pt-6" aria-label={t('title')}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
           {t('title')}
@@ -202,7 +202,7 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
       ) : (
         <ul
           aria-label={t('installed')}
-          className="settings-list divide-y divide-line overflow-hidden"
+          className="settings-list divide-y divide-border overflow-hidden"
         >
           {packages.map((item) => (
             <PackageRow
@@ -508,7 +508,7 @@ function PackageRow({
               : t('unused')}
           </p>
           {removed ? null : (
-            <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
               <Switch
                 className="pl-0"
                 label={t('enabled')}

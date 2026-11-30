@@ -92,7 +92,7 @@ export function LoopRecipeSettings({ node, projectId }: { node: LoopNode; projec
     }
   }
   return (
-    <fieldset disabled={busy} className="flex flex-col gap-2 border-y border-line py-3">
+    <fieldset disabled={busy} className="flex flex-col gap-2 border-y border-border py-3">
       <legend className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
         {t('heading')}
       </legend>

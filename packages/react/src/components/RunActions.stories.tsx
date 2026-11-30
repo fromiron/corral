@@ -43,7 +43,7 @@ function BesideHead({ width = 360 }: { width?: number }) {
   return (
     <section
       data-testid="head"
-      className="@container/run-head border-b border-line px-4 py-2"
+      className="@container/run-head border-b border-border px-4 py-2"
       style={{ width }}
     >
       <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-3 gap-y-1">

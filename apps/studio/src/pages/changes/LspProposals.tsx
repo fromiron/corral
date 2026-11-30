@@ -95,7 +95,7 @@ export function LspProposals({
   // Nothing proposed and nothing failed: the area is not there at all.
   if (items.length === 0 && !error && selected === null) return null;
   return (
-    <section className="flex flex-col gap-2 border-t border-line pt-3" aria-label={t('heading')}>
+    <section className="flex flex-col gap-2 border-t border-border pt-3" aria-label={t('heading')}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
           {t('heading')}
@@ -111,7 +111,7 @@ export function LspProposals({
         </Button>
       </div>
       {items.map((item) => (
-        <div key={item.proposalId} className="flex flex-col gap-1 border-b border-line pb-2">
+        <div key={item.proposalId} className="flex flex-col gap-1 border-b border-border pb-2">
           <Button variant="tertiary" onClick={() => setSelected(item.proposalId)}>
             {t('review', { title: item.title })}
           </Button>

@@ -233,7 +233,7 @@ export function RunDetail({
       }
       notice={
         !embedded && lookupFailed === runId ? (
-          <p role="alert" className="shrink-0 border-b border-line px-4 py-2 text-caption">
+          <p role="alert" className="shrink-0 border-b border-border px-4 py-2 text-caption">
             {t('sessionLookupFailed')}
           </p>
         ) : null
@@ -906,7 +906,7 @@ function RunWorkspace({
           aria-label={m('details')}
           className={
             'min-h-0 overflow-auto p-4 outline-none ' +
-            (wide ? 'w-[360px] shrink-0 border-l border-line' : 'min-w-0 flex-1')
+            (wide ? 'w-[360px] shrink-0 border-l border-border' : 'min-w-0 flex-1')
           }
         >
           {/* One column the panel's width: an open part wraps or scrolls in it, never widens it. */}
@@ -1243,7 +1243,7 @@ function RunHeader({
       <section
         data-testid="run-header"
         aria-label={t('summary')}
-        className="@container/run-head max-h-[40%] shrink-0 overflow-auto border-b border-line px-4 py-2"
+        className="@container/run-head max-h-[40%] shrink-0 overflow-auto border-b border-border px-4 py-2"
       >
         {respond || failure || receiptsOpen ? (
           <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -1266,7 +1266,7 @@ function RunHeader({
     <section
       data-testid="run-header"
       aria-label={t('summary')}
-      className="@container/run-head max-h-[40%] shrink-0 overflow-auto border-b border-line px-4 py-2"
+      className="@container/run-head max-h-[40%] shrink-0 overflow-auto border-b border-border px-4 py-2"
     >
       {lead}
       {/* One line on a wide header. On a narrow one the title, its state and clock keep the
@@ -1667,7 +1667,7 @@ function NodeRunActions({
   const forkable = options.forkable(nodeId);
   if (!breakable && !forkable) return null;
   return (
-    <div className="flex flex-col gap-1 border-t border-line pt-2 text-caption">
+    <div className="flex flex-col gap-1 border-t border-border pt-2 text-caption">
       {breakable ? (
         <Switch
           label={t('pauseBefore')}
@@ -1794,7 +1794,7 @@ function NodeExecutions({
           {node && node.type !== 'agent' ? m('nonAgentNode') : t('noNodeExecutions')}
         </p>
       ) : null}
-      <ul className="flex flex-col divide-y divide-line">
+      <ul className="flex flex-col divide-y divide-border">
         {visibleIds.map((id) => {
           const e = projection.executions[id];
           if (!e) return null;

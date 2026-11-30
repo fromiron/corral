@@ -61,7 +61,7 @@ This document is the current design contract. The front matter describes the def
 - [Shared components](packages/react/src/design-kit/index.ts): the canonical public API, exported as `@corral/react/design-kit`. Compose these before adding local markup or styles; `ui` paths only reexport compatibility names.
 - [Source provenance](packages/react/src/design-kit/README.md): copied and adapted files, compatibility decisions and source fingerprint.
 
-The design kit is copied into this repository. Building Corral does not read another project's folder. New UI should use the canonical roles below. Compatibility aliases remain only to keep existing graph, editor and workbench consumers on the same values; they are not another palette.
+The design kit is copied into this repository. Building Corral does not read another project's folder. UI uses the canonical roles below. The color aliases the workbench once kept for older consumers (`surface`, `raised`, `line`, `text`, `on-accent`) are gone, and the Corral theme declares no token that nothing reads.
 
 ## Colors
 
@@ -73,7 +73,7 @@ The design kit is copied into this repository. Building Corral does not read ano
 | `surface-4` | #FFFFFF | #2C2C2C | Explicit raised work surfaces |
 | `surface-5` | #FFFFFF | #333333 | Dialog level above a page-level context |
 | `foreground` / `primary` | #171717 | #F5F5F5 | Main text and primary button fill |
-| `secondary` / `tint` | Black at 8% | White at 25% | Secondary button fill over the current surface |
+| `tint` | Black at 8% | White at 25% | Secondary button fill over the current surface |
 | `muted-foreground` | #666666 | #B8B8B8 | Secondary text and metadata |
 | `muted` | #F4F4F5 | #121212 | Quiet backgrounds, never text. A little darker than the floor in both bases, so a tab track or a code block shows on every surface step (the kit's dark value is its surface 2, where Corral's content rests) |
 | `accent` | #E5E5E5 | #525252 | Neutral interactive emphasis, never a brand color |
@@ -85,7 +85,7 @@ The design kit is copied into this repository. Building Corral does not read ano
 | `focus-ring` | #2563EB | #6B97FF | Keyboard focus |
 | `emphasis` | #2F5FC4 | #6B97FF | The kit's one accent: live, selected, in-progress and switch-on states |
 
-`border` mixes 12% foreground into transparency. `hover`, `active`, `tint` and `tint-hover` are surface-relative overlays from the kit. Dialogs use the kit's black scrim: 40% in light mode and 80% in dark mode through `dialog-scrim`. Never use the dark theme's white interactive overlay as a page mask. Do not substitute the muted background token for secondary text. Primary actions use foreground on background; focus blue is not a second CTA style, and `emphasis` marks state rather than actions. Status hues stay for outcomes and notices.
+`border` mixes 12% foreground into transparency. `hover`, `active`, `tint` and `tint-hover` are surface-relative overlays from the kit. Dialogs and drawers dim what is behind them with the kit's black scrim (`bg-black/40 dark:bg-black/80`): 40% in light mode and 80% in dark mode. Never use the dark theme's white interactive overlay as a page mask. Do not substitute the muted background token for secondary text. Primary actions use foreground on background; focus blue is not a second CTA style, and `emphasis` marks state rather than actions. Status hues stay for outcomes and notices.
 
 Light secondary text is #666666 to retain at least 4.5:1 contrast on the observed quiet and hovered surfaces (#F4F4F5 and #E8E8E8). The light status and focus values are deliberate Corral adjustments: the source kit's lighter status colors are unsuitable for small text on light surfaces. Dark secondary text is #B8B8B8 so it remains readable on the kit's elevated popup surfaces, including surface 8 (4.61:1 on #484848). Keep `destructive-contrast` for text on a filled error surface. Ordinary text targets at least 4.5:1 contrast; large text and essential control indicators target at least 3:1. Validate actual foreground/background pairs, including selected and highlighted states; the base palette ratio is not a full-screen contrast result.
 
@@ -108,7 +108,7 @@ Code, paths, diffs, the code editor and the terminal use `"JetBrains Mono", "Gei
 | `caption` | 12 / 16px | Secondary labels and metadata |
 | `micro` | 11 / 14px | Sparse status annotations |
 
-Compact controls use the kit's 12 / 18px body scale. Headings use medium or semibold weight; body text uses regular weight. Do not uppercase every section label. Conversation answers use the kit chat prose (14 / 22px) in the foreground color, so the answer is the most prominent thing in a turn. Preserve Korean and English labels without clipping or forced single-line paragraphs. Because Inter and Pretendard Variable are bundled, the kit's `font-variation-settings` weights render on every machine, in Korean as well as Latin. Korean interface text uses one register: statements end in the 합니다 form ("저장했습니다", "세션이 없습니다"), and instructions use the 하세요 form ("모델을 연결하세요"). The 해요 form ("없어요", "열려요") is not used. Numbers are written in full with grouping (2,400, not 2.4천).
+A run's result document, opened to read, sets its body at 15 / 28px (`text-reader`), Corral's one role beside the kit's six, for reading at length. Compact controls use the kit's 12 / 18px body scale. Headings use medium or semibold weight; body text uses regular weight. Do not uppercase every section label. Conversation answers use the kit chat prose (14 / 22px) in the foreground color, so the answer is the most prominent thing in a turn. Preserve Korean and English labels without clipping or forced single-line paragraphs. Because Inter and Pretendard Variable are bundled, the kit's `font-variation-settings` weights render on every machine, in Korean as well as Latin. Korean interface text uses one register: statements end in the 합니다 form ("저장했습니다", "세션이 없습니다"), and instructions use the 하세요 form ("모델을 연결하세요"). The 해요 form ("없어요", "열려요") is not used. Numbers are written in full with grouping (2,400, not 2.4천).
 
 Editable fields use the 16px `--fs-field-touch` size on coarse pointers to prevent iOS focus zoom, preserving their existing line height.
 
@@ -120,9 +120,9 @@ A session keeps the conversation on screen and opens one panel beside it: the ki
 
 Execution history follows the AgentRun separation of roles: the central workspace owns the graph (default), work flow, timeline, events and readable results; the detail area owns one selected execution/node, a pending decision or explicitly opened run information. Do not stack results, a global plan and execution details in the detail area. Keep view switches beside the run header, preserve hidden views' state, and open Reins explicitly in the central workspace without retargeting a draft on inspection. The interaction contract lives in [execution monitoring](docs/specs/features/execution-monitor.md).
 
-Use Tailwind's existing 4px spacing unit: 4–8px for related controls, 12–16px within components, and 24px between sections. Let the page own outer padding; avoid stacking page padding with another full-size wrapper. Preserve the established 640px settings and 1024px sidebar boundaries, task-specific workbench container queries, and the kit chat measure (a 680px conversation column and a 744px composer including gutters). Narrow layouts must keep primary actions and recovery controls reachable.
+Use Tailwind's existing 4px spacing unit: 4–8px for related controls, 12–16px within components, and 24px between sections. Let the page own outer padding; avoid stacking page padding with another full-size wrapper. Preserve the established 640px settings and 1024px sidebar boundaries, task-specific workbench container queries, and the chat measure: a 744px conversation column including its gutters (its text 696px) over a composer as wide as the chat content (46rem, 736px), so the composer's tool row holds on one line. An empty conversation is the kit home, whose composer is 672px. Narrow layouts must keep primary actions and recovery controls reachable.
 
-Controls use an 8px radius; panels and popup containers use 12px. A menu item inset 4px inside a 12px popup uses 8px corners. Independent inputs inside a card keep their own 8px radius; do not treat them as concentric surfaces. Compact badges and keycaps may use 4px. Avatars, status dots and explicitly pill-shaped chips remain circular exceptions.
+Controls use an 8px radius; panels and popup containers use 12px. The content area inset beside the sidebar takes the kit's 24px corner (`rounded-3xl`). A menu item inset 4px inside a 12px popup uses 8px corners. Independent inputs inside a card keep their own 8px radius; do not treat them as concentric surfaces. Compact badges and keycaps may use 4px. Avatars, status dots and explicitly pill-shaped chips remain circular exceptions.
 
 The source kit keeps all eight elevation levels. Menus rise two levels and dialogs four levels above their context, capped at level 8; nested menus can therefore use levels 6–8. Use the source component's surface and shadow recipes rather than assigning another fixed background at the call site. Do not add decorative gradients, glows or independent shadow recipes. Media overlays may retain their dark scrim so controls remain readable over arbitrary images.
 

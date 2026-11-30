@@ -1934,7 +1934,7 @@ it('the composer zone is the page floor with a fade above it, not a raised surfa
   const face = chat.container.querySelector<HTMLElement>('[data-testid="chat-composer"]');
   if (!face) throw new Error('Composer surface missing');
   expect(face.className).toContain('bg-(--chat-floor)');
-  expect(face.className).not.toMatch(/shadow|ring|border|bg-surface/);
+  expect(face.className).not.toMatch(/shadow|ring|border|bg-background/);
   const fade = face.querySelector<HTMLElement>('[data-composer-fade]');
   expect(fade?.getAttribute('aria-hidden')).toBe('true');
   // Painted above the zone, out of its layout, and never in the pointer's way.

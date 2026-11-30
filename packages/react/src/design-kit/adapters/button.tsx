@@ -34,7 +34,6 @@ const sizes = {
   icon: 'icon',
   'icon-compact': 'icon-compact',
   sm: 'compact',
-  xs: 'compact',
   micro: 'compact',
   'sm-multiline': 'compact',
   lg: 'default',
