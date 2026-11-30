@@ -382,3 +382,19 @@ it('new blank and template teams keep their definition revision on reload', asyn
   const reloaded = createKeyValueCorralRepository(storage, options);
   expect(await reloaded.list()).toEqual(before);
 });
+
+it('names every template’s output step Final result in the screen language', () => {
+  for (const id of WORKSPACE_TEMPLATES) {
+    for (const [text, name] of [
+      [english, 'Final result'],
+      [korean, '최종 결과'],
+    ] as const) {
+      const outputs = templateDefinition(id, 'corral_t', text).nodes.filter(
+        (node) => node.type === 'output',
+      );
+      expect(outputs.map((node) => node.label)).toEqual(
+        outputs.map((_, i) => (i === 0 ? name : `${name} ${i + 1}`)),
+      );
+    }
+  }
+});

@@ -1739,7 +1739,7 @@
         "outriderPrinciples": "Check the evidence against the requested result and suggest concrete corrections.",
         "loop": "Review loop",
         "decision": "Review decision",
-        "output": "Output"
+        "output": "Final result"
       }
     },
     "noModelCall": "No model call"
@@ -1793,7 +1793,7 @@
       "verifyLoop": "Verification loop",
       "verifyDecision": "Verification decision",
       "join": "Join",
-      "output": "Output"
+      "output": "Final result"
     },
     "templates": {
       "starter": {
@@ -1809,7 +1809,7 @@
         },
         "nodes": {
           "agent_1": "Agent 1",
-          "output_1": "Output"
+          "output_1": "Final result"
         }
       },
       "research-team": {
@@ -1845,7 +1845,7 @@
           "review": "Reviewer",
           "review_decision": "Review decision",
           "approval": "Final approval",
-          "output": "Output"
+          "output": "Final result"
         }
       },
       "implement-review": {

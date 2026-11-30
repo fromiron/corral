@@ -32,7 +32,7 @@ test('canvas handles receive a pointer connection', async ({ page, corral }) => 
   const canvas = page.locator('[data-team-canvas]');
   await addCustomAgent(page);
   await editorSettings(page)
-    .getByRole('button', { name: 'Remove the connection from Agent 1 to Output' })
+    .getByRole('button', { name: 'Remove the connection from Agent 1 to Final result' })
     .click();
   await expect(canvas.locator('[data-edge]')).toHaveCount(0);
   await canvas

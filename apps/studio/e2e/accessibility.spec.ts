@@ -64,7 +64,9 @@ test('keyboard alone adds, deletes, undoes, selects, connects, wraps and steers 
 
   await activate(
     page,
-    settings(page).getByRole('button', { name: 'Remove the connection from Agent 1 to Output' }),
+    settings(page).getByRole('button', {
+      name: 'Remove the connection from Agent 1 to Final result',
+    }),
   );
   await expect(edges(page)).toHaveCount(0);
   const connect = settings(page).getByRole('combobox', { name: 'Connect out to…', exact: true });
