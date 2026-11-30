@@ -57,7 +57,7 @@ export type GateDecision =
       message: string;
       limit?: LimitHit;
     }
-  /** Only the person can let this request through (no progress, product contract §9). */
+  /** Only the person can let this request through; the default gates never ask (no progress only warns). */
   | { kind: 'require_approval'; approval: 'user_action'; limit: LimitHit };
 
 export interface ModelGateView {
