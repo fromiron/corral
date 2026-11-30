@@ -1,5 +1,10 @@
 import type { CorralDefinition } from '@corral/contracts';
-import type { DirectiveView, RunProjection, SessionEntry } from '@corral/core';
+import type {
+  DirectiveView,
+  RunProjection,
+  SessionEntry,
+  SessionEntryDismissal,
+} from '@corral/core';
 import { deliveryState } from '@corral/react';
 import { targetLabel } from '../composerIntent.ts';
 
@@ -93,6 +98,7 @@ export interface EntryPlacement {
   emptyFor: Map<string, string>;
   /** Carried requests whose source message is in the conversation, which says it was carried. */
   sourced: Set<string>;
+  resendDropped: Map<string, SessionEntryDismissal>;
 }
 
 /**
@@ -113,7 +119,11 @@ export function placeEntries(
     carriesActions: new Set(),
     emptyFor: new Map(),
     sourced: new Set(),
+    resendDropped: new Map(),
   };
+  for (const entry of entries)
+    if (entry.resend && entry.state === 'dismissed' && entry.dismissal)
+      placement.resendDropped.set(entry.resend.of, entry.dismissal);
   const steers = entries.filter((entry) => entry.intent === 'steer' && entry.state !== 'dismissed');
   const shown = entries.filter(inConversation);
   for (const entry of entries) {

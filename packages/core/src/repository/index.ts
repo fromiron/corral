@@ -75,7 +75,36 @@ export type SessionEntryState =
   | 'undelivered'
   | 'dismissed';
 
+export type SessionEntryDismissalReason =
+  | 'removed'
+  | 'edited'
+  | 'another_run_ended'
+  | 'newer_push'
+  | 'watch_ended';
+export interface SessionEntryDismissal {
+  by: 'person' | 'corral';
+  reason: SessionEntryDismissalReason;
+}
+const DISMISSALS: Record<SessionEntryDismissalReason, SessionEntryDismissal['by']> = {
+  removed: 'person',
+  edited: 'person',
+  another_run_ended: 'corral',
+  newer_push: 'corral',
+  watch_ended: 'corral',
+};
+export const validDismissal = (value: unknown): value is SessionEntryDismissal => {
+  const d = value as Partial<SessionEntryDismissal> | null;
+  return (
+    typeof d === 'object' &&
+    d !== null &&
+    Object.keys(d).length === 2 &&
+    Object.hasOwn(DISMISSALS, d.reason ?? '') &&
+    DISMISSALS[d.reason as SessionEntryDismissalReason] === d.by
+  );
+};
+
 export interface SessionEntry {
+  dismissal?: SessionEntryDismissal;
   /** A handoff can only be launched through its pinned receipt, never generic entry retry. */
   meetingHandoff?: MeetingHandoffOrigin;
   harness?: HarnessBindingRef;
@@ -156,6 +185,7 @@ export interface SessionEntryChange {
   detail?: string | null;
   refusal?: CommandError | null;
   auto?: SessionEntryAuto | null;
+  dismissal?: SessionEntryDismissal | null;
 }
 
 export interface WorkSession {
@@ -763,6 +793,11 @@ export function planSessionEntryUpdate(
     return { ok: false, error: 'not_found', message: `Session ${sessionId} does not exist.` };
   if (change.refusal != null && !CommandError.safeParse(change.refusal).success)
     return { ok: false, error: 'invalid', message: 'invalid refusal diagnostics' };
+  if (
+    change.dismissal != null &&
+    (change.state !== 'dismissed' || !validDismissal(change.dismissal))
+  )
+    return { ok: false, error: 'invalid', message: 'a dismissal names who dismissed and why' };
   const entry = current.entries.find((e) => e.entryId === entryId);
   if (!entry)
     return { ok: false, error: 'not_found', message: `Session ${sessionId} has no ${entryId}.` };
@@ -771,7 +806,7 @@ export function planSessionEntryUpdate(
     entry.state !== 'queued' &&
     !(entry.state !== 'started' && change.state === 'started' && change.runId)
   ) {
-    const same = (['state', 'runId', 'detail', 'refusal', 'auto'] as const).every(
+    const same = (['state', 'runId', 'detail', 'refusal', 'auto', 'dismissal'] as const).every(
       (key) =>
         change[key] === undefined ||
         canonicalJson(change[key] ?? null) === canonicalJson(entry[key] ?? null),
@@ -789,21 +824,26 @@ export function planSessionEntryUpdate(
     session: {
       ...current,
       updatedAt: now,
-      entries: current.entries.map((e) =>
-        e.entryId === entryId
-          ? {
-              ...e,
-              state: change.state,
-              ...(change.runId !== undefined ? { runId: change.runId } : {}),
-              ...(change.detail !== undefined ? { detail: change.detail } : {}),
-              ...(change.refusal !== undefined
-                ? { refusal: change.refusal ? CommandError.parse(change.refusal) : null }
-                : {}),
-              ...(change.auto !== undefined ? { auto: change.auto } : {}),
-            }
-          : e,
-      ),
+      entries: current.entries.map((e) => (e.entryId === entryId ? changedEntry(e, change) : e)),
     },
+  };
+}
+
+function changedEntry(
+  { dismissal, ...entry }: SessionEntry,
+  change: SessionEntryChange,
+): SessionEntry {
+  const kept = change.dismissal ?? (change.state === 'dismissed' ? dismissal : undefined);
+  return {
+    ...entry,
+    state: change.state,
+    ...(change.runId !== undefined ? { runId: change.runId } : {}),
+    ...(change.detail !== undefined ? { detail: change.detail } : {}),
+    ...(change.refusal !== undefined
+      ? { refusal: change.refusal ? CommandError.parse(change.refusal) : null }
+      : {}),
+    ...(change.auto !== undefined ? { auto: change.auto } : {}),
+    ...(kept ? { dismissal: kept } : {}),
   };
 }
 

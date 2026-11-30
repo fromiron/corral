@@ -47,7 +47,7 @@ export interface ExecutionView {
   waitingOn: WaitingOn | null;
   modelCallIds: string[];
   error: string | null;
-  usageLimit?: { resetAt: string };
+  usageLimit?: { resetAt: string; failedAt?: string };
 }
 
 export interface TaskView {
@@ -1057,7 +1057,7 @@ function executionSettled(p: RunProjection, event: EventOf<'execution.settled'>)
     activity: null,
     waitingOn: null,
     error: error ?? null,
-    ...(usageLimit ? { usageLimit } : {}),
+    ...(usageLimit ? { usageLimit: { ...usageLimit, failedAt: event.recordedAt } } : {}),
   });
   const execution = settled.executions[executionId];
   const task = execution ? settled.tasks[execution.taskId] : undefined;

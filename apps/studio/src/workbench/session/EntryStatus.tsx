@@ -1,5 +1,5 @@
 import type { CommandError } from '@corral/contracts';
-import type { SessionEntry } from '@corral/core';
+import type { SessionEntry, SessionEntryDismissal } from '@corral/core';
 import {
   Button,
   MetaDot,
@@ -39,6 +39,7 @@ export function EntryStatus({
   entry,
   steer,
   sourceShown = false,
+  resendDropped,
   canResend,
   onResend,
   onPanel,
@@ -49,6 +50,7 @@ export function EntryStatus({
   steer: SteerMeta | null;
   /** A carried request's source message is in the conversation and says it was carried. */
   sourceShown?: boolean;
+  resendDropped?: SessionEntryDismissal | undefined;
   canResend: boolean;
   onResend: () => void;
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
@@ -87,7 +89,19 @@ export function EntryStatus({
   else if (steer) {
     const line = steerLine(steer, t, sessionId, onPanel, entry, canResend, onResend);
     if (line) parts.push(line);
-  } else if (entry.resend && entry.state === 'started')
+  } else if (resendDropped)
+    parts.push(
+      <Text key="resend-dropped">
+        {t(
+          resendDropped.reason === 'removed'
+            ? 'meta.resendRemoved'
+            : resendDropped.reason === 'edited'
+              ? 'meta.resendEdited'
+              : 'meta.resendSuperseded',
+        )}
+      </Text>,
+    );
+  else if (entry.resend && entry.state === 'started')
     parts.push(<Text key="resent">{t('meta.resentStarted')}</Text>);
   else if (entry.pullRequest && entry.state === 'started')
     parts.push(<Text key="pull-request">{t('meta.pullRequestWake')}</Text>);

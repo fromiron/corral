@@ -58,7 +58,6 @@
 | 준비 명령의 상태를 변경 탭 밖에서도 보일지(WB-07) | 하지 않는다 | 없음 |
 | 사이드바 검색 칸이 대화 찾기가 아니라 명령까지 닿는 팔레트를 열지(NAV-04). 지금은 일부러 대화 찾기 방식으로 연다(`Sidebar.tsx`의 `openPalette({ mode: 'sessions' })`) | 지금대로 둔다 | 없음 |
 | worker의 `safe()`가 실패 JSON을 300자에서 잘라 리셋 시각을 잃는 경우를 고칠지. 실패 모드: 한도 오류인데 자동 다시 보내기가 생기지 않고 일반 실패로 끝난다(잃는 것은 없고 손으로 다시 보내면 된다). 가능성: 낮다(아주 긴 요청 ID나 감싼 오류). 비용: 작은 수정과 테스트 하나 | 하지 않는다 | 없음 |
-| A5의 2차(카드 1)가 `sample-absorption.md` S1·S3의 Astra·Sol 확인을 기다릴지 | 기다린다. 카드 1은 S1 위에 얹힌다 | A5 2차 |
 
 ## 기다리는 것
 
@@ -75,7 +74,7 @@
 | A2 현황과 하단 통계 | Fable | `widgets/ChatWidgets.tsx`, `OverviewWidgets.tsx`, `ComposerStats.tsx`, `selectors.ts` | 없음 | 끝 |
 | A3 사이드바와 확인 필요 집계 | Opus | `sessionList.ts`, `Sidebar.tsx` | 없음 | 끝 |
 | A4 변경 탭 | Fable이 정하고 Opus | `ReviewPage.tsx`, `SessionChangesPanel.tsx`, `PierreCode.tsx` | Fable의 명세 커밋 | 끝 |
-| A5 대기 요청 | Opus | `ComposerQueue.tsx`, `Composer.tsx`의 대기열 호출부, `SessionEntries.tsx`의 요청 줄, `composer/queue.ts`, `entryMeta.ts`, `EntryStatus.tsx`, 서버의 `session-queue.ts`, 2차에서 저장소 두 파일 | 1차: Fable의 명세 커밋. 2차: 소유자의 커밋과 리뷰 | 1차 끝, 2차 대기 |
+| A5 대기 요청 | Opus | `ComposerQueue.tsx`, `Composer.tsx`의 대기열 호출부, `SessionEntries.tsx`의 요청 줄, `composer/queue.ts`, `entryMeta.ts`, `EntryStatus.tsx`, 서버의 `session-queue.ts`, 2차에서 저장소 두 파일 | 1차: Fable의 명세 커밋. 2차: 소유자의 커밋과 리뷰 | 끝 |
 
 A1·A2를 주 세션이 하는 동안 A3와 A5의 1차가 함께 돌 수 있다. A4는 A3가 끝난 자리에 들어간다.
 
@@ -121,6 +120,7 @@ A1·A2를 주 세션이 하는 동안 A3와 A5의 1차가 함께 돌 수 있다.
 - 1차: 바로 시작하는 요청의 이름은 "새 요청"이고 그 메시지의 한 줄은 종류를 쓰지 않는다(지금은 낭독기가 읽는 줄이 "다음 요청"이라 한다). 대기 요청의 묶음과 스위치는 "task"와 "작업" 대신 "request"와 "대기 요청"을 쓴다. 실행 중의 "지금 시작"은 "정한 것"대로 한다. 기존 문구를 바꾸지만 대기열의 파일 안에서 끝나므로 B1을 기다리지 않는다.
 - 2차(카드 1): 서버의 `session-queue.ts`가 한도 뒤의 자동 다시 보내기를 접을 때와 사람이 대기 카드를 치울 때(`composer/queue.ts`) 둘 다 항목에 `dismissed`만 남긴다. 누가 왜 접었는지 구별할 수 없다. 접은 쪽과 사유를 항목에 기록하고, 원래 실패한 요청의 메타 줄에 그 사실만 말한다. "이미 해결됨" 같은 추정은 쓰지 않는다. 항목의 형식은 `packages/core/src/repository/index.ts`에 있고 저장은 `storage-sqlite`가 한다. 개발 중이므로 옛 항목의 마이그레이션은 두지 않는다.
 - 확인: 대기열의 서버 테스트와 메타 줄 단위 테스트. 2차는 계약이 바뀌므로 `pnpm contracts:check`를 돌린다. 사용 한도 실패는 모델 없는 서버에서 만들 수 없어 화면으로는 확인하지 못한다.
+- 2차를 만들었다(2026-11-30, 주 세션). Astra·Sol은 돌지 않아(404) 소유자가 다른 검토자에게 S1·S3와 2차의 모양을 물었고, 그 답을 따랐다: 접힌 대기 요청은 `dismissed` 곁에 `dismissal: {by, reason}`을 갖는다(`api-contract.md`). 접는 곳은 넷이다: 사람의 제거와 편집(Studio), 다른 Run이 먼저 끝나 접는 한도 사본(서버 대기열), PR 감시의 새 push와 감시 끝. 회의 인계가 취소돼 접히는 요청에는 남기지 않는다. 원래 요청의 메타 줄은 사본이 누구 때문에 접혔는지만 말한다(`usage-limit-resend.md`). 같은 검토에서 확인한 S1의 결함 셋도 같은 브랜치에서 고쳤다(`sample-absorption.md` §4).
 
 ## 2단계: 이름과 문구
 
