@@ -59,7 +59,11 @@ export interface PullRequestWatcherDeps {
   timers: Scheduler;
   getSession(sessionId: string): Promise<WorkSession | null>;
   addEntry(sessionId: string, entry: NewSessionEntry): Promise<SessionResult>;
-  dismissEntry(sessionId: string, entryId: string): Promise<void>;
+  dismissEntry(
+    sessionId: string,
+    entryId: string,
+    reason: 'newer_push' | 'watch_ended',
+  ): Promise<void>;
   read(sessionId: string): Promise<void>;
   queued(sessionId: string): void;
 }
@@ -217,7 +221,7 @@ export class PullRequestWatcher {
     const session = await this.deps.getSession(row.session_id);
     const entry = session?.entries.find((item) => item.entryId === row.pending_entry);
     if (entry?.state === 'queued' && entry.pullRequest?.headSha !== unlessHead)
-      await this.deps.dismissEntry(row.session_id, entry.entryId);
+      await this.deps.dismissEntry(row.session_id, entry.entryId, 'watch_ended');
     this.deps.db
       .prepare('UPDATE pull_request_watches SET pending_entry=NULL WHERE session_id=?')
       .run(row.session_id);
@@ -234,7 +238,7 @@ export class PullRequestWatcher {
       : null;
     if (pending && pending.state !== 'queued') pending = null;
     if (pending && pending.pullRequest?.headSha !== pr.headRefOid) {
-      await this.deps.dismissEntry(row.session_id, pending.entryId);
+      await this.deps.dismissEntry(row.session_id, pending.entryId, 'newer_push');
       pending = null;
     }
     const state: PullRequestWatchState = {

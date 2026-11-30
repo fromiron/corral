@@ -9,6 +9,7 @@ import {
   type RunProjection,
   type RunSummary,
   type SessionEntry,
+  type SessionEntryDismissal,
 } from '@corral/core';
 import type { RunSessionStore } from '@corral/react';
 import { act, type ReactNode, useState } from 'react';
@@ -200,6 +201,7 @@ async function show(
     sourceShown?: boolean;
     runsListed?: boolean;
     runs?: RunSummary[];
+    resendDropped?: SessionEntryDismissal;
   } = {},
 ) {
   const onPanel = vi.fn();
@@ -231,6 +233,7 @@ async function show(
           {...(options.heldAs ? { heldAs: options.heldAs } : {})}
           {...(options.sourceShown ? { sourceShown: true } : {})}
           {...(options.runsListed === false ? { runsListed: false } : {})}
+          {...(options.resendDropped ? { resendDropped: options.resendDropped } : {})}
         />
       </IntlProvider>,
     ),
@@ -472,6 +475,30 @@ const request = (patch: Partial<SessionEntry> = {}) =>
     commandId: 'cmd_next',
     ...patch,
   });
+
+it('a request whose automatic resend was dropped says only who dropped it', async () => {
+  const sent = request();
+  const copy = request({
+    entryId: 'entry_copy',
+    intent: 'queue',
+    state: 'dismissed',
+    runId: null,
+    resend: { of: sent.entryId, runId: 'run_next', notBefore: '2026-11-09T12:43:00.000Z' },
+    dismissal: { by: 'corral', reason: 'another_run_ended' },
+  });
+  expect(placeEntries([sent, copy], () => null).resendDropped.get(sent.entryId)).toEqual(
+    copy.dismissal,
+  );
+  const said: [SessionEntryDismissal, string][] = [
+    [{ by: 'person', reason: 'removed' }, messages.Sessions.meta.resendRemoved],
+    [{ by: 'person', reason: 'edited' }, messages.Sessions.meta.resendEdited],
+    [{ by: 'corral', reason: 'another_run_ended' }, messages.Sessions.meta.resendSuperseded],
+  ];
+  for (const [dismissal, text] of said) {
+    const f = await show(sent, { resendDropped: dismissal });
+    expect(f.status()?.textContent).toBe(text);
+  }
+});
 
 it('a started request leaves its number and state to the run row', async () => {
   const f = await show(request());

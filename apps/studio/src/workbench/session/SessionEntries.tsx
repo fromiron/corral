@@ -1,5 +1,5 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { DirectiveView, RunSummary, SessionEntry } from '@corral/core';
+import type { DirectiveView, RunSummary, SessionEntry, SessionEntryDismissal } from '@corral/core';
 import { CopyTextButton, MessageBody, runPresence } from '@corral/react';
 import {
   Button,
@@ -44,6 +44,7 @@ export function EntryCard({
   runOnly = false,
   heldAs,
   sourceShown = false,
+  resendDropped,
   runsListed = true,
   arriving = false,
 }: {
@@ -64,6 +65,7 @@ export function EntryCard({
   heldAs?: DirectiveView['status'] | undefined;
   /** A carried request's source message is in the conversation, and says it was carried. */
   sourceShown?: boolean;
+  resendDropped?: SessionEntryDismissal | undefined;
   /** Whether the run list has been read: a run missing from it before then may be going. */
   runsListed?: boolean;
   /** The request's run is on its way to the run list: the row's place is kept for it. */
@@ -231,6 +233,7 @@ export function EntryCard({
               entry={entry}
               steer={steer}
               sourceShown={sourceShown}
+              resendDropped={resendDropped}
               canResend={canResend}
               onResend={resend}
               onPanel={onPanel}

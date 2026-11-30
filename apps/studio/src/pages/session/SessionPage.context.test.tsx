@@ -1187,8 +1187,19 @@ it('editing a queued request puts its text back in the composer and dismisses th
   expect(f.repository.updateSessionEntry).toHaveBeenCalledWith(sessionId, 'queued', {
     state: 'dismissed',
     detail: 'edited',
+    dismissal: { by: 'person', reason: 'edited' },
   });
   expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+});
+
+it('removing a queued request records that the person removed it', async () => {
+  const sessionId = 'queue_remove';
+  const f = await mount(sessionId, active, [queuedEntry(captured)]);
+  await f.click(`Remove queued request: ${queuedEntry(captured).text}`);
+  expect(f.repository.updateSessionEntry).toHaveBeenCalledWith(sessionId, 'queued', {
+    state: 'dismissed',
+    dismissal: { by: 'person', reason: 'removed' },
+  });
 });
 
 it('shows the send keys on the tool line, never a send mode to choose first', async () => {

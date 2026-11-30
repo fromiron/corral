@@ -658,7 +658,10 @@ it('removes the copy once another run of the session ended first', async () => {
   });
   await h.queue.onRunEnded('run_c');
   expect(h.starts).toHaveLength(0);
-  expect(h.session.entries.find((item) => item.resend)?.state).toBe('dismissed');
+  expect(h.session.entries.find((item) => item.resend)).toMatchObject({
+    state: 'dismissed',
+    dismissal: { by: 'corral', reason: 'another_run_ended' },
+  });
   expect(h.timers.every((timer) => timer.cleared)).toBe(true);
 });
 

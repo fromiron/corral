@@ -411,6 +411,13 @@ const EntryChange = z.strictObject({
   detail: z.string().max(2000).nullable().optional(),
   refusal: EntryRefusal.nullable().optional(),
   auto: SessionEntryAuto.nullable().optional(),
+  dismissal: z
+    .strictObject({
+      by: z.enum(['person', 'corral']),
+      reason: z.enum(['removed', 'edited', 'another_run_ended', 'newer_push', 'watch_ended']),
+    })
+    .nullable()
+    .optional(),
 });
 const ExplainRequest = z.strictObject({
   commandId: Identifier,
@@ -2273,8 +2280,11 @@ async function createCorralServer(
     timers: options.timers ?? systemTimers,
     getSession: (sessionId) => corrals.getSession(sessionId),
     addEntry: (sessionId, entry) => corrals.addSessionEntry(sessionId, entry),
-    dismissEntry: async (sessionId, entryId) => {
-      await corrals.updateSessionEntry(sessionId, entryId, { state: 'dismissed' });
+    dismissEntry: async (sessionId, entryId, reason) => {
+      await corrals.updateSessionEntry(sessionId, entryId, {
+        state: 'dismissed',
+        dismissal: { by: 'corral', reason },
+      });
     },
     read: async (sessionId) => {
       await pullRequests.view(sessionId, true, 'server');

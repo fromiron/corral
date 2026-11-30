@@ -127,6 +127,7 @@ export function createSessionQueue(deps: SessionQueueDeps) {
         disarm(sessionId);
         const result = await deps.repository.updateSessionEntry(sessionId, entry.entryId, {
           state: 'dismissed',
+          dismissal: { by: 'corral', reason: 'another_run_ended' },
         });
         if (!result.ok) return deps.log(sessionId, result.error);
         return pass(sessionId);
