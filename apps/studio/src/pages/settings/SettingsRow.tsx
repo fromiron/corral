@@ -1,0 +1,193 @@
+import {
+  Button,
+  Collapse,
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+  DisclosureChevron,
+  focusRingInset,
+  fontWeights,
+  ScrollArea,
+} from '@corral/react/design-kit';
+import { Plus, Trash2 } from '@corral/react/icons';
+import type { ReactNode, Ref, RefObject } from 'react';
+import { useId } from 'react';
+
+export function SettingsRow({
+  name,
+  meta,
+  open,
+  onToggle,
+  children,
+}: {
+  name: string;
+  meta: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const nameId = `${id}name`;
+  const metaId = `${id}meta`;
+  const details = `${id}details`;
+  return (
+    <li>
+      <div className="relative grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-4 py-2 transition-colors duration-(--duration-fast) has-[>button:hover]:bg-hover motion-reduce:transition-none">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={details}
+          aria-labelledby={`${nameId} ${metaId}`}
+          className={`absolute inset-0 cursor-pointer ${focusRingInset}`}
+          onClick={onToggle}
+        />
+        <span className="pointer-events-none flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span
+            id={nameId}
+            className="min-w-0 truncate"
+            style={{ fontVariationSettings: fontWeights.semibold }}
+          >
+            {name}
+          </span>
+          <span id={metaId} className="shrink-0 text-caption text-muted-foreground">
+            {meta}
+          </span>
+        </span>
+        <DisclosureChevron open={open} className="pointer-events-none" />
+      </div>
+      <Collapse id={details} open={open} hideWhenClosed>
+        <fieldset aria-labelledby={nameId} className="flex min-w-0 flex-col gap-3 px-4 pt-1 pb-4">
+          {children}
+        </fieldset>
+      </Collapse>
+    </li>
+  );
+}
+
+export function SettingsRowActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">{children}</div>
+  );
+}
+
+export function SettingsRowRemove({
+  label,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      variant="destructive-outline"
+      size="compact"
+      className="ml-auto"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Trash2 aria-hidden />
+      {label}
+    </Button>
+  );
+}
+
+export function SettingsListHead({
+  title,
+  addLabel,
+  addRef,
+  onAdd,
+}: {
+  title: string;
+  addLabel?: string;
+  addRef?: Ref<HTMLButtonElement>;
+  onAdd?: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h4 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
+        {title}
+      </h4>
+      {addLabel && onAdd ? (
+        <Button ref={addRef} variant="tertiary" onClick={onAdd}>
+          <Plus size={16} />
+          {addLabel}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export function SettingsFormDialog({
+  title,
+  busy,
+  error,
+  cancelLabel,
+  submitLabel,
+  submitDisabled,
+  returnFocus,
+  onClose,
+  onSubmit,
+  children,
+}: {
+  title: string;
+  busy: boolean;
+  error: string;
+  cancelLabel: string;
+  submitLabel: string;
+  submitDisabled: boolean;
+  returnFocus?: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  onSubmit: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog
+      open
+      onOpenChange={(open, details) => {
+        if (open) return;
+        details.cancel();
+        const event = details.event;
+        if (event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229)) return;
+        onClose();
+      }}
+    >
+      <DialogPopup size="lg" className="overflow-hidden" finalFocus={returnFocus}>
+        <form
+          className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!submitDisabled && !busy) onSubmit();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeader>
+          <ScrollArea scrollFade className="-m-1 h-auto w-[calc(100%+0.5rem)]">
+            <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4 p-1">
+              {children}
+            </fieldset>
+          </ScrollArea>
+          <div>
+            {error ? (
+              <p role="alert" className="mt-4 text-body text-danger">
+                {error}
+              </p>
+            ) : null}
+            <DialogFooter className="flex-wrap">
+              <Button variant="tertiary" disabled={busy} onClick={onClose}>
+                {cancelLabel}
+              </Button>
+              <Button type="submit" disabled={busy || submitDisabled}>
+                {submitLabel}
+              </Button>
+            </DialogFooter>
+          </div>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}

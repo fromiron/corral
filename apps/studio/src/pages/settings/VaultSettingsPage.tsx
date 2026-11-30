@@ -10,12 +10,15 @@ import { ModelSelect, profileChoices } from '@corral/react';
 import {
   Button,
   Checkbox,
+  CheckboxGroup,
+  CheckboxItem,
   fontWeights,
   Input,
   type ModelOption,
   Select,
 } from '@corral/react/design-kit';
-import { useEffect, useState } from 'react';
+import { X } from '@corral/react/icons';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useLocale } from '../../locale.tsx';
 import { projectName } from '../../projects.ts';
@@ -50,6 +53,8 @@ export function VaultSettingsPage() {
   const [selected, setSelected] = useState<VaultDomain[]>(['application', 'providers']);
   const [bindings, setBindings] = useState<VaultBindings>({});
   const [envelope, setEnvelope] = useState<unknown>(null);
+  const [fileName, setFileName] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<VaultPreview | null>(null);
   const [previewDirty, setPreviewDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -192,8 +197,22 @@ export function VaultSettingsPage() {
     setBindings((current) => ({ ...current, [domain]: { ...current[domain], [key]: value } }));
     setPreview(null);
   }
+  function toggleDomain(domain: VaultDomain) {
+    setSelected((values) =>
+      values.includes(domain) ? values.filter((value) => value !== domain) : [...values, domain],
+    );
+  }
+  function clearFile() {
+    setEnvelope(null);
+    setFileName(null);
+    setPreview(null);
+  }
   const canAct = Boolean(vault && password.length >= 12 && !busy);
   const pending = status && !['idle', 'committed', 'rolled_back'].includes(status.status);
+  const domains = status?.domains ?? [];
+  const bindingHint = domains.some(({ available }) => !available)
+    ? 'vault-binding-hint'
+    : undefined;
   return (
     <SettingsLayout active="vault">
       <main className="settings-content">
@@ -219,23 +238,28 @@ export function VaultSettingsPage() {
               <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
                 {t('scope')}
               </h3>
-              <div className="flex flex-wrap gap-3">
-                {status?.domains.map(({ domain, available }) => (
-                  <Checkbox
+              <CheckboxGroup
+                aria-label={t('scope')}
+                checkedIndices={
+                  new Set(
+                    domains.flatMap(({ domain }, index) =>
+                      selected.includes(domain) ? [index] : [],
+                    ),
+                  )
+                }
+              >
+                {domains.map(({ domain, available }, index) => (
+                  <CheckboxItem
                     key={domain}
-                    label={available ? t(domain) : `${t(domain)} · ${t('needsBinding')}`}
+                    index={index}
+                    label={t(domain)}
                     checked={selected.includes(domain)}
                     disabled={busy || !available}
-                    onToggle={() =>
-                      setSelected((values) =>
-                        values.includes(domain)
-                          ? values.filter((value) => value !== domain)
-                          : [...values, domain],
-                      )
-                    }
+                    aria-describedby={available ? undefined : bindingHint}
+                    onToggle={() => toggleDomain(domain)}
                   />
                 ))}
-              </div>
+              </CheckboxGroup>
               {/* What never leaves this computer, beside the choice of what does. */}
               <p className="text-caption text-muted-foreground">{t('excluded')}</p>
               <div className="flex flex-wrap gap-2">
@@ -282,25 +306,42 @@ export function VaultSettingsPage() {
                   {t('refreshBindings')}
                 </Button>
               </div>
+              {bindingHint ? (
+                <p id={bindingHint} className="text-caption text-muted-foreground">
+                  {t('needsBinding')}
+                </p>
+              ) : null}
               {keys.length ? (
                 <details>
                   <summary className="cursor-pointer text-body">{t('secretOptions')}</summary>
                   <p className="my-2 text-caption text-muted-foreground">{t('secretHint')}</p>
-                  {keys.map((key) => (
-                    <Checkbox
-                      key={key.value}
-                      label={key.label}
-                      checked={includeSecrets.includes(key.value)}
-                      disabled={busy}
-                      onToggle={() =>
-                        setIncludeSecrets((values) =>
-                          values.includes(key.value)
-                            ? values.filter((id) => id !== key.value)
-                            : [...values, key.value],
-                        )
-                      }
-                    />
-                  ))}
+                  <CheckboxGroup
+                    aria-label={t('secretOptions')}
+                    checkedIndices={
+                      new Set(
+                        keys.flatMap((key, index) =>
+                          includeSecrets.includes(key.value) ? [index] : [],
+                        ),
+                      )
+                    }
+                  >
+                    {keys.map((key, index) => (
+                      <CheckboxItem
+                        key={key.value}
+                        index={index}
+                        label={key.label}
+                        checked={includeSecrets.includes(key.value)}
+                        disabled={busy}
+                        onToggle={() =>
+                          setIncludeSecrets((values) =>
+                            values.includes(key.value)
+                              ? values.filter((id) => id !== key.value)
+                              : [...values, key.value],
+                          )
+                        }
+                      />
+                    ))}
+                  </CheckboxGroup>
                 </details>
               ) : null}
               <Button
@@ -329,24 +370,51 @@ export function VaultSettingsPage() {
               <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
                 {t('import')}
               </h3>
-              <label className="flex flex-col gap-1 text-body">
-                {t('file')}
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <Button
+                  size="compact"
+                  variant="tertiary"
+                  disabled={busy}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  {t('chooseFile')}
+                </Button>
+                {fileName ? (
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="min-w-0 truncate text-body">{fileName}</span>
+                    <Button
+                      variant="ghost"
+                      size="icon-compact"
+                      aria-label={t('clearFile', { name: fileName })}
+                      disabled={busy}
+                      onClick={clearFile}
+                    >
+                      <X aria-hidden />
+                    </Button>
+                  </span>
+                ) : null}
                 <input
+                  ref={fileInput}
                   type="file"
+                  hidden
+                  tabIndex={-1}
+                  aria-label={t('file')}
                   accept=".json,application/json"
                   disabled={busy}
                   onChange={(event) => {
                     const file = event.target.files?.[0];
+                    event.target.value = '';
                     if (!file) return;
                     void act(async () => {
                       if (file.size > 16 * 1024 * 1024) throw new Error(t('tooLarge'));
                       setEnvelope(JSON.parse(await file.text()));
+                      setFileName(file.name);
                       setPreview(null);
                       setSelected([]);
                     });
                   }}
                 />
-              </label>
+              </div>
               <Button
                 className="self-start"
                 size="compact"
@@ -375,13 +443,7 @@ export function VaultSettingsPage() {
                     label={`${t(entry.domain)} · ${t(entry.changed ? 'changed' : 'unchanged')}`}
                     disabled={busy || !entry.available}
                     checked={selected.includes(entry.domain)}
-                    onToggle={() =>
-                      setSelected((values) =>
-                        values.includes(entry.domain)
-                          ? values.filter((domain) => domain !== entry.domain)
-                          : [...values, entry.domain],
-                      )
-                    }
+                    onToggle={() => toggleDomain(entry.domain)}
                   />
                   {entry.warnings.map((warning) => (
                     <p key={warning} className="mt-1 text-caption text-muted-foreground">
@@ -600,6 +662,7 @@ export function VaultSettingsPage() {
                       const result = await vault.download(password);
                       setEtag(result.etag);
                       setEnvelope(result.envelope);
+                      setFileName(null);
                       setPreview(null);
                       setSelected([]);
                       setMessage(t(result.envelope ? 'downloaded' : 'remoteEmpty'));

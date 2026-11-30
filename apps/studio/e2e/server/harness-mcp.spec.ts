@@ -88,6 +88,7 @@ test('reviews an MCP server, completes local OAuth and pins its role selection',
     await expect(page.getByText(/Connection checked at/)).toBeVisible();
     expect(fixture.mcpCalls).toBe(0);
     await page.goto(`${corral.server.url}/settings/harness?projectId=default`);
+    await page.getByRole('button', { name: 'New Harness', exact: true }).click();
     await page.getByLabel('Harness name', { exact: true }).fill('MCP writer');
     await page.getByRole('combobox', { name: 'Policy', exact: true }).click();
     await page.getByRole('option', { name: 'Trusted native extensions', exact: true }).click();
@@ -97,6 +98,7 @@ test('reviews an MCP server, completes local OAuth and pins its role selection',
     await page.getByRole('button', { name: /^Local docs/ }).click();
     await page.getByRole('link', { name: 'Connect a Harness', exact: true }).click();
     await page.getByRole('button', { name: 'MCP writer · r1', exact: true }).click();
+    await page.getByRole('tab', { name: 'MCP servers', exact: true }).click();
     await page
       .getByRole('combobox', { name: 'Select MCP servers for this Harness', exact: true })
       .click();

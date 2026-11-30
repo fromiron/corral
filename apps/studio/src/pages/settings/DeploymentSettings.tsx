@@ -1,10 +1,17 @@
 import type { HarnessApi } from '@corral/client';
 import { type ProjectToolConfigRevision, RegisteredDeployment } from '@corral/contracts';
-import { Button, fontWeights, Input, Textarea } from '@corral/react/design-kit';
-import { useState } from 'react';
+import { Button, Input, Textarea } from '@corral/react/design-kit';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { projectToolValues } from './projectToolValues.ts';
+import {
+  SettingsFormDialog,
+  SettingsListHead,
+  SettingsRow,
+  SettingsRowActions,
+  SettingsRowRemove,
+} from './SettingsRow.tsx';
 
 const empty = {
   id: '',
@@ -29,11 +36,13 @@ export function DeploymentSettings({
   const t = useTranslations('Deployment');
   const [draft, setDraft] = useState(empty);
   const [editing, setEditing] = useState<string | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const add = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const run = useSettingsTask(`project-deployments:${projectId}`);
-  useSettingsForm({
+  const confirmLeave = useSettingsForm({
     dirty: JSON.stringify(draft) !== JSON.stringify(empty),
     pending: busy,
     save: saveDraft,
@@ -83,19 +92,43 @@ export function DeploymentSettings({
       ]);
     });
   }
+  async function submitDialog() {
+    if (await saveDraft()) setDialogOpen(false);
+  }
+  async function closeDialog() {
+    if (busy || !(await confirmLeave())) return;
+    setDialogOpen(false);
+    setDraft(empty);
+    setEditing(null);
+    setError('');
+  }
+  const deployments = config?.deployments ?? [];
   return (
     <section className="flex flex-col gap-3" aria-label={t('settingsTitle')}>
-      <h4 style={{ fontVariationSettings: fontWeights.semibold }}>{t('settingsTitle')}</h4>
-      {(config?.deployments ?? []).map((profile) => (
-        <div key={profile.id} className="settings-surface flex flex-col gap-2">
-          <p className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
-            {profile.name} · {profile.environment}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="tertiary"
-              disabled={busy}
-              onClick={() => {
+      <SettingsListHead
+        title={t('settingsTitle')}
+        addLabel={t('add')}
+        addRef={add}
+        onAdd={() => {
+          setError('');
+          setNotice('');
+          setEditing(null);
+          setDraft(empty);
+          setDialogOpen(true);
+        }}
+      />
+      {deployments.length ? (
+        <ul
+          aria-label={t('settingsTitle')}
+          className="settings-list divide-y divide-border overflow-hidden"
+        >
+          {deployments.map((profile) => (
+            <DeploymentRow
+              key={profile.id}
+              profile={profile}
+              busy={busy}
+              onEdit={() => {
+                setError('');
                 setEditing(profile.id);
                 setDraft({
                   id: profile.id,
@@ -106,89 +139,17 @@ export function DeploymentSettings({
                   envRefs: profile.envRefs.join(', '),
                   seconds: String(profile.timeoutMs / 1000),
                 });
+                setDialogOpen(true);
               }}
-            >
-              {t('edit')}
-            </Button>
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() =>
-                void work(() =>
-                  save((config?.deployments ?? []).filter((item) => item.id !== profile.id)),
-                )
-              }
-            >
-              {t('remove')}
-            </Button>
-          </div>
-        </div>
-      ))}
-      <fieldset disabled={busy} className="settings-surface flex flex-col gap-3">
-        <legend className="mb-3" style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t('configure')}
-        </legend>
-        {(['id', 'name', 'environment', 'envRefs'] as const).map((key) => (
-          <label key={key} className="flex flex-col gap-1 text-body">
-            {t(key)}
-            <Input
-              name={key}
-              value={draft[key]}
-              disabled={key === 'id' && editing !== null}
-              onChange={(event) => setDraft((draft) => ({ ...draft, [key]: event.target.value }))}
-            />
-          </label>
-        ))}
-        <p className="text-caption text-muted-foreground">{t('envHint')}</p>
-        {(['argv', 'readbackArgv'] as const).map((key) => (
-          <label key={key} className="flex flex-col gap-1 text-body">
-            {t(key)}
-            <Textarea
-              rows={3}
-              value={draft[key]}
-              onChange={(event) => setDraft((draft) => ({ ...draft, [key]: event.target.value }))}
-            />
-          </label>
-        ))}
-        <p className="text-caption text-muted-foreground">{t('argvHint')}</p>
-        <p className="text-caption text-muted-foreground">{t('readbackHint')}</p>
-        <label className="flex flex-col gap-1 text-body">
-          {t('timeout')}
-          <Input
-            type="number"
-            min={1}
-            max={1800}
-            value={draft.seconds}
-            onChange={(event) => setDraft((draft) => ({ ...draft, seconds: event.target.value }))}
-          />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            disabled={
-              !draft.id.trim() ||
-              !draft.name.trim() ||
-              !draft.environment.trim() ||
-              !draft.argv.trim() ||
-              !draft.readbackArgv.trim()
-            }
-            onClick={() => void saveDraft()}
-          >
-            {t('save')}
-          </Button>
-          {editing || JSON.stringify(draft) !== JSON.stringify(empty) ? (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setDraft(empty);
-                setEditing(null);
+              onRemove={() => {
+                add.current?.focus();
+                void work(() => save(deployments.filter((item) => item.id !== profile.id)));
               }}
-            >
-              {t('cancel')}
-            </Button>
-          ) : null}
-        </div>
-      </fieldset>
-      {error ? (
+            />
+          ))}
+        </ul>
+      ) : null}
+      {error && !dialogOpen ? (
         <p role="alert" className="text-body text-danger">
           {error}
         </p>
@@ -198,6 +159,100 @@ export function DeploymentSettings({
           {notice}
         </p>
       ) : null}
+      {dialogOpen ? (
+        <SettingsFormDialog
+          title={editing ? t('editTitle', { name: draft.name || editing }) : t('add')}
+          busy={busy}
+          error={error}
+          cancelLabel={t('cancel')}
+          submitLabel={t('save')}
+          submitDisabled={
+            !draft.id.trim() ||
+            !draft.name.trim() ||
+            !draft.environment.trim() ||
+            !draft.argv.trim() ||
+            !draft.readbackArgv.trim()
+          }
+          {...(editing ? {} : { returnFocus: add })}
+          onClose={() => void closeDialog()}
+          onSubmit={() => void submitDialog()}
+        >
+          {(['id', 'name', 'environment', 'envRefs'] as const).map((key) => (
+            <label key={key} className="flex flex-col gap-1">
+              {t(key)}
+              <Input
+                name={key}
+                value={draft[key]}
+                disabled={key === 'id' && editing !== null}
+                onChange={(event) => setDraft((draft) => ({ ...draft, [key]: event.target.value }))}
+              />
+            </label>
+          ))}
+          <p className="text-caption text-muted-foreground">{t('envHint')}</p>
+          {(['argv', 'readbackArgv'] as const).map((key) => (
+            <label key={key} className="flex flex-col gap-1">
+              {t(key)}
+              <Textarea
+                rows={3}
+                value={draft[key]}
+                onChange={(event) => setDraft((draft) => ({ ...draft, [key]: event.target.value }))}
+              />
+            </label>
+          ))}
+          <p className="text-caption text-muted-foreground">{t('argvHint')}</p>
+          <p className="text-caption text-muted-foreground">{t('readbackHint')}</p>
+          <label className="flex flex-col gap-1">
+            {t('timeout')}
+            <Input
+              type="number"
+              min={1}
+              max={1800}
+              value={draft.seconds}
+              onChange={(event) => setDraft((draft) => ({ ...draft, seconds: event.target.value }))}
+            />
+          </label>
+        </SettingsFormDialog>
+      ) : null}
     </section>
+  );
+}
+
+function DeploymentRow({
+  profile,
+  busy,
+  onEdit,
+  onRemove,
+}: {
+  profile: RegisteredDeployment;
+  busy: boolean;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  const t = useTranslations('Deployment');
+  const [open, setOpen] = useState(false);
+  return (
+    <SettingsRow
+      name={profile.name}
+      meta={profile.environment}
+      open={open}
+      onToggle={() => setOpen(!open)}
+    >
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-caption">
+        <dt className="text-muted-foreground">{t('deployCommand')}</dt>
+        <dd className="break-all font-mono">{profile.argv.join(' ')}</dd>
+        <dt className="text-muted-foreground">{t('readbackCommand')}</dt>
+        <dd className="break-all font-mono">{profile.readbackArgv.join(' ')}</dd>
+        <dt className="text-muted-foreground">{t('credentials')}</dt>
+        <dd className="break-all font-mono">
+          {profile.envRefs.length ? profile.envRefs.join(', ') : t('none')}
+        </dd>
+      </dl>
+      <SettingsRowActions>
+        <Button variant="tertiary" size="compact" disabled={busy} onClick={onEdit}>
+          {t('edit')}
+        </Button>
+        <SettingsRowRemove label={t('remove')} disabled={busy} onClick={onRemove} />
+      </SettingsRowActions>
+    </SettingsRow>
   );
 }

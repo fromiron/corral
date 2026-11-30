@@ -8,7 +8,7 @@ import { DeploymentSettings } from './DeploymentSettings.tsx';
 
 vi.mock('use-intl', () => ({ useTranslations: () => (key: string) => key }));
 vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
-  useSettingsForm: vi.fn(),
+  useSettingsForm: () => async () => true,
   useSettingsTask: () => async (task: () => Promise<unknown>) => task(),
 }));
 const cleanups: (() => Promise<void>)[] = [];
@@ -17,8 +17,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('saves deployment edits only on request and preserves existing project tools', async () => {
+it('opens no empty deployment form, and saves an edit from the dialog its row opens, keeping the other project tools', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   const deployment = {
     id: 'preview',
     name: 'Preview',
@@ -67,8 +72,11 @@ it('saves deployment edits only on request and preserves existing project tools'
       (button) => button.textContent === key,
     );
   expect(saveProjectTools).not.toHaveBeenCalled();
+  expect(document.body.querySelector('input[name=environment]')).toBeNull();
+  const row = container.querySelector<HTMLButtonElement>('li button[aria-expanded]');
+  await act(async () => row?.click());
   await act(async () => button('edit')?.click());
-  const environment = container.querySelector<HTMLInputElement>('input[name=environment]');
+  const environment = document.body.querySelector<HTMLInputElement>('input[name=environment]');
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   if (!setter || !environment) throw new Error('Environment input missing');
   await act(async () => {
@@ -76,7 +84,10 @@ it('saves deployment edits only on request and preserves existing project tools'
     environment.dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(saveProjectTools).not.toHaveBeenCalled();
-  await act(async () => button('save')?.click());
+  const save = [
+    ...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+  ].find((candidate) => candidate.textContent === 'save');
+  await act(async () => save?.click());
   expect(saveProjectTools).toHaveBeenCalledWith(
     'project',
     3,
@@ -89,4 +100,5 @@ it('saves deployment edits only on request and preserves existing project tools'
     }),
   );
   expect(onChange).toHaveBeenCalledOnce();
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
 });

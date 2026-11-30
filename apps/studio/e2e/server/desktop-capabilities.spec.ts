@@ -195,6 +195,7 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
   await closeSettings(page);
 
   await page.goto(`${capability.server.url}/settings/harness?projectId=default`);
+  await page.getByRole('button', { name: 'New Harness', exact: true }).click();
   await page.getByLabel('Harness name', { exact: true }).fill('Native integration work');
   await page.getByRole('combobox', { name: 'Policy', exact: true }).click();
   await page.getByRole('option', { name: 'Trusted native extensions', exact: true }).click();

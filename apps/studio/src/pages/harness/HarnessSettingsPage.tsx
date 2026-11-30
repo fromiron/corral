@@ -12,15 +12,23 @@ import { toolDescriptorHash } from '@corral/core';
 import {
   Button,
   Checkbox,
+  CheckboxGroup,
+  CheckboxItem,
   cn,
   fontWeights,
   Input,
   Select,
   Switch,
+  TabItem,
+  TabPanel,
+  Tabs,
+  TabsList,
   Textarea,
+  tabStripItem,
+  tabStripList,
 } from '@corral/react/design-kit';
-import { Link } from '@tanstack/react-router';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Plus } from '@corral/react/icons';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { CHOSEN_BUTTON_ROW } from '../../workbench/chosenRow.ts';
@@ -65,6 +73,8 @@ const bindingOf = (profile: HarnessProfileRevision) => ({
 });
 
 type SelectionKey = 'checkIds' | 'lspServerIds' | 'mcpServerIds';
+type ChoiceTab = 'skills' | 'hooks' | 'mcp';
+const CHOICE_TABS: ChoiceTab[] = ['skills', 'hooks', 'mcp'];
 
 export function HarnessPreviewView({ preview }: { preview: HarnessPreview }) {
   const t = useTranslations('Harness');
@@ -166,6 +176,10 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
   } | null>(null);
   const projectTools = toolsState && toolsState.projectId === projectId ? toolsState.value : null;
   const [selected, setSelected] = useState<HarnessProfileRevision | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [tab, setTab] = useState<ChoiceTab>('skills');
+  const focusName = useRef(false);
+  const skillIds = useId();
   const pendingOperation = useSettingsCommand<{ json: string; id: string }>(
     `harness-publish:${selected?.profileId ?? 'new'}`,
   );
@@ -257,14 +271,17 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
     }
   }
   async function choose(next: HarnessProfileRevision | null, saved = false) {
-    if (!saved && !(await confirmLeave())) return;
+    if (!saved && !(await confirmLeave())) return false;
     setSelected(next);
+    setDrafting(false);
+    if (!saved) setTab('skills');
     setProfile(next ?? emptyProfile());
     setChoosing({});
     setToolNames((next ?? emptyProfile()).allowedTools.join(', '));
     setCommands(next?.startupCommands.join('\n') ?? '');
     setPreview(null);
     setNotice('');
+    return true;
   }
   function selectResource(
     resourceHash: string,
@@ -380,6 +397,132 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
     Boolean(projectId) &&
     selected !== null &&
     JSON.stringify({ ...selected, ...pendingProfile }) === JSON.stringify(selected);
+  const selectionGroups = [
+    {
+      key: 'checkIds',
+      tool: 'run_check',
+      items: projectTools?.checks ?? [],
+      select: 'selectChecks',
+      hint: 'checkSelectionHint',
+      use: 'useCheck',
+      missing: 'unregisteredCheck',
+      empty: 'noProjectChecks',
+    },
+    {
+      key: 'lspServerIds',
+      tool: 'lsp_query',
+      items: projectTools?.lspServers ?? [],
+      select: 'selectLsp',
+      hint: 'lspSelectionHint',
+      use: 'useLsp',
+      missing: 'unregisteredLsp',
+      empty: 'noProjectLsp',
+    },
+    {
+      key: 'mcpServerIds',
+      tool: '',
+      items: projectTools?.mcpServers ?? [],
+      select: 'selectMcp',
+      hint: 'mcpSelectionHint',
+      use: 'useMcp',
+      missing: 'unregisteredMcp',
+      empty: 'noProjectMcp',
+    },
+  ] as const;
+  const selectionGroup = (group: (typeof selectionGroups)[number]) => (
+    <div key={group.key} className="flex flex-col gap-3">
+      {/* Three states, said as such (#80 SET-S03): absent inherits, an empty list
+          uses none, a list chooses. */}
+      <div className="settings-row">
+        <span>
+          <span className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
+            {t(group.select)}
+          </span>
+          <span className="mt-1 block text-caption text-muted-foreground">{t(group.hint)}</span>
+        </span>
+        <Select
+          label={t(group.select)}
+          className="shrink-0"
+          value={selectionMode(group.key)}
+          onValueChange={(mode) => {
+            setChoosing((current) => ({ ...current, [group.key]: mode === 'choose' }));
+            if (mode !== 'inherit' && group.tool)
+              setToolNames((current) =>
+                [...new Set([...current.split(/[\s,]+/).filter(Boolean), group.tool])].join(', '),
+              );
+            setProfile((current) => {
+              const next = { ...current };
+              if (mode === 'inherit') delete next[group.key];
+              else if (mode === 'none') next[group.key] = [];
+              else next[group.key] = current[group.key] ?? [];
+              return next;
+            });
+          }}
+          options={[
+            { value: 'inherit', label: t('selectionInherit') },
+            { value: 'none', label: t('selectionNone') },
+            { value: 'choose', label: t('selectionChoose') },
+          ]}
+        />
+      </div>
+      {selectionMode(group.key) === 'choose' ? (
+        <div className="flex flex-col gap-3">
+          {group.items.map((item) => (
+            <div key={item.id} className="settings-row">
+              <Checkbox
+                label={t(group.use, { name: item.name })}
+                checked={profile[group.key]?.includes(item.id) ?? false}
+                onToggle={() => {
+                  const checked = !(profile[group.key]?.includes(item.id) ?? false);
+                  setProfile((current) => ({
+                    ...current,
+                    [group.key]: checked
+                      ? [...(current[group.key] ?? []), item.id]
+                      : (current[group.key] ?? []).filter((id) => id !== item.id),
+                  }));
+                }}
+              />
+            </div>
+          ))}
+          {profile[group.key]
+            ?.filter((id) => !group.items.some((item) => item.id === id))
+            .map((id) => (
+              <div key={id} className="settings-row">
+                <Checkbox
+                  label={t(group.missing, { id })}
+                  checked
+                  onToggle={() =>
+                    setProfile((current) => ({
+                      ...current,
+                      [group.key]: current[group.key]?.filter((value) => value !== id),
+                    }))
+                  }
+                />
+              </div>
+            ))}
+          {!group.items.length ? (
+            <p className="text-caption text-muted-foreground">{t(group.empty)}</p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+  const resourcesHolding = (entriesOf: (resource: HarnessResourceView) => string[]) =>
+    resources.filter((resource) =>
+      entriesOf(resource).some((entry) => visibleEntry(resource.hash, entry)),
+    );
+  const skillResources = resourcesHolding((resource) =>
+    resource.skills.map((skill) => skill.entry),
+  );
+  const extensionResources = resourcesHolding((resource) => resource.extensions);
+  const resourceHeading = (resource: HarnessResourceView) => (
+    <p className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
+      {resource.skills.length + resource.extensions.length === 1
+        ? (entries.find((value) => value.resourceHash === resource.hash)?.name ?? resource.name)
+        : resource.name}{' '}
+      · {resource.version} · {resource.trustedAt ? t('trusted') : t('untrusted')}
+    </p>
+  );
   return (
     <SettingsLayout
       active="harness"
@@ -433,7 +576,16 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                     checked={archived}
                     onToggle={() => setArchived(!archived)}
                   />
-                  <Button variant="tertiary" onClick={() => choose(null)}>
+                  <Button
+                    variant="tertiary"
+                    className="ml-auto"
+                    onClick={async () => {
+                      if (!(await choose(null))) return;
+                      focusName.current = true;
+                      setDrafting(true);
+                    }}
+                  >
+                    <Plus size={16} />
                     {t('newProfile')}
                   </Button>
                 </div>
@@ -469,482 +621,432 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                     ))}
                 </ul>
               </div>
-              {selected ? (
-                <div className="flex flex-col gap-3">
-                  {meta && selected.revision !== meta.revision ? (
-                    <p className="text-body">
-                      {selected.name} · r{selected.revision}
-                    </p>
+              {selected || drafting ? (
+                <>
+                  {selected ? (
+                    <div className="flex flex-col gap-3">
+                      {meta && selected.revision !== meta.revision ? (
+                        <p className="text-body">
+                          {selected.name} · r{selected.revision}
+                        </p>
+                      ) : null}
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="tertiary"
+                          onClick={() => {
+                            setSelected(null);
+                            setDrafting(true);
+                            setProfile({
+                              ...profileInput(profile),
+                              name: r('copyName', { name: profile.name }),
+                            });
+                            setPreview(null);
+                          }}
+                        >
+                          {r('copy')}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          onClick={() => {
+                            if (!meta) return;
+                            const save = () =>
+                              void work(async () => {
+                                await api.archiveProfile(
+                                  meta.profileId,
+                                  meta.managementRevision,
+                                  !meta.archivedAt,
+                                  operationId(),
+                                );
+                                setProfiles(await api.profileManagement());
+                              });
+                            if (meta.archivedAt) save();
+                            else confirmation.request(r('archiveConfirm'), save);
+                          }}
+                        >
+                          {r(meta?.archivedAt ? 'restore' : 'archive')}
+                        </Button>
+                      </div>
+                      {meta?.usages.length ? (
+                        <section
+                          aria-label={r('usages')}
+                          className="text-caption text-muted-foreground"
+                        >
+                          <p>{r('usages')}</p>
+                          {meta.usages.map((usage) => (
+                            <div key={usage.id}>
+                              <p>
+                                {t(usage.scope)}
+                                {usage.scope === 'personal'
+                                  ? ''
+                                  : ` · ${usage.name || (usage.id === 'project:default' ? projectsText('defaultName') : r('usageUnknownProject'))}`}{' '}
+                                · r{usage.revision}
+                              </p>
+                              <details>
+                                <summary>{r('usageDiagnostics')}</summary>
+                                <code className="select-all break-all">{usage.id}</code>
+                              </details>
+                            </div>
+                          ))}
+                        </section>
+                      ) : null}
+                    </div>
                   ) : null}
                   <div className="flex flex-wrap gap-2">
                     <Button
                       variant="tertiary"
-                      onClick={() => {
-                        setSelected(null);
-                        setProfile({
-                          ...profileInput(profile),
-                          name: r('copyName', { name: profile.name }),
-                        });
-                        setPreview(null);
-                      }}
+                      disabled={!canPreview}
+                      onClick={() =>
+                        selected &&
+                        projectId &&
+                        canPreview &&
+                        void work(async () =>
+                          setPreview(await api.preview(bindingOf(selected), projectId)),
+                        )
+                      }
                     >
-                      {r('copy')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        if (!meta) return;
-                        const save = () =>
-                          void work(async () => {
-                            await api.archiveProfile(
-                              meta.profileId,
-                              meta.managementRevision,
-                              !meta.archivedAt,
-                              operationId(),
-                            );
-                            setProfiles(await api.profileManagement());
-                          });
-                        if (meta.archivedAt) save();
-                        else confirmation.request(r('archiveConfirm'), save);
-                      }}
-                    >
-                      {r(meta?.archivedAt ? 'restore' : 'archive')}
+                      {t('preview')}
                     </Button>
                   </div>
-                  {meta?.usages.length ? (
-                    <section
-                      aria-label={r('usages')}
-                      className="text-caption text-muted-foreground"
-                    >
-                      <p>{r('usages')}</p>
-                      {meta.usages.map((usage) => (
-                        <div key={usage.id}>
-                          <p>
-                            {t(usage.scope)}
-                            {usage.scope === 'personal'
-                              ? ''
-                              : ` · ${usage.name || (usage.id === 'project:default' ? projectsText('defaultName') : r('usageUnknownProject'))}`}{' '}
-                            · r{usage.revision}
-                          </p>
-                          <details>
-                            <summary>{r('usageDiagnostics')}</summary>
-                            <code className="select-all break-all">{usage.id}</code>
-                          </details>
-                        </div>
-                      ))}
-                    </section>
+                  {selected && !canPreview && projectId ? (
+                    <p className="text-caption text-muted-foreground">{t('saveBeforePreview')}</p>
                   ) : null}
-                </div>
-              ) : null}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="tertiary"
-                  disabled={!canPreview}
-                  onClick={() =>
-                    selected &&
-                    projectId &&
-                    canPreview &&
-                    void work(async () =>
-                      setPreview(await api.preview(bindingOf(selected), projectId)),
-                    )
-                  }
-                >
-                  {t('preview')}
-                </Button>
-              </div>
-              {selected && !canPreview && projectId ? (
-                <p className="text-caption text-muted-foreground">{t('saveBeforePreview')}</p>
-              ) : null}
-              {preview && canPreview ? <HarnessPreviewView preview={preview} /> : null}
-              <section className="settings-row">
-                <div>
-                  <h3>{t('name')}</h3>
-                </div>
-                <Input
-                  className="sm:w-72"
-                  aria-label={t('name')}
-                  value={profile.name}
-                  onChange={(e) => setProfile({ ...profile, name: e.target.value })}
-                />
-              </section>
-              <section className="settings-row">
-                <div>
-                  <h3>{t('policy')}</h3>
-                </div>
-                <Select
-                  label={t('policy')}
-                  value={profile.policy}
-                  disabled={busy}
-                  className="h-9 w-full sm:w-72"
-                  onValueChange={(value) => {
-                    setProfile({ ...profile, policy: value });
-                    setPreview(null);
-                  }}
-                  options={[
-                    { value: 'strict', label: t('strict') },
-                    { value: 'trusted-native', label: t('trusted-native') },
-                  ]}
-                />
-              </section>
-              {profile.policy === 'trusted-native' ? (
-                <p className="text-body text-warning">{t('nativeWarning')}</p>
-              ) : null}
-              <nav className="flex flex-wrap gap-2">
-                <Button variant="tertiary" render={<Link {...navigation.link('skills')} />}>
-                  {r('skills')}
-                </Button>
-                <Button variant="tertiary" render={<Link {...navigation.link('hooks')} />}>
-                  {r('hooks')}
-                </Button>
-                <Button variant="tertiary" render={<Link {...navigation.link('mcp')} />}>
-                  {r('mcp')}
-                </Button>
-              </nav>
-              {resources
-                .filter((resource) =>
-                  [...resource.skills.map((skill) => skill.entry), ...resource.extensions].some(
-                    (entry) => visibleEntry(resource.hash, entry),
-                  ),
-                )
-                .map((resource) => (
-                  <div key={resource.hash} className="flex flex-col gap-3">
-                    <p
+                  {preview && canPreview ? <HarnessPreviewView preview={preview} /> : null}
+                  <section className="settings-row">
+                    <div>
+                      <h3>{t('name')}</h3>
+                    </div>
+                    <Input
+                      ref={(field) => {
+                        if (!field || !focusName.current) return;
+                        focusName.current = false;
+                        field.focus();
+                      }}
+                      className="sm:w-72"
+                      aria-label={t('name')}
+                      value={profile.name}
+                      onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+                    />
+                  </section>
+                  <section className="settings-row">
+                    <div>
+                      <h3>{t('policy')}</h3>
+                    </div>
+                    <Select
+                      label={t('policy')}
+                      value={profile.policy}
+                      disabled={busy}
+                      className="h-9 w-full sm:w-72"
+                      onValueChange={(value) => {
+                        setProfile({ ...profile, policy: value });
+                        setPreview(null);
+                      }}
+                      options={[
+                        { value: 'strict', label: t('strict') },
+                        { value: 'trusted-native', label: t('trusted-native') },
+                      ]}
+                    />
+                  </section>
+                  {profile.policy === 'trusted-native' ? (
+                    <p className="text-body text-warning">{t('nativeWarning')}</p>
+                  ) : null}
+                  <Tabs
+                    value={tab}
+                    onValueChange={(value) => setTab(value as ChoiceTab)}
+                    className="@container flex min-w-0 flex-col gap-4"
+                  >
+                    <TabsList
+                      aria-label={t('resources')}
+                      className={cn(tabStripList, 'self-start')}
+                    >
+                      {CHOICE_TABS.map((value) => (
+                        <TabItem
+                          key={value}
+                          value={value}
+                          label={r(value)}
+                          className={tabStripItem}
+                        />
+                      ))}
+                    </TabsList>
+                    <TabPanel value="skills" className="flex min-w-0 flex-col gap-4">
+                      <fieldset className="flex min-w-0 flex-col gap-3">
+                        <legend
+                          className="mb-3 text-body"
+                          style={{ fontVariationSettings: fontWeights.semibold }}
+                        >
+                          {t('skillChoices')}
+                        </legend>
+                        {skillResources.length ? (
+                          skillResources.map((resource, resourceIndex) => (
+                            <div key={resource.hash} className="flex flex-col gap-3">
+                              {resourceHeading(resource)}
+                              {resource.skills
+                                .filter((skill) => visibleEntry(resource.hash, skill.entry))
+                                .map((skill, skillIndex) => {
+                                  const selection = profile.resources.find(
+                                    (r) =>
+                                      r.resourceHash === resource.hash && r.entry === skill.entry,
+                                  );
+                                  const descriptionId = `${skillIds}${resourceIndex}-${skillIndex}`;
+                                  return (
+                                    <div key={skill.entry} className="flex flex-col gap-3">
+                                      <div className="settings-row flex-col items-start gap-1">
+                                        <CheckboxGroup
+                                          checkedIndices={new Set(selection ? [0] : [])}
+                                          className="w-fit min-w-0"
+                                        >
+                                          <CheckboxItem
+                                            index={0}
+                                            label={
+                                              entries.find(
+                                                (e) =>
+                                                  e.resourceHash === resource.hash &&
+                                                  e.entry === skill.entry,
+                                              )?.name ?? skill.name
+                                            }
+                                            aria-describedby={
+                                              skill.description ? descriptionId : undefined
+                                            }
+                                            checked={!!selection}
+                                            disabled={!selection && !resource.trustedAt}
+                                            onToggle={() =>
+                                              selectResource(
+                                                resource.hash,
+                                                skill.entry,
+                                                selection
+                                                  ? null
+                                                  : {
+                                                      resourceHash: resource.hash,
+                                                      entry: skill.entry,
+                                                      kind: 'skill',
+                                                      required: false,
+                                                      skillMode: 'auto',
+                                                    },
+                                              )
+                                            }
+                                          />
+                                        </CheckboxGroup>
+                                        {skill.description ? (
+                                          <p
+                                            id={descriptionId}
+                                            className="line-clamp-2 text-caption text-muted-foreground"
+                                          >
+                                            {skill.description}
+                                          </p>
+                                        ) : null}
+                                        {entries.find(
+                                          (e) =>
+                                            e.resourceHash === resource.hash &&
+                                            e.entry === skill.entry,
+                                        )?.archivedAt ? (
+                                          <p className="text-caption text-warning">
+                                            {r('archivedSelected')}
+                                          </p>
+                                        ) : null}
+                                      </div>
+                                      {selection ? (
+                                        <section className="settings-row">
+                                          <div>
+                                            <h3>{t('skillMode', { name: skill.name })}</h3>
+                                          </div>
+                                          <Select
+                                            label={t('skillMode', { name: skill.name })}
+                                            value={selection.skillMode ?? 'auto'}
+                                            disabled={busy}
+                                            className="h-9 w-full sm:w-72"
+                                            onValueChange={(value) =>
+                                              selectResource(resource.hash, skill.entry, {
+                                                ...selection,
+                                                skillMode: value,
+                                              })
+                                            }
+                                            options={(
+                                              ['auto', 'explicit', 'mandatory'] as const
+                                            ).map((mode) => ({ value: mode, label: t(mode) }))}
+                                          />
+                                        </section>
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
+                            </div>
+                          ))
+                        ) : (
+                          <p className="text-body text-muted-foreground">{r('emptySkills')}</p>
+                        )}
+                        <p className="text-caption text-muted-foreground">{t('skillScripts')}</p>
+                      </fieldset>
+                    </TabPanel>
+                    <TabPanel value="hooks" className="flex min-w-0 flex-col gap-4">
+                      {extensionResources.length ? (
+                        extensionResources.map((resource) => (
+                          <div key={resource.hash} className="flex flex-col gap-3">
+                            {resourceHeading(resource)}
+                            {resource.extensions
+                              .filter((entry) => visibleEntry(resource.hash, entry))
+                              .map((entry) => {
+                                const selection = profile.resources.find(
+                                  (r) => r.resourceHash === resource.hash && r.entry === entry,
+                                );
+                                return (
+                                  <div key={entry} className="flex flex-col gap-3">
+                                    <div className="settings-row flex-col items-start gap-1">
+                                      <Checkbox
+                                        label={t('useExtension', {
+                                          name:
+                                            entries.find(
+                                              (e) =>
+                                                e.resourceHash === resource.hash &&
+                                                e.entry === entry,
+                                            )?.name ?? entry,
+                                        })}
+                                        checked={!!selection}
+                                        disabled={
+                                          !selection &&
+                                          (!resource.trustedAt || profile.policy === 'strict')
+                                        }
+                                        onToggle={() =>
+                                          selectResource(
+                                            resource.hash,
+                                            entry,
+                                            selection
+                                              ? null
+                                              : {
+                                                  resourceHash: resource.hash,
+                                                  entry,
+                                                  kind: 'extension',
+                                                  required: true,
+                                                },
+                                          )
+                                        }
+                                      />
+                                      {entries.find(
+                                        (e) =>
+                                          e.resourceHash === resource.hash && e.entry === entry,
+                                      )?.archivedAt ? (
+                                        <p className="text-caption text-warning">
+                                          {r('archivedSelected')}
+                                        </p>
+                                      ) : null}
+                                    </div>
+                                    {selection ? (
+                                      <div className="settings-row">
+                                        <Switch
+                                          label={t('required', {
+                                            name:
+                                              entries.find(
+                                                (value) =>
+                                                  value.resourceHash === resource.hash &&
+                                                  value.entry === entry,
+                                              )?.name ?? entry,
+                                          })}
+                                          checked={selection.required}
+                                          onToggle={() =>
+                                            selectResource(resource.hash, entry, {
+                                              ...selection,
+                                              required: !selection.required,
+                                            })
+                                          }
+                                        />
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                );
+                              })}
+                          </div>
+                        ))
+                      ) : (
+                        <p className="text-body text-muted-foreground">{r('emptyHooks')}</p>
+                      )}
+                    </TabPanel>
+                    <TabPanel value="mcp" keepMounted className="flex min-w-0 flex-col gap-4">
+                      {selectionGroups
+                        .filter((group) => group.key === 'mcpServerIds')
+                        .map(selectionGroup)}
+                      {projectId && projectTools && profile.policy === 'trusted-native' ? (
+                        <HarnessMcpTools
+                          key={`${projectId}:${projectTools.revision}:${selected?.profileId ?? 'new'}`}
+                          api={api}
+                          projectId={projectId}
+                          config={projectTools}
+                          selectedIds={profile.mcpServerIds ?? []}
+                          allowedTools={pendingProfile.allowedTools}
+                          onChange={(names) => {
+                            setToolNames(names.join(', '));
+                            setPreview(null);
+                          }}
+                        />
+                      ) : null}
+                    </TabPanel>
+                  </Tabs>
+                  {selectionGroups
+                    .filter((group) => group.key !== 'mcpServerIds')
+                    .map(selectionGroup)}
+                  <PermissionPolicyEditor
+                    value={profile.permissionPolicy}
+                    tools={preview?.snapshot.tools ?? []}
+                    names={pendingProfile.allowedTools}
+                    onChange={(permissionPolicy) =>
+                      setProfile((current) => ({ ...current, permissionPolicy }))
+                    }
+                  />
+                  <div className="settings-row flex-col items-start gap-1">
+                    <Switch
+                      label={t('codemode')}
+                      checked={pendingProfile.allowedTools.includes('codemode')}
+                      disabled={profile.policy !== 'trusted-native'}
+                      onToggle={() =>
+                        setToolNames(
+                          [
+                            ...pendingProfile.allowedTools.filter((name) => name !== 'codemode'),
+                            ...(pendingProfile.allowedTools.includes('codemode')
+                              ? []
+                              : ['codemode']),
+                          ].join(', '),
+                        )
+                      }
+                    />
+                    <p className="text-caption">{t('codemodeHint')}</p>
+                  </div>
+                  <section className="settings-surface flex flex-col gap-2">
+                    <h3
                       className="text-body"
                       style={{ fontVariationSettings: fontWeights.semibold }}
                     >
-                      {resource.skills.length + resource.extensions.length === 1
-                        ? (entries.find((value) => value.resourceHash === resource.hash)?.name ??
-                          resource.name)
-                        : resource.name}{' '}
-                      · {resource.version} · {resource.trustedAt ? t('trusted') : t('untrusted')}
-                    </p>
-                    {resource.skills
-                      .filter((skill) => visibleEntry(resource.hash, skill.entry))
-                      .map((skill) => {
-                        const selection = profile.resources.find(
-                          (r) => r.resourceHash === resource.hash && r.entry === skill.entry,
-                        );
-                        return (
-                          <div key={skill.entry} className="flex flex-col gap-3">
-                            <div className="settings-row flex-col items-start gap-1">
-                              <Checkbox
-                                label={t(
-                                  selection?.kind === 'extension' ? 'useExtension' : 'useSkill',
-                                  {
-                                    name:
-                                      entries.find(
-                                        (e) =>
-                                          e.resourceHash === resource.hash &&
-                                          e.entry === skill.entry,
-                                      )?.name ?? skill.name,
-                                  },
-                                )}
-                                checked={!!selection}
-                                disabled={!selection && !resource.trustedAt}
-                                onToggle={() =>
-                                  selectResource(
-                                    resource.hash,
-                                    skill.entry,
-                                    selection
-                                      ? null
-                                      : {
-                                          resourceHash: resource.hash,
-                                          entry: skill.entry,
-                                          kind: 'skill',
-                                          required: false,
-                                          skillMode: 'auto',
-                                        },
-                                  )
-                                }
-                              />
-                              <p className="text-caption">{skill.description}</p>
-                              {entries.find(
-                                (e) => e.resourceHash === resource.hash && e.entry === skill.entry,
-                              )?.archivedAt ? (
-                                <p className="text-caption text-warning">{r('archivedSelected')}</p>
-                              ) : null}
-                            </div>
-                            {selection ? (
-                              <section className="settings-row">
-                                <div>
-                                  <h3>{t('skillMode', { name: skill.name })}</h3>
-                                </div>
-                                <Select
-                                  label={t('skillMode', { name: skill.name })}
-                                  value={selection.skillMode ?? 'auto'}
-                                  disabled={busy}
-                                  className="h-9 w-full sm:w-72"
-                                  onValueChange={(value) =>
-                                    selectResource(resource.hash, skill.entry, {
-                                      ...selection,
-                                      skillMode: value,
-                                    })
-                                  }
-                                  options={(['auto', 'explicit', 'mandatory'] as const).map(
-                                    (mode) => ({ value: mode, label: t(mode) }),
-                                  )}
-                                />
-                              </section>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    {resource.extensions
-                      .filter((entry) => visibleEntry(resource.hash, entry))
-                      .map((entry) => {
-                        const selection = profile.resources.find(
-                          (r) => r.resourceHash === resource.hash && r.entry === entry,
-                        );
-                        return (
-                          <div key={entry} className="flex flex-col gap-3">
-                            <div className="settings-row flex-col items-start gap-1">
-                              <Checkbox
-                                label={t('useExtension', {
-                                  name:
-                                    entries.find(
-                                      (e) => e.resourceHash === resource.hash && e.entry === entry,
-                                    )?.name ?? entry,
-                                })}
-                                checked={!!selection}
-                                disabled={
-                                  !selection && (!resource.trustedAt || profile.policy === 'strict')
-                                }
-                                onToggle={() =>
-                                  selectResource(
-                                    resource.hash,
-                                    entry,
-                                    selection
-                                      ? null
-                                      : {
-                                          resourceHash: resource.hash,
-                                          entry,
-                                          kind: 'extension',
-                                          required: true,
-                                        },
-                                  )
-                                }
-                              />
-                              {entries.find(
-                                (e) => e.resourceHash === resource.hash && e.entry === entry,
-                              )?.archivedAt ? (
-                                <p className="text-caption text-warning">{r('archivedSelected')}</p>
-                              ) : null}
-                            </div>
-                            {selection ? (
-                              <div className="settings-row">
-                                <Switch
-                                  label={t('required', {
-                                    name:
-                                      entries.find(
-                                        (value) =>
-                                          value.resourceHash === resource.hash &&
-                                          value.entry === entry,
-                                      )?.name ?? entry,
-                                  })}
-                                  checked={selection.required}
-                                  onToggle={() =>
-                                    selectResource(resource.hash, entry, {
-                                      ...selection,
-                                      required: !selection.required,
-                                    })
-                                  }
-                                />
-                              </div>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                  </div>
-                ))}
-              <p className="text-caption text-muted-foreground">{t('skillScripts')}</p>
-              {(
-                [
-                  {
-                    key: 'checkIds',
-                    tool: 'run_check',
-                    items: projectTools?.checks ?? [],
-                    select: 'selectChecks',
-                    hint: 'checkSelectionHint',
-                    use: 'useCheck',
-                    missing: 'unregisteredCheck',
-                    empty: 'noProjectChecks',
-                  },
-                  {
-                    key: 'lspServerIds',
-                    tool: 'lsp_query',
-                    items: projectTools?.lspServers ?? [],
-                    select: 'selectLsp',
-                    hint: 'lspSelectionHint',
-                    use: 'useLsp',
-                    missing: 'unregisteredLsp',
-                    empty: 'noProjectLsp',
-                  },
-                  {
-                    key: 'mcpServerIds',
-                    tool: '',
-                    items: projectTools?.mcpServers ?? [],
-                    select: 'selectMcp',
-                    hint: 'mcpSelectionHint',
-                    use: 'useMcp',
-                    missing: 'unregisteredMcp',
-                    empty: 'noProjectMcp',
-                  },
-                ] as const
-              ).map((group) => (
-                <div key={group.key} className="flex flex-col gap-3">
-                  {/* Three states, said as such (#80 SET-S03): absent inherits, an empty list
-                      uses none, a list chooses. */}
-                  <div className="settings-row">
-                    <span>
-                      <span
-                        className="text-body"
-                        style={{ fontVariationSettings: fontWeights.semibold }}
-                      >
-                        {t(group.select)}
-                      </span>
-                      <span className="mt-1 block text-caption text-muted-foreground">
-                        {t(group.hint)}
-                      </span>
-                    </span>
-                    <Select
-                      label={t(group.select)}
-                      className="shrink-0"
-                      value={selectionMode(group.key)}
-                      onValueChange={(mode) => {
-                        setChoosing((current) => ({ ...current, [group.key]: mode === 'choose' }));
-                        if (mode !== 'inherit' && group.tool)
-                          setToolNames((current) =>
-                            [
-                              ...new Set([...current.split(/[\s,]+/).filter(Boolean), group.tool]),
-                            ].join(', '),
-                          );
-                        setProfile((current) => {
-                          const next = { ...current };
-                          if (mode === 'inherit') delete next[group.key];
-                          else if (mode === 'none') next[group.key] = [];
-                          else next[group.key] = current[group.key] ?? [];
-                          return next;
-                        });
-                      }}
-                      options={[
-                        { value: 'inherit', label: t('selectionInherit') },
-                        { value: 'none', label: t('selectionNone') },
-                        { value: 'choose', label: t('selectionChoose') },
-                      ]}
+                      {t('allowedTools')}
+                    </h3>
+                    <p className="text-caption text-muted-foreground">{t('toolsHint')}</p>
+                    <Textarea
+                      aria-label={t('allowedTools')}
+                      value={toolNames}
+                      onChange={(e) => setToolNames(e.target.value)}
+                      rows={3}
                     />
+                  </section>
+                  <section className="settings-surface flex flex-col gap-2">
+                    <h3
+                      className="text-body"
+                      style={{ fontVariationSettings: fontWeights.semibold }}
+                    >
+                      {t('commands')}
+                    </h3>
+                    <p className="text-caption text-muted-foreground">{t('commandsHint')}</p>
+                    <Textarea
+                      aria-label={t('commands')}
+                      value={commands}
+                      onChange={(e) => setCommands(e.target.value)}
+                      rows={2}
+                    />
+                  </section>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      disabled={!profile.name.trim() || (selected !== null && !dirty)}
+                      onClick={() => void saveProfile()}
+                    >
+                      {t('save')}
+                    </Button>
                   </div>
-                  {selectionMode(group.key) === 'choose' ? (
-                    <div className="flex flex-col gap-3">
-                      {group.items.map((item) => (
-                        <div key={item.id} className="settings-row">
-                          <Checkbox
-                            label={t(group.use, { name: item.name })}
-                            checked={profile[group.key]?.includes(item.id) ?? false}
-                            onToggle={() => {
-                              const checked = !(profile[group.key]?.includes(item.id) ?? false);
-                              setProfile((current) => ({
-                                ...current,
-                                [group.key]: checked
-                                  ? [...(current[group.key] ?? []), item.id]
-                                  : (current[group.key] ?? []).filter((id) => id !== item.id),
-                              }));
-                            }}
-                          />
-                        </div>
-                      ))}
-                      {profile[group.key]
-                        ?.filter((id) => !group.items.some((item) => item.id === id))
-                        .map((id) => (
-                          <div key={id} className="settings-row">
-                            <Checkbox
-                              label={t(group.missing, { id })}
-                              checked
-                              onToggle={() =>
-                                setProfile((current) => ({
-                                  ...current,
-                                  [group.key]: current[group.key]?.filter((value) => value !== id),
-                                }))
-                              }
-                            />
-                          </div>
-                        ))}
-                      {!group.items.length ? (
-                        <p className="text-caption text-muted-foreground">{t(group.empty)}</p>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-              {projectId && projectTools && profile.policy === 'trusted-native' ? (
-                <HarnessMcpTools
-                  key={`${projectId}:${projectTools.revision}:${selected?.profileId ?? 'new'}`}
-                  api={api}
-                  projectId={projectId}
-                  config={projectTools}
-                  selectedIds={profile.mcpServerIds ?? []}
-                  allowedTools={pendingProfile.allowedTools}
-                  onChange={(names) => {
-                    setToolNames(names.join(', '));
-                    setPreview(null);
-                  }}
-                />
+                </>
               ) : null}
-              <PermissionPolicyEditor
-                value={profile.permissionPolicy}
-                tools={preview?.snapshot.tools ?? []}
-                names={pendingProfile.allowedTools}
-                onChange={(permissionPolicy) =>
-                  setProfile((current) => ({ ...current, permissionPolicy }))
-                }
-              />
-              <div className="settings-row flex-col items-start gap-1">
-                <Switch
-                  label={t('codemode')}
-                  checked={pendingProfile.allowedTools.includes('codemode')}
-                  disabled={profile.policy !== 'trusted-native'}
-                  onToggle={() =>
-                    setToolNames(
-                      [
-                        ...pendingProfile.allowedTools.filter((name) => name !== 'codemode'),
-                        ...(pendingProfile.allowedTools.includes('codemode') ? [] : ['codemode']),
-                      ].join(', '),
-                    )
-                  }
-                />
-                <p className="text-caption">{t('codemodeHint')}</p>
-              </div>
-              <section className="settings-surface flex flex-col gap-2">
-                <h3 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
-                  {t('allowedTools')}
-                </h3>
-                <p className="text-caption text-muted-foreground">{t('toolsHint')}</p>
-                <Textarea
-                  aria-label={t('allowedTools')}
-                  value={toolNames}
-                  onChange={(e) => setToolNames(e.target.value)}
-                  rows={3}
-                />
-              </section>
-              <section className="settings-surface flex flex-col gap-2">
-                <h3 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
-                  {t('commands')}
-                </h3>
-                <p className="text-caption text-muted-foreground">{t('commandsHint')}</p>
-                <Textarea
-                  aria-label={t('commands')}
-                  value={commands}
-                  onChange={(e) => setCommands(e.target.value)}
-                  rows={2}
-                />
-              </section>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  disabled={!profile.name.trim() || (selected !== null && !dirty)}
-                  onClick={() => void saveProfile()}
-                >
-                  {t('save')}
-                </Button>
-              </div>
             </fieldset>
           </>
         )}
