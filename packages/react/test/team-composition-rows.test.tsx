@@ -255,6 +255,17 @@ describe('Team composition rows', () => {
     );
   });
 
+  it('does not repeat Final result before an output already named Final result', () => {
+    const d = template('adversarial-review');
+    const output = d.nodes.find((n) => n.type === 'output');
+    assert(output);
+    output.label = 'Final result';
+    d.nodes.push({ ...output, id: 'second', label: 'Final result 2', inputBindings: [] });
+    setup(d);
+    expect(node('output')).toHaveAccessibleName(/^Final result draft/);
+    expect(node('second')).toHaveAccessibleName(/^Final result 2 /);
+  });
+
   it('shows named outputs individually, including unconnected outputs, and links a disconnected seat to the graph', async () => {
     const d = template('adversarial-review');
     const output = d.nodes.find((n) => n.type === 'output');

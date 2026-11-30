@@ -177,7 +177,7 @@ function researchTeam(): DemoTemplate {
       {
         id: 'output',
         type: 'output',
-        label: 'Output',
+        label: 'Final result',
         inputBindings: [{ kind: 'task_output', name: 'draft', sourceNodeId: 'write' }],
         requireApproval: false,
       },

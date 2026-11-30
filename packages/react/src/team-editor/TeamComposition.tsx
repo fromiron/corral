@@ -669,7 +669,11 @@ export function TeamComposition({
           const node = nodes.get(output.nodeId);
           if (node?.type !== 'output') return null;
           const name =
-            roster.outputs.length === 1 ? c('finalResult') : c('namedResult', { name: node.label });
+            roster.outputs.length === 1
+              ? c('finalResult')
+              : [c('finalResult'), 'Final result'].some((word) => node.label.startsWith(word))
+                ? node.label
+                : c('namedResult', { name: node.label });
           const summary =
             output.connected &&
             output.bindings

@@ -37,7 +37,7 @@ const DEFAULT_OUTRIDER_PRINCIPLES =
 const ENGLISH_LABELS: TeamLabels = {
   loop: 'Review loop',
   decision: 'Review decision',
-  output: 'Output',
+  output: 'Final result',
 };
 
 export interface TeamDraft {

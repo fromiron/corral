@@ -250,7 +250,9 @@ describe('team editor', () => {
     await chooseWriting();
     let dialog = screen.getByRole('dialog', { name: 'Choose where to add the step' });
     expect(editor.getState().canUndo).toBe(false);
-    await user.click(within(dialog).getByRole('button', { name: /Agent 1.*[Ee]rror.*Output/ }));
+    await user.click(
+      within(dialog).getByRole('button', { name: /Agent 1.*[Ee]rror.*Final result/ }),
+    );
     expect(editor.getState().draft).toEqual(
       ok(addAgent(draft, writing, { kind: 'edge', edgeId: 'extra' })).draft,
     );
@@ -463,7 +465,7 @@ describe('team editor', () => {
     const settings = within(
       screen.getByRole('complementary', { name: messages.TeamEditor.inspector }),
     );
-    const fix = settings.getAllByRole('button', { name: /Output.*Join/i })[0];
+    const fix = settings.getAllByRole('button', { name: /Final result.*Join/i })[0];
     if (!fix) throw new Error('Missing Join location');
     await userEvent.click(fix);
     expect(canvasNode(chainToOutput.nodeId)).toHaveAttribute('aria-pressed', 'true');

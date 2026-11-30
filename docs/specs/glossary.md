@@ -33,6 +33,7 @@
 | 예약 실행 화면 | Automation / 자동화 | `/schedules`, `ScheduledPage` | 스케줄러 |
 | 프로젝트 대화 탭의 상태별 배치 | Needs attention / 확인 필요, Review / 검토, In progress / 진행 중, No run yet / 실행 전, Completed / 완료, Cancelled / 취소됨, Empty conversation / 빈 대화 | `sessionGroups` | Task status, To do, In review, Done |
 | 대화의 일이 끝났다고 볼 조건 목록 | Completion criteria / 완료 기준 | `WorkSession.criteria`, run input `criteria` | Definition of done, 체크리스트, 기준 충족, 한정사 없는 Criteria / 기준(팀 설정의 칸 이름으로) |
+| 새 템플릿과 새로 넣는 출력 단계의 기본 이름 | Final result / 최종 결과. 둘째부터는 번호를 붙인다(Final result 2). 단계의 종류 이름은 팔레트대로 Output이다 | `TeamTemplates.labels.output`, `TeamDraft.wording.labels.output` | 기본 이름으로서의 Output / 출력 |
 | 팀 실행에 주는 요청 글 | Request / 요청 | run input `brief`, `TeamEditor.fields.brief` | Brief, Run brief, 브리프, 지시문, 실행 지시문, 요청서 |
 | 샘플 데이터로 보이는 미구현 흐름 | Feature preview / 기능 미리보기 | `/preview`, `feature-preview` | 데모(시뮬레이션 실행과 구분) |
 | 프로젝트의 원본 폴더·Paddock 보기 | Environment / 환경 | 프로젝트 탭 `environment` | 작업 환경 설정 |
@@ -121,7 +122,7 @@ Loop와 편집기의 다른 단계 종류는 팔레트가 이름 옆에 뜻을 �
   - Decision: 국문이 판정·판단·결정으로 갈린다(그래프의 판단 노드, 검토의 판단, 승인의 결정이 섞인다).
   - 하위 실행 단위: child execution·helpers·sub-tasks·delegated tasks, 하위 실행·보조 실행·하위 작업·위임한 작업.
   - 기다리는 요청: Queued·queue, 대기열·대기 중·대기 요청. "Next request / 다음 요청"과의 경계가 정해지지 않았다.
-  - Output / 출력: 출력 노드, 실행의 Output 탭, 출력 계약, 검사·프로세스·터미널의 출력.
+  - Output / 출력: 출력 단계의 종류 이름, 실행의 Output 탭, 출력 계약, 검사·프로세스·터미널의 출력. 출력 단계의 기본 이름은 위 표의 최종 결과다.
   - Instructions: 역할의 프롬프트, 실행 단위에 보내는 지시, 프로젝트 지침.
   - `Docking.conversation`과 `Docking.chat`은 같은 값을 가진 두 키다.
   - 저장하지 않고 쓰는 자동 구성: 컴포저는 "Auto / 자동", 새 대화 만들기와 대화 메뉴는 "Default chat / 기본 대화"라고 부른다.

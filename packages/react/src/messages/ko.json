@@ -1739,7 +1739,7 @@
         "outriderPrinciples": "요청한 결과에 비춰 근거를 확인하고 구체적인 수정 의견을 제안하세요.",
         "loop": "검토 Loop",
         "decision": "검토 판정",
-        "output": "출력"
+        "output": "최종 결과"
       }
     },
     "noModelCall": "모델 호출 없음"
@@ -1793,7 +1793,7 @@
       "verifyLoop": "검증 Loop",
       "verifyDecision": "검증 판정",
       "join": "합류",
-      "output": "출력"
+      "output": "최종 결과"
     },
     "templates": {
       "starter": {
@@ -1809,7 +1809,7 @@
         },
         "nodes": {
           "agent_1": "에이전트 1",
-          "output_1": "출력"
+          "output_1": "최종 결과"
         }
       },
       "research-team": {
@@ -1845,7 +1845,7 @@
           "review": "검토자",
           "review_decision": "검토 판정",
           "approval": "최종 승인",
-          "output": "출력"
+          "output": "최종 결과"
         }
       },
       "implement-review": {

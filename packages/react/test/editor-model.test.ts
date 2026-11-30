@@ -579,3 +579,12 @@ describe('editing a role shared by two seats', () => {
     );
   });
 });
+
+it('names a new output step Final result, numbering the ones after it', () => {
+  const first = addNode(emptyDraft(), 'output');
+  const second = addNode(first.draft, 'output');
+  expect(second.draft.definition.nodes.map((node) => node.label)).toEqual([
+    'Final result',
+    'Final result 2',
+  ]);
+});
