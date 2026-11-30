@@ -1317,9 +1317,10 @@ export function createKeyValueCorralRepository(
     },
 
     async getRevision(corralId, definitionRevision) {
+      const current = read(corralId);
+      if (current && definitionRevision > current.definitionRevision) return null;
       const raw = store.getItem(revisionKey(corralId, definitionRevision));
       if (raw !== null) return StoredCorralDefinition.safeParse(safeJson(raw)).data ?? null;
-      const current = read(corralId);
       return current?.definitionRevision === definitionRevision
         ? (CorralDefinition.safeParse(current.definition).data ?? null)
         : null;

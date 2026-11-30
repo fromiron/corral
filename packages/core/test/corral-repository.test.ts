@@ -358,3 +358,20 @@ it('reads a session saved before the advisor setting as having it off', async ()
   expect([...store.data.values()].some((value) => value.includes('advisor'))).toBe(false);
   expect((await repo.getSession(made.session.sessionId))?.advisor).toBeNull();
 });
+
+it('does not read a revision whose save failed before the record was written', async () => {
+  const { store, repo } = setup();
+  const first = await repo.save({ definition: team(), expectedDefinitionRevision: null });
+  if (!first.ok) throw new Error(first.message);
+  const { corralId } = first.record;
+  const setItem = store.setItem.bind(store);
+  store.setItem = (key: string, value: string) => {
+    if (key.endsWith(corralId) && !key.includes('revision')) throw new Error('quota exceeded');
+    setItem(key, value);
+  };
+  const edited = { ...first.record.definition, name: 'Edited but not saved' };
+  const second = await repo.save({ definition: edited, expectedDefinitionRevision: 1 });
+  expect(second).toMatchObject({ ok: false, error: 'storage_unavailable' });
+  expect((await repo.get(corralId))?.definitionRevision).toBe(1);
+  expect(await repo.getRevision(corralId, 2)).toBeNull();
+});
