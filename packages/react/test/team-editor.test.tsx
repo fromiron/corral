@@ -58,6 +58,13 @@ it('names each palette step in a kit tooltip, not the browser title', async () =
   expect(tip).toHaveTextContent('Review · Passes the work or sends it back');
 });
 
+it('shows the Commands shortcut as this platform writes it, Ctrl and K off a Mac', () => {
+  renderEditor(emptyDraft());
+  const commands = screen.getByRole('button', { name: /^Commands/ });
+  expect(commands.textContent).toContain('Ctrl');
+  expect(commands.textContent).not.toContain('⌘');
+});
+
 function renderEditor(
   draft: EditorDraft,
   profiles?: { profileId: string; label: string; available: boolean }[],
