@@ -59,13 +59,6 @@
 | 사이드바 검색 칸이 대화 찾기가 아니라 명령까지 닿는 팔레트를 열지(NAV-04). 지금은 일부러 대화 찾기 방식으로 연다(`Sidebar.tsx`의 `openPalette({ mode: 'sessions' })`) | 지금대로 둔다 | 없음 |
 | worker의 `safe()`가 실패 JSON을 300자에서 잘라 리셋 시각을 잃는 경우를 고칠지. 실패 모드: 한도 오류인데 자동 다시 보내기가 생기지 않고 일반 실패로 끝난다(잃는 것은 없고 손으로 다시 보내면 된다). 가능성: 낮다(아주 긴 요청 ID나 감싼 오류). 비용: 작은 수정과 테스트 하나 | 하지 않는다 | 없음 |
 
-## 기다리는 것
-
-2026-11-28 현재 소유자가 커밋하지 않은 변경이 있는 파일이다. 커밋된 뒤에 그 항목을 시작한다.
-
-- `packages/core/src/repository/index.ts`, `packages/storage-sqlite/src/corral-repository.ts`와 두 파일의 테스트: A5의 2차.
-- `docs/specs/models-and-resources.md`: 이 계획은 고치지 않게 짰다. 모델 화면의 문장은 `model-connections.md`에 적는다. 고쳐야 하게 되면 기다린다.
-
 ## 1단계: 정직한 표시의 구멍
 
 | 묶음 | 담당 | 파일 | 관문 | 상태 |
@@ -154,7 +147,7 @@ A1·A2를 주 세션이 하는 동안 A3와 A5의 1차가 함께 돌 수 있다.
 | C2 설정의 기준 화면 | Fable | `PackageManager.tsx`, `ScopeLadder.tsx`와 기본 Harness 행 | 없음 | 만들고 병합했다 |
 | C3 설정의 나머지 | Opus | `ProjectToolSettings.tsx`, `HarnessSettingsPage.tsx`, `VaultSettingsPage.tsx` | C2를 소유자가 본 뒤 | 만들고 병합했다 |
 | C4 라이브러리와 빈 화면 | Fable | `LibraryTeams.tsx`, `LibraryPage.tsx`, `ComparePage.tsx`, `ModelSettingsPage.tsx` | 없음 | 만들고 병합했다. 좁은 폭 탭은 C6의 병합 뒤에 했다 |
-| C5 팀 편집기의 첫 화면 | Fable | `EditorPage.tsx`, `packages/react/src/team-editor/` | `canvas.md`의 커밋 | 첫째 부분(첫 화면과 이름)은 만들었다. 둘째 부분(흐름 그래프와 데모 툴바)이 남았다 |
+| C5 팀 편집기의 첫 화면 | Fable | `EditorPage.tsx`, `packages/react/src/team-editor/` | `canvas.md`의 커밋 | 만들었다(두 부분) |
 | C6 실행 탭과 좁은 폭의 탭 | Fable | `RunPage.tsx`, `RunCanvas.tsx`, `WorkspacePage.tsx`의 탭 줄과 머리 | 없음 | 만들고 병합했다 |
 | C7 새 회의 폼 | Fable이 정하고 Opus | `NewMeeting.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
 | C8 동시에 기다리는 승인 카드 | Fable이 정하고 Opus | `ApprovalPanel.tsx`, `PendingTray.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
@@ -262,6 +255,15 @@ C5의 첫째 부분을 만들었다(주 세션). 소유자가 커밋하지 않�
 - **요청과 완료 기준은 용어집의 이름을 쓴다.** Output과 Final result는 두었다: 출력 단계의 기본 이름은 템플릿이 정하고, 바꾸면 템플릿과 E2E 손잡이가 넓게 바뀐다.
 - **저장한 팀에서 대화로 가는 길은 시험 패널의 `openConversation`을 ⋯ 메뉴 첫 항목에서 부른다.**
 - **없는 템플릿 이름은 loader가 빈 팀으로 바꾼다.** 루트 경로가 검사하지 않은 주소 값을 넘겨 줘서, 새 팀 경로가 버린 이름이 loader까지 왔다.
+
+C5의 둘째 부분도 만들었다(주 세션). 정한 것과 까닭:
+
+- **판정의 갈래 이름은 카드의 포트 옆에 한 번만 쓴다.** 판정에서 나가는 선이 같은 이름을 바로 옆에 다시 써서 선과 상자 테두리 위에 겹쳤다. 라우터의 갈래도 판정이라 같다. 호출·위임·관찰의 이름은 선에 남는다.
+- **팔레트 아이콘은 kit 툴팁으로 이름과 뜻을 보인다.** 접근 이름은 전부터 있었고, 보이는 설명은 브라우저 기본 `title`이었다. 툴바 끝의 한 줄(가리킨 종류와 놓일 자리)은 그대로다.
+- **구조 목록의 명령 행은 이 기기의 단축키 모양을 쓴다.** 리눅스와 Windows에서 Ctrl+K다. kit의 `formatShortcut`과 `useIsMac`을 쓴다.
+- **데모 머리 줄은 템플릿 칩 앞의 글자를 뺐다.** 그 글자는 낭독기에서 이미 숨겨져 있었고 칩의 접근 이름과 같았다. 그것만으로 시험 패널이 열린 1280px에서 머리 줄이 한 줄이 된다.
+- **팀 구성 행의 접근 이름은 보이는 글 전부다(A11Y-02).** 전에는 이름만 이름이고 요약·결과는 설명이었다. axe의 `label-content-name-mismatch`가 연구 팀 템플릿의 행 11개에서 0개가 됐다. 부분 사이에 공백 글자를 두어야 axe가 이어 붙인 글이 이름과 같아진다.
+- 하지 않은 것: 그래프의 맞춤 배율에 하한을 두는 것(점검 SCR-09의 제안). 좁은 캔버스에서 맞춤이 전체를 담지 못하게 되는 결정이라 두었다. 데모 안내의 되풀이되는 "Not yet"도 두었다.
 
 ### C6 실행 탭과 좁은 폭의 탭
 
