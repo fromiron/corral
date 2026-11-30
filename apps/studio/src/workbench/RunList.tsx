@@ -54,7 +54,7 @@ export function RunList({
         return (
           <li
             key={run.runId}
-            className="col-span-3 grid grid-cols-subgrid items-start border-b border-line/50 py-2 text-body last:border-b-0"
+            className="col-span-3 grid grid-cols-subgrid items-start border-b border-border/50 py-2 text-body last:border-b-0"
           >
             <CheckboxGroup
               checkedIndices={new Set(picked.includes(run.runId) ? [0] : [])}

@@ -53,7 +53,7 @@ export function PreviewLeases({
   }, [sessionId, workspaces, mode]);
   if (!leases.length) return null;
   return (
-    <section aria-label={t('opened')} className="flex flex-col gap-2 border-b border-line pb-2">
+    <section aria-label={t('opened')} className="flex flex-col gap-2 border-b border-border pb-2">
       <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
         {t('opened')}
       </h3>

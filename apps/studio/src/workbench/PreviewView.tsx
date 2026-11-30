@@ -112,7 +112,7 @@ export function PreviewView({
               colorScheme: 'light',
               backgroundColor: 'Canvas',
             }}
-            className="mx-auto block h-[45vh] min-h-64 rounded border border-line"
+            className="mx-auto block h-[45vh] min-h-64 rounded border border-border"
           />
         </div>
       ) : null}

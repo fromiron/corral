@@ -284,7 +284,7 @@ export function SkillQualityPanel({
             </details>
           ) : null}
           {fixtures.map((fixture, index) => (
-            <fieldset key={fixture.id} className="flex flex-col gap-2 border-t border-line pt-3">
+            <fieldset key={fixture.id} className="flex flex-col gap-2 border-t border-border pt-3">
               <legend
                 className="text-subtitle"
                 style={{ fontVariationSettings: fontWeights.semibold }}

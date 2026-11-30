@@ -72,7 +72,7 @@ export function RunViews({
     >
       <div
         data-run-view-row=""
-        className="@container/run-views flex shrink-0 items-center gap-2 border-b border-line px-4 py-2"
+        className="@container/run-views flex shrink-0 items-center gap-2 border-b border-border px-4 py-2"
       >
         <TabsList aria-label={t('views')} className={tabStripList}>
           {views.map((view) => (

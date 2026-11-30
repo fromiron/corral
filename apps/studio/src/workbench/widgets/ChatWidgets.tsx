@@ -27,8 +27,8 @@ const CATEGORY_FILL: Record<string, string> = {
   mcp_tools: 'bg-muted/65',
   skills: 'bg-success',
   memory_files: 'bg-warning',
-  instructions: 'bg-text/75',
-  other: 'bg-text/45',
+  instructions: 'bg-foreground/75',
+  other: 'bg-foreground/45',
 };
 
 // The composer's chip control, one definition shared with the activity bar's Reins controls.
@@ -89,7 +89,7 @@ function CompactRequest({
   const phase =
     compaction.phase === 'queued' || compaction.phase === 'started' ? compaction.phase : null;
   return (
-    <div className="space-y-1 border-t border-line/60 pt-3">
+    <div className="space-y-1 border-t border-border/60 pt-3">
       {compaction.reason ? (
         <p className="text-caption text-muted-foreground">{t(compaction.reason)}</p>
       ) : (
@@ -205,7 +205,7 @@ export function ContextDetail({ model }: { model: ChatWidgetModel }) {
               <span className="flex items-center gap-2">
                 <span
                   aria-hidden="true"
-                  className={`size-2 shrink-0 rounded-sm ${part ? CATEGORY_FILL[category] : 'bg-line'}`}
+                  className={`size-2 shrink-0 rounded-sm ${part ? CATEGORY_FILL[category] : 'bg-border'}`}
                 />
                 {tc(category)}
               </span>
@@ -226,7 +226,7 @@ export function ContextDetail({ model }: { model: ChatWidgetModel }) {
           );
         })}
         {context.freeTokens != null ? (
-          <li className="mt-1 flex justify-between gap-3 border-t border-line/60 pt-2 text-caption text-muted-foreground">
+          <li className="mt-1 flex justify-between gap-3 border-t border-border/60 pt-2 text-caption text-muted-foreground">
             <span>{t(context.freeTokens < 0 ? 'estimatedOverage' : 'estimatedRemaining')}</span>
             <span className={`tabular-nums ${context.freeTokens < 0 ? 'text-warning' : ''}`}>
               {number(Math.abs(context.freeTokens))}
@@ -282,7 +282,7 @@ export function ContextDetail({ model }: { model: ChatWidgetModel }) {
       {model.compaction ? <CompactRequest compaction={model.compaction} /> : null}
       <RunLink
         model={model}
-        className="flex items-center justify-between gap-2 border-t border-line/60 pt-3 text-caption text-muted-foreground hover:text-text"
+        className="flex items-center justify-between gap-2 border-t border-border/60 pt-3 text-caption text-muted-foreground hover:text-foreground"
       >
         {t('contextDetails')}
         <ArrowRight size={14} />
@@ -295,7 +295,7 @@ export function ContextGauge({ percent, size = 16 }: { percent: number | null; s
   const length = 2 * Math.PI * radius;
   return (
     <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
-      <circle cx="10" cy="10" r={radius} fill="none" className="stroke-line" strokeWidth="2.5" />
+      <circle cx="10" cy="10" r={radius} fill="none" className="stroke-border" strokeWidth="2.5" />
       {percent != null ? (
         <circle
           cx="10"
@@ -324,7 +324,7 @@ export function SegmentBar({
   if (!sum) return null;
   const denominator = Math.max(sum, total ?? 0);
   return (
-    <div className="flex h-2 gap-px overflow-hidden rounded-full bg-line/60" aria-hidden="true">
+    <div className="flex h-2 gap-px overflow-hidden rounded-full bg-border/60" aria-hidden="true">
       {parts
         .filter((part) => part.tokens > 0)
         .map((part) => (
@@ -379,7 +379,7 @@ export function AgentsDetail({ model }: { model: ChatWidgetModel }) {
       ) : null}
       <RunLink
         model={model}
-        className="mt-3 flex items-center justify-between border-t border-line/60 pt-3 text-caption text-muted-foreground hover:text-text"
+        className="mt-3 flex items-center justify-between border-t border-border/60 pt-3 text-caption text-muted-foreground hover:text-foreground"
       >
         {t('allAgents')}
         <ArrowRight size={14} />

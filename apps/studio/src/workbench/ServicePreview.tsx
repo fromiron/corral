@@ -129,7 +129,7 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
     );
   const selected = commands.find((item) => item.id === operationId)?.id ?? commands[0]?.id ?? '';
   return (
-    <section aria-label={t('service')} className="flex flex-col gap-2 border-b border-line pb-2">
+    <section aria-label={t('service')} className="flex flex-col gap-2 border-b border-border pb-2">
       <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
         {t('service')}
       </h3>

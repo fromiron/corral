@@ -370,7 +370,7 @@ export function VaultSettingsPage() {
                 {t('preview')}
               </Button>
               {preview?.entries.map((entry) => (
-                <div key={entry.domain} className="border-t border-line pt-2">
+                <div key={entry.domain} className="border-t border-border pt-2">
                   <Checkbox
                     label={`${t(entry.domain)} · ${t(entry.changed ? 'changed' : 'unchanged')}`}
                     disabled={busy || !entry.available}

@@ -53,7 +53,7 @@ export function PermissionPolicyEditor({
             <fieldset
               // biome-ignore lint/suspicious/noArrayIndexKey: Rules are an ordered, fully controlled editor with no local row state.
               key={index}
-              className="flex flex-col gap-2 rounded-lg bg-surface p-3"
+              className="flex flex-col gap-2 rounded-lg bg-background p-3"
             >
               <legend className="text-caption">{t('permissionRule', { number: index + 1 })}</legend>
               <div className="grid gap-2 sm:grid-cols-2">

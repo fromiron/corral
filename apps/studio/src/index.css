@@ -22,7 +22,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 20px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
 }
 .app-outlet {
   flex: 1;
@@ -112,7 +112,7 @@
   }
 }
 .dropdown-glass {
-  background: var(--raised);
+  background: var(--card);
 }
 @media (forced-colors: active) {
   .dropdown-glass,

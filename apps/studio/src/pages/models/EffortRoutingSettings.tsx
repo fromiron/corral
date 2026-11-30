@@ -452,7 +452,7 @@ function LocalEngine({
     local.supported &&
     (offered ? offered.some((entry) => entry.installed) : local.install === 'installed');
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-line p-3">
+    <div className="flex flex-col gap-3 rounded-lg border border-border p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-1">
           <h4 style={{ fontVariationSettings: fontWeights.semibold }}>
@@ -602,7 +602,7 @@ function ApiEngine({
   const api = view.apis.find((entry) => entry.id === form.apiId && entry.keyConfigured);
   if (!view.apis.some((entry) => entry.keyConfigured))
     return (
-      <div className="flex flex-col items-start gap-2 rounded-lg border border-line p-3 text-body">
+      <div className="flex flex-col items-start gap-2 rounded-lg border border-border p-3 text-body">
         <p>{t('noApi')}</p>
         <Button variant="tertiary" size="compact" render={<a href="#models-decision-apis" />}>
           {t('connectApi')}
@@ -614,7 +614,7 @@ function ApiEngine({
       ? view.settings.engine
       : null;
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-line p-3">
+    <div className="flex flex-col gap-3 rounded-lg border border-border p-3">
       <Labeled label={t('api')}>
         <Select<ApiId>
           label={t('api')}

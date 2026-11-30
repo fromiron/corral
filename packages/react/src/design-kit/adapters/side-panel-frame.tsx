@@ -309,7 +309,7 @@ export const SidePanelFrame = forwardRef<HTMLDivElement, SidePanelFrameProps>(
         <motion.div
           data-slot="side-panel-scrim"
           aria-hidden="true"
-          className="absolute inset-0 z-20 bg-(--dialog-scrim)"
+          className="absolute inset-0 z-20 bg-black/40 dark:bg-black/80"
           style={{ pointerEvents: drawer ? 'auto' : 'none' }}
           initial={{ opacity: 0 }}
           animate={{ opacity: drawer ? 1 : 0 }}

@@ -140,7 +140,7 @@ export function ProblemsPanel({ sessionId }: { sessionId: string }) {
       data-testid="problems-panel"
       className="flex h-full min-h-0 min-w-0 flex-col"
     >
-      <div className="flex shrink-0 items-center justify-end border-b border-line px-2 py-1">
+      <div className="flex shrink-0 items-center justify-end border-b border-border px-2 py-1">
         <Button
           size="icon"
           variant="ghost"

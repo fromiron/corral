@@ -192,7 +192,7 @@ export function LiveVoice({
             {(error || snapshot.error) && <p role="alert">{error || snapshot.error}</p>}
             <div className="max-h-52 overflow-y-auto" aria-live="polite">
               {snapshot.utterances.map((utterance) => (
-                <div className="border-t border-line py-2" key={utterance.commandId}>
+                <div className="border-t border-border py-2" key={utterance.commandId}>
                   <p>{utterance.text}</p>
                   <p className="text-muted-foreground">
                     {utterance.receipt?.message ?? utterance.receipt?.status ?? t('confirming')}

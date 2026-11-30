@@ -36,7 +36,7 @@ export function ScopeLadder({
       >
         {t('ladderTitle')}
       </h3>
-      <ol aria-labelledby={title} className="settings-list divide-y divide-line">
+      <ol aria-labelledby={title} className="settings-list divide-y divide-border">
         {STEPS.map((step, index) => {
           const here = step === current;
           const target = here ? null : link(step);

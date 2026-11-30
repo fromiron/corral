@@ -354,7 +354,7 @@ export function ReviewSummary({
         </p>
       ) : null}
       {review.design ? (
-        <div className="space-y-1 border-l border-line pl-2 text-muted-foreground">
+        <div className="space-y-1 border-l border-border pl-2 text-muted-foreground">
           <p>{t(review.design.scope === 'targeted' ? 'designTargeted' : 'designReleaseReport')}</p>
           <p>{t('designEvidenceNote')}</p>
           <p>

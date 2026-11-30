@@ -246,7 +246,7 @@ function Tasks({
   return (
     <section
       aria-label={t('title')}
-      className="flex min-w-0 flex-col gap-2 border-b border-line pb-3"
+      className="flex min-w-0 flex-col gap-2 border-b border-border pb-3"
       data-testid="deployment-tasks"
     >
       <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>

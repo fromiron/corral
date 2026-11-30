@@ -199,7 +199,10 @@ function ModelAssignments({
   if (!roles.length)
     return <p className="text-body text-muted-foreground">{tc('models.noTeam')}</p>;
   return (
-    <ul className="flex flex-col divide-y divide-line/60 text-body" data-testid="model-assignments">
+    <ul
+      className="flex flex-col divide-y divide-border/60 text-body"
+      data-testid="model-assignments"
+    >
       {roles.map((role) => {
         const profile = profiles?.find((p) => p.profileId === role.profileId);
         const state = !profiles

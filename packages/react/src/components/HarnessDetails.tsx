@@ -106,7 +106,7 @@ export function HarnessDetails({
           </details>
         ) : null}
         {Object.entries(harnesses ?? {}).map(([roleId, snapshot]) => (
-          <section key={roleId} className="flex flex-col gap-1 border-b border-line pb-3">
+          <section key={roleId} className="flex flex-col gap-1 border-b border-border pb-3">
             <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
               {roleName(definition, roleId, advisorWord)} · {snapshot.binding.profileId} · r
               {snapshot.binding.revision}
@@ -178,7 +178,7 @@ export function HarnessDetails({
             const request = event.payload;
             const payload = payloads.get(request.modelCallId);
             return (
-              <details key={event.eventId} className="border-b border-line py-2">
+              <details key={event.eventId} className="border-b border-border py-2">
                 <summary className="cursor-pointer text-caption">
                   {request.modelCallId} · {request.purpose} · {request.contextBytes} B
                 </summary>
