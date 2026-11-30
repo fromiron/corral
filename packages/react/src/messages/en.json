@@ -1644,6 +1644,7 @@
     "templates": "Start from a template",
     "connect": "Connect a model",
     "localServer": "Available on the local server",
+    "modelsOff": "This server was started with models off",
     "modelProposal": "Proposal from {model}",
     "changes": "Proposed changes",
     "send": "Send",

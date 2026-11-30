@@ -335,6 +335,7 @@ function Editor({
       newOperationId: () => crypto.randomUUID(),
       ...(live &&
         !localAssistant && { onConnectModel: () => void navigate(settings.link('models')) }),
+      ...(mode === 'server' && !live && { modelsOff: true }),
       onBrowseTemplates: () =>
         void navigate({ to: '/library/templates', search: { project: projectId } }),
     };
@@ -347,6 +348,7 @@ function Editor({
     navigate,
     settings,
     projectId,
+    mode,
     live,
     localAssistant,
   ]);

@@ -436,6 +436,15 @@ describe('team editor views', () => {
     expect(draft()).toBe(before);
   });
 
+  it('says a server started with models off is the reason, not that the local server is missing', async () => {
+    await mount('route', 1280, () => ({ mode: 'server', live: false }));
+    await click(named(editorRoot(), 'Edit the team with AI'));
+    const off = named(editorRoot(), messages.TeamAssistant.modelsOff);
+    expect(off?.getAttribute('aria-disabled')).toBe('true');
+    expect(named(editorRoot(), messages.TeamAssistant.localServer)).toBeFalsy();
+    expect(named(editorRoot(), 'Connect a model')).toBeFalsy();
+  });
+
   it('does not claim there is no model while the model list is still loading', async () => {
     await mount('route', 1280, () => ({
       live: true,

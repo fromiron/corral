@@ -47,6 +47,7 @@ export interface TeamAssistantHost {
   /** The names of the steps a composed team adds, in the screen language. */
   wording: Pick<TeamWording, 'labels'>;
   onConnectModel?(): void;
+  modelsOff?: boolean;
   onBrowseTemplates?(): void;
 }
 

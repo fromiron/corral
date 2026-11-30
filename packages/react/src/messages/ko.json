@@ -1644,6 +1644,7 @@
     "templates": "템플릿으로 시작",
     "connect": "모델 연결",
     "localServer": "로컬 서버에서 사용",
+    "modelsOff": "이 서버는 모델을 끄고 시작했습니다",
     "modelProposal": "{model}의 제안",
     "changes": "변경 제안",
     "send": "보내기",
