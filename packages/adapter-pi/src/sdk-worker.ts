@@ -94,8 +94,8 @@ import {
   parentQuestionsText,
   promptSections,
   replyCompletesAssignment,
-  safe,
   sdkDirectiveText,
+  settledFailure,
   systemPrompt,
   TOOL_TEXT,
   textOf,
@@ -1687,7 +1687,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         ...(outcome === 'succeeded' && finalReplyModelCallId
           ? { finalTextModelCallId: finalReplyModelCallId }
           : {}),
-        ...(outcome === 'failed' && last?.errorMessage ? { error: safe(last.errorMessage) } : {}),
+        ...(outcome === 'failed' && last?.errorMessage ? settledFailure(last.errorMessage) : {}),
       });
     } catch {
       try {

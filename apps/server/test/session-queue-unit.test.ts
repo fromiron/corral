@@ -712,6 +712,47 @@ it('a copy whose time passed more than a day ago stays a card and holds no reque
   expect(h.session.entries.find((item) => item.entryId === 'r1')?.state).toBe('queued');
 });
 
+it('the request that starts past a day-old copy does not take the copy with it when its run ends', async () => {
+  const h = harness({
+    entries: [
+      entry('r1', {
+        resend: { of: 'sent', runId: 'run_b', notBefore: '2026-11-25T10:43:00.000Z' },
+      }),
+      entry('later'),
+    ],
+    now: '2026-11-26T11:00:00.000Z',
+  });
+  h.runs[1] = { ...h.runs[1], status: 'failed' } as QueueRun;
+  await h.queue.resume([h.session]);
+  const started = h.session.entries.find((item) => item.entryId === 'later');
+  expect(started?.state).toBe('started');
+  const index = h.runs.findIndex((run) => run.runId === started?.runId);
+  h.runs[index] = { ...h.runs[index], status: 'succeeded' } as QueueRun;
+  await h.queue.onRunEnded(started?.runId ?? 'run_later');
+  expect(h.session.entries.find((item) => item.entryId === 'r1')?.state).toBe('queued');
+});
+
+it('turning auto start on before the reset arms the copy’s time, and starts nothing else', async () => {
+  const h = harness({
+    autoStart: false,
+    entries: [
+      entry('sent', { intent: 'next', state: 'started', runId: 'run_b', commandId: 'cmd_sent' }),
+      entry('later'),
+    ],
+    projections: { run_b: limited('2026-11-25T10:42:00.000Z') },
+  });
+  h.runs[1] = { ...h.runs[1], status: 'failed' } as QueueRun;
+  await h.queue.onRunEnded('run_b');
+  expect(h.session.entries.some((item) => item.resend)).toBe(true);
+  expect(h.timers).toHaveLength(0);
+  h.session.autoStart = true;
+  await h.queue.onAutoStartOn('s1');
+  expect(h.timers.filter((timer) => !timer.cleared).map((timer) => timer.at)).toEqual([
+    '2026-11-25T10:43:00.000Z',
+  ]);
+  expect(h.starts).toHaveLength(0);
+});
+
 it('a request the person removed while the server was starting it is recorded as the run it started', async () => {
   const h = harness({ entries: [entry('e1')], startDelayMs: 20 });
   const pass = h.queue.onEntryQueued('s1');

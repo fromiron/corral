@@ -109,16 +109,15 @@ export function ComposerQueue({
         ) : autoStartShown && autoStart ? null : (
           <span className="text-caption text-muted-foreground">{t('startAfterRun')}</span>
         );
-        return entry.resend ? (
-          <>
-            <span className="text-caption text-muted-foreground">
-              {t('resendAt', { time: resendTime(entry.resend.notBefore) })}
-            </span>
-            {start}
-          </>
-        ) : (
-          start
-        );
+        return start;
+      }}
+      renderMeta={(item) => {
+        const resend = entryFor(item)?.resend;
+        return resend ? (
+          <span className="pointer-events-none shrink-0 text-caption text-muted-foreground">
+            {t('resendAt', { time: resendTime(resend.notBefore) })}
+          </span>
+        ) : null;
       }}
     />
   );
@@ -136,6 +135,7 @@ export function QueueLine({
   onEdit,
   onRemove,
   renderActions,
+  renderMeta,
 }: {
   items: QueuedMessage[];
   /** Above the cards, at their right (the conversation's auto-start switch). */
@@ -143,6 +143,7 @@ export function QueueLine({
   onEdit: (item: QueuedMessage) => void;
   onRemove: (item: QueuedMessage) => void;
   renderActions: (item: QueuedMessage) => ReactNode;
+  renderMeta?: (item: QueuedMessage) => ReactNode;
 }) {
   const t = useTranslations('Sessions');
   const cardHeight = useQueueCardHeight();
@@ -174,6 +175,7 @@ export function QueueLine({
           onEdit={onEdit}
           onRemove={onRemove}
           renderActions={renderActions}
+          {...(renderMeta ? { renderMeta } : {})}
           labels={{
             collapse: t('collapse'),
             collapseQueue: t('collapseQueue'),

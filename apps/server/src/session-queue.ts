@@ -229,6 +229,9 @@ export function createSessionQueue(deps: SessionQueueDeps) {
         ? schedule(sessionId, () => carry(sessionId, runId, projection))
         : Promise.resolve();
     },
+    onAutoStartOn(sessionId: string): Promise<void> {
+      return schedule(sessionId, () => pass(sessionId, true));
+    },
     /** Called after a queued entry is saved; a session with an open run waits for its end. */
     onEntryQueued(sessionId: string): Promise<void> {
       return open(sessionId) ? Promise.resolve() : schedule(sessionId);

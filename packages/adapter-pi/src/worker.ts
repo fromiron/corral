@@ -63,7 +63,7 @@ import {
   parentQuestionsText,
   promptSections,
   replyCompletesAssignment,
-  safe,
+  settledFailure,
   systemPrompt,
   TOOL_TEXT,
   textOf,
@@ -204,7 +204,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         type: 'settled',
         ...head,
         outcome,
-        ...(error ? { error: safe(error) } : {}),
+        ...(error ? settledFailure(error) : {}),
         ...(finalTextModelCallId ? { finalTextModelCallId } : {}),
       });
       port.kill();

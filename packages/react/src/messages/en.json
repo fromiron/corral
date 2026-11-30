@@ -2248,7 +2248,7 @@
     "targetChip": "To {label} · at its next model request",
     "editQueued": "Edit",
     "autoStart": "Start the next queued request when the run ends",
-    "autoStartHint": "The server starts it when the run ends, even with this page closed; never after a restart.",
+    "autoStartHint": "The server starts it when the run ends, even with this page closed. After a restart it starts none of them, except a request resent after a usage limit.",
     "preRun": "{team} · models {profiles} · files: {files} · {mode}",
     "filesCopy": "can change the Paddock",
     "filesNoCopy": "tools on, but no Paddock",
