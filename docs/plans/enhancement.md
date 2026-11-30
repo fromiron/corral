@@ -65,7 +65,6 @@
 2026-11-28 현재 소유자가 커밋하지 않은 변경이 있는 파일이다. 커밋된 뒤에 그 항목을 시작한다.
 
 - `packages/core/src/repository/index.ts`, `packages/storage-sqlite/src/corral-repository.ts`와 두 파일의 테스트: A5의 2차.
-- `docs/specs/features/canvas.md`: C5.
 - `docs/specs/models-and-resources.md`: 이 계획은 고치지 않게 짰다. 모델 화면의 문장은 `model-connections.md`에 적는다. 고쳐야 하게 되면 기다린다.
 
 ## 1단계: 정직한 표시의 구멍
@@ -155,7 +154,7 @@ A1·A2를 주 세션이 하는 동안 A3와 A5의 1차가 함께 돌 수 있다.
 | C2 설정의 기준 화면 | Fable | `PackageManager.tsx`, `ScopeLadder.tsx`와 기본 Harness 행 | 없음 | 만들고 병합했다 |
 | C3 설정의 나머지 | Opus | `ProjectToolSettings.tsx`, `HarnessSettingsPage.tsx`, `VaultSettingsPage.tsx` | C2를 소유자가 본 뒤 | 만들고 병합했다 |
 | C4 라이브러리와 빈 화면 | Fable | `LibraryTeams.tsx`, `LibraryPage.tsx`, `ComparePage.tsx`, `ModelSettingsPage.tsx` | 없음 | 만들고 병합했다. 좁은 폭 탭은 C6의 병합 뒤에 했다 |
-| C5 팀 편집기의 첫 화면 | Fable | `EditorPage.tsx`, `packages/react/src/team-editor/` | `canvas.md`의 커밋 | 아직. `canvas.md`의 커밋을 기다린다 |
+| C5 팀 편집기의 첫 화면 | Fable | `EditorPage.tsx`, `packages/react/src/team-editor/` | `canvas.md`의 커밋 | 첫째 부분(첫 화면과 이름)은 만들었다. 둘째 부분(흐름 그래프와 데모 툴바)이 남았다 |
 | C6 실행 탭과 좁은 폭의 탭 | Fable | `RunPage.tsx`, `RunCanvas.tsx`, `WorkspacePage.tsx`의 탭 줄과 머리 | 없음 | 만들고 병합했다 |
 | C7 새 회의 폼 | Fable이 정하고 Opus | `NewMeeting.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
 | C8 동시에 기다리는 승인 카드 | Fable이 정하고 Opus | `ApprovalPanel.tsx`, `PendingTray.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
@@ -254,6 +253,15 @@ C4는 만들었다(주 세션). `LibraryPage.tsx`의 좁은 폭 탭은 C6의 병
 - 흐름 그래프의 빽빽한 `pass`/`revise` 라벨, 이름 없는 팔레트 아이콘, 데모 편집기의 툴바(SCR-09).
 - 요청·Brief·Run brief와 Final result·Output을 한 이름으로(TEAM-07). 보이는 레이블이 접근 이름에 없는 팀 편집기의 행(A11Y-02의 일부)도 이때 고친다.
 - 하지 않을 것: 단계형 온보딩을 만들지 않는다. 저장한 팀이 처음 열리는 보기의 규칙(`team-composition.md`)을 바꾸지 않는다.
+
+C5의 첫째 부분을 만들었다(주 세션). 소유자가 커밋하지 않았던 변경은 소유자의 요청으로 그대로 커밋했다. 정한 것과 까닭:
+
+- **AI 요청 자리가 그 분기로 가는 조건은 `live`가 아닌 것이었다.** 그래서 모델을 끄고 시작한 서버도 브라우저 데모의 문구를 썼다. 서버이고 모델이 꺼져 있으면 C4가 정한 문구를 쓴다. 누를 수 없는 자리가 새 팀에서 포커스를 받는 것은 두었다: 기존 테스트가 일부러 고정한 동작이다.
+- **실행 한도는 에이전트 수와 상관없이 접고, 접힌 줄에 두 값을 보인다.** 빈 팀에서만 접으면 첫 에이전트를 넣을 때 구역이 저절로 펼쳐진다.
+- **팀 이름은 목록 머리에서 뺐다.** 경로 막대는 화면의 틀이고 이름 칸은 고치는 자리다. 문제 배지와 단계 추가는 그 줄에 남는다.
+- **요청과 완료 기준은 용어집의 이름을 쓴다.** Output과 Final result는 두었다: 출력 단계의 기본 이름은 템플릿이 정하고, 바꾸면 템플릿과 E2E 손잡이가 넓게 바뀐다.
+- **저장한 팀에서 대화로 가는 길은 시험 패널의 `openConversation`을 ⋯ 메뉴 첫 항목에서 부른다.**
+- **없는 템플릿 이름은 loader가 빈 팀으로 바꾼다.** 루트 경로가 검사하지 않은 주소 값을 넘겨 줘서, 새 팀 경로가 버린 이름이 loader까지 왔다.
 
 ### C6 실행 탭과 좁은 폭의 탭
 
