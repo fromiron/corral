@@ -153,14 +153,14 @@ A1·A2를 주 세션이 하는 동안 A3와 A5의 1차가 함께 돌 수 있다.
 |---|---|---|---|---|
 | C1 컴포저 | Fable | `composer/ComposerCard.tsx`, `SendControls.tsx`, `ComposerActivity.tsx`, `useMentionSearch.ts`와 `@` 메뉴 | 소유자가 본 뒤 병합 | 만들고 병합했다 |
 | C2 설정의 기준 화면 | Fable | `PackageManager.tsx`, `ScopeLadder.tsx`와 기본 Harness 행 | 없음 | 만들고 병합했다 |
-| C3 설정의 나머지 | Opus | `ProjectToolSettings.tsx`, `HarnessSettingsPage.tsx`, `VaultSettingsPage.tsx` | C2를 소유자가 본 뒤 | 아직. C2가 병합됐다 |
+| C3 설정의 나머지 | Opus | `ProjectToolSettings.tsx`, `HarnessSettingsPage.tsx`, `VaultSettingsPage.tsx` | C2를 소유자가 본 뒤 | 만들고 병합했다 |
 | C4 라이브러리와 빈 화면 | Fable | `LibraryTeams.tsx`, `LibraryPage.tsx`, `ComparePage.tsx`, `ModelSettingsPage.tsx` | 없음 | 만들고 병합했다. 좁은 폭 탭은 C6의 병합 뒤에 했다 |
 | C5 팀 편집기의 첫 화면 | Fable | `EditorPage.tsx`, `packages/react/src/team-editor/` | `canvas.md`의 커밋 | 아직. `canvas.md`의 커밋을 기다린다 |
 | C6 실행 탭과 좁은 폭의 탭 | Fable | `RunPage.tsx`, `RunCanvas.tsx`, `WorkspacePage.tsx`의 탭 줄과 머리 | 없음 | 만들고 병합했다 |
 | C7 새 회의 폼 | Fable이 정하고 Opus | `NewMeeting.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
 | C8 동시에 기다리는 승인 카드 | Fable이 정하고 Opus | `ApprovalPanel.tsx`, `PendingTray.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
 | C9 토큰과 대비 | Fable | `design-kit/tokens.css`, `theme.css`, `index.css`, `workbench/themes/tokens.ts`, `CommandPalette.tsx` | 없음 | 만들고 병합했다(고정폭 글꼴은 따로) |
-| C10 토큰 정리와 테마 QA | Opus | C9와 같은 토큰 파일, Storybook 스토리 | C9 뒤 | 아직 |
+| C10 토큰 정리와 테마 QA | Opus | C9와 같은 토큰 파일, Storybook 스토리 | C9 뒤 | 만들고 병합했다 |
 
 순서는 C1, C2, C6, C4, C5, C9다. 주 세션이 C1을 하는 동안 C7과 C8이, C6을 하는 동안 C3가, C9 뒤에 C10이 돈다.
 
@@ -204,7 +204,7 @@ C2는 만들었다(주 세션). 명세는 `workbench.md`의 "문맥형 설정"�
   - "버전 고정 패키지"를 고르면 경로·주소 칸에 무엇을 어떤 꼴로 적는지 화면이 말하지 않는다. Hook 편집기는 종류(npm, Git)와 버전을 따로 받는다.
   - 설정 대화상자의 제목과 사다리의 줄이 같은 이름을 한 번씩 쓴다. 본문 안에서는 한 번이다.
 
-C3는 만들었다(위 표의 C3 행은 표를 고치는 다른 PR이 병합된 뒤에 고친다). 폴더 및 도구는 주 세션이, Harnesses와 설정 금고는 Opus 둘이 따로 맡아 주 세션이 검토해 합쳤다. 명세는 `workbench.md`의 "문맥형 설정"에 화면마다 한 문단이다. 정한 것과 까닭:
+C3는 만들었다. 폴더 및 도구는 주 세션이, Harnesses와 설정 금고는 Opus 둘이 따로 맡아 주 세션이 검토해 합쳤다. 명세는 `workbench.md`의 "문맥형 설정"에 화면마다 한 문단이다. 정한 것과 까닭:
 
 - **폴더 및 도구의 도구 목록은 C2의 행이다.** 등록 검사, 언어 서버, 배포 구성이 모두 닫힌 행(이름과 ID 또는 대상 환경)이고, 언어 서버와 배포 구성은 목록 머리의 추가 버튼이 여는 대화상자에서 더하고 고친다. 처음부터 펼쳐져 있던 빈 양식 둘(여섯 칸, 일곱 칸)이 없어졌다. 행은 처음 열릴 때 명령과 지문을 읽는다. 신뢰 상태는 읽은 뒤에야 알 수 있어 닫힌 행에는 조작이 없다. 읽지 못하면 행이 그렇다고 말하고 다시 읽기를 둔다. 행 안의 편집·제거는 이름을 되풀이하지 않는다.
 - **"겹친 Checks 제목"은 서로 다른 두 검사였다.** 위쪽 카드의 검사는 사람이 Paddock에서 누르는 검사이고, 도구 목록의 검사는 Harness가 고르는 등록 검사다. 도구 목록의 이름을 Harness 화면이 이미 쓰는 "등록 검사"로 맞췄다.
@@ -365,9 +365,20 @@ C10의 둘째 부분(카드 5)도 만들었다(주 세션). 정한 것과 까닭
 
 | 묶음 | 담당 | 내용 | 상태 |
 |---|---|---|---|
-| D1 실제 모델 확인 | 주 세션 | 사람이 확인한 중지가 "3 failed"로 끝나는지(SES-02), 줄 번호 편집 도구 계열, 부분만 수집된 컨텍스트의 표시. 소유자가 허락한 공급자로, 목적을 밝히고 지켜보며 돌린다. CI에 넣지 않는다 | 아직 |
-| D2 전체 E2E | 주 세션 | 한 번 돌리고 실패를 고친다 | 아직 |
-| D3 계획 정리 | 주 세션 | `docs/plans/`의 계획마다 진행 표를 읽어 상태를 보고한다. 지울지는 소유자가 정한다 | 아직 |
+| D1 실제 모델 확인 | 주 세션 | 사람이 확인한 중지가 "3 failed"로 끝나는지(SES-02), 줄 번호 편집 도구 계열, 부분만 수집된 컨텍스트의 표시. 소유자가 허락한 공급자로, 목적을 밝히고 지켜보며 돌린다. CI에 넣지 않는다 | 끝. 아래 |
+| D2 전체 E2E | 주 세션 | 한 번 돌리고 실패를 고친다 | 끝. 아래 |
+| D3 계획 정리 | 주 세션 | `docs/plans/`의 계획마다 진행 표를 읽어 상태를 보고한다. 지울지는 소유자가 정한다 | 보고했다. 지울지는 소유자가 정한다 |
+
+D1, 2026-11-30, DeepSeek V4.1 Flash(소유자가 허락한 공급자), 모델을 고르지 않은 대화(어시스턴트 하나):
+
+- **사람이 확인한 중지(SES-02)는 실제 모델에서도 빨간 실패 수로 끝났다.** 도우미 둘이 일하는 실행을 중지하자 확인을 묻고, 끝난 머리 줄이 "Cancelled · 3 steps · 2 failed"였다. 중지가 멈춘 도우미 둘을 실패로 센 것이다. 모의 서버의 "3 failed"도 같은 까닭이다. 취소로 끝난 실행에서는 그 취소로 멈춘 단계와 역할을 세지 않게 고쳤다(`chat-widgets-contract.md`). 실행 단위가 하나면 확인 없이 멈추고 "Cancelled"로 끝난다(명세대로).
+- **중지한 실행의 활동 바에서 "Last run"이 "Open the run" 밑으로 19px 들어갔다.** "모델 요청의 결과를 확인하지 못했습니다 · 일부 사용량이 보고되지 않았습니다"처럼 말이 길 때다. 말이 먼저 줄어들게 고쳤다(`composer-flow.md`, 스토리 `EndedWordsGiveWay`).
+- **Hashline 편집**은 `tests/live/hashline-unseen.live.test.ts`가 통과했다(앞부분만 읽고 고치면 안 본 줄이 돌아오고, 다시 고치면 적용된다).
+- **컨텍스트 표시**: 끝까지 간 실행은 "0% · 2.5k / 500k"와 출력 토큰 수를 보였다(DeepSeek가 사용량을 보고한다). 중지한 실행은 "약 0%"와 "일부 사용량이 보고되지 않았습니다"를 보였다. 측정이 일부뿐이라는 것이 말해지고 있어 고치지 않았다.
+
+D2, 2026-11-30, develop `9b985b91`: 확장 E2E 347개 통과·5개 실패·7개 건너뜀(15.7분), 흐름 98개 통과(30분), 스모크 2개 통과. 실패 다섯은 이 계획의 변경에서 온 것이 아니다: Firefox 셋(IME 조합 둘과 키보드만으로 실행을 다루는 검사)은 `d94abde6`에서도 실패하고, `guidance.spec.ts:71`(폴더 칩의 툴팁)은 `d94abde6`에서도 여섯 번에 한 번 실패하며, `terminals.spec.ts:368`(빠른 입력의 429)은 혼자 세 번 통과했다.
+
+D3, 2026-11-30: `docs/plans/`의 계획 열 개를 읽어 소유자에게 보고했다. 끝나서 지워도 되는 것은 `session-screen-density.md`, `ux-audit-fixes.md`(이 계획이 이어받았다. 항목 ID의 뜻이 거기 있으므로 이 계획과 함께 지운다)다. 나머지는 사람의 확인(검토, 사용자 시험)이나 소유자의 커밋을 기다리는 항목이 남아 있다.
 
 ## 이 계획에 없는 것
 

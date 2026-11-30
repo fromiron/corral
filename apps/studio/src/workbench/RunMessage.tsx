@@ -656,9 +656,16 @@ export function RunMessage({
           ) : null}
         </>
       ) : null;
+    const cancelledRun = projection.status === 'cancelled';
     const failed =
-      attention.filter((row) => row.tone === 'failed' || row.tone === 'cancelled').length +
-      exposed.filter((execution) => execution.executionId !== lead).length;
+      attention.filter(
+        (row) => row.tone === 'failed' || (!cancelledRun && row.tone === 'cancelled'),
+      ).length +
+      exposed.filter(
+        (execution) =>
+          execution.executionId !== lead &&
+          (!cancelledRun || executionViewPresence(execution).kind === 'failed'),
+      ).length;
     const leadExecution = lead ? projection.executions[lead] : undefined;
     // The state's name alone is the run's label; its detail (a loop that ran out of rounds
     // before the run completed) stands beside it, so the row tells it without its log open.

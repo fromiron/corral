@@ -460,7 +460,7 @@ export function ActivityBar({
                 )}
               </span>
               {line.parts ? (
-                <span className="relative z-10 flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                <span className="relative z-10 flex min-w-0 shrink-[0.0001] items-center gap-1.5 text-muted-foreground">
                   {line.state || line.text ? <MetaDot /> : null}
                   {line.parts}
                 </span>
