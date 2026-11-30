@@ -367,8 +367,10 @@ test('asks the signed-in model for a team proposal once and opens it after revie
   await expect(page.getByText('Write the announcement.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Apply to draft', exact: true }).click();
   await expect(page).toHaveURL(/\/corrals\/new\/edit(?:\?|$)/);
+  // A composition row is named by everything it shows (team-composition.md): find it by its start.
+  const roster = page.getByRole('list', { name: 'Team composition', exact: true });
   for (const name of ['Outliner', 'Copywriter', 'Editor']) {
-    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(1);
+    await expect(roster.getByRole('button', { name: new RegExp(`^${name}\\b`) })).toHaveCount(1);
   }
   await saveNewTeam(page);
   await openFlowGraph(page);
