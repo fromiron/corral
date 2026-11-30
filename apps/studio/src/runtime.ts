@@ -27,6 +27,7 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getRevisi
   transport: RuntimeTransport;
   workspace: DemoWorkspaceCall;
   readHistory: (runId: string) => Promise<RunArchive>;
+  armGuidePause: (armed: boolean) => void;
 } {
   const worker = new Worker(new URL('./demo.worker.ts', import.meta.url), { type: 'module' });
   const raw = new URLSearchParams(window.location.search).get('delay');
@@ -142,5 +143,7 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getRevisi
       pending.set(id, { resolve: (value) => resolve(value as RunArchive), reject });
       worker.postMessage({ type: 'history', id, runId } satisfies DemoMessage);
     });
-  return { transport, workspace, readHistory };
+  const armGuidePause = (armed: boolean) =>
+    worker.postMessage({ type: 'guidePause', armed } satisfies DemoMessage);
+  return { transport, workspace, readHistory, armGuidePause };
 }

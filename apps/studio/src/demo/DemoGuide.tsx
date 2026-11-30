@@ -3,6 +3,7 @@ import { Button, fontWeights, Switch } from '@corral/react/design-kit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { useServices } from '../services.tsx';
 import { type GuideStepState, guideSteps } from './guide.ts';
 
 const MARK: Record<GuideStepState, string> = {
@@ -42,21 +43,17 @@ export function DemoGuide({
   );
   const steps = useMemo(() => guideSteps(projection), [projection]);
   const target = steps.find((s) => s.id === 'steer')?.steerTarget ?? null;
-  const status = projection?.status ?? null;
-  // Opt-in: pause through the normal run command once the round 2 Writer starts, so there is
-  // time to write an instruction before its next request. The pause is the visitor's choice.
+  const { armGuidePause } = useServices();
+  // Opt-in: the demo worker pauses the run through the normal run command at the round 2
+  // Writer's first request (demo/guide-pause.ts); here the instruction box turns to that Writer.
   const [armed, setArmed] = useState(false);
   const pausedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!armed || !target || status !== 'running' || pausedFor.current === target) return;
+    if (!armed || !target || pausedFor.current === target) return;
     pausedFor.current = target;
     setArmed(false);
     onSteer(target);
-    void session
-      .getState()
-      .sendCommand({ type: 'pause', payload: { scope: 'run' } })
-      .catch(() => undefined);
-  }, [armed, target, status, session, onSteer]);
+  }, [armed, target, onSteer]);
   return (
     <section
       aria-labelledby="demo-guide-heading"
@@ -101,7 +98,10 @@ export function DemoGuide({
                     label={t('pauseAtRound2')}
                     size="compact"
                     checked={armed}
-                    onToggle={() => setArmed(!armed)}
+                    onToggle={() => {
+                      setArmed(!armed);
+                      armGuidePause?.(!armed);
+                    }}
                   />
                 ) : null}
                 {step.steerTarget ? (
