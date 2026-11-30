@@ -611,16 +611,10 @@ export function TeamComposition({
   const shared = roster.advice.shared;
   return (
     <div {...navigation}>
-      {/* The same head as the flow graph's outline: the team, then its problems. */}
-      <div data-composition-row className="sticky top-0 z-20 bg-surface-2 pt-2 pb-1">
-        <div className="flex min-h-10 items-center gap-2 py-1.5 pr-1 pl-2">
-          <span
-            className={cn(size.type.body, 'grow truncate text-foreground')}
-            style={{ fontVariationSettings: fontWeights.semibold }}
-          >
-            {definition.name}
-          </span>
-          {hasWorkAgent && (
+      {/* The same head as the flow graph's outline: the team's problems. */}
+      {hasWorkAgent && (
+        <div data-composition-row className="sticky top-0 z-20 bg-surface-2 pt-2 pb-1">
+          <div className="flex min-h-10 items-center justify-end gap-2 py-1.5 pr-1 pl-2">
             <button
               type="button"
               className={cn(focusRing, 'rounded-full')}
@@ -632,9 +626,9 @@ export function TeamComposition({
             >
               <ProblemCountBadge diagnostics={diagnostics} validationStatus={validationStatus} />
             </button>
-          )}
+          </div>
         </div>
-      </div>
+      )}
       <p id={hint} className="sr-only">
         {c('keyboard')}
       </p>

@@ -75,9 +75,11 @@ export async function newTeam(page: Page) {
     .click();
   const settings = editorSettings(page);
   await settings
-    .getByRole('textbox', { name: 'Brief', exact: true })
+    .getByRole('textbox', { name: 'Request', exact: true })
     .fill('Compare two options using primary sources.');
-  await settings.getByRole('textbox', { name: /^Criteria/ }).fill('Say which inputs were used.');
+  await settings
+    .getByRole('textbox', { name: /^Completion criteria/ })
+    .fill('Say which inputs were used.');
   await saveNewTeam(page);
   await expect(page.getByRole('tab', { name: en.Editor.composition, exact: true })).toHaveAttribute(
     'aria-selected',
