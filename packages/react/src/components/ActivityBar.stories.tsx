@@ -582,3 +582,30 @@ export const Disconnected: Story = {
     await settled(canvasElement);
   },
 };
+
+const openRun = fn();
+/**
+ * An ended run whose words need the room: a stopped run with an unconfirmed outcome, "Last run"
+ * after it and the action to open the run. The words give way; the parts never run under the action.
+ */
+export const EndedWordsGiveWay: Story = {
+  args: {
+    line: {
+      glyph: 'cancelled',
+      tone: 'warning',
+      state: { text: 'Cancelled', target: 'run:run_story' },
+      text: 'A model request has an unconfirmed outcome · Some usage was not reported',
+      warning: true,
+      parts: <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">Last run</span>,
+      action: { label: 'Open the run', onClick: openRun },
+    },
+    end: contextEnd,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await settled(canvasElement);
+    const last = canvas.getByText('Last run').getBoundingClientRect();
+    const action = canvas.getByRole('button', { name: 'Open the run' }).getBoundingClientRect();
+    await expect(last.right).toBeLessThanOrEqual(action.left);
+  },
+};
