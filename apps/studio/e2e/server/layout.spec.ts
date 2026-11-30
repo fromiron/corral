@@ -119,6 +119,7 @@ test('#80 settings say which project they target, that work styles are shared, a
 }) => {
   await corral.open('/settings/harness');
   await expect(page.getByTestId('shared-scope')).toContainText('Shared Harness');
+  await page.getByRole('button', { name: 'New Harness', exact: true }).click();
   const checks = page.getByRole('combobox', {
     name: 'Select registered checks for this Harness',
     exact: true,

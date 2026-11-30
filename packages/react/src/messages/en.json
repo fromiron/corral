@@ -3118,7 +3118,7 @@
     "toolsHint": "Comma-separated names. Both role permissions and inherited restrictions apply.",
     "commands": "Startup commands",
     "commandsHint": "One extension command per line, for example /ponytail ultra. Commands run before the first model request. Reload and commands during execution are unsupported.",
-    "useSkill": "Use skill {name}",
+    "skillChoices": "Skills this Harness uses",
     "useExtension": "Use extension {name}",
     "skillMode": "Skill mode {name}",
     "auto": "Automatic · available to read",

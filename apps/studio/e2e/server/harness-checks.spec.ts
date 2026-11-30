@@ -50,6 +50,7 @@ test('selects a registered check, approves its SDK call and reads the owned veri
       );
     }, source);
     await page.reload();
+    await page.getByRole('button', { name: 'New Harness', exact: true }).click();
     await page.getByLabel('Harness name', { exact: true }).fill('Checked writer');
     await page
       .getByRole('combobox', { name: 'Select registered checks for this Harness', exact: true })

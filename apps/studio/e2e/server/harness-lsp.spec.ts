@@ -65,6 +65,7 @@ test('registers and selects a language server, approves an SDK query and trusts 
     await page.getByRole('button', { name: 'Save language server', exact: true }).click();
     await expect(page.getByText('Saved project tools revision 1', { exact: true })).toBeVisible();
     await page.goto(`${corral.server.url}/settings/harness?projectId=default`);
+    await page.getByRole('button', { name: 'New Harness', exact: true }).click();
     await page.getByLabel('Harness name', { exact: true }).fill('LSP writer');
     await page
       .getByRole('combobox', { name: 'Select language servers for this Harness', exact: true })

@@ -80,6 +80,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(panel).toBeHidden();
 
     await page.getByRole('link', { name: 'Harnesses', exact: true }).click();
+    await page.getByRole('button', { name: 'New Harness', exact: true }).click();
     const tools = page.getByRole('textbox', { name: 'Allowed tool names', exact: true });
     await expect(tools).toBeVisible();
     await tools.click();

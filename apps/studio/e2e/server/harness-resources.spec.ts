@@ -216,8 +216,9 @@ test('install, save and preview a mandatory skill through Settings, with no appr
       return (await response.json()).project.projectId as string;
     });
     await page.goto(`${corral.server.url}/settings/harness?projectId=default`);
+    await page.getByRole('button', { name: 'New Harness', exact: true }).click();
     await page.getByLabel('Harness name', { exact: true }).fill('Evidence writer');
-    await page.getByLabel('Use skill writing', { exact: true }).check();
+    await page.getByRole('checkbox', { name: 'writing', exact: true }).check();
     await page.getByRole('combobox', { name: 'Skill mode writing', exact: true }).click();
     await page.getByRole('option', { name: 'Mandatory · every turn', exact: true }).click();
     await page.getByRole('combobox', { name: 'Settings for', exact: true }).click();
@@ -274,7 +275,7 @@ test('install, save and preview a mandatory skill through Settings, with no appr
     ).toBeDisabled();
     await page.reload();
     await page.getByRole('button', { name: 'Evidence writer · r1', exact: true }).click();
-    await expect(page.getByLabel('Use skill writing', { exact: true })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: 'writing', exact: true })).toBeChecked();
     await page.goto(`${corral.server.url}/settings/skills`);
     await page.getByRole('button', { name: /^writing/ }).click();
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -299,7 +300,7 @@ test('install, save and preview a mandatory skill through Settings, with no appr
       page.getByRole('button', { name: 'Evidence writer · r1', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
     const replacement = page.getByRole('checkbox', {
-      name: 'Use skill writing',
+      name: 'writing',
       exact: true,
       checked: false,
     });
