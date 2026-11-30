@@ -146,6 +146,17 @@ describe('built-in themes', () => {
         },
       );
 
+      it.each(['emphasis', 'error', 'success', 'warning', 'info'] as const)(
+        'keeps %s at 4.5:1 on its own tinted fill and on the quiet fill',
+        (key) => {
+          const color = theme.palette.ui[key];
+          expect(
+            contrastRatio(color, mix(tokens['--surface-1'] as string, color, 0.14)),
+          ).toBeGreaterThanOrEqual(4.5);
+          expect(contrastRatio(color, tokens['--muted'] as string)).toBeGreaterThanOrEqual(4.5);
+        },
+      );
+
       it('keeps secondary text at 4.5:1 on the quiet fill a tab track uses', () => {
         expect(
           contrastRatio(tokens['--muted-foreground'] as string, tokens['--muted'] as string),

@@ -34,7 +34,7 @@ Corral's built-in themes ([features/themes.md](../docs/specs/features/themes.md)
 - Source file: `one-dark-pro.mjs` in `@shikijs/themes` 4.5.0.
 - Upstream: [Binaryify/OneDark-Pro `themes/OneDark-Pro.json`](https://github.com/Binaryify/OneDark-Pro/blob/master/themes/OneDark-Pro.json). The MIT License (MIT), "Copyright (c) 2013-2022 Binaryify".
 - Unchanged: all eight syntax colors and all sixteen terminal colors; background `#282c34`, text `#abb2bf`, accent `#61afef` (`textLink.foreground`), success `#98c379`, warning `#e5c07b`, info `#56b6c2`.
-- Adjusted: secondary text `#a2a6ad` (from the comment color `#7f848e`); selected row `#3d4351` (from `focusBorder` `#3e4452`, darkened so text reaches 4.5:1); error `#e78d94` (from `#e06c75`).
+- Adjusted: secondary text `#a2a6ad` (from the comment color `#7f848e`); selected row `#3d4351` (from `focusBorder` `#3e4452`, darkened so text reaches 4.5:1); error `#e78f96` (from `#e06c75`).
 
 ## Tokyo Night — `builtin:tokyo-night`
 
@@ -56,14 +56,14 @@ Corral's built-in themes ([features/themes.md](../docs/specs/features/themes.md)
 - Source file: `solarized-light.mjs` in `@shikijs/themes` 4.5.0.
 - Upstream: Visual Studio Code's Solarized Light theme, [microsoft/vscode `extensions/theme-solarized-light/themes/solarized-light-color-theme.json`](https://github.com/microsoft/vscode/blob/main/extensions/theme-solarized-light/themes/solarized-light-color-theme.json). MIT License, "Copyright (c) 2015 - present Microsoft Corporation". The extension's `cgmanifest.json` names its origin as [Colorsublime/Colorsublime-Themes](https://github.com/Colorsublime/Colorsublime-Themes) (commit `c10fdd8b144486b7a4f3cb4e2251c66df222a825`), whose `LICENSE` is the MIT license, "Copyright (c) 2015 Colorsublime.com".
 - Unchanged: all eight syntax colors and all sixteen terminal colors; background `#fdf6e3`, selected row `#eee8d5` (`editor.selectionBackground`).
-- Adjusted (the source's own text color is 4.1:1 on its background, and its accents are lighter): text `#445258` (from `editor.foreground` `#657b83`, darkened further than 4.5:1 so secondary text stays distinct from it); secondary text `#5c6969` (from the comment color `#93a1a1`); accent `#2074af` (from `#268bd2`); error `#d72724` (from `#dc322f`); success `#667500` (from `#859900`); warning `#8c6a00` (from `#b58900`); info `#207b74` (from `#2aa198`).
+- Adjusted (the source's own text color is 4.1:1 on its background, and its accents are lighter): text `#445258` (from `editor.foreground` `#657b83`, darkened further than 4.5:1 so secondary text stays distinct from it); secondary text `#5c6969` (from the comment color `#93a1a1`); accent `#1c679c` (from `#268bd2`); error `#bc2220` (from `#dc322f`); success `#5d6a00` (from `#859900`); warning `#7e5f00` (from `#b58900`); info `#1d6e68` (from `#2aa198`). The accent and status colors are darkened until they also reach 4.5:1 on their own tinted fill and on the quiet fill.
 
 ## Catppuccin Latte — `builtin:catppuccin-latte`
 
 - Source file: `catppuccin-latte.mjs` in `@shikijs/themes` 4.5.0.
 - Upstream: [catppuccin/vscode `packages/catppuccin-vsc`](https://github.com/catppuccin/vscode/blob/main/packages/catppuccin-vsc/package.json). MIT License, "Copyright (c) 2021 Catppuccin".
-- Unchanged: all eight syntax colors and all sixteen terminal colors; background `#eff1f5`, text `#4c4f69`, accent `#8839ef` (`focusBorder`), selected row `#ccd0da` (`list.activeSelectionBackground`), error `#d20f39`.
-- Adjusted: secondary text `#606277` (from `disabledForeground` `#6c6f85`); success `#317a21` (from `#40a02b`); warning `#976014` (from `#df8e1d`); info `#145ff5` (from `#1e66f5`).
+- Unchanged: all eight syntax colors and all sixteen terminal colors; background `#eff1f5`, text `#4c4f69`, selected row `#ccd0da` (`list.activeSelectionBackground`).
+- Adjusted: secondary text `#606277` (from `disabledForeground` `#6c6f85`); accent `#7a33d7` (from `focusBorder` `#8839ef`); error `#ba0d32` (from `#d20f39`); success `#2c6e1e` (from `#40a02b`); warning `#865512` (from `#df8e1d`); info `#1254d9` (from `#1e66f5`). The accent and status colors are darkened until they also reach 4.5:1 on their own tinted fill and on the quiet fill.
 
 ## Not included
 

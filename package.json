@@ -20,6 +20,7 @@
     "corral": "node packages/cli/src/main.ts",
     "serve": "pnpm --filter @corral/studio build && node apps/server/src/main.ts --static apps/studio/dist",
     "storybook": "pnpm --filter @corral/react storybook",
+    "storybook:themes": "node tools/storybook/themes.ts",
     "deps:record": "node tools/deps/record.ts",
     "deps:check": "node tools/deps/check.ts",
     "contracts:generate": "node tools/contracts/generate.ts",
