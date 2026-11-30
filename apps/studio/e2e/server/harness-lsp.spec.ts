@@ -54,6 +54,7 @@ test('registers and selects a language server, approves an SDK query and trusts 
       await call('/projects/default/workspace', { trusted: true }, 'PATCH');
     }, source);
     await page.reload();
+    await page.getByRole('button', { name: 'Add language server', exact: true }).click();
     await page.getByLabel('Language server ID', { exact: true }).fill('typescript');
     await page.getByLabel('Language server name', { exact: true }).fill('Fixture server');
     await page
@@ -131,9 +132,7 @@ test('registers and selects a language server, approves an SDK query and trusts 
     // Beside the conversation the record does not say the run's state; the conversation does.
     await expect(lastRunSucceeded(page)).toBeVisible();
     await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
-    await page
-      .getByRole('button', { name: 'Review launch for Fixture server', exact: true })
-      .click();
+    await page.getByRole('button', { name: 'Fixture server typescript', exact: true }).click();
     await page.getByRole('button', { name: 'Trust this launch', exact: true }).click();
     await expect(
       page.getByRole('button', { name: 'Revoke launch trust', exact: true }),

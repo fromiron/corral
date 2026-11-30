@@ -124,7 +124,8 @@ test('selects a registered check, approves its SDK call and reads the owned veri
       },
     });
     await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
-    await page.getByRole('button', { name: 'Review launch for Types', exact: true }).click();
+    // Opening the check's row reads its command, then the row's details hold the trust action.
+    await page.getByRole('button', { name: 'Types types', exact: true }).click();
     await page.getByRole('button', { name: 'Trust this launch', exact: true }).click();
     await expect(
       page.getByRole('button', { name: 'Revoke launch trust', exact: true }),

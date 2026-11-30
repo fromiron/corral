@@ -1,7 +1,7 @@
 import type { HarnessApi } from '@corral/client';
 import { type ProjectToolConfigRevision, RegisteredLspServer } from '@corral/contracts';
 import { Button, fontWeights, Input, Textarea } from '@corral/react/design-kit';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
@@ -9,8 +9,18 @@ import { WORKSPACE_CHANGED } from '../FilesViews.tsx';
 import { DebuggerSettings } from './DebuggerSettings.tsx';
 import { DeploymentSettings } from './DeploymentSettings.tsx';
 import { projectToolValues } from './projectToolValues.ts';
+import {
+  SettingsFormDialog,
+  SettingsListHead,
+  SettingsRow,
+  SettingsRowActions,
+  SettingsRowRemove,
+} from './SettingsRow.tsx';
 
 const empty = { id: '', name: '', argv: '', languages: '', extensions: '', seconds: '30' };
+type Launch = Awaited<ReturnType<HarnessApi['inspectProjectTool']>>;
+type ToolKind = 'check' | 'lsp';
+
 export function ProjectToolSettings({
   api,
   projectId,
@@ -26,14 +36,15 @@ export function ProjectToolSettings({
     heading = useId();
   const [draft, setDraft] = useState(empty);
   const [editing, setEditing] = useState<string | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const addLsp = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
-  const [launches, setLaunches] = useState<
-    Record<string, Awaited<ReturnType<HarnessApi['inspectProjectTool']>>>
-  >({});
+  const [launches, setLaunches] = useState<Record<string, Launch>>({});
+  const [unread, setUnread] = useState<Record<string, true>>({});
   const runSettingsTask = useSettingsTask(`project-tools:${projectId}`);
-  useSettingsForm({
+  const confirmLeave = useSettingsForm({
     dirty: JSON.stringify(draft) !== JSON.stringify(empty),
     pending: busy,
     save: saveDraft,
@@ -83,6 +94,31 @@ export function ProjectToolSettings({
       ]);
     });
   }
+  async function submitDialog() {
+    if (await saveDraft()) setDialogOpen(false);
+  }
+  async function closeDialog() {
+    if (busy || !(await confirmLeave())) return;
+    setDialogOpen(false);
+    setEditing(null);
+    setDraft(empty);
+    setError('');
+  }
+  function inspect(kind: ToolKind, id: string) {
+    const key = `${kind}:${id}`;
+    if (launches[key]) return;
+    setUnread(({ [key]: _, ...rest }) => rest);
+    void work(async () => {
+      const inspected = await api.inspectProjectTool(projectId, kind, id);
+      setLaunches((current) => ({ ...current, [key]: inspected }));
+    }).then((read) => {
+      if (!read) setUnread((current) => ({ ...current, [key]: true }));
+    });
+  }
+  const tools: [ToolKind, { id: string; name: string }[]][] = [
+    ['check', config?.checks ?? []],
+    ['lsp', config?.lspServers ?? []],
+  ];
   return (
     <section className="flex flex-col gap-4" aria-labelledby={heading}>
       <h3
@@ -93,202 +129,235 @@ export function ProjectToolSettings({
         {t('projectTools')}
       </h3>
       <p className="text-caption text-muted-foreground">{t('checkTrustHint')}</p>
-      {error ? (
-        <p role="alert" className="text-body text-danger">
-          {error}
-        </p>
-      ) : null}
       {busy || notice ? (
         <p role="status" className="text-body">
           {busy ? t('busy') : notice}
         </p>
       ) : null}
-      {(
-        [
-          ['check', config?.checks ?? []],
-          ['lsp', config?.lspServers ?? []],
-        ] as const
-      ).map(([kind, tools]) => (
+      {tools.map(([kind, list]) => (
         <div key={kind} className="flex flex-col gap-3">
-          <h4 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
-            {t(kind === 'check' ? 'projectChecks' : 'projectLsp')}
-          </h4>
+          <SettingsListHead
+            title={t(kind === 'check' ? 'projectChecks' : 'projectLsp')}
+            {...(kind === 'lsp'
+              ? {
+                  addLabel: t('addLsp'),
+                  addRef: addLsp,
+                  onAdd: () => {
+                    setError('');
+                    setNotice('');
+                    setEditing(null);
+                    setDraft(empty);
+                    setDialogOpen(true);
+                  },
+                }
+              : {})}
+          />
           {kind === 'lsp' ? (
             <p className="text-caption text-muted-foreground">{t('lspSetupHint')}</p>
           ) : null}
-          {!tools.length ? (
-            <p className="text-caption text-muted-foreground">
-              {t(kind === 'check' ? 'noProjectChecks' : 'noProjectLsp')}
-            </p>
-          ) : null}
-          {tools.map((tool) => {
-            const key = `${kind}:${tool.id}`,
-              launch = launches[key];
-            return (
-              <div key={key} className="settings-surface flex flex-col gap-2">
-                <p
-                  className="text-subtitle"
-                  style={{ fontVariationSettings: fontWeights.semibold }}
-                >
-                  {tool.name} <span className="text-muted-foreground">{tool.id}</span>
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="tertiary"
-                    disabled={busy}
-                    onClick={() =>
-                      void work(async () => {
-                        const inspected = await api.inspectProjectTool(projectId, kind, tool.id);
-                        setLaunches((current) => ({ ...current, [key]: inspected }));
-                      })
-                    }
-                  >
-                    {t('reviewCheck', { name: tool.name })}
-                  </Button>
-                  {kind === 'lsp' && 'languageIds' in tool ? (
-                    <>
-                      <Button
-                        variant="tertiary"
-                        disabled={busy}
-                        onClick={() => {
-                          setEditing(tool.id);
+          {list.length ? (
+            <ul
+              aria-label={t(kind === 'check' ? 'projectChecks' : 'projectLsp')}
+              className="settings-list divide-y divide-border overflow-hidden"
+            >
+              {list.map((tool) => (
+                <ToolRow
+                  key={`${kind}:${tool.id}`}
+                  name={tool.name}
+                  id={tool.id}
+                  launch={launches[`${kind}:${tool.id}`]}
+                  unread={Boolean(unread[`${kind}:${tool.id}`])}
+                  busy={busy}
+                  onRead={() => inspect(kind, tool.id)}
+                  onTrust={(launch) =>
+                    void work(async () => {
+                      const saved = await api.trustProjectTool(
+                        projectId,
+                        kind,
+                        tool.id,
+                        launch.fingerprint,
+                        !launch.trustedAt,
+                      );
+                      setLaunches((current) => ({
+                        ...current,
+                        [`${kind}:${tool.id}`]: { ...launch, ...saved },
+                      }));
+                    })
+                  }
+                  {...(kind === 'lsp' && 'languageIds' in tool
+                    ? {
+                        onEdit: () => {
+                          const server = tool as RegisteredLspServer;
+                          setError('');
+                          setEditing(server.id);
                           setDraft({
-                            id: tool.id,
-                            name: tool.name,
-                            argv: tool.argv.join('\n'),
-                            languages: tool.languageIds.join(', '),
-                            extensions: tool.fileExtensions.join(', '),
-                            seconds: String(tool.timeoutMs / 1000),
+                            id: server.id,
+                            name: server.name,
+                            argv: server.argv.join('\n'),
+                            languages: server.languageIds.join(', '),
+                            extensions: server.fileExtensions.join(', '),
+                            seconds: String(server.timeoutMs / 1000),
                           });
-                        }}
-                      >
-                        {t('editLsp', { name: tool.name })}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() =>
+                          setDialogOpen(true);
+                        },
+                        onRemove: () => {
+                          addLsp.current?.focus();
                           void work(() =>
                             save(
                               (config?.lspServers ?? []).filter((server) => server.id !== tool.id),
                             ),
-                          )
-                        }
-                      >
-                        {t('removeLsp', { name: tool.name })}
-                      </Button>
-                    </>
-                  ) : null}
-                </div>
-                {launch ? (
-                  <>
-                    <code className="break-all text-caption">
-                      {JSON.stringify(launch.command.argv)}
-                    </code>
-                    <p className="break-all font-mono text-2xs text-muted-foreground">
-                      SHA-256 {launch.fingerprint}
-                    </p>
-                    <Button
-                      variant="tertiary"
-                      disabled={busy}
-                      onClick={() =>
-                        void work(async () => {
-                          const saved = await api.trustProjectTool(
-                            projectId,
-                            kind,
-                            tool.id,
-                            launch.fingerprint,
-                            !launch.trustedAt,
                           );
-                          setLaunches((current) => ({
-                            ...current,
-                            [key]: { ...launch, ...saved },
-                          }));
-                        })
+                        },
                       }
-                    >
-                      {t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}
-                    </Button>
-                  </>
-                ) : null}
-              </div>
-            );
-          })}
+                    : {})}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="text-caption text-muted-foreground">
+              {t(kind === 'check' ? 'noProjectChecks' : 'noProjectLsp')}
+            </p>
+          )}
         </div>
       ))}
-      <fieldset disabled={busy} className="settings-surface flex flex-col gap-3">
-        <legend className="mb-3" style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t('configureLsp')}
-        </legend>
-        {(
-          [
-            ['id', 'lspId'],
-            ['name', 'lspName'],
-            ['languages', 'lspLanguages'],
-            ['extensions', 'lspExtensions'],
-          ] as const
-        ).map(([key, label]) => (
-          <label key={key} className="flex flex-col gap-1 text-body">
-            {t(label)}
-            <Input
-              value={draft[key]}
-              disabled={key === 'id' && editing !== null}
+      {error && !dialogOpen ? (
+        <p role="alert" className="text-body text-danger">
+          {error}
+        </p>
+      ) : null}
+      {dialogOpen ? (
+        <SettingsFormDialog
+          title={editing ? t('editLsp', { name: draft.name || editing }) : t('addLsp')}
+          busy={busy}
+          error={error}
+          cancelLabel={t('cancelLsp')}
+          submitLabel={t('saveLsp')}
+          submitDisabled={
+            !draft.id.trim() ||
+            !draft.name.trim() ||
+            !draft.argv.trim() ||
+            !draft.languages.trim() ||
+            !draft.extensions.trim()
+          }
+          {...(editing ? {} : { returnFocus: addLsp })}
+          onClose={() => void closeDialog()}
+          onSubmit={() => void submitDialog()}
+        >
+          {(
+            [
+              ['id', 'lspId'],
+              ['name', 'lspName'],
+              ['languages', 'lspLanguages'],
+              ['extensions', 'lspExtensions'],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="flex flex-col gap-1">
+              {t(label)}
+              <Input
+                value={draft[key]}
+                disabled={key === 'id' && editing !== null}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, [key]: event.target.value }))
+                }
+              />
+            </label>
+          ))}
+          <label className="flex flex-col gap-1">
+            {t('lspArgv')}
+            <Textarea
+              rows={3}
+              value={draft.argv}
               onChange={(event) =>
-                setDraft((current) => ({ ...current, [key]: event.target.value }))
+                setDraft((current) => ({ ...current, argv: event.target.value }))
               }
             />
           </label>
-        ))}
-        <label className="flex flex-col gap-1 text-body">
-          {t('lspArgv')}
-          <Textarea
-            rows={3}
-            value={draft.argv}
-            onChange={(event) => setDraft((current) => ({ ...current, argv: event.target.value }))}
-          />
-        </label>
-        <p className="text-caption text-muted-foreground">{t('lspArgvHint')}</p>
-        <label className="flex flex-col gap-1 text-body">
-          {t('lspTimeout')}
-          <Input
-            type="number"
-            min={1}
-            max={1800}
-            value={draft.seconds}
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, seconds: event.target.value }))
-            }
-          />
-        </label>
-        <div className="flex gap-2">
-          <Button
-            disabled={
-              !draft.id.trim() ||
-              !draft.name.trim() ||
-              !draft.argv.trim() ||
-              !draft.languages.trim() ||
-              !draft.extensions.trim()
-            }
-            onClick={() => void saveDraft()}
-          >
-            {t('saveLsp')}
-          </Button>
-          {editing ? (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setEditing(null);
-                setDraft(empty);
-              }}
-            >
-              {t('cancelLsp')}
-            </Button>
-          ) : null}
-        </div>
-      </fieldset>
+          <p className="text-caption text-muted-foreground">{t('lspArgvHint')}</p>
+          <label className="flex flex-col gap-1">
+            {t('lspTimeout')}
+            <Input
+              type="number"
+              min={1}
+              max={1800}
+              value={draft.seconds}
+              onChange={(event) =>
+                setDraft((current) => ({ ...current, seconds: event.target.value }))
+              }
+            />
+          </label>
+        </SettingsFormDialog>
+      ) : null}
       <DebuggerSettings api={api} projectId={projectId} config={config} onChange={onChange} />
       <DeploymentSettings api={api} projectId={projectId} config={config} onChange={onChange} />
     </section>
+  );
+}
+
+function ToolRow({
+  name,
+  id,
+  launch,
+  unread,
+  busy,
+  onRead,
+  onTrust,
+  onEdit,
+  onRemove,
+}: {
+  name: string;
+  id: string;
+  launch: Launch | undefined;
+  unread: boolean;
+  busy: boolean;
+  onRead: () => void;
+  onTrust: (launch: Launch) => void;
+  onEdit?: () => void;
+  onRemove?: () => void;
+}) {
+  const t = useTranslations('Harness');
+  const [open, setOpen] = useState(false);
+  return (
+    <SettingsRow
+      name={name}
+      meta={id}
+      open={open}
+      onToggle={() => {
+        if (!open) onRead();
+        setOpen(!open);
+      }}
+    >
+      {launch ? (
+        <>
+          <code className="break-all text-caption">{launch.command.argv.join(' ')}</code>
+          <p className="break-all font-mono text-2xs text-muted-foreground">
+            SHA-256 {launch.fingerprint}
+          </p>
+        </>
+      ) : (
+        <p className="text-caption text-muted-foreground">
+          {t(unread ? 'launchUnread' : 'readingLaunch')}
+        </p>
+      )}
+      <SettingsRowActions>
+        {launch ? (
+          <Button variant="tertiary" size="compact" disabled={busy} onClick={() => onTrust(launch)}>
+            {t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}
+          </Button>
+        ) : unread ? (
+          <Button variant="tertiary" size="compact" disabled={busy} onClick={onRead}>
+            {t('readLaunchAgain')}
+          </Button>
+        ) : null}
+        {onEdit ? (
+          <Button variant="tertiary" size="compact" disabled={busy} onClick={onEdit}>
+            {t('editTool')}
+          </Button>
+        ) : null}
+        {onRemove ? (
+          <SettingsRowRemove label={t('removeTool')} disabled={busy} onClick={onRemove} />
+        ) : null}
+      </SettingsRowActions>
+    </SettingsRow>
   );
 }
 
