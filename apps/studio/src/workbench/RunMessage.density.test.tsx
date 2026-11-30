@@ -568,3 +568,22 @@ it('uses safe Markdown during streaming and retains the incomplete prefix after 
   );
   expect(f.container.querySelector('[data-testid="chat-result"]')).toBeNull();
 });
+
+it('does not count the steps and roles a stop cancelled as failed, and still counts a real failure', async () => {
+  const f = await render('running');
+  const head = () => f.container.querySelector<HTMLElement>('[data-chat-part="head"]');
+  const stopped = (step: 'cancelled' | 'failed') => ({
+    ...f.projection,
+    status: 'cancelled' as const,
+    approvals: {},
+    executions: {
+      exec: { ...f.projection.executions.exec, status: 'cancelled' as const, error: null },
+      live: { ...f.projection.executions.live, status: 'cancelled' as const },
+    },
+    toolCalls: { tool: { ...f.projection.toolCalls.tool, phase: step } },
+  });
+  await act(async () => fixture.store?.setState({ projection: stopped('cancelled') as never }));
+  expect(head()?.textContent).not.toMatch(/\d+ failed/);
+  await act(async () => fixture.store?.setState({ projection: stopped('failed') as never }));
+  expect(head()?.textContent).toContain('1 failed');
+});
