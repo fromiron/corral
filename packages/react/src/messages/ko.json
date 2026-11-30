@@ -3095,7 +3095,7 @@
     "dismiss": "검토 닫기",
     "files": "검토 파일 ({count})",
     "trusted": "신뢰함",
-    "untrusted": "미신뢰",
+    "untrusted": "신뢰하지 않음",
     "trust": "이 내용 신뢰",
     "revoke": "신뢰 해제",
     "nativeWarning": "네이티브 확장은 파일·네트워크·프로세스에 접근할 수 있습니다. Corral은 확장의 직접 동작을 샌드박스로 통제하지 않습니다. 검토한 코드만 신뢰하세요.",
