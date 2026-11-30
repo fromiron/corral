@@ -195,7 +195,7 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
             <li
               key={item.checkpointId}
               data-testid="checkpoint-row"
-              className="border-l border-line pl-2"
+              className="border-l border-border pl-2"
             >
               <p>
                 {item.kind === 'manual' ? item.label : t(`kind.${item.kind}`)} ·{' '}

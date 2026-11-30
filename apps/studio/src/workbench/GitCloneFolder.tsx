@@ -100,7 +100,7 @@ export function GitCloneFolder({
             .map((op) => (
               <li
                 key={op.id}
-                className="flex flex-wrap items-center gap-2 border-t border-line pt-2"
+                className="flex flex-wrap items-center gap-2 border-t border-border pt-2"
               >
                 <div className="min-w-0 flex-1 text-caption">
                   <div className="truncate" title={op.destination}>

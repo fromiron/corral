@@ -16,39 +16,26 @@
   --emphasis: light-dark(#2f5fc4, #6b97ff);
   --emphasis-hover: light-dark(#2954b3, #5c89f2);
   --muted-foreground: light-dark(#666666, #b8b8b8);
+  /* The quiet fill sits a little under the floor in dark as it does in light, so a tab track or
+     a code block shows on every surface step. The kit's dark value is its surface 2, which is
+     the surface Corral's content rests on. */
+  --muted: light-dark(#f4f4f5, #121212);
 
   --primary: var(--foreground);
-  --primary-foreground: var(--background);
-  --secondary: var(--tint);
-  --secondary-foreground: var(--foreground);
   --popover: var(--surface-3);
-  --popover-foreground: var(--foreground);
   --sidebar: var(--surface-2);
-  --sidebar-selected: var(--selected);
   --subtle: var(--hover);
   --danger: var(--destructive);
-  --contrast-muted-foreground: var(--muted-foreground);
   --media-control-background: rgb(0 0 0 / 65%);
-  --dialog-scrim: light-dark(rgb(0 0 0 / 40%), rgb(0 0 0 / 80%));
 
-  /* Existing graph, editor and workbench consumers share the kit's values. */
-  --surface: var(--background);
-  --raised: var(--card);
-  --line: var(--border);
-  --text: var(--foreground);
-  --on-accent: var(--primary-foreground);
-
-  --radius: 8px;
   --control-radius: 8px;
   --panel-radius: 12px;
   --shape-input-radius: var(--control-radius);
-  --shape-button-radius: var(--control-radius);
   --shape-panel-radius: var(--panel-radius);
   --control-height: 36px;
   --control-height-compact: 28px;
   --chat-content-max-width: 46rem;
   --workspace-topbar-height: 52px;
-  --thread-details-panel-width: 24rem;
   --app-scrollbar-thumb: color-mix(in srgb, var(--foreground) 18%, transparent);
   --app-scrollbar-thumb-hover: color-mix(in srgb, var(--foreground) 30%, transparent);
 
@@ -64,35 +51,30 @@
   --syntax-constant: var(--foreground);
 }
 
+/* The kit names no monospace font. Geist Mono holds only the box-drawing and block characters
+   that the bundled JetBrains Mono subsets lack; the system families after it are the ones the
+   family had before, for characters neither face holds. Ligatures stay off wherever the family
+   is used: `!=` and `->` remain the characters that were written. */
+@theme {
+  --font-mono:
+    "JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+  --font-mono--font-feature-settings: "liga" 0, "calt" 0;
+}
+
 @theme inline {
-  --color-surface: var(--surface);
-  --color-raised: var(--raised);
-  --color-line: var(--line);
-  --color-text: var(--text);
-  --color-on-accent: var(--on-accent);
   --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
   --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
   --color-sidebar: var(--sidebar);
-  --color-sidebar-selected: var(--sidebar-selected);
-  --color-sidebar-accent: var(--hover);
   --color-subtle: var(--subtle);
   --color-focus-ring: var(--focus-ring);
   --color-danger: var(--destructive);
   --color-destructive-foreground: var(--destructive);
   --color-destructive-contrast: var(--destructive-contrast);
   --color-success: var(--success);
-  --color-success-foreground: var(--success);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning);
-  --color-warning-surface: color-mix(in srgb, var(--warning) 10%, transparent);
   --color-info: var(--info);
-  --color-info-foreground: var(--info);
-  --color-placeholder: var(--muted-foreground);
-  --color-secondary-label: var(--muted-foreground);
   --color-syntax-comment: var(--syntax-comment);
   --color-syntax-string: var(--syntax-string);
   --color-syntax-number: var(--syntax-number);
@@ -111,7 +93,6 @@
   --shadow-sm: var(--shadow-2);
   --shadow-md: var(--shadow-3);
   --shadow-lg: var(--shadow-4);
-  --shadow-xl: var(--shadow-5);
   --shadow-popup: var(--shadow-4);
   --shadow-composer: var(--shadow-2);
 }
@@ -152,7 +133,7 @@
     cursor: pointer;
     border-radius: var(--control-radius);
     color: var(--muted-foreground);
-    transition: color 80ms ease;
+    transition: color var(--duration-fast) ease;
   }
 
   summary:not(.list-none)::-webkit-details-marker {
@@ -168,7 +149,7 @@
     mask:
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E")
       center / contain no-repeat;
-    transition: transform 120ms ease;
+    transition: transform var(--duration-fast) var(--ease-out-soft);
   }
 
   summary:not(.list-none):hover,
@@ -211,8 +192,8 @@
 
   body {
     margin: 0;
-    background: var(--surface);
-    color: var(--text);
+    background: var(--background);
+    color: var(--foreground);
     font-family: var(--font-sans);
     font-size: var(--fs-body);
     line-height: var(--lh-body);
@@ -283,20 +264,6 @@
       transition-duration: 0.01ms !important;
     }
   }
-}
-
-/* React Flow's system theme class must not override the app's explicit theme. */
-.corral-flow {
-  color-scheme: inherit;
-  --xy-background-color: var(--background);
-  --xy-node-color: var(--foreground);
-  --xy-edge-label-color: var(--foreground);
-  --xy-edge-label-background-color: var(--card);
-  --xy-controls-button-background-color: var(--card);
-  --xy-controls-button-background-color-hover: var(--hover);
-  --xy-controls-button-color: var(--foreground);
-  --xy-controls-button-color-hover: var(--foreground);
-  --xy-controls-button-border-color: var(--border);
 }
 
 /* Run graph: a finished relation keeps its direction with a slow, sparse grey flow. */

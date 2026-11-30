@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { runShortcut, setCommands } from '../../commandRegistry.ts';
+import { appendComposerAttachment, beginAttachmentCapture } from '../context/bridge.ts';
 import { changePreferences } from '../preferences.ts';
 import { editRequest } from '../RefusalHelp.tsx';
 import { readComposerDraft, writeComposerDraft } from '../sessionDraft.ts';
@@ -42,7 +43,9 @@ vi.mock('../useModels.ts', () => ({
   useModelProfiles: () => null,
   useTeamRoles: () => [],
 }));
-vi.mock('../useMentionSearch.ts', () => ({ useMentionSearch: () => async () => [] }));
+vi.mock('../useMentionSearch.ts', () => ({
+  useMentionSearch: () => async () => ({ items: [], unread: [] }),
+}));
 
 // jsdom has no Web Animations; the kit's menus and scroll areas ask for them.
 Element.prototype.getAnimations ??= () => [];
@@ -140,6 +143,7 @@ async function mount({
   runState = {},
   folderAccess,
   workspaces = null,
+  models = null,
 }: {
   active?: RunSummary | null;
   executions?: Record<string, string>;
@@ -152,6 +156,8 @@ async function mount({
   folderAccess?: 'copy' | 'unlinked';
   /** The server's files and images; none in a browser demo. */
   workspaces?: Record<string, unknown> | null;
+  /** The server's model settings; none unless a test reads them. */
+  models?: Record<string, unknown> | null;
 } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', (query: string) => ({
@@ -243,6 +249,7 @@ async function mount({
     workspaces,
     voice: null,
     startAuto,
+    models,
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -1195,7 +1202,7 @@ describe('Stop in Send’s place', () => {
         });
       }
       expect(cancels(f.sendCommand)).toHaveLength(0);
-      expect(asked()).toBe(messages.Reins.cancelRun);
+      expect(asked()).toBe(messages.Reins.cancelRunQuestion);
       await act(async () => confirmButton()?.click());
       expect(cancels(f.sendCommand)).toHaveLength(1);
     },
@@ -1221,7 +1228,7 @@ describe('Stop in Send’s place', () => {
         await act(async () => {});
       };
       await ask();
-      expect(asked()).toBe(messages.Reins.cancelRun);
+      expect(asked()).toBe(messages.Reins.cancelRunQuestion);
       await until(() => document.activeElement === keepButton());
       expect(document.activeElement).toBe(keepButton());
       expect(nextTab(keepButton() as HTMLElement)).toBe(confirmButton());
@@ -1240,7 +1247,7 @@ describe('Stop in Send’s place', () => {
     try {
       const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
       await act(async () => {});
-      expect(asked()).toBe(messages.Reins.cancelRun);
+      expect(asked()).toBe(messages.Reins.cancelRunQuestion);
       await until(() => document.activeElement === keepButton());
       expect(document.activeElement).toBe(keepButton());
       expect(f.sendCommand).not.toHaveBeenCalled();
@@ -1253,7 +1260,7 @@ describe('Stop in Send’s place', () => {
     const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
     await act(async () => stop(f.container)?.click());
     expect(cancels(f.sendCommand)).toHaveLength(0);
-    expect(asked()).toBe(messages.Reins.cancelRun);
+    expect(asked()).toBe(messages.Reins.cancelRunQuestion);
   });
 
   it('is not there while nothing runs', async () => {
@@ -1285,7 +1292,7 @@ describe('Stop in Send’s place', () => {
     });
     await act(async () => stop(f.container)?.click());
     expect(cancels(f.sendCommand)).toHaveLength(0);
-    expect(asked()).toBe(messages.Reins.cancelRun);
+    expect(asked()).toBe(messages.Reins.cancelRunQuestion);
   });
 
   it('opens the run’s record before it sends to it', async () => {
@@ -1980,6 +1987,114 @@ describe('a request taken back into the box', () => {
     ).toEqual([FILE_REF, RUN_REF, NOTE, IMAGE]);
   });
 
+  const DRAFT_NOTE = createTextAttachment('draft.txt', 'text/plain', 'Half written.');
+  const halfDraft = () =>
+    writeComposerDraft('session', {
+      text: 'Half typed',
+      intent: null,
+      target: null,
+      targetLabel: null,
+      references: [],
+      attachments: [DRAFT_NOTE],
+    });
+
+  it('taken back from the queue into a box that holds a draft, keeps the draft and its attachment', async () => {
+    halfDraft();
+    const queued: SessionEntry = { ...saved, attachments: [NOTE], images: [IMAGE] };
+    const f = await mount({ queued: [queued] });
+    const edit = f.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${messages.Sessions.editQueuedMessage.replace('{text}', saved.text)}"]`,
+    );
+    await act(async () => edit?.click());
+    expect(f.box().value).toBe(`Half typed\n\n${saved.text}`);
+    const draft = readComposerDraft('session');
+    expect(draft.attachments).toEqual([DRAFT_NOTE, NOTE]);
+    expect(draft.images).toEqual([IMAGE]);
+    expect(draft.permissionMode).toBe('accept_edits');
+  });
+
+  it('taken back into a draft with images and references, each one stays once and goes out once', async () => {
+    withReferences();
+    const folder: RunReference = { kind: 'folder', path: 'docs' };
+    const queued: SessionEntry = {
+      ...saved,
+      text: 'Read @docs/ and @src/a.ts:L2-L4 again',
+      references: [folder, FILE_REF],
+      attachments: [NOTE],
+      images: [IMAGE],
+    };
+    const f = await mount({ queued: [queued] });
+    const edit = f.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${messages.Sessions.editQueuedMessage.replace('{text}', queued.text)}"]`,
+    );
+    await act(async () => edit?.click());
+    const joined = `Look at @src/a.ts:L2-L4 here\n\n${queued.text}`;
+    expect(f.box().value).toBe(joined);
+    const draft = readComposerDraft('session');
+    expect(draft.references.map((item) => item.reference)).toEqual([FILE_REF, folder]);
+    expect(draft.attachments).toEqual([NOTE]);
+    expect(draft.images).toEqual([IMAGE]);
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({
+      intent: 'queue',
+      text: joined,
+      references: [FILE_REF, folder],
+      attachments: [NOTE],
+      images: [IMAGE],
+    });
+  });
+
+  it('taken back to edit into a box that holds a draft, keeps the draft beside what comes back', async () => {
+    halfDraft();
+    await mount({ active: ended });
+    await act(async () => editRequest(sent.text, sent));
+    const draft = readComposerDraft('session');
+    expect(draft.text).toBe(`Half typed\n\n${text}`);
+    expect(draft.references.map((item) => item.reference)).toEqual([FILE_REF, RUN_REF]);
+    expect(draft.attachments).toEqual([DRAFT_NOTE, NOTE]);
+    expect(draft.images).toEqual([IMAGE]);
+  });
+
+  const arrow = (f: { box(): HTMLTextAreaElement }, key: 'ArrowUp' | 'ArrowDown') =>
+    act(async () => {
+      f.box().focus();
+      f.box().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+
+  it('the up arrow in a box that holds only an attachment changes nothing', async () => {
+    writeComposerDraft('session', {
+      text: '',
+      intent: null,
+      target: null,
+      targetLabel: null,
+      references: [],
+      attachments: [DRAFT_NOTE],
+    });
+    const f = await mount({ active: ended, session: { ...baseSession, entries: [sent] } });
+    await arrow(f, 'ArrowUp');
+    expect(f.box().value).toBe('');
+    expect(readComposerDraft('session').attachments).toEqual([DRAFT_NOTE]);
+  });
+
+  it('a file attached to a recalled request leaves the recall, so the next arrow keeps it', async () => {
+    const f = await mount({
+      active: ended,
+      session: { ...baseSession, entries: [{ ...sent, attachments: [], images: [] }] },
+    });
+    await arrow(f, 'ArrowUp');
+    expect(f.box().value).toBe(text);
+    await act(async () => {
+      appendComposerAttachment(
+        beginAttachmentCapture({ hostId: 'host', projectId: 'project', sessionId: 'session' }),
+        DRAFT_NOTE,
+      );
+    });
+    expect(readComposerDraft('session').attachments).toEqual([DRAFT_NOTE]);
+    await arrow(f, 'ArrowDown');
+    expect(f.box().value).toBe(text);
+    expect(readComposerDraft('session').attachments).toEqual([DRAFT_NOTE]);
+  });
+
   it('recalled with the up arrow, its chips, images and text attachments come back', async () => {
     const f = await mount({
       active: ended,
@@ -2037,5 +2152,117 @@ describe('a request with too many references', () => {
     expect(f.container.textContent).not.toContain(messages.Composer.tooManyItems.split('{')[0]);
     await f.press();
     expect(f.startAuto).toHaveBeenCalledTimes(1);
+  });
+});
+
+// workbench.md: a `/` command that takes a value runs from the send key or Send, and its text is
+// never sent as a request.
+describe('a command that takes a value', () => {
+  const luna = {
+    profileId: 'openai:gpt-6-luna',
+    source: 'connection',
+    provider: 'openai',
+    providerName: 'OpenAI',
+    modelId: 'gpt-6-luna',
+    modelName: 'GPT-6 Luna',
+    available: true,
+    reasoning: false,
+    contextWindow: 500_000,
+    maxOutputTokens: 4096,
+    method: 'oauth',
+    keyConfigured: true,
+    subscriptionSupported: null,
+  };
+  const modelSettings = () => ({
+    profiles: vi
+      .fn()
+      .mockResolvedValueOnce([luna])
+      .mockResolvedValue([{ ...luna, contextWindow: 200_000 }]),
+    config: vi.fn(async () => ({
+      revision: 'r1',
+      usingDefaults: false,
+      modelProfiles: [],
+      modelProviders: [],
+      modelContextWindows: [],
+    })),
+    setModelContextWindow: vi.fn(async () => ({ modelContextWindows: [], revision: 'r2' })),
+  });
+  const session = { ...baseSession, auto: { modelProfile: 'openai:gpt-6-luna' } };
+  const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  // The composer keeps an empty live region for alerts; what it says is what counts.
+  const alerts = (container: HTMLElement) =>
+    [...container.querySelectorAll('[role="alert"]')]
+      .map((node) => node.textContent ?? '')
+      .filter(Boolean);
+
+  it('/autocompaction 200k sets the chosen model’s window, sends no request and says so outside the error line', async () => {
+    const models = modelSettings();
+    const f = await mount({ active: null, session, models });
+    await f.type('/autocompaction 200k');
+    await f.press();
+    await settle();
+    expect(models.setModelContextWindow).toHaveBeenCalledWith({
+      revision: 'r1',
+      provider: 'openai',
+      model: 'gpt-6-luna',
+      contextWindow: 200_000,
+    });
+    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('');
+    const said = 'GPT-6 Luna: context window 200,000 from the next run';
+    const status = [...f.container.querySelectorAll('[role="status"]')].find(
+      (node) => node.textContent === said,
+    );
+    expect(status?.className).not.toMatch(/danger|destructive|warning/);
+    expect(alerts(f.container)).toEqual([]);
+  });
+
+  it('Send stays open for the command while a request could not go now', async () => {
+    const models = modelSettings();
+    // A saved team that is gone holds every request back.
+    const f = await mount({ active: null, session: { ...session, corralId: 'gone' }, models });
+    const sendButton = () =>
+      f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
+    await f.type('Write the summary');
+    expect(sendButton()?.disabled).toBe(true);
+    await f.type('/autocompaction 200k');
+    expect(sendButton()?.disabled).toBe(false);
+    await act(async () => sendButton()?.click());
+    await settle();
+    expect(models.setModelContextWindow).toHaveBeenCalledWith(
+      expect.objectContaining({ contextWindow: 200_000 }),
+    );
+    expect(f.startAuto).not.toHaveBeenCalled();
+  });
+
+  it('a later error replaces the confirmation instead of standing under it', async () => {
+    const models = modelSettings();
+    const f = await mount({ active: null, session, models });
+    await f.type('/autocompaction 200k');
+    await f.press();
+    await settle();
+    expect(f.container.textContent).toContain('from the next run');
+    // `/compact` with no run going says why; that line is the only one left.
+    await f.type('/compact');
+    await f.press();
+    await settle();
+    expect(alerts(f.container)).toEqual([messages.RunStatus.compactNoExecution]);
+    expect(f.container.textContent).not.toContain('from the next run');
+  });
+
+  it('Send runs it too; a value it cannot read is refused as an error and nothing is sent', async () => {
+    const models = modelSettings();
+    const f = await mount({ active: null, session, models });
+    await f.type('/autocompaction lots');
+    await act(async () =>
+      f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.click(),
+    );
+    await settle();
+    expect(models.setModelContextWindow).not.toHaveBeenCalled();
+    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(alerts(f.container)).toEqual([
+      'Write a size like 200000, 200k or 1m, or off to clear it.',
+    ]);
   });
 });

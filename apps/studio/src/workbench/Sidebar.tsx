@@ -1,9 +1,18 @@
 import type { InboxItemView } from '@corral/client';
 import type { CorralSummary, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { CorralSymbol, CorralWordmark, sessionGroupOf, usePresenceWord } from '@corral/react';
+import {
+  CorralSymbol,
+  CorralWordmark,
+  type Presence,
+  sessionGroupOf,
+  usePresenceWord,
+} from '@corral/react';
 import {
   Button,
   cn,
+  Dialog,
+  DialogPopup,
+  DialogTitle,
   fontWeights,
   Sidebar as KitSidebar,
   Menu,
@@ -49,6 +58,7 @@ import {
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  type ComponentProps,
   type KeyboardEvent,
   memo,
   useEffect,
@@ -79,6 +89,7 @@ import {
 } from './notifications.ts';
 import { PresenceMark } from './PresenceMark.tsx';
 import { navigateFromOutside } from './panel/historyActions.ts';
+import { deviceStorage, readSeenMemory, sawRun } from './panel/memory.ts';
 import { changePreferences, preferences } from './preferences.ts';
 import { RenameSessionDialog } from './RenameSessionDialog.tsx';
 import { watchRunList } from './runList.ts';
@@ -94,10 +105,13 @@ import {
   sessionRunOpen,
   uncertainSessionTerminal,
 } from './sessionList.ts';
-import { bySidebarOrder } from './sessionOrder.ts';
+import { familyOrder } from './sessionOrder.ts';
 import { useModelProfiles } from './useModels.ts';
 import { useSessionAge } from './useSessionAge.ts';
 import { useSettledPresence } from './useSettledPresence.ts';
+
+const CALM = new Set<Presence['kind']>(['succeeded', 'cancelled', 'ready', 'empty']);
+const COUNTS_ONLY = new Set<InboxItemView['kind']>(['unreviewed', 'lsp_proposal']);
 
 export function useCorralSidebar() {
   const { repository, transport, workspaces, terminals } = useServices();
@@ -113,6 +127,7 @@ export function useCorralSidebar() {
   const [sessions, setSessions] = useState<WorkSession[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [inbox, setInbox] = useState(0);
+  const [waiting, setWaiting] = useState<readonly string[]>([]);
   const [terminalAttention, setTerminalAttention] = useState<InboxItemView[]>([]);
   useEffect(() => {
     void terminals;
@@ -183,6 +198,11 @@ export function useCorralSidebar() {
         }
         if (items) {
           setInbox(items.length);
+          setWaiting([
+            ...new Set(
+              items.filter((item) => !COUNTS_ONLY.has(item.kind)).map((item) => item.sessionId),
+            ),
+          ]);
           const added = inboxNotificationTargets(items, seen ?? items);
           seen = inboxNotificationTargets(items);
           void desktop?.badge(items.length).catch(() => {});
@@ -238,6 +258,7 @@ export function useCorralSidebar() {
     sessions,
     runs,
     inbox,
+    waiting,
     terminalAttention,
     error,
     current,
@@ -298,6 +319,14 @@ export const Sidebar = memo(function Sidebar({
   const router = useRouter();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const previewReturn = useRouterState({
+    select: (s) =>
+      workHref(
+        s.location.pathname.startsWith('/preview')
+          ? (s.location.search as Record<string, unknown>).returnTo
+          : s.location.href,
+      ),
+  });
   const settingsNavigation = useSettingsNavigation();
   const [editing, setEditing] = useState<WorkSession | null>(null);
   const [deleting, setDeleting] = useState<WorkSession | null>(null);
@@ -328,7 +357,7 @@ export const Sidebar = memo(function Sidebar({
   const rows = useMemo(() => {
     const result: (
       | { kind: 'project'; project: ProjectSummary }
-      | { kind: 'session'; session: WorkSession }
+      | { kind: 'session'; session: WorkSession; depth: number }
       | { kind: 'empty'; id: string }
     )[] = [];
     const groups = new Map<string, WorkSession[]>();
@@ -341,8 +370,8 @@ export const Sidebar = memo(function Sidebar({
       const sessions = groups.get(project.projectId) ?? [];
       result.push({ kind: 'project', project });
       if (collapsed?.[project.projectId] === true) continue;
-      sessions.sort(bySidebarOrder);
-      for (const session of sessions) result.push({ kind: 'session', session });
+      for (const { session, depth } of familyOrder(sessions))
+        result.push({ kind: 'session', session, depth });
       if (!sessions.length) result.push({ kind: 'empty', id: project.projectId });
     }
     return result;
@@ -822,8 +851,11 @@ export const Sidebar = memo(function Sidebar({
                           position: 'absolute' as const,
                           top: item.start - scrollMargin - group.start - group.projectSize,
                           // Keep the source submenu's pl-2 content inset for
-                          // absolutely positioned virtual rows.
-                          left: '0.5rem',
+                          // absolutely positioned virtual rows; a sub-session sits deeper.
+                          left:
+                            row.kind === 'session' && row.depth
+                              ? `calc(var(--spacing) * ${2 + row.depth * 3})`
+                              : '0.5rem',
                           right: 0,
                           height: item.size,
                         };
@@ -849,6 +881,16 @@ export const Sidebar = memo(function Sidebar({
                           session.sessionId,
                           model.terminalAttention,
                         );
+                        const calm =
+                          !active &&
+                          !terminal &&
+                          !model.waiting.includes(session.sessionId) &&
+                          Boolean(presence && CALM.has(presence.kind));
+                        const lastRun = livePresence.get(session.sessionId)?.runId ?? null;
+                        const seen =
+                          Boolean(session.meeting) ||
+                          lastRun === null ||
+                          sawRun(readSeenMemory(deviceStorage(), session.sessionId), lastRun);
                         return (
                           <SidebarMenuSubItem
                             key={item.key}
@@ -871,6 +913,7 @@ export const Sidebar = memo(function Sidebar({
                             <SidebarMenuSubButton
                               tabIndex={item.index === sessionTabIndex ? 0 : -1}
                               aria-describedby="session-list-keys"
+                              aria-description={row.depth ? ts('subSession') : undefined}
                               isActive={active}
                               // Two full lines: the icon sits on the title's line.
                               className={cn(
@@ -892,7 +935,11 @@ export const Sidebar = memo(function Sidebar({
                                 <span
                                   data-session-line="title"
                                   data-sidebar-guide-line=""
-                                  className={cn(size.type.body, 'truncate')}
+                                  className={cn(
+                                    size.type.body,
+                                    'truncate',
+                                    !(calm && seen) && 'text-foreground',
+                                  )}
                                   style={{
                                     fontVariationSettings: active
                                       ? fontWeights.semibold
@@ -917,6 +964,9 @@ export const Sidebar = memo(function Sidebar({
                                   {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
                                   {ago(session.updatedAt)}
                                 </span>
+                                {calm && !seen ? (
+                                  <span className="sr-only">{ts('unread')}</span>
+                                ) : null}
                               </span>
                               {session.pinned ? (
                                 <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" />
@@ -986,7 +1036,9 @@ export const Sidebar = memo(function Sidebar({
             <SidebarMenuButton
               icon={Sparkles}
               isActive={path === '/preview' || path.startsWith('/preview/')}
-              render={<Link to="/preview" />}
+              render={
+                <Link to="/preview" search={previewReturn ? { returnTo: previewReturn } : {}} />
+              }
             >
               {shell('featurePreviews')}
             </SidebarMenuButton>
@@ -1030,3 +1082,31 @@ export const Sidebar = memo(function Sidebar({
     </KitSidebar>
   );
 });
+
+export function SidebarDrawer({
+  model,
+  open,
+  onOpenChange,
+  finalFocus,
+}: {
+  model: ReturnType<typeof useCorralSidebar>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  finalFocus?: ComponentProps<typeof DialogPopup>['finalFocus'];
+}) {
+  const shell = useTranslations('Shell');
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup
+        className="mobile-sidebar-dialog"
+        position="left"
+        showCloseButton={false}
+        bottomStickOnMobile={false}
+        finalFocus={finalFocus}
+      >
+        <DialogTitle className="sr-only">{shell('title')}</DialogTitle>
+        <Sidebar model={model} mobile />
+      </DialogPopup>
+    </Dialog>
+  );
+}

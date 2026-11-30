@@ -815,6 +815,7 @@ function WorkTools({
             options={[
               { value: 'pi', label: t('editingModePi') },
               { value: 'hashline', label: t('editingModeHashline') },
+              { value: 'model', label: t('editingModeModel') },
             ]}
           />
           <span className="text-muted-foreground">{t('editingModeHint')}</span>

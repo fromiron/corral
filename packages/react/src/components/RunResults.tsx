@@ -92,7 +92,7 @@ export function RunResults({
       >
         <nav
           aria-label={t('label')}
-          className="flex max-h-40 shrink-0 flex-col gap-3 overflow-auto border-b border-line p-3 @3xl:max-h-none @3xl:w-72 @3xl:border-r @3xl:border-b-0"
+          className="flex max-h-40 shrink-0 flex-col gap-3 overflow-auto border-b border-border p-3 @3xl:max-h-none @3xl:w-72 @3xl:border-r @3xl:border-b-0"
         >
           {runNumber ? (
             <p className="text-caption text-muted-foreground">
@@ -313,7 +313,7 @@ export function ResultReader({
         sandbox=""
         referrerPolicy="no-referrer"
         {...(src ? { src } : { srcDoc: sandboxedSrcDoc(text) })}
-        className="h-full min-h-[60vh] w-full rounded border border-line bg-white"
+        className="h-full min-h-[60vh] w-full rounded border border-border bg-white"
       />
     ) : (
       <div className="mx-auto max-w-3xl">
@@ -329,7 +329,7 @@ export function ResultReader({
         onValueChange={(value) => setFormat(value as Format)}
         className="contents"
       >
-        <header className="flex flex-col gap-2 border-b border-line px-4 py-3">
+        <header className="flex flex-col gap-2 border-b border-border px-4 py-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2
               id={headingId}

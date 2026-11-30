@@ -18,7 +18,7 @@ import { Button, fontWeights, Input, Select, Switch, Textarea } from '@corral/re
 import { Minus, Plus } from '@corral/react/icons';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { FileDiff } from '../pages/ReviewPage.tsx';
+import { FileDiff } from '../pages/changes/ReviewPage.tsx';
 import { useServices } from '../services.tsx';
 import { documentStore } from './documents/store.ts';
 import { GitConflicts } from './GitConflicts.tsx';
@@ -45,6 +45,7 @@ type Pending = {
   advanced?: true;
   target?: WorkspaceTarget;
 };
+const MOVES_HEAD = new Set<Pending['kind']>(['commit', 'branch', 'switch', 'pull', 'push']);
 const pendingKey = (sessionId: string) => `corral:git-operation:v1:${sessionId}`;
 function readPending(sessionId: string): Pending | null {
   try {
@@ -77,7 +78,19 @@ const FAILURE_KEYS = {
  * User Git observations are separate from Corral's internal snapshot comparisons. In a trusted
  * session copy the same view stages, unstages and commits with a receipt.
  */
-export function GitPanel({ sessionId, projectId }: { sessionId: string; projectId: string }) {
+export function GitPanel({
+  sessionId,
+  projectId,
+  mergeBranch,
+  onRefresh,
+  paddockFailureSaid = false,
+}: {
+  sessionId: string;
+  projectId: string;
+  mergeBranch?: string;
+  onRefresh?: () => void;
+  paddockFailureSaid?: boolean;
+}) {
   const t = useTranslations('Git');
   const { workspaces, workspaceId, mode } = useServices();
   // The source the person chose; until then a conversation with a copy starts on its Paddock and
@@ -200,6 +213,7 @@ export function GitPanel({ sessionId, projectId }: { sessionId: string; projectI
         setFailure(null);
         if (pending.kind === 'commit') setMessage('');
         if (pending.kind === 'branch') setBranchName('');
+        if (MOVES_HEAD.has(pending.kind)) window.dispatchEvent(new Event(WORKSPACE_CHANGED));
       } else if (result?.kind === 'error') {
         if (result.reason === 'author_missing')
           setAuthor((value) => value ?? { name: '', email: '' });
@@ -414,7 +428,12 @@ export function GitPanel({ sessionId, projectId }: { sessionId: string; projectI
   const staged = status?.entries.filter((entry) => belongs(entry, 'staged')) ?? [];
   const [branchName, setBranchName] = useState('');
   // The pane re-reads Git after each change; the section stays as the person left it.
-  const [branchOpen, setBranchOpen] = useState(false);
+  const [branchOpen, setBranchOpen] = useState(Boolean(mergeBranch));
+  const [mergeSeen, setMergeSeen] = useState(mergeBranch);
+  if (mergeBranch !== mergeSeen) {
+    setMergeSeen(mergeBranch);
+    if (mergeBranch) setBranchOpen(true);
+  }
   const remote =
     status?.head.upstream?.name.split('/')[0] ??
     (status?.remotes?.includes('origin') ? 'origin' : status?.remotes?.[0]);
@@ -534,6 +553,7 @@ export function GitPanel({ sessionId, projectId }: { sessionId: string; projectI
         onRunHooksChange={setRunHooks}
         author={author?.name && author.email ? author : undefined}
         onCommand={(command) => execute(command, true)}
+        {...(mergeBranch ? { preferredBranch: mergeBranch } : {})}
       />
     ) : null;
   return (
@@ -551,7 +571,10 @@ export function GitPanel({ sessionId, projectId }: { sessionId: string; projectI
         <Button
           variant="tertiary"
           disabled={!result}
-          onClick={() => setRevision((value) => value + 1)}
+          onClick={() => {
+            setRevision((value) => value + 1);
+            onRefresh?.();
+          }}
         >
           {t('refresh')}
         </Button>
@@ -563,7 +586,7 @@ export function GitPanel({ sessionId, projectId }: { sessionId: string; projectI
         <p role="status" className="text-caption text-muted-foreground">
           {t('loading')}
         </p>
-      ) : result.error ? (
+      ) : result.error && !(paddockFailureSaid && source === 'session') ? (
         <p role="alert" className="text-caption text-muted-foreground">
           {t('unavailable')}
         </p>

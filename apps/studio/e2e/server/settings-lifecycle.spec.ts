@@ -5,6 +5,7 @@ test('settings guard preserves failed edits and saves only their selected target
   corral,
 }) => {
   await corral.open('/settings/harness');
+  await page.getByRole('button', { name: 'New Harness', exact: true }).click();
   await page.getByLabel('Harness name', { exact: true }).fill('Guarded style');
   await page.getByRole('link', { name: 'Personal default Harness', exact: true }).click();
   const guard = page.getByRole('dialog', { name: 'Unsaved settings' });

@@ -165,6 +165,7 @@ import {
 } from './context-checkpoint.ts';
 import { definitionHash } from './definition-hash.ts';
 import { adaptDesignReview } from './design-review.ts';
+import { withEditingMode } from './editing-mode.ts';
 import {
   callSnapshot,
   type EffortRoutingDeps,
@@ -642,7 +643,24 @@ interface LiveRun {
   openMcpCalls?: Map<string, string>;
   /** The run's advisors (features/advisor.md); empty when the definition has none. */
   advisors: AdvisorRuntime;
+  repeatedCalls?: Map<string, RepeatedCalls>;
+  failRequested?: Map<string, string>;
 }
+
+interface RepeatedCalls {
+  key: string;
+  count: number;
+  noted: Set<string>;
+}
+
+const REPEATED_CALL_END_AT = 9;
+const REPEATED_CALL_END = `the same tool call was repeated ${REPEATED_CALL_END_AT} times in a row`;
+const repeatedCallNote = (name: string, count: number) =>
+  count === 3
+    ? `You called ${name} with the same arguments ${count} times in a row. Do not call it with these arguments again; use its last result and try another way.`
+    : count === 6
+      ? `You called ${name} with the same arguments ${count} times in a row. Stop calling it. Say what you found and where the work stands, and finish.`
+      : null;
 
 /** What the Coordinator keeps of its advisors while the run is open; never in the event log. */
 interface AdvisorRuntime {
@@ -1751,7 +1769,7 @@ export class Coordinator {
       const { state } = this.loadRuntimeCheckpoint(runId, record.checkpointId);
       const last = state.context.context.messages.at(-1);
       if (
-        hashOf(state.role) !== hashOf(role) ||
+        hashOf(state.role) !== hashOf(withEditingMode(role, model.snapshot)) ||
         last?.role !== 'assistant' ||
         last.stopReason !== 'stop'
       )
@@ -4107,6 +4125,54 @@ export class Coordinator {
     }
   }
 
+  private countRepeatedCall(run: LiveRun, executionId: string, proposal: ToolProposal): number {
+    if (proposal.name === 'await_tasks') return 0;
+    const key = hashOf({ name: proposal.name, args: proposal.args });
+    run.repeatedCalls ??= new Map();
+    const previous = run.repeatedCalls.get(executionId);
+    const state: RepeatedCalls =
+      previous?.key === key
+        ? { ...previous, count: previous.count + 1 }
+        : { key, count: 1, noted: previous?.noted ?? new Set() };
+    run.repeatedCalls.set(executionId, state);
+    return state.count;
+  }
+
+  private afterRepeatedCall(
+    run: LiveRun,
+    executionId: string,
+    proposal: ToolProposal,
+    count: number,
+  ) {
+    if (count >= REPEATED_CALL_END_AT) {
+      run.failRequested ??= new Map();
+      if (run.failRequested.has(executionId)) return;
+      run.failRequested.set(executionId, REPEATED_CALL_END);
+      this.requestCancel(run, executionId, REPEATED_CALL_END);
+      return;
+    }
+    const state = run.repeatedCalls?.get(executionId);
+    const text = repeatedCallNote(proposal.name, count);
+    const noted = `${state?.key}:${count}`;
+    if (!state || !text || state.noted.has(noted)) return;
+    state.noted.add(noted);
+    const directiveId = this.ids.next('directive');
+    this.commit(run, [
+      {
+        type: 'directive.accepted',
+        executionId,
+        payload: {
+          directiveId,
+          targetExecutionId: executionId,
+          text,
+          delivery: 'next_request',
+          origin: 'corral',
+        },
+      },
+    ]);
+    run.handles.get(executionId)?.pushDirective?.({ directiveId, text, origin: 'corral' });
+  }
+
   private wake(run: LiveRun) {
     for (const wake of run.boundaryWaiters) wake();
     run.boundaryWaiters.clear();
@@ -5991,7 +6057,7 @@ export class Coordinator {
       taskId,
       nodeId: spec.nodeId,
       attemptNo,
-      role,
+      role: withEditingMode(role, model),
       ...(isWorkAgent(node) && node.stepInstruction
         ? { stepInstruction: node.stepInstruction }
         : {}),
@@ -6491,17 +6557,19 @@ export class Coordinator {
       !run.cancelRequested.has(input.executionId);
     const submitted = task?.status === 'completed' || advisorDone;
     // The Coordinator decides: an execution it cancelled ends cancelled unless it finished.
-    const cancelled = run.cancelRequested.has(input.executionId) && !submitted;
+    const forcedFailure = submitted ? undefined : run.failRequested?.get(input.executionId);
+    const cancelled = run.cancelRequested.has(input.executionId) && !submitted && !forcedFailure;
     const outcome =
-      settlement.terminationMode === 'unconfirmed'
+      settlement.terminationMode === 'unconfirmed' || forcedFailure
         ? ('failed' as const)
         : cancelled
           ? ('cancelled' as const)
           : settlement.outcome === 'succeeded' && !submitted
             ? ('failed' as const)
             : settlement.outcome;
-    const error =
-      !cancelled && settlement.outcome === 'succeeded' && !submitted
+    const error = forcedFailure
+      ? forcedFailure
+      : !cancelled && settlement.outcome === 'succeeded' && !submitted
         ? input.assignment.kind === 'question'
           ? 'the responder finished without reply'
           : input.assignment.kind === 'advisor'
@@ -6526,6 +6594,9 @@ export class Coordinator {
           outcome,
           terminationMode: settlement.terminationMode ?? 'normal',
           ...(error ? { error } : {}),
+          ...(outcome === 'failed' && settlement.usageLimit
+            ? { usageLimit: { resetAt: settlement.usageLimit.resetAt } }
+            : {}),
         },
       },
       { type: 'effect.settled', executionId: input.executionId, payload: { effectId, outcome } },
@@ -8982,7 +9053,12 @@ export class Coordinator {
       requireActive();
       const toolCallId = this.ids.next('tool_call');
       const permission = permissionDecision(proposal);
+      const repeated =
+        !automatic && !advisor ? this.countRepeatedCall(run, executionId, proposal) : 0;
       const refusal =
+        (repeated >= REPEATED_CALL_END_AT
+          ? { kind: 'refuse' as const, code: 'LIMIT_REACHED' as const, message: REPEATED_CALL_END }
+          : null) ??
         (permission === 'deny'
           ? {
               kind: 'refuse' as const,
@@ -9001,6 +9077,8 @@ export class Coordinator {
         typeof questionId === 'string' &&
         run.projection.questions[questionId] &&
         run.projection.questions[questionId]?.status !== 'open';
+      const withheld =
+        Boolean(harness) || ['ask_user', 'update_plan', 'advise'].includes(proposal.name);
       this.commit(run, [
         {
           type: 'tool.requested',
@@ -9011,10 +9089,13 @@ export class Coordinator {
             toolCallId,
             name: proposal.name,
             ...(proposal.parentToolCallId ? { parentToolCallId: proposal.parentToolCallId } : {}),
+            ...(recordedIntent(proposal, withheld)
+              ? { intent: recordedIntent(proposal, withheld) }
+              : {}),
             validatedArgs: error
               ? {}
               : // An advice's text is kept only where it is delivered or preserved, never here.
-                harness || ['ask_user', 'update_plan', 'advise'].includes(proposal.name)
+                withheld
                 ? {
                     hash: hashOf(proposal.args),
                     bytes: utf8ToBytes(canonicalJson(proposal.args)).length,
@@ -9076,6 +9157,7 @@ export class Coordinator {
             ]
           : []),
       ]);
+      if (repeated) this.afterRepeatedCall(run, executionId, proposal, repeated);
       if (error) return { ok: false, toolCallId, error };
       authorized.set(toolCallId, {
         proposal,
@@ -10444,7 +10526,7 @@ export class Coordinator {
             ? `notice_${observation.modelCallId}`
             : null;
         const warning =
-          'No new file evidence, artifact or review progress in the last six model replies. Corral paused this run; continue or stop it.';
+          'No new file evidence, artifact or review progress in the last six model replies.';
         if (warningRef)
           drafts.push({
             type: 'extension.ui_notified',
@@ -12284,4 +12366,9 @@ function deepFreeze<T>(value: T): T {
     for (const item of Object.values(value)) deepFreeze(item);
   }
   return value;
+}
+
+export function recordedIntent(proposal: ToolProposal, withheld: boolean): string | undefined {
+  const text = withheld ? '' : proposal.intent?.replace(/\s+/g, ' ').trim();
+  return text ? Array.from(text).slice(0, 200).join('') : undefined;
 }

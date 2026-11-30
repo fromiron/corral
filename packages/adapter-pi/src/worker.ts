@@ -279,11 +279,15 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     let logicalRequests = 0;
     let logicalRequestId = '';
 
+    const intentTools = new Set<string>();
+    const intents = (model?.contextWindow ?? 0) >= INTENT_MIN_WINDOW;
     const tools: AgentTool[] = start.tools.map((name) => ({
       name,
       label: name,
       description: TOOL_TEXT[name],
-      parameters: parametersOf(name, start),
+      parameters: intents
+        ? withIntent(name, parametersOf(name, start), intentTools)
+        : parametersOf(name, start),
       executionMode: 'sequential',
       // Runs only after the host authorized this call; the host records tool.started.
       execute: async (piCallId) => {
@@ -411,7 +415,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
                 managedRetryStream({
                   model,
                   signal: cancellation.signal,
-                  open: async (retryIndex) => {
+                  open: async (retryIndex, attemptSignal) => {
                     const record = requestRecord(
                       summary,
                       'compaction',
@@ -429,13 +433,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
                     summaryCalls.push(grant.modelCallId);
                     try {
                       return accountModelStream(
-                        await sendRequest(
-                          grant,
-                          model,
-                          summary,
-                          { signal: cancellation.signal },
-                          false,
-                        ),
+                        await sendRequest(grant, model, summary, { signal: attemptSignal }, false),
                         (response) => {
                           port.send({
                             type: 'observe',
@@ -691,6 +689,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         ]);
         const stream = managedRetryStream({
           model: m,
+          watchLoops: !advisor,
           // A cut response is never retried: the abort is ours, not a transient failure.
           signal,
           onContextOverflow: () => {
@@ -709,7 +708,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
                 failed: true,
               });
           },
-          open: async (attempt) => {
+          open: async (attempt, attemptSignal) => {
             if (attempt) {
               const next = await prepareRequest({ messages: current.messages, tools }, attempt);
               if (next)
@@ -718,7 +717,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             if (!permit) throw new Error('request has no permit');
             flight.directiveIds = directivesInPrepared;
             flight.messages = preparedMessages;
-            return await sendRequest(permit, m, current, { ...options, signal });
+            return await sendRequest(permit, m, current, { ...options, signal: attemptSignal });
           },
         });
         // The mark stays with this request, whichever permit its last attempt got.
@@ -738,7 +737,14 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           : undefined,
       prepareRequest: ({ context }) => prepareRequest(context),
       beforeToolCall: async ({ toolCall }) => {
-        const args = { ...((toolCall.arguments ?? {}) as Record<string, unknown>) };
+        const given = { ...((toolCall.arguments ?? {}) as Record<string, unknown>) };
+        const declared = intentTools.has(toolCall.name);
+        const { i: said, ...stripped } = given;
+        const args = declared ? stripped : given;
+        if (declared && toolCall.arguments && 'i' in toolCall.arguments)
+          delete (toolCall.arguments as Record<string, unknown>).i;
+        const intent =
+          declared && typeof said === 'string' && said.trim() ? said.slice(0, 2000) : undefined;
         // Only the omitted legacy ID defaults to the assigned question. Explicit
         // child IDs remain subject to the Coordinator's current-execution check.
         if (
@@ -748,7 +754,12 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         ) {
           args.questionId = start.assignment.questionId;
         }
-        const reply = await call({ type: 'authorize_tool', name: toolCall.name, args });
+        const reply = await call({
+          type: 'authorize_tool',
+          name: toolCall.name,
+          args,
+          ...(intent ? { intent } : {}),
+        });
         if (reply.type !== 'tool_authorization' || !reply.ok) {
           return {
             block: true,
@@ -918,4 +929,16 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       settle(cancelled ? 'cancelled' : 'succeeded');
     }
   }
+}
+
+const INTENT = { type: 'string', description: 'Why this call, in a few words.' } as const;
+
+const INTENT_MIN_WINDOW = 32_000;
+
+function withIntent<T>(name: string, parameters: T, wrapped: Set<string>): T {
+  const schema = parameters as { type?: unknown; properties?: Record<string, unknown> };
+  if (schema?.type !== 'object' || !schema.properties || 'i' in schema.properties)
+    return parameters;
+  wrapped.add(name);
+  return { ...schema, properties: { ...schema.properties, i: INTENT } } as T;
 }

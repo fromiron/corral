@@ -161,6 +161,7 @@ async function render(status: 'running' | 'succeeded' = 'running', locale: 'en' 
           tray={
             <PendingTray
               sessionId="session"
+              entries={[]}
               runs={[
                 {
                   runId: 'run_density',
@@ -464,7 +465,7 @@ it('the turn process sits above the reply, closed while working and still closed
   // Finishing keeps the same element, closed, its steps counted on the head, above the answer.
   expect(log()).toBe(working);
   expect(expandedState()).toBe('false');
-  expect(toggle()?.textContent).toContain('1 step');
+  expect(toggle()?.parentElement?.textContent).toContain('1 step');
   expect(before(log(), f.container.querySelector('[data-testid="chat-result"]'))).toBe(true);
   // The answer is visible without opening anything.
   expect(f.container.querySelector('[data-testid="chat-result"]')?.closest('details')).toBeNull();
@@ -475,7 +476,7 @@ it('the turn process sits above the reply, closed while working and still closed
   );
   await act(async () => preferences.setState({ chatDensity: 'results' }));
   expect(expandedState()).toBe('false');
-  expect(toggle()?.textContent).toContain('1 step');
+  expect(toggle()?.parentElement?.textContent).toContain('1 step');
   expect(f.container.querySelector('[data-testid="live-text"]')).toBeNull();
   expect(f.container.querySelector('[data-presence-label="run:run_density"]')?.textContent).toBe(
     messages.Presence.state.awaiting_user,
@@ -566,4 +567,23 @@ it('uses safe Markdown during streaming and retains the incomplete prefix after 
     'Saved prefix',
   );
   expect(f.container.querySelector('[data-testid="chat-result"]')).toBeNull();
+});
+
+it('does not count the steps and roles a stop cancelled as failed, and still counts a real failure', async () => {
+  const f = await render('running');
+  const head = () => f.container.querySelector<HTMLElement>('[data-chat-part="head"]');
+  const stopped = (step: 'cancelled' | 'failed') => ({
+    ...f.projection,
+    status: 'cancelled' as const,
+    approvals: {},
+    executions: {
+      exec: { ...f.projection.executions.exec, status: 'cancelled' as const, error: null },
+      live: { ...f.projection.executions.live, status: 'cancelled' as const },
+    },
+    toolCalls: { tool: { ...f.projection.toolCalls.tool, phase: step } },
+  });
+  await act(async () => fixture.store?.setState({ projection: stopped('cancelled') as never }));
+  expect(head()?.textContent).not.toMatch(/\d+ failed/);
+  await act(async () => fixture.store?.setState({ projection: stopped('failed') as never }));
+  expect(head()?.textContent).toContain('1 failed');
 });

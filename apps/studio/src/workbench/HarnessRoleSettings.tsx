@@ -11,7 +11,7 @@ import { Button, fontWeights, Select } from '@corral/react/design-kit';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { HarnessPreviewView } from '../pages/HarnessSettingsPage.tsx';
+import { HarnessPreviewView } from '../pages/harness/HarnessSettingsPage.tsx';
 import { useServices } from '../services.tsx';
 import { useSettingsNavigation } from './navigation.ts';
 
@@ -116,7 +116,7 @@ export function HarnessRoleSettings({
   }, [contextKey]);
   if (!api) return null;
   return (
-    <section className="flex flex-col gap-2 border-y border-line py-3">
+    <section className="flex flex-col gap-2 border-y border-border py-3">
       <div
         className="flex flex-col gap-1 text-caption"
         style={{ fontVariationSettings: fontWeights.semibold }}

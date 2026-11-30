@@ -13,6 +13,7 @@ export * from './adapters/separator.tsx';
 export * from './adapters/side-panel-frame.tsx';
 export * from './adapters/skeleton.tsx';
 export * from './adapters/splitter.tsx';
+export * from './adapters/tab-strip.ts';
 export * from './adapters/tabs-closable.tsx';
 export * from './adapters/textarea.tsx';
 export * from './adapters/tooltip.tsx';
@@ -283,6 +284,7 @@ export {
   CommandMenuDialog,
   type CommandMenuDialogProps,
   CommandMenuEmpty,
+  CommandMenuFilters,
   CommandMenuFooter,
   CommandMenuInput,
   CommandMenuItem,
@@ -368,7 +370,7 @@ export { useControllable } from './hooks/use-controllable.ts';
 export { useNow } from './hooks/use-now.ts';
 export { formatClock, formatCost, formatTimeOfDay } from './lib/agent-format.ts';
 export { Elevated } from './lib/elevated.tsx';
-export { focusRing } from './lib/focus.ts';
+export { focusRing, focusRingInset } from './lib/focus.ts';
 export { fontWeights } from './lib/font-weight.ts';
 export { useShape } from './lib/shape-context.tsx';
 export { useSize } from './lib/size-context.tsx';

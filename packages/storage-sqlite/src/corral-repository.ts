@@ -116,13 +116,13 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
       sessions: db.prepare(
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
-           auto_start, advisor_json
+           auto_start, advisor_json, parent_session_id
            FROM work_sessions WHERE project_id = ?`,
       ),
       session: db.prepare(
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
-           auto_start, advisor_json
+           auto_start, advisor_json, parent_session_id
            FROM work_sessions WHERE id = ?`,
       ),
       upsertSession: db.prepare(
@@ -472,6 +472,7 @@ interface SessionRow {
   criteria_json: string;
   auto_start: number;
   advisor_json: string | null;
+  parent_session_id: string | null;
 }
 
 function sessionFromRow(row: SessionRow): WorkSession {
@@ -490,6 +491,7 @@ function sessionFromRow(row: SessionRow): WorkSession {
     archivedAt: row.archived_at,
     autoStart: row.auto_start !== 0,
     advisor: row.advisor_json === null ? null : readJson(row.advisor_json, row.id),
+    parentSessionId: row.parent_session_id,
     entries: readJson(row.entries_json, row.id),
     auto: row.auto_json === null ? null : readJson(row.auto_json, row.id),
     ...(row.meeting_json === null ? {} : { meeting: readJson(row.meeting_json, row.id) }),

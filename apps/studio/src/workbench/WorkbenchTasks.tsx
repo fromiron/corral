@@ -165,7 +165,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
     <section
       aria-label={t('title')}
       data-testid="workbench-tasks"
-      className="flex min-w-0 flex-col gap-2 border-b border-line pb-3"
+      className="flex min-w-0 flex-col gap-2 border-b border-border pb-3"
     >
       <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
         {t('title')}

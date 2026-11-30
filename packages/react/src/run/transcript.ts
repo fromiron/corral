@@ -31,6 +31,7 @@ export type TranscriptEntry =
       severity: AdviceSeverity | null;
       status: RunProjection['directives'][string]['status'] | 'accepted';
     }
+  | { kind: 'note'; seq: number; directiveId: string }
   | {
       kind: 'request';
       reasoning?: ReasoningResolution;
@@ -42,7 +43,7 @@ export type TranscriptEntry =
       /** The request can still record what it sent; see `requestOpen`. */
       open: boolean;
       /** What the request carried: the person's instructions and an advisor's advice. */
-      directives: { directiveId: string; text: string; origin: 'user' | 'advice' }[];
+      directives: { directiveId: string; text: string; origin: 'user' | 'advice' | 'corral' }[];
     }
   | {
       kind: 'reply';
@@ -69,6 +70,7 @@ export type TranscriptEntry =
       args: Record<string, unknown>;
       /** It passed without asking on an earlier approval of this run for the same call. */
       allowedForRun?: true;
+      intent?: string;
     }
   | {
       kind: 'question';
@@ -135,9 +137,11 @@ export function buildTranscript(
           status: directive?.status ?? ('accepted' as const),
         };
         entries.push(
-          event.payload.origin === 'advice'
-            ? { kind: 'advice', ...common, severity: directive?.advice?.severity ?? null }
-            : { kind: 'instruction', ...common },
+          event.payload.origin === 'corral'
+            ? { kind: 'note', seq: event.runSeq, directiveId: event.payload.directiveId }
+            : event.payload.origin === 'advice'
+              ? { kind: 'advice', ...common, severity: directive?.advice?.severity ?? null }
+              : { kind: 'instruction', ...common },
         );
         break;
       }
@@ -260,6 +264,7 @@ function toolEntry(event: Extract<RunEvent, { type: 'tool.requested' }>): ToolEn
     detail: null,
     resultRef: null,
     args: event.payload.validatedArgs,
+    ...(event.payload.intent ? { intent: event.payload.intent } : {}),
   };
 }
 

@@ -7,7 +7,12 @@ import {
   UserInputRequest,
   validUserAnswers,
 } from '@corral/contracts';
-import { canReadArtifactBody, pendingInteractions, type RunProjection } from '@corral/core';
+import {
+  canReadArtifactBody,
+  NO_PROGRESS_TURNS,
+  pendingInteractions,
+  type RunProjection,
+} from '@corral/core';
 import { type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -22,6 +27,12 @@ import {
   Select,
 } from '../design-kit/index.ts';
 import type { RunSessionStore } from '../run/session.ts';
+import {
+  AnswerDraftTarget,
+  keepUnsentAnswer,
+  settleUnsentAnswer,
+  unsentAnswer,
+} from '../run/unsentAnswers.ts';
 import { FirstRow } from './FirstRow.tsx';
 import { useFreshDecisions } from './freshDecisions.ts';
 import {
@@ -207,9 +218,22 @@ export function InteractionPanel({
   const shownNotices = notices.flatMap((event) => {
     const text = bodies[event.payload.bodyRef];
     if (!text) return [];
+    if (event.payload.key === 'no_progress' && event.payload.kind === 'notify')
+      return [
+        {
+          event,
+          own: true,
+          notice: {
+            kind: 'notify' as const,
+            key: event.payload.key,
+            level: 'warning' as const,
+            text: t('noProgress', { count: NO_PROGRESS_TURNS }),
+          },
+        },
+      ];
     try {
       const notice = ExtensionUiNotice.parse(JSON.parse(text));
-      return notice.text ? [{ event, notice }] : [];
+      return notice.text ? [{ event, own: false, notice }] : [];
     } catch {
       return [];
     }
@@ -294,13 +318,13 @@ export function InteractionPanel({
           />
         );
       })}
-      {shownNotices.map(({ event, notice }, index) => (
+      {shownNotices.map(({ event, own, notice }, index) => (
         <FirstRow key={event.eventId} action={!pending.length && index === 0 ? action : undefined}>
           <p
             role="status"
             className={`text-caption ${notice.level === 'info' ? 'text-muted-foreground' : 'text-warning'}`}
           >
-            {t('extensionNotice')} · {notice.text}
+            {own ? notice.text : `${t('extensionNotice')} · ${notice.text}`}
           </p>
         </FirstRow>
       ))}
@@ -364,7 +388,10 @@ function ExtensionPrompt({
   const format = useFormatter();
   const askedBy = useAskedBy(session, event.payload.executionId, event.payload.attemptNo);
   const titleId = useId();
-  const [value, setValue] = useState('');
+  const draftTarget = useContext(AnswerDraftTarget);
+  const [value, setValue] = useState(
+    () => unsentAnswer(session, event.payload.requestId)[''] ?? '',
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const card = useRef<HTMLDivElement>(null);
@@ -398,7 +425,8 @@ function ExtensionPrompt({
         },
       });
       if (receipt.error) setError(receipt.error.message);
-      else if (ownedFocus)
+      else settleUnsentAnswer(session, event.payload.requestId, 'answered');
+      if (!receipt.error && ownedFocus)
         // The next waiting card's main action, else the request box.
         requestAnimationFrame(() => {
           if (
@@ -463,7 +491,12 @@ function ExtensionPrompt({
             value={value}
             maxLength={12000}
             placeholder={request.placeholder}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => {
+              setValue(e.target.value);
+              keepUnsentAnswer(session, event.payload.requestId, draftTarget, {
+                '': e.target.value,
+              });
+            }}
           />
         ) : null}
         <p className="text-muted-foreground">
@@ -533,7 +566,15 @@ function UserQuestionPrompt({
   const form = useRef<HTMLFormElement>(null);
   const stepHeading = useRef<HTMLParagraphElement>(null);
   const headingId = useId();
-  const [values, setValues] = useState<Record<string, UserAnswers[number]>>({});
+  const draftTarget = useContext(AnswerDraftTarget);
+  const [values, setValues] = useState<Record<string, UserAnswers[number]>>(() =>
+    Object.fromEntries(
+      Object.entries(unsentAnswer(session, event.payload.requestId)).map(([id, text]) => [
+        id,
+        { questionId: id, text },
+      ]),
+    ),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // With two or more questions, one question per step and then a review step (index = count).
@@ -546,6 +587,20 @@ function UserQuestionPrompt({
     /* Invalid records are not answerable. */
   }
   const answers = request?.questions.map((q) => values[q.id] ?? { questionId: q.id }) ?? [];
+  const answer = (next: Record<string, UserAnswers[number]>) => {
+    setValues(next);
+    keepUnsentAnswer(
+      session,
+      event.payload.requestId,
+      draftTarget,
+      Object.fromEntries(
+        (request?.questions ?? []).flatMap((question) => {
+          const typed = next[question.id]?.text;
+          return typed ? [[question.id, typed]] : [];
+        }),
+      ),
+    );
+  };
   const count = request?.questions.length ?? 0;
   const stepped = count >= 2;
   const reviewing = stepped && step >= count;
@@ -590,7 +645,8 @@ function UserQuestionPrompt({
         },
       });
       if (receipt.error) setError(receipt.error.message);
-      else if (ownedFocus)
+      else settleUnsentAnswer(session, event.payload.requestId, 'answered');
+      if (!receipt.error && ownedFocus)
         // As a decided approval does: the next waiting card's main action, else the request box.
         requestAnimationFrame(() => {
           if (
@@ -652,8 +708,8 @@ function UserQuestionPrompt({
               className="mt-0.5"
               checked={value.optionIds?.includes(option.id) ?? false}
               onChange={(e) =>
-                setValues((current) => ({
-                  ...current,
+                answer({
+                  ...values,
                   [q.id]:
                     q.kind === 'single'
                       ? { questionId: q.id, optionIds: [option.id] }
@@ -663,7 +719,7 @@ function UserQuestionPrompt({
                             ? [...(value.optionIds ?? []), option.id]
                             : value.optionIds?.filter((id) => id !== option.id),
                         },
-                }))
+                })
               }
             />
             <span>
@@ -693,8 +749,8 @@ function UserQuestionPrompt({
               maxLength={12000}
               onChange={(e) => {
                 const content = e.target.value;
-                setValues((current) => ({
-                  ...current,
+                answer({
+                  ...values,
                   [q.id]: {
                     questionId: q.id,
                     ...(q.kind === 'multiple' && value.optionIds?.length
@@ -702,7 +758,7 @@ function UserQuestionPrompt({
                       : {}),
                     ...(content.trim() ? { text: content } : {}),
                   },
-                }));
+                });
               }}
             />
           </label>
@@ -761,7 +817,7 @@ function UserQuestionPrompt({
         // Each question's form is its own landmark, told apart by its first question, and by its
         // run where several runs' requests stand together.
         aria-label={[
-          run,
+          run?.name,
           request?.questions[0]
             ? t('userQuestionsNamed', { question: request.questions[0].prompt })
             : t('userQuestions'),

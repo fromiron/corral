@@ -257,9 +257,9 @@ export function SessionDock({
   const plusMenu =
     terminalRow || plus.debug ? (
       <Menu>
-        <Tooltip content={t('add')}>
+        <Tooltip content={t('addToDock')}>
           <MenuTrigger
-            render={<Button variant="ghost" size="icon-compact" aria-label={t('add')} />}
+            render={<Button variant="ghost" size="icon-compact" aria-label={t('addToDock')} />}
           >
             <Plus />
           </MenuTrigger>
@@ -309,7 +309,7 @@ export function SessionDock({
     );
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-border">
-      <div data-dock-head="" className="flex h-9 shrink-0 items-center border-b border-line px-2">
+      <div data-dock-head="" className="flex h-9 shrink-0 items-center border-b border-border px-2">
         <TabsClosable
           ref={strip}
           className="min-w-0 flex-1"

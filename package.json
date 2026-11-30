@@ -7,7 +7,8 @@
     "node": "^26.13.1"
   },
   "scripts": {
-    "lint": "biome check .",
+    "lint": "biome check . && node tools/lint/main.ts",
+    "lint:update": "node tools/lint/main.ts --update",
     "format": "biome check --write .",
     "typecheck": "pnpm -r --no-bail typecheck && tsc -p tools/tsconfig.json && tsc -p tests/live/tsconfig.json",
     "test": "vitest run",
@@ -15,10 +16,11 @@
     "test:e2e": "pnpm --filter @corral/studio test:e2e",
     "test:e2e:extended": "pnpm --filter @corral/studio test:e2e:extended",
     "dev": "node tools/dev.ts",
-    "test:dev": "node --test tools/dev.test.ts",
+    "test:dev": "node --test tools/dev.test.ts tools/lint/*.test.ts",
     "corral": "node packages/cli/src/main.ts",
     "serve": "pnpm --filter @corral/studio build && node apps/server/src/main.ts --static apps/studio/dist",
     "storybook": "pnpm --filter @corral/react storybook",
+    "storybook:themes": "node tools/storybook/themes.ts",
     "deps:record": "node tools/deps/record.ts",
     "deps:check": "node tools/deps/check.ts",
     "contracts:generate": "node tools/contracts/generate.ts",
@@ -36,6 +38,7 @@
     "@biomejs/biome": "2.5.15",
     "@types/node": "26.6.6",
     "@types/semver": "7.8.0",
+    "ajv": "8.20.0",
     "semver": "7.8.6",
     "typescript": "6.0.3",
     "vitest": "5.1.1"

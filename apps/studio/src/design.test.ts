@@ -164,11 +164,20 @@ describe('design guard (Workbench polish P0)', () => {
     expect(found).toEqual([]);
   });
 
+  it('marks keyboard focus with the focus ring color, never the field border color', () => {
+    const found = [...text].flatMap(([path, source]) =>
+      [...source.matchAll(/focus(?:-visible)?:ring-(?:ring|input)\b/g)].map(
+        (m) => `${where(path)}: ${m[0]}`,
+      ),
+    );
+    expect(found).toEqual([]);
+  });
+
   it('uses one select on the workbench screens, never a native one', () => {
     const workbench = [
       ...files(join(root, 'apps/studio/src/workbench'), /\.tsx$/),
-      join(root, 'apps/studio/src/pages/SessionPage.tsx'),
-      join(root, 'apps/studio/src/pages/RootLayout.tsx'),
+      join(root, 'apps/studio/src/pages/session/SessionPage.tsx'),
+      join(root, 'apps/studio/src/pages/shell/RootLayout.tsx'),
       join(root, 'apps/studio/src/pages/Workbench.tsx'),
     ];
     const found = workbench.flatMap((path) =>
@@ -381,5 +390,127 @@ describe('design guard (kit type roles and motion)', () => {
       'duration-(--duration-quick)',
       'ease-(--ease-snappy)',
     ]);
+  });
+});
+
+// DESIGN.md: new UI uses the canonical roles, compatibility aliases go once their callers are
+// migrated, and the Corral theme holds no value nothing reads.
+const themeCss = readFileSync(join(root, 'packages/react/src/theme.css'), 'utf8');
+const corralCss = [
+  join(root, 'packages/react/src/theme.css'),
+  join(root, 'apps/studio/src/index.css'),
+].map((path) => [where(path), readFileSync(path, 'utf8')] as const);
+
+/** The custom properties the Corral theme declares, without Tailwind's `--x--y` sub-keys. */
+function themeDeclarations(css: string): string[] {
+  const body = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  return [
+    ...new Set(
+      [...body.matchAll(/^\s*--([a-z0-9-]+)\s*:/gm)]
+        .map((match) => match[1] as string)
+        .filter((name) => !name.includes('--')),
+    ),
+  ];
+}
+
+const utilityPrefix: [RegExp, (rest: string) => RegExp][] = [
+  [/^color-(.+)$/, (rest) => new RegExp(`(?<![\\w-])[a-z][a-z-]*-${rest}(?![\\w-])`)],
+  [/^text-(.+)$/, (rest) => new RegExp(`(?<![\\w-])text-${rest}(?![\\w-])`)],
+  [/^radius-(.+)$/, (rest) => new RegExp(`(?<![\\w-])rounded(?:-[a-z]{1,2})?-${rest}(?![\\w-])`)],
+  [/^shadow-(.+)$/, (rest) => new RegExp(`(?<![\\w-])shadow-${rest}(?![\\w-])`)],
+  [/^font-(.+)$/, (rest) => new RegExp(`(?<![\\w-])font-${rest}(?![\\w-])`)],
+];
+
+/** Whether a declared custom property is read by a variable reference or its utility. */
+function tokenRead(name: string, sourcesByPath: Iterable<[string, string]>): boolean {
+  const reference = new RegExp(`--${name}(?![\\w-])`);
+  const utility = utilityPrefix
+    .map(([prefix, pattern]) => {
+      const match = prefix.exec(name);
+      return match ? pattern(match[1] as string) : null;
+    })
+    .find(Boolean);
+  for (const [path, source] of sourcesByPath) {
+    const body =
+      where(path) === 'packages/react/src/theme.css'
+        ? source.replace(new RegExp(`^\\s*--${name}\\s*:.*$`, 'gm'), '')
+        : source;
+    if (reference.test(body) || utility?.test(body)) return true;
+  }
+  return false;
+}
+
+/** The kit's former names that DESIGN.md calls compatibility aliases. */
+const aliasNames = ['surface', 'raised', 'line', 'text', 'on-accent'];
+const aliasUse = new RegExp(
+  `(?<![\\w-])(?:[a-z-]+:)*(?:border(?:-[trblxyse])?|divide|outline|ring|bg|text|fill|stroke|decoration|from|via|to)-(${aliasNames.join('|')})(?![\\w-])|var\\(--(${aliasNames.join('|')})\\)`,
+  'g',
+);
+
+describe('design guard (token cleanup)', () => {
+  it('declares no token in the Corral theme that nothing reads', () => {
+    // A named theme's syntax colors are read through `var(--syntax-${role})`; the theme function
+    // computes the text color for a filled error surface, which DESIGN.md keeps as a role.
+    const readElsewhere = (name: string) =>
+      name.startsWith('syntax-') ||
+      name === 'destructive-contrast' ||
+      name === 'color-destructive-contrast';
+    const unread = themeDeclarations(themeCss).filter(
+      (name) => !readElsewhere(name) && !tokenRead(name, text),
+    );
+    expect(unread).toEqual([]);
+  });
+
+  it('finds a token read through its utility, its variable or not at all', () => {
+    const sample: [string, string][] = [
+      [join(root, 'packages/react/src/theme.css'), '  --color-calm: red;\n  --gap-wide: 2px;'],
+      [join(root, 'apps/studio/src/a.tsx'), "cn('hover:bg-calm/50', 'w-(--gap-tight)')"],
+    ];
+    expect(tokenRead('color-calm', sample)).toBe(true);
+    expect(tokenRead('gap-wide', sample)).toBe(false);
+    expect(tokenRead('gap-tight', sample)).toBe(true);
+  });
+
+  it('keeps the compatibility color aliases out of the theme and its callers', () => {
+    const declared = themeDeclarations(themeCss).filter((name) =>
+      aliasNames.some((alias) => name === alias || name === `color-${alias}`),
+    );
+    expect(declared).toEqual([]);
+    const used = [...text].flatMap(([path, source]) =>
+      [...source.matchAll(aliasUse)].map((match) => `${where(path)}: ${match[0]}`),
+    );
+    expect(used).toEqual([]);
+  });
+
+  it('tells an alias from a kit step or another word that ends the same way', () => {
+    const found = (source: string) => [...source.matchAll(aliasUse)].map((match) => match[0]);
+    expect(
+      found(
+        "cn('border-line/60 hover:text-text bg-surface', 'background: var(--raised);', 'divide-line')",
+      ),
+    ).toEqual(['border-line', 'hover:text-text', 'bg-surface', 'var(--raised)', 'divide-line']);
+    expect(
+      found(
+        "cn('bg-surface-2 shadow-surface-3 fill-surface-1 line-clamp-2 underline decoration-line-through text-text-muted')",
+      ),
+    ).toEqual([]);
+  });
+
+  it("dims behind dialogs and drawers with the kit's scrim: black at 40%, and 80% in dark", () => {
+    const scrims = [...text].flatMap(([path, source]) =>
+      [...source.matchAll(/(?<![\w-])bg-black\/\d+(?: dark:bg-black\/\d+)?/g)]
+        .filter((match) => match[0] !== 'bg-black/40 dark:bg-black/80')
+        .map((match) => `${where(path)}: ${match[0]}`),
+    );
+    expect(scrims).toEqual([]);
+  });
+
+  it('times the Corral CSS transitions with the kit motion tokens', () => {
+    const literal = corralCss.flatMap(([path, css]) =>
+      [...css.matchAll(/^\s*transition[^:]*:[^;]*?(?<![\d.])(\d+(?:\.\d+)?m?s)\b[^;]*;/gm)]
+        .filter((match) => match[1] !== '0.01ms')
+        .map((match) => `${path}: ${match[0].trim()}`),
+    );
+    expect(literal).toEqual([]);
   });
 });

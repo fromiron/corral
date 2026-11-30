@@ -2,9 +2,6 @@ import type { FileListView } from '@corral/client';
 import type { TextAttachment, TextRange, WorkspaceTarget } from '@corral/contracts';
 import type { RunSummary } from '@corral/core';
 import {
-  Banner,
-  BannerActions,
-  BannerTitle,
   Button,
   fontWeights,
   Input,
@@ -41,8 +38,10 @@ import { fileSourceKey, type TreeState, useTreeState } from './fileTreeState.ts'
 import { useSettingsNavigation } from './navigation.ts';
 import { openQuickOpen, takeFileReveal, useFileReveal } from './QuickOpen.tsx';
 import { runResultFiles } from './runResults.ts';
+import { SourceReadOnlyNote } from './SourceReadOnlyNote.tsx';
 import { readSourceFilesAgain } from './session/sourceReread.ts';
 import { useWorkspaceFiles } from './useWorkspaceFiles.ts';
+import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 const noDocuments = { documents: {} as Record<string, DocumentBuffer> };
 const noSubscription = () => () => {};
@@ -125,7 +124,6 @@ export function FilePanel({
   const pathRow = useSize().variant === 'compact' ? 'min-h-7' : 'min-h-9';
   const ts = useTranslations('ContentSearch');
   const tw = useTranslations('Workbench');
-  const sessionText = useTranslations('Sessions');
   const navigation = useSettingsNavigation();
   const services = useServices();
   const { workspaces, mode, workspaceId } = services;
@@ -548,23 +546,7 @@ export function FilePanel({
     ) : null;
   const fileSetup =
     scope?.kind === 'project' && !hasCopy && !loading ? (
-      <Banner status="info" role="note">
-        <BannerTitle>{tf('noCopyReadOnly')}</BannerTitle>
-        <BannerActions>
-          <Button
-            variant="tertiary"
-            render={
-              <Link
-                to="/sessions/$sessionId"
-                params={{ sessionId }}
-                search={{ panel: 'changes' }}
-              />
-            }
-          >
-            {sessionText('prepareWorkingCopy')}
-          </Button>
-        </BannerActions>
-      </Banner>
+      <SourceReadOnlyNote sessionId={sessionId} />
     ) : null;
   if (!scope && !loading)
     return (
@@ -574,7 +556,25 @@ export function FilePanel({
         {recoveryCandidates}
         {recoveryReadError ? <p role="alert">{te('recoveryReadFailed')}</p> : null}
         {closeDialog}
-        {error ? <p role="alert">{error}</p> : <p>{t('linkToBrowse')}</p>}
+        {error ? (
+          <div className="flex flex-col items-start gap-2">
+            <p role="alert" className="m-0 text-destructive">
+              {tf(
+                error.what === 'folder'
+                  ? 'folderReadFailed'
+                  : error.what === 'copy'
+                    ? 'copyReadFailed'
+                    : 'listReadFailed',
+                { message: error.message },
+              )}
+            </p>
+            <Button variant="tertiary" onClick={readWorkspaceAgain}>
+              {tf('retry')}
+            </Button>
+          </div>
+        ) : (
+          <p>{t('linkToBrowse')}</p>
+        )}
         <Link {...navigation.link('workspace', projectId)} className="text-primary underline">
           {t('workspace')}
         </Link>

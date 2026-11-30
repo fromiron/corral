@@ -53,7 +53,12 @@ export { ReasoningSelect } from './components/ReasoningSelect.tsx';
 export { ReasoningLevelLabel, ReasoningSummary } from './components/ReasoningSummary.tsx';
 export { RecipeStatusPanel } from './components/RecipeStatusPanel.tsx';
 export { ReinsPanel, type SteerTarget } from './components/ReinsPanel.tsx';
-export { RequestAreaContext, RequestRunContext } from './components/RequestCard.tsx';
+export {
+  clipToCodePoints,
+  RequestAreaContext,
+  type RequestRun,
+  RequestRunContext,
+} from './components/RequestCard.tsx';
 export { RoutingTally } from './components/RoutingTally.tsx';
 export { RunActions } from './components/RunActions.tsx';
 export { RunCanvas } from './components/RunCanvas.tsx';
@@ -211,6 +216,11 @@ export {
   toolTarget,
   turnSummary,
 } from './run/turn-process.ts';
+export {
+  AnswerDraftTarget,
+  type CarriedAnswer,
+  onUnsentAnswer,
+} from './run/unsentAnswers.ts';
 export { type AgentUsage, usageByAgent } from './run/usage-by-agent.ts';
 export { type ReportedInput, reportedInput, type UsageInput } from './run/usage-input.ts';
 export {

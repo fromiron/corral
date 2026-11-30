@@ -225,6 +225,7 @@ export interface ToolProposal {
   name: string;
   args: Record<string, unknown>;
   parentToolCallId?: string;
+  intent?: string;
 }
 
 export type ToolOutcome =
@@ -286,6 +287,7 @@ export interface AgentSettlement {
   finalTextModelCallId?: string;
   outcome: 'succeeded' | 'failed' | 'cancelled';
   error?: string;
+  usageLimit?: { resetAt: string };
   terminationMode?: 'normal' | 'forced' | 'unconfirmed';
 }
 

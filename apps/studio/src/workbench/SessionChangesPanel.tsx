@@ -1,4 +1,5 @@
-import type { TextAttachment } from '@corral/contracts';
+import type { PaddockSetup, ParentMerge } from '@corral/client';
+import type { PullRequestView, TextAttachment } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import {
   Badge,
@@ -15,74 +16,165 @@ import {
 } from '@corral/react/design-kit';
 import { Ellipsis, GitBranch } from '@corral/react/icons';
 import { Link, useRouterState } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { Checks, ReviewContent } from '../pages/changes/ReviewPage.tsx';
 import { useBinding, WorkingCopyPanel } from '../pages/FilesViews.tsx';
-import { Checks, ReviewContent } from '../pages/ReviewPage.tsx';
 import { useServices } from '../services.tsx';
 import { CheckpointPanel } from './CheckpointPanel.tsx';
 import type { AttachmentCapture } from './context/bridge.ts';
 import { GitPanel } from './GitPanel.tsx';
+import { PaddockSetupStatus, setupWord } from './PaddockSetupStatus.tsx';
+import { PullRequestRow } from './PullRequestRow.tsx';
 import type { ReviewSearch } from './panels/routes.ts';
-import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
+import { readWorkspaceAgain, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 /** The Changes tab's sub-views. Review and Checks have addresses; Git and Checkpoints do not. */
 export type ChangesView = 'review' | 'git' | 'checkpoints' | 'checks';
 
 interface CopyState {
   /** `unknown` until the first read; `none` when the session has no working copy. */
-  state: 'unknown' | 'none' | 'ready';
+  state: 'unknown' | 'none' | 'ready' | 'failed';
+  failure?: string;
   /** The copy's current branch; null while unknown, detached or without a copy. */
   branch: string | null;
+  merge: ParentMerge | null;
+  pr: PullRequestView | null;
+  setup: PaddockSetup | null;
+  gitFailure: string | null;
+  mergeFailure: string | null;
 }
 
-/** Whether the session has a working copy, and the branch it is on. */
-function useCopy(sessionId: string): CopyState {
+const NOTHING_READ = {
+  branch: null,
+  merge: null,
+  pr: null,
+  setup: null,
+  gitFailure: null,
+  mergeFailure: null,
+} as const;
+
+const failureText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+/** Whether the session has a working copy, the branch it is on, and its merge into a parent. */
+function useCopy(
+  sessionId: string,
+  parentSessionId: string | null,
+  copyChanged: string | undefined,
+  visible: boolean,
+): CopyState & { reread: (remote?: boolean) => void } {
   const { workspaces } = useServices();
   const [read, setRead] = useState<({ sessionId: string } & CopyState) | null>(null);
   const [tick, setTick] = useState(0);
+  const [remoteTick, setRemoteTick] = useState(0);
+  const remoteSeen = useRef<string | null>(null);
+  const settingUp = useRef(false);
   useEffect(() => {
     const changed = () => setTick((value) => value + 1);
     window.addEventListener(WORKSPACE_CHANGED, changed);
-    return () => window.removeEventListener(WORKSPACE_CHANGED, changed);
+    const poll = window.setInterval(() => {
+      if (settingUp.current) changed();
+    }, 2000);
+    return () => {
+      window.removeEventListener(WORKSPACE_CHANGED, changed);
+      window.clearInterval(poll);
+    };
   }, []);
   useEffect(() => {
     void tick;
-    if (!workspaces) return;
+    if (!workspaces || !visible) {
+      remoteSeen.current = null;
+      return;
+    }
+    const remoteKey = `${sessionId}|${copyChanged}|${remoteTick}`;
+    const remote = remoteSeen.current !== remoteKey;
+    remoteSeen.current = remoteKey;
     let live = true;
+    let answered = false;
     void (async (): Promise<CopyState> => {
-      const copy = await workspaces.worktree(sessionId).catch(() => null);
-      if (!copy || copy.missing) return { state: 'none', branch: null };
-      const status = await workspaces
-        .gitStatus({ kind: 'session', id: sessionId })
-        .catch(() => null);
+      let copy: Awaited<ReturnType<typeof workspaces.worktree>>;
+      try {
+        copy = await workspaces.worktree(sessionId);
+      } catch (cause) {
+        return { state: 'failed', failure: failureText(cause), ...NOTHING_READ };
+      }
+      if (!copy || copy.missing) return { state: 'none', ...NOTHING_READ };
+      const [status, merge, pr] = await Promise.all([
+        workspaces.gitStatus({ kind: 'session', id: sessionId }).then(
+          (value) => ({ value, failure: null }),
+          (cause: unknown) => ({ value: null, failure: failureText(cause) }),
+        ),
+        parentSessionId
+          ? workspaces.parentMerge(sessionId).then(
+              (value) => ({ value, failure: null }),
+              (cause: unknown) => ({ value: null, failure: failureText(cause) }),
+            )
+          : { value: null, failure: null },
+        (async () => workspaces.pullRequest(sessionId, remote))().catch(
+          (): PullRequestView => ({ kind: 'read_failed' }),
+        ),
+      ]);
+      const head = status.value;
       return {
         state: 'ready',
         branch:
-          status?.target.kind === 'session' && status.target.copyGeneration === copy.copyGeneration
-            ? status.head.branch
+          head?.target.kind === 'session' && head.target.copyGeneration === copy.copyGeneration
+            ? head.head.branch
             : null,
+        merge: merge.value,
+        pr,
+        setup: copy.setup,
+        gitFailure: status.failure,
+        mergeFailure: merge.failure,
       };
-    })().then((copy) => live && setRead({ sessionId, ...copy }));
+    })().then((copy) => {
+      if (!live) return;
+      answered = true;
+      settingUp.current = copy.setup?.state === 'running';
+      setRead((previous) => {
+        const before = previous?.sessionId === sessionId ? previous : null;
+        return {
+          sessionId,
+          ...copy,
+          branch: copy.gitFailure === null ? copy.branch : (before?.branch ?? null),
+          merge: copy.mergeFailure === null ? copy.merge : (before?.merge ?? null),
+        };
+      });
+    });
     return () => {
       live = false;
+      if (remote && !answered) remoteSeen.current = null;
     };
-  }, [workspaces, sessionId, tick]);
+  }, [workspaces, sessionId, parentSessionId, tick, remoteTick, copyChanged, visible]);
   // Without a workspace service there is nothing to prepare; the sub-views say so themselves.
-  if (!workspaces) return { state: 'ready', branch: null };
+  const reread = (remote = false) =>
+    remote ? setRemoteTick((value) => value + 1) : setTick((value) => value + 1);
+  if (!workspaces) return { state: 'ready', ...NOTHING_READ, reread };
   return read?.sessionId === sessionId
-    ? { state: read.state, branch: read.branch }
-    : { state: 'unknown', branch: null };
+    ? {
+        state: read.state,
+        ...(read.failure === undefined ? {} : { failure: read.failure }),
+        branch: read.branch,
+        merge: read.merge,
+        pr: read.pr,
+        setup: read.setup,
+        gitFailure: read.gitFailure,
+        mergeFailure: read.mergeFailure,
+        reread,
+      }
+    : { state: 'unknown', ...NOTHING_READ, reread };
 }
 
 function ChecksView({
   session,
   onAttach,
+  copy,
 }: {
   session: WorkSession;
   onAttach?: ((attachment: TextAttachment, capture: AttachmentCapture) => void) | undefined;
+  copy: CopyState['state'];
 }) {
-  const { binding } = useBinding(session.projectId);
+  const { binding, failed } = useBinding(session.projectId);
   const [version, setVersion] = useState(0);
   useEffect(() => {
     const changed = () => setVersion((value) => value + 1);
@@ -93,7 +185,9 @@ function ChecksView({
     <Checks
       sessionId={session.sessionId}
       projectId={session.projectId}
-      binding={binding ?? null}
+      binding={binding}
+      folderFailed={failed}
+      readFailureSaid={copy === 'failed' || (copy === 'none' && Boolean(failed))}
       changed={version}
       titled={false}
       {...(onAttach ? { onAttach } : {})}
@@ -118,8 +212,10 @@ export function SessionChangesPanel({
   onAttach,
   visible = true,
   copyChanged,
+  mergeBranch,
 }: {
   session: WorkSession;
+  mergeBranch?: string | undefined;
   /** False while the host keeps the tab mounted behind another one. */
   visible?: boolean;
   /** Changes whenever a run of the session starts or ends, which may change the copy. */
@@ -142,7 +238,7 @@ export function SessionChangesPanel({
   const tf = useTranslations('Files');
   const { workspaces } = useServices();
   const href = useRouterState({ select: (state) => state.location.href });
-  const copy = useCopy(session.sessionId);
+  const copy = useCopy(session.sessionId, session.parentSessionId ?? null, copyChanged, visible);
   const reviewing = reviewSearch !== undefined;
   const [remembered, setRemembered] = useState<ReviewSearch | undefined>(reviewSearch);
   if (reviewSearch && reviewSearch !== remembered) setRemembered(reviewSearch);
@@ -174,6 +270,7 @@ export function SessionChangesPanel({
   };
   const ready = copy.state === 'ready';
   const missing = copy.state === 'none';
+  const failed = copy.state === 'failed';
   return (
     <Tabs
       value={shown}
@@ -204,6 +301,20 @@ export function SessionChangesPanel({
                 {copy.branch}
               </span>
             </span>
+          ) : null}
+          {copy.merge?.branch && copy.merge.parentPaddock && copy.merge.commits ? (
+            <Button
+              variant="secondary"
+              render={
+                <Link
+                  to="/sessions/$sessionId"
+                  params={{ sessionId: copy.merge.parentSessionId }}
+                  search={{ panel: 'git', merge: copy.merge.branch }}
+                />
+              }
+            >
+              {tg('mergeIntoParent')}
+            </Button>
           ) : null}
           <Menu>
             <Tooltip content={tr('more')}>
@@ -246,6 +357,46 @@ export function SessionChangesPanel({
           </Menu>
         </div>
       </div>
+      {setupWord(copy.setup) ? (
+        <div className="shrink-0 border-b border-border px-3 py-2">
+          <PaddockSetupStatus
+            sessionId={session.sessionId}
+            setup={copy.setup}
+            onChanged={() => copy.reread()}
+          />
+        </div>
+      ) : null}
+      <PullRequestRow
+        sessionId={session.sessionId}
+        view={copy.pr}
+        onSync={() => choose('git')}
+        onChanged={() => copy.reread(true)}
+      />
+      {failed ? (
+        <div className="flex shrink-0 flex-col items-start gap-2 p-3">
+          <p role="alert" className="m-0 text-body text-destructive">
+            {tf('copyReadFailed', { message: copy.failure ?? '' })}
+          </p>
+          <Button variant="tertiary" onClick={readWorkspaceAgain}>
+            {tf('retry')}
+          </Button>
+        </div>
+      ) : null}
+      {copy.gitFailure !== null || copy.mergeFailure !== null ? (
+        <div className="flex shrink-0 flex-col items-start gap-2 p-3">
+          <div role="alert" className="flex flex-col gap-1 text-body text-destructive">
+            {copy.gitFailure !== null ? (
+              <p className="m-0">{tf('gitReadFailed', { message: copy.gitFailure })}</p>
+            ) : null}
+            {copy.mergeFailure !== null ? (
+              <p className="m-0">{tf('mergeReadFailed', { message: copy.mergeFailure })}</p>
+            ) : null}
+          </div>
+          <Button variant="tertiary" onClick={readWorkspaceAgain}>
+            {tf('retry')}
+          </Button>
+        </div>
+      ) : null}
       {missing ? (
         // The copy's setup: the shared empty view, laid out as the sub-views lay out theirs.
         <div className="shrink-0 p-3">
@@ -270,20 +421,28 @@ export function SessionChangesPanel({
       <TabPanel value="git" keepMounted className="min-h-0 flex-1 overflow-auto">
         {visited.has('git') ? (
           <div className="flex flex-col gap-4 p-3">
-            {missing ? null : (
+            {missing || failed ? null : (
               <WorkingCopyPanel sessionId={session.sessionId} projectId={session.projectId} />
             )}
-            <GitPanel sessionId={session.sessionId} projectId={session.projectId} />
+            <GitPanel
+              sessionId={session.sessionId}
+              projectId={session.projectId}
+              onRefresh={() => copy.reread(true)}
+              paddockFailureSaid={copy.gitFailure !== null}
+              {...(mergeBranch ? { mergeBranch } : {})}
+            />
           </div>
         ) : null}
       </TabPanel>
       <TabPanel value="checkpoints" keepMounted className="min-h-0 flex-1 overflow-auto p-3">
-        {visited.has('checkpoints') ? (
+        {visited.has('checkpoints') && !missing ? (
           <CheckpointPanel key={session.sessionId} sessionId={session.sessionId} />
         ) : null}
       </TabPanel>
       <TabPanel value="checks" keepMounted className="min-h-0 flex-1 overflow-auto p-3">
-        {visited.has('checks') ? <ChecksView session={session} onAttach={onAttach} /> : null}
+        {visited.has('checks') ? (
+          <ChecksView session={session} onAttach={onAttach} copy={copy.state} />
+        ) : null}
       </TabPanel>
     </Tabs>
   );

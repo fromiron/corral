@@ -82,7 +82,7 @@ function diff(input: {
     after: { kind: 'text', text: `${input.side} contents` },
   };
 }
-async function mount(workspaces: object, sessionId = 'session') {
+async function mount(workspaces: object, sessionId = 'session', mergeBranch?: string) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -113,7 +113,10 @@ async function mount(workspaces: object, sessionId = 'session') {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const render = (id: string) => root.render(<GitPanel sessionId={id} projectId="project" />);
+  const render = (id: string) =>
+    root.render(
+      <GitPanel sessionId={id} projectId="project" {...(mergeBranch ? { mergeBranch } : {})} />,
+    );
   cleanups.push(async () => {
     await act(async () => root.unmount());
     container.remove();
@@ -336,7 +339,12 @@ it('a trusted copy stages a row and commits the confirmed staged list with one r
     setter?.call(message, 'Explain the change');
     message?.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  // A commit moves HEAD: the Changes header (branch, merge into the parent) reads the copy again.
+  const notices = vi.fn();
+  window.addEventListener(WORKSPACE_CHANGED, notices);
+  cleanups.push(async () => window.removeEventListener(WORKSPACE_CHANGED, notices));
   await act(async () => control(f.container, 'Git.commit')[0]?.click());
+  expect(notices).toHaveBeenCalledTimes(1);
   expect(gitChange).toHaveBeenLastCalledWith('session', {
     kind: 'commit',
     operationId: expect.stringMatching(/^git_/),
@@ -533,4 +541,76 @@ it('a switch is not sent while this copy has an unsaved document', async () => {
   expect(gitChange).not.toHaveBeenCalled();
   expect(f.container.textContent).toContain('Git.unsavedDocuments');
   documents.value = {};
+});
+
+// features/sub-sessions.md: "부모에 합치기" opens the parent's Git view with the merge in sight.
+it('opens the branch section when the address names a branch to merge, and not otherwise', async () => {
+  sessionStorage.clear();
+  documents.value = {};
+  const workspaces = {
+    gitStatus: vi.fn(async () => branchStatus()),
+    gitChange: vi.fn(),
+    binding: vi.fn(async () => ({ trusted: true })),
+  };
+  const branchSection = (container: HTMLElement) =>
+    [...container.querySelectorAll('details')].find((details) =>
+      details.querySelector('summary')?.textContent?.includes('Git.branchActions'),
+    );
+  const plain = await mount(workspaces);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(branchSection(plain.container)?.open).toBe(false);
+  const merging = await mount(workspaces, 'session', 'corral/sub-abc123');
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(branchSection(merging.container)?.open).toBe(true);
+  // The panel already on screen opens the section when the address names a branch later.
+  await act(async () =>
+    plain.root.render(
+      <GitPanel sessionId="session" projectId="project" mergeBranch="corral/sub-abc123" />,
+    ),
+  );
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(branchSection(plain.container)?.open).toBe(true);
+});
+
+// features/sub-sessions.md: Refresh in the Git view also re-reads the Changes header.
+it('does not repeat a failed Paddock read its host already says, and says the original’s own', async () => {
+  sessionStorage.clear();
+  documents.value = {};
+  const gitStatus = vi.fn(async (_scope: { kind: string; id: string }): Promise<GitStatus> => {
+    throw new ApiError(503, 'UNKNOWN', 'the Git request failed');
+  });
+  const f = await mount({ gitStatus });
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('Git.unavailable');
+  await act(async () =>
+    f.root.render(<GitPanel sessionId="session" projectId="project" paddockFailureSaid />),
+  );
+  expect(f.container.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => f.container.querySelector<HTMLButtonElement>('[role=combobox]')?.click());
+  const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+    (item) => item.textContent === 'Git.projectSource',
+  );
+  await act(async () => option?.focus());
+  await act(async () =>
+    option?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+  );
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(gitStatus.mock.calls.at(-1)?.[0]).toEqual({ kind: 'project', id: 'project' });
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('Git.unavailable');
+});
+
+it('tells its host when the person refreshes', async () => {
+  sessionStorage.clear();
+  documents.value = {};
+  const onRefresh = vi.fn();
+  const f = await mount({
+    gitStatus: vi.fn(async () => branchStatus()),
+    binding: vi.fn(async () => ({ trusted: true })),
+  });
+  await act(async () =>
+    f.root.render(<GitPanel sessionId="session" projectId="project" onRefresh={onRefresh} />),
+  );
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  await f.click('Git.refresh');
+  expect(onRefresh).toHaveBeenCalledTimes(1);
 });

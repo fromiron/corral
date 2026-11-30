@@ -5,6 +5,7 @@ import {
   diagnosticRows,
   diagnosticsSummary,
   displayVersion,
+  shownDiagnosticRows,
 } from './diagnostics.ts';
 
 const provider = (patch: Partial<ProviderAuthView> = {}): ProviderAuthView => ({
@@ -198,6 +199,23 @@ describe('diagnostic rows', () => {
     expect(row('pathEngine')).toMatchObject({ status: 'builtIn', tone: 'ok' });
   });
 
+  it('says a folder read that failed could not be checked, and offers to try again', () => {
+    const rows = diagnosticRows({
+      runtime: { mode: 'server', version: '1.0.0', live: true },
+      models: { state: 'loading' },
+      folder: { state: 'failed' },
+      pathEngine: { state: 'loaded', status: { engine: 'builtIn' } },
+      localAi: { state: 'loading' },
+    });
+    expect(rows.find((value) => value.id === 'folder')).toEqual({
+      id: 'folder',
+      tone: 'error',
+      status: 'failed',
+      causes: [],
+      action: 'retry',
+    });
+  });
+
   it('counts a subscription sign-in that cannot use a model as not ready, like the sidebar', () => {
     const rows = diagnosticRows({
       runtime: { mode: 'server', version: '1.0.0', live: true },
@@ -310,6 +328,21 @@ describe('diagnostic rows', () => {
       tone: 'error',
       action: 'retry',
     });
+    const shown = (pathEngine: DiagnosticsReport['pathEngine']) =>
+      shownDiagnosticRows(report(pathEngine)).some((value) => value.id === 'pathEngine');
+    expect(shown({ state: 'loaded', status: { engine: 'fff' } })).toBe(false);
+    expect(shown({ state: 'loaded', status: { engine: 'builtIn' } })).toBe(false);
+    expect(shown({ state: 'loading' })).toBe(false);
+    expect(shown({ state: 'loaded', status: { engine: 'builtIn', reason: 'timeBudget' } })).toBe(
+      true,
+    );
+    expect(shown({ state: 'failed' })).toBe(true);
+    expect(shownDiagnosticRows(report({ state: 'loading' })).map((value) => value.id)).toEqual([
+      'models',
+      'server',
+      'folder',
+      'localAi',
+    ]);
     const summary = diagnosticsSummary(
       report({ state: 'loaded', status: { engine: 'builtIn', reason: 'loadFailed' } }),
     );

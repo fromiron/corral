@@ -65,9 +65,14 @@ import type {
   MeetingRoundRequest,
   MeetingView,
   MeetingWithdrawDecisionRequest,
+  OpenPullRequest,
   ProfileContextOverrides,
   ProfileContextPolicy,
   ProfileContextResolution,
+  PullRequestDraft,
+  PullRequestDraftRequest,
+  PullRequestSummary,
+  PullRequestView,
   QueuedMeetingMessage,
   ReasoningCapabilities,
   RestoreCheckpoint,
@@ -79,6 +84,7 @@ import type {
   SkillKey,
   SkillRollbackRequest,
   SkillUpdatePreview,
+  SubSessionRequest,
   TaskCandidates,
   TaskStart,
   TerminalAck,
@@ -90,6 +96,7 @@ import type {
   TerminalResize,
   TerminalView,
   UserTaskView,
+  WorkspaceTarget,
 } from '@corral/contracts';
 import { canonicalJson } from '@corral/core';
 import type { CommandRecovery, StartRecovery } from './recovery.ts';
@@ -1699,10 +1706,17 @@ export interface EndpointConfig {
 }
 
 /** `.corral/config.json`'s model keys, with the revision a save must start from. */
+export interface ModelContextWindow {
+  provider: string;
+  model: string;
+  contextWindow: number;
+}
+
 export interface ModelConfig {
   effectiveProfiles?: Record<string, ProfileContextResolution>;
   modelProfiles: ProfileConfig[];
   modelProviders: EndpointConfig[];
+  modelContextWindows?: ModelContextWindow[];
   /** No profiles are configured; the defaults are in use. */
   usingDefaults: boolean;
   revision: string;
@@ -1870,6 +1884,18 @@ export class ModelsApi {
     change: Pick<ModelConfig, 'modelProfiles' | 'modelProviders' | 'revision'>,
   ): Promise<ModelConfig> {
     return this.http.json('/model-config', { method: 'PUT', body: JSON.stringify(change) });
+  }
+
+  setModelContextWindow(change: {
+    revision: string;
+    provider: string;
+    model: string;
+    contextWindow: number | null;
+  }): Promise<{ modelContextWindows: ModelContextWindow[]; revision: string }> {
+    return this.http.json('/model-context-window', {
+      method: 'PUT',
+      body: JSON.stringify(change),
+    });
   }
 
   assistTeam(request: TeamAssistantRequest, signal?: AbortSignal): Promise<TeamAssistantResponse> {
@@ -2351,8 +2377,17 @@ export interface WorkspaceBindingView {
   isGit: boolean;
   trusted: boolean;
   verifyCommands: VerifyCommand[];
+  setupCommand: string | null;
+  setupRevision: number;
   status: { branch: string | null; head: string | null; changed: number } | null;
   missing: boolean;
+}
+
+export interface ParentMerge {
+  parentSessionId: string;
+  branch: string | null;
+  commits: number | null;
+  parentPaddock: boolean;
 }
 
 export interface WorktreeView {
@@ -2364,6 +2399,28 @@ export interface WorktreeView {
   removedAt: string | null;
   reviewed: boolean;
   missing: boolean;
+  setup: PaddockSetup | null;
+}
+
+export interface PaddockSetup {
+  operationId: string;
+  state: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'uncertain';
+  reason:
+    | 'command_failed'
+    | 'command_timeout'
+    | 'launch_failed'
+    | 'stopped'
+    | 'trust_revoked'
+    | 'interrupted'
+    | 'interrupted_unconfirmed'
+    | null;
+  exitCode: number | null;
+  startedAt: string;
+  endedAt: string | null;
+}
+export interface PaddockSetupDetail extends PaddockSetup {
+  target: WorkspaceTarget;
+  output: { text: string; truncated: boolean };
 }
 
 export interface SessionDeletionSummary {
@@ -2437,6 +2494,8 @@ export interface FileChangeView {
   provenance: 'managed_agent' | 'mixed' | 'external_observed';
   beforeBlob: string | null;
   afterBlob: string | null;
+  runs?: string[];
+  outsideRuns?: boolean;
 }
 
 export interface ChangeSetView {
@@ -2444,6 +2503,7 @@ export interface ChangeSetView {
   to: string | null;
   unavailable: string | null;
   files: FileChangeView[];
+  runs?: string[];
 }
 
 export type FileSideView =
@@ -2807,6 +2867,28 @@ export class WorkspacesApi {
       'POST',
     );
   }
+  startSetup(
+    sessionId: string,
+    input: { operationId: string; target: WorkspaceTarget },
+  ): Promise<PaddockSetup> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree/setup`, 'POST', input);
+  }
+  stopSetup(
+    sessionId: string,
+    operationId: string,
+    target: WorkspaceTarget,
+  ): Promise<PaddockSetup> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/worktree/setup/${encodeURIComponent(operationId)}/stop`,
+      'POST',
+      { target },
+    );
+  }
+  setup(sessionId: string, operationId: string): Promise<PaddockSetupDetail> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/worktree/setup/${encodeURIComponent(operationId)}`,
+    );
+  }
   /** Stage, unstage or commit in a managed copy; a retry reads the same receipt (P13). */
   gitChange(sessionId: string, command: GitWriteCommand): Promise<GitOperation> {
     return this.send(
@@ -2954,7 +3036,12 @@ export class WorkspacesApi {
   }
   async configure(
     projectId: string,
-    change: { trusted?: boolean; verifyCommands?: VerifyCommand[] },
+    change: {
+      trusted?: boolean;
+      verifyCommands?: VerifyCommand[];
+      setupCommand?: string | null;
+      setupRevision?: number;
+    },
   ): Promise<WorkspaceBindingView> {
     const p = encodeURIComponent(projectId);
     return (
@@ -2977,6 +3064,35 @@ export class WorkspacesApi {
     return (await this.send<{ worktree: WorktreeView }>(`/sessions/${s}/worktree`, 'POST'))
       .worktree;
   }
+  openSubSession(parentId: string, request: SubSessionRequest): Promise<{ sessionId: string }> {
+    return this.send(`/sessions/${encodeURIComponent(parentId)}/sub-sessions`, 'POST', request);
+  }
+  parentMerge(sessionId: string): Promise<ParentMerge> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/parent-merge`);
+  }
+  pullRequest(sessionId: string, remote: boolean): Promise<PullRequestView> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/pull-request${remote ? '?remote=1' : ''}`,
+    );
+  }
+  async pullRequestDraft(
+    sessionId: string,
+    request: PullRequestDraftRequest,
+    signal?: AbortSignal,
+  ): Promise<PullRequestDraft> {
+    const response = await this.http.request(
+      `/sessions/${encodeURIComponent(sessionId)}/pull-request/draft`,
+      { method: 'POST', body: JSON.stringify(request), ...(signal ? { signal } : {}) },
+    );
+    if (!response.ok) throw await apiError(response);
+    return (await response.json()) as PullRequestDraft;
+  }
+  openPullRequest(
+    sessionId: string,
+    request: OpenPullRequest,
+  ): Promise<{ pr: PullRequestSummary }> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/pull-request`, 'POST', request);
+  }
   /** Removes the copy; with `generation`, only that copy, never one made again since. */
   removeWorktree(sessionId: string, generation?: number): Promise<null> {
     return this.send(
@@ -2988,11 +3104,11 @@ export class WorkspacesApi {
   removalPlan(sessionId: string): Promise<CopyRemovalPlan> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree/removal`);
   }
-  changes(sessionId: string, scope: ChangeScopeQuery): Promise<ChangeSetView> {
+  changes(sessionId: string, scope: ChangeScopeQuery, group?: 'run'): Promise<ChangeSetView> {
     const query =
       scope.kind === 'run'
         ? `scope=run&runId=${encodeURIComponent(scope.runId)}`
-        : `scope=${scope.kind}`;
+        : `scope=${scope.kind}${group ? `&group=${group}` : ''}`;
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/changes?${query}`);
   }
   hunks(
@@ -3290,7 +3406,8 @@ export interface InboxItemView {
     | 'unreviewed'
     | 'recipe_stopped'
     | 'lsp_proposal'
-    | 'advice';
+    | 'advice'
+    | 'pull_request';
   sessionId: string;
   sessionTitle: string;
   runId: string | null;

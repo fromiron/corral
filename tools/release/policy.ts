@@ -1,4 +1,6 @@
+import Ajv from 'ajv';
 import { prerelease, valid } from 'semver';
+import spdxSchema from './spdx.schema.json' with { type: 'json' };
 
 export const SOURCE_PORTS = [
   {
@@ -44,8 +46,8 @@ const REVIEWED = new Set([
   'WTFPL OR ISC',
   'WTFPL',
   '(WTFPL OR MIT)',
-  // The bundled Inter and Pretendard variable fonts (@fontsource-variable/inter, pretendard);
-  // shipped with the app, not sold alone.
+  // The bundled Inter, JetBrains Mono, Geist Mono and Pretendard variable fonts
+  // (@fontsource-variable/*, pretendard); shipped with the app, not sold alone.
   'OFL-1.1',
 ]);
 
@@ -173,6 +175,14 @@ export function createInventory(
       relatedSpdxElement: pkg.SPDXID,
     })),
   };
+}
+
+export function assertSpdxDocument(document: unknown) {
+  const validate = new Ajv({ allErrors: true }).compile(spdxSchema);
+  if (!validate(document))
+    throw new Error(
+      `SPDX inventory fails the 2.3 schema: ${validate.errors?.map((error) => `${error.instancePath || '/'} ${error.message}`).join('; ')}`,
+    );
 }
 
 export function verifyEvidence(evidence: ReleaseEvidence, candidate: string, requireLive = true) {

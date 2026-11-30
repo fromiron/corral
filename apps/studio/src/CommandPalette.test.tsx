@@ -6,7 +6,7 @@ import { createTranslator, IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../packages/react/src/messages/ko.json' with { type: 'json' };
-import { Palette } from './CommandPalette.tsx';
+import { Palette, ShortcutTable } from './CommandPalette.tsx';
 import { setCommands } from './commandRegistry.ts';
 import { composerCommands } from './workbench/session/composer/commands.ts';
 
@@ -74,6 +74,20 @@ beforeEach(() => {
   fixture.mode = 'server';
   services.server.repository.save.mockClear();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  Element.prototype.getAnimations ??= () => [];
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
 });
 afterEach(async () => {
   for (const dispose of disposals.splice(0)) await dispose();
@@ -108,7 +122,9 @@ async function mount(
       </IntlProvider>,
     );
   });
-  return container;
+  const dialog = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1);
+  if (!dialog) throw new Error('Missing palette dialog');
+  return dialog;
 }
 
 const options = (container: HTMLElement) =>
@@ -116,7 +132,7 @@ const options = (container: HTMLElement) =>
     option.textContent?.trim(),
   );
 const scopeButton = (container: HTMLElement, name: string) => {
-  const group = container.querySelector('fieldset[aria-label="Find conversations in"]');
+  const group = container.querySelector('[role="group"][aria-label="Find conversations in"]');
   const button = [...(group?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
     (item) => item.textContent === name,
   );
@@ -168,7 +184,7 @@ it('continues the same query into message and result search in server mode only'
     );
     if (!action) throw new Error('Missing message search');
     await act(async () => {
-      action.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      action.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
     expect(searched).toEqual(['north wing']);
   } finally {
@@ -210,7 +226,7 @@ it('goes to Needs you, Library, Automation and feature previews, and starts a me
     );
     if (!row) throw new Error('Missing New meeting');
     await act(async () => {
-      row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
     expect(meetings).toEqual(['alpha']);
   } finally {
@@ -229,7 +245,7 @@ it.each([
   );
   expect(option).toBeTruthy();
   await act(async () => {
-    option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    option?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   });
   expect(services.server.repository.save).not.toHaveBeenCalled();
   expect(fixture.navigate).toHaveBeenCalledWith({
@@ -279,6 +295,7 @@ it.each([
         focus: () => {},
         run: () => {},
         compact: () => {},
+        autocompaction: () => {},
         requestStop: () => {},
         openTeam: () => {},
         openModels: () => {},
@@ -298,9 +315,9 @@ it.each([
           input.dispatchEvent(new Event('input', { bubbles: true }));
         });
         // Each row's title, without the hint or slash beside it.
-        const titles = [...container.querySelectorAll('[role="option"] span.block')].map((title) =>
-          title.textContent?.trim(),
-        );
+        const titles = [
+          ...container.querySelectorAll('[role="option"] > span > span:first-child'),
+        ].map((title) => title.textContent?.trim());
         expect(titles, query).toContain(stop);
       }
     } finally {
@@ -308,3 +325,121 @@ it.each([
     }
   },
 );
+
+// workbench.md 대화 찾기: with nothing typed, the conversations this device used last come first,
+// by when each was last entered here or last changed, whichever is later.
+it('lists the conversations used last on this device first while nothing is typed', async () => {
+  const { writeSeenMemory } = await import('./workbench/panel/memory.ts');
+  const at = (day: number) => `2026-11-${String(day).padStart(2, '0')}T00:00:00.000Z`;
+  const used = [
+    { ...session('a', 'alpha', 'Changed lately'), updatedAt: at(20) },
+    { ...session('b', 'alpha', 'Opened lately'), updatedAt: at(2), pinned: true },
+    { ...session('c', 'alpha', 'Quiet and pinned'), updatedAt: at(1), pinned: true },
+  ];
+  window.localStorage.clear();
+  writeSeenMemory(window.localStorage, 'b', { openedAt: at(24) });
+  writeSeenMemory(window.localStorage, 'a', { openedAt: at(3) });
+  const container = await mount({ mode: 'sessions', sessions: used });
+  const titles = options(container)
+    .map((text) => text?.split(' ')[0])
+    .filter((word) => word === 'Opened' || word === 'Changed' || word === 'Quiet');
+  expect(titles).toEqual(['Opened', 'Changed', 'Quiet']);
+  window.localStorage.clear();
+});
+
+it('closes on Escape from any control inside it, not only from the search field', async () => {
+  const onClose = vi.fn();
+  await mount({ onClose, mode: 'sessions' });
+  const scope = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+    (button) => button.textContent === 'All projects',
+  );
+  if (!scope) throw new Error('Missing scope button');
+  scope.focus();
+  await act(async () => {
+    scope.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  });
+  expect(onClose).toHaveBeenCalled();
+});
+
+// workbench.md 명령 팔레트: a shortcut is drawn one keycap per key, and the row still reads as before.
+it('draws a command’s shortcut one keycap per key, with the plus signs still in the row’s words', async () => {
+  setCommands('keycaps', [
+    {
+      id: 'keycaps.one',
+      title: 'Fold everything',
+      group: 'View',
+      shortcut: 'Ctrl+Shift+F',
+      run() {},
+    },
+  ]);
+  try {
+    const container = await mount();
+    const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
+      option.textContent?.includes('Fold everything'),
+    );
+    if (!row) throw new Error('Missing the command row');
+    expect([...row.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual([
+      'Ctrl',
+      'Shift',
+      'F',
+    ]);
+    expect(row.textContent).toContain('Ctrl+Shift+F');
+  } finally {
+    setCommands('keycaps', null);
+  }
+});
+
+it('draws a Mac shortcut without plus signs, even when its key is the plus key', async () => {
+  setCommands('keycaps', [
+    { id: 'keycaps.mac', title: 'Zoom in', group: 'View', shortcut: '⌘⇧+', run() {} },
+  ]);
+  try {
+    const container = await mount();
+    const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
+      option.textContent?.includes('Zoom in'),
+    );
+    if (!row) throw new Error('Missing the command row');
+    const keys = row.querySelector('kbd')?.parentElement;
+    expect([...(keys?.querySelectorAll('kbd') ?? [])].map((key) => key.textContent)).toEqual([
+      '⌘',
+      '⇧',
+      '+',
+    ]);
+    expect(keys?.textContent).toBe('⌘⇧+');
+  } finally {
+    setCommands('keycaps', null);
+  }
+});
+
+it('lists shortcuts with a keycap per key, and names a key button by the keys it shows', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  disposals.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () => {
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <ShortcutTable editable />
+      </IntlProvider>,
+    );
+  });
+  const cells = [...container.querySelectorAll<HTMLElement>('dd')];
+  expect(cells.length).toBeGreaterThan(10);
+  for (const cell of cells) {
+    const caps = [...cell.querySelectorAll('kbd')].map((key) => key.textContent);
+    expect(caps.length, cell.textContent ?? '').toBeGreaterThan(0);
+    for (const cap of caps) expect(cap === '+' || !cap?.includes('+'), cap ?? '').toBe(true);
+    expect(caps.join(cell.textContent?.includes('+') && caps.length > 1 ? '+' : '')).toBe(
+      cell.textContent,
+    );
+  }
+  const buttons = [...container.querySelectorAll<HTMLButtonElement>('dd button')];
+  expect(buttons.length).toBeGreaterThan(5);
+  for (const button of buttons)
+    expect(button.getAttribute('aria-label')?.startsWith(`${button.textContent}, `)).toBe(true);
+});

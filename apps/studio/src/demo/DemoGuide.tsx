@@ -14,7 +14,7 @@ const MARK: Record<GuideStepState, string> = {
 
 const TONE: Record<GuideStepState, string> = {
   done: 'text-success',
-  current: 'text-text',
+  current: 'text-foreground',
   pending: 'text-muted-foreground',
   missed: 'text-muted-foreground line-through decoration-muted/60',
 };

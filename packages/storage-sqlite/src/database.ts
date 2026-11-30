@@ -765,6 +765,65 @@ CREATE TABLE IF NOT EXISTS library_agents (
 CREATE INDEX IF NOT EXISTS library_agents_by_project ON library_agents (project_id, created_at, id);
 `,
   },
+  {
+    name: '0048_sub_sessions',
+    sql: `
+CREATE TABLE IF NOT EXISTS sub_session_commands (
+  command_id TEXT PRIMARY KEY,
+  request_hash TEXT NOT NULL,
+  parent_session_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+`,
+    data: (db) => {
+      const columns = db.prepare('PRAGMA table_info(work_sessions)').all() as { name: string }[];
+      if (!columns.some((column) => column.name === 'parent_session_id'))
+        db.exec('ALTER TABLE work_sessions ADD COLUMN parent_session_id TEXT');
+      db.exec(`CREATE INDEX IF NOT EXISTS work_sessions_by_parent
+  ON work_sessions (parent_session_id) WHERE parent_session_id IS NOT NULL`);
+    },
+  },
+  {
+    name: '0049_pull_request_watches',
+    sql: `
+CREATE TABLE IF NOT EXISTS pull_request_watches (
+  session_id TEXT PRIMARY KEY,
+  branch TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  url TEXT NOT NULL,
+  base TEXT NOT NULL,
+  head_sha TEXT NOT NULL,
+  failed_checks_json TEXT NOT NULL CHECK (json_valid(failed_checks_json)),
+  conflicting INTEGER NOT NULL,
+  wakes INTEGER NOT NULL DEFAULT 0,
+  review TEXT,
+  remarks_seen INTEGER NOT NULL DEFAULT 0,
+  remarks_now INTEGER NOT NULL DEFAULT 0,
+  pending_entry TEXT,
+  needs TEXT,
+  started_at TEXT NOT NULL,
+  ended_at TEXT
+) STRICT;
+`,
+  },
+  {
+    name: '0050_setup_command',
+    sql: '',
+    data(db) {
+      const columns = new Set(
+        (db.prepare('PRAGMA table_info(workspace_bindings)').all() as { name: string }[]).map(
+          (column) => column.name,
+        ),
+      );
+      if (!columns.has('setup_command'))
+        db.exec('ALTER TABLE workspace_bindings ADD COLUMN setup_command TEXT');
+      if (!columns.has('setup_revision'))
+        db.exec(
+          'ALTER TABLE workspace_bindings ADD COLUMN setup_revision INTEGER NOT NULL DEFAULT 0',
+        );
+    },
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

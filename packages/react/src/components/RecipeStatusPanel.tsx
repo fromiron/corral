@@ -59,14 +59,14 @@ export function RecipeStatusPanel({
             <div className="flex gap-2">
               <Button
                 variant="ghost"
-                size="xs"
+                size="compact"
                 onClick={() => onOpenArtifact(event.payload.candidateVersionId)}
               >
                 {t('openCandidate')}
               </Button>
               <Button
                 variant="ghost"
-                size="xs"
+                size="compact"
                 onClick={() => onOpenArtifact(event.payload.reviewVersionId)}
               >
                 {t('openReview')}

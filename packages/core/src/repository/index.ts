@@ -27,6 +27,7 @@ import { z } from 'zod';
 import { validTextAttachments } from '../attachments.ts';
 import { canonicalJson } from '../canonical-json.ts';
 import { definitionHash } from '../definition-hash.ts';
+import { type SessionResend, validResend } from '../usage-limit-resend.ts';
 
 export * from './agent-library.ts';
 
@@ -108,6 +109,9 @@ export interface SessionEntry {
   start?: SessionEntryStart;
   /** The instruction this request was carried over from; it starts even without autoStart. */
   carriedFrom?: string;
+  afterSetup?: true;
+  resend?: SessionResend;
+  pullRequest?: { number: number; headSha: string };
 }
 
 /**
@@ -183,6 +187,7 @@ export interface WorkSession {
    * when off. Stores always return it; only sessions built by hand may lack it.
    */
   advisor?: SessionAdvisor | null;
+  parentSessionId?: string | null;
   entries: SessionEntry[];
   /** present only for a meeting; changed only by the meeting service. */
   meeting?: MeetingState;
@@ -244,6 +249,9 @@ export interface NewSessionEntry {
   auto?: SessionEntryAuto | null;
   start?: SessionEntryStart;
   carriedFrom?: string;
+  afterSetup?: true;
+  resend?: SessionResend;
+  pullRequest?: { number: number; headSha: string };
 }
 
 export interface CorralRecord {
@@ -561,6 +569,25 @@ export function planSessionEntry(
     (typeof entry.carriedFrom !== 'string' || !entry.carriedFrom || entry.intent !== 'queue')
   )
     return { ok: false, error: 'invalid', message: 'a carried request requires a queued request' };
+  if (
+    entry.afterSetup !== undefined &&
+    (entry.afterSetup !== true || entry.intent !== 'queue' || entry.state !== 'queued')
+  )
+    return { ok: false, error: 'invalid', message: 'only a new queued request waits for setup' };
+  if (entry.resend !== undefined && (!validResend(entry.resend) || entry.intent !== 'queue'))
+    return {
+      ok: false,
+      error: 'invalid',
+      message: 'a resend requires a queued request and a time',
+    };
+  if (
+    entry.pullRequest !== undefined &&
+    (entry.intent !== 'queue' ||
+      !Number.isSafeInteger(entry.pullRequest.number) ||
+      entry.pullRequest.number < 1 ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(entry.pullRequest.headSha))
+  )
+    return { ok: false, error: 'invalid', message: 'a PR wake requires a queued request' };
   const text = entry.text.trim();
   if (!text || text.length > ENTRY_MAX)
     return { ok: false, error: 'invalid', message: `A request has 1 to ${ENTRY_MAX} characters.` };
@@ -583,6 +610,8 @@ export function planSessionEntry(
           meetingHandoff: value.meetingHandoff ?? null,
           start: value.start ?? null,
           carriedFrom: value.carriedFrom ?? null,
+          afterSetup: value.afterSetup ?? null,
+          resend: value.resend ?? null,
         });
       return identity(previous) === identity(entry)
         ? { ok: true, session: current }
@@ -595,6 +624,8 @@ export function planSessionEntry(
   }
   // A directive is carried once, however many times its end is reported.
   if (entry.carriedFrom && current.entries.some((value) => value.carriedFrom === entry.carriedFrom))
+    return { ok: true, session: current };
+  if (entry.resend && current.entries.some((value) => value.resend?.runId === entry.resend?.runId))
     return { ok: true, session: current };
   if (current.entries.length >= ENTRIES_MAX)
     return { ok: false, error: 'invalid', message: 'This session is full; start a new one.' };
@@ -634,6 +665,24 @@ export function planSessionEntry(
           ...(entry.auto ? { auto: entry.auto } : {}),
           ...(start?.success ? { start: start.data } : {}),
           ...(entry.carriedFrom ? { carriedFrom: entry.carriedFrom } : {}),
+          ...(entry.afterSetup ? { afterSetup: true as const } : {}),
+          ...(entry.resend
+            ? {
+                resend: {
+                  of: entry.resend.of,
+                  runId: entry.resend.runId,
+                  notBefore: entry.resend.notBefore,
+                },
+              }
+            : {}),
+          ...(entry.pullRequest
+            ? {
+                pullRequest: {
+                  number: entry.pullRequest.number,
+                  headSha: entry.pullRequest.headSha,
+                },
+              }
+            : {}),
           ...(entry.permissionMode ? { permissionMode: entry.permissionMode } : {}),
           ...(entry.harness ? { harness: HarnessBindingRef.parse(entry.harness) } : {}),
           ...(entry.taskScope ? { taskScope: entry.taskScope } : {}),
@@ -654,12 +703,17 @@ export function planSessionEntry(
 }
 
 /**
- * The queued requests in the order they start: carried requests first, in the order they were
- * carried, then the rest in the order queued. The server and a screen use this one order.
+ * The queued requests in the order they start: a resend after a usage limit, carried requests,
+ * then the rest in the order queued. The server and a screen use this one order.
  */
 export function queuedEntriesInStartOrder(session: WorkSession): SessionEntry[] {
   const queued = session.entries.filter((entry) => entry.state === 'queued');
-  return [...queued.filter((entry) => entry.carriedFrom), ...queued.filter((e) => !e.carriedFrom)];
+  return [
+    ...queued.filter((entry) => entry.resend),
+    ...queued.filter((entry) => !entry.resend && entry.carriedFrom),
+    ...queued.filter((entry) => !entry.resend && !entry.carriedFrom && entry.afterSetup),
+    ...queued.filter((entry) => !entry.resend && !entry.carriedFrom && !entry.afterSetup),
+  ];
 }
 
 /**

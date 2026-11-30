@@ -31,7 +31,7 @@ export function RuntimeRecovery({ runId, sessionId }: { runId: string; sessionId
     };
   }, [runId, workspaces, t]);
   return (
-    <div data-testid="runtime-recovery" className="space-y-2 border-t border-line pt-2">
+    <div data-testid="runtime-recovery" className="space-y-2 border-t border-border pt-2">
       <p style={{ fontVariationSettings: fontWeights.semibold }}>{t('title')}</p>
       <p className="text-muted-foreground">{t('scope')}</p>
       {items?.length === 0 ? <p>{t('empty')}</p> : null}

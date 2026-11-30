@@ -13,7 +13,7 @@ const root = join(import.meta.dirname, '..', '..', '..');
 const panels: Record<string, string[]> = {
   changes: [
     'apps/studio/src/workbench/SessionChangesPanel.tsx',
-    'apps/studio/src/pages/ReviewPage.tsx',
+    'apps/studio/src/pages/changes/ReviewPage.tsx',
     'apps/studio/src/workbench/GitPanel.tsx',
     'apps/studio/src/workbench/GitConflicts.tsx',
     'apps/studio/src/workbench/GitHunks.tsx',
@@ -24,7 +24,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/HunkNavigator.tsx',
     'apps/studio/src/workbench/ReviewCommentForm.tsx',
     'apps/studio/src/workbench/LineRangePopover.tsx',
-    'apps/studio/src/pages/LspProposals.tsx',
+    'apps/studio/src/pages/changes/LspProposals.tsx',
     'apps/studio/src/workbench/EditProposalReview.tsx',
     'apps/studio/src/pages/FilesViews.tsx',
   ],
@@ -58,7 +58,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/WorktreeCommandPanel.tsx',
   ],
   runs: [
-    'apps/studio/src/pages/RunPage.tsx',
+    'apps/studio/src/pages/run/RunPage.tsx',
     'apps/studio/src/workbench/RunTaskTimeline.tsx',
     'apps/studio/src/workbench/RunTimeChart.tsx',
     'apps/studio/src/workbench/RunStatusCards.tsx',
@@ -89,7 +89,7 @@ const panels: Record<string, string[]> = {
     'packages/react/src/components/GraphViewport.tsx',
   ],
   meeting: [
-    'apps/studio/src/pages/MeetingPage.tsx',
+    'apps/studio/src/pages/meeting/MeetingPage.tsx',
     'apps/studio/src/workbench/session/composer/meeting.tsx',
     'apps/studio/src/workbench/MeetingRecords.tsx',
     'apps/studio/src/workbench/MeetingEvidence.tsx',
@@ -144,15 +144,15 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // A badge inside a menu row, as the kit puts badges inside buttons.
   { file: 'apps/studio/src/workbench/SessionChangesPanel.tsx', near: /<Badge size="sm"/ },
   // A file row's provenance badge: the kit DiffReview's file rows carry compact badges.
-  { file: 'apps/studio/src/pages/ReviewPage.tsx', near: /provenance\./ },
+  { file: 'apps/studio/src/pages/changes/ReviewPage.tsx', near: /provenance\./ },
   // The target chip in the quick open field: the kit CommandMenu keeps its field chips compact.
   { file: 'apps/studio/src/workbench/QuickOpen.tsx', near: /id=\{targetId\}/ },
   // The run header's actions and the run side panel's close: the kit AgentRun screen keeps its
   // header's Stop, Run options and side panel toggle, and its side panel's close, compact.
-  { file: 'apps/studio/src/pages/RunPage.tsx', near: /'closeDetails'/ },
-  { file: 'apps/studio/src/pages/RunPage.tsx', near: /ref=\{detailsButton\}/ },
-  { file: 'apps/studio/src/pages/RunPage.tsx', near: /run-respond/ },
-  { file: 'apps/studio/src/pages/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
+  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /'closeDetails'/ },
+  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /ref=\{detailsButton\}/ },
+  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /run-respond/ },
+  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
   // The line above a past run's header leads to the run going with the header's own size.
   { file: 'apps/studio/src/workbench/session/SessionPanels.tsx', near: /onShowActiveRun/ },
   // An approval's decision row: the kit permission card and the kit AgentRun side panel's
@@ -170,9 +170,12 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'packages/react/src/components/GraphViewport.tsx', near: /labels\.zoomIn/ },
   { file: 'packages/react/src/components/GraphViewport.tsx', near: /labels\.zoomOut/ },
   { file: 'packages/react/src/components/GraphViewport.tsx', near: /labels\.fit/ },
+  // The run graph's Map and List pair over the same stage: the kit records screen keeps its
+  // view switch compact, and the pair matches the zoom controls it shares the stage with.
+  { file: 'packages/react/src/components/RunCanvas.tsx', near: /onDisplayChange\(option\)/ },
   // The meeting's top bar actions: the kit path bar keeps its actions compact.
-  { file: 'apps/studio/src/pages/MeetingPage.tsx', near: /ref=\{recordsToggle\}/ },
-  { file: 'apps/studio/src/pages/MeetingPage.tsx', near: /'sessionActions'/ },
+  { file: 'apps/studio/src/pages/meeting/MeetingPage.tsx', near: /ref=\{recordsToggle\}/ },
+  { file: 'apps/studio/src/pages/meeting/MeetingPage.tsx', near: /'sessionActions'/ },
   // The meeting composer's action row: the kit composer's slot controls are compact.
   { file: 'apps/studio/src/workbench/session/composer/meeting.tsx', near: /'attachmentActions'/ },
   {

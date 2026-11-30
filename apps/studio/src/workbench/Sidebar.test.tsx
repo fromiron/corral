@@ -8,7 +8,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { shortcutLabel } from '../shortcuts.ts';
-import { Sidebar, sidebarRowHeights } from './Sidebar.tsx';
+import { Sidebar, SidebarDrawer, sidebarRowHeights } from './Sidebar.tsx';
 import { forgetSharedPresenceHolds } from './useSettledPresence.ts';
 
 const fixture = vi.hoisted(() => ({
@@ -43,8 +43,17 @@ vi.mock('@tanstack/react-router', () => ({
   useRouterState: ({
     select,
   }: {
-    select: (state: { location: { pathname: string; href: string } }) => unknown;
-  }) => select({ location: { pathname: fixture.pathname, href: fixture.pathname } }),
+    select: (state: {
+      location: { pathname: string; href: string; search: Record<string, unknown> };
+    }) => unknown;
+  }) =>
+    select({
+      location: {
+        pathname: fixture.pathname.split('?')[0] as string,
+        href: fixture.pathname,
+        search: Object.fromEntries(new URLSearchParams(fixture.pathname.split('?')[1] ?? '')),
+      },
+    }),
 }));
 vi.mock('../services.tsx', () => ({
   useServices: () => fixture.services,
@@ -57,7 +66,8 @@ vi.mock('../shortcutBindings.ts', async (original) => ({
 vi.mock('../pages/Workbench.tsx', () => ({
   useRemembered: () => useState(fixture.collapsed),
 }));
-vi.mock('./navigation.ts', () => ({
+vi.mock('./navigation.ts', async (original) => ({
+  ...(await original<typeof import('./navigation.ts')>()),
   useSettingsNavigation: () => ({
     link: (section: string) => ({ to: '/', search: { settings: section } }),
   }),
@@ -162,6 +172,7 @@ const model: Model = {
   corrals: [],
   runs: [],
   inbox: 0,
+  waiting: [],
   terminalAttention: [],
   error: null,
   current: 'alpha',
@@ -390,6 +401,17 @@ it('keeps Needs you without a number when nothing waits', async () => {
   expect(
     needsYou?.closest('[data-sidebar="menu-item"]')?.querySelector('[data-sidebar="menu-badge"]'),
   ).toBeNull();
+});
+
+// features/feature-preview.md: every way in carries the place to go back to.
+it('carries the screen it was opened from on the Feature previews link, and keeps it inside previews', async () => {
+  const carried = (container: HTMLElement) =>
+    container.querySelector('a[href="/preview"]')?.getAttribute('data-search');
+  fixture.pathname = '/sessions/s1?panel=changes';
+  expect(carried(await mount())).toBe(JSON.stringify({ returnTo: '/sessions/s1?panel=changes' }));
+  fixture.pathname = '/preview/pr-review?returnTo=%2Fschedules';
+  expect(carried(await mount())).toBe(JSON.stringify({ returnTo: '/schedules' }));
+  fixture.pathname = '/projects/alpha';
 });
 
 it('marks the primary entry for the path active', async () => {
@@ -789,6 +811,52 @@ describe('session row presence', () => {
     expect(label(container)).toEqual([messages.Presence.state.cancelled]);
   });
 
+  // presence.md: a row with nothing to care for rests in the kit's resting colour once its last
+  // run was seen here; every other row is lit, and one ended but unseen says Unread.
+  it('rests a row with nothing to care for once its last run was seen here, and lights the rest', async () => {
+    const { writeSeenMemory } = await import('./panel/memory.ts');
+    window.localStorage.clear();
+    const ended = (sessionId: string, runId: string, status: RunSummary['status']) => ({
+      ...run(sessionId, status, first),
+      runId,
+    });
+    writeSeenMemory(window.localStorage, 'session_0', { seenRun: 'run_0' });
+    // Entered here before run_1 ended: a record without that run.
+    writeSeenMemory(window.localStorage, 'session_1', { openedAt: first });
+    writeSeenMemory(window.localStorage, 'session_2', { seenRun: 'run_2' });
+    const container = await mount({
+      runs: [
+        ended('session_0', 'run_0', 'succeeded'),
+        ended('session_1', 'run_1', 'succeeded'),
+        ended('session_2', 'run_2', 'failed'),
+        ended('session_3', 'run_3', 'running'),
+        ended('session_5', 'run_5', 'succeeded'),
+      ],
+    });
+    const lit = (id: string) =>
+      row(container, id)
+        ?.querySelector('[data-session-line="title"]')
+        ?.classList.contains('text-foreground');
+    const spokenName = (id: string) => row(container, id)?.querySelector('a')?.textContent ?? '';
+    expect(lit('session_0')).toBe(false);
+    expect(spokenName('session_0')).not.toContain(messages.Sessions.unread);
+    expect(lit('session_1')).toBe(true);
+    expect(spokenName('session_1')).toContain(messages.Sessions.unread);
+    expect(lit('session_2')).toBe(true);
+    expect(lit('session_3')).toBe(true);
+    // No run at all, or never entered on this device: nothing to tell.
+    expect(lit('session_4')).toBe(false);
+    expect(lit('session_5')).toBe(false);
+    expect(spokenName('session_5')).not.toContain(messages.Sessions.unread);
+    // Something in Needs you for it (a queued request, a failed check, a PR item): lit.
+    await redraw({
+      waiting: ['session_0'],
+      runs: [ended('session_0', 'run_0', 'succeeded')],
+    });
+    expect(lit('session_0')).toBe(true);
+    window.localStorage.clear();
+  });
+
   it('shows a run that ended long before the sidebar opened as Completed at once', async () => {
     const container = await mount({ runs: [run('session_0', 'succeeded', first)] });
     expect(group(container)).toBe('completed');
@@ -806,8 +874,10 @@ describe('session row presence', () => {
       return {
         item: item?.getAttribute('style'),
         button: button?.className,
+        // The title's lit colour is the one difference a state may make (presence.md).
         lines: [...(button?.querySelectorAll('[data-session-line]') ?? [])].map(
-          (line) => `${line.getAttribute('data-session-line')}:${line.className}`,
+          (line) =>
+            `${line.getAttribute('data-session-line')}:${line.className.replace(/\s*text-foreground\b/, '')}`,
         ),
       };
     });
@@ -1266,3 +1336,27 @@ it.each(['default', 'compact'] as const)(
     }
   },
 );
+
+it('names the narrow drawer as the navigation region, not as the command that opens it', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  disposals.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <DesignKitProvider>
+          <SidebarProvider persist={false} shortcut={null} mobileBreakpoint={0}>
+            <SidebarDrawer model={model} open onOpenChange={() => {}} />
+          </SidebarProvider>
+        </DesignKitProvider>
+      </IntlProvider>,
+    ),
+  );
+  const drawer = document.querySelector('[role="dialog"]');
+  const title = document.getElementById(drawer?.getAttribute('aria-labelledby') ?? '');
+  expect(title?.textContent).toBe(messages.Shell.title);
+});

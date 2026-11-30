@@ -158,6 +158,13 @@ import { removeLegacyCandidateCopies } from './legacy-candidate-copies.ts';
 import { LspRunner } from './lsp.ts';
 import { stageLspEdit } from './lsp-edits.ts';
 import { lspResults, validateLspPosition } from './lsp-results.ts';
+import { freeBranch, paddockBranch } from './paddock-branch.ts';
+import {
+  PaddockSetups,
+  type SetupDetail,
+  type SetupOptions,
+  type SetupSummary,
+} from './paddock-setup.ts';
 import type { FffPathEngine, PathEngineStatus } from './path-engine.ts';
 import { RunAccessStore } from './run-access.ts';
 import { readUserGitDiff, readUserGitStatus } from './user-git.ts';
@@ -212,6 +219,8 @@ export interface BindingView {
   isGit: boolean;
   trusted: boolean;
   verifyCommands: VerifyCommand[];
+  setupCommand: string | null;
+  setupRevision: number;
   status: { branch: string | null; head: string | null; changed: number } | null;
   /** The folder is no longer where it was linked. */
   missing: boolean;
@@ -227,6 +236,7 @@ export interface WorktreeView {
   reviewed: boolean;
   /** The working copy's folder is gone (deleted outside Corral). */
   missing: boolean;
+  setup: SetupSummary | null;
 }
 
 export type ChangeScope = { kind: 'session' } | { kind: 'review' } | { kind: 'run'; runId: string };
@@ -241,12 +251,19 @@ export interface FileChange {
   /**
    * Who the observed result can be credited to: `managed_agent` when the file is as
    * Corral's last applied write or delete left it, `mixed` when Corral changed it and something
-   * else changed it afterwards, `external_observed` when Corral never changed it.
+   * else changed it afterwards, `external_observed` when no file tool of Corral's wrote it.
    */
   provenance: 'managed_agent' | 'mixed' | 'external_observed';
   /** Git blob ids of the two sides (null when absent): a file's identity for "reviewed". */
   beforeBlob: string | null;
   afterBlob: string | null;
+  runs?: string[];
+  outsideRuns?: boolean;
+}
+
+interface RunTimeline {
+  points: { runId: string; phase: 'start' | 'end'; tree: string }[];
+  ended: Set<string>;
 }
 
 export interface ChangeSet {
@@ -256,6 +273,7 @@ export interface ChangeSet {
   /** Why there is nothing to compare, when there is not (no baseline recorded). */
   unavailable: string | null;
   files: FileChange[];
+  runs?: string[];
 }
 
 export interface FileVersions {
@@ -462,6 +480,8 @@ interface BindingRow {
   is_git: number;
   trusted: number;
   verify_json: string;
+  setup_command: string | null;
+  setup_revision: number;
 }
 interface WorktreeRow {
   session_id: string;
@@ -504,6 +524,7 @@ export class WorkspaceService implements FileTools {
   private readonly language: LanguageSessions;
   private readonly debugger: DebugSessions;
   private readonly deploymentTasks: DeploymentTasks;
+  private readonly setups: PaddockSetups;
   private readonly fileEdits: FileEditProposals;
   private readonly io: MutationIo;
   readonly projectTools: SqliteProjectToolStore;
@@ -529,6 +550,7 @@ export class WorkspaceService implements FileTools {
   /** Per-worktree write lease: one Corral write at a time. */
   private readonly leases = new Map<string, Promise<unknown>>();
   private readonly pendingSnapshots = new Map<string, Promise<string | null>>();
+  private readonly pathsBetweenTrees = new Map<string, string[]>();
   /** Run → execution → path hash: another attempt's read never authorizes an overwrite. */
   private readonly reads = new Map<string, Map<string, Map<string, string>>>();
   private readonly readRanges = new WeakMap<
@@ -561,6 +583,7 @@ export class WorkspaceService implements FileTools {
     debugPreview?: DebugOptions['preview'];
     edit?: (request: EditTextRequest, cancellation: ToolCancellation) => Promise<EditTextResult>;
     pathEngine?: FffPathEngine;
+    setup?: SetupOptions;
   }) {
     this.db = options.db;
     this.pathEngine = options.pathEngine ?? null;
@@ -688,6 +711,37 @@ export class WorkspaceService implements FileTools {
       snapshot: (root) => this.snapshotTree(root, 'linux-bwrap'),
       lease: (root, work) => this.lease(root, work),
     });
+    this.setups = new PaddockSetups({
+      db: this.db,
+      clock: options.clock,
+      operations: this.workbenchOperations,
+      runtime: this.taskRuntime,
+      hostId: this.hostId,
+      shares: this.allowSharedDevelopment,
+      copy: (sessionId) => {
+        const row = this.worktree(sessionId);
+        const binding = row
+          ? (this.db.prepare('SELECT * FROM workspace_bindings WHERE id = ?').get(row.binding_id) as
+              | BindingRow
+              | undefined)
+          : undefined;
+        if (!row || !binding || !existsSync(row.worktree_path)) return null;
+        return {
+          path: row.worktree_path,
+          target: {
+            hostId: this.hostId,
+            projectId: binding.project_id,
+            bindingId: binding.id,
+            sessionId,
+            copyGeneration: row.copy_generation,
+          },
+          sourceDir: binding.root_path,
+          command: binding.setup_command,
+          trusted: binding.trusted === 1,
+        };
+      },
+      ...(options.setup ? { options: options.setup } : {}),
+    });
     this.verificationRunner = new VerificationRunner({
       clock: options.clock,
       timers: options.timers ?? systemTimers,
@@ -796,6 +850,8 @@ export class WorkspaceService implements FileTools {
       isGit: row.is_git === 1,
       trusted: row.trusted === 1,
       verifyCommands: this.projectTools.latest(projectId)?.checks ?? [],
+      setupCommand: row.setup_command,
+      setupRevision: row.setup_revision,
       status,
       missing,
     };
@@ -855,14 +911,39 @@ export class WorkspaceService implements FileTools {
 
   async configure(
     projectId: string,
-    change: { trusted?: boolean; verifyCommands?: VerifyCommand[] },
+    change: {
+      trusted?: boolean;
+      verifyCommands?: VerifyCommand[];
+      setupCommand?: string | null;
+      setupRevision?: number;
+    },
   ): Promise<BindingView> {
     const row = this.binding(projectId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this project has no folder');
     const trusted = change.trusted ?? row.trusted === 1;
     if (change.verifyCommands && !trusted)
       throw new WorkspaceError('CAPABILITY_DENIED', 'trust the repository before adding checks');
+    if (change.setupCommand !== undefined) {
+      if (change.setupRevision === undefined)
+        throw new WorkspaceError('SCHEMA_INVALID', 'a setup command is saved with its revision');
+      if (change.setupCommand !== null && !change.setupCommand.trim())
+        throw new WorkspaceError('SCHEMA_INVALID', 'a setup command needs some text');
+      if (!trusted)
+        throw new WorkspaceError('CAPABILITY_DENIED', 'trust the repository before setting it up');
+    }
     this.db.transaction(() => {
+      if (change.setupCommand !== undefined) {
+        const saved = this.db
+          .prepare(
+            'UPDATE workspace_bindings SET setup_command = ?, setup_revision = setup_revision + 1 WHERE id = ? AND setup_revision = ?',
+          )
+          .run(change.setupCommand, row.id, change.setupRevision);
+        if (saved.changes !== 1)
+          throw new WorkspaceError(
+            'REVISION_CONFLICT',
+            'the setup command changed since it was read',
+          );
+      }
       if (change.verifyCommands) {
         const previous = this.projectTools.latest(projectId);
         this.projectTools.save(projectId, previous?.revision ?? 0, {
@@ -891,6 +972,7 @@ export class WorkspaceService implements FileTools {
       this.language.invalidate(projectId);
       this.debugger.invalidate(projectId);
     }
+    if (!trusted) await this.setups.revokeTrust(projectId);
     return (await this.view(projectId)) as BindingView;
   }
 
@@ -1182,8 +1264,37 @@ export class WorkspaceService implements FileTools {
           removedAt: row.removed_at,
           reviewed: row.reviewed_tree !== null,
           missing: !existsSync(row.worktree_path),
+          setup: this.setups.latest(sessionId, row.copy_generation),
         }
       : null;
+  }
+
+  async setupNewCopy(sessionId: string): Promise<SetupSummary | null> {
+    try {
+      return await this.setups.startForNewCopy(sessionId);
+    } catch {
+      return null;
+    }
+  }
+
+  startSetup(sessionId: string, input: { operationId: string; target: WorkspaceTarget }) {
+    return this.setups.start(sessionId, input);
+  }
+
+  stopSetup(sessionId: string, operationId: string, target: WorkspaceTarget) {
+    return this.setups.stop(sessionId, operationId, target);
+  }
+
+  setupDetail(sessionId: string, operationId: string): SetupDetail {
+    return this.setups.detail(sessionId, operationId);
+  }
+
+  setupRunning(sessionId: string): boolean {
+    return this.setups.running(sessionId);
+  }
+
+  setupHolder(sessionId: string) {
+    return this.setups.holder(sessionId);
   }
 
   async resolvePreviewRoot(sessionId: string): Promise<string> {
@@ -1207,6 +1318,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit?: string,
+    options: { branchTitle?: string } = {},
   ): Promise<WorktreeView> {
     if (baseCommit !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseCommit))
       throw new WorkspaceError('SCHEMA_INVALID', 'a full commit hash is required');
@@ -1234,7 +1346,16 @@ export class WorkspaceService implements FileTools {
     }
     const path = join(this.worktreeRoot, binding.id, sessionId);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    await git(binding.root_path, ['worktree', 'add', '--detach', path, head]);
+    const title =
+      options.branchTitle ??
+      (
+        this.db.prepare('SELECT title FROM work_sessions WHERE id=?').get(sessionId) as
+          | { title: string }
+          | undefined
+      )?.title ??
+      '';
+    const branch = await freeBranch(binding.root_path, paddockBranch(title, sessionId));
+    await git(binding.root_path, ['worktree', 'add', '-b', branch, path, head]);
     const tree = await gitText(path, ['rev-parse', `${head}^{tree}`]);
     await this.pin(path, `refs/corral/${sessionId}/base`, tree);
     this.db
@@ -2983,11 +3104,90 @@ export class WorkspaceService implements FileTools {
     return { from: start, to: end, unavailable: null, row };
   }
 
+  private async runTimeline(
+    sessionId: string,
+    runEnded: (runId: string) => boolean,
+  ): Promise<RunTimeline | null> {
+    const copy = this.worktree(sessionId);
+    if (!copy) return null;
+    const read = () =>
+      this.db
+        .prepare(
+          `SELECT run_id AS runId, phase, tree FROM run_snapshots
+             WHERE session_id = ? AND captured_at >= ? ORDER BY captured_at, rowid`,
+        )
+        .all(sessionId, copy.created_at) as RunTimeline['points'];
+    const ended = new Set(
+      read()
+        .filter((point) => point.phase === 'start' && runEnded(point.runId))
+        .map((point) => point.runId),
+    );
+    await Promise.all([...ended].map((runId) => this.pendingSnapshots.get(`${runId}:end`)));
+    return { points: read(), ended };
+  }
+
+  private async groupByRun(
+    root: string,
+    base: string,
+    to: string,
+    files: FileChange[],
+    { points, ended }: RunTimeline,
+  ) {
+    const has = (phase: 'start' | 'end') =>
+      new Set(points.filter((point) => point.phase === phase).map((point) => point.runId));
+    const [started, finished] = [has('start'), has('end')];
+    const spans = points.filter(
+      (point) => started.has(point.runId) && (finished.has(point.runId) || !ended.has(point.runId)),
+    );
+    const startOrder = spans.filter((point) => point.phase === 'start').map((point) => point.runId);
+    const listed = new Map(files.map((file) => [file.path, file]));
+    const during = new Map(files.map((file) => [file.path, new Set<string>()]));
+    for (const file of files) file.outsideRuns = false;
+    const running = new Set<string>();
+    let at = base;
+    const advance = async (next: string) => {
+      if (next === at) return;
+      const pair = `${at}\n${next}`;
+      const known = this.pathsBetweenTrees.get(pair);
+      const changed =
+        known ??
+        (await git(root, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', at, next])).stdout
+          .toString('utf8')
+          .split('\0');
+      if (!known) {
+        if (this.pathsBetweenTrees.size >= 1000)
+          this.pathsBetweenTrees.delete(this.pathsBetweenTrees.keys().next().value as string);
+        this.pathsBetweenTrees.set(pair, changed);
+      }
+      at = next;
+      for (const path of changed) {
+        const file = listed.get(path);
+        if (!file) continue;
+        if (running.size === 0) file.outsideRuns = true;
+        for (const runId of running) during.get(path)?.add(runId);
+      }
+    };
+    for (const point of spans) {
+      await advance(point.tree);
+      if (point.phase === 'start') running.add(point.runId);
+      else running.delete(point.runId);
+    }
+    await advance(to);
+    for (const file of files)
+      file.runs = startOrder.filter((runId) => during.get(file.path)?.has(runId));
+    return startOrder;
+  }
+
   async changes(
     sessionId: string,
     scope: ChangeScope,
     runEnded: (runId: string) => boolean,
+    group?: 'run',
   ): Promise<ChangeSet> {
+    const timeline =
+      group === 'run' && scope.kind === 'session'
+        ? await this.runTimeline(sessionId, runEnded)
+        : null;
     const { from, to, unavailable, row } = await this.trees(sessionId, scope, runEnded);
     if (!from || !to) return { scope, from, to, unavailable, files: [] };
     const raw = (
@@ -3053,7 +3253,9 @@ export class WorkspaceService implements FileTools {
       }
       file.provenance = actual === expected ? 'managed_agent' : 'mixed';
     }
-    return { scope, from, to, unavailable: null, files };
+    if (!timeline) return { scope, from, to, unavailable: null, files };
+    const runs = await this.groupByRun(row.worktree_path, from, to, files, timeline);
+    return { scope, from, to, unavailable: null, files, runs };
   }
 
   /** Each path Corral changed, with the content hash its last applied operation left (null: none). */
@@ -5155,6 +5357,7 @@ export class WorkspaceService implements FileTools {
     await this.terminals.close();
     await this.commandRuntime.close();
     await this.taskRuntime.close();
+    this.setups.dispose();
     await this.deploymentTasks.dispose();
     await Promise.allSettled([...this.pendingCommands.values()]);
     await Promise.allSettled(
@@ -6236,45 +6439,174 @@ export class WorkspaceService implements FileTools {
         'CAPABILITY_DENIED',
         'a branch requires a separate session in the same project',
       );
-    const checkpointId = `branch_${reference.checkpointId}`;
+    return this.seedCopy(sessionId, {
+      projectId: binding.project_id,
+      head: row.base_commit,
+      tree: reference.tree,
+      checkpointId: `branch_${reference.checkpointId}`,
+      label: 'Message branch baseline',
+    });
+  }
+
+  async branchFromCopy(parentId: string, sessionId: string, branchTitle: string): Promise<string> {
+    const checkpointId = `sub_${sessionId}`;
+    const session = this.db
+      .prepare('SELECT project_id FROM work_sessions WHERE id=?')
+      .get(sessionId) as { project_id: string } | undefined;
+    if (!session) throw new WorkspaceError('TARGET_NOT_FOUND', 'no such session');
+    const seed = {
+      projectId: session.project_id,
+      checkpointId,
+      label: 'Sub-session start',
+      branchTitle,
+    };
+    const started = this.subSessionStart(sessionId);
+    if (started && this.worktree(sessionId)?.base_tree === started) return started;
+    if (started) return this.seedCopy(sessionId, { ...seed, head: '', tree: started });
+    const parent = this.worktree(parentId);
+    if (!parent)
+      throw new WorkspaceError('CAPABILITY_DENIED', 'the parent session has no working copy');
+    if (!existsSync(parent.worktree_path))
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'the parent working copy is missing');
+    const start = await this.lease(parent.worktree_path, async () => ({
+      head: await gitText(parent.worktree_path, ['rev-parse', '--verify', 'HEAD^{commit}']),
+      tree: await this.snapshotTree(parent.worktree_path),
+    }));
+    return this.seedCopy(sessionId, { ...seed, ...start });
+  }
+
+  private subSessionStart(sessionId: string): string | null {
+    if (!this.worktree(sessionId)) return null;
+    const start = this.checkpoints(sessionId).find(
+      (item) => item.checkpointId === `sub_${sessionId}`,
+    );
+    return start?.tree ?? null;
+  }
+
+  subSessionReady(sessionId: string): boolean {
+    const start = this.subSessionStart(sessionId);
+    return start !== null && this.worktree(sessionId)?.base_tree === start;
+  }
+
+  async parentMerge(sessionId: string, parentId: string) {
+    const own = this.worktree(sessionId);
+    const parent = this.worktree(parentId);
+    const parentPaddock = Boolean(parent && existsSync(parent.worktree_path));
+    const branch =
+      own && existsSync(own.worktree_path)
+        ? await gitText(own.worktree_path, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(
+            () => null,
+          )
+        : null;
+    const commits =
+      branch && parent && parentPaddock
+        ? Number(
+            await gitText(parent.worktree_path, [
+              'rev-list',
+              '--count',
+              `HEAD..refs/heads/${branch}`,
+            ]),
+          )
+        : null;
+    return { parentSessionId: parentId, branch: branch || null, commits, parentPaddock };
+  }
+
+  private async seedCopy(
+    sessionId: string,
+    {
+      projectId,
+      head,
+      tree,
+      checkpointId,
+      label,
+      branchTitle,
+    }: {
+      projectId: string;
+      head: string;
+      tree: string;
+      checkpointId: string;
+      label: string;
+      branchTitle?: string;
+    },
+  ): Promise<string> {
     const finishBaseline = async () => {
       const target = this.worktree(sessionId)!;
       await this.lease(target.worktree_path, async () => {
-        if ((await this.snapshotTree(target.worktree_path)) !== reference.tree)
+        if ((await this.snapshotTree(target.worktree_path)) !== tree)
           throw new WorkspaceError(
             'REVISION_CONFLICT',
-            'the new branch was edited before its baseline was fixed',
+            'the new copy was edited before its baseline was fixed',
           );
-        await this.pin(target.worktree_path, `refs/corral/${sessionId}/base`, reference.tree);
+        await this.pin(target.worktree_path, `refs/corral/${sessionId}/base`, tree);
         this.db
           .prepare('UPDATE session_worktrees SET base_tree=? WHERE session_id=?')
-          .run(reference.tree, sessionId);
+          .run(tree, sessionId);
       });
-      return reference.tree;
+      return tree;
     };
     if (this.worktree(sessionId)) {
       const existing = this.checkpoints(sessionId).find(
         (item) => item.checkpointId === checkpointId,
       );
       if (
-        existing?.tree === reference.tree &&
+        existing?.tree === tree &&
         existing.state === 'ready' &&
-        (await this.currentTree(sessionId)) === reference.tree
+        (await this.currentTree(sessionId)) === tree
       )
         return finishBaseline();
       throw new WorkspaceError(
         'REVISION_CONFLICT',
-        'the branch working copy already exists or is incomplete',
+        'the new working copy already exists or is incomplete',
       );
     }
-    await this.createWorktree(sessionId, binding.project_id, row.base_commit);
+    await this.createWorktree(
+      sessionId,
+      projectId,
+      head,
+      branchTitle === undefined ? {} : { branchTitle },
+    );
+    let seeded: string;
+    try {
+      seeded = await this.restoreSeed(sessionId, { tree, checkpointId, label, finishBaseline });
+    } catch (error) {
+      await this.discardNewCopy(sessionId, projectId, head);
+      throw error;
+    }
+    await this.setupNewCopy(sessionId);
+    return seeded;
+  }
+
+  private async discardNewCopy(sessionId: string, projectId: string, head: string) {
+    const copy = this.worktree(sessionId);
+    const root = this.binding(projectId)?.root_path;
+    if (!copy || !root) return;
+    const branch = await gitText(copy.worktree_path, [
+      'symbolic-ref',
+      '--short',
+      '-q',
+      'HEAD',
+    ]).catch(() => '');
+    await this.removeWorktree(sessionId);
+    if (branch && (await gitText(root, ['rev-parse', `refs/heads/${branch}`])) === head)
+      await git(root, ['branch', '-D', branch]);
+  }
+
+  private async restoreSeed(
+    sessionId: string,
+    {
+      tree,
+      checkpointId,
+      label,
+      finishBaseline,
+    }: { tree: string; checkpointId: string; label: string; finishBaseline: () => Promise<string> },
+  ): Promise<string> {
     const copy = await this.checkpointTarget(sessionId, 'working_copy');
     const saved = await this.lease(copy.worktree_path, () =>
       this.checkpointAt(copy, {
         checkpointId,
-        label: 'Message branch baseline',
+        label,
         kind: 'manual',
-        tree: reference.tree,
+        tree,
         pinned: true,
       }),
     );
@@ -6286,7 +6618,7 @@ export class WorkspaceService implements FileTools {
       expectedTree: plan.expectedTree,
     });
     if (restored.state !== 'applied')
-      throw new WorkspaceError('REVISION_CONFLICT', 'the branch working copy is incomplete');
+      throw new WorkspaceError('REVISION_CONFLICT', 'the new working copy is incomplete');
     return finishBaseline();
   }
 
@@ -6538,9 +6870,10 @@ export class WorkspaceService implements FileTools {
           const entries = this.hashlineReads.get(input.runId);
           const key = JSON.stringify([input.executionId, path]);
           let plan: ReturnType<typeof applyHashline>;
+          const bytes = await textBytes(root, path);
           try {
             plan = applyHashline({
-              bytes: await textBytes(root, path),
+              bytes,
               path,
               scope: this.hashlineScope(input),
               evidence: entries?.get(key),
@@ -6548,8 +6881,28 @@ export class WorkspaceService implements FileTools {
               ops: args.ops,
             });
           } catch (error) {
-            if (error instanceof HashlineError) throw new ToolRefusal(error.code, error.message);
-            throw error;
+            if (!(error instanceof HashlineError)) throw error;
+            if (!error.unseen) throw new ToolRefusal(error.code, error.message);
+            const { evidence, ...shown } = readHashline({
+              bytes,
+              path,
+              scope: this.hashlineScope(input),
+              offset: error.unseen.start,
+              limit: error.unseen.end - error.unseen.start + 1,
+              maxOutputBytes: MAX_TEXT + 4096,
+            });
+            const known = this.hashlineReads.get(input.runId) ?? new Map();
+            known.set(key, mergeHashlineEvidence(known.get(key), evidence));
+            this.hashlineReads.set(input.runId, known);
+            return {
+              applied: false,
+              code: error.code,
+              message:
+                error.unseen.next === null
+                  ? `${error.message}. Nothing was changed. The lines are shown here and may be edited with the same tag.`
+                  : `${error.message}. Nothing was changed. Lines ${error.unseen.start}-${error.unseen.end} are shown here; line ${error.unseen.next} and others in the edit are still unseen, so read them with read_hashline before making this edit again.`,
+              ...shown,
+            };
           }
           const change =
             plan.kind === 'write'

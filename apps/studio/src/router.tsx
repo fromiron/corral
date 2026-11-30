@@ -8,23 +8,23 @@ import {
 } from '@tanstack/react-router';
 import { lazy, Suspense } from 'react';
 import { type DemoTemplateId, demoTemplate } from './demo/templates.ts';
-import { ComparePage } from './pages/ComparePage.tsx';
-import { DemoPage, EditorPage } from './pages/EditorPage.tsx';
-import { HarnessDefaultsPage } from './pages/HarnessDefaultsPage.tsx';
-import { HarnessSettingsPage } from './pages/HarnessSettingsPage.tsx';
-import { InboxPage, validateInboxSearch } from './pages/InboxPage.tsx';
-import { LibraryPage, validateLibrarySearch } from './pages/LibraryPage.tsx';
-import { McpSettingsPage } from './pages/McpSettingsPage.tsx';
-import { ModelSettingsPage } from './pages/ModelSettingsPage.tsx';
-import { PreviewPage, validatePreviewSearch } from './pages/PreviewPage.tsx';
-import { ProjectsPage } from './pages/ProjectsPage.tsx';
-import { HookSettingsPage, SkillSettingsPage } from './pages/ResourceSettingsPage.tsx';
-import { ErrorView, NotFoundView, RootLayout } from './pages/RootLayout.tsx';
-import { RunPage } from './pages/RunPage.tsx';
-import { ScheduledPage } from './pages/ScheduledPage.tsx';
-import { SessionPage } from './pages/SessionPage.tsx';
-import { VaultSettingsPage } from './pages/VaultSettingsPage.tsx';
-import { WorkspacePage } from './pages/WorkspacePage.tsx';
+import { ComparePage } from './pages/compare/ComparePage.tsx';
+import { DemoPage, EditorPage } from './pages/editor/EditorPage.tsx';
+import { HarnessDefaultsPage } from './pages/harness/HarnessDefaultsPage.tsx';
+import { HarnessSettingsPage } from './pages/harness/HarnessSettingsPage.tsx';
+import { McpSettingsPage } from './pages/harness/McpSettingsPage.tsx';
+import { HookSettingsPage, SkillSettingsPage } from './pages/harness/ResourceSettingsPage.tsx';
+import { InboxPage, validateInboxSearch } from './pages/inbox/InboxPage.tsx';
+import { LibraryPage, validateLibrarySearch } from './pages/library/LibraryPage.tsx';
+import { ModelSettingsPage } from './pages/models/ModelSettingsPage.tsx';
+import { PreviewPage, validatePreviewSearch } from './pages/preview/PreviewPage.tsx';
+import { ProjectsPage } from './pages/projects/ProjectsPage.tsx';
+import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
+import { RunPage } from './pages/run/RunPage.tsx';
+import { ScheduledPage } from './pages/schedules/ScheduledPage.tsx';
+import { SessionPage } from './pages/session/SessionPage.tsx';
+import { VaultSettingsPage } from './pages/settings/VaultSettingsPage.tsx';
+import { ErrorView, NotFoundView, RootLayout } from './pages/shell/RootLayout.tsx';
 import { currentProject, projectOfRun } from './projects.ts';
 import type { StudioServices } from './services.tsx';
 import { WORKSPACE_TEMPLATES } from './templates.ts';
@@ -498,7 +498,7 @@ export const compareRoute = createRoute({
 });
 
 function createPerformanceRoute() {
-  const PerformancePage = lazy(() => import('./pages/PerformancePage.tsx'));
+  const PerformancePage = lazy(() => import('./pages/performance/PerformancePage.tsx'));
   return createRoute({
     getParentRoute: () => rootRoute,
     path: '/performance',

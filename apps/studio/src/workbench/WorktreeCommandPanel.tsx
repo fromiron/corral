@@ -105,7 +105,7 @@ function CommandPanel({ sessionId }: { sessionId: string }) {
     <section
       aria-label={t('title')}
       data-testid="worktree-command-panel"
-      className="flex min-w-0 flex-col gap-2 border-b border-line pb-3"
+      className="flex min-w-0 flex-col gap-2 border-b border-border pb-3"
     >
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>

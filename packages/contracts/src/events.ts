@@ -172,6 +172,7 @@ export const ExecutionSettled = event(
     outcome: z.enum(['succeeded', 'failed', 'cancelled']),
     terminationMode: z.enum(['normal', 'forced', 'unconfirmed']),
     error: z.string().optional(),
+    usageLimit: z.strictObject({ resetAt: z.iso.datetime() }).optional(),
   }),
 );
 export const TaskCreated = event(
@@ -506,7 +507,7 @@ export const OutputFinalized = event(
 );
 
 // ── Reins ────────────────────────────────────────────────────────────────────
-export const DirectiveOrigin = z.enum(['user', 'advice']);
+export const DirectiveOrigin = z.enum(['user', 'advice', 'corral']);
 export type DirectiveOrigin = z.infer<typeof DirectiveOrigin>;
 export const DirectiveAccepted = event(
   'directive.accepted',
@@ -639,6 +640,8 @@ export const ToolRequested = event(
     name: z.string().min(1),
     /** Validated arguments; large values are replaced by size and hash. */
     validatedArgs: z.record(z.string(), z.unknown()),
+    /** Why the agent made the call, in its words; shown, never part of the arguments. */
+    intent: z.string().min(1).max(200).optional(),
   }),
 );
 export const ToolAllowed = event(
