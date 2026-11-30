@@ -584,14 +584,10 @@ export const Disconnected: Story = {
 };
 
 const openRun = fn();
-/**
- * An ended run whose words need the room: a stopped run with an unconfirmed outcome, "Last run"
- * after it and the action to open the run. The words give way; the parts never run under the action.
- */
 export const EndedWordsGiveWay: Story = {
   args: {
     line: {
-      glyph: 'cancelled',
+      glyph: 'stopped',
       tone: 'warning',
       state: { text: 'Cancelled', target: 'run:run_story' },
       text: 'A model request has an unconfirmed outcome · Some usage was not reported',
