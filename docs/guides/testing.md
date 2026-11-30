@@ -9,7 +9,7 @@
 | `pnpm test:e2e` | PR CI와 일반 개발의 Chromium 스모크 2개. 대화 전송·답변·재로드, 캔버스 포인터 연결 |
 | `pnpm test:e2e:extended` | 변경한 영역의 상세 시나리오를 필요할 때 선택 실행 |
 | `pnpm release:gate` | 전체 확장 E2E와 다중 브라우저·접근성·IME를 포함한 출시 검증 |
-| `pnpm storybook:themes` | Storybook의 모든 스토리를 라이트, 다크, 내장 테마마다 한 번씩 그려 접근성 검사(대비 포함)를 돌린다. 토큰이나 테마를 바꿀 때 돌리고, `pnpm test`에는 들지 않는다. 테마 이름을 주면 그 테마만 돈다(`pnpm storybook:themes builtin:nord dark`) |
+| `pnpm storybook:themes` | Storybook의 모든 스토리를 라이트, 다크, 내장 테마마다 한 번씩 그려 접근성 검사(대비 포함)를 돌린다. 토큰이나 테마를 바꿀 때 돌리고, `pnpm test`에는 들지 않는다. 테마 이름을 주면 그 테마만 돈다(`pnpm storybook:themes builtin:nord dark`). 모르는 이름이면 아무것도 돌리지 않고 고를 수 있는 이름을 말하며 실패한다 |
 
 서버 스모크는 먼저 `pnpm --filter @corral/studio build`가 필요하다. 공급자 응답은 기존 로컬 fake를 쓰며 유료 API는 호출하지 않는다. 기본 검사는 Chromium만 설치하면 된다. 확장 검사의 Firefox 프로젝트는 `pnpm --filter @corral/studio exec playwright install firefox`로 따로 준비한다.
 
