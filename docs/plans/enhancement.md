@@ -45,8 +45,8 @@
 
 아직 정하지 않은 것은 그 묶음에서 Fable이 화면을 보고 정한다.
 
-- 모델을 부를 수 없는 서버(시뮬레이션만 되는 서버)에서 모델 화면과 AI 팀 채팅 자리가 보일 것(SET-02, TEAM-04): C4에서 정하고 C5가 같은 문구를 쓴다.
-- 좁은 폭에서 탭을 kit의 스크롤로 둘지 보기 선택기로 바꿀지: C6.
+- 모델을 부를 수 없는 서버(시뮬레이션만 되는 서버)에서 모델 화면과 AI 팀 채팅 자리가 보일 것(SET-02, TEAM-04): C4가 정했고(C4 절) C5가 같은 문구를 쓴다.
+- 좁은 폭에서 탭을 kit의 스크롤로 둘지 보기 선택기로 바꿀지: C6가 정했다(kit 탭의 스크롤).
 
 ## 소유자가 정할 것
 
@@ -151,15 +151,15 @@ A1·A2를 주 세션이 하는 동안 A3와 A5의 1차가 함께 돌 수 있다.
 
 | 묶음 | 담당 | 파일 | 관문 | 상태 |
 |---|---|---|---|---|
-| C1 컴포저 | Fable | `composer/ComposerCard.tsx`, `SendControls.tsx`, `ComposerActivity.tsx`, `useMentionSearch.ts`와 `@` 메뉴 | 소유자가 본 뒤 병합 | 만듦. 제 브랜치의 PR이 소유자를 기다린다 |
-| C2 설정의 기준 화면 | Fable | `PackageManager.tsx`, `ScopeLadder.tsx`와 기본 Harness 행 | 없음 | 아직 |
-| C3 설정의 나머지 | Opus | `ProjectToolSettings.tsx`, `HarnessSettingsPage.tsx`, `VaultSettingsPage.tsx` | C2를 소유자가 본 뒤 | 아직 |
-| C4 라이브러리와 빈 화면 | Fable | `LibraryTeams.tsx`, `LibraryPage.tsx`, `ComparePage.tsx`, `ModelSettingsPage.tsx` | 없음 | 아직 |
-| C5 팀 편집기의 첫 화면 | Fable | `EditorPage.tsx`, `packages/react/src/team-editor/` | `canvas.md`의 커밋 | 아직 |
-| C6 실행 탭과 좁은 폭의 탭 | Fable | `RunPage.tsx`, `RunCanvas.tsx`, `WorkspacePage.tsx`의 탭 줄과 머리 | 없음 | 아직 |
-| C7 새 회의 폼 | Fable이 정하고 Opus | `NewMeeting.tsx` | Fable의 명세 커밋 | 만듦(주 세션이 구현까지). 남긴 것은 아래 |
-| C8 동시에 기다리는 승인 카드 | Fable이 정하고 Opus | `ApprovalPanel.tsx`, `PendingTray.tsx` | Fable의 명세 커밋 | 만듦(주 세션이 구현까지). 남긴 것은 아래 |
-| C9 토큰과 대비 | Fable | `design-kit/tokens.css`, `theme.css`, `index.css`, `workbench/themes/tokens.ts`, `CommandPalette.tsx` | 없음 | 아직 |
+| C1 컴포저 | Fable | `composer/ComposerCard.tsx`, `SendControls.tsx`, `ComposerActivity.tsx`, `useMentionSearch.ts`와 `@` 메뉴 | 소유자가 본 뒤 병합 | 만들고 병합했다 |
+| C2 설정의 기준 화면 | Fable | `PackageManager.tsx`, `ScopeLadder.tsx`와 기본 Harness 행 | 없음 | 만들고 병합했다 |
+| C3 설정의 나머지 | Opus | `ProjectToolSettings.tsx`, `HarnessSettingsPage.tsx`, `VaultSettingsPage.tsx` | C2를 소유자가 본 뒤 | 아직. C2가 병합됐다 |
+| C4 라이브러리와 빈 화면 | Fable | `LibraryTeams.tsx`, `LibraryPage.tsx`, `ComparePage.tsx`, `ModelSettingsPage.tsx` | 없음 | 만들고 병합했다. 좁은 폭 탭은 C6의 병합 뒤에 했다 |
+| C5 팀 편집기의 첫 화면 | Fable | `EditorPage.tsx`, `packages/react/src/team-editor/` | `canvas.md`의 커밋 | 아직. `canvas.md`의 커밋을 기다린다 |
+| C6 실행 탭과 좁은 폭의 탭 | Fable | `RunPage.tsx`, `RunCanvas.tsx`, `WorkspacePage.tsx`의 탭 줄과 머리 | 없음 | 만들고 병합했다 |
+| C7 새 회의 폼 | Fable이 정하고 Opus | `NewMeeting.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
+| C8 동시에 기다리는 승인 카드 | Fable이 정하고 Opus | `ApprovalPanel.tsx`, `PendingTray.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
+| C9 토큰과 대비 | Fable | `design-kit/tokens.css`, `theme.css`, `index.css`, `workbench/themes/tokens.ts`, `CommandPalette.tsx` | 없음 | 만들고 병합했다(고정폭 글꼴은 따로) |
 | C10 토큰 정리와 테마 QA | Opus | C9와 같은 토큰 파일, Storybook 스토리 | C9 뒤 | 아직 |
 
 순서는 C1, C2, C6, C4, C5, C9다. 주 세션이 C1을 하는 동안 C7과 C8이, C6을 하는 동안 C3가, C9 뒤에 C10이 돈다.
@@ -181,7 +181,7 @@ A1·A2를 주 세션이 하는 동안 A3와 A5의 1차가 함께 돌 수 있다.
 - 수용 기준: native 파일 입력이 없다. 처음부터 펼쳐진 빈 생성 폼이 없다. 행마다 늘 보이는 조작은 많아야 하나이고 나머지는 펼친 상세에 있다. 한 화면의 본문에 같은 이름이 한 번이다.
 - 하지 않을 것: 신뢰와 권한에 관한 안내를 지우지 않는다. 저장하지 않고 떠날 때의 확인과 저장 충돌의 처리를 약하게 하지 않는다.
 
-C2는 만들었다(주 세션). 위 표의 C2 행은 C1의 변경이 바로 윗줄을 고치므로 그 병합 뒤에 고친다. 명세는 `workbench.md`의 "문맥형 설정"에 있다.
+C2는 만들었다(주 세션). 명세는 `workbench.md`의 "문맥형 설정"에 있다.
 
 - C3가 따를 행의 문법
   - 닫힌 행은 이름과, 평소와 다른 상태만 쓴다. "활성화됨 · 신뢰함"처럼 모든 행이 같은 말을 되풀이하지 않는다.
@@ -212,7 +212,7 @@ C2는 만들었다(주 세션). 위 표의 C2 행은 C1의 변경이 바로 윗�
 - `LibraryPage.tsx`의 좁은 폭 탭은 C6에서 정한 규칙을 따른다.
 - 확인: `LibraryPage.test.tsx`, 모델 화면의 서버 E2E `models.spec.ts`.
 
-C4는 만들었다(주 세션). 위 표의 C4 행은 이웃 줄을 다른 묶음의 PR이 고치므로 그 병합 뒤에 고친다. 그때까지 이 절이 상태를 말한다. `LibraryPage.tsx`의 좁은 폭 탭 하나가 남았다: C6이 정한 탭 줄의 상수가 C6의 PR에 있으므로, 그 병합 뒤에 탭 줄에 쓰고 `library.md`의 탭 문장과 `tabsViewport`의 effect를 함께 고친다.
+C4는 만들었다(주 세션). `LibraryPage.tsx`의 좁은 폭 탭은 C6의 병합 뒤에 C6의 탭 줄 상수로 바꿨다. 고른 탭을 보이는 자리로 옮기던 effect는 Base UI가 같은 일을 하므로 지웠고, `library.md`의 탭 문장은 `workbench.md`의 규칙을 가리킨다.
 
 정한 것과 까닭:
 
@@ -247,7 +247,7 @@ C4는 만들었다(주 세션). 위 표의 C4 행은 이웃 줄을 다른 묶음
 - 390px에서 탭 줄이 옅은 페이드 뒤로 탭을 통째로 숨기고(SCR-22), 서랍 폭의 실행 탭에서는 "Results"가 실행 정보 아이콘 밑에 깔린다(SES-10). kit 탭의 스크롤을 두고 가리는 것을 치우는 안과 보기 선택기로 바꾸는 안을 만들어 보고 정한다. 정한 규칙을 `WorkspacePage.tsx`의 탭 줄에도 쓴다. 같은 파일의 떨어져 보이는 분할 버튼도 고친다(SCR-17). Environment 탭의 읽기 실패 표시는 소유자가 미뤘으므로 건드리지 않는다.
 - 확인: `RunPage.layout.test.tsx`, 390×844와 서랍 폭의 전후 화면.
 
-C6는 만들었다(주 세션). 위 표의 C6 행과 "아직 정하지 않은 것"의 탭 항목은 이웃 줄을 다른 묶음의 PR이 고치므로 그 병합 뒤에 고친다. 그때까지 이 절이 상태를 말한다.
+C6는 만들었다(주 세션).
 
 정한 것과 까닭:
 
@@ -259,7 +259,7 @@ C6는 만들었다(주 세션). 위 표의 C6 행과 "아직 정하지 않은 �
 
 찾고 고치지 않은 것:
 
-- kit의 `tokens.css`는 페이드의 기본 폭 48px을 cascade layer 밖에서 선언한다. 그래서 `[--scroll-fade-size:…]` 유틸리티로 준 폭이 먹지 않는다: 세션 패널의 탭 줄(24px을 준 곳), 팝업과 명령 팔레트(32px을 준 곳)가 지금도 48px로 그려진다. 이 묶음의 탭 줄만 important 유틸리티로 16px이 되게 했고, 나머지 셋은 그 화면을 바꾸는 일이라 두었다. `tokens.css`를 고치는 C9에서 함께 정한다.
+- kit의 `tokens.css`는 페이드의 기본 폭 48px을 cascade layer 밖에서 선언한다. 그래서 `[--scroll-fade-size:…]` 유틸리티로 준 폭이 먹지 않는다: 세션 패널의 탭 줄(24px을 준 곳), 팝업과 명령 팔레트(32px을 준 곳)가 지금도 48px로 그려진다. 이 묶음의 탭 줄만 important 유틸리티로 16px이 되게 했고, 나머지 셋은 그 화면을 바꾸는 일이라 두었다. 기본값을 layer 안으로 옮기려면 kit의 `tokens.css`를 고쳐야 하고, 32px을 주는 두 곳(팝업 도우미와 명령 메뉴)은 kit에서 복사해 온 파일이라 C9와 그 뒤에도 고치지 않았다. 세 자리는 지금도 48px이다.
 - `/runs/:id` 주소를 390px에서 열면 대화로 가고 실행 탭의 서랍은 닫혀 있다. 이 묶음의 범위가 아니다.
 - 노드가 많은 관계도를 화면에 맞추면 오른쪽 위 노드가 전환 버튼 밑에 올 수 있다. 무대를 끌면 나온다.
 
@@ -306,7 +306,7 @@ C6는 만들었다(주 세션). 위 표의 C6 행과 "아직 정하지 않은 �
 - C10: 쓰지 않는 토큰, 호환 별칭, 문서에 없는 값, 대화 폭의 문서·CSS 불일치, scrim 토큰 우회를 정리한다(TOK-09~14). 기존 스토리를 light, dark, 내장 팔레트로 돌려 대비와 접근성 검사를 통과하는지 보는 절차를 테스트로 고정한다(카드 5).
 - 확인: `design.test.ts`, `density.test.ts`, 내장 테마의 표면별 대비 테스트, 테마 화면 다시 캡처.
 
-C9는 고정폭 글꼴(SCR-20)을 뺀 나머지를 만들었다(주 세션). 글꼴은 의존성을 더하는 일이라 따로 올린다. 위 표의 C9 행은 이웃 줄을 다른 묶음의 PR이 고치므로 그 병합 뒤에 고친다. 그때까지 이 절이 상태를 말한다.
+C9는 고정폭 글꼴(SCR-20)을 뺀 나머지를 만들었다(주 세션). 글꼴은 의존성을 더하는 일이라 따로 올렸다(위).
 
 정한 것과 까닭:
 
@@ -326,7 +326,7 @@ C9는 고정폭 글꼴(SCR-20)을 뺀 나머지를 만들었다(주 세션). 글
 - 새 Corral의 주소에 없는 템플릿 이름을 주면 편집기가 깨진다(C5의 자리).
 - 컨텍스트 미터의 "시스템 도구" 조각은 조용한 채움으로 칠해서, 막대의 바탕보다 dark에서는 어둡고 light에서는 밝다. 이 묶음 전에도 그랬다(값으로 계산했고 화면으로는 보지 못했다).
 - 컴포저의 `/` 메뉴와 구조 목록의 단축키 표시는 아직 제 방식으로 그린다. 구조 목록의 "Commands"는 리눅스에서도 `⌘K`라고 적는다.
-- kit 탭 줄의 페이드 기본값은 C6의 PR이 병합된 뒤에 본다.
+- kit 탭 줄의 페이드 기본값은 두었다(C6 절의 "찾고 고치지 않은 것").
 - `AppearanceSettings.test.tsx`의 개인 테마 메뉴 검사 하나는 그 파일만 돌리면 이 묶음 전에도 실패한다(메뉴 항목 여섯). 전체 실행에서는 통과한다.
 
 ## 4단계: 끝내기
