@@ -22,14 +22,17 @@ const time = (iso: string) => {
 };
 
 function latestUsageLimit(projection: RunProjection) {
-  let latest: { resetMs: number; failedMs: number | null } | null = null;
+  let resetMs: number | null = null;
+  let failedMs: number | null = null;
   for (const id of projection.executionOrder) {
     const limit = projection.executions[id]?.usageLimit;
-    const resetMs = limit ? time(limit.resetAt) : null;
-    if (resetMs === null || (latest && resetMs <= latest.resetMs)) continue;
-    latest = { resetMs, failedMs: limit?.failedAt ? time(limit.failedAt) : null };
+    const reset = limit ? time(limit.resetAt) : null;
+    if (reset === null) continue;
+    resetMs = Math.max(reset, resetMs ?? reset);
+    const failed = limit?.failedAt ? time(limit.failedAt) : null;
+    if (failed !== null) failedMs = Math.min(failed, failedMs ?? failed);
   }
-  return latest;
+  return resetMs === null ? null : { resetMs, failedMs };
 }
 
 export function usageLimitResetAt(projection: RunProjection): string | null {
@@ -88,10 +91,10 @@ export function resendStep(
   const resend = entry.resend;
   const notBefore = resend ? time(resend.notBefore) : null;
   if (!resend || notBefore === null) return { kind: 'hold' };
+  if (nowMs - notBefore > RESEND_MAX_OVERDUE_MS) return { kind: 'stale' };
   if (latestEndedRunId !== resend.runId) return { kind: 'dismiss' };
   if (session.archivedAt || !session.autoStart) return { kind: 'hold' };
   if (nowMs < notBefore) return { kind: 'wait', until: resend.notBefore };
-  if (nowMs - notBefore > RESEND_MAX_OVERDUE_MS) return { kind: 'stale' };
   return { kind: 'start' };
 }
 
