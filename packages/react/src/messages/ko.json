@@ -3109,7 +3109,6 @@
     "skillScripts": "스킬 스크립트는 자동 실행되지 않습니다.",
     "profile": "저장된 Harness",
     "newProfile": "새 Harness",
-    "create": "Harness 만들기",
     "name": "Harness 이름",
     "policy": "정책",
     "strict": "엄격 · 관리 도구만",

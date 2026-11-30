@@ -26,7 +26,19 @@ vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
 vi.mock('../settings/SettingsPage.tsx', () => ({
   SettingsLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
-vi.mock('./HarnessMcpTools.tsx', () => ({ HarnessMcpTools: () => null }));
+const mcpTools = vi.hoisted(() => ({ mounts: 0 }));
+vi.mock('./HarnessMcpTools.tsx', async () => {
+  const { useState } = await import('react');
+  return {
+    HarnessMcpTools: () => {
+      useState(() => {
+        mcpTools.mounts += 1;
+        return null;
+      });
+      return <p data-testid="mcp-tools" />;
+    },
+  };
+});
 vi.mock('../../workbench/harness/PermissionPolicyEditor.tsx', () => ({
   PermissionPolicyEditor: () => null,
 }));
@@ -85,12 +97,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   lifecycle.leave = true;
   lifecycle.asked = 0;
+  mcpTools.mounts = 0;
 });
 
 function api(
   over: {
     profiles?: HarnessProfileRevision[];
     resources?: HarnessResourceView[];
+    projectTools?: unknown;
     publish?: (input: { profile: { name: string } }) => Promise<unknown>;
   } = {},
 ) {
@@ -116,7 +130,7 @@ function api(
   fixture.api = {
     resources: async () => over.resources ?? [],
     profileManagement: async () => [...list],
-    projectTools: async () => null,
+    projectTools: async () => over.projectTools ?? null,
     entries: async () => [],
     publish,
   } as unknown as HarnessApi;
@@ -186,66 +200,54 @@ async function openHarness(container: HTMLElement, name: string) {
   await click(button(container, `${name} · r1`));
 }
 
-it('arrives on the list alone, and New Harness creates one in a dialog and opens it', async () => {
-  const { publish } = api({ profiles: [revision('Existing')] });
+it('arrives on the list alone', async () => {
+  api({ profiles: [revision('Existing')] });
   const container = await show();
   expect(field(container, H.name)).toBeNull();
   expect(button(container, H.save)).toBeUndefined();
   expect(field(container, R.profileSearch)).toBeTruthy();
   expect(button(container, 'Existing · r1')).toBeTruthy();
+  expect(button(container, H.newProfile)).toBeTruthy();
   expect(dialog()).toBeNull();
+});
 
+it('New Harness opens the editor on an empty draft with its name in focus, and only Save publishes', async () => {
+  const { publish } = api({ profiles: [revision('Existing')] });
+  const container = await show();
   await click(button(container, H.newProfile));
-  const form = dialog();
-  await type(field(form, H.name), 'Fresh writer');
-  await click(button(form, H.create));
+  expect(dialog()).toBeNull();
+  const name = field(container, H.name);
+  expect(name?.value).toBe('');
+  expect(document.activeElement).toBe(name);
+  expect(publish).not.toHaveBeenCalled();
 
+  await type(name, 'Fresh writer');
+  expect(publish).not.toHaveBeenCalled();
+  await click(button(container, H.save));
   expect(publish).toHaveBeenCalledTimes(1);
   expect(publish.mock.calls[0]?.[0]).toMatchObject({
     expectedRevision: 0,
     profile: { name: 'Fresh writer', policy: 'strict' },
   });
-  expect(dialog()).toBeNull();
-  expect(field(container, H.name)?.value).toBe('Fresh writer');
   expect(container.querySelector('[data-testid="harness-status"]')?.textContent).toBe(
     'Saved revision 1',
   );
   expect(button(container, 'Fresh writer · r1')?.getAttribute('aria-pressed')).toBe('true');
 });
 
-it('keeps a failed create in the dialog, its error beside the buttons', async () => {
-  api({ publish: async () => Promise.reject(new Error('The name is taken')) });
+it('asks before leaving a new draft whose name was typed', async () => {
+  api({ profiles: [revision('Existing')] });
   const container = await show();
   await click(button(container, H.newProfile));
-  await type(field(dialog(), H.name), 'Taken');
-  await click(button(dialog(), H.create));
-  const form = dialog();
-  expect(form).toBeTruthy();
-  expect(form?.querySelector('[role="alert"]')?.textContent).toBe('The name is taken');
-  expect(container.querySelector('[role="alert"]')).toBeNull();
-  expect(field(form, H.name)?.value).toBe('Taken');
-  expect(field(container, H.name)).toBeNull();
-});
-
-it('asks before closing the dialog only when a name was typed', async () => {
-  api();
-  const container = await show();
-  await click(button(container, H.newProfile));
-  await click(button(dialog(), R.cancel));
-  expect(lifecycle.asked).toBe(0);
-  expect(dialog()).toBeNull();
-
-  await click(button(container, H.newProfile));
-  await type(field(dialog(), H.name), 'Half typed');
+  await type(field(container, H.name), 'Half typed');
   lifecycle.leave = false;
-  await click(button(dialog(), R.cancel));
+  await click(button(container, 'Existing · r1'));
   expect(lifecycle.asked).toBe(1);
-  expect(field(dialog(), H.name)?.value).toBe('Half typed');
+  expect(field(container, H.name)?.value).toBe('Half typed');
   lifecycle.leave = true;
-  await click(button(dialog(), R.cancel));
+  await click(button(container, 'Existing · r1'));
   expect(lifecycle.asked).toBe(2);
-  expect(dialog()).toBeNull();
-  expect(field(container, H.name)).toBeNull();
+  expect(field(container, H.name)?.value).toBe('Existing');
 });
 
 it('opens a chosen Harness in the editor, and Duplicate keeps its unsaved copy there', async () => {
@@ -269,12 +271,12 @@ it('switches between Skills, Hooks & extensions and MCP servers with tabs', asyn
     tabs.map((tab) => tab.querySelector(':scope > span > span:last-child')?.textContent),
   ).toEqual([R.skills, R.hooks, R.mcp]);
   expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
-  expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(1);
+  expect(container.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1);
   for (const name of [R.skills, R.hooks, R.mcp])
     expect([...container.querySelectorAll('a')].some((link) => link.textContent === name)).toBe(
       false,
     );
-  const panel = () => container.querySelector('[role="tabpanel"]');
+  const panel = () => container.querySelector('[role="tabpanel"]:not([hidden])');
   expect(panel()?.querySelector('[role="checkbox"][aria-label="writing"]')).toBeTruthy();
 
   await click(tabs[1]);
@@ -314,19 +316,21 @@ it('keeps the chosen tab through a save, and opens the next Harness on Skills', 
   expect(selectedTab()).toBe(R.skills);
 });
 
-it('returns focus to New Harness when its dialog closes', async () => {
-  api();
+it('keeps the MCP tools part mounted while another tab is shown', async () => {
+  api({
+    profiles: [revision('Native', { policy: 'trusted-native' })],
+    projectTools: { revision: 1, checks: [], lspServers: [], mcpServers: [] },
+  });
   const container = await show();
-  const opener = button(container, H.newProfile);
-  await click(opener);
-  await click(button(dialog(), R.cancel));
-  expect(document.activeElement).toBe(opener);
-
-  await click(opener);
-  await type(field(dialog(), H.name), 'Focused');
-  await click(button(dialog(), H.create));
-  expect(dialog()).toBeNull();
-  expect(document.activeElement).toBe(opener);
+  await openHarness(container, 'Native');
+  const tabs = [...container.querySelectorAll('[role="tab"]')];
+  await click(tabs[2]);
+  expect(container.querySelector('[data-testid="mcp-tools"]')).toBeTruthy();
+  expect(mcpTools.mounts).toBe(1);
+  await click(tabs[0]);
+  await click(tabs[2]);
+  expect(container.querySelector('[data-testid="mcp-tools"]')).toBeTruthy();
+  expect(mcpTools.mounts).toBe(1);
 });
 
 it('names each skill once, under one legend, with its description as the checkbox description', async () => {

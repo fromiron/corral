@@ -196,15 +196,12 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
 
   await page.goto(`${capability.server.url}/settings/harness?projectId=default`);
   await page.getByRole('button', { name: 'New Harness', exact: true }).click();
-  const newHarness = page.getByRole('dialog', { name: 'New Harness', exact: true });
-  await newHarness.getByLabel('Harness name', { exact: true }).fill('Native integration work');
-  await newHarness.getByRole('button', { name: 'Create Harness', exact: true }).click();
-  await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
+  await page.getByLabel('Harness name', { exact: true }).fill('Native integration work');
   await page.getByRole('combobox', { name: 'Policy', exact: true }).click();
   await page.getByRole('option', { name: 'Trusted native extensions', exact: true }).click();
   await page.getByLabel('Allowed tool names', { exact: true }).fill(tools.join(', '));
   await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-  await expect(page.getByTestId('harness-status')).toContainText('Saved revision 2');
+  await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
   const response = await page.request.get(`${capability.server.url}/api/v1/harness/profiles`);
   expect(response.ok()).toBe(true);
   const profile = ((await response.json()) as HarnessProfileRevision[]).find(

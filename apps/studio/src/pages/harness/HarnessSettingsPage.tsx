@@ -44,7 +44,6 @@ import {
 } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsLayout } from '../settings/SettingsPage.tsx';
 import { HarnessMcpTools } from './HarnessMcpTools.tsx';
-import { NewHarnessDialog } from './NewHarnessDialog.tsx';
 
 const emptyProfile = (): HarnessProfile => ({
   name: '',
@@ -177,10 +176,9 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
   } | null>(null);
   const projectTools = toolsState && toolsState.projectId === projectId ? toolsState.value : null;
   const [selected, setSelected] = useState<HarnessProfileRevision | null>(null);
-  const [copying, setCopying] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [drafting, setDrafting] = useState(false);
   const [tab, setTab] = useState<ChoiceTab>('skills');
-  const newHarness = useRef<HTMLButtonElement | null>(null);
+  const focusName = useRef(false);
   const skillIds = useId();
   const pendingOperation = useSettingsCommand<{ json: string; id: string }>(
     `harness-publish:${selected?.profileId ?? 'new'}`,
@@ -275,7 +273,7 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
   async function choose(next: HarnessProfileRevision | null, saved = false) {
     if (!saved && !(await confirmLeave())) return false;
     setSelected(next);
-    setCopying(false);
+    setDrafting(false);
     if (!saved) setTab('skills');
     setProfile(next ?? emptyProfile());
     setChoosing({});
@@ -349,53 +347,47 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
   const confirmLeave = useSettingsForm({ dirty, pending: busy, save: saveProfile });
   async function saveProfile() {
     if (!api || !profile.name.trim() || busy) return false;
-    return work(() => publish(selected, pendingProfile));
-  }
-  async function create(name: string) {
-    if (busy) return;
-    if (await work(() => publish(null, { ...emptyProfile(), name }))) setCreating(false);
-  }
-  async function publish(target: HarnessProfileRevision | null, next: HarnessProfile) {
-    if (!api) return;
-    const input = {
-      profileId: target?.profileId ?? `harness_${crypto.randomUUID().replaceAll('-', '')}`,
-      expectedRevision: target?.revision ?? 0,
-      profile: next,
-    };
-    const json = canonicalJson({
-      ...input,
-      profileId: target?.profileId ?? 'new',
+    return work(async () => {
+      const input = {
+        profileId: selected?.profileId ?? `harness_${crypto.randomUUID().replaceAll('-', '')}`,
+        expectedRevision: selected?.revision ?? 0,
+        profile: pendingProfile,
+      };
+      const json = canonicalJson({
+        ...input,
+        profileId: selected?.profileId ?? 'new',
+      });
+      if (pendingOperation.current?.json !== json)
+        pendingOperation.current = { json, id: operationId() };
+      // A retry must retain the generated profile ID as well as the operation ID.
+      if (!selected) input.profileId = `harness_${pendingOperation.current.id}`;
+      const { profile: saved } = await api.publish({
+        ...input,
+        operationId: pendingOperation.current.id,
+      });
+      pendingOperation.current = null;
+      choose(saved, true);
+      setProfiles((current) => {
+        const prior = current.find((value) => value.profileId === saved.profileId);
+        return [
+          ...current.filter((value) => value.profileId !== saved.profileId),
+          {
+            ...saved,
+            managementRevision: prior?.managementRevision ?? 0,
+            archivedAt: prior?.archivedAt ?? null,
+            usages: prior?.usages ?? [],
+          },
+        ];
+      });
+      setNotice(t('saved', { revision: saved.revision }));
+      window.dispatchEvent(new Event('corral:harness-changed'));
+      try {
+        setProfiles(await api.profileManagement());
+        setRefreshFailed(false);
+      } catch {
+        setRefreshFailed(true);
+      }
     });
-    if (pendingOperation.current?.json !== json)
-      pendingOperation.current = { json, id: operationId() };
-    // A retry must retain the generated profile ID as well as the operation ID.
-    if (!target) input.profileId = `harness_${pendingOperation.current.id}`;
-    const { profile: saved } = await api.publish({
-      ...input,
-      operationId: pendingOperation.current.id,
-    });
-    pendingOperation.current = null;
-    choose(saved, true);
-    setProfiles((current) => {
-      const prior = current.find((value) => value.profileId === saved.profileId);
-      return [
-        ...current.filter((value) => value.profileId !== saved.profileId),
-        {
-          ...saved,
-          managementRevision: prior?.managementRevision ?? 0,
-          archivedAt: prior?.archivedAt ?? null,
-          usages: prior?.usages ?? [],
-        },
-      ];
-    });
-    setNotice(t('saved', { revision: saved.revision }));
-    window.dispatchEvent(new Event('corral:harness-changed'));
-    try {
-      setProfiles(await api.profileManagement());
-      setRefreshFailed(false);
-    } catch {
-      setRefreshFailed(true);
-    }
   }
   const meta = selected ? profiles.find((p) => p.profileId === selected.profileId) : null;
   const visibleEntry = (hash: string, entry: string) =>
@@ -542,7 +534,7 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
           <p className="text-body text-muted-foreground">{t('localOnly')}</p>
         ) : (
           <>
-            {error && !creating ? (
+            {error ? (
               <p role="alert" className="text-body text-danger">
                 {error}
               </p>
@@ -585,13 +577,12 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                     onToggle={() => setArchived(!archived)}
                   />
                   <Button
-                    ref={newHarness}
                     variant="tertiary"
                     className="ml-auto"
                     onClick={async () => {
                       if (!(await choose(null))) return;
-                      setError('');
-                      setCreating(true);
+                      focusName.current = true;
+                      setDrafting(true);
                     }}
                   >
                     <Plus size={16} />
@@ -630,7 +621,7 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                     ))}
                 </ul>
               </div>
-              {selected || copying ? (
+              {selected || drafting ? (
                 <>
                   {selected ? (
                     <div className="flex flex-col gap-3">
@@ -644,7 +635,7 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                           variant="tertiary"
                           onClick={() => {
                             setSelected(null);
-                            setCopying(true);
+                            setDrafting(true);
                             setProfile({
                               ...profileInput(profile),
                               name: r('copyName', { name: profile.name }),
@@ -725,6 +716,11 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                       <h3>{t('name')}</h3>
                     </div>
                     <Input
+                      ref={(field) => {
+                        if (!field || !focusName.current) return;
+                        focusName.current = false;
+                        field.focus();
+                      }}
                       className="sm:w-72"
                       aria-label={t('name')}
                       value={profile.name}
@@ -771,161 +767,76 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                         />
                       ))}
                     </TabsList>
-                    <TabPanel value={tab} className="flex min-w-0 flex-col gap-4">
-                      {tab === 'skills' ? (
-                        <fieldset className="flex min-w-0 flex-col gap-3">
-                          <legend
-                            className="mb-3 text-body"
-                            style={{ fontVariationSettings: fontWeights.semibold }}
-                          >
-                            {t('skillChoices')}
-                          </legend>
-                          {skillResources.length ? (
-                            skillResources.map((resource, resourceIndex) => (
-                              <div key={resource.hash} className="flex flex-col gap-3">
-                                {resourceHeading(resource)}
-                                {resource.skills
-                                  .filter((skill) => visibleEntry(resource.hash, skill.entry))
-                                  .map((skill, skillIndex) => {
-                                    const selection = profile.resources.find(
-                                      (r) =>
-                                        r.resourceHash === resource.hash && r.entry === skill.entry,
-                                    );
-                                    const descriptionId = `${skillIds}${resourceIndex}-${skillIndex}`;
-                                    return (
-                                      <div key={skill.entry} className="flex flex-col gap-3">
-                                        <div className="settings-row flex-col items-start gap-1">
-                                          <CheckboxGroup
-                                            checkedIndices={new Set(selection ? [0] : [])}
-                                            className="w-fit min-w-0"
-                                          >
-                                            <CheckboxItem
-                                              index={0}
-                                              label={
-                                                entries.find(
-                                                  (e) =>
-                                                    e.resourceHash === resource.hash &&
-                                                    e.entry === skill.entry,
-                                                )?.name ?? skill.name
-                                              }
-                                              aria-describedby={
-                                                skill.description ? descriptionId : undefined
-                                              }
-                                              checked={!!selection}
-                                              disabled={!selection && !resource.trustedAt}
-                                              onToggle={() =>
-                                                selectResource(
-                                                  resource.hash,
-                                                  skill.entry,
-                                                  selection
-                                                    ? null
-                                                    : {
-                                                        resourceHash: resource.hash,
-                                                        entry: skill.entry,
-                                                        kind: 'skill',
-                                                        required: false,
-                                                        skillMode: 'auto',
-                                                      },
-                                                )
-                                              }
-                                            />
-                                          </CheckboxGroup>
-                                          {skill.description ? (
-                                            <p
-                                              id={descriptionId}
-                                              className="line-clamp-2 text-caption text-muted-foreground"
-                                            >
-                                              {skill.description}
-                                            </p>
-                                          ) : null}
-                                          {entries.find(
-                                            (e) =>
-                                              e.resourceHash === resource.hash &&
-                                              e.entry === skill.entry,
-                                          )?.archivedAt ? (
-                                            <p className="text-caption text-warning">
-                                              {r('archivedSelected')}
-                                            </p>
-                                          ) : null}
-                                        </div>
-                                        {selection ? (
-                                          <section className="settings-row">
-                                            <div>
-                                              <h3>{t('skillMode', { name: skill.name })}</h3>
-                                            </div>
-                                            <Select
-                                              label={t('skillMode', { name: skill.name })}
-                                              value={selection.skillMode ?? 'auto'}
-                                              disabled={busy}
-                                              className="h-9 w-full sm:w-72"
-                                              onValueChange={(value) =>
-                                                selectResource(resource.hash, skill.entry, {
-                                                  ...selection,
-                                                  skillMode: value,
-                                                })
-                                              }
-                                              options={(
-                                                ['auto', 'explicit', 'mandatory'] as const
-                                              ).map((mode) => ({ value: mode, label: t(mode) }))}
-                                            />
-                                          </section>
-                                        ) : null}
-                                      </div>
-                                    );
-                                  })}
-                              </div>
-                            ))
-                          ) : (
-                            <p className="text-body text-muted-foreground">{r('emptySkills')}</p>
-                          )}
-                          <p className="text-caption text-muted-foreground">{t('skillScripts')}</p>
-                        </fieldset>
-                      ) : tab === 'hooks' ? (
-                        extensionResources.length ? (
-                          extensionResources.map((resource) => (
+                    <TabPanel value="skills" className="flex min-w-0 flex-col gap-4">
+                      <fieldset className="flex min-w-0 flex-col gap-3">
+                        <legend
+                          className="mb-3 text-body"
+                          style={{ fontVariationSettings: fontWeights.semibold }}
+                        >
+                          {t('skillChoices')}
+                        </legend>
+                        {skillResources.length ? (
+                          skillResources.map((resource, resourceIndex) => (
                             <div key={resource.hash} className="flex flex-col gap-3">
                               {resourceHeading(resource)}
-                              {resource.extensions
-                                .filter((entry) => visibleEntry(resource.hash, entry))
-                                .map((entry) => {
+                              {resource.skills
+                                .filter((skill) => visibleEntry(resource.hash, skill.entry))
+                                .map((skill, skillIndex) => {
                                   const selection = profile.resources.find(
-                                    (r) => r.resourceHash === resource.hash && r.entry === entry,
+                                    (r) =>
+                                      r.resourceHash === resource.hash && r.entry === skill.entry,
                                   );
+                                  const descriptionId = `${skillIds}${resourceIndex}-${skillIndex}`;
                                   return (
-                                    <div key={entry} className="flex flex-col gap-3">
+                                    <div key={skill.entry} className="flex flex-col gap-3">
                                       <div className="settings-row flex-col items-start gap-1">
-                                        <Checkbox
-                                          label={t('useExtension', {
-                                            name:
+                                        <CheckboxGroup
+                                          checkedIndices={new Set(selection ? [0] : [])}
+                                          className="w-fit min-w-0"
+                                        >
+                                          <CheckboxItem
+                                            index={0}
+                                            label={
                                               entries.find(
                                                 (e) =>
                                                   e.resourceHash === resource.hash &&
-                                                  e.entry === entry,
-                                              )?.name ?? entry,
-                                          })}
-                                          checked={!!selection}
-                                          disabled={
-                                            !selection &&
-                                            (!resource.trustedAt || profile.policy === 'strict')
-                                          }
-                                          onToggle={() =>
-                                            selectResource(
-                                              resource.hash,
-                                              entry,
-                                              selection
-                                                ? null
-                                                : {
-                                                    resourceHash: resource.hash,
-                                                    entry,
-                                                    kind: 'extension',
-                                                    required: true,
-                                                  },
-                                            )
-                                          }
-                                        />
+                                                  e.entry === skill.entry,
+                                              )?.name ?? skill.name
+                                            }
+                                            aria-describedby={
+                                              skill.description ? descriptionId : undefined
+                                            }
+                                            checked={!!selection}
+                                            disabled={!selection && !resource.trustedAt}
+                                            onToggle={() =>
+                                              selectResource(
+                                                resource.hash,
+                                                skill.entry,
+                                                selection
+                                                  ? null
+                                                  : {
+                                                      resourceHash: resource.hash,
+                                                      entry: skill.entry,
+                                                      kind: 'skill',
+                                                      required: false,
+                                                      skillMode: 'auto',
+                                                    },
+                                              )
+                                            }
+                                          />
+                                        </CheckboxGroup>
+                                        {skill.description ? (
+                                          <p
+                                            id={descriptionId}
+                                            className="line-clamp-2 text-caption text-muted-foreground"
+                                          >
+                                            {skill.description}
+                                          </p>
+                                        ) : null}
                                         {entries.find(
                                           (e) =>
-                                            e.resourceHash === resource.hash && e.entry === entry,
+                                            e.resourceHash === resource.hash &&
+                                            e.entry === skill.entry,
                                         )?.archivedAt ? (
                                           <p className="text-caption text-warning">
                                             {r('archivedSelected')}
@@ -933,25 +844,26 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                                         ) : null}
                                       </div>
                                       {selection ? (
-                                        <div className="settings-row">
-                                          <Switch
-                                            label={t('required', {
-                                              name:
-                                                entries.find(
-                                                  (value) =>
-                                                    value.resourceHash === resource.hash &&
-                                                    value.entry === entry,
-                                                )?.name ?? entry,
-                                            })}
-                                            checked={selection.required}
-                                            onToggle={() =>
-                                              selectResource(resource.hash, entry, {
+                                        <section className="settings-row">
+                                          <div>
+                                            <h3>{t('skillMode', { name: skill.name })}</h3>
+                                          </div>
+                                          <Select
+                                            label={t('skillMode', { name: skill.name })}
+                                            value={selection.skillMode ?? 'auto'}
+                                            disabled={busy}
+                                            className="h-9 w-full sm:w-72"
+                                            onValueChange={(value) =>
+                                              selectResource(resource.hash, skill.entry, {
                                                 ...selection,
-                                                required: !selection.required,
+                                                skillMode: value,
                                               })
                                             }
+                                            options={(
+                                              ['auto', 'explicit', 'mandatory'] as const
+                                            ).map((mode) => ({ value: mode, label: t(mode) }))}
                                           />
-                                        </div>
+                                        </section>
                                       ) : null}
                                     </div>
                                   );
@@ -959,29 +871,111 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                             </div>
                           ))
                         ) : (
-                          <p className="text-body text-muted-foreground">{r('emptyHooks')}</p>
-                        )
+                          <p className="text-body text-muted-foreground">{r('emptySkills')}</p>
+                        )}
+                        <p className="text-caption text-muted-foreground">{t('skillScripts')}</p>
+                      </fieldset>
+                    </TabPanel>
+                    <TabPanel value="hooks" className="flex min-w-0 flex-col gap-4">
+                      {extensionResources.length ? (
+                        extensionResources.map((resource) => (
+                          <div key={resource.hash} className="flex flex-col gap-3">
+                            {resourceHeading(resource)}
+                            {resource.extensions
+                              .filter((entry) => visibleEntry(resource.hash, entry))
+                              .map((entry) => {
+                                const selection = profile.resources.find(
+                                  (r) => r.resourceHash === resource.hash && r.entry === entry,
+                                );
+                                return (
+                                  <div key={entry} className="flex flex-col gap-3">
+                                    <div className="settings-row flex-col items-start gap-1">
+                                      <Checkbox
+                                        label={t('useExtension', {
+                                          name:
+                                            entries.find(
+                                              (e) =>
+                                                e.resourceHash === resource.hash &&
+                                                e.entry === entry,
+                                            )?.name ?? entry,
+                                        })}
+                                        checked={!!selection}
+                                        disabled={
+                                          !selection &&
+                                          (!resource.trustedAt || profile.policy === 'strict')
+                                        }
+                                        onToggle={() =>
+                                          selectResource(
+                                            resource.hash,
+                                            entry,
+                                            selection
+                                              ? null
+                                              : {
+                                                  resourceHash: resource.hash,
+                                                  entry,
+                                                  kind: 'extension',
+                                                  required: true,
+                                                },
+                                          )
+                                        }
+                                      />
+                                      {entries.find(
+                                        (e) =>
+                                          e.resourceHash === resource.hash && e.entry === entry,
+                                      )?.archivedAt ? (
+                                        <p className="text-caption text-warning">
+                                          {r('archivedSelected')}
+                                        </p>
+                                      ) : null}
+                                    </div>
+                                    {selection ? (
+                                      <div className="settings-row">
+                                        <Switch
+                                          label={t('required', {
+                                            name:
+                                              entries.find(
+                                                (value) =>
+                                                  value.resourceHash === resource.hash &&
+                                                  value.entry === entry,
+                                              )?.name ?? entry,
+                                          })}
+                                          checked={selection.required}
+                                          onToggle={() =>
+                                            selectResource(resource.hash, entry, {
+                                              ...selection,
+                                              required: !selection.required,
+                                            })
+                                          }
+                                        />
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                );
+                              })}
+                          </div>
+                        ))
                       ) : (
-                        <>
-                          {selectionGroups
-                            .filter((group) => group.key === 'mcpServerIds')
-                            .map(selectionGroup)}
-                          {projectId && projectTools && profile.policy === 'trusted-native' ? (
-                            <HarnessMcpTools
-                              key={`${projectId}:${projectTools.revision}:${selected?.profileId ?? 'new'}`}
-                              api={api}
-                              projectId={projectId}
-                              config={projectTools}
-                              selectedIds={profile.mcpServerIds ?? []}
-                              allowedTools={pendingProfile.allowedTools}
-                              onChange={(names) => {
-                                setToolNames(names.join(', '));
-                                setPreview(null);
-                              }}
-                            />
-                          ) : null}
-                        </>
+                        <p className="text-body text-muted-foreground">{r('emptyHooks')}</p>
                       )}
+                    </TabPanel>
+                    <TabPanel value="mcp" keepMounted className="flex min-w-0 flex-col gap-4">
+                      {selectionGroups
+                        .filter((group) => group.key === 'mcpServerIds')
+                        .map(selectionGroup)}
+                      {projectId && projectTools && profile.policy === 'trusted-native' ? (
+                        <HarnessMcpTools
+                          key={`${projectId}:${projectTools.revision}:${selected?.profileId ?? 'new'}`}
+                          api={api}
+                          projectId={projectId}
+                          config={projectTools}
+                          selectedIds={profile.mcpServerIds ?? []}
+                          allowedTools={pendingProfile.allowedTools}
+                          onChange={(names) => {
+                            setToolNames(names.join(', '));
+                            setPreview(null);
+                          }}
+                        />
+                      ) : null}
                     </TabPanel>
                   </Tabs>
                   {selectionGroups
@@ -1054,18 +1048,6 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                 </>
               ) : null}
             </fieldset>
-            {creating ? (
-              <NewHarnessDialog
-                busy={busy}
-                error={error}
-                opener={newHarness}
-                onCreate={(name) => void create(name)}
-                onClose={() => {
-                  setCreating(false);
-                  setError('');
-                }}
-              />
-            ) : null}
           </>
         )}
         {confirmation.dialog}

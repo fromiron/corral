@@ -51,17 +51,14 @@ test('selects a registered check, approves its SDK call and reads the owned veri
     }, source);
     await page.reload();
     await page.getByRole('button', { name: 'New Harness', exact: true }).click();
-    const newHarness = page.getByRole('dialog', { name: 'New Harness', exact: true });
-    await newHarness.getByLabel('Harness name', { exact: true }).fill('Checked writer');
-    await newHarness.getByRole('button', { name: 'Create Harness', exact: true }).click();
-    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
+    await page.getByLabel('Harness name', { exact: true }).fill('Checked writer');
     await page
       .getByRole('combobox', { name: 'Select registered checks for this Harness', exact: true })
       .click();
     await page.getByRole('option', { name: 'Choose below', exact: true }).click();
     await page.getByLabel('Use check Types', { exact: true }).check();
     await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(page.getByRole('status')).toContainText('Saved revision 2');
+    await expect(page.getByRole('status')).toContainText('Saved revision 1');
     await page.getByRole('button', { name: 'Preview effective settings', exact: true }).click();
     await expect(page.getByTestId('harness-preview')).toContainText('types');
     corral.fake?.answerWith('All checks passed.', { checkId: 'types' });

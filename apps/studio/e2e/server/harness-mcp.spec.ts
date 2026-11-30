@@ -89,18 +89,15 @@ test('reviews an MCP server, completes local OAuth and pins its role selection',
     expect(fixture.mcpCalls).toBe(0);
     await page.goto(`${corral.server.url}/settings/harness?projectId=default`);
     await page.getByRole('button', { name: 'New Harness', exact: true }).click();
-    const newHarness = page.getByRole('dialog', { name: 'New Harness', exact: true });
-    await newHarness.getByLabel('Harness name', { exact: true }).fill('MCP writer');
-    await newHarness.getByRole('button', { name: 'Create Harness', exact: true }).click();
-    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
+    await page.getByLabel('Harness name', { exact: true }).fill('MCP writer');
     await page.getByRole('combobox', { name: 'Policy', exact: true }).click();
     await page.getByRole('option', { name: 'Trusted native extensions', exact: true }).click();
     await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 2');
+    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
     await page.goto(`${corral.server.url}/settings/mcp?projectId=default`);
     await page.getByRole('button', { name: /^Local docs/ }).click();
     await page.getByRole('link', { name: 'Connect a Harness', exact: true }).click();
-    await page.getByRole('button', { name: 'MCP writer · r2', exact: true }).click();
+    await page.getByRole('button', { name: 'MCP writer · r1', exact: true }).click();
     await page.getByRole('tab', { name: 'MCP servers', exact: true }).click();
     await page
       .getByRole('combobox', { name: 'Select MCP servers for this Harness', exact: true })
@@ -115,9 +112,9 @@ test('reviews an MCP server, completes local OAuth and pins its role selection',
       await page.evaluate(
         async () => (await (await fetch('/api/v1/harness/profiles')).json())[0].revision,
       ),
-    ).toBe(2);
+    ).toBe(1);
     await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 3');
+    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 2');
     const toolName = await page.evaluate(async () => {
       const config = await (await fetch('/api/v1/harness/projects/default/tools')).json();
       return `mcp__${config.mcpServers[0].id}__echo`;

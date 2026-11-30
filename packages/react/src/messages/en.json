@@ -3109,7 +3109,6 @@
     "skillScripts": "Skill scripts are not executed automatically.",
     "profile": "Saved Harness",
     "newProfile": "New Harness",
-    "create": "Create Harness",
     "name": "Harness name",
     "policy": "Policy",
     "strict": "Strict · managed tools only",
