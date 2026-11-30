@@ -765,6 +765,11 @@ function Editor({
                 <Ellipsis />
               </MenuTrigger>
               <MenuPopup align="end">
+                {saved.record && !inSession ? (
+                  <MenuItem disabled={openingSession} onClick={() => void openConversation()}>
+                    {tr('openTeamConversation')}
+                  </MenuItem>
+                ) : null}
                 <MenuItem onClick={() => setImportOpen(true)}>{t('importAgent')}</MenuItem>
                 {saved.record ? <MenuItem onClick={exportFile}>{t('export')}</MenuItem> : null}
               </MenuPopup>

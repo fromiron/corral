@@ -735,10 +735,11 @@ describe('team editor views', () => {
     });
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     expect(items.map((item) => item.getAttribute('aria-label'))).toEqual([
+      'Open conversation with this team',
       'Import Markdown agent',
       messages.Editor.export,
     ]);
-    await click(items[0]);
+    await click(items[1]);
     expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe(
       'Import a callable agent',
     );
@@ -1449,6 +1450,26 @@ describe('test run validation and recovery in the editor', () => {
     });
     expect(startRun).not.toHaveBeenCalled();
   });
+  it('opens a conversation with a saved team from More actions', async () => {
+    let repo!: CorralRepository;
+    await mount('route', 1000, (repository) => {
+      repo = repository;
+      vi.spyOn(repo, 'createSession');
+      return { mode: 'server' };
+    });
+    await click(named(document, 'More actions'));
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items[0]?.getAttribute('aria-label')).toBe('Open conversation with this team');
+    await click(items[0]);
+    expect(repo.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ corralId: (fixture.record as CorralRecord).corralId }),
+    );
+    expect(fixture.navigate).toHaveBeenCalledWith({
+      to: '/sessions/$sessionId',
+      params: { sessionId: 'session_1' },
+    });
+  });
+
   it('returns to the original conversation on the same saved team', async () => {
     fixture.fromSession = 'session_1';
     let repository!: CorralRepository;
