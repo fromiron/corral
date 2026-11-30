@@ -608,6 +608,7 @@
     "apps/studio/src/demo.worker.ts": 7,
     "apps/studio/src/demo/DemoGuide.tsx": 7,
     "apps/studio/src/demo/guide.ts": 4,
+    "apps/studio/src/demo/guide-pause.ts": 2,
     "apps/studio/src/demo/script.ts": 12,
     "apps/studio/src/demo/templates.ts": 15,
     "apps/studio/src/demo/testing/approval-team.ts": 7,
