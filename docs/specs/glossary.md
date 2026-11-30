@@ -32,7 +32,8 @@
 | 다시 쓰는 팀·템플릿·리소스 모음 | Library / 라이브러리 | `/library`, `features/library.md` | 자료실 |
 | 예약 실행 화면 | Automation / 자동화 | `/schedules`, `ScheduledPage` | 스케줄러 |
 | 프로젝트 대화 탭의 상태별 배치 | Needs attention / 확인 필요, Review / 검토, In progress / 진행 중, No run yet / 실행 전, Completed / 완료, Cancelled / 취소됨, Empty conversation / 빈 대화 | `sessionGroups` | Task status, To do, In review, Done |
-| 대화의 일이 끝났다고 볼 조건 목록 | Completion criteria / 완료 기준 | `WorkSession.criteria`, run input `criteria` | Definition of done, 체크리스트, 기준 충족 |
+| 대화의 일이 끝났다고 볼 조건 목록 | Completion criteria / 완료 기준 | `WorkSession.criteria`, run input `criteria` | Definition of done, 체크리스트, 기준 충족, 한정사 없는 Criteria / 기준(팀 설정의 칸 이름으로) |
+| 팀 실행에 주는 요청 글 | Request / 요청 | run input `brief`, `TeamEditor.fields.brief` | Brief, Run brief, 브리프, 지시문, 실행 지시문, 요청서 |
 | 샘플 데이터로 보이는 미구현 흐름 | Feature preview / 기능 미리보기 | `/preview`, `feature-preview` | 데모(시뮬레이션 실행과 구분) |
 | 프로젝트의 원본 폴더·Paddock 보기 | Environment / 환경 | 프로젝트 탭 `environment` | 작업 환경 설정 |
 | 경로로 파일 찾아 열기 | Quick open / 빠른 열기 | `quickOpen` | 파일 검색(내용 검색과 구분) |
@@ -117,7 +118,6 @@ Loop와 편집기의 다른 단계 종류는 팔레트가 이름 옆에 뜻을 �
 - "Corral"은 제품의 이름이면서 저장한 역할 구성의 이름이다. 제품을 가리킬 때는 문장의 주어나 장소로만 쓰고("Corral은 녹음을 저장하지 않습니다"), 저장한 구성을 가리킬 때는 고르고 만들고 지우는 대상으로 쓴다.
 - "Join / 합류"는 편집기의 단계 종류이면서 컴포저의 전송 방식이다. 두 이름은 다른 화면에서만 나온다.
 - 아래는 한 개념에 이름이 여럿이거나 한 이름에 뜻이 여럿인 채로 남아 있다. 이름을 정하면 이 표에 행을 더하고 여기서 지운다.
-  - 실행에 주는 요청 글(Brief): 국문이 지시문·브리프·요청·요청서로 갈린다.
   - Decision: 국문이 판정·판단·결정으로 갈린다(그래프의 판단 노드, 검토의 판단, 승인의 결정이 섞인다).
   - 하위 실행 단위: child execution·helpers·sub-tasks·delegated tasks, 하위 실행·보조 실행·하위 작업·위임한 작업.
   - 기다리는 요청: Queued·queue, 대기열·대기 중·대기 요청. "Next request / 다음 요청"과의 경계가 정해지지 않았다.

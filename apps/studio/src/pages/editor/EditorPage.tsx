@@ -335,6 +335,7 @@ function Editor({
       newOperationId: () => crypto.randomUUID(),
       ...(live &&
         !localAssistant && { onConnectModel: () => void navigate(settings.link('models')) }),
+      ...(mode === 'server' && !live && { modelsOff: true }),
       onBrowseTemplates: () =>
         void navigate({ to: '/library/templates', search: { project: projectId } }),
     };
@@ -347,6 +348,7 @@ function Editor({
     navigate,
     settings,
     projectId,
+    mode,
     live,
     localAssistant,
   ]);
@@ -763,6 +765,11 @@ function Editor({
                 <Ellipsis />
               </MenuTrigger>
               <MenuPopup align="end">
+                {saved.record && !inSession ? (
+                  <MenuItem disabled={openingSession} onClick={() => void openConversation()}>
+                    {tr('openTeamConversation')}
+                  </MenuItem>
+                ) : null}
                 <MenuItem onClick={() => setImportOpen(true)}>{t('importAgent')}</MenuItem>
                 {saved.record ? <MenuItem onClick={exportFile}>{t('export')}</MenuItem> : null}
               </MenuPopup>

@@ -19,6 +19,10 @@ import {
   Button,
   Checkbox,
   Input,
+  KitAccordion,
+  KitAccordionContent,
+  KitAccordionItem,
+  KitAccordionTrigger,
   Menu,
   MenuItem,
   MenuPopup,
@@ -237,14 +241,6 @@ export function InspectorSheet({
       inputBindings: [...(node.inputBindings ?? []), { kind: 'run_input', name: 'criteria' }],
     });
   };
-  const heading = (text: string) => (
-    <h3
-      className={cn(size.type.caption, 'text-foreground')}
-      style={{ fontVariationSettings: fontWeights.semibold }}
-    >
-      {text}
-    </h3>
-  );
   const issues = (ids: string[]) => {
     const list = diagnostics.filter((d) => ids.includes(d.nodeId ?? d.edgeId ?? d.linkId ?? ''));
     if (!list.length) return null;
@@ -461,13 +457,27 @@ export function InspectorSheet({
             {...batch}
           />
         </Field>
-        <section className="grid gap-3">
-          {heading(f('limits'))}
-          <div className="grid grid-cols-2 gap-3">
-            {limitField('maxDelegationDepth', f('maxDelegationDepth'))}
-            {limitField('maxSpawns', f('maxSpawns'))}
-          </div>
-        </section>
+        <KitAccordion className="w-full">
+          <KitAccordionItem value="limits">
+            <KitAccordionTrigger>
+              <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                <span>{f('limits')}</span>
+                <span className="text-muted-foreground">
+                  {f('limitsSummary', {
+                    depth: limits.maxDelegationDepth,
+                    spawns: limits.maxSpawns,
+                  })}
+                </span>
+              </span>
+            </KitAccordionTrigger>
+            <KitAccordionContent>
+              <div className="grid grid-cols-2 gap-3 text-foreground">
+                {limitField('maxDelegationDepth', f('maxDelegationDepth'))}
+                {limitField('maxSpawns', f('maxSpawns'))}
+              </div>
+            </KitAccordionContent>
+          </KitAccordionItem>
+        </KitAccordion>
       </>
     );
   } else if (selection.edge) {

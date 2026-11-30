@@ -4,7 +4,6 @@ import { type DragEvent as ReactDragEvent, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { Button, Keycap, KitBadge, useSize } from '../design-kit/index.ts';
 import { focusRing } from '../design-kit/lib/focus.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
 import { cn } from '../design-kit/lib/utils.ts';
 import {
   ChevronDown,
@@ -234,12 +233,7 @@ export function StructureTree({
         )}
         {...dropProps(null, '__top')}
       >
-        <span
-          className={cn(size.type.body, 'grow truncate text-foreground')}
-          style={{ fontVariationSettings: fontWeights.semibold }}
-        >
-          {definition.name}
-        </span>
+        <span className="grow" />
         {hasWorkAgent && (
           <button
             type="button"

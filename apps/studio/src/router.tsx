@@ -310,7 +310,8 @@ export const newEditorRoute = createRoute({
     if (!project) throw notFound();
     if (project.archivedAt)
       throw redirect({ to: '/library/teams', search: { project: projectId }, replace: true });
-    return { projectId, newTemplate: deps.template ?? ('blank' as const) };
+    const newTemplate = WORKSPACE_TEMPLATES.find((id) => id === deps.template) ?? 'blank';
+    return { projectId, newTemplate };
   },
 });
 
