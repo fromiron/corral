@@ -47,24 +47,6 @@ function chain(length: number): EditorDraft {
     ({ draft, nodeId } = ok(placeStep(draft, 'agent', { kind: 'after', nodeId })));
   return draft;
 }
-it('names each palette step in a kit tooltip, not the browser title', async () => {
-  renderEditor(emptyDraft());
-  const review = within(screen.getByRole('toolbar', { name: 'Steps' })).getByRole('button', {
-    name: 'Add Review',
-  });
-  expect(review).not.toHaveAttribute('title');
-  review.focus();
-  const tip = await screen.findByRole('tooltip');
-  expect(tip).toHaveTextContent('Review · Passes the work or sends it back');
-});
-
-it('shows the Commands shortcut as this platform writes it, Ctrl and K off a Mac', () => {
-  renderEditor(emptyDraft());
-  const commands = screen.getByRole('button', { name: /^Commands/ });
-  expect(commands.textContent).toContain('Ctrl');
-  expect(commands.textContent).not.toContain('⌘');
-});
-
 function renderEditor(
   draft: EditorDraft,
   profiles?: { profileId: string; label: string; available: boolean }[],
@@ -1364,4 +1346,25 @@ it('adds the first agent and then submits its output in one edit per action', as
   });
   expect(controlEdges).toMatchObject([{ source: agent?.id, target: nodes[1]?.id }]);
   expect(editor.getState().past).toHaveLength(2);
+});
+
+it('names each palette step in a kit tooltip, not the browser title', async () => {
+  renderEditor(emptyDraft());
+  const review = within(screen.getByRole('toolbar', { name: 'Steps' })).getByRole('button', {
+    name: 'Add Review',
+  });
+  expect(review).not.toHaveAttribute('title');
+  review.focus();
+  const tip = await screen.findByRole('tooltip');
+  expect(tip).toHaveTextContent('Review · Passes the work or sends it back');
+  // Leave no tooltip open for the next test.
+  review.blur();
+  await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+});
+
+it('shows the Commands shortcut as this platform writes it, Ctrl and K off a Mac', () => {
+  renderEditor(emptyDraft());
+  const commands = screen.getByRole('button', { name: /^Commands/ });
+  expect(commands.textContent).toContain('Ctrl');
+  expect(commands.textContent).not.toContain('⌘');
 });
