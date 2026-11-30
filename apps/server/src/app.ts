@@ -3477,11 +3477,10 @@ async function createCorralServer(
     async (request, reply) => {
       const body = parse(UpdateSession, request, reply);
       if (!body) return reply;
-      return sessionReply(
-        reply,
-        await corrals.updateSession(request.params.sessionId, body),
-        false,
-      );
+      const saved = await corrals.updateSession(request.params.sessionId, body);
+      if (saved.ok && body.autoStart === true)
+        void sessionQueue?.onAutoStartOn(request.params.sessionId);
+      return sessionReply(reply, saved, false);
     },
   );
   app.post<SessionParams>('/api/v1/sessions/:sessionId/sub-sessions', async (request, reply) => {

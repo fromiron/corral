@@ -732,6 +732,27 @@ it('the request that starts past a day-old copy does not take the copy with it w
   expect(h.session.entries.find((item) => item.entryId === 'r1')?.state).toBe('queued');
 });
 
+it('turning auto start on before the reset arms the copy’s time, and starts nothing else', async () => {
+  const h = harness({
+    autoStart: false,
+    entries: [
+      entry('sent', { intent: 'next', state: 'started', runId: 'run_b', commandId: 'cmd_sent' }),
+      entry('later'),
+    ],
+    projections: { run_b: limited('2026-11-25T10:42:00.000Z') },
+  });
+  h.runs[1] = { ...h.runs[1], status: 'failed' } as QueueRun;
+  await h.queue.onRunEnded('run_b');
+  expect(h.session.entries.some((item) => item.resend)).toBe(true);
+  expect(h.timers).toHaveLength(0);
+  h.session.autoStart = true;
+  await h.queue.onAutoStartOn('s1');
+  expect(h.timers.filter((timer) => !timer.cleared).map((timer) => timer.at)).toEqual([
+    '2026-11-25T10:43:00.000Z',
+  ]);
+  expect(h.starts).toHaveLength(0);
+});
+
 it('a request the person removed while the server was starting it is recorded as the run it started', async () => {
   const h = harness({ entries: [entry('e1')], startDelayMs: 20 });
   const pass = h.queue.onEntryQueued('s1');
