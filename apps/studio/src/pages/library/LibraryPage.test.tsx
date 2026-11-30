@@ -2,6 +2,7 @@
 import type { HarnessEntryView, PackageView, ProjectToolConfigRevision } from '@corral/contracts';
 import { type CorralRepository, createKeyValueCorralRepository } from '@corral/core';
 import { emptyDraft, exportDefinition } from '@corral/react';
+import { tabStripItem, tabStripList } from '@corral/react/design-kit';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -333,6 +334,15 @@ it.each(LIBRARY_VIEWS)('frames the %s view with the library title and its tab', 
     expect(byText(container, 'button', 'Create skill')).toBeTruthy();
     expect(byText(container, 'button', 'Import')).toBeTruthy();
   }
+});
+
+it('keeps the view tabs scrolling inside themselves under a short fade, tighter where their place is narrow', async () => {
+  const { container } = await render('/library/templates?project=project_1');
+  const list = container.querySelector('[role="tablist"]');
+  for (const name of tabStripList.split(' ')) expect(list?.classList.contains(name)).toBe(true);
+  const tabs = [...container.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')];
+  expect(tabs.every((tab) => tab.classList.contains(tabStripItem))).toBe(true);
+  expect(list?.closest('.\\@container')).toBeTruthy();
 });
 
 it('opens the linked archived original and keeps the project and return path when switching views', async () => {

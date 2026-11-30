@@ -1,10 +1,20 @@
 import { Identifier } from '@corral/contracts';
 import type { CorralSummary, ProjectSummary } from '@corral/core';
 import { TermTooltip } from '@corral/react';
-import { Button, Page, Select, TabItem, TabPanel, Tabs, TabsList } from '@corral/react/design-kit';
+import {
+  Button,
+  Page,
+  Select,
+  TabItem,
+  TabPanel,
+  Tabs,
+  TabsList,
+  tabStripItem,
+  tabStripList,
+} from '@corral/react/design-kit';
 import { ArrowLeft } from '@corral/react/icons';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectName, useCurrentProject, useProjectsVersion } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
@@ -66,16 +76,6 @@ export function LibraryPage({ view = 'teams' }: { view?: LibraryView | undefined
   const [reloads, reload] = useReducer((count: number) => count + 1, 0);
   const [data, setData] = useState<LibraryData>({ state: 'loading' });
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
-  const tabsViewport = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const viewport = tabsViewport.current;
-    const tab = viewport?.querySelector<HTMLElement>(`[data-view="${view}"]`);
-    if (!tab || !viewport) return;
-    const bounds = viewport.getBoundingClientRect(),
-      item = tab.getBoundingClientRect();
-    if (item.left < bounds.left) viewport.scrollLeft += item.left - bounds.left;
-    else if (item.right > bounds.right) viewport.scrollLeft += item.right - bounds.right;
-  }, [view]);
   useEffect(() => {
     let live = true;
     void projectsVersion;
@@ -159,29 +159,32 @@ export function LibraryPage({ view = 'teams' }: { view?: LibraryView | undefined
           className="grid min-w-0 gap-6"
         >
           <div
-            className={`flex min-w-0 items-center justify-between gap-3 ${view === 'agents' ? '' : 'flex-wrap'}`}
+            className={`@container flex min-w-0 items-center justify-between gap-3 ${view === 'agents' ? '' : 'flex-wrap'}`}
           >
-            <div ref={tabsViewport} className="min-w-0 max-w-full overflow-x-auto">
-              <TabsList aria-label={t('views')}>
-                {/* The Corral tab explains the term in its tooltip (glossary.md), under the tab and from
+            <TabsList aria-label={t('views')} className={tabStripList}>
+              {/* The Corral tab explains the term in its tooltip (glossary.md), under the tab and from
                   its left edge, so it covers neither the page title above nor the sidebar; the list's index reaches the tab through it. */}
-                {LIBRARY_VIEWS.map((value) =>
-                  value === 'teams' ? (
-                    <TermTooltip
-                      key={value}
-                      term="corral"
+              {LIBRARY_VIEWS.map((value) =>
+                value === 'teams' ? (
+                  <TermTooltip key={value} term="corral" value={value} side="bottom" align="start">
+                    <TabItem
                       value={value}
-                      side="bottom"
-                      align="start"
-                    >
-                      <TabItem value={value} label={viewLabel(value)} data-view={value} />
-                    </TermTooltip>
-                  ) : (
-                    <TabItem key={value} value={value} label={viewLabel(value)} data-view={value} />
-                  ),
-                )}
-              </TabsList>
-            </div>
+                      label={viewLabel(value)}
+                      data-view={value}
+                      className={tabStripItem}
+                    />
+                  </TermTooltip>
+                ) : (
+                  <TabItem
+                    key={value}
+                    value={value}
+                    label={viewLabel(value)}
+                    data-view={value}
+                    className={tabStripItem}
+                  />
+                ),
+              )}
+            </TabsList>
             <div className="flex flex-wrap items-center gap-2">
               {/* An archived project gets no new teams. */}
               {view === 'templates' && data.state === 'ready' && !project?.archivedAt ? (
