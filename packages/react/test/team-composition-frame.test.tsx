@@ -83,6 +83,16 @@ it('shares selection and collapsed boxes without modifying the draft, undo or th
   expect(editor.getState().past).toEqual([]);
 });
 
+it('names each composition row by everything it shows, in order', () => {
+  mount();
+  // A11Y-02: the visible words of a row are its accessible name; only its problem is a description.
+  const research = row('research');
+  const parts = [...research.querySelectorAll('[id$="-name"], [id$="-summary"], [id$="-result"]')];
+  expect(parts).toHaveLength(3);
+  expect(research).toHaveAccessibleName(parts.map((part) => part.textContent).join(' '));
+  expect(research.getAttribute('aria-describedby')).toBeNull();
+});
+
 it('opens team settings on the request and completion criteria, with run limits folded under their values', async () => {
   const { user } = mount();
   const panel = sheet();

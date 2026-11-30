@@ -192,11 +192,11 @@ function Row({
 }) {
   const size = useSize();
   const id = useId();
-  const descriptions = [
+  const shown = [
+    `${id}-name`,
     tag && `${id}-tag`,
-    nodeId && summary && `${id}-summary`,
+    summary && `${id}-summary`,
     result && `${id}-result`,
-    problem && `${id}-problem`,
   ]
     .filter(Boolean)
     .join(' ');
@@ -211,8 +211,8 @@ function Row({
             tabIndex={-1}
             data-composition-main=""
             data-composition-node={nodeId}
-            aria-labelledby={`${id}-name${!nodeId && summary ? ` ${id}-summary` : ''}`}
-            aria-describedby={descriptions || undefined}
+            aria-labelledby={shown}
+            aria-describedby={problem ? `${id}-problem` : undefined}
             aria-pressed={selected}
             onClick={onSelect}
             className={cn(
@@ -228,7 +228,7 @@ function Row({
                 style={{ fontVariationSettings: fontWeights.semibold }}
               >
                 {name}
-              </span>
+              </span>{' '}
               {tag && (
                 <span
                   id={`${id}-tag`}
@@ -236,7 +236,7 @@ function Row({
                 >
                   {tag}
                 </span>
-              )}
+              )}{' '}
               {summary && (
                 <span
                   id={`${id}-summary`}
@@ -250,7 +250,7 @@ function Row({
                   {summary}
                 </span>
               )}
-            </span>
+            </span>{' '}
             {/* A short result keeps its line; only one past two fifths of the row wraps. */}
             {result && (
               <span

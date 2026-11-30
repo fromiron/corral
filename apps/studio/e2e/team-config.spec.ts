@@ -15,7 +15,7 @@ test('a template can be discarded or saved as a named team without losing its se
   await page.goto('/');
   const editCopy = page.getByRole('link', { name: 'Edit a copy of Research team', exact: true });
   const roster = page.getByRole('list', { name: 'Team composition', exact: true });
-  const writer = roster.getByRole('button', { name: 'Writer', exact: true });
+  const writer = roster.getByRole('button', { name: /^Writer\b/ });
   const settings = page.getByRole('complementary', { name: 'Settings' });
   const name = settings.getByRole('textbox', { name: 'Name', exact: true });
   const save = page.getByRole('button', { name: 'Save', exact: true });
