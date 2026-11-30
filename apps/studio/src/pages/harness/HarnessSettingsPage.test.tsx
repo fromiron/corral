@@ -1,0 +1,304 @@
+// @vitest-environment jsdom
+import type { HarnessApi } from '@corral/client';
+import type { HarnessProfileRevision, HarnessResourceView } from '@corral/contracts';
+import { act, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { SettingsNavigationContext } from '../../workbench/navigation.ts';
+import { HarnessSettingsPage } from './HarnessSettingsPage.tsx';
+
+const fixture = vi.hoisted(() => ({ api: {} as HarnessApi }));
+const lifecycle = vi.hoisted(() => ({ leave: true, asked: 0 }));
+vi.mock('../../services.tsx', () => ({ useServices: () => ({ harnesses: fixture.api }) }));
+vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
+  useSettingsCommand: () => ({ current: null }),
+  useSettingsForm:
+    ({ dirty, pending }: { dirty: boolean; pending?: boolean }) =>
+    async () => {
+      if (!dirty || pending) return true;
+      lifecycle.asked += 1;
+      return lifecycle.leave;
+    },
+  useSettingsTask: () => async (task: () => Promise<unknown>) => task(),
+}));
+vi.mock('../settings/SettingsPage.tsx', () => ({
+  SettingsLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock('./HarnessMcpTools.tsx', () => ({ HarnessMcpTools: () => null }));
+vi.mock('../../workbench/harness/PermissionPolicyEditor.tsx', () => ({
+  PermissionPolicyEditor: () => null,
+}));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
+  useNavigate: () => vi.fn(),
+}));
+
+const H = messages.Harness;
+const R = messages.Resources;
+
+const revision = (name: string, extra: Partial<HarnessProfileRevision> = {}) =>
+  ({
+    profileId: `id_${name}`,
+    revision: 1,
+    name,
+    policy: 'strict',
+    resources: [],
+    allowedTools: ['read'],
+    startupCommands: [],
+    ...extra,
+  }) as HarnessProfileRevision;
+const managed = (profile: HarnessProfileRevision) => ({
+  ...profile,
+  managementRevision: 0,
+  archivedAt: null,
+  usages: [],
+});
+const writingPack = {
+  hash: 'hash_w',
+  name: 'writing-pack',
+  version: '1.0.0',
+  trustedAt: '2026-01-01T00:00:00.000Z',
+  skills: [
+    {
+      entry: 'skills/writing/SKILL.md',
+      name: 'writing',
+      description: 'Write with sources, citing each claim where it came from.',
+    },
+  ],
+  extensions: ['extensions/lint.ts'],
+} as unknown as HarnessResourceView;
+
+const cleanup: (() => Promise<void>)[] = [];
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+});
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0)) await dispose();
+  vi.unstubAllGlobals();
+  lifecycle.leave = true;
+  lifecycle.asked = 0;
+});
+
+function api(
+  over: {
+    profiles?: HarnessProfileRevision[];
+    resources?: HarnessResourceView[];
+    publish?: (input: { profile: { name: string } }) => Promise<unknown>;
+  } = {},
+) {
+  const list = (over.profiles ?? []).map(managed);
+  const publish = vi.fn(
+    over.publish ??
+      (async (input: { profileId: string; profile: { name: string } }) => {
+        const saved = {
+          ...revision(input.profile.name),
+          ...input.profile,
+          profileId: input.profileId,
+        };
+        list.push(managed(saved));
+        return { profile: saved };
+      }),
+  );
+  fixture.api = {
+    resources: async () => over.resources ?? [],
+    profileManagement: async () => [...list],
+    projectTools: async () => null,
+    entries: async () => [],
+    publish,
+  } as unknown as HarnessApi;
+  return { publish };
+}
+
+async function show() {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanup.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <SettingsNavigationContext.Provider
+          value={{
+            projects: [],
+            projectId: 'a',
+            returnTo: '/projects',
+            search: {},
+            overlay: true,
+            link: (section) => ({ to: `/settings/${section}`, search: {}, resetScroll: false }),
+            selectProject: vi.fn(),
+          }}
+        >
+          <HarnessSettingsPage />
+        </SettingsNavigationContext.Provider>
+      </IntlProvider>,
+    ),
+  );
+  return container;
+}
+
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+const button = (within: ParentNode | null, name: string) =>
+  [...(within?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+    (candidate) => candidate.textContent?.trim() === name,
+  );
+const spoken = (element: Element) => {
+  const copy = element.cloneNode(true) as Element;
+  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+  return copy.textContent;
+};
+const field = (within: ParentNode | null, label: string) =>
+  [...(within?.querySelectorAll<HTMLInputElement>('input') ?? [])].find(
+    (input) =>
+      input.getAttribute('aria-label') === label ||
+      [...(input.labels ?? [])].some((name) => spoken(name) === label),
+  ) ?? null;
+const click = (target: Element | null | undefined) =>
+  act(async () => {
+    expect(target).toBeTruthy();
+    (target as HTMLElement).click();
+  });
+async function type(input: HTMLInputElement | null, value: string) {
+  expect(input).toBeTruthy();
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  await act(async () => {
+    set?.call(input, value);
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+async function openHarness(container: HTMLElement, name: string) {
+  await click(button(container, `${name} · r1`));
+}
+
+it('arrives on the list alone, and New Harness creates one in a dialog and opens it', async () => {
+  const { publish } = api({ profiles: [revision('Existing')] });
+  const container = await show();
+  expect(field(container, H.name)).toBeNull();
+  expect(button(container, H.save)).toBeUndefined();
+  expect(field(container, R.profileSearch)).toBeTruthy();
+  expect(button(container, 'Existing · r1')).toBeTruthy();
+  expect(dialog()).toBeNull();
+
+  await click(button(container, H.newProfile));
+  const form = dialog();
+  await type(field(form, H.name), 'Fresh writer');
+  await click(button(form, H.create));
+
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(publish.mock.calls[0]?.[0]).toMatchObject({
+    expectedRevision: 0,
+    profile: { name: 'Fresh writer', policy: 'strict' },
+  });
+  expect(dialog()).toBeNull();
+  expect(field(container, H.name)?.value).toBe('Fresh writer');
+  expect(container.querySelector('[data-testid="harness-status"]')?.textContent).toBe(
+    'Saved revision 1',
+  );
+  expect(button(container, 'Fresh writer · r1')?.getAttribute('aria-pressed')).toBe('true');
+});
+
+it('keeps a failed create in the dialog, its error beside the buttons', async () => {
+  api({ publish: async () => Promise.reject(new Error('The name is taken')) });
+  const container = await show();
+  await click(button(container, H.newProfile));
+  await type(field(dialog(), H.name), 'Taken');
+  await click(button(dialog(), H.create));
+  const form = dialog();
+  expect(form).toBeTruthy();
+  expect(form?.querySelector('[role="alert"]')?.textContent).toBe('The name is taken');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(field(form, H.name)?.value).toBe('Taken');
+  expect(field(container, H.name)).toBeNull();
+});
+
+it('asks before closing the dialog only when a name was typed', async () => {
+  api();
+  const container = await show();
+  await click(button(container, H.newProfile));
+  await click(button(dialog(), R.cancel));
+  expect(lifecycle.asked).toBe(0);
+  expect(dialog()).toBeNull();
+
+  await click(button(container, H.newProfile));
+  await type(field(dialog(), H.name), 'Half typed');
+  lifecycle.leave = false;
+  await click(button(dialog(), R.cancel));
+  expect(lifecycle.asked).toBe(1);
+  expect(field(dialog(), H.name)?.value).toBe('Half typed');
+  lifecycle.leave = true;
+  await click(button(dialog(), R.cancel));
+  expect(lifecycle.asked).toBe(2);
+  expect(dialog()).toBeNull();
+  expect(field(container, H.name)).toBeNull();
+});
+
+it('opens a chosen Harness in the editor, and Duplicate keeps its unsaved copy there', async () => {
+  api({ profiles: [revision('Existing')] });
+  const container = await show();
+  await openHarness(container, 'Existing');
+  expect(field(container, H.name)?.value).toBe('Existing');
+  await click(button(container, R.copy));
+  expect(field(container, H.name)?.value).toBe('Copy of Existing');
+  expect(button(container, H.save)?.disabled).toBe(false);
+});
+
+it('switches between Skills, Hooks & extensions and MCP servers with tabs', async () => {
+  api({ profiles: [revision('Existing')], resources: [writingPack] });
+  const container = await show();
+  await openHarness(container, 'Existing');
+  const tablist = container.querySelector('[role="tablist"]');
+  expect(tablist).toBeTruthy();
+  const tabs = [...(tablist?.querySelectorAll('[role="tab"]') ?? [])];
+  expect(
+    tabs.map((tab) => tab.querySelector(':scope > span > span:last-child')?.textContent),
+  ).toEqual([R.skills, R.hooks, R.mcp]);
+  expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
+  expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(1);
+  for (const name of [R.skills, R.hooks, R.mcp])
+    expect([...container.querySelectorAll('a')].some((link) => link.textContent === name)).toBe(
+      false,
+    );
+  const panel = () => container.querySelector('[role="tabpanel"]');
+  expect(panel()?.querySelector('[role="checkbox"][aria-label="writing"]')).toBeTruthy();
+
+  await click(tabs[1]);
+  expect(tabs[1]?.getAttribute('aria-selected')).toBe('true');
+  expect(panel()?.querySelector('[role="checkbox"][aria-label="writing"]')).toBeNull();
+  expect(
+    panel()?.querySelector(
+      `[role="checkbox"][aria-label="${H.useExtension.replace('{name}', 'extensions/lint.ts')}"]`,
+    ),
+  ).toBeTruthy();
+
+  await click(tabs[2]);
+  expect(panel()?.textContent).toContain(H.selectMcp);
+  expect(panel()?.textContent).not.toContain(H.selectChecks);
+  expect(container.textContent).toContain(H.selectChecks);
+});
+
+it('names each skill once, under one legend, with its description as the checkbox description', async () => {
+  api({ profiles: [revision('Existing')], resources: [writingPack] });
+  const container = await show();
+  await openHarness(container, 'Existing');
+  const checkbox = container.querySelector('[role="checkbox"][aria-label="writing"]');
+  expect(checkbox).toBeTruthy();
+  expect(container.textContent).not.toContain('Use skill');
+  const legend = checkbox?.closest('fieldset')?.querySelector(':scope > legend');
+  expect(legend?.textContent).toBe(H.skillChoices);
+  expect(legend?.classList.contains('sr-only')).toBe(false);
+  expect(container.textContent?.split(H.skillChoices)).toHaveLength(2);
+  const described = document.getElementById(checkbox?.getAttribute('aria-describedby') ?? '');
+  expect(described?.textContent).toBe(writingPack.skills[0]?.description);
+  expect(described?.classList.contains('line-clamp-2')).toBe(true);
+  expect(described?.classList.contains('text-muted-foreground')).toBe(true);
+});

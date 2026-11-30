@@ -216,14 +216,19 @@ test('install, save and preview a mandatory skill through Settings, with no appr
       return (await response.json()).project.projectId as string;
     });
     await page.goto(`${corral.server.url}/settings/harness?projectId=default`);
-    await page.getByLabel('Harness name', { exact: true }).fill('Evidence writer');
-    await page.getByLabel('Use skill writing', { exact: true }).check();
+    await page.getByRole('button', { name: 'New Harness', exact: true }).click();
+    const newHarness = page.getByRole('dialog', { name: 'New Harness', exact: true });
+    await newHarness.getByLabel('Harness name', { exact: true }).fill('Evidence writer');
+    await newHarness.getByRole('button', { name: 'Create Harness', exact: true }).click();
+    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
+    await page.getByRole('checkbox', { name: 'writing', exact: true }).check();
     await page.getByRole('combobox', { name: 'Skill mode writing', exact: true }).click();
     await page.getByRole('option', { name: 'Mandatory · every turn', exact: true }).click();
     await page.getByRole('combobox', { name: 'Settings for', exact: true }).click();
     await page.getByRole('option', { name: 'Other project', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`settings=harness&settingsProject=${projectId}`));
     await expect(page.getByLabel('Harness name', { exact: true })).toHaveValue('Evidence writer');
+    await expect(page.getByRole('checkbox', { name: 'writing', exact: true })).toBeChecked();
     expect(dialogs).toEqual([]);
     let failListOnce = true;
     await page.route('**/api/v1/harness/profile-management', async (route) => {
@@ -239,7 +244,7 @@ test('install, save and preview a mandatory skill through Settings, with no appr
       } else await route.fallback();
     });
     await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
+    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 2');
     await expect(page.getByRole('button', { name: 'Save Harness', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: 'Load saved list again', exact: true }).click();
     expect(
@@ -251,7 +256,7 @@ test('install, save and preview a mandatory skill through Settings, with no appr
     await expect(page.getByTestId('harness-preview')).toContainText('Always cite the source.');
     await page.getByRole('link', { name: 'Project default Harness', exact: true }).click();
     await page.getByRole('combobox', { name: 'Project default', exact: true }).click();
-    await page.getByRole('option', { name: 'Evidence writer · r1', exact: true }).click();
+    await page.getByRole('option', { name: 'Evidence writer · r2', exact: true }).click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('Default saved');
     const defaults = await page.evaluate(
@@ -265,16 +270,16 @@ test('install, save and preview a mandatory skill through Settings, with no appr
     );
     expect(defaults[0].binding).toBeNull();
     expect(defaults[1].scopeId).toBe(projectId);
-    expect(defaults[1].binding?.revision).toBe(1);
+    expect(defaults[1].binding?.revision).toBe(2);
     await page.goto(`${corral.server.url}/settings/harness?projectId=${projectId}`);
-    await page.getByRole('button', { name: 'Evidence writer · r1', exact: true }).click();
+    await page.getByRole('button', { name: 'Evidence writer · r2', exact: true }).click();
     await page.getByLabel('Harness name', { exact: true }).fill('Unsaved change');
     await expect(
       page.getByRole('button', { name: 'Preview effective settings', exact: true }),
     ).toBeDisabled();
     await page.reload();
-    await page.getByRole('button', { name: 'Evidence writer · r1', exact: true }).click();
-    await expect(page.getByLabel('Use skill writing', { exact: true })).toBeChecked();
+    await page.getByRole('button', { name: 'Evidence writer · r2', exact: true }).click();
+    await expect(page.getByRole('checkbox', { name: 'writing', exact: true })).toBeChecked();
     await page.goto(`${corral.server.url}/settings/skills`);
     await page.getByRole('button', { name: /^writing/ }).click();
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -293,13 +298,13 @@ test('install, save and preview a mandatory skill through Settings, with no appr
     const policies = page.getByRole('region', { name: 'Execution policies', exact: true });
     await expect(policies).toContainText('No execution policies use this version.');
     await page.getByRole('button', { name: 'Previous version', exact: true }).click();
-    await policies.getByRole('link', { name: 'Evidence writer · r1', exact: true }).click();
+    await policies.getByRole('link', { name: 'Evidence writer · r2', exact: true }).click();
     await expect(page).toHaveURL(/settings=harness/);
     await expect(
-      page.getByRole('button', { name: 'Evidence writer · r1', exact: true }),
+      page.getByRole('button', { name: 'Evidence writer · r2', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
     const replacement = page.getByRole('checkbox', {
-      name: 'Use skill writing',
+      name: 'writing',
       exact: true,
       checked: false,
     });
@@ -315,12 +320,12 @@ test('install, save and preview a mandatory skill through Settings, with no appr
       await page.evaluate(
         async () => (await (await fetch('/api/v1/harness/profiles')).json())[0].revision,
       ),
-    ).toBe(1);
+    ).toBe(2);
     await expect(
       page.getByRole('combobox', { name: 'Skill mode writing', exact: true }),
     ).toContainText('Mandatory · every turn');
     await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 2');
+    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 3');
     const effective = await page.evaluate(async () => {
       const profile = (await (await fetch('/api/v1/harness/profiles')).json()).find(
         (p: { name: string }) => p.name === 'Evidence writer',
@@ -345,7 +350,7 @@ test('install, save and preview a mandatory skill through Settings, with no appr
       .filter({ has: page.getByRole('button', { name: /^writing/ }) })
       .filter({ hasNotText: 'New version available' });
     await currentWriting.getByRole('button').click();
-    await expect(page.getByRole('link', { name: 'Evidence writer · r2' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Evidence writer · r3' })).toBeVisible();
     await page.getByRole('button', { name: 'Archive', exact: true }).click();
     await confirm.getByRole('button', { name: 'Confirm', exact: true }).click();
     await page.getByRole('switch', { name: 'Show archived items' }).click();
@@ -361,7 +366,7 @@ test('install, save and preview a mandatory skill through Settings, with no appr
     await page.getByRole('button', { name: 'Restore', exact: true }).click();
     await page.reload();
     await currentWriting.getByRole('button').click();
-    await expect(page.getByRole('link', { name: 'Evidence writer · r2' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Evidence writer · r3' })).toBeVisible();
     await expect(page.getByText('Always cite the revised source.', { exact: false })).toBeVisible();
 
     expect(corral.errors).toHaveLength(1);

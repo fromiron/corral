@@ -80,6 +80,11 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(panel).toBeHidden();
 
     await page.getByRole('link', { name: 'Harnesses', exact: true }).click();
+    await page.getByRole('button', { name: 'New Harness', exact: true }).click();
+    const newHarness = page.getByRole('dialog', { name: 'New Harness', exact: true });
+    await newHarness.getByLabel('Harness name', { exact: true }).fill('Focus style');
+    await newHarness.getByRole('button', { name: 'Create Harness', exact: true }).click();
+    await expect(newHarness).toHaveCount(0);
     const tools = page.getByRole('textbox', { name: 'Allowed tool names', exact: true });
     await expect(tools).toBeVisible();
     await tools.click();

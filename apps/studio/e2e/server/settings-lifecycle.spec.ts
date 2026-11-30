@@ -5,6 +5,11 @@ test('settings guard preserves failed edits and saves only their selected target
   corral,
 }) => {
   await corral.open('/settings/harness');
+  await page.getByRole('button', { name: 'New Harness', exact: true }).click();
+  const newHarness = page.getByRole('dialog', { name: 'New Harness', exact: true });
+  await newHarness.getByLabel('Harness name', { exact: true }).fill('Guarded draft');
+  await newHarness.getByRole('button', { name: 'Create Harness', exact: true }).click();
+  await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
   await page.getByLabel('Harness name', { exact: true }).fill('Guarded style');
   await page.getByRole('link', { name: 'Personal default Harness', exact: true }).click();
   const guard = page.getByRole('dialog', { name: 'Unsaved settings' });
@@ -16,7 +21,7 @@ test('settings guard preserves failed edits and saves only their selected target
   await expect(page).toHaveURL(/settings=defaults/);
   const choose = page.getByRole('combobox', { name: 'Personal default', exact: true });
   await choose.click();
-  await page.getByRole('option', { name: 'Guarded style · r1', exact: true }).click();
+  await page.getByRole('option', { name: 'Guarded style · r2', exact: true }).click();
   await page.route('**/harness/defaults/personal/default', async (route) => {
     if (route.request().method() === 'PUT')
       await route.fulfill({

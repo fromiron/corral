@@ -64,14 +64,18 @@ test('registers and selects a language server, approves an SDK query and trusts 
     await page.getByRole('button', { name: 'Save language server', exact: true }).click();
     await expect(page.getByText('Saved project tools revision 1', { exact: true })).toBeVisible();
     await page.goto(`${corral.server.url}/settings/harness?projectId=default`);
-    await page.getByLabel('Harness name', { exact: true }).fill('LSP writer');
+    await page.getByRole('button', { name: 'New Harness', exact: true }).click();
+    const newHarness = page.getByRole('dialog', { name: 'New Harness', exact: true });
+    await newHarness.getByLabel('Harness name', { exact: true }).fill('LSP writer');
+    await newHarness.getByRole('button', { name: 'Create Harness', exact: true }).click();
+    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
     await page
       .getByRole('combobox', { name: 'Select language servers for this Harness', exact: true })
       .click();
     await page.getByRole('option', { name: 'Choose below', exact: true }).click();
     await page.getByLabel('Use language server Fixture server', { exact: true }).check();
     await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
+    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 2');
     await page.getByRole('button', { name: 'Preview effective settings', exact: true }).click();
     await expect(page.getByTestId('harness-preview')).toContainText('typescript');
     corral.fake?.answerWith('Definition found.', {
