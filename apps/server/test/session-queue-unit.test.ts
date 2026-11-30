@@ -693,6 +693,33 @@ it('copies a run that ended before the screen recorded the request that started 
   expect(h.session.entries.filter((item) => item.resend)).toHaveLength(1);
 });
 
+it('a copy whose time passed more than a day ago stays a card and holds no request behind it', async () => {
+  const h = harness({
+    entries: [
+      entry('r1', {
+        resend: { of: 'sent', runId: 'run_b', notBefore: '2026-11-25T10:43:00.000Z' },
+      }),
+      entry('later'),
+    ],
+    now: '2026-11-26T11:00:00.000Z',
+  });
+  h.runs[1] = { ...h.runs[1], status: 'failed' } as QueueRun;
+  await h.queue.resume([h.session]);
+  expect(h.starts.map((request) => request.brief)).toEqual(['text later']);
+  expect(h.session.entries.find((item) => item.entryId === 'r1')?.state).toBe('queued');
+});
+
+it('a request the person removed while the server was starting it is recorded as the run it started', async () => {
+  const h = harness({ entries: [entry('e1')], startDelayMs: 20 });
+  const pass = h.queue.onEntryQueued('s1');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const card = h.session.entries.find((item) => item.entryId === 'e1');
+  if (card) card.state = 'dismissed';
+  await pass;
+  expect(h.starts).toHaveLength(1);
+  expect(card).toMatchObject({ state: 'started', runId: expect.any(String) });
+});
+
 it('starts nothing at the time when the person removed the copy', async () => {
   const h = limitedHarness([entry('later')]);
   await h.queue.onRunEnded('run_b');

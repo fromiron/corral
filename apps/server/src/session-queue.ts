@@ -11,6 +11,7 @@ import {
   carriedEntry,
   entryStartReferences,
   nextQueuedEntry,
+  queuedEntriesInStartOrder,
   queuedSessionCommandId,
   type RunProjection,
   resendEntry,
@@ -115,10 +116,13 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     if (open(sessionId)) return;
     const session = await deps.repository.getSession(sessionId);
     if (!session || session.meeting) return;
-    const entry = nextQueuedEntry(session);
+    const latest = conversationRun(deps.runs(), sessionId);
+    const entry = queuedEntriesInStartOrder(session).find(
+      (item) => !item.resend || resendStep(item, session, latest, deps.now()).kind !== 'stale',
+    );
     if (resendOnly && !entry?.resend) return;
     if (entry?.resend) {
-      const step = resendStep(entry, session, conversationRun(deps.runs(), sessionId), deps.now());
+      const step = resendStep(entry, session, latest, deps.now());
       if (step.kind === 'dismiss') {
         disarm(sessionId);
         const result = await deps.repository.updateSessionEntry(sessionId, entry.entryId, {
@@ -156,7 +160,9 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     if (outcome.error?.code === 'IDEMPOTENCY_CONFLICT') return;
     const current = await deps.repository.getSession(sessionId);
     const saved = current?.entries.find((item) => item.entryId === entry.entryId);
-    if (saved?.state !== 'queued' || queuedSessionCommandId(sessionId, saved) !== commandId) return;
+    const startedAnyway = saved?.state === 'dismissed' && Boolean(outcome.runId);
+    if (!saved || (saved.state !== 'queued' && !startedAnyway)) return;
+    if (queuedSessionCommandId(sessionId, saved) !== commandId) return;
     const auto = outcome.autoRoute ? entryAuto(outcome.autoRoute) : null;
     const result = await deps.repository.updateSessionEntry(sessionId, entry.entryId, {
       state: outcome.runId ? 'started' : 'refused',

@@ -76,7 +76,8 @@ export type ResendStep =
   | { kind: 'wait'; until: string }
   | { kind: 'start' }
   | { kind: 'dismiss' }
-  | { kind: 'hold' };
+  | { kind: 'hold' }
+  | { kind: 'stale' };
 
 export function resendStep(
   entry: SessionEntry,
@@ -90,7 +91,7 @@ export function resendStep(
   if (latestEndedRunId !== resend.runId) return { kind: 'dismiss' };
   if (session.archivedAt || !session.autoStart) return { kind: 'hold' };
   if (nowMs < notBefore) return { kind: 'wait', until: resend.notBefore };
-  if (nowMs - notBefore > RESEND_MAX_OVERDUE_MS) return { kind: 'hold' };
+  if (nowMs - notBefore > RESEND_MAX_OVERDUE_MS) return { kind: 'stale' };
   return { kind: 'start' };
 }
 

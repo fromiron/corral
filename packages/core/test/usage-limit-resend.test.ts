@@ -251,7 +251,7 @@ it('is removed once another run of the session ended after the failed one', () =
   ).toEqual({ kind: 'dismiss' });
 });
 
-it('waits for a person when the session is archived, auto start is off or a day passed', () => {
+it('waits for a person when the session is archived or auto start is off; a day past, it no longer holds the queue', () => {
   const due = at('2026-11-25T11:00:00.000Z');
   expect(resendStep(waiting, session([waiting], { archivedAt: 'x' }), 'run_failed', due)).toEqual({
     kind: 'hold',
@@ -261,5 +261,5 @@ it('waits for a person when the session is archived, auto start is off or a day 
   });
   expect(
     resendStep(waiting, session([waiting]), 'run_failed', at('2026-11-26T10:43:00.001Z')),
-  ).toEqual({ kind: 'hold' });
+  ).toEqual({ kind: 'stale' });
 });
