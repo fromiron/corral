@@ -20,8 +20,13 @@ test('the browser demo switches the team request off and sends nothing', async (
   await page.getByRole('link', { name: 'Draft from a goal' }).click();
   const assistant = page.getByRole('region', { name: 'Build the team with AI', exact: true });
   const off = assistant.getByRole('button', { name: 'Available on the local server', exact: true });
-  await expect(off).toBeFocused();
+  // The switched-off request cannot be pressed, so the first thing that can act takes the focus.
+  await expect(
+    assistant.getByRole('button', { name: 'Start from a template', exact: true }),
+  ).toBeFocused();
+  await expect(off).not.toBeFocused();
   await expect(off).toHaveAttribute('aria-disabled', 'true');
+  await off.focus();
   await expect(assistant.getByRole('textbox')).toHaveCount(0);
   await expect(assistant.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
   await expect(

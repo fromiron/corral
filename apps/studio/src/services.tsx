@@ -69,6 +69,7 @@ export interface StudioServices {
   agents: AgentLibrary;
   transport: RuntimeTransport;
   readHistory: (runId: string) => Promise<RunArchive>;
+  armGuidePause?: (armed: boolean) => void;
   runFor: (runId: string) => RunSessionStore;
   sessionFor: (sessionId: string) => RunSessionStore;
   retainRun: (runId: string) => () => void;
@@ -239,7 +240,7 @@ export async function createStudioServices(): Promise<StudioServices> {
     clock: systemClock,
     newCorralId,
   });
-  const { transport, workspace, readHistory } = createDemoRuntime(repository);
+  const { transport, workspace, readHistory, armGuidePause } = createDemoRuntime(repository);
   const runs = createRunSessions(transport);
   // The demo's agents are simulated, so the local rule chooses and no model is called.
   const autoStarter = createAutoStarter({
@@ -279,6 +280,7 @@ export async function createStudioServices(): Promise<StudioServices> {
     }),
     transport,
     readHistory,
+    armGuidePause,
     runFor: runs.runFor,
     sessionFor: runs.sessionFor,
     retainRun: runs.retainRun,

@@ -400,8 +400,13 @@ describe('team editor views', () => {
     expect(layoutOf()).toBe('stacked');
     await click(named(editorRoot(), messages.TeamAssistant.editTitle));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    // Without a model the switched-off request stands in the input's place and takes its focus.
-    expect(named(editorRoot(), messages.TeamAssistant.localServer)).toBe(document.activeElement);
+    // A switched-off request that cannot be pressed takes no focus; the first choice does.
+    expect(named(editorRoot(), messages.TeamAssistant.localServer)).not.toBe(
+      document.activeElement,
+    );
+    expect(named(editorRoot(), messages.TeamAssistant.choice.describe)).toBe(
+      document.activeElement,
+    );
     await click(named(editorRoot(), messages.TeamAssistant.choice.describe));
     expect(shown(testRun())).toBe(true);
   });
@@ -416,7 +421,7 @@ describe('team editor views', () => {
     await click(entry);
     const dialog = region('[role="dialog"]');
     expect(dialog).toBeTruthy();
-    const input = named(dialog, messages.TeamAssistant.localServer);
+    const input = named(dialog, messages.TeamAssistant.choice.describe);
     await vi.waitFor(() => expect(document.activeElement).toBe(input));
     await act(async () => {
       input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

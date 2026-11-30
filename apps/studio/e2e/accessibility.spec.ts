@@ -33,7 +33,9 @@ test('keyboard alone adds, deletes, undoes, selects, connects, wraps and steers 
   // Every focus move is a walk of Tab presses through the page.
   test.slow();
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/demo?template=starter&delay=2500');
+  // Pause must land during the first simulated reply, and the Tab walk from Mock test to Pause
+  // run is 36 presses: 1.6 to 3.3 s measured. A 2.5 s reply raced it; 6 s leaves room.
+  await page.goto('/demo?template=starter&delay=6000');
   // Nothing is selected, so the new agent stands on its own and its settings open.
   await activate(page, page.getByRole('button', { name: 'Add Agent', exact: true }));
   await activate(
@@ -64,7 +66,9 @@ test('keyboard alone adds, deletes, undoes, selects, connects, wraps and steers 
 
   await activate(
     page,
-    settings(page).getByRole('button', { name: 'Remove the connection from Agent 1 to Output' }),
+    settings(page).getByRole('button', {
+      name: 'Remove the connection from Agent 1 to Final result',
+    }),
   );
   await expect(edges(page)).toHaveCount(0);
   const connect = settings(page).getByRole('combobox', { name: 'Connect out to…', exact: true });
@@ -97,8 +101,8 @@ test('keyboard alone adds, deletes, undoes, selects, connects, wraps and steers 
   await activate(page, page.getByRole('button', { name: 'Resume run', exact: true }));
   await expect(page.getByTestId('run-output')).toContainText(
     'Keyboard instructions reach the next request.',
-    // Two simulated replies of 2.5 s each, after the pause.
-    { timeout: 20_000 },
+    // Two simulated replies of 6 s each, after the pause.
+    { timeout: 30_000 },
   );
 });
 

@@ -254,7 +254,7 @@ export function addNode(
       node = {
         id,
         type: 'output',
-        label: label('Output'),
+        label: label('Final result'),
         inputBindings: [],
         requireApproval: false,
       };

@@ -56,7 +56,8 @@ export type DemoMessage =
   | { type: 'workspace'; id: number; method: DemoWorkspaceMethod; args: unknown[] }
   | { type: 'subscribe'; id: number; runId: string; afterSeq: number }
   | { type: 'unsubscribe'; id: number }
-  | { type: 'configure'; delayMs: number };
+  | { type: 'configure'; delayMs: number }
+  | { type: 'guidePause'; armed: boolean };
 export type DemoResponse =
   | { type: 'result'; id: number; value: unknown }
   | { type: 'error'; id: number; message: string }

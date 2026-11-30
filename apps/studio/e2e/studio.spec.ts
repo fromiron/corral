@@ -210,13 +210,13 @@ test('a connection from the settings list, a wrap and one-step undo work without
   await newCorral(page);
   await addCustomAgent(page);
   await settings(page)
-    .getByRole('button', { name: 'Remove the connection from Agent 1 to Output' })
+    .getByRole('button', { name: 'Remove the connection from Agent 1 to Final result' })
     .click();
   await expect(edges(page)).toHaveCount(0);
   await canvas(page).locator('[data-node="agent_1"]').click();
 
   await settings(page).getByRole('combobox', { name: 'Connect out to…', exact: true }).click();
-  await page.getByRole('option', { name: 'Output', exact: true }).click();
+  await page.getByRole('option', { name: 'Final result', exact: true }).click();
   await expect(edges(page)).toHaveCount(1);
   await expect(noProblems(page)).toBeVisible();
 

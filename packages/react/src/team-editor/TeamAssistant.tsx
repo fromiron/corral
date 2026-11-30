@@ -492,6 +492,9 @@ export function TeamAssistant({
   const open = chosen ?? side;
   const field = useRef<HTMLTextAreaElement>(null);
   const connect = useRef<HTMLButtonElement>(null);
+  const firstAction = useRef<HTMLButtonElement>(null);
+  const connectable = useRef(false);
+  connectable.current = Boolean(host.onConnectModel);
   const entry = useRef<HTMLButtonElement>(null);
   const composing = useRef(false);
   const returnToEntry = useRef(false);
@@ -509,7 +512,7 @@ export function TeamAssistant({
   // Without a model the switched-off request stands where the input is, and takes its focus.
   const focusInput = () => {
     focusWanted.current = true;
-    (field.current ?? connect.current)?.focus();
+    (field.current ?? (connectable.current ? connect : firstAction).current)?.focus();
   };
   useLayoutEffect(() => {
     // Only a chosen opening takes the focus; a column that stands open by itself leaves it,
@@ -518,7 +521,7 @@ export function TeamAssistant({
     const section = surface.current;
     if (chosen) {
       if (!section?.contains(section.ownerDocument.activeElement))
-        (field.current ?? connect.current)?.focus();
+        (field.current ?? (connectable.current ? connect : firstAction).current)?.focus();
     } else if (returnToEntry.current) entry.current?.focus();
     returnToEntry.current = false;
   }, [chosen, narrow]);
@@ -581,7 +584,8 @@ export function TeamAssistant({
     // or goes by itself moves no focus.
     if (wasOff.current === inputOff) return;
     wasOff.current = inputOff;
-    if (focusWanted.current) (field.current ?? connect.current)?.focus();
+    if (focusWanted.current)
+      (field.current ?? (connectable.current ? connect : firstAction).current)?.focus();
   }, [inputOff]);
   useLayoutEffect(() => {
     focusWanted.current = false;
@@ -793,7 +797,12 @@ export function TeamAssistant({
             <div className="flex flex-wrap items-center justify-between gap-x-2">
               <p className="text-foreground">{prompt}</p>
               {creating && host.onBrowseTemplates && (
-                <Button size="compact" variant="ghost" onClick={host.onBrowseTemplates}>
+                <Button
+                  ref={firstAction}
+                  size="compact"
+                  variant="ghost"
+                  onClick={host.onBrowseTemplates}
+                >
                   {t('templates')}
                 </Button>
               )}
@@ -815,9 +824,10 @@ export function TeamAssistant({
                       {t(`examples.${example}`)}
                     </Button>
                   ))
-                : edits.map((choice) => (
+                : edits.map((choice, index) => (
                     <Button
                       key={choice}
+                      ref={index === 0 ? firstAction : undefined}
                       size="compact"
                       variant="secondary"
                       className={optionClass}
@@ -944,7 +954,7 @@ export function TeamAssistant({
             ref={sheet}
             id={id}
             position="top"
-            initialFocus={inputOff ? connect : field}
+            initialFocus={inputOff ? (host.onConnectModel ? connect : firstAction) : field}
             finalFocus={() => {
               const row = focusRow.current;
               focusRow.current = null;

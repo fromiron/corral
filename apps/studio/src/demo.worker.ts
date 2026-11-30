@@ -2,6 +2,7 @@ import './csp.ts';
 import { type CorralDefinition, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { Coordinator, exportRunArchive, InMemoryRunStore, InProcessTransport } from '@corral/core';
 import { ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
+import { guidePause } from './demo/guide-pause.ts';
 import { createDemoReply, DEMO_TURNS, demoPlansFor, publishDemoPlan } from './demo/script.ts';
 import { DemoWorkspace } from './demo/workspace.ts';
 import {
@@ -16,6 +17,7 @@ const store = new InMemoryRunStore();
 // The demo's work folder and the file tools on it.
 const files = new DemoWorkspace(store);
 const teamRevisions = new Map<string, CorralDefinition>();
+const guide = guidePause((command) => transport.sendCommand(command));
 const transport = new InProcessTransport(
   new Coordinator({
     store,
@@ -38,7 +40,10 @@ const transport = new InProcessTransport(
       reply: createDemoReply(),
       // The demo writes answers and versions read into its replies (demo/script.ts).
       appendNotes: false,
-      beforeReply: () => new Promise((resolve) => setTimeout(resolve, delayMs)),
+      beforeReply: (_turn, input) => {
+        guide.beforeReply(input);
+        return new Promise((resolve) => setTimeout(resolve, delayMs));
+      },
       // A multi-step request publishes a real checklist; a short reply returns null and stays plan-free.
       script: async (input, host) => {
         if (demoPlansFor(input)) {
@@ -108,6 +113,8 @@ self.addEventListener('message', (event: MessageEvent<DemoMessage>) => {
     if (Number.isFinite(message.delayMs) && message.delayMs >= 0 && message.delayMs <= 60_000) {
       delayMs = message.delayMs;
     }
+  } else if (message.type === 'guidePause') {
+    guide.arm(message.armed === true);
   } else if (message.type === 'unsubscribe') {
     subscriptions.get(message.id)?.();
     subscriptions.delete(message.id);

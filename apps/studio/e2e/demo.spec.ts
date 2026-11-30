@@ -199,8 +199,8 @@ test('a rejected approval does not finish the run or the guide', async ({ page }
 test('the guide can pause at round 2 so a visitor has time to steer at normal speed', async ({
   page,
 }) => {
-  // The pause travels worker → page → worker; on slow CI runners a 300 ms reply let the round 2
-  // Writer finish first (its target then closes). A wider reply window; assertions unchanged.
+  // The demo worker pauses at the round 2 Writer's first request (demo/guide-pause.ts), so how
+  // fast the page notices that Writer no longer decides whether the instruction lands.
   test.setTimeout(90_000);
   await page.goto('/demo?delay=1200');
   const arm = step(page, 'steer').getByLabel('Pause the run when the round 2 Writer starts');
