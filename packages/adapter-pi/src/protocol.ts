@@ -147,6 +147,22 @@ export const WorkerFrame = z.discriminatedUnion('type', [
     finalTextModelCallId: Identifier.optional(),
     outcome: z.enum(['succeeded', 'failed', 'cancelled']),
     error: z.string().max(500).optional(),
+    failure: z
+      .strictObject({
+        code: z.enum([
+          'AUTH',
+          'QUOTA',
+          'RATE_LIMIT',
+          'CONTEXT_OVERFLOW',
+          'SERVER',
+          'TRANSPORT',
+          'CANCELLED',
+          'UNKNOWN',
+        ]),
+        status: z.int().min(100).max(599).nullable(),
+        resetAt: z.iso.datetime().nullable(),
+      })
+      .optional(),
   }),
 ]);
 export type WorkerFrame = z.infer<typeof WorkerFrame>;
