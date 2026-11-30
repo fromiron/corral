@@ -112,6 +112,17 @@ const failed = (resetAt: string | null, status = 'failed') =>
     },
   }) as unknown as RunProjection;
 
+it('measures the ten minutes from the failure, so a run that ends late near the reset still resends', () => {
+  const projection = failed(RESET);
+  const execution = projection.executions.exec_1 as { usageLimit?: object };
+  execution.usageLimit = { resetAt: RESET, failedAt: '2026-11-25T10:20:00.000Z' };
+  const endedLate = Date.parse('2026-11-25T10:40:00.000Z');
+  const copy = resendEntry(session([entry('e1')]), 'run_failed', projection, endedLate);
+  expect(copy?.resend?.notBefore).toBe('2026-11-25T10:43:00.000Z');
+  execution.usageLimit = { resetAt: RESET, failedAt: '2026-11-25T10:35:00.000Z' };
+  expect(resendEntry(session([entry('e1')]), 'run_failed', projection, endedLate)).toBeNull();
+});
+
 it('copies the request that started the failed run, to start one minute after the reset', () => {
   const attachment = {
     kind: 'text_attachment',

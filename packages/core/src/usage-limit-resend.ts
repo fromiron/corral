@@ -21,14 +21,20 @@ const time = (iso: string) => {
   return Number.isFinite(ms) && new Date(ms).toISOString() === iso ? ms : null;
 };
 
-export function usageLimitResetAt(projection: RunProjection): string | null {
-  let latest: number | null = null;
+function latestUsageLimit(projection: RunProjection) {
+  let latest: { resetMs: number; failedMs: number | null } | null = null;
   for (const id of projection.executionOrder) {
-    const resetAt = projection.executions[id]?.usageLimit?.resetAt;
-    const ms = resetAt ? time(resetAt) : null;
-    if (ms !== null && (latest === null || ms > latest)) latest = ms;
+    const limit = projection.executions[id]?.usageLimit;
+    const resetMs = limit ? time(limit.resetAt) : null;
+    if (resetMs === null || (latest && resetMs <= latest.resetMs)) continue;
+    latest = { resetMs, failedMs: limit?.failedAt ? time(limit.failedAt) : null };
   }
-  return latest === null ? null : new Date(latest).toISOString();
+  return latest;
+}
+
+export function usageLimitResetAt(projection: RunProjection): string | null {
+  const latest = latestUsageLimit(projection);
+  return latest ? new Date(latest.resetMs).toISOString() : null;
 }
 
 export function resendEntry(
@@ -38,9 +44,9 @@ export function resendEntry(
   nowMs: number,
 ): NewSessionEntry | null {
   if (projection.status !== 'failed' || session.meeting) return null;
-  const resetAt = usageLimitResetAt(projection);
-  const resetMs = resetAt ? time(resetAt) : null;
-  if (resetMs === null || resetMs - nowMs < RESEND_MIN_LEAD_MS) return null;
+  const limit = latestUsageLimit(projection);
+  if (!limit || limit.resetMs - (limit.failedMs ?? nowMs) < RESEND_MIN_LEAD_MS) return null;
+  const { resetMs } = limit;
   const source = session.entries.find(
     (entry) => entry.runId === runId && (entry.intent === 'next' || entry.intent === 'queue'),
   );

@@ -35,12 +35,13 @@
 - **실패 기록.**
   - 모델 요청 기록의 `failure`에 `resetAt`(ISO 또는 null)을 남긴다.
   - 실행 단위가 한도 실패로 끝나면 `AgentSettlement.usageLimit = { resetAt }`이 되고, `execution.settled` 페이로드에도 `usageLimit: { resetAt }`이 실린다.
-  - projection의 실행 단위 보기에 `usageLimit`가 남는다.
+  - projection의 실행 단위 보기에 `usageLimit`가 남는다. 그 `execution.settled`의 기록 시각을 실패 시각(`failedAt`)으로 함께 남긴다.
 - **다시 보낼 요청의 기록.** 대기 요청 `SessionEntry`에 `resend: { of, runId, notBefore }`가 붙는다.
   - `of`는 원래 요청의 entryId, `runId`는 실패한 Run, `notBefore`는 리셋 시각 + 1분이다.
   - 같은 `runId`의 `resend` 항목은 세션에 하나뿐이다. 서버가 같은 끝을 두 번 보고해도 하나만 생긴다.
   - `resend`가 있는 항목에서는 다시 만들지 않는다(한 번만).
 - **판단.** "만들지, 기다릴지, 시작할지, 지울지"는 순수 함수 하나가 정한다. `packages/core/src/usage-limit-resend.ts`이며, 주입한 시각을 받는다. 판단 규칙의 출처는 샘플 저장소의 사용 한도 복구 판단(`limitRecoveryCommand`)이다.
+  - 10분은 Run이 끝난 시각이 아니라 실패 시각부터 잰다. 다른 실행 단위가 오래 돌아 Run이 늦게 끝나도 사본을 만들고, 그때 다시 보낼 시각이 이미 지났으면 바로 시작한다.
   - 리셋 시각이 실패 시각보다 이르거나 같으면 만들지 않는다. 만료된 창을 새 실패와 함께 받아 재시도 고리가 생기지 않게 하기 위해서다.
   - 리셋 시각이 24시간 넘게 지났으면 자동 시작하지 않는다.
   - 보관된 세션에서는 시작하지 않는다.
