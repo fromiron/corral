@@ -276,7 +276,7 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
     if (!saved && !(await confirmLeave())) return false;
     setSelected(next);
     setCopying(false);
-    setTab('skills');
+    if (!saved) setTab('skills');
     setProfile(next ?? emptyProfile());
     setChoosing({});
     setToolNames((next ?? emptyProfile()).allowedTools.join(', '));

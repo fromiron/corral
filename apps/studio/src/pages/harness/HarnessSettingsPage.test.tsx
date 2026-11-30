@@ -97,13 +97,19 @@ function api(
   const list = (over.profiles ?? []).map(managed);
   const publish = vi.fn(
     over.publish ??
-      (async (input: { profileId: string; profile: { name: string } }) => {
+      (async (input: {
+        profileId: string;
+        expectedRevision: number;
+        profile: { name: string };
+      }) => {
         const saved = {
           ...revision(input.profile.name),
           ...input.profile,
           profileId: input.profileId,
+          revision: input.expectedRevision + 1,
         };
-        list.push(managed(saved));
+        const at = list.findIndex((item) => item.profileId === saved.profileId);
+        list.splice(at < 0 ? list.length : at, at < 0 ? 0 : 1, managed(saved));
         return { profile: saved };
       }),
   );
@@ -284,6 +290,43 @@ it('switches between Skills, Hooks & extensions and MCP servers with tabs', asyn
   expect(panel()?.textContent).toContain(H.selectMcp);
   expect(panel()?.textContent).not.toContain(H.selectChecks);
   expect(container.textContent).toContain(H.selectChecks);
+});
+
+it('keeps the chosen tab through a save, and opens the next Harness on Skills', async () => {
+  const { publish } = api({ profiles: [revision('Existing'), revision('Other')] });
+  const container = await show();
+  await openHarness(container, 'Existing');
+  const selectedTab = () =>
+    container.querySelector('[role="tab"][aria-selected="true"] > span > span:last-child')
+      ?.textContent;
+  await click(
+    [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent?.includes(R.mcp)),
+  );
+  await type(field(container, H.name), 'Existing, renamed');
+  await click(button(container, H.save));
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('[data-testid="harness-status"]')?.textContent).toBe(
+    'Saved revision 2',
+  );
+  expect(selectedTab()).toBe(R.mcp);
+
+  await openHarness(container, 'Other');
+  expect(selectedTab()).toBe(R.skills);
+});
+
+it('returns focus to New Harness when its dialog closes', async () => {
+  api();
+  const container = await show();
+  const opener = button(container, H.newProfile);
+  await click(opener);
+  await click(button(dialog(), R.cancel));
+  expect(document.activeElement).toBe(opener);
+
+  await click(opener);
+  await type(field(dialog(), H.name), 'Focused');
+  await click(button(dialog(), H.create));
+  expect(dialog()).toBeNull();
+  expect(document.activeElement).toBe(opener);
 });
 
 it('names each skill once, under one legend, with its description as the checkbox description', async () => {
