@@ -1,4 +1,6 @@
+import { CorralDefinition } from '@corral/contracts';
 import { describe, expect, it } from 'vitest';
+import research from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { connectCapability, type EditorDraft, emptyDraft } from '../src/editor/model.ts';
 import {
   connectPorts,
@@ -8,7 +10,13 @@ import {
   watchAgent,
   wrapIn,
 } from '../src/team-editor/commands.ts';
-import { GEOMETRY, layoutTeam, type Point, type Rect } from '../src/team-editor/layout.ts';
+import {
+  GEOMETRY,
+  layoutTeam,
+  type Point,
+  type Rect,
+  routeTeam,
+} from '../src/team-editor/layout.ts';
 
 function ok(result: EditResult): { draft: EditorDraft; nodeId: string } {
   if (!result.ok) throw new Error(`refused: ${result.reason}`);
@@ -403,4 +411,16 @@ describe('team editor layout: advisors', () => {
     expect(rect(l, nodeId).y + rect(l, nodeId).h).toBeLessThan(rect(l, loop).y);
     expect(rect(l, nodeId).x).toBe(rect(l, loop).x);
   });
+});
+
+// features/canvas.md, 자동 배치: a decision's branch names are written once, by its ports on the
+// card; the wires leaving those ports do not repeat them.
+it('draws no label on the wires that leave a decision, whose card already names its ports', () => {
+  const definition = CorralDefinition.parse(research);
+  const { items } = layoutTeam(definition);
+  const { edges } = routeTeam(definition, items);
+  const decisions = new Set(definition.nodes.filter((n) => n.type === 'decision').map((n) => n.id));
+  const fromDecision = edges.filter((e) => e.kind === 'control' && decisions.has(e.from));
+  expect(fromDecision.length).toBeGreaterThan(0);
+  expect(fromDecision.filter((e) => e.label)).toEqual([]);
 });

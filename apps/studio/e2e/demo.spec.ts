@@ -160,6 +160,23 @@ test('the default demo team delegates, asks, revises once and finishes offline w
   expect(runtimeRequests).toEqual([]);
 });
 
+// features/canvas.md (저장과 이동): the demo's header is one row at 1280px; the template chip
+// shows the chosen template, and "Demo template" is its name.
+test('the demo header keeps its controls on one row beside the open test run', async ({ page }) => {
+  await page.goto('/demo?delay=150');
+  const chip = page.getByRole('combobox', { name: 'Demo template', exact: true });
+  await expect(chip).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Demo template', { exact: true })).toHaveCount(0);
+  const middle = async (box: ReturnType<typeof chip.boundingBox>) => {
+    const b = await box;
+    return (b?.y ?? 0) + (b?.height ?? 0) / 2;
+  };
+  const tabs = page.getByRole('tablist', { name: 'Team editor views', exact: true });
+  expect(
+    Math.abs((await middle(tabs.boundingBox())) - (await middle(chip.boundingBox()))),
+  ).toBeLessThan(8);
+});
+
 test('a rejected approval does not finish the run or the guide', async ({ page }) => {
   await page.goto('/demo?delay=150');
   // The demo team asks for no approval; a person who wants one turns it on in the editor.

@@ -222,10 +222,7 @@ function TemplatePicker({ current }: { current: DemoTemplateId }) {
   const t = useTranslations('Demo');
   const navigate = useNavigate();
   return (
-    <div className="flex items-center gap-2 text-caption">
-      <span aria-hidden="true" className="text-muted-foreground">
-        {t('template')}
-      </span>
+    <div className="flex items-center text-caption">
       <Select
         variant="chip"
         label={t('template')}

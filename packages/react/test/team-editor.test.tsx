@@ -428,7 +428,7 @@ describe('team editor', () => {
     expect(editor.getState().past).toEqual([draft]);
   });
 
-  it('reads an authored router route on its line and in the selected connection', async () => {
+  it('reads an authored router route by its port on the card and in the selected connection', async () => {
     const router = ok(placeStep(emptyDraft(), 'router', { kind: 'empty' }));
     const draft = ok(
       placeStep(router.draft, 'agent', { kind: 'after', nodeId: router.nodeId }),
@@ -438,7 +438,9 @@ describe('team editor', () => {
     renderEditor(draft);
     const line = document.querySelector(`[data-edge="${edge.id}"]`);
     if (!line) throw new Error('Missing route on canvas');
-    expect(within(line as HTMLElement).getByText('A')).toBeInTheDocument();
+    // features/canvas.md, 자동 배치: a decision's branch names are written once, on its card.
+    expect(within(canvasNode(router.nodeId)).getByText('A')).toBeInTheDocument();
+    expect(within(line as HTMLElement).queryByText('A')).toBeNull();
     await userEvent.click(canvasNode(router.nodeId));
     await userEvent.click(
       screen.getByRole('button', { name: 'Edit connection from Router to Agent 1' }),
@@ -1344,4 +1346,25 @@ it('adds the first agent and then submits its output in one edit per action', as
   });
   expect(controlEdges).toMatchObject([{ source: agent?.id, target: nodes[1]?.id }]);
   expect(editor.getState().past).toHaveLength(2);
+});
+
+it('names each palette step in a kit tooltip, not the browser title', async () => {
+  renderEditor(emptyDraft());
+  const review = within(screen.getByRole('toolbar', { name: 'Steps' })).getByRole('button', {
+    name: 'Add Review',
+  });
+  expect(review).not.toHaveAttribute('title');
+  review.focus();
+  const tip = await screen.findByRole('tooltip');
+  expect(tip).toHaveTextContent('Review · Passes the work or sends it back');
+  // Leave no tooltip open for the next test.
+  review.blur();
+  await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+});
+
+it('shows the Commands shortcut as this platform writes it, Ctrl and K off a Mac', () => {
+  renderEditor(emptyDraft());
+  const commands = screen.getByRole('button', { name: /^Commands/ });
+  expect(commands.textContent).toContain('Ctrl');
+  expect(commands.textContent).not.toContain('⌘');
 });

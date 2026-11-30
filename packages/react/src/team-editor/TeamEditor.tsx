@@ -38,6 +38,7 @@ import {
   CommandMenuInput,
   type CommandMenuItemData,
   CommandMenuList,
+  Tooltip,
 } from '../design-kit/index.ts';
 import { fontWeights } from '../design-kit/lib/font-weight.ts';
 import { spring } from '../design-kit/lib/springs.ts';
@@ -1016,27 +1017,30 @@ export function TeamEditor({
             {ADDABLE.map((kind) => {
               const Icon = KIND_ICON[kind];
               return (
-                <Button
+                <Tooltip
                   key={kind}
-                  variant="ghost"
-                  size="icon-compact"
-                  draggable
-                  aria-label={t('addKind', { kind: t(`kinds.${kind}`) })}
-                  title={`${t(`kinds.${kind}`)} · ${t(`kindDescriptions.${kind}`)} · ${placementLabels.get(kind)}`}
-                  onFocus={() => setPaletteKind(kind)}
-                  onBlur={() => setPaletteKind(null)}
-                  onPointerEnter={() => setPaletteKind(kind)}
-                  onPointerLeave={() => setPaletteKind(null)}
-                  onDragStart={(event) => {
-                    event.dataTransfer.setData(STEP_DRAG_TYPE, kind);
-                    event.dataTransfer.effectAllowed = 'copy';
-                    setDragging(kind);
-                  }}
-                  onDragEnd={() => setDragging(null)}
-                  onClick={() => (kind === 'agent' ? openAdd() : requestStep(kind))}
+                  content={`${t(`kinds.${kind}`)} · ${t(`kindDescriptions.${kind}`)}`}
                 >
-                  <Icon />
-                </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-compact"
+                    draggable
+                    aria-label={t('addKind', { kind: t(`kinds.${kind}`) })}
+                    onFocus={() => setPaletteKind(kind)}
+                    onBlur={() => setPaletteKind(null)}
+                    onPointerEnter={() => setPaletteKind(kind)}
+                    onPointerLeave={() => setPaletteKind(null)}
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData(STEP_DRAG_TYPE, kind);
+                      event.dataTransfer.effectAllowed = 'copy';
+                      setDragging(kind);
+                    }}
+                    onDragEnd={() => setDragging(null)}
+                    onClick={() => (kind === 'agent' ? openAdd() : requestStep(kind))}
+                  >
+                    <Icon />
+                  </Button>
+                </Tooltip>
               );
             })}
             <span className="flex min-w-0 flex-wrap gap-x-2 px-1 text-caption text-muted-foreground">
