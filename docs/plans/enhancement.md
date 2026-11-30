@@ -153,14 +153,14 @@ A1·A2를 주 세션이 하는 동안 A3와 A5의 1차가 함께 돌 수 있다.
 |---|---|---|---|---|
 | C1 컴포저 | Fable | `composer/ComposerCard.tsx`, `SendControls.tsx`, `ComposerActivity.tsx`, `useMentionSearch.ts`와 `@` 메뉴 | 소유자가 본 뒤 병합 | 만들고 병합했다 |
 | C2 설정의 기준 화면 | Fable | `PackageManager.tsx`, `ScopeLadder.tsx`와 기본 Harness 행 | 없음 | 만들고 병합했다 |
-| C3 설정의 나머지 | Opus | `ProjectToolSettings.tsx`, `HarnessSettingsPage.tsx`, `VaultSettingsPage.tsx` | C2를 소유자가 본 뒤 | 아직. C2가 병합됐다 |
+| C3 설정의 나머지 | Opus | `ProjectToolSettings.tsx`, `HarnessSettingsPage.tsx`, `VaultSettingsPage.tsx` | C2를 소유자가 본 뒤 | 만들고 병합했다 |
 | C4 라이브러리와 빈 화면 | Fable | `LibraryTeams.tsx`, `LibraryPage.tsx`, `ComparePage.tsx`, `ModelSettingsPage.tsx` | 없음 | 만들고 병합했다. 좁은 폭 탭은 C6의 병합 뒤에 했다 |
 | C5 팀 편집기의 첫 화면 | Fable | `EditorPage.tsx`, `packages/react/src/team-editor/` | `canvas.md`의 커밋 | 아직. `canvas.md`의 커밋을 기다린다 |
 | C6 실행 탭과 좁은 폭의 탭 | Fable | `RunPage.tsx`, `RunCanvas.tsx`, `WorkspacePage.tsx`의 탭 줄과 머리 | 없음 | 만들고 병합했다 |
 | C7 새 회의 폼 | Fable이 정하고 Opus | `NewMeeting.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
 | C8 동시에 기다리는 승인 카드 | Fable이 정하고 Opus | `ApprovalPanel.tsx`, `PendingTray.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
 | C9 토큰과 대비 | Fable | `design-kit/tokens.css`, `theme.css`, `index.css`, `workbench/themes/tokens.ts`, `CommandPalette.tsx` | 없음 | 만들고 병합했다(고정폭 글꼴은 따로) |
-| C10 토큰 정리와 테마 QA | Opus | C9와 같은 토큰 파일, Storybook 스토리 | C9 뒤 | 아직 |
+| C10 토큰 정리와 테마 QA | Opus | C9와 같은 토큰 파일, Storybook 스토리 | C9 뒤 | 만들고 병합했다 |
 
 순서는 C1, C2, C6, C4, C5, C9다. 주 세션이 C1을 하는 동안 C7과 C8이, C6을 하는 동안 C3가, C9 뒤에 C10이 돈다.
 
@@ -204,7 +204,7 @@ C2는 만들었다(주 세션). 명세는 `workbench.md`의 "문맥형 설정"�
   - "버전 고정 패키지"를 고르면 경로·주소 칸에 무엇을 어떤 꼴로 적는지 화면이 말하지 않는다. Hook 편집기는 종류(npm, Git)와 버전을 따로 받는다.
   - 설정 대화상자의 제목과 사다리의 줄이 같은 이름을 한 번씩 쓴다. 본문 안에서는 한 번이다.
 
-C3는 만들었다(위 표의 C3 행은 표를 고치는 다른 PR이 병합된 뒤에 고친다). 폴더 및 도구는 주 세션이, Harnesses와 설정 금고는 Opus 둘이 따로 맡아 주 세션이 검토해 합쳤다. 명세는 `workbench.md`의 "문맥형 설정"에 화면마다 한 문단이다. 정한 것과 까닭:
+C3는 만들었다. 폴더 및 도구는 주 세션이, Harnesses와 설정 금고는 Opus 둘이 따로 맡아 주 세션이 검토해 합쳤다. 명세는 `workbench.md`의 "문맥형 설정"에 화면마다 한 문단이다. 정한 것과 까닭:
 
 - **폴더 및 도구의 도구 목록은 C2의 행이다.** 등록 검사, 언어 서버, 배포 구성이 모두 닫힌 행(이름과 ID 또는 대상 환경)이고, 언어 서버와 배포 구성은 목록 머리의 추가 버튼이 여는 대화상자에서 더하고 고친다. 처음부터 펼쳐져 있던 빈 양식 둘(여섯 칸, 일곱 칸)이 없어졌다. 행은 처음 열릴 때 명령과 지문을 읽는다. 신뢰 상태는 읽은 뒤에야 알 수 있어 닫힌 행에는 조작이 없다. 읽지 못하면 행이 그렇다고 말하고 다시 읽기를 둔다. 행 안의 편집·제거는 이름을 되풀이하지 않는다.
 - **"겹친 Checks 제목"은 서로 다른 두 검사였다.** 위쪽 카드의 검사는 사람이 Paddock에서 누르는 검사이고, 도구 목록의 검사는 Harness가 고르는 등록 검사다. 도구 목록의 이름을 Harness 화면이 이미 쓰는 "등록 검사"로 맞췄다.
