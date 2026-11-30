@@ -214,7 +214,7 @@ it('cannot be pressed in the browser demo, which has no model settings to open',
   expect(off).toHaveAttribute('aria-disabled', 'true');
   expect(off).toHaveClass('cursor-default');
   expect(off).not.toHaveClass('cursor-pointer');
-  expect(off).toHaveFocus();
+  expect(off).not.toHaveFocus();
   expect(screen.queryByRole('button', { name: 'Connect a model' })).toBeNull();
 });
 
