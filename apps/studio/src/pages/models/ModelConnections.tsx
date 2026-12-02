@@ -683,7 +683,8 @@ function ConnectionDetails({
         ) : null}
         {provider.endpoint ? (
           <Button
-            variant="ghost-destructive"
+            variant="ghost"
+            tone="destructive"
             size="compact"
             disabled={busy || !config}
             aria-label={t('removeNamed', { name: provider.name })}

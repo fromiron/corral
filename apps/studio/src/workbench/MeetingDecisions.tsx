@@ -391,7 +391,8 @@ export function MeetingDecisions({
                     {t('revise')}
                   </Button>
                   <Button
-                    variant="ghost-destructive"
+                    variant="ghost"
+                    tone="destructive"
                     disabled={busy}
                     onClick={() => {
                       setWithdrawal({ versionId: decision.versionId, reason: '' });
@@ -424,7 +425,8 @@ export function MeetingDecisions({
                     </label>
                     <div className="flex gap-2">
                       <Button
-                        variant="destructive"
+                        variant="primary"
+                        tone="destructive"
                         type="submit"
                         disabled={busy || !withdrawal.reason.trim()}
                       >

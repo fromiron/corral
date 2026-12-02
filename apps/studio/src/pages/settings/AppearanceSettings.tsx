@@ -388,7 +388,8 @@ export function AppearanceSettings({
               {tt('cancel')}
             </Button>
             <Button
-              variant="destructive"
+              variant="primary"
+              tone="destructive"
               onClick={() => {
                 if (deleting) remove(deleting);
               }}

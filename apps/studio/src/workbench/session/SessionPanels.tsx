@@ -305,11 +305,7 @@ export function ArtifactsPanel({
           <section key={group.runId} aria-label={group.heading} className="flex flex-col gap-1">
             <SectionLabel>
               <Tooltip content={ts('openRun')}>
-                <Button
-                  variant="ghost-muted"
-                  className="px-4"
-                  onClick={() => onOpenRun(group.runId)}
-                >
+                <Button variant="ghost" className="px-4" onClick={() => onOpenRun(group.runId)}>
                   <PanelRight />
                   {group.heading}
                 </Button>

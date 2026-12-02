@@ -173,7 +173,8 @@ export function StopRunDialog({
             {tr('keepRunning')}
           </Button>
           <Button
-            variant="destructive"
+            variant="primary"
+            tone="destructive"
             onClick={() => {
               onOpenChange(false);
               onConfirm();

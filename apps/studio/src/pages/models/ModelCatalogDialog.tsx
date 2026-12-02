@@ -67,7 +67,7 @@ export function ModelCatalogDialog({
         </div>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon-compact"
           className="absolute right-3 top-3"
           aria-label={ta('close')}
           onClick={onClose}

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { File, GitCompare, Maximize2, Package, Play, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { expect, fn, waitFor, within } from 'storybook/test';
-import { Button } from './button.tsx';
+import { Button } from '../components/ui/button.tsx';
 import { SidePanelFrame, type SidePanelPresentation } from './side-panel-frame.tsx';
 import { TabsClosable, TabsClosablePanel, type TabsClosableTab } from './tabs-closable.tsx';
 

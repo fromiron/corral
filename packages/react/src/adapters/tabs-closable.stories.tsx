@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Bug, File, GitCompare, Maximize2, Package, Play, Plus, Terminal } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { expect, fireEvent, fn, waitFor, within } from 'storybook/test';
-import { Button } from './button.tsx';
+import { Button } from '../components/ui/button.tsx';
 import {
   TabsClosable,
   type TabsClosableHandle,

@@ -4,7 +4,7 @@ import { roleName, useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import {
-  KitButton,
+  Button,
   KitCard,
   KitCardContent,
   KitCardHeader,
@@ -106,7 +106,7 @@ export function TaskBoard({
                     <KitTableCell>
                       <div className="flex flex-wrap gap-1">
                         {task.submittedArtifactVersionIds.map((id) => (
-                          <KitButton
+                          <Button
                             key={id}
                             type="button"
                             variant="ghost"
@@ -114,7 +114,7 @@ export function TaskBoard({
                             className="font-mono"
                           >
                             {id}
-                          </KitButton>
+                          </Button>
                         ))}
                       </div>
                     </KitTableCell>

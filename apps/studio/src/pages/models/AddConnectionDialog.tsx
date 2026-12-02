@@ -18,7 +18,6 @@ import {
   InputCopy,
   InputField,
   InputGroup,
-  KitButton,
   TabItem,
   Tabs,
   TabsList,
@@ -693,9 +692,9 @@ function SignInFace({
       <div className="flex items-center justify-between gap-2">
         {back}
         {stopped ? (
-          <KitButton variant="primary" loading={starting} onClick={() => void start()}>
+          <Button variant="primary" loading={starting} onClick={() => void start()}>
             {t('tryAgain')}
-          </KitButton>
+          </Button>
         ) : view?.authUrl ? (
           <Button
             variant="primary"
@@ -705,9 +704,9 @@ function SignInFace({
             <ExternalLink aria-hidden />
           </Button>
         ) : (
-          <KitButton variant="primary" loading>
+          <Button variant="primary" loading>
             {t('openSignIn')}
-          </KitButton>
+          </Button>
         )}
       </div>
     </div>
@@ -781,9 +780,9 @@ function KeyFace({
       ) : null}
       <div className="flex items-center justify-between gap-2">
         {back}
-        <KitButton type="submit" variant="primary" loading={busy} disabled={!key.trim()}>
+        <Button type="submit" variant="primary" loading={busy} disabled={!key.trim()}>
           {t('connect')}
-        </KitButton>
+        </Button>
       </div>
     </form>
   );
@@ -971,9 +970,9 @@ function AddressFace({
       ) : null}
       <div className="flex items-center justify-between gap-2">
         {back ?? <span />}
-        <KitButton type="submit" variant="primary" loading={busy} disabled={!address.trim()}>
+        <Button type="submit" variant="primary" loading={busy} disabled={!address.trim()}>
           {editing ? t('save') : t('connect')}
-        </KitButton>
+        </Button>
       </div>
     </form>
   );

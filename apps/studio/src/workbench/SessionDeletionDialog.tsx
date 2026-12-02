@@ -210,7 +210,8 @@ export function SessionDeletionDialog({
             </Button>
           ) : null}
           <Button
-            variant="destructive"
+            variant="primary"
+            tone="destructive"
             disabled={busy || !seen || held || unfinished > 0}
             onClick={() => void remove()}
           >

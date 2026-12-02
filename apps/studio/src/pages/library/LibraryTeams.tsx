@@ -323,7 +323,8 @@ export function LibraryTeams({
                 {confirming === selected.corralId ? (
                   <div className="flex flex-wrap gap-2">
                     <Button
-                      variant="destructive-outline"
+                      variant="tertiary"
+                      tone="destructive"
                       size="compact"
                       disabled={busy}
                       onClick={() => void remove(selected)}
@@ -345,7 +346,8 @@ export function LibraryTeams({
                 ) : (
                   <Button
                     ref={focus.opener}
-                    variant="ghost-destructive"
+                    variant="ghost"
+                    tone="destructive"
                     size="compact"
                     className="self-start"
                     onClick={() => setConfirming(selected.corralId)}

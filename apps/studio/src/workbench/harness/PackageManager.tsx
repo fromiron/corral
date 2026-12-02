@@ -527,7 +527,8 @@ function PackageRow({
                 </Button>
               )}
               <Button
-                variant="destructive-outline"
+                variant="tertiary"
+                tone="destructive"
                 size="compact"
                 className="ml-auto"
                 disabled={busy}

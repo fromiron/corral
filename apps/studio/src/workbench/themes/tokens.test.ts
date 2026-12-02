@@ -240,10 +240,9 @@ describe('the one token function', () => {
       '--dm-ring-mid',
       '--dm-ring-high',
       '--dm-drop',
-      // The color picker's alpha checkerboard and the media control backing.
+      // The color picker's alpha checkerboard.
       '--checker-a',
       '--checker-b',
-      '--media-control-background',
     ]);
     const literal = [...values]
       .filter(([, value]) => /#[0-9a-f]{3,8}\b|rgba?\(|light-dark\(/i.test(value))

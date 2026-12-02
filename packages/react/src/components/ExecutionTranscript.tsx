@@ -19,7 +19,7 @@ import {
   KitAccordionItem as AccordionItem,
   KitAccordionTrigger as AccordionTrigger,
   KitBadge as Badge,
-  KitButton as Button,
+  Button,
   KitChatMessage as ChatMessage,
   fontWeights,
   type ToolCall,

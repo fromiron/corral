@@ -6,7 +6,7 @@ import {
   textAttachmentKey,
 } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
-import { Kbd, KitButton, Popover, PopoverPopup, PopoverTrigger } from '@corral/react/components';
+import { Button, Kbd, Popover, PopoverPopup, PopoverTrigger } from '@corral/react/components';
 import { CircleAlert, Quote } from '@corral/react/icons';
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
@@ -605,10 +605,10 @@ export function ReplySelection({
           data-testid="reply-selection"
         >
           <div className="flex flex-col p-1">
-            <KitButton variant="ghost" size="compact" leadingIcon={Quote} onClick={quote}>
+            <Button variant="ghost" size="compact" leadingIcon={Quote} onClick={quote}>
               {t('quoteSelection')}
               {shortcut ? <Kbd className="ml-2 text-muted-foreground">{shortcut}</Kbd> : null}
-            </KitButton>
+            </Button>
             {reason ? (
               <p role="alert" className="max-w-64 px-2 py-1 text-caption text-danger">
                 {t(reason === 'long' ? 'quoteTooLong' : 'quoteFailed')}

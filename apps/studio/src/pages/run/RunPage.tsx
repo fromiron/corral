@@ -1221,7 +1221,8 @@ function RunHeader({
   const respond =
     waiting > 0 && onRespond ? (
       <Button
-        variant="warning-outline"
+        variant="tertiary"
+        tone="warning"
         size="compact"
         data-testid="run-respond"
         className="shrink-0"

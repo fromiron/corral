@@ -185,7 +185,7 @@ export function ComposerNotices({
               {missing.has(item.id) ? <span className="sr-only">{tc('referenceGone')}</span> : null}
               <Button
                 variant="ghost"
-                size="icon-tiny"
+                size="icon-compact"
                 aria-label={tc('removeReference', { label: mentionLabel(item) })}
                 onClick={() => onRemoveChip(item)}
               >

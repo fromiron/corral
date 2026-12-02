@@ -385,7 +385,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
               ? (['continue', 'next', 'stepIn', 'stepOut'] as const).map((kind) => (
                   <Button
                     key={kind}
-                    variant={kind === 'continue' ? 'default' : 'outline'}
+                    variant={kind === 'continue' ? 'primary' : 'tertiary'}
                     disabled={busy}
                     onClick={() => void command(kind)}
                   >

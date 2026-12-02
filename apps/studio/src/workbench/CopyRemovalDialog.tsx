@@ -159,7 +159,8 @@ export function CopyRemovalDialog({
             {t('removalKeep')}
           </Button>
           <Button
-            variant="destructive"
+            variant="primary"
+            tone="destructive"
             disabled={busy || !seen || held}
             onClick={() => void remove()}
           >

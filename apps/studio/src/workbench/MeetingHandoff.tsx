@@ -559,7 +559,8 @@ export function MeetingHandoffLinks({
               ))) ? (
             <div>
               <Button
-                variant="ghost-destructive"
+                variant="ghost"
+                tone="destructive"
                 disabled={busy}
                 onClick={() => void actOn(receipt, 'cancel')}
               >

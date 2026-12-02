@@ -6,11 +6,11 @@ import { type CompareKey, compareRuns } from '../run/compare.ts';
 import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
 import { requestOpen } from '../run/transcript.ts';
 import {
+  Button,
   KitAccordion,
   KitAccordionContent,
   KitAccordionItem,
   KitAccordionTrigger,
-  KitButton,
   KitCard,
   KitCardAction,
   KitCardContent,
@@ -198,14 +198,14 @@ export function RunComparison({
           </h3>
           {a.output !== null && b.output !== null ? (
             <KitCardAction>
-              <KitButton
+              <Button
                 type="button"
                 variant="tertiary"
                 aria-pressed={showDiff}
                 onClick={() => setShowDiff(!showDiff)}
               >
                 {showDiff ? t('sideBySide') : t('showDiff')}
-              </KitButton>
+              </Button>
             </KitCardAction>
           ) : null}
         </KitCardHeader>

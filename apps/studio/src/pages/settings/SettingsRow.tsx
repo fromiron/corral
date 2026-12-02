@@ -83,7 +83,8 @@ export function SettingsRowRemove({
 }) {
   return (
     <Button
-      variant="destructive-outline"
+      variant="tertiary"
+      tone="destructive"
       size="compact"
       className="ml-auto"
       disabled={disabled}

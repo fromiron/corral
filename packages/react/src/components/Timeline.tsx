@@ -9,9 +9,9 @@ import { useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import {
+  Button,
   formatJson,
   highlightJson,
-  KitButton,
   KitCard,
   KitCardAction,
   KitCardContent,
@@ -262,7 +262,7 @@ export function Timeline({
                       className="absolute left-0 w-full"
                       style={{ height: rowHeight, transform: `translateY(${item.start}px)` }}
                     >
-                      <KitButton
+                      <Button
                         type="button"
                         variant={isSelected ? 'secondary' : 'ghost'}
                         aria-pressed={isSelected}
@@ -293,7 +293,7 @@ export function Timeline({
                         <span className="ml-auto shrink-0 font-mono text-muted-foreground">
                           {event.type}
                         </span>
-                      </KitButton>
+                      </Button>
                     </li>
                   );
                 })}
@@ -333,7 +333,7 @@ export function Timeline({
                 <ul className="grid gap-0.5">
                   {causes.map((cause) => (
                     <li key={cause.eventId}>
-                      <KitButton
+                      <Button
                         type="button"
                         variant="ghost"
                         className="w-full justify-start text-left"
@@ -350,7 +350,7 @@ export function Timeline({
                             context={context}
                           />
                         </span>
-                      </KitButton>
+                      </Button>
                     </li>
                   ))}
                 </ul>
@@ -365,13 +365,13 @@ export function Timeline({
                       labelOf(selected.executionId)}
                   </span>
                   {onOpenExecution ? (
-                    <KitButton
+                    <Button
                       type="button"
                       variant="secondary"
                       onClick={() => selected.executionId && onOpenExecution(selected.executionId)}
                     >
                       {t('openExecution')}
-                    </KitButton>
+                    </Button>
                   ) : null}
                 </div>
               </section>

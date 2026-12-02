@@ -310,7 +310,11 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
                   {showCloseButton && (
                     <DialogPrimitive.Close
                       render={
-                        <Button variant="ghost" size="icon-sm" className="absolute right-3 top-3">
+                        <Button
+                          variant="ghost"
+                          size="icon-compact"
+                          className="absolute right-3 top-3"
+                        >
                           <XIcon />
                           <span className="sr-only">{closeLabel}</span>
                         </Button>

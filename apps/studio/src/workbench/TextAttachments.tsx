@@ -208,7 +208,7 @@ export function QuoteChip({
       <Button
         type="button"
         variant="ghost"
-        size="icon-tiny"
+        size="icon-compact"
         disabled={disabled}
         aria-label={t('removeQuote', { text: opening })}
         onClick={onRemove}

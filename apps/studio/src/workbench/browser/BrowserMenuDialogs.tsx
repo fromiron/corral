@@ -169,7 +169,8 @@ export function ClearDataDialog({
             {t('cancel')}
           </Button>
           <Button
-            variant="destructive"
+            variant="primary"
+            tone="destructive"
             onClick={() => {
               void bridge.clearProjectData(projectId).catch(() => {});
               onClose();

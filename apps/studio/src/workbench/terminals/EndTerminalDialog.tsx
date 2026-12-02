@@ -48,7 +48,8 @@ export function EndTerminalDialog({
             {t('keepRunning')}
           </Button>
           <Button
-            variant="destructive"
+            variant="primary"
+            tone="destructive"
             onClick={() => {
               ended.current = true;
               onEnd();

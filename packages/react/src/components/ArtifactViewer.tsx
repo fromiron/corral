@@ -10,7 +10,7 @@ import {
   KitAccordionContent as AccordionContent,
   KitAccordionItem as AccordionItem,
   KitAccordionTrigger as AccordionTrigger,
-  KitButton as Button,
+  Button,
   KitCard as Card,
   KitCardAction as CardAction,
   KitCardContent as CardContent,

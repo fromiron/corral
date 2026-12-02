@@ -1,5 +1,4 @@
 export * from '../adapters/badge.tsx';
-export * from '../adapters/button.tsx';
 export * from '../adapters/card.tsx';
 export * from '../adapters/checkbox.tsx';
 export * from '../adapters/dialog.tsx';
@@ -206,7 +205,7 @@ export {
   BannerDescription,
   BannerTitle,
 } from './ui/banner.tsx';
-export { Button as KitButton } from './ui/button.tsx';
+export * from './ui/button.tsx';
 export {
   Card as KitCard,
   CardAction as KitCardAction,

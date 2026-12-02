@@ -42,4 +42,4 @@
 | Card | 6 | 6 | |
 | ScrollArea | 4 | 0 | |
 
-Button부터: adapter의 동작을 킷 Button(`components/ui/button.tsx`)에 흡수하고 옛 이름 약 30곳을 킷 이름으로 바꾼다. 나머지도 컴포넌트마다 같은 방식으로 하고, 매번 화면 비교로 바뀐 요소를 확인한다. adapter가 아닌 Corral 부품(input, textarea, skeleton, side-panel-frame, splitter, tabs-closable, preview-cards)은 `components/ui`로 옮기기만 한다.
+Button은 끝났다: 킷 Button(`components/ui/button.tsx`) 하나가 adapter의 동작(밀도를 따르는 크기, 아이콘 children, `data-slot`, 기본 `type`)과 `tone`(destructive, warning)을 갖고, 옛 이름 33곳과 `KitButton`을 바꿨다. 화면에서 바뀐 것은 사이드바 열기 버튼의 아이콘(16→14px, compact 밀도의 icon 버튼 규칙)뿐이다. 다음은 Badge와 Card(킷 이름도 함께 쓰임). 나머지도 컴포넌트마다 같은 방식으로 하고, 매번 화면 비교로 바뀐 요소를 확인한다. adapter가 아닌 Corral 부품(input, textarea, skeleton, side-panel-frame, splitter, tabs-closable, preview-cards)은 `components/ui`로 옮기기만 한다.

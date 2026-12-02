@@ -477,7 +477,7 @@ function EvidenceChips({
           </span>
           <Button
             variant="ghost"
-            size="icon-tiny"
+            size="icon-compact"
             disabled={disabled}
             aria-label={t('removeEvidence', { name: item.name })}
             onClick={() =>

@@ -748,7 +748,7 @@ function ScheduleDetail({
           </Button>
           {confirming ? (
             <>
-              <Button variant="destructive-outline" disabled={busy} onClick={onDelete}>
+              <Button variant="tertiary" tone="destructive" disabled={busy} onClick={onDelete}>
                 {t('confirmDelete')}
               </Button>
               <Button
@@ -765,7 +765,8 @@ function ScheduleDetail({
           ) : (
             <Button
               ref={focus.opener}
-              variant="ghost-destructive"
+              variant="ghost"
+              tone="destructive"
               disabled={busy}
               onClick={() => setConfirming(true)}
             >
