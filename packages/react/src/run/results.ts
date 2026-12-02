@@ -19,8 +19,16 @@ export interface ResultItem {
   byteLength: number;
   parentVersionId: string | null;
   media?: BinaryArtifact;
-  /** The latest review of this version, or null when none was recorded. */
-  review: { verdict: 'pass' | 'revise' | 'inconclusive'; stale: boolean } | null;
+  /** Every review of this version, in recorded order. */
+  reviews: ResultReview[];
+}
+
+export interface ResultReview {
+  reviewVersionId: string;
+  verdict: 'pass' | 'revise' | 'inconclusive';
+  stale: boolean;
+  reviewerExecutionId: string | null;
+  reviewerExecutionNumber: number | null;
 }
 
 export interface ResultGroup {
@@ -45,9 +53,21 @@ export interface RunResults {
 
 export function runResults(projection: RunProjection): RunResults {
   const order = Object.keys(projection.artifacts);
-  const latestReview = new Map<string, ResultItem['review']>();
+  const executionNumber = (executionId: string | null) =>
+    executionId ? projection.executionOrder.indexOf(executionId) + 1 || null : null;
+  const reviewsOf = new Map<string, ResultReview[]>();
   for (const review of Object.values(projection.reviews)) {
-    latestReview.set(review.targetVersionId, { verdict: review.verdict, stale: review.stale });
+    const reviewer = projection.artifacts[review.reviewVersionId]?.authorExecutionId ?? null;
+    reviewsOf.set(review.targetVersionId, [
+      ...(reviewsOf.get(review.targetVersionId) ?? []),
+      {
+        reviewVersionId: review.reviewVersionId,
+        verdict: review.verdict,
+        stale: review.stale,
+        reviewerExecutionId: reviewer,
+        reviewerExecutionNumber: executionNumber(reviewer),
+      },
+    ]);
   }
   const item = (id: string): ResultItem | null => {
     const artifact = projection.artifacts[id];
@@ -59,13 +79,12 @@ export function runResults(projection: RunProjection): RunResults {
       version: artifact.version,
       contract: artifact.contract,
       authorExecutionId: artifact.authorExecutionId,
-      authorExecutionNumber:
-        projection.executionOrder.indexOf(artifact.authorExecutionId) + 1 || null,
+      authorExecutionNumber: executionNumber(artifact.authorExecutionId),
       submitted: artifact.submitted,
       byteLength: artifact.byteLength,
       parentVersionId: artifact.parentVersionId,
       ...(artifact.media ? { media: artifact.media } : {}),
-      review: latestReview.get(id) ?? null,
+      reviews: reviewsOf.get(id) ?? [],
     };
   };
 
