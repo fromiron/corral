@@ -9,7 +9,10 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
 
-assert(process.platform === 'win32' && process.argv[2], 'Pass the portable or installed Corral executable');
+assert(
+  process.platform === 'win32' && process.argv[2],
+  'Pass the portable or installed Corral executable',
+);
 const executable = resolve(process.argv[2]);
 const listener = createServer();
 listener.listen(0, '127.0.0.1');
