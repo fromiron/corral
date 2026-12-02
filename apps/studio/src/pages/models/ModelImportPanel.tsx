@@ -7,7 +7,7 @@ import {
   TabItem,
   Tabs,
   TabsList,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';

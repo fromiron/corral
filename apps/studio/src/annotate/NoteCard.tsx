@@ -12,7 +12,7 @@ import {
   Switch,
   Textarea,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ImageIcon, LoaderCircle, Terminal } from '@corral/react/icons';
 import {
   type CSSProperties,

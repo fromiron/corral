@@ -16,7 +16,7 @@ import {
   fontWeights,
   Input,
   Select,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

@@ -1,5 +1,5 @@
 import type { PaddockSetup } from '@corral/client';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';

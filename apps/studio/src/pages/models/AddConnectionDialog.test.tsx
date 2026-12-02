@@ -7,7 +7,7 @@ import {
   type ModelsApi,
   type ProviderAuthView,
 } from '@corral/client';
-import { DesignKitProvider } from '@corral/react/design-kit';
+import { DesignKitProvider } from '@corral/react/components';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';

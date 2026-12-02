@@ -1,5 +1,5 @@
 import type { WorkspacePreview } from '@corral/client';
-import { Button, InputCopy } from '@corral/react/design-kit';
+import { Button, InputCopy } from '@corral/react/components';
 import { RefreshCw } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

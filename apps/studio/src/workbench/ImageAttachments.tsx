@@ -1,5 +1,5 @@
 import { IMAGE_MAX_BYTES, IMAGE_MAX_COUNT, type ImageAttachment } from '@corral/contracts';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';

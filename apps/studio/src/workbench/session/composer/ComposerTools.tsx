@@ -12,7 +12,7 @@ import {
   ModelPicker,
   Select,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { AtSign, FolderOpen, Plus, Users } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';

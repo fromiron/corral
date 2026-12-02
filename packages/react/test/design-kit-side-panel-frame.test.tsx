@@ -5,7 +5,7 @@ import {
   SidePanelFrame,
   type SidePanelFrameProps,
   type SidePanelPresentation,
-} from '../src/design-kit/adapters/side-panel-frame.tsx';
+} from '../src/adapters/side-panel-frame.tsx';
 
 // session-panel.md: the conversation and the panel in five presentations. Only a drawer or a
 // maximized panel takes the conversation out of use; the frame reports its own width and leaves

@@ -4,7 +4,7 @@ import {
   DialogDescription,
   DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 

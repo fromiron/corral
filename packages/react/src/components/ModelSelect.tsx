@@ -1,5 +1,5 @@
 import { useTranslations } from 'use-intl';
-import { type AgentMark, type ModelOption, ModelPicker } from '../design-kit/index.ts';
+import { type AgentMark, type ModelOption, ModelPicker } from './index.ts';
 
 /** A model profile as the pickers list it; the fields past `label` come from the server. */
 export interface ProfileChoice {

@@ -1,5 +1,5 @@
 import type { ReviewCommentView } from '@corral/client';
-import { cn } from '@corral/react/design-kit';
+import { cn } from '@corral/react/components';
 import {
   type CodeViewItem,
   type FileDiffMetadata,

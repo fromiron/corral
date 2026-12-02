@@ -47,20 +47,20 @@ The purpose of adopting the kit is to improve the design. Preserve functionality
 
 Use this order for every interface change:
 
-1. Use an existing `design-kit` component directly.
-2. Compose existing `design-kit` components.
+1. Use an existing component from `@corral/react/components` directly.
+2. Compose existing components.
 3. Add implementation only when neither can express the actual product requirement. Record the missing capability and keep the addition within that boundary.
 
-`packages/react/src/design-kit` owns reusable UI. Components under `packages/react/src/components` compose it with Corral data and commands. The old `ui` paths are compatibility exports, not a second visual system. Do not copy old appearance classes onto kit controls to recreate the former design. API adapters may preserve events, refs, labels or controlled state; they must not introduce an independent visual language.
+`packages/react/src/components` owns reusable UI: the kit's primitives under `ui/`, `agent/`, `blocks/` and `sidebar-app/`, and Corral's components that compose them with Corral data and commands. Do not copy old appearance classes onto kit controls to recreate the former design. API adapters may preserve events, refs, labels or controlled state; they must not introduce an independent visual language.
 
 This document is the current design contract. The front matter describes the default light palette and its dark counterpart; runtime CSS is authoritative for rendering.
 
 ## Source and Ownership
 
-- [Copied kit tokens](packages/react/src/design-kit/tokens.css): the original palette, eight surface/shadow levels and six type roles.
+- [Copied kit tokens](packages/react/src/tokens.css): the original palette, eight surface/shadow levels and six type roles.
 - [Corral theme](packages/react/src/theme.css): semantic aliases, control geometry, contrast adjustments, focus, reduced motion and platform integration.
-- [Shared components](packages/react/src/design-kit/index.ts): the canonical public API, exported as `@corral/react/design-kit`. Compose these before adding local markup or styles; `ui` paths only reexport compatibility names.
-- [Source provenance](packages/react/src/design-kit/README.md): copied and adapted files, compatibility decisions and source fingerprint.
+- [Shared components](packages/react/src/components/index.ts): the canonical public API, exported as `@corral/react/components`. Compose these before adding local markup or styles.
+- [Source provenance](packages/react/src/components/README.md): copied and adapted files, compatibility decisions and source fingerprint.
 
 The design kit is copied into this repository. Building Corral does not read another project's folder. UI uses the canonical roles below. The color aliases the workbench once kept for older consumers (`surface`, `raised`, `line`, `text`, `on-accent`) are gone, and the Corral theme declares no token that nothing reads.
 

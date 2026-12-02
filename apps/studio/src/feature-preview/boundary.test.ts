@@ -60,8 +60,8 @@ it('catches each kind of forbidden reach in the checks themselves', () => {
   for (const line of bad) expect(specifiers(line).some((s) => forbiddenImport.test(s))).toBe(true);
   for (const call of ['fetch(url)', 'new XMLHttpRequest()', 'new WebSocket(u)'])
     expect(forbiddenCall.test(call)).toBe(true);
-  expect(specifiers("import { useNow } from '@corral/react/design-kit';")).toEqual([
-    '@corral/react/design-kit',
+  expect(specifiers("import { useNow } from '@corral/react/components';")).toEqual([
+    '@corral/react/components',
   ]);
 });
 

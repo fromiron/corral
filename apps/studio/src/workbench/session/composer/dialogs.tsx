@@ -10,7 +10,7 @@ import {
   DialogPopup,
   DialogTitle,
   fontWeights,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 import { useModalConfirmation } from '../../modalConfirmation.ts';

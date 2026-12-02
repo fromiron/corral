@@ -7,7 +7,7 @@ import type {
   RoleSkillRef,
 } from '@corral/contracts';
 import { TermHint, useStudioStores } from '@corral/react';
-import { Button, fontWeights, Select } from '@corral/react/design-kit';
+import { Button, fontWeights, Select } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

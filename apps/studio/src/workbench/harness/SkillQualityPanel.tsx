@@ -10,7 +10,7 @@ import type {
   SkillUpdatePreview,
 } from '@corral/contracts';
 import { ModelSelect, profileChoices } from '@corral/react';
-import { Button, Checkbox, fontWeights, Select, Textarea } from '@corral/react/design-kit';
+import { Button, Checkbox, fontWeights, Select, Textarea } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

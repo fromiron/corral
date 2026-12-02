@@ -16,7 +16,7 @@ import {
   TabsClosablePanel,
   type TabsClosableTab,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import {
   File,
   FileDiff,

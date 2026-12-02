@@ -3,7 +3,7 @@
 // remove that takes its screenshot along. Everything shown came from a page and is plain text.
 import { type ImageAttachment, type TextAttachment, textAttachmentKey } from '@corral/contracts';
 import { AnnotationContents } from '@corral/react';
-import { Button, Popover, PopoverPopup, PopoverTrigger } from '@corral/react/design-kit';
+import { Button, Popover, PopoverPopup, PopoverTrigger } from '@corral/react/components';
 import { SquarePen, X } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';

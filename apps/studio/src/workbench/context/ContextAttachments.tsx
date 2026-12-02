@@ -4,7 +4,7 @@ import {
   textAttachmentKey,
 } from '@corral/contracts';
 import { validTextAttachments } from '@corral/core';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { ChevronRight, X } from '@corral/react/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

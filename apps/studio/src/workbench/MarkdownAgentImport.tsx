@@ -8,7 +8,7 @@ import {
   DialogTitle,
   Select,
   Textarea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type RefObject, useEffect, useMemo, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';

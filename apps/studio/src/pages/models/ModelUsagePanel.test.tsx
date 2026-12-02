@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ModelAttempt } from '@corral/contracts';
-import { DesignKitProvider } from '@corral/react/design-kit';
+import { DesignKitProvider } from '@corral/react/components';
 import { act, type ReactNode, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';

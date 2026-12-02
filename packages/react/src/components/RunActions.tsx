@@ -2,11 +2,11 @@ import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { Pause, Play, Square } from '../design-kit/icons.ts';
-import { Button, Popover, PopoverPopup, PopoverTrigger, Tooltip } from '../design-kit/index.ts';
+import { Pause, Play, Square } from '../icons.ts';
 import { useCancelConfirmation } from '../run/cancel-confirmation.ts';
 import type { RunSessionStore, SessionCommand } from '../run/session.ts';
 import { CommandReceipts } from './CommandReceipts.tsx';
+import { Button, Popover, PopoverPopup, PopoverTrigger, Tooltip } from './index.ts';
 
 /** Whole-run Pause/Resume and Cancel. `compact` drops the explanations (the Run page header). */
 export function RunActions({

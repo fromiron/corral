@@ -50,7 +50,7 @@
   },
   "overrides": [
     {
-      "includes": ["packages/react/src/design-kit/tokens.css"],
+      "includes": ["packages/react/src/tokens.css"],
       "formatter": { "enabled": false }
     },
     {

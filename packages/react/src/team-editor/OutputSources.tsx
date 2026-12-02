@@ -3,9 +3,9 @@ import { outputSources } from '@corral/core';
 import { useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { Button, KitInputField, KitInputGroup, Select } from '../design-kit/index.ts';
+import { Button, KitInputField, KitInputGroup, Select } from '../components/index.ts';
 import type { EditorStore } from '../editor/store.ts';
-import { X } from '../ui/icons.ts';
+import { X } from '../icons.ts';
 import { patchNode, replaceOutputSource } from './commands.ts';
 
 /** Each saved binding is a separate named result. Selection stays local until Apply. */

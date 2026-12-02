@@ -4,7 +4,7 @@ import {
   DialogDescription,
   DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link, useBlocker, useRouterState } from '@tanstack/react-router';
 import {
   createContext,

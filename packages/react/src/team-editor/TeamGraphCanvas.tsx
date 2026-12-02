@@ -15,12 +15,12 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { type Bounds, useGraphViewport, ZoomControls } from '../components/GraphViewport.tsx';
-import { AgentCard, Button, KitBadge, useSize } from '../design-kit/index.ts';
-import { focusRing } from '../design-kit/lib/focus.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
-import { tween } from '../design-kit/lib/springs.ts';
-import { cn } from '../design-kit/lib/utils.ts';
-import { ChevronDown, ChevronRight, CircleAlert, Plus, TriangleAlert, X } from '../ui/icons.ts';
+import { AgentCard, Button, KitBadge, useSize } from '../components/index.ts';
+import { ChevronDown, ChevronRight, CircleAlert, Plus, TriangleAlert, X } from '../icons.ts';
+import { focusRing } from '../lib/focus.ts';
+import { fontWeights } from '../lib/font-weight.ts';
+import { tween } from '../lib/springs.ts';
+import { cn } from '../lib/utils.ts';
 import {
   type EditRejection,
   type Placement,

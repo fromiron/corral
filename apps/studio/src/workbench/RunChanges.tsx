@@ -1,5 +1,5 @@
 import type { ChangeSetView } from '@corral/client';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { FileDiff } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';

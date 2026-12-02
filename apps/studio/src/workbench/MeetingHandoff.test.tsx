@@ -30,7 +30,7 @@ vi.mock('@tanstack/react-router', () => ({
     <a href={`${to}:${Object.values(params).join('/')}`}>{children}</a>
   ),
 }));
-vi.mock('@corral/react/design-kit', () => ({
+vi.mock('@corral/react/components', () => ({
   fontWeights: { normal: '', semibold: '', bold: '' },
   Input: (props: any) => <input {...props} />,
   Textarea: (props: any) => <textarea {...props} />,

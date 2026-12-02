@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { FileEditProposalSummary, TextRange, WorkspaceTarget } from '@corral/contracts';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';

@@ -11,10 +11,7 @@ import {
   useRef,
 } from 'react';
 import { useTranslations } from 'use-intl';
-import { Button, EmptyState, useSize } from '../design-kit/index.ts';
-import { focusRing } from '../design-kit/lib/focus.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
-import { cn } from '../design-kit/lib/utils.ts';
+import { Button, EmptyState, useSize } from '../components/index.ts';
 import {
   ChevronDown,
   ChevronRight,
@@ -26,7 +23,10 @@ import {
   Plus,
   Split,
   TriangleAlert,
-} from '../ui/icons.ts';
+} from '../icons.ts';
+import { focusRing } from '../lib/focus.ts';
+import { fontWeights } from '../lib/font-weight.ts';
+import { cn } from '../lib/utils.ts';
 import { seatTaskSummary } from './commands.ts';
 import type { SheetView } from './InspectorSheet.tsx';
 import { KIND_ICON, kindOf } from './kinds.ts';

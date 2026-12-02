@@ -1,10 +1,10 @@
 import type { EffectiveHarnessSnapshot, RoleSkillRef } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { fontWeights } from '../design-kit/index.ts';
 import { roleName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
+import { fontWeights } from './index.ts';
 
 type Resource = EffectiveHarnessSnapshot['resources'][number];
 

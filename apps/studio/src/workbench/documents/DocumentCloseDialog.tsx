@@ -4,7 +4,7 @@ import {
   DialogDescription,
   DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type ComponentProps, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import type { CloseChoice } from './store.ts';

@@ -7,7 +7,7 @@ import {
   PopoverPopup,
   PopoverTrigger,
   Switch,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Eye } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

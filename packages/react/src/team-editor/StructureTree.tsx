@@ -2,10 +2,8 @@ import type { CorralDefinition, CorralNode } from '@corral/contracts';
 import { type Diagnostic, isBox } from '@corral/core';
 import { Fragment, type DragEvent as ReactDragEvent, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { formatShortcut, useIsMac } from '../design-kit/components/ui/command-menu.tsx';
-import { Button, Keycap, KitBadge, useSize } from '../design-kit/index.ts';
-import { focusRing } from '../design-kit/lib/focus.ts';
-import { cn } from '../design-kit/lib/utils.ts';
+import { Button, Keycap, KitBadge, useSize } from '../components/index.ts';
+import { formatShortcut, useIsMac } from '../components/ui/command-menu.tsx';
 import {
   ChevronDown,
   ChevronRight,
@@ -15,7 +13,9 @@ import {
   Gauge,
   Plus,
   TriangleAlert,
-} from '../ui/icons.ts';
+} from '../icons.ts';
+import { focusRing } from '../lib/focus.ts';
+import { cn } from '../lib/utils.ts';
 import { KIND_ICON, kindOf } from './kinds.ts';
 import { requiredReviewLoopIds } from './roster.ts';
 import type { TeamSelection } from './TeamGraphCanvas.tsx';

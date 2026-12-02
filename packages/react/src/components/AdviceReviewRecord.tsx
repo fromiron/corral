@@ -1,8 +1,8 @@
 import type { RunEvent } from '@corral/contracts';
 import { Fragment, type ReactNode, useId } from 'react';
 import { useTranslations } from 'use-intl';
-import { Button, fontWeights } from '../design-kit/index.ts';
 import type { TeamRecord } from '../run/teamRecord.ts';
+import { Button, fontWeights } from './index.ts';
 
 export function AdviceReviewRecord({
   record,

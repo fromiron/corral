@@ -15,7 +15,7 @@ import {
   MenuPopup,
   MenuTrigger,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Ellipsis } from '@corral/react/icons';
 import { lazy, Suspense, useId, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';

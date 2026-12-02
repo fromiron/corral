@@ -6,7 +6,7 @@ import type {
 } from '@corral/client';
 import { ApiError } from '@corral/client';
 import { DeploymentReadback } from '@corral/contracts';
-import { Button, Checkbox, fontWeights, Select } from '@corral/react/design-kit';
+import { Button, Checkbox, fontWeights, Select } from '@corral/react/components';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import type { WorkspacesClient } from '../demo/workspaces-client.ts';

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useSize } from '@corral/react/design-kit';
+import { useSize } from '@corral/react/components';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';

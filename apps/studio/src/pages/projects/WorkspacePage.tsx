@@ -51,7 +51,7 @@ import {
   tabStripItem,
   tabStripList,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowRight, ChevronDown, Ellipsis, MessageCircle, Pin, Users } from '@corral/react/icons';
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import {

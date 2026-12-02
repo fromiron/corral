@@ -1,5 +1,5 @@
 import type { LocalAiView } from '@corral/client';
-import { Button, KitBadge } from '@corral/react/design-kit';
+import { Button, KitBadge } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

@@ -1,5 +1,5 @@
 import { type ExecutionStatus, type RunStatus, TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { AgentStatus } from '../design-kit/components/agent/agent-primitives.tsx';
+import type { AgentStatus } from '../components/agent/agent-primitives.tsx';
 
 // One rule for what a Run, an Execution, and a session look like on screen
 // (docs/specs/features/presence.md). Pure: no React, DOM, clock, or messages.

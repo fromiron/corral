@@ -15,7 +15,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Plus } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type DependencyList, useCallback, useEffect, useId, useState } from 'react';

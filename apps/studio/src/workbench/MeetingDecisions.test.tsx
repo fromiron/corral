@@ -13,7 +13,7 @@ vi.mock('use-intl', () => ({
   useFormatter: () => ({ dateTime: () => 'local-date' }),
 }));
 vi.mock('./MeetingHandoff.tsx', () => ({ MeetingHandoff: () => <p>handoff-action</p> }));
-vi.mock('@corral/react/design-kit', () => ({
+vi.mock('@corral/react/components', () => ({
   fontWeights: { normal: '', semibold: '', bold: '' },
   Input: (props: any) => <input {...props} />,
   Textarea: (props: any) => <textarea {...props} />,

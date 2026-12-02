@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { Button } from '../src/ui/button.tsx';
+import { Button } from '../src/adapters/button.tsx';
 
 describe('design kit Button composition', () => {
   it('preserves labels, link semantics, and handlers supplied by the render slot', () => {

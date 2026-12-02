@@ -1,4 +1,4 @@
-import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/design-kit';
+import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { createContext, useContext, useEffect } from 'react';
 import { useTranslations } from 'use-intl';

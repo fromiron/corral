@@ -3,6 +3,8 @@ import { artifactLineage, canReadArtifactBody, type RunProjection } from '@corra
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { useRunDisplay } from '../run/display.tsx';
+import type { RunSessionStore } from '../run/session.ts';
 import {
   KitAccordion as Accordion,
   KitAccordionContent as AccordionContent,
@@ -16,9 +18,7 @@ import {
   KitCardHeader as CardHeader,
   KitCardTitle as CardTitle,
   fontWeights,
-} from '../design-kit/index.ts';
-import { useRunDisplay } from '../run/display.tsx';
-import type { RunSessionStore } from '../run/session.ts';
+} from './index.ts';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 
 /**

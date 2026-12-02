@@ -11,7 +11,7 @@ import {
   DialogDescription,
   DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import {
   lazy,
   Suspense,

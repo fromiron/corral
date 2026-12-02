@@ -6,7 +6,7 @@ import {
   textAttachmentKey,
 } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
-import { Kbd, KitButton, Popover, PopoverPopup, PopoverTrigger } from '@corral/react/design-kit';
+import { Kbd, KitButton, Popover, PopoverPopup, PopoverTrigger } from '@corral/react/components';
 import { CircleAlert, Quote } from '@corral/react/icons';
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';

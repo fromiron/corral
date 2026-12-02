@@ -1,5 +1,8 @@
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { roleName, useAgentName } from '../run/advisor.ts';
+import { useRunDisplay } from '../run/display.tsx';
+import type { RunSessionStore } from '../run/session.ts';
 import {
   KitButton,
   KitCard,
@@ -12,10 +15,7 @@ import {
   KitTableHead,
   KitTableHeader,
   KitTableRow,
-} from '../design-kit/index.ts';
-import { roleName, useAgentName } from '../run/advisor.ts';
-import { useRunDisplay } from '../run/display.tsx';
-import type { RunSessionStore } from '../run/session.ts';
+} from './index.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
 /**

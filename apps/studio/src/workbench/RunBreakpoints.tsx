@@ -1,5 +1,5 @@
 import type { CorralNode } from '@corral/contracts';
-import { fontWeights, Switch } from '@corral/react/design-kit';
+import { fontWeights, Switch } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 
 /** The steps a breakpoint can hold: scheduled Agents and Decisions. */

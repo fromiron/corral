@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { createPortal } from 'react-dom';
 import { expect, it, vi } from 'vitest';
-import { InputMessage } from '../src/design-kit/components/ui/input-message.tsx';
+import { InputMessage } from '../src/components/ui/input-message.tsx';
 
 it('keeps editing and host recovery actions available when submission is blocked', () => {
   const onChange = vi.fn();

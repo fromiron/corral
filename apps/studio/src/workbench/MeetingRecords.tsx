@@ -6,7 +6,7 @@ import {
   DialogTitle,
   fontWeights,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Maximize2, Minimize2, X } from '@corral/react/icons';
 import { type ReactNode, type RefObject, useId, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';

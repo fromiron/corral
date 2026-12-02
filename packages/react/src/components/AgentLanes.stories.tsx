@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, within } from 'storybook/test';
-import { AgentLanes } from '../design-kit/index.ts';
+import { AgentLanes } from './index.ts';
 
 const start = Date.parse('2026-10-15T00:00:00.000Z');
 const meta = {

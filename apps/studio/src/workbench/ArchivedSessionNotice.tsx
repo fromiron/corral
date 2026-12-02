@@ -1,5 +1,5 @@
 import type { WorkSession } from '@corral/core';
-import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/design-kit';
+import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/components';
 import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';

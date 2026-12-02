@@ -1,5 +1,5 @@
 import type { CorralSummary, RunSummary, SessionIntent, WorkSession } from '@corral/core';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { Square } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

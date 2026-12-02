@@ -10,7 +10,7 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BrowserBridge, SitePermission } from '../../../../desktop/src/browser-bridge.ts';

@@ -6,7 +6,7 @@ import type {
   ModelsApi,
   ProviderAuthView,
 } from '@corral/client';
-import { DesignKitProvider } from '@corral/react/design-kit';
+import { DesignKitProvider } from '@corral/react/components';
 import {
   createMemoryHistory,
   createRootRoute,

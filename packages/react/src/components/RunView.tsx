@@ -15,19 +15,7 @@ import {
 import { flushSync } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import {
-  type AgentMark,
-  AgentTree,
-  type AgentTreeLabels,
-  type AgentTreeNode,
-  Button,
-  cn,
-  fontWeights,
-  formatClock,
-  KitBadge,
-  Select,
-} from '../design-kit/index.ts';
-import { useIcon } from '../design-kit/lib/icon-context.tsx';
+import { useIcon } from '../lib/icon-context.tsx';
 import { useAgentName } from '../run/advisor.ts';
 import type { ModelPrices } from '../run/cost.ts';
 import { useRunDisplay } from '../run/display.tsx';
@@ -47,6 +35,18 @@ import { AdviceReviewRecord } from './AdviceReviewRecord.tsx';
 import { executionAgentStatus, runAgentStatus } from './agentStatus.ts';
 import { FailureNotice } from './FailureNotice.tsx';
 import { HarnessDetails } from './HarnessDetails.tsx';
+import {
+  type AgentMark,
+  AgentTree,
+  type AgentTreeLabels,
+  type AgentTreeNode,
+  Button,
+  cn,
+  fontWeights,
+  formatClock,
+  KitBadge,
+  Select,
+} from './index.ts';
 import { PresenceBadge, usePresenceWord } from './PresenceBadge.tsx';
 import { QuestionsPanel } from './QuestionsPanel.tsx';
 import { ReasoningSummary } from './ReasoningSummary.tsx';

@@ -1,5 +1,5 @@
 import type { DecisionApiView } from '@corral/client';
-import { Button, fontWeights } from '@corral/react/design-kit';
+import { Button, fontWeights } from '@corral/react/components';
 import { type FormEvent, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';

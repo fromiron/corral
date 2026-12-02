@@ -1,6 +1,6 @@
 import type { HarnessApi } from '@corral/client';
 import { type ProjectToolConfigRevision, RegisteredLspServer } from '@corral/contracts';
-import { Button, fontWeights, Input, Textarea } from '@corral/react/design-kit';
+import { Button, fontWeights, Input, Textarea } from '@corral/react/components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';

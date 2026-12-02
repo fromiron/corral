@@ -12,7 +12,7 @@ import {
   DialogPopup,
   DialogTitle,
   Input,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { cn } from '@corral/react/design-kit';
+import { cn } from '@corral/react/components';
 import { describe, expect, it } from 'vitest';
 
 // Workbench polish guard: one type scale,
@@ -20,12 +20,17 @@ function files(dir: string, ext: RegExp): string[] {
 const code = sources.flatMap((dir) => files(dir, /\.(tsx?|css)$/));
 const text = new Map(code.map((path) => [path, readFileSync(path, 'utf8')]));
 const where = (path: string) => relative(root, path);
+/** Code that came from the design kit; rules for Corral's own call sites leave it as it is. */
+const kitPath = (path: string) =>
+  /^packages\/react\/src\/(components\/(ui|agent|blocks|sidebar-app)\/|lib\/|hooks\/|adapters\/|icons\.ts$|tokens\.css$|components\/index\.ts$)/.test(
+    path,
+  );
 
 function unnamedTypeSizes(path: string, source: string): string[] {
   // The copied kit's editable-field role prevents iOS focus zoom on touch screens.
   // Only this exact shared declaration is exempt; local pixel sizes still fail.
   const body =
-    where(path) === 'packages/react/src/design-kit/lib/type-scale.ts'
+    where(path) === 'packages/react/src/lib/type-scale.ts'
       ? source.replace(/^const fieldTouchClass = 'pointer-coarse:text-\[16px\]';$/m, '')
       : source;
   return [...body.matchAll(/\btext-\[[0-9.]+(?:px|rem)\]/g)].map((match) => match[0]);
@@ -70,7 +75,7 @@ describe('design guard (Workbench polish P0)', () => {
   // concentric focus rings and chips).
   it('rounds corners with the kit radii, never an arbitrary pixel radius outside the kit', () => {
     const found = [...text]
-      .filter(([path]) => !where(path).startsWith('packages/react/src/design-kit/'))
+      .filter(([path]) => !kitPath(where(path)))
       .flatMap(([path, body]) =>
         [...body.matchAll(/\brounded(?:-[a-z]{1,2})?-\[[0-9.]+px\]/g)].map(
           (match) => `${where(path)}: ${match[0]}`,
@@ -101,7 +106,7 @@ describe('design guard (Workbench polish P0)', () => {
     const unused = new RegExp(`(?<![\\w-])rounded${side}(?:-(?:md|2xl))?(?![\\w(-])`, 'g');
     const found = [...text]
       .filter(([path]) => /\.tsx?$/.test(path))
-      .filter(([path]) => !where(path).startsWith('packages/react/src/design-kit/'))
+      .filter(([path]) => !kitPath(where(path)))
       .flatMap(([path, body]) =>
         [
           ...body
@@ -114,7 +119,7 @@ describe('design guard (Workbench polish P0)', () => {
   });
 
   it('does not extend the touch-field exception to local or other pixel sizes', () => {
-    const shared = join(root, 'packages/react/src/design-kit/lib/type-scale.ts');
+    const shared = join(root, 'packages/react/src/lib/type-scale.ts');
     const touchRole = "const fieldTouchClass = 'pointer-coarse:text-[16px]';";
     expect(unnamedTypeSizes(shared, touchRole)).toEqual([]);
     expect(unnamedTypeSizes(join(root, 'apps/studio/src/Local.tsx'), touchRole)).toEqual([
@@ -187,7 +192,7 @@ describe('design guard (Workbench polish P0)', () => {
   });
 
   it('keeps the brand accent off neutral hover and highlight states in shared controls', () => {
-    const ui = files(join(root, 'packages/react/src/ui'), /\.tsx$/);
+    const ui = files(join(root, 'packages/react/src/adapters'), /\.tsx$/);
     const found = ui.flatMap((path) =>
       [
         ...readFileSync(path, 'utf8').matchAll(
@@ -225,7 +230,7 @@ describe('design guard (Workbench polish P0)', () => {
     // schema question choices keep native fieldset, name/value and option descriptions (DESIGN.md).
     const own = /(ComposerInput|CommandPalette|InteractionPanel)\.tsx$/;
     const found = [...text].flatMap(([path, body]) =>
-      own.test(path) || path.includes('design-kit')
+      own.test(path) || kitPath(where(path))
         ? []
         : [...body.matchAll(/<(input|textarea)\b((?:[^>{]|\{[^}]*\})*)>/g)]
             .filter((m) => !/type="(?:radio|file|hidden)"/.test(m[2] as string))
@@ -240,7 +245,7 @@ describe('design guard (Workbench polish P0)', () => {
 
   it('shows status messages with the kit Banner, never a hand-tinted warning box', () => {
     const found = [...text].flatMap(([path, body]) =>
-      path.includes('design-kit')
+      kitPath(where(path))
         ? []
         : // The banner tint; approval cards and graph nodes keep their own (DESIGN.md exceptions).
           [...body.matchAll(/\bbg-warning\/10\b/g)].map((m) => `${where(path)}: ${m[0]}`),
@@ -297,7 +302,7 @@ describe('design guard (Workbench polish P0)', () => {
     ]);
     expect(themeColorLiterals('apps/studio/src/workbench/themes/builtin.ts', line)).toEqual([]);
     expect(themeColorLiterals('packages/react/src/theme.css', line)).toEqual([]);
-    expect(themeColorLiterals('packages/react/src/design-kit/tokens.css', line)).toEqual([]);
+    expect(themeColorLiterals('packages/react/src/tokens.css', line)).toEqual([]);
     // Not colors: issue numbers, element ids, fragments.
     expect(
       themeColorLiterals('apps/studio/src/a.ts', "'PR #479 open' '#root' '#bootstrap='"),
@@ -309,7 +314,7 @@ describe('design guard (Workbench polish P0)', () => {
 function themeColorLiterals(path: string, source: string): string[] {
   if (
     path.startsWith('apps/studio/src/workbench/themes/') ||
-    path.startsWith('packages/react/src/design-kit/') ||
+    kitPath(path) ||
     path === 'packages/react/src/theme.css'
   )
     return [];
@@ -321,9 +326,7 @@ function themeColorLiterals(path: string, source: string): string[] {
 // The kit's six type roles and its variable-font weights replace Tailwind's default steps, and
 // transitions use the kit's motion tokens (DESIGN.md Typography, Motion and Accessibility).
 // The vendored kit, tests, stories and message catalogs are not product call sites.
-const callSites = [...text].filter(
-  ([path]) => /\.tsx?$/.test(path) && !path.includes('/src/design-kit/'),
-);
+const callSites = [...text].filter(([path]) => /\.tsx?$/.test(path) && !kitPath(where(path)));
 
 // Highlighted code is set in the monospace family, which has no variable weight axis, and a
 // keyword's weight is its only highlight. Only this exact declaration is exempt.
@@ -353,7 +356,7 @@ function defaultTypeClasses(source: string): string[] {
   ].map((match) => match[1] as string);
 }
 
-const kitTokens = readFileSync(join(root, 'packages/react/src/design-kit/tokens.css'), 'utf8');
+const kitTokens = readFileSync(join(root, 'packages/react/src/tokens.css'), 'utf8');
 const kitMotion = new Set(
   [...kitTokens.matchAll(/^\s*(--(?:duration|ease)-[a-z-]+)\s*:/gm)].map((m) => m[1] as string),
 );

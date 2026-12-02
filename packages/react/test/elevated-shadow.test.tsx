@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { AgentAvatar, AgentCard } from '../src/design-kit/index.ts';
-import { Elevated } from '../src/design-kit/lib/elevated.tsx';
+import { AgentAvatar, AgentCard } from '../src/components/index.ts';
+import { Elevated } from '../src/lib/elevated.tsx';
 
 const levels = (el: Element | null) => ({
   bg: el?.className.match(/bg-surface-(\d)/)?.[1],

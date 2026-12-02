@@ -1,5 +1,5 @@
 import type { LanguageRefactor, TextRange } from '@corral/contracts';
-import { cn } from '@corral/react/design-kit';
+import { cn } from '@corral/react/components';
 import type { editor } from 'monaco-editor/editor';
 import { useEffect, useRef } from 'react';
 import { monoFontFamily, monoFontReady } from '../monoFont.ts';

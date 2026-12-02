@@ -3,9 +3,9 @@ import { canReadArtifactBody, type RunProjection } from '@corral/core';
 import { useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { AgentCard, Button, DecisionTree, fontWeights } from '../design-kit/index.ts';
 import { type FlowEvidenceRef, type RunFlowDecision, runFlowDecisions } from '../run/flow.ts';
 import type { RunSessionStore } from '../run/session.ts';
+import { AgentCard, Button, DecisionTree, fontWeights } from './index.ts';
 
 /** Only named verification facts cross the host boundary; output text stays in Checks. */
 export interface RunFlowCheck {

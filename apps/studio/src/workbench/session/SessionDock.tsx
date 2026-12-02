@@ -18,7 +18,7 @@ import {
   TabsClosablePanel,
   type TabsClosableTab,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Bug, Plus, Terminal } from '@corral/react/icons';
 import { type ReactNode, type Ref, useId } from 'react';
 import { useTranslations } from 'use-intl';

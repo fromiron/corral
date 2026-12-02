@@ -1,4 +1,4 @@
-import { cn, fontWeights } from '@corral/react/design-kit';
+import { cn, fontWeights } from '@corral/react/components';
 import { SAMPLE_BROWSER } from './fixture.ts';
 
 // The browser QA preview's screenshot: the sample checkout page drawn with theme tokens. No image

@@ -1,5 +1,5 @@
 import { statusPresence, usePresenceWord } from '@corral/react';
-import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/design-kit';
+import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/components';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useTranslations } from 'use-intl';

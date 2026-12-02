@@ -8,7 +8,7 @@ import {
   RequestRunContext,
   type RunSessionStore,
 } from '@corral/react';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { type ReactNode, type Ref, useContext } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';

@@ -1,9 +1,9 @@
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { Button, fontWeights } from '../design-kit/index.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import { useWorkPlanSnapshot, type WorkPlanRef } from '../run/work-plan-snapshot.ts';
+import { Button, fontWeights } from './index.ts';
 
 export function WorkPlanPanel({ session }: { session: RunSessionStore }) {
   const t = useTranslations('WorkPlan');

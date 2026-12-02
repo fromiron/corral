@@ -1,5 +1,5 @@
 import type { TextAttachment, TextRange, WorkspaceTarget } from '@corral/contracts';
-import { Button, Textarea } from '@corral/react/design-kit';
+import { Button, Textarea } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

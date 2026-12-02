@@ -2,9 +2,9 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { ReactNode } from 'react';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { IntlProvider } from 'use-intl';
-import { Button, Tooltip } from '../design-kit/index.ts';
 import messages from '../messages/en.json' with { type: 'json' };
 import koMessages from '../messages/ko.json' with { type: 'json' };
+import { Button, Tooltip } from './index.ts';
 import { TermHint, TermTooltip } from './TermHint.tsx';
 
 // A coined name's explanation (features/term-hints.md): the info icon after a title, its open

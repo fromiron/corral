@@ -1,4 +1,4 @@
-import { DesignKitProvider, SizeScope } from '@corral/react/design-kit';
+import { DesignKitProvider, SizeScope } from '@corral/react/components';
 import type { ReactNode } from 'react';
 import { usePreferences } from './preferences.ts';
 

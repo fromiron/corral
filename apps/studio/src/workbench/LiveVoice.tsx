@@ -13,7 +13,7 @@ import {
   DialogTitle,
   Select,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Mic } from '@corral/react/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

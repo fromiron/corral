@@ -6,7 +6,7 @@ import {
   type ActivityTarget,
   type Presence,
 } from '@corral/react';
-import { MetaDot } from '@corral/react/design-kit';
+import { MetaDot } from '@corral/react/components';
 import { createContext, type RefObject, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { SteerTarget } from '../composerIntent.ts';

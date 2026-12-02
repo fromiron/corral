@@ -8,8 +8,8 @@ import ko from '../src/messages/ko.json' with { type: 'json' };
 import { advisorNodeId, advisorRunSession } from '../src/stories/advisorRunFixture.ts';
 
 // The kit's select as a native one, so its options can be read and chosen here.
-vi.mock('../src/design-kit/index.ts', async (original) => ({
-  ...(await original<typeof import('../src/design-kit/index.ts')>()),
+vi.mock('../src/components/index.ts', async (original) => ({
+  ...(await original<typeof import('../src/components/index.ts')>()),
   Select: ({
     value,
     label,

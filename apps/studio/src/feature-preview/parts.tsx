@@ -1,4 +1,4 @@
-import { KitBadge } from '@corral/react/design-kit';
+import { KitBadge } from '@corral/react/components';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { SAMPLE_SESSIONS, type SampleRun } from './fixture.ts';

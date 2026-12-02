@@ -7,8 +7,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Button } from '../design-kit/index.ts';
-import { Maximize2, Minus, Plus } from '../ui/icons.ts';
+import { Maximize2, Minus, Plus } from '../icons.ts';
+import { Button } from './index.ts';
 
 // The pan and zoom stage shared by the run canvas and the team editor: wheel zooms at the
 // pointer, dragging the empty stage pans, and the view fits its content once it has a size.

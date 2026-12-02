@@ -1,5 +1,5 @@
 import type { GitStatus, WorkspaceTarget } from '@corral/contracts';
-import { Badge, Tooltip, useSize } from '@corral/react/design-kit';
+import { Badge, Tooltip, useSize } from '@corral/react/components';
 import { Files, Folder, GitBranch } from '@corral/react/icons';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';

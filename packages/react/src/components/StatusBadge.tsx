@@ -1,5 +1,5 @@
 import { useTranslations } from 'use-intl';
-import { KitBadge } from '../design-kit/index.ts';
+import { KitBadge } from './index.ts';
 
 // Status is never conveyed by colour alone: every badge has a dot and text. These are the words of
 // Tasks, instruction delivery, receipts and questions; a Run's or execution's state is its

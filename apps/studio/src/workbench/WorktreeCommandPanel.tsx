@@ -1,6 +1,6 @@
 import type { WorktreeCommandView } from '@corral/client';
 import type { CommandReport } from '@corral/contracts';
-import { Button, fontWeights } from '@corral/react/design-kit';
+import { Button, fontWeights } from '@corral/react/components';
 import { RefreshCw } from '@corral/react/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

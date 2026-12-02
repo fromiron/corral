@@ -12,7 +12,7 @@ import {
   DialogDescription,
   DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import type { DocumentBuffer, DocumentStore } from './documents/store.ts';

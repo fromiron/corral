@@ -6,7 +6,7 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { CriteriaField } from '../CriteriaField.tsx';

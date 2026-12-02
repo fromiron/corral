@@ -12,7 +12,7 @@ import {
   DialogTitle,
   InputField,
   InputGroup,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type FormEvent, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BrowserBridge } from '../../../../desktop/src/browser-bridge.ts';

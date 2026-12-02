@@ -9,7 +9,7 @@ import {
   MenuSubPopup,
   MenuSubTrigger,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowDown } from '@corral/react/icons';
 import { defaultRangeExtractor, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';

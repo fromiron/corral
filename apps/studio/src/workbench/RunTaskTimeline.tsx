@@ -6,7 +6,7 @@ import {
 } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 import { executionIntervals, useAgentName } from '@corral/react';
-import { type AgentStatus, type PlanStep, PlanVsActual } from '@corral/react/design-kit';
+import { type AgentStatus, type PlanStep, PlanVsActual } from '@corral/react/components';
 import { useMemo } from 'react';
 import { useTranslations } from 'use-intl';
 

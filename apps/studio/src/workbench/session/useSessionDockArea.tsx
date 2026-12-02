@@ -5,7 +5,7 @@
 // drawer, the run, the panel's terminal tabs, how a tab's screen is drawn) and spreads what
 // comes back.
 import type { TerminalView } from '@corral/contracts';
-import { Button, type TabsClosableHandle, tabsClosableIds } from '@corral/react/design-kit';
+import { Button, type TabsClosableHandle, tabsClosableIds } from '@corral/react/components';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';

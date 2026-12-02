@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useEffect, useRef, useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
-import { type Decision, DecisionInbox, type DecisionInboxProps } from '../design-kit/index.ts';
+import { type Decision, DecisionInbox, type DecisionInboxProps } from './index.ts';
 
 // Rows, the heading and the pill fade in on springs, and the a11y check runs after play:
 // wait until nothing in the canvas is still fading.

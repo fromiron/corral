@@ -11,7 +11,7 @@ import {
   fontWeights,
   Switch,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { GitBranch } from '@corral/react/icons';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';

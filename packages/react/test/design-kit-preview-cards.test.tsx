@@ -7,7 +7,7 @@ import {
   PreviewCardButton,
   PreviewCardGrid,
   PreviewCardGroup,
-} from '../src/design-kit/adapters/preview-cards.tsx';
+} from '../src/adapters/preview-cards.tsx';
 
 // One choice among picture cards (Corral's appearance gallery): a radio group with one tab stop,
 // keys that move and choose at once, and a selection ring that springs from card to card.

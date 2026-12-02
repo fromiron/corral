@@ -1,6 +1,6 @@
 import type { MeetingHold } from '@corral/contracts';
 import type { MeetingResult } from '@corral/core';
-import { AgentStatusLabel, DecisionInbox } from '@corral/react/design-kit';
+import { AgentStatusLabel, DecisionInbox } from '@corral/react/components';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { newCommandId } from '../sessionActions.ts';

@@ -9,7 +9,7 @@ import {
   PopoverTrigger,
   Skeleton,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { PanelRight, Pencil, Settings } from '@corral/react/icons';
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';

@@ -10,7 +10,7 @@ import {
   focusRingInset,
   fontWeights,
   ScrollArea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Plus, Trash2 } from '@corral/react/icons';
 import type { ReactNode, Ref, RefObject } from 'react';
 import { useId } from 'react';

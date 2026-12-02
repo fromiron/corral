@@ -8,7 +8,7 @@ import {
   DialogTitle,
   fontWeights,
   Select,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { RefreshCw } from '@corral/react/icons';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

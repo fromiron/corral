@@ -9,7 +9,7 @@ import {
   Textarea,
   Tooltip,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { RefreshCw, Search, X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import {

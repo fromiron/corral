@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { Splitter } from '../src/design-kit/adapters/splitter.tsx';
+import { Splitter } from '../src/adapters/splitter.tsx';
 
 // session-panel.md: the splitter is a vertical separator that takes the focus and says the
 // current width and its bounds; the arrows change the width in the rail's 16px step and stop at

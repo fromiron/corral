@@ -1,4 +1,4 @@
-import { Button, cn, focusRing, Tooltip } from '@corral/react/design-kit';
+import { Button, cn, focusRing, Tooltip } from '@corral/react/components';
 import { Folder, FolderOpen, FolderPen } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

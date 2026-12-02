@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useModalConfirmation } from '../modalConfirmation.ts';

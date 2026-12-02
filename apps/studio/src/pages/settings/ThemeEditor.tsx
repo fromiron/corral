@@ -9,7 +9,7 @@ import {
   Input,
   Select,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowLeft, TriangleAlert } from '@corral/react/icons';
 import {
   type ComponentProps,

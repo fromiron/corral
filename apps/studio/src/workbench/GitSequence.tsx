@@ -15,7 +15,7 @@ import {
   fontWeights,
   Select,
   Switch,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import type { DocumentStore } from './documents/store.ts';

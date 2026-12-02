@@ -4,7 +4,7 @@ import {
   type ReasoningPolicy,
 } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
-import { fontWeights, Select } from '../design-kit/index.ts';
+import { fontWeights, Select } from './index.ts';
 
 export function ReasoningSelect({
   value,

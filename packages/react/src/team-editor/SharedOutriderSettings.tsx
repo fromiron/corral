@@ -2,7 +2,6 @@ import { DEFAULT_ADVISOR_REVIEW, SharedOutrider } from '@corral/contracts';
 import type { SharedOutriderTarget } from '@corral/core';
 import { useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { ModelSelect, profileChoices } from '../components/ModelSelect.tsx';
 import {
   Button,
   Checkbox,
@@ -11,7 +10,8 @@ import {
   KitRadioItem,
   KitSwitch,
   Textarea,
-} from '../design-kit/index.ts';
+} from '../components/index.ts';
+import { ModelSelect, profileChoices } from '../components/ModelSelect.tsx';
 import type { EditorStore } from '../editor/store.ts';
 import { setSharedOutrider } from './commands.ts';
 import type { ProfileOption } from './NodeSettings.tsx';

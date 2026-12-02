@@ -32,7 +32,7 @@ import {
   Select,
   Tooltip,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import {
   Check,
   ChevronDown,

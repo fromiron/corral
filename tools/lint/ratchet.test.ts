@@ -91,9 +91,9 @@ test('a file under its baseline may rise back to it, but not above it', () => {
 
 test('a tree that matches its baseline passes', () => {
   const root = tree(
-    { [page]: two, 'packages/react/src/design-kit/ui/a.tsx': one },
+    { [page]: two, 'packages/react/src/components/ui/a.tsx': one },
     {
-      'design-kit': { 'packages/react/src/design-kit/ui/a.tsx': 1 },
+      react: { 'packages/react/src/components/ui/a.tsx': 1 },
       studio: { [page]: 2 },
     },
   );
@@ -128,18 +128,6 @@ test('test files are not counted', () => {
     {},
   );
   assert.equal(run([effects], { root }).code, 0);
-});
-
-test('the design-kit is its own group and the rest of packages/react is another', () => {
-  const root = tree({
-    'packages/react/src/design-kit/a.tsx': one,
-    'packages/react/src/b.tsx': one,
-  });
-  assert.deepEqual(scan(effects, root), {
-    'design-kit': { 'packages/react/src/design-kit/a.tsx': 1 },
-    react: { 'packages/react/src/b.tsx': 1 },
-    studio: {},
-  });
 });
 
 test('--update lowers the baseline to the tree as it is', () => {

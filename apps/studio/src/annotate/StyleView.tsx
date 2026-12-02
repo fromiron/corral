@@ -13,7 +13,7 @@ import {
   Select,
   SizeScope,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ChevronDown, Undo2 } from '@corral/react/icons';
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

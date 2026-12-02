@@ -2,10 +2,10 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ReactNode, useState } from 'react';
 import { expect, fn, waitFor, within } from 'storybook/test';
 import { IntlProvider } from 'use-intl';
-import { Elevated } from '../design-kit/index.ts';
 import en from '../messages/en.json' with { type: 'json' };
 import ko from '../messages/ko.json' with { type: 'json' };
 import { ActivityBar, type ActivityBarProps, type ActivityBarRole } from './ActivityBar.tsx';
+import { Elevated } from './index.ts';
 
 // The activity bar's advisor row (features/advisor.md "보이는 곳", features/composer-flow.md "활동
 // 바"), as the composer gives it: after the roles, watching or reviewing and how many advice

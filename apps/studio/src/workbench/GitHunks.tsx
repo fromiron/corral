@@ -5,7 +5,7 @@ import {
   type GitHunks as GitHunksView,
   type GitHunkWrite,
 } from '@corral/contracts';
-import { Button, Checkbox, fontWeights } from '@corral/react/design-kit';
+import { Button, Checkbox, fontWeights } from '@corral/react/components';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';

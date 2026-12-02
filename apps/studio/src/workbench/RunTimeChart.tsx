@@ -23,7 +23,7 @@ import {
   Tabs,
   TabsList,
   useNow,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { RunTaskTimeline } from './RunTaskTimeline.tsx';

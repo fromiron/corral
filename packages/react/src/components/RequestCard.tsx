@@ -1,8 +1,8 @@
 import { createContext, type ReactNode, type Ref, useContext } from 'react';
 import { useStore } from 'zustand';
-import { AgentStatusIcon, fontWeights, SizeScope } from '../design-kit/index.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { RowAction } from './FirstRow.tsx';
+import { AgentStatusIcon, fontWeights, SizeScope } from './index.ts';
 
 /**
  * The one card grammar of a waiting request (an approval, a question, an extension prompt), on the

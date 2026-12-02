@@ -6,7 +6,7 @@ import {
   QueuedStack,
   Switch,
   useQueueCardHeight,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 
