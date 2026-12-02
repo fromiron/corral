@@ -155,7 +155,7 @@ export function TextAttachmentList({ attachments }: { attachments: TextAttachmen
               {t('attachmentHash')}: <code className="select-text break-all">{item.sha256}</code>
             </p>
             {item.provenance ? <AttachmentSource source={item.provenance} /> : null}
-            <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-2">
+            <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-2">
               {item.text}
             </pre>
           </details>

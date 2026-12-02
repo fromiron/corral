@@ -310,7 +310,7 @@ export function ContentSearch({
         </p>
       ) : null}
       {edits?.previewFileEdits && result?.matches.length ? (
-        <div className="flex flex-col gap-2 rounded fill-group p-2">
+        <div className="flex flex-col gap-2 fill-group p-2">
           <label htmlFor={replacementId} className="flex flex-col gap-1 text-caption">
             {te('replacement')}
             <Input

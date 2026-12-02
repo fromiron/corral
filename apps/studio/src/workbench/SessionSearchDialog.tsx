@@ -104,7 +104,7 @@ function SearchResult({
             : {}
       }
       onClick={onNavigate}
-      className="block rounded fill-group p-2 hover:bg-subtle"
+      className="block rounded-lg fill-group p-2 hover:bg-subtle"
     >
       {content}
     </Link>

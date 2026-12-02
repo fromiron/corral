@@ -359,7 +359,7 @@ export function PreviewFeedback({
                 <summary className="cursor-pointer rounded py-1 text-muted-foreground">
                   {t('details')}
                 </summary>
-                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-3">
+                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-3">
                   {review.attachment.text}
                 </pre>
               </details>

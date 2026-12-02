@@ -58,7 +58,7 @@ const codeOptions = {
 // character; it stays inside the gutter, over the hovered line's number.
 const gutterCSS = '[data-utility-button] { margin-right: 0; }';
 
-const viewerClass = 'h-[min(65vh,600px)] min-h-48 overflow-auto rounded fill-group';
+const viewerClass = 'h-[min(65vh,600px)] min-h-48 overflow-auto rounded-lg fill-group';
 
 /** The syntax themes in effect: GitHub light/dark, or the root tokens under a named theme. */
 function useDiffThemes(): DiffThemes {

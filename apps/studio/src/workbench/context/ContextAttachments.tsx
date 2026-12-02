@@ -186,7 +186,7 @@ function CaptureRow({
   const label =
     applies && applies !== 'yes' ? `${stateLabel} · ${t(`applies.${applies}`)}` : stateLabel;
   return (
-    <li className="flex min-w-0 flex-col gap-0.5 rounded fill-group px-2 py-1">
+    <li className="flex min-w-0 flex-col gap-0.5 rounded-lg fill-group px-2 py-1">
       <div className="flex min-w-0 items-start gap-1">
         <details
           className="group min-w-0 flex-1"

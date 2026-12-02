@@ -31,7 +31,7 @@ function WorkPlanDetails({ session, view }: { session: RunSessionStore; view: Wo
   const label = useStore(session, (s) => s.definition?.nodes.find((n) => n.id === nodeId)?.label);
   const owner = view.scope === 'team' ? t('team') : (label ?? nodeId ?? t('execution'));
   return (
-    <details open className="rounded-lg fill-group p-3 text-body">
+    <details open className="fill-group p-3 text-body">
       <summary className="cursor-pointer" style={{ fontVariationSettings: fontWeights.semibold }}>
         {owner} · v{view.revision}
       </summary>

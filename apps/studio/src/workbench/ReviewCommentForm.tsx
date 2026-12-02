@@ -261,7 +261,7 @@ export function CommentBody({ body }: { body: string }) {
     <span className="flex min-w-0 flex-col gap-1">
       <span className="text-muted-foreground">{t(`kinds.${parsed.kind}`)}</span>
       {parsed.kind === 'replace' ? (
-        <pre className="m-0 max-h-32 overflow-auto rounded-sm fill-group px-1.5 py-1 font-mono break-all whitespace-pre-wrap">
+        <pre className="m-0 max-h-32 overflow-auto rounded-lg fill-group px-1.5 py-1 font-mono break-all whitespace-pre-wrap">
           {parsed.replacement}
         </pre>
       ) : null}

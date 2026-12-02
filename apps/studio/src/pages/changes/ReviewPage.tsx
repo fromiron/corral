@@ -1000,7 +1000,7 @@ export function FileDiff({
                 className={
                   fill
                     ? 'max-h-[min(70dvh,40rem)] @min-[880px]/review:max-h-none @min-[880px]/review:min-h-0 @min-[880px]/review:flex-1'
-                    : 'max-h-[min(65vh,600px)] rounded fill-group'
+                    : 'max-h-[min(65vh,600px)] rounded-lg fill-group'
                 }
                 {...(commentable
                   ? {

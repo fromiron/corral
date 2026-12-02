@@ -1132,7 +1132,7 @@ function RunSide({
       <details
         open={setupOpen}
         onToggle={(event) => setSetupOpen(event.currentTarget.open)}
-        className="rounded-lg fill-group p-3"
+        className="fill-group p-3"
       >
         <summary
           className="cursor-pointer text-subtitle"

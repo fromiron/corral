@@ -319,7 +319,7 @@ export function Checks({
         {results.map((r) => (
           <li
             key={r.verificationId}
-            className="flex flex-col gap-1 rounded fill-group p-2 text-caption"
+            className="flex flex-col gap-1 rounded-lg fill-group p-2 text-caption"
             data-testid="check-result"
           >
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

@@ -55,10 +55,7 @@ export function DemoGuide({
     onSteer(target);
   }, [armed, target, onSteer]);
   return (
-    <section
-      aria-labelledby="demo-guide-heading"
-      className="rounded-md fill-group p-3 text-caption"
-    >
+    <section aria-labelledby="demo-guide-heading" className="fill-group p-3 text-caption">
       <details open>
         <summary className="cursor-pointer">
           <h2

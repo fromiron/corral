@@ -46,7 +46,7 @@ export function GitCloneFolder({
     return () => clearInterval(interval);
   }, [running, refresh]);
   return (
-    <details className="rounded fill-group p-3 text-body">
+    <details className="fill-group p-3 text-body">
       <summary className="cursor-pointer" style={{ fontVariationSettings: fontWeights.semibold }}>
         {t('title')}
       </summary>

@@ -24,7 +24,7 @@ export function RunBreakpoints({
   if (!steps.length) return null;
   const chosen = value.filter((id) => steps.some((step) => step.id === id));
   return (
-    <details className="rounded fill-group p-2 text-caption" data-testid="run-breakpoints">
+    <details className="rounded-lg fill-group p-2 text-caption" data-testid="run-breakpoints">
       <summary className="cursor-pointer" style={{ fontVariationSettings: fontWeights.semibold }}>
         {chosen.length ? t('breakpointsCount', { count: chosen.length }) : t('breakpoints')}
       </summary>

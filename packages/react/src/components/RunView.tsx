@@ -279,7 +279,7 @@ export function RunOutput({
       {outputText === null ? null : (
         <div
           data-testid="run-output"
-          className={`overflow-auto rounded-md fill-group p-2 ${heading ? 'max-h-64' : ''}`}
+          className={`overflow-auto rounded-lg fill-group p-2 ${heading ? 'max-h-64' : ''}`}
         >
           <SafeMarkdown text={outputText} />
         </div>

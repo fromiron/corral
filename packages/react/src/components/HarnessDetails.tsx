@@ -84,7 +84,7 @@ export function HarnessDetails({
     );
   };
   return (
-    <details className="mb-4 rounded-lg fill-group p-3" data-testid="harness-details">
+    <details className="mb-4 fill-group p-3" data-testid="harness-details">
       <summary
         className="cursor-pointer text-subtitle"
         style={{ fontVariationSettings: fontWeights.semibold }}

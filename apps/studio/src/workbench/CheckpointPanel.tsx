@@ -174,7 +174,7 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
             <AgentCheckpoints
               key={lane.target}
               data-testid="checkpoint-lane"
-              className="rounded-lg fill-group"
+              className="fill-group"
               title={t(lane.target === 'original' ? 'original' : 'workingCopy')}
               checkpoints={lane.items.map(laneItem)}
               startedAt={lane.items[0] ? Date.parse(lane.items[0].createdAt) : 0}
@@ -241,7 +241,7 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
         </ul>
       </div>
       {plan ? (
-        <section aria-label={t('preview')} className="rounded fill-group p-2">
+        <section aria-label={t('preview')} className="fill-group p-2">
           <p style={{ fontVariationSettings: fontWeights.semibold }}>
             {t(plan.target === 'original' ? 'original' : 'workingCopy')}
           </p>
