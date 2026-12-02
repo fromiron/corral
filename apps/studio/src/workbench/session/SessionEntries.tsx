@@ -3,8 +3,8 @@ import type { DirectiveView, RunSummary, SessionEntry, SessionEntryDismissal } f
 import { runPresence } from '@corral/react';
 import {
   Button,
+  ChatMessage,
   CopyTextButton,
-  KitChatMessage,
   MessageBody,
   Popover,
   PopoverPopup,
@@ -176,7 +176,7 @@ export function EntryCard({
             entrance but not its position animation: the conversation holds every row in place
             itself (features/composer-flow.md "튐 없는 본문"), and a re-render while the view
             follows its end or while the line's words change would slide the message. */}
-        <KitChatMessage
+        <ChatMessage
           from="user"
           layout={false}
           // The line may take the column's width, not only the message's 80%: a reason fits
@@ -263,7 +263,7 @@ export function EntryCard({
               : t('youAsked', { intent: t(`intent.${entry.intent}`) })}{' '}
             · {t(`state.${entry.state}`)}
           </span>
-        </KitChatMessage>
+        </ChatMessage>
       </div>
       {runRow}
     </article>

@@ -14,13 +14,13 @@ import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
 import { AdviceBlock } from './AdviceLine.tsx';
 import { FailureNotice } from './FailureNotice.tsx';
 import {
-  KitAccordion as Accordion,
-  KitAccordionContent as AccordionContent,
-  KitAccordionItem as AccordionItem,
-  KitAccordionTrigger as AccordionTrigger,
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
   Badge,
   Button,
-  KitChatMessage as ChatMessage,
+  ChatMessage,
   fontWeights,
   type ToolCall,
   ToolCallGroup,

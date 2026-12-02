@@ -6,11 +6,11 @@ import {
   type AgentStatus,
   AgentStatusLabel,
   Button,
+  ChatMessage,
   CopyTextButton,
   cn,
   FailureNotice,
   fontWeights,
-  KitChatMessage,
   Menu,
   MenuItem,
   MenuPopup,
@@ -555,7 +555,7 @@ function MeetingMessage({ round, config }: { round: RoundView; config: MeetingCo
       {/* As a conversation's sent message: the kit's entrance, not its position animation (the
           timeline holds every row in place itself), and one meta line that says who receives
           it, at its end. */}
-      <KitChatMessage
+      <ChatMessage
         from="user"
         layout={false}
         metaProps={{ 'data-chat-part': 'meta', className: 'w-max max-w-[125%]' }}
@@ -572,7 +572,7 @@ function MeetingMessage({ round, config }: { round: RoundView; config: MeetingCo
         <span className="sr-only">{t('you')}</span>
         <p className="wrap-anywhere">{round.message}</p>
         {round.attachments?.length ? <TextAttachmentList attachments={round.attachments} /> : null}
-      </KitChatMessage>
+      </ChatMessage>
     </div>
   );
 }
