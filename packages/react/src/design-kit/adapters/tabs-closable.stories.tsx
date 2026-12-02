@@ -914,7 +914,7 @@ function MoveHost() {
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Stands in for the team editor's step, an HTML5 drag source only. */}
       <span
         draggable
-        className="self-start rounded-md border border-border px-2 py-1 text-ui"
+        className="self-start rounded-lg border border-border px-2 py-1 text-ui"
         onDragStart={(event) => event.dataTransfer.setData(STEP_TYPE, 'step')}
       >
         단계

@@ -212,7 +212,7 @@ export function MarkdownAgentImport({
             </label>
             {source ? (
               <section
-                className="flex flex-col gap-2 rounded fill-group p-3 text-body"
+                className="flex flex-col gap-2 fill-group p-3 text-body"
                 aria-label={text('Import preview', '가져오기 미리보기')}
               >
                 <strong>{candidate.name}</strong>

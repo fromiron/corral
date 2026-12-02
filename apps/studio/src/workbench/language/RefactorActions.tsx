@@ -261,7 +261,7 @@ export function RefactorActions({
           )}
           {unavailable.length ? (
             <details className="text-caption text-muted-foreground">
-              <summary className="cursor-pointer rounded py-1">
+              <summary className="cursor-pointer rounded-sm py-1">
                 {t('unsupportedCount', { count: unavailable.length })}
               </summary>
               <div className="flex max-h-40 flex-col gap-1 overflow-auto py-1">

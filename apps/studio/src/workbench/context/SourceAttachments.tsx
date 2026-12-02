@@ -172,7 +172,7 @@ export function SourceAttachments(props: {
                 </p>
               ) : null}
               <section aria-label={t('preview')}>
-                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-3 text-caption">
+                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-3 text-caption">
                   {preview.item.text}
                 </pre>
               </section>

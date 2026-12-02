@@ -177,7 +177,7 @@ export function ComposerNotices({
             <li
               key={item.id}
               data-missing={missing.has(item.id) || undefined}
-              className={`flex max-w-full items-center gap-1 rounded-md py-0.5 pr-0.5 pl-2 text-caption ${missing.has(item.id) ? 'bg-danger/10 text-danger line-through' : 'bg-subtle'}`}
+              className={`flex max-w-full items-center gap-1 rounded-lg py-0.5 pr-0.5 pl-2 text-caption ${missing.has(item.id) ? 'bg-danger/10 text-danger line-through' : 'bg-subtle'}`}
             >
               <span className="truncate font-mono" title={mentionLabel(item)}>
                 {mentionLabel(item)}

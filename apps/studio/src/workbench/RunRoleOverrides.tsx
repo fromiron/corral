@@ -23,7 +23,7 @@ export function RunRoleOverrides({
   if (!roles.length) return null;
   return (
     <details
-      className="rounded fill-group p-2 text-caption"
+      className="rounded-lg fill-group p-2 text-caption"
       data-testid="run-role-overrides"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >

@@ -11,7 +11,7 @@ function PlusList({ onPick }: { onPick?: (name: string) => void }) {
     <Menu>
       <MenuTrigger
         aria-label="탭 열기"
-        className="inline-flex size-7 items-center justify-center rounded-md hover:bg-active"
+        className="inline-flex size-7 items-center justify-center rounded-lg hover:bg-active"
       >
         <Plus size={14} />
       </MenuTrigger>
@@ -100,7 +100,7 @@ function WrappedList({ onPick }: { onPick?: (name: string) => void }) {
     <Menu>
       <MenuTrigger
         aria-label="탭 열기"
-        className="inline-flex size-7 items-center justify-center rounded-md hover:bg-active"
+        className="inline-flex size-7 items-center justify-center rounded-lg hover:bg-active"
       >
         <Plus size={14} />
       </MenuTrigger>

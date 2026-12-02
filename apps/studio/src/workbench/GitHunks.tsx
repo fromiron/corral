@@ -183,7 +183,7 @@ function HunkSelection({
                       setSelection({ snapshot: value, ids: next });
                     }}
                   />
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-2">
+                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-2">
                     {hunk.patch}
                   </pre>
                 </li>

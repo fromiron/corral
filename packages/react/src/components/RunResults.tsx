@@ -217,7 +217,7 @@ function ReviewState({
     review.reviewerExecutionNumber,
   );
   return (
-    <li className="rounded fill-control px-2 py-0.5">
+    <li className="rounded-sm fill-control px-2 py-0.5">
       {[
         t('reviewState', { verdict: ta(`verdict.${review.verdict}`) }),
         byWhom ? reviewer : null,
@@ -353,7 +353,7 @@ export function ResultReader({
         sandbox=""
         referrerPolicy="no-referrer"
         {...(src ? { src } : { srcDoc: sandboxedSrcDoc(text) })}
-        className="h-full min-h-[60vh] w-full rounded border border-border bg-white"
+        className="h-full min-h-[60vh] w-full rounded-sm border border-border bg-white"
       />
     ) : (
       <div className="mx-auto max-w-3xl">
@@ -386,12 +386,12 @@ export function ResultReader({
           </div>
           <ul aria-label={t('stateLabel')} className="flex flex-wrap gap-2 text-caption">
             {embedded ? null : (
-              <li className="rounded fill-control px-2 py-0.5">
+              <li className="rounded-sm fill-control px-2 py-0.5">
                 {t('runState', { status: ts(status) })}
               </li>
             )}
             {item.reviews.length === 0 ? (
-              <li className="rounded fill-control px-2 py-0.5">{t('noReview')}</li>
+              <li className="rounded-sm fill-control px-2 py-0.5">{t('noReview')}</li>
             ) : (
               item.reviews.map((review) => (
                 <ReviewState
@@ -402,7 +402,7 @@ export function ResultReader({
                 />
               ))
             )}
-            <li className="rounded fill-control px-2 py-0.5">
+            <li className="rounded-sm fill-control px-2 py-0.5">
               {item.submitted ? t('submitted') : t('notSubmitted')}
             </li>
           </ul>

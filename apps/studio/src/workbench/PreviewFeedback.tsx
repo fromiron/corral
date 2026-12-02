@@ -341,7 +341,7 @@ export function PreviewFeedback({
                 <img
                   alt={t('screenshotPreview')}
                   src={`data:image/png;base64,${review.observation.screenshot.data}`}
-                  className="max-h-48 max-w-full self-start rounded object-contain"
+                  className="max-h-48 max-w-full self-start rounded-sm object-contain"
                 />
               ) : null}
               <dl className="grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-caption">
@@ -356,10 +356,10 @@ export function PreviewFeedback({
                 {t(consoleMessages ? 'consoleScope' : 'consoleExcluded')}
               </p>
               <details className="min-w-0 text-caption">
-                <summary className="cursor-pointer rounded py-1 text-muted-foreground">
+                <summary className="cursor-pointer rounded-sm py-1 text-muted-foreground">
                   {t('details')}
                 </summary>
-                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-3">
+                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-3">
                   {review.attachment.text}
                 </pre>
               </details>

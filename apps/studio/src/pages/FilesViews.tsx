@@ -414,7 +414,7 @@ export function WorkingCopyPanel({
   return (
     <section
       aria-labelledby="copy-heading"
-      className="flex flex-col gap-2 rounded-md fill-group p-3 text-body"
+      className="flex flex-col gap-2 fill-group p-3 text-body"
     >
       {/* The pane's one place for the Paddock term (glossary.md): after its title. */}
       <div className="flex items-center gap-1">

@@ -148,7 +148,7 @@ export function RunControls({
       {startFrom ? (
         <div
           data-testid="start-from"
-          className="flex flex-wrap items-center justify-between gap-2 rounded border border-primary/50 bg-primary/10 px-2 py-1 text-caption"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-primary/50 bg-primary/10 px-2 py-1 text-caption"
         >
           <span>{t('startFrom', { label: startFrom.label, runId: startFrom.runId })}</span>
           <Button type="button" onClick={onClearStartFrom} variant="ghost">

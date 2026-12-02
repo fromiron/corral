@@ -463,10 +463,7 @@ export function MeetingHandoffLinks({
         {t('history')}
       </h2>
       {receipts.map((receipt) => (
-        <article
-          key={receipt.commandId}
-          className="flex min-w-0 flex-col gap-2 rounded-lg fill-group p-3"
-        >
+        <article key={receipt.commandId} className="flex min-w-0 flex-col gap-2 fill-group p-3">
           <p className="wrap-anywhere">
             {t('decisionVersion')}: {receipt.decisionVersionId} · {t(`state.${receipt.state}`)}
           </p>

@@ -30,7 +30,7 @@ export function RecipeStatusPanel({
     <section
       data-testid="recipe-status"
       aria-label={t('heading')}
-      className="flex flex-col gap-2 rounded fill-group p-3 text-caption"
+      className="flex flex-col gap-2 fill-group p-3 text-caption"
     >
       <FirstRow action={action}>
         <h3 style={{ fontVariationSettings: fontWeights.semibold }}>{t('heading')}</h3>

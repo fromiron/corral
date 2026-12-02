@@ -516,7 +516,7 @@ export function DocumentPanel({
           ) : null}
           {entry.conflict ? (
             <section
-              className="flex min-w-0 flex-col gap-2 rounded fill-group p-3"
+              className="flex min-w-0 flex-col gap-2 fill-group p-3"
               aria-label={t('conflict')}
             >
               <p
@@ -561,7 +561,7 @@ export function DocumentPanel({
           {entry.recoveries.map((recovery) => (
             <section
               key={recovery.id}
-              className="flex min-w-0 flex-col gap-2 rounded fill-group p-3"
+              className="flex min-w-0 flex-col gap-2 fill-group p-3"
               aria-label={t('recovery')}
             >
               <p className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>

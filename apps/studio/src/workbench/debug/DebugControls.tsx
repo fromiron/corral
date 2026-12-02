@@ -554,7 +554,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
             </Button>
           </div>
           {visibleResult?.value !== undefined ? (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-2 text-caption">
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-2 text-caption">
               {visibleResult.value}
             </pre>
           ) : null}
@@ -588,7 +588,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
           >
             {t('output')}
           </summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-2">
+          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-2">
             {session.output}
           </pre>
         </details>
@@ -613,7 +613,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
               <p className="text-caption">
                 {t('adapter')}: {inspected.adapter.name}
               </p>
-              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-2 text-caption">
+              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-2 text-caption">
                 {JSON.stringify(inspected.adapter.argv)}
               </pre>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-caption">

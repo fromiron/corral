@@ -424,7 +424,7 @@ export function TeamComposition({
               aria-label={t(disclosure ? 'collapse' : 'expand', { name: node.label })}
               className={cn(
                 focusRing,
-                'absolute start-1 top-1/2 z-10 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground',
+                'absolute start-1 top-1/2 z-10 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground',
               )}
               onClick={() => onToggle(node.id)}
             >

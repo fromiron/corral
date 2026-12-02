@@ -147,7 +147,7 @@ export function RunActions({
     <section
       aria-label={t('runControls')}
       // In a bar, an empty receipts region adds no gap below the buttons: they stay centred.
-      className={`flex flex-col gap-2 text-caption ${compact ? 'has-[>[aria-live]:empty]:gap-0' : 'rounded-lg fill-group p-3'}`}
+      className={`flex flex-col gap-2 text-caption ${compact ? 'has-[>[aria-live]:empty]:gap-0' : 'fill-group p-3'}`}
     >
       {compact ? null : (
         <>

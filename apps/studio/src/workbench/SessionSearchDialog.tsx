@@ -104,7 +104,7 @@ function SearchResult({
             : {}
       }
       onClick={onNavigate}
-      className="block rounded fill-group p-2 hover:bg-subtle"
+      className="block rounded-lg fill-group p-2 hover:bg-subtle"
     >
       {content}
     </Link>
@@ -124,7 +124,7 @@ function SearchResult({
   );
   return sources.length > 1 ? (
     <details>
-      <summary className="rounded p-2">{content}</summary>
+      <summary className="rounded-sm p-2">{content}</summary>
       <ul className="space-y-1 pl-3">
         {sources.map((source, index) => (
           <li key={JSON.stringify(source)}>

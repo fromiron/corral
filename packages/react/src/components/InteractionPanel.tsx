@@ -699,7 +699,7 @@ function UserQuestionPrompt({
         {q.options?.map((option) => (
           <label
             key={option.id}
-            className="flex cursor-pointer items-start gap-2 rounded text-foreground"
+            className="flex cursor-pointer items-start gap-2 rounded-sm text-foreground"
           >
             <input
               type={q.kind === 'multiple' ? 'checkbox' : 'radio'}

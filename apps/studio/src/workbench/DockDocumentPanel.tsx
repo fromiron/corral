@@ -209,7 +209,7 @@ export function DockDocumentPanel({
           <section
             key={candidate.id}
             aria-label={t('recovery')}
-            className="mx-3 mb-3 flex min-w-0 shrink-0 flex-col gap-2 rounded fill-group p-3"
+            className="mx-3 mb-3 flex min-w-0 shrink-0 flex-col gap-2 fill-group p-3"
           >
             <p className="text-caption text-muted-foreground">{t('previousCopyHint')}</p>
             <Textarea

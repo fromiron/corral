@@ -127,7 +127,7 @@ export function HarnessPreviewView({ preview }: { preview: HarnessPreview }) {
         preview.sections.map((section) => (
           <details key={section.name} open>
             <summary className="cursor-pointer text-body">{section.name}</summary>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-subtle p-3 text-caption">
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-subtle p-3 text-caption">
               {section.text}
             </pre>
           </details>

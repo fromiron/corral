@@ -156,7 +156,7 @@ function LanguageControls({
         ) : null}
       </div>
       {!session && state?.available && inspection ? (
-        <div className="flex min-w-0 flex-col gap-1 rounded-md fill-group p-2">
+        <div className="flex min-w-0 flex-col gap-1 rounded-lg fill-group p-2">
           <code className="break-all whitespace-pre-wrap">
             {JSON.stringify(inspection.server.argv)}
           </code>
