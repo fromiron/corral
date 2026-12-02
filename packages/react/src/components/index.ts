@@ -1,4 +1,3 @@
-export * from '../adapters/menu.tsx';
 export { useControllable } from '../hooks/use-controllable.ts';
 export { useNow } from '../hooks/use-now.ts';
 export { formatClock, formatCost, formatTimeOfDay } from '../lib/agent-format.ts';
@@ -256,6 +255,7 @@ export {
   type QueuedMessage,
 } from './ui/input-message.tsx';
 export * from './ui/kbd.tsx';
+export * from './ui/menu.tsx';
 export * from './ui/popover.tsx';
 export * from './ui/preview-cards.tsx';
 export {

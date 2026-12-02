@@ -22,7 +22,7 @@ const text = new Map(code.map((path) => [path, readFileSync(path, 'utf8')]));
 const where = (path: string) => relative(root, path);
 /** Code that came from the design kit; rules for Corral's own call sites leave it as it is. */
 const kitPath = (path: string) =>
-  /^packages\/react\/src\/(components\/(ui|agent|blocks|sidebar-app)\/|lib\/|hooks\/|adapters\/|icons\.ts$|tokens\.css$|components\/index\.ts$)/.test(
+  /^packages\/react\/src\/(components\/(ui|agent|blocks|sidebar-app)\/|lib\/|hooks\/|icons\.ts$|tokens\.css$|components\/index\.ts$)/.test(
     path,
   );
 
@@ -192,7 +192,7 @@ describe('design guard (Workbench polish P0)', () => {
   });
 
   it('keeps the brand accent off neutral hover and highlight states in shared controls', () => {
-    const ui = files(join(root, 'packages/react/src/adapters'), /\.tsx$/);
+    const ui = files(join(root, 'packages/react/src/components/ui'), /\.tsx$/);
     const found = ui.flatMap((path) =>
       [
         ...readFileSync(path, 'utf8').matchAll(

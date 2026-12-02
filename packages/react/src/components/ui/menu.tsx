@@ -13,6 +13,8 @@ import {
   useContext,
   useState,
 } from 'react';
+import type { IconComponent } from '../../lib/icon-context.tsx';
+import { cn } from '../../lib/utils.ts';
 import {
   DropdownContent,
   DropdownLabel,
@@ -22,15 +24,13 @@ import {
   DropdownSubTrigger,
   DropdownTrigger,
   DropdownMenu as KitMenu,
-} from '../components/ui/dropdown.tsx';
+} from './dropdown.tsx';
 import {
   DropdownContext,
-  MenuItem as KitMenuItem,
+  DropdownItem as KitMenuItem,
   type MenuItemRenderOptions,
   useDropdown,
-} from '../components/ui/menu-item.tsx';
-import type { IconComponent } from '../lib/icon-context.tsx';
-import { cn } from '../lib/utils.ts';
+} from './menu-item.tsx';
 
 const Menu = KitMenu;
 const MenuSub = DropdownSub;
@@ -378,33 +378,19 @@ function MenuSubTrigger({
 
 export {
   Menu,
-  Menu as DropdownMenu,
   MenuCheckboxItem,
-  MenuCheckboxItem as DropdownMenuCheckboxItem,
   MenuGroup,
-  MenuGroup as DropdownMenuGroup,
   MenuGroupLabel,
-  MenuGroupLabel as DropdownMenuLabel,
   MenuItem,
-  MenuItem as DropdownMenuItem,
   MenuItemLabel,
   MenuPopup,
-  MenuPopup as DropdownMenuContent,
   MenuRadioGroup,
-  MenuRadioGroup as DropdownMenuRadioGroup,
   MenuRadioItem,
-  MenuRadioItem as DropdownMenuRadioItem,
   MenuRadioItemIndicator,
   MenuSeparator,
-  MenuSeparator as DropdownMenuSeparator,
   MenuShortcut,
-  MenuShortcut as DropdownMenuShortcut,
   MenuSub,
-  MenuSub as DropdownMenuSub,
   MenuSubPopup,
-  MenuSubPopup as DropdownMenuSubContent,
   MenuSubTrigger,
-  MenuSubTrigger as DropdownMenuSubTrigger,
   MenuTrigger,
-  MenuTrigger as DropdownMenuTrigger,
 };

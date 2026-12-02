@@ -54,7 +54,7 @@ import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 import {
   DropdownContext,
   type DropdownContextValue,
-  MenuItem,
+  DropdownItem,
   type MenuItemRenderOptions,
   useControllableOpen,
   useDropdown,
@@ -68,7 +68,7 @@ const shape = shapeMap.rounded;
 
 // -----------------------------------------------------------------------------
 // Panel context, shared by the inline Dropdown and the popup DropdownContent.
-// Defined in menu-item.tsx so MenuItem finds whichever provider wraps it.
+// Defined in menu-item.tsx so DropdownItem finds whichever provider wraps it.
 // -----------------------------------------------------------------------------
 
 export type { DropdownContextValue, MenuItemRenderOptions };
@@ -707,7 +707,7 @@ DropdownContent.displayName = 'DropdownContent';
 //   <DropdownSub>
 //     <DropdownSubTrigger index={2} icon={Palette} label="Theme" />
 //     <DropdownSubContent checkedIndex={theme}>
-//       <MenuItem index={0} label="Light" checked={theme === 0} … />
+//       <DropdownItem index={0} label="Light" checked={theme === 0} … />
 //     </DropdownSubContent>
 //   </DropdownSub>
 //
@@ -752,7 +752,7 @@ const DropdownSubTrigger = forwardRef<HTMLDivElement, DropdownSubTriggerProps>(
     useReportSubmenu(parent.onSubmenuOpenChange, index, open);
     const lit = parent.activeIndex === index;
 
-    // The row renders through the parent's MenuItem, wrapped in the submenu
+    // The row renders through the parent's DropdownItem, wrapped in the submenu
     // trigger primitive instead of a plain item.
     const renderMenuItem = useCallback(
       ({ disabled, label, onActivate, element, children }: MenuItemRenderOptions) => (
@@ -772,7 +772,7 @@ const DropdownSubTrigger = forwardRef<HTMLDivElement, DropdownSubTriggerProps>(
 
     return (
       <DropdownContext.Provider value={ctx}>
-        <MenuItem ref={ref} index={index} {...props} />
+        <DropdownItem ref={ref} index={index} {...props} />
       </DropdownContext.Provider>
     );
   },
