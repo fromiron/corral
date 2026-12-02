@@ -3,7 +3,7 @@ import { outputSources } from '@corral/core';
 import { useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { Button, KitInputField, KitInputGroup, Select } from '../components/index.ts';
+import { Button, InputField, InputGroup, Select } from '../components/index.ts';
 import type { EditorStore } from '../editor/store.ts';
 import { X } from '../icons.ts';
 import { patchNode, replaceOutputSource } from './commands.ts';
@@ -114,9 +114,9 @@ export function OutputSources({ editor, output }: { editor: EditorStore; output:
       {open ? (
         <div className="grid gap-1.5">
           {adding ? (
-            <KitInputGroup>
-              <KitInputField index={0} label={ti('inputName')} value={name} onChange={setName} />
-            </KitInputGroup>
+            <InputGroup>
+              <InputField index={0} label={ti('inputName')} value={name} onChange={setName} />
+            </InputGroup>
           ) : null}
           <label htmlFor={pickerId}>{t('sourceFor', { name })}</label>
           <Select

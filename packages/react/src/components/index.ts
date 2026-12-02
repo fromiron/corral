@@ -261,15 +261,10 @@ export { Timeline } from './Timeline.tsx';
 export { UsageInspector } from './UsageInspector.tsx';
 export {
   Accordion,
-  Accordion as KitAccordion,
   AccordionContent,
-  AccordionContent as KitAccordionContent,
   AccordionGroup,
-  AccordionGroup as KitAccordionGroup,
   AccordionItem,
-  AccordionItem as KitAccordionItem,
   AccordionTrigger,
-  AccordionTrigger as KitAccordionTrigger,
 } from './ui/accordion.tsx';
 export * from './ui/badge.tsx';
 export {
@@ -291,13 +286,11 @@ export {
   CardMedia,
   CardTitle,
 } from './ui/card.tsx';
-export { ChatMessage as KitChatMessage } from './ui/chat-message.tsx';
+export { ChatMessage } from './ui/chat-message.tsx';
 export * from './ui/checkbox.tsx';
 export {
   CheckboxGroup,
-  CheckboxGroup as KitCheckboxGroup,
   CheckboxItem,
-  CheckboxItem as KitCheckboxItem,
 } from './ui/checkbox-group.tsx';
 export {
   ColorPicker,
@@ -335,9 +328,7 @@ export {
 } from './ui/input-copy.tsx';
 export {
   InputField,
-  InputField as KitInputField,
   InputGroup,
-  InputGroup as KitInputGroup,
 } from './ui/input-group.tsx';
 export {
   InputMessage,
@@ -351,9 +342,7 @@ export * from './ui/popover.tsx';
 export * from './ui/preview-cards.tsx';
 export {
   RadioGroup,
-  RadioGroup as KitRadioGroup,
   RadioItem,
-  RadioItem as KitRadioItem,
 } from './ui/radio-group.tsx';
 export * from './ui/scroll-area.tsx';
 export * from './ui/select.tsx';
@@ -362,21 +351,15 @@ export * from './ui/sidebar.tsx';
 export * from './ui/skeleton.tsx';
 export { Slider, type SliderProps } from './ui/slider.tsx';
 export * from './ui/splitter.tsx';
-export { Switch, Switch as KitSwitch } from './ui/switch.tsx';
+export { Switch } from './ui/switch.tsx';
 export * from './ui/tab-strip.ts';
 export {
   Table,
-  Table as KitTable,
   TableBody,
-  TableBody as KitTableBody,
   TableCell,
-  TableCell as KitTableCell,
   TableHead,
-  TableHead as KitTableHead,
   TableHeader,
-  TableHeader as KitTableHeader,
   TableRow,
-  TableRow as KitTableRow,
 } from './ui/table.tsx';
 export {
   TabItem,

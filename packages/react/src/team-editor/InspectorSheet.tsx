@@ -16,13 +16,13 @@ import { type ReactNode, useId, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
   Button,
   Checkbox,
   Input,
-  KitAccordion,
-  KitAccordionContent,
-  KitAccordionItem,
-  KitAccordionTrigger,
   Menu,
   MenuItem,
   MenuPopup,
@@ -457,9 +457,9 @@ export function InspectorSheet({
             {...batch}
           />
         </Field>
-        <KitAccordion className="w-full">
-          <KitAccordionItem value="limits">
-            <KitAccordionTrigger>
+        <Accordion className="w-full">
+          <AccordionItem value="limits">
+            <AccordionTrigger>
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
                 <span>{f('limits')}</span>
                 <span className="text-muted-foreground">
@@ -469,15 +469,15 @@ export function InspectorSheet({
                   })}
                 </span>
               </span>
-            </KitAccordionTrigger>
-            <KitAccordionContent>
+            </AccordionTrigger>
+            <AccordionContent>
               <div className="grid grid-cols-2 gap-3 text-foreground">
                 {limitField('maxDelegationDepth', f('maxDelegationDepth'))}
                 {limitField('maxSpawns', f('maxSpawns'))}
               </div>
-            </KitAccordionContent>
-          </KitAccordionItem>
-        </KitAccordion>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
       </>
     );
   } else if (selection.edge) {

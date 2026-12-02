@@ -6,10 +6,10 @@ import { useStore } from 'zustand';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import {
-  KitAccordion as Accordion,
-  KitAccordionContent as AccordionContent,
-  KitAccordionItem as AccordionItem,
-  KitAccordionTrigger as AccordionTrigger,
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
   Button,
   Card,
   CardAction,

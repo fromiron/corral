@@ -6,9 +6,9 @@ import {
   Button,
   Checkbox,
   Input,
-  KitRadioGroup,
-  KitRadioItem,
-  KitSwitch,
+  RadioGroup,
+  RadioItem,
+  Switch,
   Textarea,
 } from '../components/index.ts';
 import { ModelSelect, profileChoices } from '../components/ModelSelect.tsx';
@@ -72,7 +72,7 @@ export function SharedOutriderSettings({
     return (
       <fieldset className="grid gap-2">
         <legend className="text-caption">{t(ask ? 'scope' : 'watches')}</legend>
-        <KitRadioGroup
+        <RadioGroup
           className="w-full"
           aria-label={t(ask ? 'scope' : 'watches')}
           value={scope.kind}
@@ -82,9 +82,9 @@ export function SharedOutriderSettings({
             }
           }}
         >
-          <KitRadioItem index={0} value="all" label={t('all')} />
-          <KitRadioItem index={1} value="selected" label={t('selected')} />
-        </KitRadioGroup>
+          <RadioItem index={0} value="all" label={t('all')} />
+          <RadioItem index={1} value="selected" label={t('selected')} />
+        </RadioGroup>
         <ul aria-label={t('workers')} className="grid gap-1 text-caption">
           {targets.map((target) => {
             const checked = selected?.includes(target.nodeId) ?? false;
@@ -166,7 +166,7 @@ export function SharedOutriderSettings({
       </label>
       {scopeField(value.targets, true, (targets) => setValue({ ...value, targets }))}
       <div className="grid gap-1">
-        <KitSwitch
+        <Switch
           label={t('artifactReview')}
           checked={value.artifactReview === true}
           onToggle={() => {

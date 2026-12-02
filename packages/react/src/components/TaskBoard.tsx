@@ -9,12 +9,12 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-  KitTable,
-  KitTableBody,
-  KitTableCell,
-  KitTableHead,
-  KitTableHeader,
-  KitTableRow,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from './index.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
@@ -51,30 +51,30 @@ export function TaskBoard({
         {tasks.length === 0 ? (
           <p className="text-muted-foreground">{t('empty')}</p>
         ) : (
-          <KitTable>
-            <KitTableHeader>
-              <KitTableRow>
-                <KitTableHead>{t('task')}</KitTableHead>
-                <KitTableHead>{t('owner')}</KitTableHead>
-                <KitTableHead>{t('startedBy')}</KitTableHead>
-                <KitTableHead>{t('status')}</KitTableHead>
-                <KitTableHead>{t('submitted')}</KitTableHead>
-              </KitTableRow>
-            </KitTableHeader>
-            <KitTableBody>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('task')}</TableHead>
+                <TableHead>{t('owner')}</TableHead>
+                <TableHead>{t('startedBy')}</TableHead>
+                <TableHead>{t('status')}</TableHead>
+                <TableHead>{t('submitted')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {tasks.map((task, index) => {
                 const execution = executionOfTask(task.taskId);
                 const parent = execution?.parentExecutionId
                   ? projection.executions[execution.parentExecutionId]
                   : undefined;
                 return (
-                  <KitTableRow
+                  <TableRow
                     key={task.taskId}
                     index={index}
                     className="align-top"
                     data-testid={`task-${task.taskId}`}
                   >
-                    <KitTableCell>
+                    <TableCell>
                       {labelOf(task.nodeId)}
                       {execution?.item ? (
                         <span className="block text-muted-foreground">
@@ -82,16 +82,16 @@ export function TaskBoard({
                         </span>
                       ) : null}
                       <span className="block font-mono text-muted-foreground">{task.taskId}</span>
-                    </KitTableCell>
-                    <KitTableCell>
+                    </TableCell>
+                    <TableCell>
                       {roleOf(task.roleId)}
                       {task.attemptCount > 1 ? (
                         <span className="block text-muted-foreground">
                           {t('attempts', { count: task.attemptCount })}
                         </span>
                       ) : null}
-                    </KitTableCell>
-                    <KitTableCell>
+                    </TableCell>
+                    <TableCell>
                       {parent ? (
                         <a href={`#execution-${parent.executionId}`} className="underline">
                           {labelOf(parent.nodeId)}
@@ -99,11 +99,11 @@ export function TaskBoard({
                       ) : (
                         <span className="text-muted-foreground">{t('graph')}</span>
                       )}
-                    </KitTableCell>
-                    <KitTableCell>
+                    </TableCell>
+                    <TableCell>
                       <StatusBadge status={task.status} />
-                    </KitTableCell>
-                    <KitTableCell>
+                    </TableCell>
+                    <TableCell>
                       <div className="flex flex-wrap gap-1">
                         {task.submittedArtifactVersionIds.map((id) => (
                           <Button
@@ -117,12 +117,12 @@ export function TaskBoard({
                           </Button>
                         ))}
                       </div>
-                    </KitTableCell>
-                  </KitTableRow>
+                    </TableCell>
+                  </TableRow>
                 );
               })}
-            </KitTableBody>
-          </KitTable>
+            </TableBody>
+          </Table>
         )}
       </CardContent>
     </Card>

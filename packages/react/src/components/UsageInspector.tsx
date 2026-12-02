@@ -9,14 +9,14 @@ import type { RunSessionStore } from '../run/session.ts';
 import { usageByAgent } from '../run/usage-by-agent.ts';
 import { reportedInput } from '../run/usage-input.ts';
 import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-  KitAccordion,
-  KitAccordionContent,
-  KitAccordionItem,
-  KitAccordionTrigger,
   Table,
   TableBody,
   TableCell,
@@ -209,10 +209,10 @@ export function UsageInspector({
           </Table>
         ) : null}
         {calls.length + others.length > 0 ? (
-          <KitAccordion type="multiple" className="w-full">
-            <KitAccordionItem value="requests">
-              <KitAccordionTrigger>{t('byRequest')}</KitAccordionTrigger>
-              <KitAccordionContent>
+          <Accordion type="multiple" className="w-full">
+            <AccordionItem value="requests">
+              <AccordionTrigger>{t('byRequest')}</AccordionTrigger>
+              <AccordionContent>
                 <ul className="mt-1 flex flex-col gap-1">
                   {calls.map((call, index) => {
                     const output = call.usage?.outputTokens ?? null;
@@ -254,9 +254,9 @@ export function UsageInspector({
                     </li>
                   ))}
                 </ul>
-              </KitAccordionContent>
-            </KitAccordionItem>
-          </KitAccordion>
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
         ) : null}
       </CardContent>
     </Card>
