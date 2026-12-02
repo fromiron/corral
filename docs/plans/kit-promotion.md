@@ -27,4 +27,19 @@
 
 ## 다음
 
-2단계: adapter마다 킷 원본과 무엇이 다른지(옛 이름의 매핑, Corral이 더한 동작과 모양) 표로 정리하고, 그 차이를 킷 컴포넌트에 흡수한 뒤 호출부를 킷 이름으로 바꾼다. 화면 비교에서 바뀐 요소마다 이유를 적는다.
+2단계. 두 벌인 것과 쓰는 파일 수(2026-12-02, 킷 폴더 밖):
+
+| 컴포넌트 | adapter API를 쓰는 파일 | 킷 이름(`Kit…` 등)을 쓰는 파일 | adapter가 더한 것 |
+|---|---:|---:|---|
+| Button | 211 | 9 | 옛 variant·size 이름, 밀도를 따르는 크기, 아이콘 크기, 파괴적·경고·미디어 색, 여러 줄 |
+| Dialog | 48 | 2 | shadcn식 하위 컴포넌트 |
+| Select | 49 | 0 | 옵션 목록 API |
+| Tooltip | 47 | 0 | |
+| Menu(킷 Dropdown) | 23 | 0 | Base UI 메뉴 다리(410줄) |
+| Popover | 17 | 0 | |
+| Checkbox | 14 | 1 | |
+| Badge | 9 | 18 | |
+| Card | 6 | 6 | |
+| ScrollArea | 4 | 0 | |
+
+Button부터: adapter의 동작을 킷 Button(`components/ui/button.tsx`)에 흡수하고 옛 이름 약 30곳을 킷 이름으로 바꾼다. 나머지도 컴포넌트마다 같은 방식으로 하고, 매번 화면 비교로 바뀐 요소를 확인한다. adapter가 아닌 Corral 부품(input, textarea, skeleton, side-panel-frame, splitter, tabs-closable, preview-cards)은 `components/ui`로 옮기기만 한다.
