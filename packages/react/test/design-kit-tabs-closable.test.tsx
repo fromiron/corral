@@ -8,7 +8,7 @@ import {
   type TabsClosableHandle,
   TabsClosablePanel,
   type TabsClosableTab,
-} from '../src/adapters/tabs-closable.tsx';
+} from '../src/components/ui/tabs-closable.tsx';
 
 // session-panel.md: arrows move the focus only, Enter and Space select, Delete closes the focused
 // tab, a middle click closes, and each close control is named after its tab. Overflow needs a

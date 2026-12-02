@@ -14,15 +14,15 @@ import {
   useRef,
   useState,
 } from 'react';
-import { DrawnCheck } from '../components/agent/agent-primitives.tsx';
-import { FluidHoverHighlight } from '../components/ui/fluid-hover-highlight.tsx';
-import { useFluidHover, useRegisterFluidHoverItem } from '../hooks/use-fluid-hover.ts';
-import { focusRing } from '../lib/focus.ts';
-import { fontWeights } from '../lib/font-weight.ts';
-import { useShape } from '../lib/shape-context.tsx';
-import { spring } from '../lib/springs.ts';
-import { useSurface } from '../lib/surface-context.tsx';
-import { cn } from './utils.ts';
+import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
+import { focusRing } from '../../lib/focus.ts';
+import { fontWeights } from '../../lib/font-weight.ts';
+import { useShape } from '../../lib/shape-context.tsx';
+import { spring } from '../../lib/springs.ts';
+import { useSurface } from '../../lib/surface-context.tsx';
+import { cn } from '../../lib/utils.ts';
+import { DrawnCheck } from '../agent/agent-primitives.tsx';
+import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 
 // -----------------------------------------------------------------------------
 // One choice among cards that each show a picture of the option above its name

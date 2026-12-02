@@ -26,7 +26,7 @@ vi.mock('@corral/react/components', async (importOriginal) => ({
     <button {...props}>{children}</button>
   ),
   Dialog: ({ children }: any) => <div>{children}</div>,
-  DialogPopup: ({ children }: any) => <div role="dialog">{children}</div>,
+  DialogContent: ({ children }: any) => <div role="dialog">{children}</div>,
   DialogTitle: ({ children }: any) => <h2>{children}</h2>,
   DialogDescription: ({ children }: any) => <p>{children}</p>,
   DialogHeader: ({ children }: any) => <div>{children}</div>,

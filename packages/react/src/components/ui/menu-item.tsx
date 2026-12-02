@@ -25,14 +25,14 @@ import { cn } from '../../lib/utils.ts';
 const shape = shapeMap.rounded;
 
 // -----------------------------------------------------------------------------
-// Dropdown context — defined here so MenuItem stays primitive-free;
+// Dropdown context — defined here so DropdownItem stays primitive-free;
 // dropdown.tsx re-exports useDropdown.
 // -----------------------------------------------------------------------------
 
-/** What MenuItem hands the popup's primitive wrapper: the styled row
+/** What DropdownItem hands the popup's primitive wrapper: the styled row
  *  `element` and its `children`, wrapped in the dropdown's Item primitive. */
 export interface MenuItemRenderOptions {
-  /** Radio-style option (boolean `checked` on MenuItem) vs plain action item. */
+  /** Radio-style option (boolean `checked` on DropdownItem) vs plain action item. */
   radio: boolean;
   /** Checkbox-style option in a multiple-selection dropdown; beats `radio`. */
   checkbox: boolean;
@@ -60,7 +60,7 @@ export interface DropdownContextValue {
   /** True inside a Menu popup, where the primitive owns roles and activation. */
   inMenu?: boolean;
   /** Popup-only: wraps the styled div in the menu-item primitive. Absent in
-   *  the inline panel, where MenuItem renders its own menuitem div. */
+   *  the inline panel, where DropdownItem renders its own menuitem div. */
   renderMenuItem?: (opts: MenuItemRenderOptions) => ReactElement;
   /** Popup-only: keeps a sub-trigger row lit while its submenu is open. */
   onSubmenuOpenChange?: (index: number, open: boolean) => void;
@@ -98,7 +98,7 @@ export function useControllableOpen(
   return [open, setOpen] as const;
 }
 
-export interface MenuItemProps extends HTMLAttributes<HTMLDivElement> {
+export interface DropdownItemProps extends HTMLAttributes<HTMLDivElement> {
   /** Optional leading icon; omitted, no icon column is reserved. */
   icon?: IconComponent;
   label: string;
@@ -117,7 +117,7 @@ export interface MenuItemProps extends HTMLAttributes<HTMLDivElement> {
   closeOnClick?: boolean;
 }
 
-const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
+const DropdownItem = forwardRef<HTMLDivElement, DropdownItemProps>(
   (
     {
       icon: Icon,
@@ -325,7 +325,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
   },
 );
 
-MenuItem.displayName = 'MenuItem';
+DropdownItem.displayName = 'DropdownItem';
 
-export { MenuItem };
-export default MenuItem;
+export { DropdownItem };
+export default DropdownItem;

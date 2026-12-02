@@ -8,8 +8,8 @@ import {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   Input,
 } from '@corral/react/components';
@@ -279,7 +279,7 @@ export function RefactorActions({
           if (!open) cancel();
         }}
       >
-        <DialogPopup className="flex max-w-lg flex-col gap-3 p-6" showCloseButton={false}>
+        <DialogContent className="flex max-w-lg flex-col gap-3 p-6" showCloseButton={false}>
           <DialogTitle>{t('rename')}</DialogTitle>
           <DialogDescription>{t('savedOnly')}</DialogDescription>
           {renaming ? (
@@ -316,7 +316,7 @@ export function RefactorActions({
               {t('previewRename')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

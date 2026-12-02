@@ -54,24 +54,13 @@ const badgeVariants = cva('inline-flex items-center whitespace-nowrap', {
   },
 });
 
-type BadgeSizeCanonical = 'default' | 'compact';
-
-/** The two-size scale plus aliases kept for backward compatibility
- *  (sm → compact; md/lg → default). */
-type BadgeSize = BadgeSizeCanonical | 'sm' | 'md' | 'lg';
-
-const legacySizeAliases: Partial<Record<BadgeSize, BadgeSizeCanonical>> = {
-  sm: 'compact',
-  md: 'default',
-  lg: 'default',
-};
+type BadgeSize = 'default' | 'compact';
 
 interface BadgeProps
   extends Omit<HTMLAttributes<HTMLSpanElement>, 'color'>,
     Omit<VariantProps<typeof badgeVariants>, 'size'> {
   color?: BadgeColor;
-  /** Omitted, the badge follows the surrounding SizeProvider. Legacy
-   *  sm/md/lg values still resolve. */
+  /** Omitted, the badge follows the surrounding SizeProvider. */
   size?: BadgeSize;
 }
 
@@ -81,13 +70,8 @@ const Badge = forwardRef<HTMLSpanElement, BadgeProps>(
     ref,
   ) => {
     const shape = useShape();
-    // Size: explicit prop (aliases mapped) > surrounding SizeProvider > default.
     const contextSize = useSizeVariant();
-    const size: BadgeSizeCanonical = sizeProp
-      ? (legacySizeAliases[sizeProp] ?? (sizeProp as BadgeSizeCanonical))
-      : contextSize === 'compact'
-        ? 'compact'
-        : 'default';
+    const size: BadgeSize = sizeProp ? sizeProp : contextSize === 'compact' ? 'compact' : 'default';
     const colorValue = badgeColors[color];
     const isSolid = variant === 'solid';
     const dotSize = size === 'compact' ? 6 : 7;
@@ -109,6 +93,7 @@ const Badge = forwardRef<HTMLSpanElement, BadgeProps>(
     return (
       <span
         ref={ref}
+        data-slot="badge"
         className={cn(badgeVariants({ variant, size }), shape.item, className)}
         style={{ ...colorStyle, ...style }}
         {...props}

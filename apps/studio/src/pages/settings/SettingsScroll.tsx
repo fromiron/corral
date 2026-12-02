@@ -15,9 +15,9 @@ export function SettingsScroll({
 }) {
   return (
     <ScrollArea
-      className={cn('-my-1', className)}
-      radius="none"
-      viewportClassName="py-1 [&>div]:!block [&>div]:!min-w-0"
+      orientation="both"
+      className={cn('size-full min-h-0 rounded-none -my-1', className)}
+      viewportClassName="scroll-py-2 py-1 [&>div]:!block [&>div]:!min-w-0"
     >
       {children}
     </ScrollArea>

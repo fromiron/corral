@@ -5,7 +5,7 @@ import type { UseFluidHoverReturn } from '../../hooks/use-fluid-hover.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { useSize } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
-import type { MenuItemProps } from './menu-item.tsx';
+import type { DropdownItemProps } from './menu-item.tsx';
 
 // Submenus inside a dropdown popup.
 //
@@ -22,7 +22,10 @@ export const SUBMENU_SIDE_OFFSET = 6;
  *  lines up with the trigger row. */
 export const SUBMENU_ALIGN_OFFSET = -4;
 
-export type DropdownSubTriggerProps = Omit<MenuItemProps, 'checked' | 'onSelect' | 'closeOnClick'>;
+export type DropdownSubTriggerProps = Omit<
+  DropdownItemProps,
+  'checked' | 'onSelect' | 'closeOnClick'
+>;
 
 const ROW_SELECTOR = '[data-fluid-hover-index]';
 

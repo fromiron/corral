@@ -220,11 +220,11 @@ function RouteSummary({
       <PopoverTrigger
         render={
           <Button
-            variant="ghost-muted"
-            size="sm-multiline"
+            variant="ghost"
+            size="compact"
             data-testid="reasoning-summary"
             title={resolution.preparationId}
-            className="text-caption text-muted-foreground"
+            className="h-auto min-h-7 whitespace-normal text-caption text-muted-foreground"
           />
         }
       >

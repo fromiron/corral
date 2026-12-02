@@ -10,8 +10,8 @@ import {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Input,
@@ -385,7 +385,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
               ? (['continue', 'next', 'stepIn', 'stepOut'] as const).map((kind) => (
                   <Button
                     key={kind}
-                    variant={kind === 'continue' ? 'default' : 'outline'}
+                    variant={kind === 'continue' ? 'primary' : 'tertiary'}
                     disabled={busy}
                     onClick={() => void command(kind)}
                   >
@@ -599,7 +599,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
         </p>
       ) : null}
       <Dialog open={review && Boolean(inspected)} onOpenChange={setReview}>
-        <DialogPopup
+        <DialogContent
           showCloseButton={false}
           className="flex max-h-[85dvh] max-w-xl flex-col gap-3 overflow-y-auto p-5"
         >
@@ -693,7 +693,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
               </div>
             </>
           ) : null}
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </section>
   );

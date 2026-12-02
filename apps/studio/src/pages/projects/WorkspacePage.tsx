@@ -13,22 +13,22 @@ import {
 } from '@corral/core';
 import { TermHint } from '@corral/react';
 import {
+  Badge,
   Banner,
   BannerActions,
   BannerTitle,
   Button,
   cn,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   EmptyState,
   fontWeights,
   InputField,
   InputGroup,
-  KitBadge,
   Menu,
   MenuItem,
   MenuPopup,
@@ -174,9 +174,9 @@ export function WorkspacePage() {
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                   <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
                     {archived ? (
-                      <KitBadge variant="dot" size="compact" color="gray">
+                      <Badge variant="dot" size="compact" color="gray">
                         {tp('archived')}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                     <FolderBadge folder={folder} />
                     {inboxItems.length > 0 ? (
@@ -392,9 +392,9 @@ function FolderBadge({ folder }: { folder: Folder }) {
   if (folder.state === 'loading') return null;
   const state = folderState(folder);
   return (
-    <KitBadge variant="dot" size="compact" color={FOLDER_TONE[state]}>
+    <Badge variant="dot" size="compact" color={FOLDER_TONE[state]}>
       {t(state)}
-    </KitBadge>
+    </Badge>
   );
 }
 
@@ -504,7 +504,7 @@ function ProjectMenu({
         </MenuPopup>
       </Menu>
       <Dialog open={editing} onOpenChange={(open) => !open && setEditing(false)}>
-        <DialogPopup>
+        <DialogContent>
           <form onSubmit={submit}>
             <DialogHeader>
               <DialogTitle>{t('rename')}</DialogTitle>
@@ -537,7 +537,7 @@ function ProjectMenu({
               <Button type="submit">{t('save')}</Button>
             </DialogFooter>
           </form>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );
@@ -734,7 +734,7 @@ function NewConversation({
           if (!open && !saving) setDetailsOpen(false);
         }}
       >
-        <DialogPopup initialFocus={startButton} className="w-[min(95vw,560px)]">
+        <DialogContent initialFocus={startButton} className="w-[min(95vw,560px)]">
           <form onSubmit={create} aria-label={t('new')}>
             <DialogHeader>
               <DialogTitle>{tw('newConversation')}</DialogTitle>
@@ -813,7 +813,7 @@ function NewConversation({
               </Button>
             </DialogFooter>
           </form>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );
@@ -966,19 +966,19 @@ function EnvironmentPanel({
                       {session.title}
                     </Link>
                     {copy.state === 'copy' && copy.worktree.missing ? (
-                      <KitBadge variant="dot" size="compact" color="red" className="ml-2">
+                      <Badge variant="dot" size="compact" color="red" className="ml-2">
                         {t('copyMissing')}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                     {copy.state === 'copy' && setupWord(copy.worktree.setup) ? (
-                      <KitBadge
+                      <Badge
                         variant="dot"
                         size="compact"
                         color={SETUP_COLOR[setupWord(copy.worktree.setup) as SetupWord]}
                         className="ml-2"
                       >
                         {tFiles(setupWord(copy.worktree.setup) as SetupWord)}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                   </TableCell>
                   {/* No API reports a copy's location; it is not guessed. */}

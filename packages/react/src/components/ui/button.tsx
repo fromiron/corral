@@ -1,9 +1,12 @@
 'use client';
 
 import { Button as ButtonPrimitive } from '@base-ui/react/button';
+import { mergeProps } from '@base-ui/react/merge-props';
+import { useRender } from '@base-ui/react/use-render';
 import { cva, type VariantProps } from 'class-variance-authority';
 import {
   type ButtonHTMLAttributes,
+  type ComponentProps,
   cloneElement,
   forwardRef,
   isValidElement,
@@ -17,7 +20,7 @@ import { useShape } from '../../lib/shape-context.tsx';
 import { useSizeVariant } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
 
-const buttonVariants = cva(
+const surfaceVariants = cva(
   [
     // whitespace-nowrap: labels never wrap, so tight rows don't squeeze the button.
     'group relative isolate inline-flex items-center justify-center cursor-pointer select-none whitespace-nowrap',
@@ -58,25 +61,13 @@ const buttonVariants = cva(
   },
 );
 
-type ButtonSizeCanonical = 'default' | 'compact' | 'icon' | 'icon-compact';
+type ButtonVariant = 'primary' | 'secondary' | 'tertiary' | 'ghost';
+type ButtonSize = 'default' | 'compact' | 'icon' | 'icon-compact';
+type ButtonTone = 'destructive' | 'warning';
 
-/** The two-size scale plus aliases kept for backward compatibility
- *  (sm → compact; md/lg → default). */
-type ButtonSize = ButtonSizeCanonical | 'sm' | 'md' | 'lg' | 'icon-sm' | 'icon-lg';
-
-const legacySizeAliases: Partial<Record<ButtonSize, ButtonSizeCanonical>> = {
-  sm: 'compact',
-  md: 'default',
-  lg: 'default',
-  'icon-sm': 'icon-compact',
-  'icon-lg': 'icon',
-};
-
-interface ButtonProps
+interface SurfaceProps
   extends ButtonHTMLAttributes<HTMLButtonElement>,
-    Omit<VariantProps<typeof buttonVariants>, 'size'> {
-  /** Omitted, the button follows the surrounding SizeProvider (default 36px,
-   *  compact 28px). Legacy sm/md/lg values still resolve. */
+    Omit<VariantProps<typeof surfaceVariants>, 'size'> {
   size?: ButtonSize;
   /** When true, the given single React-element child becomes the rendered element (slot-style). */
   asChild?: boolean;
@@ -125,7 +116,7 @@ const activeBgVariants: Record<string, string> = {
   ghost: 'bg-active shadow-[0_0_0_1px_var(--active)] group-active:shadow-[0_0_0_0px_var(--active)]',
 };
 
-const Button = forwardRef<HTMLButtonElement, ButtonProps>(
+const ButtonSurface = forwardRef<HTMLButtonElement, SurfaceProps>(
   (
     {
       className,
@@ -165,13 +156,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           ? (children as SlotElement)
           : null;
     const label = asChildElement ? asChildElement.props.children : children;
-    // Size: explicit prop (aliases mapped) > surrounding SizeProvider > default.
-    const contextSize = useSizeVariant();
-    const resolvedSize: ButtonSizeCanonical = size
-      ? (legacySizeAliases[size] ?? (size as ButtonSizeCanonical))
-      : contextSize === 'compact'
-        ? 'compact'
-        : 'default';
+    const resolvedSize = size ?? 'default';
     const isIconOnly = resolvedSize === 'icon' || resolvedSize === 'icon-compact';
     const isCompact = resolvedSize === 'compact' || resolvedSize === 'icon-compact';
     const iconSize = isCompact ? 14 : 16;
@@ -250,7 +235,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     );
 
     const rootClassName = cn(
-      buttonVariants({
+      surfaceVariants({
         variant,
         size: resolvedSize,
         iconLeft: !isIconOnly && !!LeadingIcon,
@@ -288,7 +273,105 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   },
 );
 
-Button.displayName = 'Button';
+ButtonSurface.displayName = 'ButtonSurface';
 
-export type { ButtonProps, ButtonSize };
+function toneClass(tone: ButtonTone | undefined, variant: ButtonVariant) {
+  if (tone === 'destructive')
+    return variant === 'primary'
+      ? '[--foreground:var(--destructive)] [--background:var(--destructive-contrast)]'
+      : 'text-destructive-foreground hover:text-destructive-foreground';
+  if (tone === 'warning') return 'text-warning-foreground hover:text-warning-foreground';
+  return undefined;
+}
+
+function resolveSize(size: ButtonSize | undefined, scope: 'default' | 'compact'): ButtonSize {
+  if (size === undefined) return scope;
+  if (size === 'icon') return scope === 'compact' ? 'icon-compact' : 'icon';
+  return size;
+}
+
+interface ButtonProps extends useRender.ComponentProps<'button'> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  tone?: ButtonTone;
+  loading?: boolean;
+  leadingIcon?: IconComponent;
+  trailingIcon?: IconComponent;
+  active?: boolean;
+  /** The single child element is rendered as the button, with the button's look. */
+  asChild?: boolean;
+  /** Accepted for Base UI parity and ignored. */
+  nativeButton?: boolean;
+}
+
+function Button({
+  className,
+  variant = 'primary',
+  size,
+  tone,
+  render,
+  asChild = false,
+  loading = false,
+  leadingIcon,
+  trailingIcon,
+  active,
+  nativeButton: _nativeButton,
+  children,
+  ...props
+}: ButtonProps) {
+  const resolved = resolveSize(size, useSizeVariant() === 'compact' ? 'compact' : 'default');
+  const slot = asChild && isValidElement(children) ? children : undefined;
+  const defaultProps = {
+    className: cn(
+      // Callers pass icons and multi-part labels as children instead of icon slots. Keep the
+      // native control as the hit target, including text in display:contents labels.
+      '[&>span]:pointer-events-none [&>span:last-child>span]:contents [&_svg]:shrink-0 [&_svg]:pointer-events-none',
+      resolved === 'compact' || resolved === 'icon-compact'
+        ? "[&_svg:not([class*='size-'])]:size-3.5"
+        : "[&_svg:not([class*='size-'])]:size-4",
+      toneClass(tone, variant),
+      className,
+    ),
+    'data-slot': 'button',
+    'data-size': resolved,
+    type: render || slot ? undefined : ('button' as const),
+  };
+  const element = useRender({
+    defaultTagName: 'button',
+    props: mergeProps<'button'>(
+      defaultProps,
+      slot ? props : { ...props, children },
+      loading ? { disabled: true } : {},
+    ),
+    render: render ?? (slot as ReactElement | undefined),
+  }) as ReactElement<ComponentProps<'button'>>;
+  return (
+    <ButtonSurface
+      variant={variant}
+      size={resolved}
+      render={element}
+      ref={element.props.ref}
+      loading={loading}
+      leadingIcon={leadingIcon}
+      trailingIcon={trailingIcon}
+      active={active}
+    />
+  );
+}
+
+function buttonVariants({
+  variant = 'primary',
+  size = 'default',
+  tone,
+  className,
+}: {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  tone?: ButtonTone;
+  className?: string;
+} = {}) {
+  return cn(surfaceVariants({ variant, size }), toneClass(tone, variant), className);
+}
+
+export type { ButtonProps, ButtonSize, ButtonTone, ButtonVariant };
 export { Button, buttonVariants };

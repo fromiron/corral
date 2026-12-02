@@ -203,7 +203,7 @@ export function TerminalScreen({
             <span>{t('disconnected')}</span>
             <span aria-hidden="true">·</span>
             <Button
-              variant="link"
+              variant="ghost"
               disabled={entry.busy}
               onClick={() => run(() => store.reconnect(terminalId))}
             >

@@ -3,11 +3,11 @@ import type { CorralSummary } from '@corral/core';
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   fontWeights,
 } from '@corral/react/components';
@@ -44,7 +44,7 @@ export function MaterialsDialog({
   const materialMessages = useTranslations('Materials');
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup>
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{materialMessages('attachPlaceholder')}</DialogTitle>
           <DialogDescription>{materialMessages('hint')}</DialogDescription>
@@ -64,7 +64,7 @@ export function MaterialsDialog({
             />
           ) : null}
         </DialogPanel>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }
@@ -101,7 +101,7 @@ export function ModelsDialog({
   const navigation = useSettingsNavigation();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup>
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{tc('models.title')}</DialogTitle>
           <DialogDescription>
@@ -141,7 +141,7 @@ export function ModelsDialog({
             </Button>
           ) : null}
         </DialogFooter>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }
@@ -161,7 +161,7 @@ export function StopRunDialog({
   useModalConfirmation(open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup>
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{tr('cancelRunQuestion')}</DialogTitle>
           <DialogDescription>
@@ -173,7 +173,8 @@ export function StopRunDialog({
             {tr('keepRunning')}
           </Button>
           <Button
-            variant="destructive"
+            variant="primary"
+            tone="destructive"
             onClick={() => {
               onOpenChange(false);
               onConfirm();
@@ -182,7 +183,7 @@ export function StopRunDialog({
             {tr('confirmCancelRun')}
           </Button>
         </DialogFooter>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

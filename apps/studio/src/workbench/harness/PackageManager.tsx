@@ -4,9 +4,9 @@ import {
   Button,
   Collapse,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogPopup,
   DialogTitle,
   DisclosureChevron,
   focusRingInset,
@@ -255,7 +255,7 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
             void closeAdding(details.event);
           }}
         >
-          <DialogPopup size="lg" className="overflow-hidden" finalFocus={add}>
+          <DialogContent size="lg" className="overflow-hidden" finalFocus={add}>
             <form
               className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
               onSubmit={(event) => {
@@ -277,7 +277,11 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
               <DialogHeader>
                 <DialogTitle>{t('add')}</DialogTitle>
               </DialogHeader>
-              <ScrollArea scrollFade className="-m-1 h-auto w-[calc(100%+0.5rem)]">
+              <ScrollArea
+                orientation="both"
+                scrollFade
+                className="size-full min-h-0 rounded-[inherit] -m-1 h-auto w-[calc(100%+0.5rem)]"
+              >
                 <div className="p-1">
                   {review ? (
                     <ReviewedCopy review={review} />
@@ -382,7 +386,7 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
                 </DialogFooter>
               </div>
             </form>
-          </DialogPopup>
+          </DialogContent>
         </Dialog>
       ) : null}
       {confirmation.dialog}
@@ -458,7 +462,7 @@ function PackageRow({
             {item.resource.version}
           </span>
           {untrusted ? (
-            <Badge id={trust} variant="warning" className="shrink-0">
+            <Badge id={trust} color="amber" className="shrink-0">
               {t('untrusted')}
             </Badge>
           ) : null}
@@ -527,7 +531,8 @@ function PackageRow({
                 </Button>
               )}
               <Button
-                variant="destructive-outline"
+                variant="tertiary"
+                tone="destructive"
                 size="compact"
                 className="ml-auto"
                 disabled={busy}

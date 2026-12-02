@@ -4,7 +4,7 @@ import {
   Button,
   Checkbox,
   Dialog,
-  DialogPopup,
+  DialogContent,
   DialogTitle,
   Select,
   Textarea,
@@ -158,7 +158,7 @@ export function MarkdownAgentImport({
         </span>
       ) : null}
       <Dialog open={open} onOpenChange={(next) => !next && close()}>
-        <DialogPopup
+        <DialogContent
           aria-label={text('Import a callable agent', '위임할 에이전트 가져오기')}
           showCloseButton={false}
           finalFocus={finalFocus}
@@ -443,7 +443,7 @@ export function MarkdownAgentImport({
               {text('Add to Corral', 'Corral에 추가')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

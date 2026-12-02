@@ -1,7 +1,7 @@
 import {
   Button,
   Dialog,
-  DialogPopup,
+  DialogContent,
   Select,
   SidebarProvider,
   Tooltip,
@@ -88,11 +88,10 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
         if (!open) navigation.close?.();
       }}
     >
-      <DialogPopup
+      <DialogContent
         data-settings-dialog
         aria-label={t('title')}
         className="settings-dialog flex h-[min(820px,90dvh)] w-[min(1120px,94vw)] max-w-none flex-col overflow-hidden p-0 max-sm:h-[100dvh] max-sm:w-full max-sm:rounded-none"
-        bottomStickOnMobile={false}
         showCloseButton={false}
         initialFocus={() => {
           const active = document.querySelector<HTMLElement>(
@@ -147,7 +146,7 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
           </div>
         </SidebarProvider>
         <SettingsLeavePrompt />
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

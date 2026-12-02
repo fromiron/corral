@@ -22,7 +22,7 @@ import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'rea
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import {
-  KitButton as Button,
+  Button,
   Collapse,
   Input,
   KitAccordion,

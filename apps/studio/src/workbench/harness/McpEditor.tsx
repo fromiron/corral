@@ -7,8 +7,8 @@ import {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   Input,
   Select,
@@ -164,7 +164,7 @@ export function McpEditor({
         if (!open) close();
       }}
     >
-      <DialogPopup className="max-w-2xl p-6" showCloseButton={false}>
+      <DialogContent className="max-w-2xl p-6" showCloseButton={false}>
         <DialogTitle>{t(server ? 'editMcp' : 'addMcp')}</DialogTitle>
         <DialogDescription>{t('authChanged')}</DialogDescription>
         <form
@@ -338,7 +338,7 @@ export function McpEditor({
             </div>
           </fieldset>
         </form>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

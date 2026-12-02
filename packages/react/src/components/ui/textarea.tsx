@@ -4,8 +4,8 @@ import { Field as FieldPrimitive } from '@base-ui/react/field';
 import { mergeProps } from '@base-ui/react/merge-props';
 import type * as React from 'react';
 
-import { useSizeVariant } from '../lib/size-context.tsx';
-import { cn } from './utils.ts';
+import { useSizeVariant } from '../../lib/size-context.tsx';
+import { cn } from '../../lib/utils.ts';
 
 type TextareaProps = React.ComponentProps<'textarea'> & {
   size?: 'sm' | 'compact' | 'default' | 'lg' | number;

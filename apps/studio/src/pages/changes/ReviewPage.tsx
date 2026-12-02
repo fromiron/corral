@@ -17,8 +17,8 @@ import {
   Button,
   cn,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Input,
@@ -1801,7 +1801,7 @@ export function DecisionPanel({
           if (!open) setRevertTarget(null);
         }}
       >
-        <DialogPopup showCloseButton={false} bottomStickOnMobile={false}>
+        <DialogContent showCloseButton={false}>
           <DialogTitle>{t('confirmRevert')}</DialogTitle>
           <DialogDescription>{t('confirmRevertNote')}</DialogDescription>
           <ul className="my-3 max-h-48 list-none overflow-y-auto p-0 font-mono text-caption">
@@ -1831,7 +1831,7 @@ export function DecisionPanel({
               {t('confirmRevert')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );
@@ -1855,7 +1855,7 @@ function ProvenanceMark({
 }) {
   const t = useTranslations('Files');
   return (
-    <Badge size="sm" variant="secondary" title={t(`provenance.${provenance}`)}>
+    <Badge size="compact" title={t(`provenance.${provenance}`)}>
       {t(`provenanceMark.${provenance}`)}
     </Badge>
   );

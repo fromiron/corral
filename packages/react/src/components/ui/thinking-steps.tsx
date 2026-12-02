@@ -525,7 +525,7 @@ function ThinkingStepSource({
         filter: { ...tween.fast, delay },
       }}
     >
-      <Badge variant="solid" size="sm" color={color} className={className}>
+      <Badge variant="solid" size="compact" color={color} className={className}>
         {children}
       </Badge>
     </motion.span>

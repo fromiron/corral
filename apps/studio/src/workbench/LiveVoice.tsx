@@ -8,8 +8,8 @@ import type {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   Select,
   Tooltip,
@@ -116,7 +116,7 @@ export function LiveVoice({
           if (!value) void runtime.current?.stop();
         }}
       >
-        <DialogPopup className="max-w-lg overflow-y-auto p-6" finalFocus={trigger}>
+        <DialogContent className="max-w-lg overflow-y-auto p-6" finalFocus={trigger}>
           <DialogTitle>{t('title')}</DialogTitle>
           <DialogDescription>{t('description')}</DialogDescription>
           <div className="mt-4 flex flex-col gap-3 text-ui">
@@ -218,7 +218,7 @@ export function LiveVoice({
               ))}
             </div>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

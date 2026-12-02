@@ -109,7 +109,8 @@ export function RunActions({
           {t('keepRunning')}
         </Button>
         <Button
-          variant="destructive"
+          variant="primary"
+          tone="destructive"
           disabled={pending}
           onClick={() => {
             const chosen = shownRun;
@@ -128,7 +129,8 @@ export function RunActions({
   );
   const cancelButton = (
     <Button
-      variant="ghost-destructive"
+      variant="ghost"
+      tone="destructive"
       size={size}
       disabled={pending || projection.status === 'cancelling'}
       onClick={() => {

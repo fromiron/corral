@@ -23,12 +23,12 @@ import {
   useStudioStores,
 } from '@corral/react';
 import {
+  Badge,
   Banner,
   BannerActions,
   BannerTitle,
   Button,
   fontWeights,
-  KitBadge,
   Menu,
   MenuItem,
   MenuPopup,
@@ -183,9 +183,9 @@ export function TeamDesign({ corralId, sessionId }: { corralId: string; sessionI
       inSession
       workspaceSessionId={sessionId}
       toolbar={
-        <KitBadge size="compact" color="gray">
+        <Badge size="compact" color="gray">
           {te('appliesNextRun')}
-        </KitBadge>
+        </Badge>
       }
     />
   );
@@ -611,17 +611,17 @@ function Editor({
             {saved.record ? t('revisions', { definition: revision }) : t('notSavedYet')}
           </span>
           {fromSession ? (
-            <KitBadge size="compact" color="gray">
+            <Badge size="compact" color="gray">
               {t('appliesNextRun')}
-            </KitBadge>
+            </Badge>
           ) : null}
           {/* A disabled Save already says there is nothing to save; only unsaved work and a
               save in progress show a badge. */}
           <span aria-live="polite">
             {saving || (saved.record && dirty) ? (
-              <KitBadge size="compact" color="amber">
+              <Badge size="compact" color="amber">
                 {saving ? c('saving') : c('unsaved')}
-              </KitBadge>
+              </Badge>
             ) : (
               saved.record && <span className="sr-only">{c('saved')}</span>
             )}

@@ -8,6 +8,7 @@ import {
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
 import { PresenceBadge, runPresence } from '@corral/react';
 import {
+  Badge,
   Banner,
   BannerActions,
   BannerTitle,
@@ -15,7 +16,6 @@ import {
   EmptyState,
   fontWeights,
   Input,
-  KitBadge,
   Page,
   SectionLabel,
   Select,
@@ -550,9 +550,9 @@ export function ScheduledPage() {
                           {schedule.title}
                         </button>
                         {kept[schedule.id] ? (
-                          <KitBadge size="compact" color="amber">
+                          <Badge size="compact" color="amber">
                             {t('unsaved')}
-                          </KitBadge>
+                          </Badge>
                         ) : null}
                       </TableCell>
                       <TableCell className="max-md:hidden">{summary(schedule.rule)}</TableCell>
@@ -748,7 +748,7 @@ function ScheduleDetail({
           </Button>
           {confirming ? (
             <>
-              <Button variant="destructive-outline" disabled={busy} onClick={onDelete}>
+              <Button variant="tertiary" tone="destructive" disabled={busy} onClick={onDelete}>
                 {t('confirmDelete')}
               </Button>
               <Button
@@ -765,7 +765,8 @@ function ScheduleDetail({
           ) : (
             <Button
               ref={focus.opener}
-              variant="ghost-destructive"
+              variant="ghost"
+              tone="destructive"
               disabled={busy}
               onClick={() => setConfirming(true)}
             >

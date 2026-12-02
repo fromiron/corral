@@ -40,11 +40,11 @@ import {
   AgentTree,
   type AgentTreeLabels,
   type AgentTreeNode,
+  Badge,
   Button,
   cn,
   fontWeights,
   formatClock,
-  KitBadge,
   Select,
 } from './index.ts';
 import { PresenceBadge, usePresenceWord } from './PresenceBadge.tsx';
@@ -669,7 +669,7 @@ export function ExecutionTree({
             outsideFlow: true,
             ...(definition && isSessionAdvisor(definition, execution.nodeId)
               ? {}
-              : { tag: <KitBadge>{adviceText('advisor')}</KitBadge> }),
+              : { tag: <Badge>{adviceText('advisor')}</Badge> }),
           }
         : {}),
       model: model?.modelId ?? execution.modelProfile,

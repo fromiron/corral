@@ -988,7 +988,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
       <Button
         type="button"
         variant="primary"
-        size="icon-sm"
+        size="icon-compact"
         onClick={buttonMode === 'stop' ? handleStop : handleSend}
         disabled={buttonMode === 'stop' ? disabled : !canSend}
         aria-label={buttonLabel}

@@ -1,6 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { SidePanelFrame, type SidePanelPresentation } from '../src/adapters/side-panel-frame.tsx';
+import {
+  SidePanelFrame,
+  type SidePanelPresentation,
+} from '../src/components/ui/side-panel-frame.tsx';
 
 // session-panel.md: with reduced motion, the panel's state changes happen at once. Motion reads
 // the preference on its first use in this file, so it is set before anything renders.

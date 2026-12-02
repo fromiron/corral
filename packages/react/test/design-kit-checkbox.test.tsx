@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { Checkbox } from '../src/adapters/checkbox.tsx';
+import { Checkbox } from '../src/components/ui/checkbox.tsx';
 import { CheckboxGroup, CheckboxItem } from '../src/components/ui/checkbox-group.tsx';
 
 function Confirmation() {

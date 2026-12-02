@@ -15,7 +15,7 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { type Bounds, useGraphViewport, ZoomControls } from '../components/GraphViewport.tsx';
-import { AgentCard, Button, KitBadge, useSize } from '../components/index.ts';
+import { AgentCard, Badge, Button, useSize } from '../components/index.ts';
 import { ChevronDown, ChevronRight, CircleAlert, Plus, TriangleAlert, X } from '../icons.ts';
 import { focusRing } from '../lib/focus.ts';
 import { fontWeights } from '../lib/font-weight.ts';
@@ -810,9 +810,9 @@ export function TeamGraphCanvas({
                     <span className="sr-only">{kindName(node)}</span>
                   </button>
                   {problemMark(item.id)}
-                  <KitBadge size="compact" color="gray">
+                  <Badge size="compact" color="gray">
                     {summary(node)}
-                  </KitBadge>
+                  </Badge>
                   <span className="grow" />
                   <Button
                     variant="ghost"
@@ -1035,16 +1035,16 @@ export function TeamGraphCanvas({
                       {summary(node)}
                     </span>
                     {definition.entryNodeId === node.id && kind !== 'observer' ? (
-                      <KitBadge size="compact" color={KIND_COLOR.output}>
+                      <Badge size="compact" color={KIND_COLOR.output}>
                         {t('start')}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                     {node.type === 'agent' &&
                     node.invocation !== 'observer' &&
                     node.retry?.maxAttempts ? (
-                      <KitBadge size="compact" color="gray">
+                      <Badge size="compact" color="gray">
                         {t('retry', { count: node.retry.maxAttempts })}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                   </span>
                   <span

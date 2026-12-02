@@ -1,22 +1,3 @@
-export * from '../adapters/badge.tsx';
-export * from '../adapters/button.tsx';
-export * from '../adapters/card.tsx';
-export * from '../adapters/checkbox.tsx';
-export * from '../adapters/dialog.tsx';
-export * from '../adapters/input.tsx';
-export * from '../adapters/menu.tsx';
-export * from '../adapters/popover.tsx';
-export * from '../adapters/preview-cards.tsx';
-export * from '../adapters/scroll-area.tsx';
-export * from '../adapters/select.tsx';
-export * from '../adapters/side-panel-frame.tsx';
-export * from '../adapters/skeleton.tsx';
-export * from '../adapters/splitter.tsx';
-export * from '../adapters/tab-strip.ts';
-export * from '../adapters/tabs-closable.tsx';
-export * from '../adapters/textarea.tsx';
-export * from '../adapters/tooltip.tsx';
-export { cn } from '../adapters/utils.ts';
 export { useControllable } from '../hooks/use-controllable.ts';
 export { useNow } from '../hooks/use-now.ts';
 export { formatClock, formatCost, formatTimeOfDay } from '../lib/agent-format.ts';
@@ -26,6 +7,7 @@ export { fontWeights } from '../lib/font-weight.ts';
 export { useShape } from '../lib/shape-context.tsx';
 export { useSize } from '../lib/size-context.tsx';
 export { UIProvider as DesignKitProvider } from '../lib/ui-provider.tsx';
+export { cn } from '../lib/utils.ts';
 export {
   type AgentCheckpoint,
   AgentCheckpoints,
@@ -198,7 +180,7 @@ export {
   AccordionTrigger,
   AccordionTrigger as KitAccordionTrigger,
 } from './ui/accordion.tsx';
-export { Badge as KitBadge } from './ui/badge.tsx';
+export * from './ui/badge.tsx';
 export {
   Banner,
   BannerAction,
@@ -206,20 +188,20 @@ export {
   BannerDescription,
   BannerTitle,
 } from './ui/banner.tsx';
-export { Button as KitButton } from './ui/button.tsx';
+export * from './ui/button.tsx';
 export {
-  Card as KitCard,
-  CardAction as KitCardAction,
-  CardContent as KitCardContent,
-  CardDescription as KitCardDescription,
-  CardFooter as KitCardFooter,
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
   CardGroup,
-  CardGroup as KitCardGroup,
-  CardHeader as KitCardHeader,
+  CardHeader,
   CardMedia,
-  CardTitle as KitCardTitle,
+  CardTitle,
 } from './ui/card.tsx';
 export { ChatMessage as KitChatMessage } from './ui/chat-message.tsx';
+export * from './ui/checkbox.tsx';
 export {
   CheckboxGroup,
   CheckboxGroup as KitCheckboxGroup,
@@ -253,14 +235,8 @@ export {
   type CommandMenuProps,
   CommandMenuShortcut,
 } from './ui/command-menu.tsx';
-export {
-  Dialog as KitDialog,
-  DialogContent as KitDialogContent,
-  DialogDescription as KitDialogDescription,
-  DialogFooter as KitDialogFooter,
-  DialogHeader as KitDialogHeader,
-  DialogTitle as KitDialogTitle,
-} from './ui/dialog.tsx';
+export * from './ui/dialog.tsx';
+export * from './ui/input.tsx';
 export {
   InputCopy,
   type InputCopyLabels,
@@ -278,15 +254,25 @@ export {
   type InputMessageProps,
   type QueuedMessage,
 } from './ui/input-message.tsx';
+export * from './ui/kbd.tsx';
+export * from './ui/menu.tsx';
+export * from './ui/popover.tsx';
+export * from './ui/preview-cards.tsx';
 export {
   RadioGroup,
   RadioGroup as KitRadioGroup,
   RadioItem,
   RadioItem as KitRadioItem,
 } from './ui/radio-group.tsx';
+export * from './ui/scroll-area.tsx';
+export * from './ui/select.tsx';
+export * from './ui/side-panel-frame.tsx';
 export * from './ui/sidebar.tsx';
+export * from './ui/skeleton.tsx';
 export { Slider, type SliderProps } from './ui/slider.tsx';
+export * from './ui/splitter.tsx';
 export { Switch, Switch as KitSwitch } from './ui/switch.tsx';
+export * from './ui/tab-strip.ts';
 export {
   Table,
   Table as KitTable,
@@ -311,7 +297,9 @@ export {
   type TabsListProps,
   type TabsProps,
 } from './ui/tabs.tsx';
+export * from './ui/tabs-closable.tsx';
 export { TabsSubtle, TabsSubtleItem, TabsSubtlePanel } from './ui/tabs-subtle.tsx';
+export * from './ui/textarea.tsx';
 export {
   ThinkingIndicator,
   type ThinkingIndicatorLabels,
@@ -326,3 +314,4 @@ export {
   ThinkingStepsContent,
   ThinkingStepsHeader,
 } from './ui/thinking-steps.tsx';
+export * from './ui/tooltip.tsx';

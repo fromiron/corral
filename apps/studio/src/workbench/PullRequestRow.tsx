@@ -2,10 +2,10 @@ import type { GitWriteCommand, PullRequestDraft, PullRequestView } from '@corral
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   InputField,
   InputGroup,
@@ -272,7 +272,7 @@ export function PullRequestRow({
         </a>
       ) : null}
       <Dialog open={dialog !== null} onOpenChange={(open) => !open && close()}>
-        <DialogPopup>
+        <DialogContent>
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -335,7 +335,7 @@ export function PullRequestRow({
               </Button>
             </DialogFooter>
           </form>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </div>
   );

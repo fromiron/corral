@@ -14,7 +14,6 @@ import {
   Input,
   InputField,
   InputGroup,
-  KitButton,
   type ModelOption,
   Switch,
   Tooltip,
@@ -738,7 +737,7 @@ export function ModelProfilesEditor({
           <Button variant="tertiary" size="compact" disabled={saving} onClick={cancel}>
             {t('cancel')}
           </Button>
-          <KitButton
+          <Button
             variant="primary"
             size="compact"
             loading={saving}
@@ -746,7 +745,7 @@ export function ModelProfilesEditor({
             onClick={() => void save()}
           >
             {t('save')}
-          </KitButton>
+          </Button>
         </div>
       ) : null}
     </section>

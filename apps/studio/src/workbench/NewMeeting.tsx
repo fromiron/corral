@@ -4,9 +4,9 @@ import {
   Button,
   Collapse,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogPopup,
   DialogTitle,
   Input,
   type ModelOption,
@@ -222,7 +222,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
         if (!next && !saving) onClose();
       }}
     >
-      <DialogPopup size="lg" className="overflow-hidden">
+      <DialogContent size="lg" className="overflow-hidden">
         <form
           id={formId}
           className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
@@ -231,7 +231,11 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
           <DialogHeader>
             <DialogTitle>{t('newTitle')}</DialogTitle>
           </DialogHeader>
-          <ScrollArea scrollFade className="-m-1 h-auto w-[calc(100%+0.5rem)]">
+          <ScrollArea
+            orientation="both"
+            scrollFade
+            className="size-full min-h-0 rounded-[inherit] -m-1 h-auto w-[calc(100%+0.5rem)]"
+          >
             <div className="flex flex-col gap-4 p-1">
               <label className="flex flex-col gap-1">
                 <span className={FIELD_LABEL}>{t('title')}</span>
@@ -467,7 +471,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
             </DialogFooter>
           </div>
         </form>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

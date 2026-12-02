@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { HarnessApi } from '@corral/client';
 import type { HarnessDocumentDraft, HarnessEntryView } from '@corral/contracts';
-import { Dialog, DialogPopup } from '@corral/react/components';
+import { Dialog, DialogContent } from '@corral/react/components';
 import { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -79,9 +79,9 @@ async function render(api: HarnessApi, options: RenderOptions = {}) {
               }
             }}
           >
-            <DialogPopup aria-label={en.Resources.createSkill} showCloseButton={false}>
+            <DialogContent aria-label={en.Resources.createSkill} showCloseButton={false}>
               {editor}
-            </DialogPopup>
+            </DialogContent>
           </Dialog>
         ) : (
           editor

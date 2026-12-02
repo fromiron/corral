@@ -3,10 +3,10 @@
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogPopup,
   DialogTitle,
 } from '@corral/react/components';
 import { useRef } from 'react';
@@ -38,7 +38,7 @@ export function EndTerminalDialog({
   if (open) ended.current = false;
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : onKeep())}>
-      <DialogPopup finalFocus={() => (ended.current ? (afterEnd() ?? true) : true)}>
+      <DialogContent finalFocus={() => (ended.current ? (afterEnd() ?? true) : true)}>
         <DialogHeader>
           <DialogTitle>{t('endTitle')}</DialogTitle>
           <DialogDescription>{t('endBody')}</DialogDescription>
@@ -48,7 +48,8 @@ export function EndTerminalDialog({
             {t('keepRunning')}
           </Button>
           <Button
-            variant="destructive"
+            variant="primary"
+            tone="destructive"
             onClick={() => {
               ended.current = true;
               onEnd();
@@ -57,7 +58,7 @@ export function EndTerminalDialog({
             {t('end')}
           </Button>
         </DialogFooter>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

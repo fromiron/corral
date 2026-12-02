@@ -2,12 +2,12 @@ import type { ControlEdge, CorralDefinition } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
 import {
   Button,
-  KitDialog,
-  KitDialogContent,
-  KitDialogDescription,
-  KitDialogFooter,
-  KitDialogHeader,
-  KitDialogTitle,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
 } from '../components/index.ts';
 import { fontWeights } from '../lib/font-weight.ts';
 import type { Placement } from './commands.ts';
@@ -57,22 +57,20 @@ export function PlacementDialog({
   const incoming =
     prompt.kind === 'output' ? base.controlEdges.filter((e) => e.target === prompt.outputId) : [];
   return (
-    <KitDialog
+    <Dialog
       open
       onOpenChange={(open) => {
         if (!open) cancel();
       }}
     >
-      <KitDialogContent
+      <DialogContent
         finalFocus={returnFocus}
         showCloseButton={false}
         className="max-h-[85dvh] overflow-y-auto"
       >
-        <KitDialogHeader>
-          <KitDialogTitle>
-            {t(prompt.kind === 'output' ? 'chooseTitle' : 'previewTitle')}
-          </KitDialogTitle>
-          <KitDialogDescription>
+        <DialogHeader>
+          <DialogTitle>{t(prompt.kind === 'output' ? 'chooseTitle' : 'previewTitle')}</DialogTitle>
+          <DialogDescription>
             {prompt.kind === 'output'
               ? incoming.length
                 ? t('chooseIncoming')
@@ -80,8 +78,8 @@ export function PlacementDialog({
               : prompt.wrapping
                 ? t('wrapDescription')
                 : prompt.location}
-          </KitDialogDescription>
-        </KitDialogHeader>
+          </DialogDescription>
+        </DialogHeader>
         {prompt.kind === 'output' ? (
           <div className="flex flex-col items-start gap-2">
             {incoming.length ? (
@@ -119,13 +117,13 @@ export function PlacementDialog({
             ) : null}
           </div>
         )}
-        <KitDialogFooter>
+        <DialogFooter>
           <Button variant="secondary" onClick={cancel}>
             {t('cancel')}
           </Button>
           {prompt.kind === 'preview' ? <Button onClick={confirm}>{t('apply')}</Button> : null}
-        </KitDialogFooter>
-      </KitDialogContent>
-    </KitDialog>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

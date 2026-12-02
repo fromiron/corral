@@ -4,11 +4,11 @@ import { roleName, useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import {
-  KitButton,
-  KitCard,
-  KitCardContent,
-  KitCardHeader,
-  KitCardTitle,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
   KitTable,
   KitTableBody,
   KitTableCell,
@@ -41,13 +41,13 @@ export function TaskBoard({
   const tasks = Object.values(projection.tasks);
 
   return (
-    <KitCard role="region" aria-labelledby="tasks-heading">
-      <KitCardHeader>
+    <Card role="region" aria-labelledby="tasks-heading">
+      <CardHeader>
         <h3 id="tasks-heading">
-          <KitCardTitle>{t('heading')}</KitCardTitle>
+          <CardTitle>{t('heading')}</CardTitle>
         </h3>
-      </KitCardHeader>
-      <KitCardContent className="overflow-x-auto">
+      </CardHeader>
+      <CardContent className="overflow-x-auto">
         {tasks.length === 0 ? (
           <p className="text-muted-foreground">{t('empty')}</p>
         ) : (
@@ -106,7 +106,7 @@ export function TaskBoard({
                     <KitTableCell>
                       <div className="flex flex-wrap gap-1">
                         {task.submittedArtifactVersionIds.map((id) => (
-                          <KitButton
+                          <Button
                             key={id}
                             type="button"
                             variant="ghost"
@@ -114,7 +114,7 @@ export function TaskBoard({
                             className="font-mono"
                           >
                             {id}
-                          </KitButton>
+                          </Button>
                         ))}
                       </div>
                     </KitTableCell>
@@ -124,7 +124,7 @@ export function TaskBoard({
             </KitTableBody>
           </KitTable>
         )}
-      </KitCardContent>
-    </KitCard>
+      </CardContent>
+    </Card>
   );
 }

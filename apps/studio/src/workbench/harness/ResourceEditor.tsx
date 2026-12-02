@@ -5,8 +5,8 @@ import {
   BannerTitle,
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Input,
@@ -545,9 +545,9 @@ export function ResourceEditor({
         }
       }}
     >
-      <DialogPopup className="max-w-3xl p-6" showCloseButton={false}>
+      <DialogContent className="max-w-3xl p-6" showCloseButton={false}>
         {editorContent()}
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

@@ -2,9 +2,9 @@ import {
   Button,
   Collapse,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogPopup,
   DialogTitle,
   DisclosureChevron,
   focusRingInset,
@@ -83,7 +83,8 @@ export function SettingsRowRemove({
 }) {
   return (
     <Button
-      variant="destructive-outline"
+      variant="tertiary"
+      tone="destructive"
       size="compact"
       className="ml-auto"
       disabled={disabled}
@@ -155,7 +156,7 @@ export function SettingsFormDialog({
         onClose();
       }}
     >
-      <DialogPopup size="lg" className="overflow-hidden" finalFocus={returnFocus}>
+      <DialogContent size="lg" className="overflow-hidden" finalFocus={returnFocus}>
         <form
           className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
           onSubmit={(event) => {
@@ -166,7 +167,11 @@ export function SettingsFormDialog({
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
-          <ScrollArea scrollFade className="-m-1 h-auto w-[calc(100%+0.5rem)]">
+          <ScrollArea
+            orientation="both"
+            scrollFade
+            className="size-full min-h-0 rounded-[inherit] -m-1 h-auto w-[calc(100%+0.5rem)]"
+          >
             <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4 p-1">
               {children}
             </fieldset>
@@ -187,7 +192,7 @@ export function SettingsFormDialog({
             </DialogFooter>
           </div>
         </form>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

@@ -11,9 +11,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import { exitFallbackMs, spring, tween } from '../lib/springs.ts';
+import { exitFallbackMs, spring, tween } from '../../lib/springs.ts';
+import { cn } from '../../lib/utils.ts';
 import { Splitter, type SplitterBaseProps } from './splitter.tsx';
-import { cn } from './utils.ts';
 
 // -----------------------------------------------------------------------------
 // A main region and a side region in one of five presentations. The supplied

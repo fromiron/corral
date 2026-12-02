@@ -1,8 +1,8 @@
 import type { CorralNode } from '@corral/contracts';
 import type { RunStats } from '@corral/core';
 import { useFormatter, useTranslations } from 'use-intl';
-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from '../adapters/popover.tsx';
 import { usePresenceWord } from '../components/PresenceBadge.tsx';
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from '../components/ui/popover.tsx';
 import { useSize } from '../lib/size-context.tsx';
 import { cn } from '../lib/utils.ts';
 import type { StatFigure } from './runStats.ts';
