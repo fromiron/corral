@@ -3,8 +3,8 @@
 import { Input as InputPrimitive } from '@base-ui/react/input';
 import type * as React from 'react';
 
-import { useSizeVariant } from '../lib/size-context.tsx';
-import { cn } from './utils.ts';
+import { useSizeVariant } from '../../lib/size-context.tsx';
+import { cn } from '../../lib/utils.ts';
 
 type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputElement>, 'size'> & {
   size?: 'sm' | 'compact' | 'default' | 'lg' | number;

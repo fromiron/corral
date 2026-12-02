@@ -1,10 +1,10 @@
 'use client';
 
 import { Popover as Primitive } from '@base-ui/react/popover';
-import { TOOLTIP_SURFACE } from '../components/ui/tooltip.tsx';
-import { Elevated } from '../lib/elevated.tsx';
-import { useShape } from '../lib/shape-context.tsx';
-import { cn } from '../lib/utils.ts';
+import { Elevated } from '../../lib/elevated.tsx';
+import { useShape } from '../../lib/shape-context.tsx';
+import { cn } from '../../lib/utils.ts';
+import { TOOLTIP_SURFACE } from './tooltip.tsx';
 
 const widths = { auto: '', sm: 'w-64', md: 'w-80', lg: 'w-96' } as const;
 export const Popover = Primitive.Root;

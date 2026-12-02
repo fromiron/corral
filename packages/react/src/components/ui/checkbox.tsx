@@ -1,7 +1,7 @@
 'use client';
 
-import { CheckboxGroup, CheckboxItem } from '../components/ui/checkbox-group.tsx';
-import { cn } from './utils.ts';
+import { cn } from '../../lib/utils.ts';
+import { CheckboxGroup, CheckboxItem } from './checkbox-group.tsx';
 
 /**
  * One kit CheckboxItem in its own CheckboxGroup, for a single confirmation or an item that sits

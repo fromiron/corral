@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { cn } from './utils.ts';
+import { cn } from '../../lib/utils.ts';
 
 // -----------------------------------------------------------------------------
 // A separator between two regions that resizes the panel on one side of it:

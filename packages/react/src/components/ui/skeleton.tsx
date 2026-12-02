@@ -1,6 +1,6 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 
-import { cn } from './utils.ts';
+import { cn } from '../../lib/utils.ts';
 
 const skeletonVariants = cva('bg-(--tint) motion-safe:animate-skeleton', {
   variants: {

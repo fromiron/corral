@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { File, GitCompare, Play } from 'lucide-react';
 import { useState } from 'react';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { TabsClosable, type TabsClosableTab } from '../src/adapters/tabs-closable.tsx';
+import { TabsClosable, type TabsClosableTab } from '../src/components/ui/tabs-closable.tsx';
 
 // On a Mac the reorder chord is ⌘⇧ and arrows; Ctrl+Shift is not it. The kit reads the platform
 // once per module, so this file has its own.
