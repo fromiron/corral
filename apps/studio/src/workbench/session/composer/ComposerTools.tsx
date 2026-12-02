@@ -1,7 +1,7 @@
 import type { VoiceTranscript, VoiceTranscriptReceipt } from '@corral/client';
 import type { AutoModelChoice, PermissionMode } from '@corral/contracts';
 import type { CorralSummary, SessionIntent } from '@corral/core';
-import { TermTooltip } from '@corral/react';
+
 import {
   Button,
   Menu,
@@ -11,8 +11,9 @@ import {
   MenuTrigger,
   ModelPicker,
   Select,
+  TermTooltip,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { AtSign, FolderOpen, Plus, Users } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';

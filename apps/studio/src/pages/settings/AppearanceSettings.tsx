@@ -1,8 +1,8 @@
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Menu,
@@ -14,7 +14,7 @@ import {
   PreviewCardButton,
   PreviewCardGrid,
   PreviewCardGroup,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Ellipsis, Plus } from '@corral/react/icons';
 import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -370,10 +370,9 @@ export function AppearanceSettings({
           if (!open) setDeleting(null);
         }}
       >
-        <DialogPopup
+        <DialogContent
           className="flex flex-col gap-4 p-6"
           showCloseButton={false}
-          bottomStickOnMobile={false}
           finalFocus={() => (afterDelete.current ? (target(afterDelete.current) ?? true) : true)}
         >
           <DialogTitle>{tt('deleteTitle', { name: deleting?.palette.name ?? '' })}</DialogTitle>
@@ -388,7 +387,8 @@ export function AppearanceSettings({
               {tt('cancel')}
             </Button>
             <Button
-              variant="destructive"
+              variant="primary"
+              tone="destructive"
               onClick={() => {
                 if (deleting) remove(deleting);
               }}
@@ -396,7 +396,7 @@ export function AppearanceSettings({
               {tt('delete')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

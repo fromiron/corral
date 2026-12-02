@@ -2,8 +2,8 @@ import type { ApprovalView } from '@corral/core';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { Banner, BannerTitle, type Decision, DecisionInbox } from '../design-kit/index.ts';
 import type { RunSessionStore } from '../run/session.ts';
+import { Banner, BannerTitle, type Decision, DecisionInbox } from './index.ts';
 import { clipToCodePoints, RequestRunContext } from './RequestCard.tsx';
 
 const REQUEST_IN_DETAIL = 60;

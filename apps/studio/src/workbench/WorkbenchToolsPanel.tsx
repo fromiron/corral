@@ -1,4 +1,4 @@
-import { TabItem, TabPanel, Tabs, TabsList } from '@corral/react/design-kit';
+import { TabItem, TabPanel, Tabs, TabsList } from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';

@@ -1,4 +1,4 @@
-import { cn } from '@corral/react/design-kit';
+import { cn } from '@corral/react/components';
 import type { ComponentProps } from 'react';
 
 function Shell({ className, ...props }: ComponentProps<'div'>) {

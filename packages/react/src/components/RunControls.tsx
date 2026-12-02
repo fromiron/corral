@@ -4,9 +4,9 @@ import { type ReactNode, type Ref, useImperativeHandle, useMemo, useRef, useStat
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useStudioStores } from '../context.tsx';
-import { Button, Select } from '../design-kit/index.ts';
 import { compileDraft, type DraftCompilation } from '../editor/model.ts';
 import type { SavedRevision } from '../run/session.ts';
+import { Button, Select } from './index.ts';
 
 /**
  * Starts a runnable draft. A host that saves first returns the committed draft (demo) or
@@ -148,7 +148,7 @@ export function RunControls({
       {startFrom ? (
         <div
           data-testid="start-from"
-          className="flex flex-wrap items-center justify-between gap-2 rounded border border-primary/50 bg-primary/10 px-2 py-1 text-caption"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-primary/50 bg-primary/10 px-2 py-1 text-caption"
         >
           <span>{t('startFrom', { label: startFrom.label, runId: startFrom.runId })}</span>
           <Button type="button" onClick={onClearStartFrom} variant="ghost">

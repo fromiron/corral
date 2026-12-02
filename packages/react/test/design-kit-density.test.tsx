@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it } from 'vitest';
-import { Badge, Button, Input, Select, SizeScope, Textarea } from '../src/design-kit/index.ts';
+import { Badge, Button, Input, Select, SizeScope, Textarea } from '../src/components/index.ts';
 import messages from '../src/messages/en.json' with { type: 'json' };
 
 // The interface density reaches every kit control through the size scope (workbench.md): a

@@ -15,19 +15,7 @@ import {
 import { flushSync } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import {
-  type AgentMark,
-  AgentTree,
-  type AgentTreeLabels,
-  type AgentTreeNode,
-  Button,
-  cn,
-  fontWeights,
-  formatClock,
-  KitBadge,
-  Select,
-} from '../design-kit/index.ts';
-import { useIcon } from '../design-kit/lib/icon-context.tsx';
+import { useIcon } from '../lib/icon-context.tsx';
 import { useAgentName } from '../run/advisor.ts';
 import type { ModelPrices } from '../run/cost.ts';
 import { useRunDisplay } from '../run/display.tsx';
@@ -47,6 +35,18 @@ import { AdviceReviewRecord } from './AdviceReviewRecord.tsx';
 import { executionAgentStatus, runAgentStatus } from './agentStatus.ts';
 import { FailureNotice } from './FailureNotice.tsx';
 import { HarnessDetails } from './HarnessDetails.tsx';
+import {
+  type AgentMark,
+  AgentTree,
+  type AgentTreeLabels,
+  type AgentTreeNode,
+  Badge,
+  Button,
+  cn,
+  fontWeights,
+  formatClock,
+  Select,
+} from './index.ts';
 import { PresenceBadge, usePresenceWord } from './PresenceBadge.tsx';
 import { QuestionsPanel } from './QuestionsPanel.tsx';
 import { ReasoningSummary } from './ReasoningSummary.tsx';
@@ -279,7 +279,7 @@ export function RunOutput({
       {outputText === null ? null : (
         <div
           data-testid="run-output"
-          className={`overflow-auto rounded-md fill-group p-2 ${heading ? 'max-h-64' : ''}`}
+          className={`overflow-auto rounded-lg fill-group p-2 ${heading ? 'max-h-64' : ''}`}
         >
           <SafeMarkdown text={outputText} />
         </div>
@@ -669,7 +669,7 @@ export function ExecutionTree({
             outsideFlow: true,
             ...(definition && isSessionAdvisor(definition, execution.nodeId)
               ? {}
-              : { tag: <KitBadge>{adviceText('advisor')}</KitBadge> }),
+              : { tag: <Badge>{adviceText('advisor')}</Badge> }),
           }
         : {}),
       model: model?.modelId ?? execution.modelProfile,
@@ -696,7 +696,7 @@ export function ExecutionTree({
                 <li
                   key={item.id}
                   data-handoff
-                  className="rounded-md bg-muted px-1.5 text-caption text-muted-foreground"
+                  className="rounded-lg bg-muted px-1.5 text-caption text-muted-foreground"
                 >
                   {item.text}
                 </li>

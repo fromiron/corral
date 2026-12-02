@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { cn, fontWeights, useSize } from '../design-kit/index.ts';
+import { cn, fontWeights, useSize } from './index.ts';
 
 /**
  * The current item of a path, drawn as the kit PathBar draws its last crumb. Corral's top bar

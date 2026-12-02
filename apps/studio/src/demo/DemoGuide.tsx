@@ -1,5 +1,5 @@
 import type { RunSessionStore } from '@corral/react';
-import { Button, fontWeights, Switch } from '@corral/react/design-kit';
+import { Button, fontWeights, Switch } from '@corral/react/components';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -55,10 +55,7 @@ export function DemoGuide({
     onSteer(target);
   }, [armed, target, onSteer]);
   return (
-    <section
-      aria-labelledby="demo-guide-heading"
-      className="rounded-md fill-group p-3 text-caption"
-    >
+    <section aria-labelledby="demo-guide-heading" className="fill-group p-3 text-caption">
       <details open>
         <summary className="cursor-pointer">
           <h2

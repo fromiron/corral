@@ -10,11 +10,11 @@ import { createTextAttachment } from '@corral/core';
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   Switch,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { previewDesktop as desktop } from '../desktop.tsx';
@@ -323,7 +323,7 @@ export function PreviewFeedback({
           if (!open) cancel();
         }}
       >
-        <DialogPopup
+        <DialogContent
           className="flex max-h-[85vh] max-w-3xl flex-col gap-3 overflow-y-auto p-6"
           showCloseButton={false}
         >
@@ -341,7 +341,7 @@ export function PreviewFeedback({
                 <img
                   alt={t('screenshotPreview')}
                   src={`data:image/png;base64,${review.observation.screenshot.data}`}
-                  className="max-h-48 max-w-full self-start rounded object-contain"
+                  className="max-h-48 max-w-full self-start rounded-sm object-contain"
                 />
               ) : null}
               <dl className="grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-caption">
@@ -356,10 +356,10 @@ export function PreviewFeedback({
                 {t(consoleMessages ? 'consoleScope' : 'consoleExcluded')}
               </p>
               <details className="min-w-0 text-caption">
-                <summary className="cursor-pointer rounded py-1 text-muted-foreground">
+                <summary className="cursor-pointer rounded-sm py-1 text-muted-foreground">
                   {t('details')}
                 </summary>
-                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-3">
+                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-3">
                   {review.attachment.text}
                 </pre>
               </details>
@@ -378,7 +378,7 @@ export function PreviewFeedback({
               </div>
             </>
           ) : null}
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </section>
   );

@@ -1,4 +1,4 @@
-import type { AgentFindingsLabels, DiffReviewLabels } from '@corral/react/design-kit';
+import type { AgentFindingsLabels, DiffReviewLabels } from '@corral/react/components';
 import { useCallback, useMemo } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'use-intl';
 import type { SampleText } from './fixture.ts';

@@ -10,7 +10,7 @@ import {
   type CommandMenuItemData,
   CommandMenuList,
   fontWeights,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { FileText, Folder } from '@corral/react/icons';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
@@ -396,7 +396,7 @@ export function QuickOpen({
             onCompositionEnd={() => setComposing(false)}
           />
           {targetLabel ? (
-            <Badge id={targetId} variant="secondary" size="sm" className="shrink-0">
+            <Badge id={targetId} size="compact" className="shrink-0">
               {targetLabel}
             </Badge>
           ) : (

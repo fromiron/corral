@@ -8,11 +8,11 @@ import {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   Input,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -261,7 +261,7 @@ export function RefactorActions({
           )}
           {unavailable.length ? (
             <details className="text-caption text-muted-foreground">
-              <summary className="cursor-pointer rounded py-1">
+              <summary className="cursor-pointer rounded-sm py-1">
                 {t('unsupportedCount', { count: unavailable.length })}
               </summary>
               <div className="flex max-h-40 flex-col gap-1 overflow-auto py-1">
@@ -279,7 +279,7 @@ export function RefactorActions({
           if (!open) cancel();
         }}
       >
-        <DialogPopup className="flex max-w-lg flex-col gap-3 p-6" showCloseButton={false}>
+        <DialogContent className="flex max-w-lg flex-col gap-3 p-6" showCloseButton={false}>
           <DialogTitle>{t('rename')}</DialogTitle>
           <DialogDescription>{t('savedOnly')}</DialogDescription>
           {renaming ? (
@@ -316,7 +316,7 @@ export function RefactorActions({
               {t('previewRename')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

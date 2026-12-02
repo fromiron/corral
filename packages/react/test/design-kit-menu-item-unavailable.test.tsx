@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { File, GitCompare, Terminal } from 'lucide-react';
 import { expect, it, vi } from 'vitest';
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from '../src/design-kit/adapters/menu.tsx';
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from '../src/components/ui/menu.tsx';
 
 // S4: the "+" list keeps its terminal row while a terminal cannot be made. The row is disabled but
 // reachable by the arrows, so a screen reader hears it with its reason; choosing it does nothing

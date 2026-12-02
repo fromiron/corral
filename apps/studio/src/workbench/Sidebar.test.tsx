@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { InboxItemView } from '@corral/client';
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { DesignKitProvider, SidebarProvider } from '@corral/react/design-kit';
+import { DesignKitProvider, SidebarProvider } from '@corral/react/components';
 import { act, type ComponentProps, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';

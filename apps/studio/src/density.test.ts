@@ -142,7 +142,7 @@ const panels: Record<string, string[]> = {
  */
 const keptSmall: { file: string; near: RegExp }[] = [
   // A badge inside a menu row, as the kit puts badges inside buttons.
-  { file: 'apps/studio/src/workbench/SessionChangesPanel.tsx', near: /<Badge size="sm"/ },
+  { file: 'apps/studio/src/workbench/SessionChangesPanel.tsx', near: /<Badge size="compact"/ },
   // A file row's provenance badge: the kit DiffReview's file rows carry compact badges.
   { file: 'apps/studio/src/pages/changes/ReviewPage.tsx', near: /provenance\./ },
   // The target chip in the quick open field: the kit CommandMenu keeps its field chips compact.
@@ -220,12 +220,9 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'packages/react/src/components/CopyTextButton.tsx', near: /code \?/ },
 ];
 
-/**
- * Fixed kit sizes, also inside a size expression: the compact steps and their legacy names, and
- * the adapter Select's `sm`, which pins the default step.
- */
+/** Fixed kit sizes, also inside a size expression: the compact steps. */
 const fixedSize =
-  /\bsize=(?:"|\{[^}]*')(?:compact|icon-compact|sm|xs|icon-sm|icon-xs|sm-multiline|icon-tiny|micro|icon-micro)(?:"|'[^}]*\})|useSize\('compact'\)|typeClasses\.compact/g;
+  /\bsize=(?:"|\{[^}]*')(?:compact|icon-compact)(?:"|'[^}]*\})|useSize\('compact'\)|typeClasses\.compact/g;
 
 /** The JSX element a match sits in, from its `<` to the `>` that closes the opening tag. */
 function element(body: string, index: number): string {
@@ -294,7 +291,7 @@ describe('interface density guard', () => {
       "const label = useSize('compact').type;",
       "<Button size={code ? 'icon-compact' : 'icon'} />",
       '<Button size="icon" />',
-      '<Select size="sm" />',
+      '<Select size="compact" />',
       "<SafeMarkdown text={text} size={sessionId ? 'chat' : 'compact'} />",
     ].join('\n');
     expect(fixedSizes('x.tsx', body).map((p) => [p.line, p.size, p.element])).toEqual([
@@ -310,7 +307,7 @@ describe('interface density guard', () => {
         "size={code ? 'icon-compact' : 'icon'}",
         "<Button size={code ? 'icon-compact' : 'icon'} />",
       ],
-      [10, 'size="sm"', '<Select size="sm" />'],
+      [10, 'size="compact"', '<Select size="compact" />'],
     ]);
   });
 });

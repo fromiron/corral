@@ -9,7 +9,7 @@ import {
   Input,
   Select,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowLeft, TriangleAlert } from '@corral/react/icons';
 import {
   type ComponentProps,
@@ -282,7 +282,7 @@ export function ThemeEditor({
             {/* The color as text on the background, which is what the ratio judges. */}
             <span
               aria-hidden
-              className="inline-flex h-6 items-center rounded-md border border-border px-1.5 text-body"
+              className="inline-flex h-6 items-center rounded-lg border border-border px-1.5 text-body"
               style={{
                 backgroundColor: background,
                 color: colors[key],

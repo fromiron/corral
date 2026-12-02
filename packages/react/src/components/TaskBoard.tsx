@@ -1,21 +1,21 @@
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import {
-  KitButton,
-  KitCard,
-  KitCardContent,
-  KitCardHeader,
-  KitCardTitle,
-  KitTable,
-  KitTableBody,
-  KitTableCell,
-  KitTableHead,
-  KitTableHeader,
-  KitTableRow,
-} from '../design-kit/index.ts';
 import { roleName, useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from './index.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
 /**
@@ -41,40 +41,40 @@ export function TaskBoard({
   const tasks = Object.values(projection.tasks);
 
   return (
-    <KitCard role="region" aria-labelledby="tasks-heading">
-      <KitCardHeader>
+    <Card role="region" aria-labelledby="tasks-heading">
+      <CardHeader>
         <h3 id="tasks-heading">
-          <KitCardTitle>{t('heading')}</KitCardTitle>
+          <CardTitle>{t('heading')}</CardTitle>
         </h3>
-      </KitCardHeader>
-      <KitCardContent className="overflow-x-auto">
+      </CardHeader>
+      <CardContent className="overflow-x-auto">
         {tasks.length === 0 ? (
           <p className="text-muted-foreground">{t('empty')}</p>
         ) : (
-          <KitTable>
-            <KitTableHeader>
-              <KitTableRow>
-                <KitTableHead>{t('task')}</KitTableHead>
-                <KitTableHead>{t('owner')}</KitTableHead>
-                <KitTableHead>{t('startedBy')}</KitTableHead>
-                <KitTableHead>{t('status')}</KitTableHead>
-                <KitTableHead>{t('submitted')}</KitTableHead>
-              </KitTableRow>
-            </KitTableHeader>
-            <KitTableBody>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('task')}</TableHead>
+                <TableHead>{t('owner')}</TableHead>
+                <TableHead>{t('startedBy')}</TableHead>
+                <TableHead>{t('status')}</TableHead>
+                <TableHead>{t('submitted')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {tasks.map((task, index) => {
                 const execution = executionOfTask(task.taskId);
                 const parent = execution?.parentExecutionId
                   ? projection.executions[execution.parentExecutionId]
                   : undefined;
                 return (
-                  <KitTableRow
+                  <TableRow
                     key={task.taskId}
                     index={index}
                     className="align-top"
                     data-testid={`task-${task.taskId}`}
                   >
-                    <KitTableCell>
+                    <TableCell>
                       {labelOf(task.nodeId)}
                       {execution?.item ? (
                         <span className="block text-muted-foreground">
@@ -82,16 +82,16 @@ export function TaskBoard({
                         </span>
                       ) : null}
                       <span className="block font-mono text-muted-foreground">{task.taskId}</span>
-                    </KitTableCell>
-                    <KitTableCell>
+                    </TableCell>
+                    <TableCell>
                       {roleOf(task.roleId)}
                       {task.attemptCount > 1 ? (
                         <span className="block text-muted-foreground">
                           {t('attempts', { count: task.attemptCount })}
                         </span>
                       ) : null}
-                    </KitTableCell>
-                    <KitTableCell>
+                    </TableCell>
+                    <TableCell>
                       {parent ? (
                         <a href={`#execution-${parent.executionId}`} className="underline">
                           {labelOf(parent.nodeId)}
@@ -99,14 +99,14 @@ export function TaskBoard({
                       ) : (
                         <span className="text-muted-foreground">{t('graph')}</span>
                       )}
-                    </KitTableCell>
-                    <KitTableCell>
+                    </TableCell>
+                    <TableCell>
                       <StatusBadge status={task.status} />
-                    </KitTableCell>
-                    <KitTableCell>
+                    </TableCell>
+                    <TableCell>
                       <div className="flex flex-wrap gap-1">
                         {task.submittedArtifactVersionIds.map((id) => (
-                          <KitButton
+                          <Button
                             key={id}
                             type="button"
                             variant="ghost"
@@ -114,17 +114,17 @@ export function TaskBoard({
                             className="font-mono"
                           >
                             {id}
-                          </KitButton>
+                          </Button>
                         ))}
                       </div>
-                    </KitTableCell>
-                  </KitTableRow>
+                    </TableCell>
+                  </TableRow>
                 );
               })}
-            </KitTableBody>
-          </KitTable>
+            </TableBody>
+          </Table>
         )}
-      </KitCardContent>
-    </KitCard>
+      </CardContent>
+    </Card>
   );
 }

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   type AgentCheckpoint,
   AgentCheckpoints,
-} from '../src/design-kit/components/agent/agent-checkpoints.tsx';
+} from '../src/components/agent/agent-checkpoints.tsx';
 
 const checkpoints: AgentCheckpoint[] = [
   { id: 'plan', label: 'Planned the change', status: 'done', at: 1_000 },

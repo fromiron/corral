@@ -1,10 +1,10 @@
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 
@@ -28,7 +28,7 @@ export function useManagementConfirmation() {
           if (!open) setPending(null);
         }}
       >
-        <DialogPopup className="p-6" showCloseButton={false} finalFocus={returnFocus}>
+        <DialogContent className="p-6" showCloseButton={false} finalFocus={returnFocus}>
           <DialogTitle>{t('confirmChange')}</DialogTitle>
           <DialogDescription className="my-4">{pending?.message}</DialogDescription>
           <div className="flex justify-end gap-2">
@@ -45,7 +45,7 @@ export function useManagementConfirmation() {
               {t('confirm')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     ),
   };

@@ -1,15 +1,13 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { pendingInteractions, type RunSummary, type SessionEntry } from '@corral/core';
+import { AnswerDraftTarget, firstLine, type RunSessionStore } from '@corral/react';
 import {
-  AnswerDraftTarget,
   answeredExtensionNotices,
+  Button,
   clipToCodePoints,
-  firstLine,
   InteractionPanel,
   RequestRunContext,
-  type RunSessionStore,
-} from '@corral/react';
-import { Button } from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import {
   useCallback,

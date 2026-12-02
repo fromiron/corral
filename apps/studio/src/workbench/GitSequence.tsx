@@ -9,13 +9,13 @@ import {
   Button,
   Checkbox,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Select,
   Switch,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import type { DocumentStore } from './documents/store.ts';
@@ -258,7 +258,7 @@ function SequenceControls({
           if (!open && !sending) setReview(null);
         }}
       >
-        <DialogPopup
+        <DialogContent
           showCloseButton={false}
           className="flex max-w-xl flex-col gap-3 overflow-auto p-5"
         >
@@ -348,7 +348,7 @@ function SequenceControls({
               </div>
             </>
           ) : null}
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </section>
   );

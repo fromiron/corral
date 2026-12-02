@@ -2,8 +2,8 @@ import { ApiError } from '@corral/client';
 import type { TextAttachment } from '@corral/contracts';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { canReadArtifactBody, type RunSummary, type WorkSession } from '@corral/core';
-import { PresenceLabel, runResults } from '@corral/react';
-import { Button, SectionLabel, Tooltip } from '@corral/react/design-kit';
+import { runResults } from '@corral/react';
+import { Button, PresenceLabel, SectionLabel, Tooltip } from '@corral/react/components';
 import { FileText, PanelRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -305,11 +305,7 @@ export function ArtifactsPanel({
           <section key={group.runId} aria-label={group.heading} className="flex flex-col gap-1">
             <SectionLabel>
               <Tooltip content={ts('openRun')}>
-                <Button
-                  variant="ghost-muted"
-                  className="px-4"
-                  onClick={() => onOpenRun(group.runId)}
-                >
+                <Button variant="ghost" className="px-4" onClick={() => onOpenRun(group.runId)}>
                   <PanelRight />
                   {group.heading}
                 </Button>

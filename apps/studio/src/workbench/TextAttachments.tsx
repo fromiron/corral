@@ -5,7 +5,7 @@ import {
   textAttachmentKey,
 } from '@corral/contracts';
 import { createTextAttachment, validTextAttachments } from '@corral/core';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { Quote, X } from '@corral/react/icons';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -155,7 +155,7 @@ export function TextAttachmentList({ attachments }: { attachments: TextAttachmen
               {t('attachmentHash')}: <code className="select-text break-all">{item.sha256}</code>
             </p>
             {item.provenance ? <AttachmentSource source={item.provenance} /> : null}
-            <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-2">
+            <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-2">
               {item.text}
             </pre>
           </details>
@@ -199,7 +199,7 @@ export function QuoteChip({
   const t = useTranslations('Composer');
   const { text, opening } = quoteOpening(item.text);
   return (
-    <li className="flex max-w-full items-center gap-1 rounded-md bg-subtle py-0.5 pr-0.5 pl-2 text-caption">
+    <li className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption">
       <Quote className="size-3 shrink-0 text-muted-foreground" />
       <span aria-hidden="true" className="truncate" title={text}>
         {opening}
@@ -208,7 +208,7 @@ export function QuoteChip({
       <Button
         type="button"
         variant="ghost"
-        size="icon-tiny"
+        size="icon-compact"
         disabled={disabled}
         aria-label={t('removeQuote', { text: opening })}
         onClick={onRemove}

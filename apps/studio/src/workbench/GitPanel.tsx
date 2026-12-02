@@ -14,7 +14,7 @@ import {
   type WorkspaceTarget,
 } from '@corral/contracts';
 import { keepInput, keptInput } from '@corral/react';
-import { Button, fontWeights, Input, Select, Switch, Textarea } from '@corral/react/design-kit';
+import { Button, fontWeights, Input, Select, Switch, Textarea } from '@corral/react/components';
 import { Minus, Plus } from '@corral/react/icons';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

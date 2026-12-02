@@ -1,6 +1,6 @@
 import type { RunSummary, WorkSession } from '@corral/core';
-import { PresenceBadge } from '@corral/react';
-import { CheckboxGroup, CheckboxItem } from '@corral/react/design-kit';
+
+import { CheckboxGroup, CheckboxItem, PresenceBadge } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';

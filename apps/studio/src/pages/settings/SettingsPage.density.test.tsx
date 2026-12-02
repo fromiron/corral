@@ -12,8 +12,8 @@ vi.mock('../../CommandPalette.tsx', () => ({ ShortcutTable: () => null }));
 vi.mock('../FilesViews.tsx', () => ({ WorkFolderSection: () => null }));
 vi.mock('./ProjectToolSettings.tsx', () => ({ WorkspaceToolSettings: () => null }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
-vi.mock('@corral/react/design-kit', async (original) => ({
-  ...(await original<typeof import('@corral/react/design-kit')>()),
+vi.mock('@corral/react/components', async (original) => ({
+  ...(await original<typeof import('@corral/react/components')>()),
   Select: ({
     label,
     options,

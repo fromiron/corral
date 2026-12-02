@@ -9,7 +9,7 @@ import {
   Textarea,
   Tooltip,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { RefreshCw, Search, X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import {
@@ -439,10 +439,7 @@ export function FilePanel({
   );
   const recoveryCandidates =
     owner && candidates.length ? (
-      <section
-        className="flex min-w-0 flex-col gap-2 rounded fill-group p-3"
-        aria-label={te('recovery')}
-      >
+      <section className="flex min-w-0 flex-col gap-2 fill-group p-3" aria-label={te('recovery')}>
         <p className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
           {te('recovery')}
         </p>
@@ -503,7 +500,7 @@ export function FilePanel({
   const retainedDrafts =
     owner && retained.length ? (
       <section
-        className="flex min-w-0 flex-col gap-2 rounded fill-group p-3"
+        className="flex min-w-0 flex-col gap-2 fill-group p-3"
         aria-label={te(scope ? 'previousCopy' : 'preservedDrafts')}
       >
         <p className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>

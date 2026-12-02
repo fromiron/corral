@@ -7,14 +7,14 @@ import {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   Input,
   Select,
   Switch,
   Textarea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useSettingsCommand, useSettingsForm, useSettingsTask } from '../SettingsLifecycle.tsx';
@@ -164,7 +164,7 @@ export function McpEditor({
         if (!open) close();
       }}
     >
-      <DialogPopup className="max-w-2xl p-6" showCloseButton={false}>
+      <DialogContent className="max-w-2xl p-6" showCloseButton={false}>
         <DialogTitle>{t(server ? 'editMcp' : 'addMcp')}</DialogTitle>
         <DialogDescription>{t('authChanged')}</DialogDescription>
         <form
@@ -338,7 +338,7 @@ export function McpEditor({
             </div>
           </fieldset>
         </form>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

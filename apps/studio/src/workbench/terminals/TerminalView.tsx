@@ -1,4 +1,4 @@
-import { cn } from '@corral/react/design-kit';
+import { cn } from '@corral/react/components';
 import { useEffect, useRef } from 'react';
 import type { TerminalProvenance, TerminalSourceState, TerminalStore } from './store.ts';
 

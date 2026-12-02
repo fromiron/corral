@@ -1,4 +1,4 @@
-import { Button, Tooltip } from '@corral/react/design-kit';
+import { Button, Tooltip } from '@corral/react/components';
 import { ArrowDown, ArrowUp } from '@corral/react/icons';
 import type { Hunk } from '@pierre/diffs';
 import { type RefObject, useEffect, useRef, useState } from 'react';

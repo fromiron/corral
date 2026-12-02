@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { EmptyState, Page } from '../src/design-kit/components/blocks/page-chrome.tsx';
+import { EmptyState, Page } from '../src/components/blocks/page-chrome.tsx';
 
 // The path bar names a screen; the page frame only keeps the name for the document outline.
 

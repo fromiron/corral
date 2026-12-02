@@ -1,12 +1,12 @@
 import type { RunSummary } from '@corral/core';
+import { type Presence } from '@corral/react';
 import {
   ActivityBar,
   type ActivityBarLine,
   type ActivityBarRole,
   type ActivityTarget,
-  type Presence,
-} from '@corral/react';
-import { MetaDot } from '@corral/react/design-kit';
+  MetaDot,
+} from '@corral/react/components';
 import { createContext, type RefObject, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { SteerTarget } from '../composerIntent.ts';

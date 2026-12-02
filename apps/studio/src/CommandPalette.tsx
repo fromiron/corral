@@ -1,5 +1,5 @@
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { usePresenceWord } from '@corral/react';
+
 import {
   Button,
   CommandMenu,
@@ -11,14 +11,15 @@ import {
   type CommandMenuItemData,
   CommandMenuList,
   Dialog,
+  DialogContent,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Kbd,
   Keycap,
-} from '@corral/react/design-kit';
+  usePresenceWord,
+} from '@corral/react/components';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   Fragment,
@@ -817,7 +818,7 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
         if (!next) onClose();
       }}
     >
-      <DialogPopup size="lg">
+      <DialogContent size="lg">
         <HoldPages />
         <DialogHeader>
           <DialogTitle>{t('label')}</DialogTitle>
@@ -825,7 +826,7 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
         <DialogPanel>
           <ShortcutTable />
         </DialogPanel>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

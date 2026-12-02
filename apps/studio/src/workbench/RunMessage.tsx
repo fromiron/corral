@@ -2,37 +2,36 @@ import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/cont
 import { canReadArtifactBody, pendingInteractions, type RunProjection } from '@corral/core';
 import {
   type AdviceEntry,
+  agentName,
+  buildTurnProcess,
+  executionViewPresence,
+  type Presence,
+  type PresenceKind,
+  projectionPresence,
+  type ResultItem,
+  requestOpen,
+  runResults,
+  unreadAdviceOf,
+  useAdviceSeen,
+} from '@corral/react';
+import {
   AdviceSummary,
   AdviceText,
   ApprovalPanel,
-  agentName,
-  buildTurnProcess,
+  Button,
   CopyTextButton,
   ExecutionTranscript,
-  executionViewPresence,
   FailureNotice,
+  fontWeights,
   GeneratedImage,
   MessageBody,
-  type Presence,
   PresenceBadge,
-  type PresenceKind,
   presenceTextClass,
-  projectionPresence,
   ReasoningSummary,
-  type ResultItem,
   ReviewSummary,
   RunActions,
   RunReason,
-  requestOpen,
-  runResults,
   SafeMarkdown,
-  unreadAdviceOf,
-  useAdviceSeen,
-  WorkPlanPanel,
-} from '@corral/react';
-import {
-  Button,
-  fontWeights,
   Skeleton,
   ThinkingIndicator,
   ThinkingStep,
@@ -42,7 +41,8 @@ import {
   ThinkingStepsHeader,
   Tooltip,
   useSize,
-} from '@corral/react/design-kit';
+  WorkPlanPanel,
+} from '@corral/react/components';
 import { ChevronRight, FileText, LoaderCircle, Pause } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import {
@@ -387,7 +387,7 @@ export function RunMessage({
             {state.streamError}
           </p>
         ) : (
-          <div className="h-4 w-24 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+          <div className="h-4 w-24 animate-pulse rounded-sm bg-muted motion-reduce:animate-none" />
         )}
         {/* Recovery stays reachable even when the run's record cannot be read. */}
         {endActions ? <div className="flex flex-wrap gap-2">{endActions}</div> : null}
@@ -1224,6 +1224,11 @@ function ChatResult({
   // No body is on its way: what is unconfirmed or readable but unread waits for nothing.
   const unread = readEnded && (!bodyMetadataCurrent || (readable && !result.media && !review));
   const { location, search } = resultLink(projection, sessionId);
+  const artifactLink = (id: string) => (
+    <Link {...location} search={search(id)} className="underline">
+      {projection.artifacts[id]?.name ?? id} · {id}
+    </Link>
+  );
   const actions = actionsInTail ? null : (
     <ResultActions
       projection={projection}
@@ -1292,11 +1297,8 @@ function ChatResult({
           ) : review ? (
             <ReviewSummary
               review={review}
-              artifactLink={(id) => (
-                <Link {...location} search={search(id)} className="underline">
-                  {projection.artifacts[id]?.name ?? id} · {id}
-                </Link>
-              )}
+              artifactLink={artifactLink}
+              evidenceLink={(id) => (projection.artifacts[id] ? artifactLink(id) : null)}
               target={
                 <Link
                   {...location}

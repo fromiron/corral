@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
-import { AgentSteering } from '../design-kit/components/agent/agent-steering.tsx';
-import { Button, Textarea } from '../design-kit/index.ts';
 import { projectionWith, sessionStore } from '../stories/fixtures.tsx';
+import { AgentSteering } from './agent/agent-steering.tsx';
 import { ExecutionSteering } from './ExecutionSteering.tsx';
+import { Button, Textarea } from './index.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
 const meta = {

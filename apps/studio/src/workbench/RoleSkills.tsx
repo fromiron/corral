@@ -12,11 +12,11 @@ import {
   CheckboxGroup,
   CheckboxItem,
   Dialog,
+  DialogContent,
   DialogFooter,
-  DialogPopup,
   DialogTitle,
   Input,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Plus, X } from '@corral/react/icons';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -491,7 +491,7 @@ function Picker({
         } else onClose();
       }}
     >
-      <DialogPopup
+      <DialogContent
         className="grid gap-3"
         size="lg"
         initialFocus={search}
@@ -600,7 +600,7 @@ function Picker({
                         className="relative z-10 flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1 pl-9 text-caption text-muted-foreground"
                       >
                         <span className="break-words">{entry.description}</span>
-                        {mark ? <Badge variant="secondary">{mark}</Badge> : null}
+                        {mark ? <Badge>{mark}</Badge> : null}
                       </div>
                     </div>
                   );
@@ -630,7 +630,7 @@ function Picker({
             </DialogFooter>
           </>
         )}
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }
@@ -695,7 +695,7 @@ function SkillDetail({
         } else onClose();
       }}
     >
-      <DialogPopup
+      <DialogContent
         className="grid gap-3"
         size="lg"
         finalFocus={restoreFocus}
@@ -715,9 +715,7 @@ function SkillDetail({
             <EntryContent key={keyOf(entry)} api={api} entry={entry} onRead={setRead} />
             {adopting || !entry.resource.trustedAt ? (
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">
-                  {entry.resource.trustedAt ? h('trusted') : r('needsTrust')}
-                </Badge>
+                <Badge>{entry.resource.trustedAt ? h('trusted') : r('needsTrust')}</Badge>
                 {!entry.resource.trustedAt ? (
                   <Button
                     variant="tertiary"
@@ -783,7 +781,7 @@ function SkillDetail({
             </Button>
           </div>
         )}
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

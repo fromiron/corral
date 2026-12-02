@@ -1,4 +1,4 @@
-import { Button, cn, focusRing, Tooltip } from '@corral/react/design-kit';
+import { Button, cn, focusRing, Tooltip } from '@corral/react/components';
 import { Folder, FolderOpen, FolderPen } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -82,7 +82,7 @@ export function FolderAccessNotice({
           // biome-ignore lint/a11y/noNoninteractiveTabindex: the tooltip's trigger must be reachable by keyboard.
           tabIndex={0}
           className={cn(
-            'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground [&_svg]:size-3.5',
+            'inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground [&_svg]:size-3.5',
             focusRing,
           )}
         >

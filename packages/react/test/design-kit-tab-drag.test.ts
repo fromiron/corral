@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { dropSlot, reorderIndex } from '../src/design-kit/lib/tab-drag.ts';
+import { dropSlot, reorderIndex } from '../src/lib/tab-drag.ts';
 
 // A tab dragged in its strip lands in a slot between tabs (0 before the first, n after the last);
 // the host is told the index the tab ends up at.

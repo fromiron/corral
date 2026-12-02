@@ -1,17 +1,12 @@
 import type { HarnessOverrides, HarnessPreviewRole, RoleRunOverrides } from '@corral/contracts';
 import type { CorralRecord, ProjectSummary } from '@corral/core';
 import {
-  ApprovalPanel,
-  ArtifactViewer,
   compileDraft,
   createRunSession,
   type DraftCompilation,
   type EditorDraft,
   exportDefinition,
-  ReinsPanel,
-  RunControls,
   type RunSessionStore,
-  RunView,
   StudioStoresProvider,
   TEAM_EDITOR_BESIDE_MIN,
   type TeamAssistantHost,
@@ -23,22 +18,27 @@ import {
   useStudioStores,
 } from '@corral/react';
 import {
+  ApprovalPanel,
+  ArtifactViewer,
+  Badge,
   Banner,
   BannerActions,
   BannerTitle,
   Button,
   fontWeights,
-  KitBadge,
   Menu,
   MenuItem,
   MenuPopup,
   MenuTrigger,
+  ReinsPanel,
+  RunControls,
+  RunView,
   Select,
   TabItem,
   TabPanel,
   Tabs,
   TabsList,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Activity, ChevronDown, Ellipsis, Play, Redo2, Undo2, X } from '@corral/react/icons';
 import { Link, Outlet, useBlocker, useNavigate, useRouter } from '@tanstack/react-router';
 import {
@@ -183,9 +183,9 @@ export function TeamDesign({ corralId, sessionId }: { corralId: string; sessionI
       inSession
       workspaceSessionId={sessionId}
       toolbar={
-        <KitBadge size="compact" color="gray">
+        <Badge size="compact" color="gray">
           {te('appliesNextRun')}
-        </KitBadge>
+        </Badge>
       }
     />
   );
@@ -611,17 +611,17 @@ function Editor({
             {saved.record ? t('revisions', { definition: revision }) : t('notSavedYet')}
           </span>
           {fromSession ? (
-            <KitBadge size="compact" color="gray">
+            <Badge size="compact" color="gray">
               {t('appliesNextRun')}
-            </KitBadge>
+            </Badge>
           ) : null}
           {/* A disabled Save already says there is nothing to save; only unsaved work and a
               save in progress show a badge. */}
           <span aria-live="polite">
             {saving || (saved.record && dirty) ? (
-              <KitBadge size="compact" color="amber">
+              <Badge size="compact" color="amber">
                 {saving ? c('saving') : c('unsaved')}
-              </KitBadge>
+              </Badge>
             ) : (
               saved.record && <span className="sr-only">{c('saved')}</span>
             )}
@@ -1132,7 +1132,7 @@ function RunSide({
       <details
         open={setupOpen}
         onToggle={(event) => setSetupOpen(event.currentTarget.open)}
-        className="rounded-lg fill-group p-3"
+        className="fill-group p-3"
       >
         <summary
           className="cursor-pointer text-subtitle"

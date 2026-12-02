@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { expect, fn, waitFor, within } from 'storybook/test';
 import { AutoModelMenu } from '../../../../apps/studio/src/workbench/AutoModelMenu.tsx';
 import type { ProfileInfo } from '../../../../apps/studio/src/workbench/useModels.ts';
-import { InputMessage } from '../design-kit/components/ui/input-message.tsx';
+import { InputMessage } from './ui/input-message.tsx';
 
 const profiles: ProfileInfo[] = [
   {

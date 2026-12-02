@@ -16,16 +16,6 @@ import {
 import { type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import {
-  AgentCard,
-  AgentStatusIcon,
-  Banner,
-  BannerTitle,
-  Button,
-  fontWeights,
-  Input,
-  Select,
-} from '../design-kit/index.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import {
   AnswerDraftTarget,
@@ -35,6 +25,16 @@ import {
 } from '../run/unsentAnswers.ts';
 import { FirstRow } from './FirstRow.tsx';
 import { useFreshDecisions } from './freshDecisions.ts';
+import {
+  AgentCard,
+  AgentStatusIcon,
+  Banner,
+  BannerTitle,
+  Button,
+  fontWeights,
+  Input,
+  Select,
+} from './index.ts';
 import {
   RequestAreaContext,
   RequestCardFoot,
@@ -699,7 +699,7 @@ function UserQuestionPrompt({
         {q.options?.map((option) => (
           <label
             key={option.id}
-            className="flex cursor-pointer items-start gap-2 rounded text-foreground"
+            className="flex cursor-pointer items-start gap-2 rounded-sm text-foreground"
           >
             <input
               type={q.kind === 'multiple' ? 'checkbox' : 'radio'}

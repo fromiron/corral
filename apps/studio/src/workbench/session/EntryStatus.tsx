@@ -7,7 +7,7 @@ import {
   PopoverPopup,
   PopoverTrigger,
   SizeScope,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { isValidElement, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import type { SessionPanel } from '../panels/registry.ts';
@@ -111,7 +111,7 @@ export function EntryStatus({
   return (
     <SizeScope size="compact">
       <span data-testid="entry-status" className="flex min-w-0 flex-nowrap items-center gap-1.5">
-        {parts.flatMap((part, index) =>
+        {parts.flatMap<ReactNode>((part, index) =>
           index && isValidElement(part)
             ? [<MetaDot key={`dot-${String(part.key)}`} />, part]
             : [part],

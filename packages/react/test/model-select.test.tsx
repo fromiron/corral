@@ -1,8 +1,8 @@
 import { render, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
+import { DesignKitProvider, type ModelOption } from '../src/components/index.ts';
 import { ModelSelect, profileChoices } from '../src/components/ModelSelect.tsx';
-import { DesignKitProvider, type ModelOption } from '../src/design-kit/index.ts';
 import messages from '../src/messages/en.json' with { type: 'json' };
 
 function Field(props: Partial<Parameters<typeof ModelSelect>[0]> & { options: ModelOption[] }) {

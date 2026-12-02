@@ -1,5 +1,13 @@
-import { chipClass, type PresenceKind, statusPresence, usePresenceWord } from '@corral/react';
-import { AgentSteeringPlan, Button, fontWeights, Meter, Select } from '@corral/react/design-kit';
+import { type PresenceKind, statusPresence } from '@corral/react';
+import {
+  AgentSteeringPlan,
+  Button,
+  chipClass,
+  fontWeights,
+  Meter,
+  Select,
+  usePresenceWord,
+} from '@corral/react/components';
 import { ArrowRight, ChevronDown, FileDiff } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ComponentProps, type ReactNode, useId, useState } from 'react';
@@ -147,7 +155,7 @@ export function ContextDetail({ model }: { model: ChatWidgetModel }) {
       <div>
         <div className="flex items-center justify-between gap-3">
           <DetailTitle>{t('context')}</DetailTitle>
-          <span className="rounded-md bg-subtle px-2 py-0.5 text-micro text-muted-foreground">
+          <span className="rounded-lg bg-subtle px-2 py-0.5 text-micro text-muted-foreground">
             {measurementWord(context, t)}
           </span>
         </div>

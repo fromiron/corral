@@ -6,7 +6,7 @@ import type {
   RunReference,
   TextAttachment,
 } from '@corral/contracts';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 import { useSettingsNavigation } from './navigation.ts';

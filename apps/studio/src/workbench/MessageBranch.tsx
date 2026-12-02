@@ -3,15 +3,15 @@ import type { MessageBranchPreview } from '@corral/contracts';
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Switch,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { GitBranch } from '@corral/react/icons';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -100,7 +100,7 @@ export function MessageBranch({
           if (!busy) setOpen(value);
         }}
       >
-        <DialogPopup>
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t(requestStart ? 'requestOpen' : 'open')}</DialogTitle>
             <DialogDescription>
@@ -193,7 +193,7 @@ export function MessageBranch({
               </p>
             ) : null}
           </DialogPanel>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

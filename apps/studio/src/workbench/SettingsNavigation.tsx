@@ -13,7 +13,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import {
   Activity,
   BookOpen,

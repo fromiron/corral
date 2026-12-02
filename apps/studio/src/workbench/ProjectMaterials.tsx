@@ -4,7 +4,7 @@ import {
   textAttachmentKey,
 } from '@corral/contracts';
 import { validTextAttachments } from '@corral/core';
-import { Button, fontWeights, Input, Select, Textarea } from '@corral/react/design-kit';
+import { Button, fontWeights, Input, Select, Textarea } from '@corral/react/components';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type ProjectMaterial, projectRequest } from '../projects-api.ts';

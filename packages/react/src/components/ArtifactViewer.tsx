@@ -1,24 +1,24 @@
 import { type BinaryArtifact, ImageInput } from '@corral/contracts';
 import { artifactLineage, canReadArtifactBody, type RunProjection } from '@corral/core';
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import {
-  KitAccordion as Accordion,
-  KitAccordionContent as AccordionContent,
-  KitAccordionItem as AccordionItem,
-  KitAccordionTrigger as AccordionTrigger,
-  KitButton as Button,
-  KitCard as Card,
-  KitCardAction as CardAction,
-  KitCardContent as CardContent,
-  KitCardDescription as CardDescription,
-  KitCardHeader as CardHeader,
-  KitCardTitle as CardTitle,
-  fontWeights,
-} from '../design-kit/index.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  Button,
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  fontWeights,
+} from './index.ts';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 
 /**
@@ -237,6 +237,7 @@ export function ArtifactViewer({
             review={review}
             target={link(review.targetVersionId)}
             artifactLink={link}
+            evidenceLink={(id) => (currentProjection?.artifacts[id] ? link(id) : null)}
           />
         ) : null}
         {!canLoad ? (
@@ -330,10 +331,12 @@ export function ReviewSummary({
   review,
   target,
   artifactLink,
+  evidenceLink,
 }: {
   review: RunProjection['reviews'][string];
   target: ReactNode;
   artifactLink?: (id: string) => ReactNode;
+  evidenceLink?: (id: string) => ReactNode | null;
 }) {
   const t = useTranslations('Artifact');
   return (
@@ -389,6 +392,17 @@ export function ReviewSummary({
             {review.issues.map((issue) => (
               <li key={`${issue.criterionId}:${issue.reason}`}>
                 <span className="text-muted-foreground">[{issue.severity}]</span> {issue.reason}
+                {issue.evidenceRefs.length > 0 ? (
+                  <p className="text-caption text-muted-foreground">
+                    {t('cited')}
+                    {issue.evidenceRefs.map((id) => (
+                      <Fragment key={id}>
+                        {' · '}
+                        {evidenceLink?.(id) ?? <span className="font-mono">{id}</span>}
+                      </Fragment>
+                    ))}
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>

@@ -5,9 +5,9 @@ import type {
   ProjectToolConfigRevision,
 } from '@corral/contracts';
 import {
+  Badge,
   Button,
   EmptyState,
-  KitBadge,
   SectionLabel,
   Table,
   TableBody,
@@ -15,7 +15,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Plus } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type DependencyList, useCallback, useEffect, useId, useState } from 'react';
@@ -345,7 +345,7 @@ export function ResourceTable({
             </TableCell>
             <TableCell>{t(`scopes.${row.scope}`)}</TableCell>
             <TableCell>
-              <KitBadge
+              <Badge
                 variant="dot"
                 size="compact"
                 color={
@@ -357,7 +357,7 @@ export function ResourceTable({
                 }
               >
                 {t(`states.${row.state}`)}
-              </KitBadge>
+              </Badge>
             </TableCell>
             <TableCell>
               {row.issue ? (

@@ -2,7 +2,7 @@
 // 팝업): under the head, a page's permission asks and its downloads; under the page's place, a
 // preview's blocked move. Each is the kit's full-bleed banner, so it pushes the page rather than
 // lying over it, and says its news politely; none takes the focus.
-import { Banner, BannerAction, BannerActions, BannerTitle } from '@corral/react/design-kit';
+import { Banner, BannerAction, BannerActions, BannerTitle } from '@corral/react/components';
 import { useLocale, useTranslations } from 'use-intl';
 import type {
   BrowserBridge,

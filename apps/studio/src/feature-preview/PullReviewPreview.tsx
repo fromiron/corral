@@ -1,5 +1,6 @@
 import {
   AgentFindings,
+  Badge,
   Button,
   Card,
   CardContent,
@@ -11,14 +12,13 @@ import {
   type DiffReviewState,
   EmptyState,
   fontWeights,
-  KitBadge,
   SectionLabel,
   TabItem,
   TabPanel,
   Tabs,
   TabsList,
   Textarea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { MessageSquare } from '@corral/react/icons';
 import { useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -71,7 +71,7 @@ function StateBadge({ pull, answer }: { pull: SamplePull; answer: PullAnswer | u
   const failed = failedChecks(pull);
   return (
     <>
-      <KitBadge
+      <Badge
         variant="dot"
         size="compact"
         color={
@@ -89,11 +89,11 @@ function StateBadge({ pull, answer }: { pull: SamplePull; answer: PullAnswer | u
           : answer
             ? t(`state.${answer.kind}`)
             : t('state.open')}
-      </KitBadge>
+      </Badge>
       {answer ? <Simulated /> : null}
-      <KitBadge variant="dot" size="compact" color={failed ? 'red' : 'green'}>
+      <Badge variant="dot" size="compact" color={failed ? 'red' : 'green'}>
         {failed ? t('checksFailed', { count: failed }) : t('checksPassed')}
-      </KitBadge>
+      </Badge>
     </>
   );
 }
@@ -123,7 +123,9 @@ function PullList({
             onClick={() => selectPull(pull.number)}
           >
             <CardHeader>
-              <CardTitle className="m-0">{name(pull)}</CardTitle>
+              <h3 className="m-0">
+                <CardTitle>{name(pull)}</CardTitle>
+              </h3>
               <CardDescription>
                 <code className="font-mono text-caption [overflow-wrap:anywhere]">
                   {pull.branch}

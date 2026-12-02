@@ -5,7 +5,7 @@ import type {
   TextAttachment,
 } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
-import { Button, Checkbox, fontWeights } from '@corral/react/design-kit';
+import { Button, Checkbox, fontWeights } from '@corral/react/components';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';

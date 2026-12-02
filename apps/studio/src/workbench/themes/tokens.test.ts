@@ -43,7 +43,7 @@ const css = (path: string) =>
 /** Every custom property the kit and Corral declare, with its declared value. */
 function declared(): Map<string, string> {
   const values = new Map<string, string>();
-  for (const body of [css('design-kit/tokens.css'), css('theme.css')])
+  for (const body of [css('tokens.css'), css('theme.css')])
     for (const match of body
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g))
@@ -240,10 +240,9 @@ describe('the one token function', () => {
       '--dm-ring-mid',
       '--dm-ring-high',
       '--dm-drop',
-      // The color picker's alpha checkerboard and the media control backing.
+      // The color picker's alpha checkerboard.
       '--checker-a',
       '--checker-b',
-      '--media-control-background',
     ]);
     const literal = [...values]
       .filter(([, value]) => /#[0-9a-f]{3,8}\b|rgba?\(|light-dark\(/i.test(value))

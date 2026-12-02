@@ -2,15 +2,15 @@ import type { GitWriteCommand, PullRequestDraft, PullRequestView } from '@corral
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   InputField,
   InputGroup,
   Textarea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ExternalLink, GitPullRequest } from '@corral/react/icons';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -272,7 +272,7 @@ export function PullRequestRow({
         </a>
       ) : null}
       <Dialog open={dialog !== null} onOpenChange={(open) => !open && close()}>
-        <DialogPopup>
+        <DialogContent>
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -335,7 +335,7 @@ export function PullRequestRow({
               </Button>
             </DialogFooter>
           </form>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </div>
   );

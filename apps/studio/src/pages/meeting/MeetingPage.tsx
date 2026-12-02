@@ -1,21 +1,24 @@
 import { type MeetingConfig, type MeetingView, SECRETARY_ID } from '@corral/contracts';
 import type { MeetingResult, WorkSession } from '@corral/core';
-import { CopyTextButton, FailureNotice, SafeMarkdown } from '@corral/react';
+
 import {
   AgentIdentity,
   type AgentStatus,
   AgentStatusLabel,
   Button,
+  ChatMessage,
+  CopyTextButton,
   cn,
+  FailureNotice,
   fontWeights,
-  KitChatMessage,
   Menu,
   MenuItem,
   MenuPopup,
   MenuSeparator,
   MenuTrigger,
+  SafeMarkdown,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Ellipsis, PanelRight } from '@corral/react/icons';
 import { Link, useRouter } from '@tanstack/react-router';
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
@@ -552,7 +555,7 @@ function MeetingMessage({ round, config }: { round: RoundView; config: MeetingCo
       {/* As a conversation's sent message: the kit's entrance, not its position animation (the
           timeline holds every row in place itself), and one meta line that says who receives
           it, at its end. */}
-      <KitChatMessage
+      <ChatMessage
         from="user"
         layout={false}
         metaProps={{ 'data-chat-part': 'meta', className: 'w-max max-w-[125%]' }}
@@ -569,7 +572,7 @@ function MeetingMessage({ round, config }: { round: RoundView; config: MeetingCo
         <span className="sr-only">{t('you')}</span>
         <p className="wrap-anywhere">{round.message}</p>
         {round.attachments?.length ? <TextAttachmentList attachments={round.attachments} /> : null}
-      </KitChatMessage>
+      </ChatMessage>
     </div>
   );
 }

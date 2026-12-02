@@ -6,7 +6,7 @@ import {
 } from '@corral/client';
 import { type ProfileContextResolution, SCHEMA_VERSION } from '@corral/contracts';
 import { parseWorkspaceConfig } from '@corral/core';
-import { ModelSelect, providerMark } from '@corral/react';
+
 import {
   Button,
   Collapse,
@@ -14,11 +14,12 @@ import {
   Input,
   InputField,
   InputGroup,
-  KitButton,
   type ModelOption,
+  ModelSelect,
+  providerMark,
   Switch,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Info, Plus, X } from '@corral/react/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -738,7 +739,7 @@ export function ModelProfilesEditor({
           <Button variant="tertiary" size="compact" disabled={saving} onClick={cancel}>
             {t('cancel')}
           </Button>
-          <KitButton
+          <Button
             variant="primary"
             size="compact"
             loading={saving}
@@ -746,7 +747,7 @@ export function ModelProfilesEditor({
             onClick={() => void save()}
           >
             {t('save')}
-          </KitButton>
+          </Button>
         </div>
       ) : null}
     </section>

@@ -1,5 +1,5 @@
 import type { GitStatus, WorkspaceTarget } from '@corral/contracts';
-import { Badge, Tooltip, useSize } from '@corral/react/design-kit';
+import { Badge, Tooltip, useSize } from '@corral/react/components';
 import { Files, Folder, GitBranch } from '@corral/react/icons';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
@@ -146,7 +146,7 @@ export function DocumentHeader({
       </p>
       {beside === target.kind ? null : (
         <Tooltip content={source}>
-          <Badge variant="secondary" className="shrink-0">
+          <Badge className="shrink-0">
             <span className="inline-flex items-center gap-1">
               <SourceIcon aria-hidden className="size-3 shrink-0" />
               <span className="@max-xl/head:sr-only">{source}</span>

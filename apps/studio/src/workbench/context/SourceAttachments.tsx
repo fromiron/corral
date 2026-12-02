@@ -8,10 +8,10 @@ import {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../services.tsx';
@@ -154,7 +154,7 @@ export function SourceAttachments(props: {
           if (!open) close();
         }}
       >
-        <DialogPopup className="flex max-w-3xl flex-col gap-3 p-6" showCloseButton={false}>
+        <DialogContent className="flex max-w-3xl flex-col gap-3 p-6" showCloseButton={false}>
           <DialogTitle>{t(preview?.replace ? 'replacementPreview' : 'sourcePreview')}</DialogTitle>
           <DialogDescription>{t('readonlySnapshot')}</DialogDescription>
           {preview ? (
@@ -172,7 +172,7 @@ export function SourceAttachments(props: {
                 </p>
               ) : null}
               <section aria-label={t('preview')}>
-                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-3 text-caption">
+                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-3 text-caption">
                   {preview.item.text}
                 </pre>
               </section>
@@ -188,7 +188,7 @@ export function SourceAttachments(props: {
               </div>
             </>
           ) : null}
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

@@ -14,9 +14,9 @@ import {
   BannerTitle,
   Button,
   Dialog,
+  DialogContent,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   Menu,
   MenuItem,
@@ -25,7 +25,7 @@ import {
   type QueuedMessage as QueuedCard,
   Textarea,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { FileText, ListChecks, Plus, X } from '@corral/react/icons';
 import {
   type Ref,
@@ -425,7 +425,7 @@ export function MeetingSend({
         </p>
       ) : null}
       <Dialog open={evidenceOpen} onOpenChange={showEvidence}>
-        <DialogPopup>
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('evidence')}</DialogTitle>
           </DialogHeader>
@@ -444,7 +444,7 @@ export function MeetingSend({
               />
             ) : null}
           </DialogPanel>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </ComposerSurface.Shell>
   );
@@ -469,7 +469,7 @@ function EvidenceChips({
       {value.map((item) => (
         <li
           key={textAttachmentKey(item)}
-          className="flex max-w-full items-center gap-1 rounded-md bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
+          className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
         >
           <FileText size={12} aria-hidden className="shrink-0 text-muted-foreground" />
           <span className="truncate" title={item.name}>
@@ -477,7 +477,7 @@ function EvidenceChips({
           </span>
           <Button
             variant="ghost"
-            size="icon-tiny"
+            size="icon-compact"
             disabled={disabled}
             aria-label={t('removeEvidence', { name: item.name })}
             onClick={() =>

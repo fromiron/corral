@@ -1,5 +1,5 @@
 import type { WorkspacePreview } from '@corral/client';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { RefreshCw, X } from '@corral/react/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -116,7 +116,7 @@ export function FilePreview({ sessionId, path }: { sessionId: string; path: stri
           src={lease.url}
           sandbox=""
           referrerPolicy="no-referrer"
-          className="h-[45vh] min-h-64 w-full rounded border border-border bg-white"
+          className="h-[45vh] min-h-64 w-full rounded-sm border border-border bg-white"
           data-testid="file-preview-frame"
         />
       ) : (

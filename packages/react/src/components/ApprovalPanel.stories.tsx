@@ -2,9 +2,9 @@ import type { CheckPlan } from '@corral/contracts';
 import { type RunProjection, toolPermissionPlan } from '@corral/core';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fireEvent, fn, within } from 'storybook/test';
-import { Button } from '../design-kit/index.ts';
 import { projectionWith, sessionStore } from '../stories/fixtures.tsx';
 import { ApprovalPanel } from './ApprovalPanel.tsx';
+import { Button } from './index.ts';
 
 type Approval = RunProjection['approvals'][string];
 

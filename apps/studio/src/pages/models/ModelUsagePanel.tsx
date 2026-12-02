@@ -1,5 +1,5 @@
 import type { ModelAttemptPage } from '@corral/contracts';
-import { Button, fontWeights } from '@corral/react/design-kit';
+import { Button, fontWeights } from '@corral/react/components';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';

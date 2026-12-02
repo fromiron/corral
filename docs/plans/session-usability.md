@@ -39,13 +39,13 @@ A1–A9는 단계마다 별도 worktree에서 작업하고 단계마다 PR을 �
 
 ### A2. 사이드바 가이드 선
 
-가이드는 `packages/react/src/design-kit/components/ui/sidebar-menu.tsx`의 `SidebarMenuSub`가 그리는 `ul`의 왼쪽 테두리 하나다(1310–1314행). 세션 행은 절대 위치이고 `ul` 높이는 `apps/studio/src/workbench/Sidebar.tsx` 760행이 정한다.
+가이드는 `packages/react/src/components/ui/sidebar-menu.tsx`의 `SidebarMenuSub`가 그리는 `ul`의 왼쪽 테두리 하나다(1310–1314행). 세션 행은 절대 위치이고 `ul` 높이는 `apps/studio/src/workbench/Sidebar.tsx` 760행이 정한다.
 
 - 래퍼(`sidebar-menu-sub-wrapper`)는 늘 `overflow-hidden`이고 잰 높이로 맞춘다. 같은 킷의 그룹 접힘은 애니메이션이 끝나면 `overflow-visible`로 바꾸는데 이 래퍼는 그렇지 않다.
 - 사이드바 뷰포트의 `.scroll-fade`가 아래 48px을 가린다.
 - 어디서 끊기는지는 화면에서 보지 못했다. 보고에 붙은 그림은 전달되지 않았다.
 
-할 일: 브라우저에서 끊기는 위치를 재고(행 하나, 1px, 페이드), 가이드 길이를 재는 테스트를 `Sidebar.test.tsx`에 더한 뒤 고친다. 킷 파일을 바꾸면 `packages/react/src/design-kit/README.md`의 적응 기록과 지문을 갱신한다.
+할 일: 브라우저에서 끊기는 위치를 재고(행 하나, 1px, 페이드), 가이드 길이를 재는 테스트를 `Sidebar.test.tsx`에 더한 뒤 고친다. 킷 파일을 바꾸면 `packages/react/src/components/README.md`의 적응 기록과 지문을 갱신한다.
 
 ### A3. 실행 중 수동 압축
 

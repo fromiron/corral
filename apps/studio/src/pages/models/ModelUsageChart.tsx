@@ -1,5 +1,5 @@
 import type { ModelAttempt } from '@corral/contracts';
-import { cn, fontWeights, useSize } from '@corral/react/design-kit';
+import { cn, fontWeights, useSize } from '@corral/react/components';
 import { useId } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 

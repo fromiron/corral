@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { useAdviceSeen } from '../run/adviceSeen.tsx';
+import { type AdviceEntry, firstLine, gravest, useSeverityName } from '../run/advisor.ts';
 import {
   Collapse,
   cn,
@@ -8,9 +10,7 @@ import {
   fontWeights,
   MetaDot,
   useSize,
-} from '../design-kit/index.ts';
-import { useAdviceSeen } from '../run/adviceSeen.tsx';
-import { type AdviceEntry, firstLine, gravest, useSeverityName } from '../run/advisor.ts';
+} from './index.ts';
 
 // An advisor's advice as one line that opens to its words (docs/specs/features/advisor.md, 보이는
 // 곳): the advisor's name · its severity · its first line, and on the target's work the state of

@@ -152,15 +152,3 @@ test('--update refuses a rise in a group total', () => {
   assert.match(result.output, /the core total would rise from 1 to 2/);
   assert.deepEqual(JSON.parse(readFileSync(join(root, comments.baseline), 'utf8')), baseline);
 });
-
-test('the design-kit is its own group, apart from the rest of packages/react', () => {
-  const noisy = `// noise\n${plain}`;
-  const root = tree(
-    { 'packages/react/src/design-kit/a.ts': noisy, 'packages/react/src/b.ts': noisy },
-    {
-      'design-kit': { 'packages/react/src/design-kit/a.ts': 1 },
-      react: { 'packages/react/src/b.ts': 1 },
-    },
-  );
-  assert.equal(run([comments], { root }).code, 0);
-});

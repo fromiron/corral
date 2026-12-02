@@ -3,6 +3,8 @@ import { usageTotals } from '@corral/core';
 import { useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { agentName } from '../run/advisor.ts';
+import type { RunSessionStore } from '../run/session.ts';
 import {
   Accordion,
   AccordionContent,
@@ -13,9 +15,7 @@ import {
   Input,
   Select,
   Textarea,
-} from '../design-kit/index.ts';
-import { agentName } from '../run/advisor.ts';
-import type { RunSessionStore } from '../run/session.ts';
+} from './index.ts';
 import { ReasoningSelect } from './ReasoningSelect.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 
@@ -296,7 +296,7 @@ export function SettingsPatchPanel({
                 ) : null}
                 {preview ? (
                   <div
-                    className="flex flex-col gap-2 rounded border border-primary p-2"
+                    className="flex flex-col gap-2 rounded-sm border border-primary p-2"
                     data-testid="patch-preview"
                   >
                     <h4 style={{ fontVariationSettings: fontWeights.semibold }}>{t('diff')}</h4>

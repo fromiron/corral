@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, it } from 'vitest';
-import { Sidebar, SidebarProvider } from '../src/design-kit/components/ui/sidebar.tsx';
+import { Sidebar, SidebarProvider } from '../src/components/ui/sidebar.tsx';
 
 function HostSidebar() {
   const [width, setWidth] = useState('256px');

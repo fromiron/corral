@@ -1,17 +1,13 @@
 import type { InboxItemView } from '@corral/client';
 import type { CorralSummary, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import {
-  CorralSymbol,
-  CorralWordmark,
-  type Presence,
-  sessionGroupOf,
-  usePresenceWord,
-} from '@corral/react';
+import { type Presence, sessionGroupOf } from '@corral/react';
 import {
   Button,
+  CorralSymbol,
+  CorralWordmark,
   cn,
   Dialog,
-  DialogPopup,
+  DialogContent,
   DialogTitle,
   fontWeights,
   Sidebar as KitSidebar,
@@ -38,8 +34,9 @@ import {
   SidebarSearchField,
   SidebarWorkspaceHeader,
   Tooltip,
+  usePresenceWord,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import {
   BookOpen,
   ChevronDown,
@@ -1092,21 +1089,20 @@ export function SidebarDrawer({
   model: ReturnType<typeof useCorralSidebar>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  finalFocus?: ComponentProps<typeof DialogPopup>['finalFocus'];
+  finalFocus?: ComponentProps<typeof DialogContent>['finalFocus'];
 }) {
   const shell = useTranslations('Shell');
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup
+      <DialogContent
         className="mobile-sidebar-dialog"
         position="left"
         showCloseButton={false}
-        bottomStickOnMobile={false}
         finalFocus={finalFocus}
       >
         <DialogTitle className="sr-only">{shell('title')}</DialogTitle>
         <Sidebar model={model} mobile />
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

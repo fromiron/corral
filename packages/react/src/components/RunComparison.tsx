@@ -2,27 +2,27 @@ import type { RunProjection } from '@corral/core';
 import { useId, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { diffLines } from '../artifacts/diff.ts';
-import {
-  KitAccordion,
-  KitAccordionContent,
-  KitAccordionItem,
-  KitAccordionTrigger,
-  KitButton,
-  KitCard,
-  KitCardAction,
-  KitCardContent,
-  KitCardHeader,
-  KitCardTitle,
-  KitTable,
-  KitTableBody,
-  KitTableCell,
-  KitTableHead,
-  KitTableHeader,
-  KitTableRow,
-} from '../design-kit/index.ts';
 import { type CompareKey, compareRuns } from '../run/compare.ts';
 import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
 import { requestOpen } from '../run/transcript.ts';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  Button,
+  Card,
+  CardAction,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from './index.ts';
 import { usePresenceWord } from './PresenceBadge.tsx';
 import { ReasoningSummary } from './ReasoningSummary.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
@@ -82,19 +82,19 @@ export function RunComparison({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <KitCard>
-        <KitCardHeader>
+      <Card>
+        <CardHeader>
           <h3 id={tableId}>
-            <KitCardTitle>{t('figures')}</KitCardTitle>
+            <CardTitle>{t('figures')}</CardTitle>
           </h3>
-        </KitCardHeader>
-        <KitCardContent className="overflow-x-auto">
-          <KitTable aria-labelledby={tableId} className="table-fixed">
-            <KitTableHeader>
-              <KitTableRow>
-                <KitTableHead className="w-1/3" />
+        </CardHeader>
+        <CardContent className="overflow-x-auto">
+          <Table aria-labelledby={tableId} className="table-fixed">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-1/3" />
                 {[a, b].map((run) => (
-                  <KitTableHead key={run.projection.runId} scope="col" className="align-top">
+                  <TableHead key={run.projection.runId} scope="col" className="align-top">
                     <div className="break-words">{run.name ?? t('unnamedRun')}</div>
                     {run.projection.startedAt ? (
                       <time
@@ -107,68 +107,68 @@ export function RunComparison({
                         })}
                       </time>
                     ) : null}
-                    <KitAccordion className="w-full">
-                      <KitAccordionItem value={run.projection.runId} highlight="trigger">
-                        <KitAccordionTrigger className="font-mono">
+                    <Accordion className="w-full">
+                      <AccordionItem value={run.projection.runId} highlight="trigger">
+                        <AccordionTrigger className="font-mono">
                           {run.projection.runId.length > 12
                             ? `${run.projection.runId.slice(0, 4)}…${run.projection.runId.slice(-6)}`
                             : run.projection.runId}
-                        </KitAccordionTrigger>
-                        <KitAccordionContent>
+                        </AccordionTrigger>
+                        <AccordionContent>
                           <code className="block break-all">{run.projection.runId}</code>
-                        </KitAccordionContent>
-                      </KitAccordionItem>
-                    </KitAccordion>
-                  </KitTableHead>
+                        </AccordionContent>
+                      </AccordionItem>
+                    </Accordion>
+                  </TableHead>
                 ))}
-              </KitTableRow>
-            </KitTableHeader>
-            <KitTableBody>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((row, index) => {
                 const numeric = !['status', 'mode', 'models'].includes(row.key);
                 const cellClass = `break-words align-top ${numeric ? 'text-right tabular-nums' : ''}`;
                 return (
-                  <KitTableRow
+                  <TableRow
                     key={row.key}
                     index={index}
                     className={row.differs ? 'bg-primary/10' : undefined}
                     data-differs={row.differs}
                   >
-                    <KitTableHead scope="row" className="break-keep align-top">
+                    <TableHead scope="row" className="break-keep align-top">
                       {t(`row.${row.key}`)}
-                    </KitTableHead>
-                    <KitTableCell className={cellClass}>{value(row.key, row.a)}</KitTableCell>
-                    <KitTableCell className={cellClass}>{value(row.key, row.b)}</KitTableCell>
-                  </KitTableRow>
+                    </TableHead>
+                    <TableCell className={cellClass}>{value(row.key, row.a)}</TableCell>
+                    <TableCell className={cellClass}>{value(row.key, row.b)}</TableCell>
+                  </TableRow>
                 );
               })}
               {prices ? (
-                <KitTableRow index={rows.length}>
-                  <KitTableHead scope="row" className="break-keep align-top">
+                <TableRow index={rows.length}>
+                  <TableHead scope="row" className="break-keep align-top">
                     {t('row.cost')}
-                  </KitTableHead>
-                  <KitTableCell className="break-words text-right align-top tabular-nums">
+                  </TableHead>
+                  <TableCell className="break-words text-right align-top tabular-nums">
                     {cost(a)}
-                  </KitTableCell>
-                  <KitTableCell className="break-words text-right align-top tabular-nums">
+                  </TableCell>
+                  <TableCell className="break-words text-right align-top tabular-nums">
                     {cost(b)}
-                  </KitTableCell>
-                </KitTableRow>
+                  </TableCell>
+                </TableRow>
               ) : null}
-            </KitTableBody>
-          </KitTable>
-        </KitCardContent>
-      </KitCard>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
 
-      <KitAccordion className="w-full">
-        <KitAccordionItem value="reasoning">
-          <KitAccordionTrigger>{tr('appliedHeading')}</KitAccordionTrigger>
-          <KitAccordionContent>
+      <Accordion className="w-full">
+        <AccordionItem value="reasoning">
+          <AccordionTrigger>{tr('appliedHeading')}</AccordionTrigger>
+          <AccordionContent>
             <div className="mt-2 grid gap-3 md:grid-cols-2">
               {[a, b].map((run) => (
                 <div key={run.projection.runId}>
                   <h4>
-                    <KitCardTitle>{run.name ?? t('unnamedRun')}</KitCardTitle>
+                    <CardTitle>{run.name ?? t('unnamedRun')}</CardTitle>
                   </h4>
                   <ul className="flex flex-col gap-2">
                     {Object.values(run.projection.modelCalls).map((call) => (
@@ -188,28 +188,28 @@ export function RunComparison({
                 </div>
               ))}
             </div>
-          </KitAccordionContent>
-        </KitAccordionItem>
-      </KitAccordion>
-      <KitCard role="region" aria-labelledby={outputsId}>
-        <KitCardHeader>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
+      <Card role="region" aria-labelledby={outputsId}>
+        <CardHeader>
           <h3 id={outputsId}>
-            <KitCardTitle>{t('outputs')}</KitCardTitle>
+            <CardTitle>{t('outputs')}</CardTitle>
           </h3>
           {a.output !== null && b.output !== null ? (
-            <KitCardAction>
-              <KitButton
+            <CardAction>
+              <Button
                 type="button"
                 variant="tertiary"
                 aria-pressed={showDiff}
                 onClick={() => setShowDiff(!showDiff)}
               >
                 {showDiff ? t('sideBySide') : t('showDiff')}
-              </KitButton>
-            </KitCardAction>
+              </Button>
+            </CardAction>
           ) : null}
-        </KitCardHeader>
-        <KitCardContent>
+        </CardHeader>
+        <CardContent>
           {diff ? (
             <pre className="overflow-x-auto font-mono">
               {diff.map((line, i) => (
@@ -233,25 +233,25 @@ export function RunComparison({
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {[a, b].map((run) => (
-                <KitCard key={run.projection.runId}>
-                  <KitCardHeader>
+                <Card key={run.projection.runId}>
+                  <CardHeader>
                     <h4>
-                      <KitCardTitle>{run.name ?? t('unnamedRun')}</KitCardTitle>
+                      <CardTitle>{run.name ?? t('unnamedRun')}</CardTitle>
                     </h4>
-                  </KitCardHeader>
-                  <KitCardContent className="max-h-[60vh] overflow-auto">
+                  </CardHeader>
+                  <CardContent className="max-h-[60vh] overflow-auto">
                     {run.output === null ? (
                       <p className="text-muted-foreground">{t('noOutput')}</p>
                     ) : (
                       <SafeMarkdown text={run.output} />
                     )}
-                  </KitCardContent>
-                </KitCard>
+                  </CardContent>
+                </Card>
               ))}
             </div>
           )}
-        </KitCardContent>
-      </KitCard>
+        </CardContent>
+      </Card>
     </div>
   );
 }

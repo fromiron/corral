@@ -39,10 +39,7 @@ import {
   type CommandMenuItemData,
   CommandMenuList,
   Tooltip,
-} from '../design-kit/index.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
-import { spring } from '../design-kit/lib/springs.ts';
-import { cn } from '../design-kit/lib/utils.ts';
+} from '../components/index.ts';
 import { compileDraft } from '../editor/model.ts';
 import type { EditorStore } from '../editor/store.ts';
 import {
@@ -59,7 +56,10 @@ import {
   Undo2,
   UserCheck,
   Users,
-} from '../ui/icons.ts';
+} from '../icons.ts';
+import { fontWeights } from '../lib/font-weight.ts';
+import { spring } from '../lib/springs.ts';
+import { cn } from '../lib/utils.ts';
 import { AgentPicker, type SaveAgent, SaveAgentDialog } from './AgentPicker.tsx';
 import {
   type AgentSource,

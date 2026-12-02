@@ -1,4 +1,4 @@
-import { EmptyState } from '@corral/react/design-kit';
+import { EmptyState } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { SkillManager } from '../../workbench/harness/SkillManager.tsx';

@@ -12,15 +12,31 @@ import {
   stepResultIds,
 } from '@corral/core';
 import {
+  executionViewPresence,
+  projectionPresence,
+  type RunSessionStore,
+  takesInstruction,
+  useAgentName,
+  useRunDisplay,
+  useSteerTarget,
+} from '@corral/react';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
   ArtifactViewer,
   answeredExtensionNotices,
+  Button,
+  cn,
   ExecutionTranscript,
   ExecutionTree,
-  executionViewPresence,
   FailureNotice,
+  fontWeights,
+  formatClock,
+  MetaDot,
   PresenceBadge,
   primaryWorkPlan,
-  projectionPresence,
   QuestionsPanel,
   RecipeStatusPanel,
   ReinsPanel,
@@ -31,38 +47,22 @@ import {
   RunFlowDecisions,
   RunReason,
   RunResults,
-  type RunSessionStore,
   SettingsPatchPanel,
-  TaskBoard,
-  Timeline,
-  takesInstruction,
-  UsageInspector,
-  useAgentName,
-  useOpenReceipts,
-  useRoundInspection,
-  useRunDisplay,
-  useRunWorkPlan,
-  useSteerTarget,
-  WorkPlanPanel,
-} from '@corral/react';
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-  Button,
-  cn,
-  fontWeights,
-  formatClock,
-  MetaDot,
   Switch,
   TabItem,
   TabPanel,
   Tabs,
   TabsList,
+  TaskBoard,
+  Timeline,
   ToolStack,
+  UsageInspector,
   useNow,
-} from '@corral/react/design-kit';
+  useOpenReceipts,
+  useRoundInspection,
+  useRunWorkPlan,
+  WorkPlanPanel,
+} from '@corral/react/components';
 import { Check, Copy, Info, X } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
@@ -1221,7 +1221,8 @@ function RunHeader({
   const respond =
     waiting > 0 && onRespond ? (
       <Button
-        variant="warning-outline"
+        variant="tertiary"
+        tone="warning"
         size="compact"
         data-testid="run-respond"
         className="shrink-0"

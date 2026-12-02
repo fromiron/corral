@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import {
   SidePanelFrame,
   type SidePanelPresentation,
-} from '../src/design-kit/adapters/side-panel-frame.tsx';
+} from '../src/components/ui/side-panel-frame.tsx';
 
 // session-panel.md: with reduced motion, the panel's state changes happen at once. Motion reads
 // the preference on its first use in this file, so it is set before anything renders.

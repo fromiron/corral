@@ -22,7 +22,7 @@ vi.mock('../settings/SettingsPage.tsx', () => ({
   SettingsLayout: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock('@tanstack/react-router', () => ({ Link: () => null }));
-vi.mock('@corral/react/design-kit', () => ({
+vi.mock('@corral/react/components', () => ({
   Button: ({
     children,
     render: _render,

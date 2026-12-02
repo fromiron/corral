@@ -1,4 +1,4 @@
-import { fontWeights } from '@corral/react/design-kit';
+import { fontWeights } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useId } from 'react';
 import { useTranslations } from 'use-intl';

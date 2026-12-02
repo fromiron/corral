@@ -1,14 +1,7 @@
 import { cloneElement, type ReactElement, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { Info } from '../design-kit/icons.ts';
-import {
-  Button,
-  fontWeights,
-  Popover,
-  PopoverPopup,
-  PopoverTrigger,
-  Tooltip,
-} from '../design-kit/index.ts';
+import { Info } from '../icons.ts';
+import { Button, fontWeights, Popover, PopoverPopup, PopoverTrigger, Tooltip } from './index.ts';
 
 /** The coined names that explain themselves (glossary.md, "설명이 붙는 용어"). */
 export type TermId = 'corral' | 'execution' | 'harness' | 'reins' | 'paddock' | 'outrider';

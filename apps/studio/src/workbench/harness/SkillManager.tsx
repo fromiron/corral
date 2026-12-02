@@ -3,9 +3,9 @@ import type { HarnessEntryView, RoleSkillRef } from '@corral/contracts';
 import { BUILTIN_SKILLS } from '@corral/core';
 import {
   Button,
+  CardTitle,
   EmptyState,
   Input,
-  KitCardTitle,
   Switch,
   Table,
   TableBody,
@@ -13,7 +13,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -459,7 +459,7 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar?: HTML
           {selected ? (
             <section aria-label={t('details')} className="grid min-w-0 content-start gap-4">
               <h2>
-                <KitCardTitle>{selected.name}</KitCardTitle>
+                <CardTitle>{selected.name}</CardTitle>
               </h2>
               <div className="flex flex-wrap gap-2">
                 <Button

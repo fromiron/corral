@@ -5,8 +5,8 @@ import {
   BannerTitle,
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Menu,
@@ -21,7 +21,7 @@ import {
   PopoverPopup,
   Textarea,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Check, Ellipsis, FileDiff } from '@corral/react/icons';
 import {
   lazy,
@@ -516,7 +516,7 @@ export function DocumentPanel({
           ) : null}
           {entry.conflict ? (
             <section
-              className="flex min-w-0 flex-col gap-2 rounded fill-group p-3"
+              className="flex min-w-0 flex-col gap-2 fill-group p-3"
               aria-label={t('conflict')}
             >
               <p
@@ -561,7 +561,7 @@ export function DocumentPanel({
           {entry.recoveries.map((recovery) => (
             <section
               key={recovery.id}
-              className="flex min-w-0 flex-col gap-2 rounded fill-group p-3"
+              className="flex min-w-0 flex-col gap-2 fill-group p-3"
               aria-label={t('recovery')}
             >
               <p className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
@@ -746,9 +746,8 @@ export function DocumentPanel({
             if (!open && !capturing) setCaptured(null);
           }}
         >
-          <DialogPopup
+          <DialogContent
             showCloseButton={false}
-            bottomStickOnMobile={false}
             finalFocus={() => (restoreCaptureFocus.current ? (more.current ?? false) : false)}
             className="flex max-h-[85dvh] flex-col gap-3 overflow-auto p-6"
           >
@@ -788,7 +787,7 @@ export function DocumentPanel({
                 {t('cancel')}
               </Button>
             </div>
-          </DialogPopup>
+          </DialogContent>
         </Dialog>
       ) : null}
     </div>

@@ -1,10 +1,10 @@
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link, useBlocker, useRouterState } from '@tanstack/react-router';
 import {
   createContext,
@@ -212,11 +212,10 @@ export function UnsavedChangesDialog({
         if (!open && !saving) onKeep();
       }}
     >
-      <DialogPopup
+      <DialogContent
         data-settings-guard
         showCloseButton={false}
         className="flex flex-col gap-4 p-6"
-        bottomStickOnMobile={false}
       >
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
@@ -238,7 +237,7 @@ export function UnsavedChangesDialog({
             {t('keepEditing')}
           </Button>
         </div>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

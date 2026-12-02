@@ -5,7 +5,7 @@ import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
 import { AutoModelMenu } from '../../../apps/studio/src/workbench/AutoModelMenu.tsx';
 import type { ProfileInfo } from '../../../apps/studio/src/workbench/useModels.ts';
-import { DesignKitProvider, type ModelOption, ModelPicker } from '../src/design-kit/index.ts';
+import { DesignKitProvider, type ModelOption, ModelPicker } from '../src/components/index.ts';
 import messages from '../src/messages/en.json' with { type: 'json' };
 
 const search = { label: 'Search models', noMatch: (query: string) => `No model matches ${query}` };

@@ -2,7 +2,7 @@
 import type { RunEvent } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
-import { Menu, MenuPopup, MenuTrigger } from '@corral/react/design-kit';
+import { Menu, MenuPopup, MenuTrigger } from '@corral/react/components';
 import { linearCorral } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -35,8 +35,8 @@ vi.mock('./MessageBranch.tsx', () => ({ MessageBranch: () => null }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#run">{children}</a>,
 }));
-vi.mock('@corral/react', async (original) => ({
-  ...(await original<typeof import('@corral/react')>()),
+vi.mock('@corral/react/components', async (original) => ({
+  ...(await original<typeof import('@corral/react/components')>()),
   ExecutionTranscript: () => <p data-testid="density-transcript">Full transcript</p>,
 }));
 const disposals: (() => Promise<void>)[] = [];

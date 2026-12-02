@@ -30,8 +30,9 @@ typography:
     fontWeight: 400
 rounded:
   sm: 4px
-  md: 8px
-  lg: 12px
+  lg: 8px
+  xl: 12px
+  3xl: 24px
 ---
 
 # Design System
@@ -46,20 +47,20 @@ The purpose of adopting the kit is to improve the design. Preserve functionality
 
 Use this order for every interface change:
 
-1. Use an existing `design-kit` component directly.
-2. Compose existing `design-kit` components.
+1. Use an existing component from `@corral/react/components` directly.
+2. Compose existing components.
 3. Add implementation only when neither can express the actual product requirement. Record the missing capability and keep the addition within that boundary.
 
-`packages/react/src/design-kit` owns reusable UI. Components under `packages/react/src/components` compose it with Corral data and commands. The old `ui` paths are compatibility exports, not a second visual system. Do not copy old appearance classes onto kit controls to recreate the former design. API adapters may preserve events, refs, labels or controlled state; they must not introduce an independent visual language.
+`packages/react/src/components` owns reusable UI: the kit's primitives under `ui/`, `agent/`, `blocks/` and `sidebar-app/`, and Corral's components that compose them with Corral data and commands. Do not copy old appearance classes onto kit controls to recreate the former design. One name is one component: when Corral needs more than a kit component offers (an event, a ref, a label, controlled state, a tone), that component takes it as a prop, and no second component of the same name or wrapper with its own look is added.
 
 This document is the current design contract. The front matter describes the default light palette and its dark counterpart; runtime CSS is authoritative for rendering.
 
 ## Source and Ownership
 
-- [Copied kit tokens](packages/react/src/design-kit/tokens.css): the original palette, eight surface/shadow levels and six type roles.
+- [Copied kit tokens](packages/react/src/tokens.css): the original palette, eight surface/shadow levels and six type roles.
 - [Corral theme](packages/react/src/theme.css): semantic aliases, control geometry, contrast adjustments, focus, reduced motion and platform integration.
-- [Shared components](packages/react/src/design-kit/index.ts): the canonical public API, exported as `@corral/react/design-kit`. Compose these before adding local markup or styles; `ui` paths only reexport compatibility names.
-- [Source provenance](packages/react/src/design-kit/README.md): copied and adapted files, compatibility decisions and source fingerprint.
+- [Shared components](packages/react/src/components/index.ts): the canonical public API, exported as `@corral/react/components`. Compose these before adding local markup or styles.
+- [Source provenance](packages/react/src/components/README.md): where each copied file came from, Corral's additions and source fingerprints.
 
 The design kit is copied into this repository. Building Corral does not read another project's folder. UI uses the canonical roles below. The color aliases the workbench once kept for older consumers (`surface`, `raised`, `line`, `text`, `on-accent`) are gone, and the Corral theme declares no token that nothing reads.
 
@@ -122,7 +123,7 @@ Execution history follows the AgentRun separation of roles: the central workspac
 
 Use Tailwind's existing 4px spacing unit: 4–8px for related controls, 12–16px within components, and 24px between sections. Let the page own outer padding; avoid stacking page padding with another full-size wrapper. Preserve the established 640px settings and 1024px sidebar boundaries, task-specific workbench container queries, and the chat measure: a 744px conversation column including its gutters (its text 696px) over a composer as wide as the chat content (46rem, 736px), so the composer's tool row holds on one line. An empty conversation is the kit home, whose composer is 672px. Narrow layouts must keep primary actions and recovery controls reachable.
 
-Controls use an 8px radius; panels and popup containers use 12px. The content area inset beside the sidebar takes the kit's 24px corner (`rounded-3xl`). A menu item inset 4px inside a 12px popup uses 8px corners. Independent inputs inside a card keep their own 8px radius; do not treat them as concentric surfaces. Compact badges and keycaps may use 4px. Avatars, status dots and explicitly pill-shaped chips remain circular exceptions.
+Radii are Tailwind's default scale, one value per name, and the theme does not redefine it. Corral draws four of its steps, which the front matter lists: `rounded-sm` 4px, `rounded-lg` 8px, `rounded-xl` 12px and `rounded-3xl` 24px; `rounded-md` (6px), `rounded-2xl` (16px) and the deprecated bare `rounded` are not used. Controls use an 8px radius (`rounded-lg`); panels and popup containers use 12px (`rounded-xl`). A group fill (`fill-group`) is a panel and brings its own 12px; a code block or a row drawn on one takes the 8px item radius (`rounded-lg`), and a group fill takes no other radius class. The content area inset beside the sidebar takes the kit's 24px corner (`rounded-3xl`). A menu item inset 4px inside a 12px popup uses 8px corners. Independent inputs inside a card keep their own 8px radius; do not treat them as concentric surfaces. Compact badges and keycaps may use 4px. Avatars, status dots and explicitly pill-shaped chips remain circular exceptions.
 
 The source kit keeps all eight elevation levels. Menus rise two levels and dialogs four levels above their context, capped at level 8; nested menus can therefore use levels 6–8. Use the source component's surface and shadow recipes rather than assigning another fixed background at the call site. Do not add decorative gradients, glows or independent shadow recipes. Media overlays may retain their dark scrim so controls remain readable over arbitrary images.
 
@@ -130,7 +131,7 @@ The source kit keeps all eight elevation levels. Menus rise two levels and dialo
 
 | Component | Contract |
 |---|---|
-| `Button` | Compose the kit's press surface and label. Use `primary`, `secondary`, `tertiary` or `ghost`. Default controls are 36px; compact controls are 28px. A control with no size of its own takes the step of the surrounding size scope, which is the person's interface density; pass a fixed compact size only where the kit puts a small control inside a larger layout for that role (path bar and run header actions, a side panel's head, the approval card, composer slots and chips, canvas zoom controls, a badge in a row, an icon button in a field). `apps/studio/src/density.test.ts` lists each such place. Icon buttons keep accessible names. |
+| `Button` | Compose the kit's press surface and label. Use `primary`, `secondary`, `tertiary` or `ghost`. Default controls are 36px; compact controls are 28px. A control with no size of its own takes the step of the surrounding size scope, which is the person's interface density; pass a fixed compact size only where the kit puts a small control inside a larger layout for that role (path bar and run header actions, a side panel's head, the approval card, composer slots and chips, canvas zoom controls, a badge in a row, an icon button in a field). `apps/studio/src/density.test.ts` lists each such place; an `icon` button in a compact scope draws at `icon-compact`. A destructive or warning action keeps its variant and adds `tone="destructive"` or `tone="warning"`. Icon buttons keep accessible names. |
 | `Input`, `Textarea`, `Select` | Use the shared field wrappers with persistent labels, error association and visible focus. Keep native editing and existing controlled-selection behavior. |
 | `InputMessage` | Own the conversation composer's surface, spacing and action row. Corral supplies its controlled input, attachments and command actions through slots; the input and queue contracts remain in [workbench.md](docs/specs/workbench.md). Keep one composer and group added context separately from the visible next-request settings. |
 | `ModelPicker` | Keep the source model chip, model rows, short settings row, conditional horizontal effort tabs and footer text. Bind actual policies through the typed reasoning choices; do not replace the settings layout with arbitrary content. The host owns persistence and unavailable selections. Display simulation truthfully and omit unsupported controls or ratings; see [models-and-resources.md](docs/specs/models-and-resources.md). |
@@ -169,7 +170,7 @@ The source kit keeps all eight elevation levels. Menus rise two levels and dialo
 
 Use one primary action per decision context when there is a clear next step. Related actions use secondary or tertiary treatment; low-emphasis actions use ghost. Navigation stays a link. Destructive and media controls are explicit semantic exceptions to the four ordinary treatments.
 
-Legacy Button `default` maps to `primary`, `outline`/`glass` to `tertiary`, and `sm`/`xs` to `compact`. Existing consumers may continue to function, but new code uses the canonical names. `surface`, `raised`, `line`, `text` and `on-accent` are compatibility aliases for background, card, border, foreground and primary-foreground. Use `muted-foreground` for former muted text and `primary` for former green emphasis.
+Button takes only the kit names: the variants `primary`, `secondary`, `tertiary` and `ghost`, and the sizes `default`, `compact`, `icon` and `icon-compact`. `surface`, `raised`, `line`, `text` and `on-accent` are compatibility aliases for background, card, border, foreground and primary-foreground. Use `muted-foreground` for former muted text and `primary` for former green emphasis.
 
 A Button's native root owns pointer and touch activation. Its decorative surface and label wrappers do not become separate pointer targets; the label center and the control's padding activate the same action. This applies to composed triggers and link roots as well as ordinary buttons, while preserving disabled, keyboard and focus behavior.
 

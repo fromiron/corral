@@ -2,7 +2,7 @@
 // 문서 탭): the file read-only, as the folder holds it. It reads the file itself and keeps no
 // buffer, editor model or draft; its more menu references lines into the conversation's input.
 import type { FileSideView } from '@corral/client';
-import { Button, Menu, MenuItem, MenuPopup, MenuTrigger, Tooltip } from '@corral/react/design-kit';
+import { Button, Menu, MenuItem, MenuPopup, MenuTrigger, Tooltip } from '@corral/react/components';
 import { Ellipsis } from '@corral/react/icons';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

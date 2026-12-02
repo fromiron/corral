@@ -1,5 +1,5 @@
 import type { WorkspacePreview } from '@corral/client';
-import { Button, InputCopy } from '@corral/react/design-kit';
+import { Button, InputCopy } from '@corral/react/components';
 import { RefreshCw } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -112,7 +112,7 @@ export function PreviewView({
               colorScheme: 'light',
               backgroundColor: 'Canvas',
             }}
-            className="mx-auto block h-[45vh] min-h-64 rounded border border-border"
+            className="mx-auto block h-[45vh] min-h-64 rounded-sm border border-border"
           />
         </div>
       ) : null}
@@ -170,7 +170,7 @@ function RecentOutput({ sessionId, output }: { sessionId: string; output: Previe
         <pre
           role="log"
           aria-label={t('output')}
-          className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-subtle p-2"
+          className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-subtle p-2"
         >
           {shown.text}
         </pre>

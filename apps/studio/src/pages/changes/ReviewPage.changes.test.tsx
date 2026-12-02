@@ -3,7 +3,7 @@ import type { ReviewCommentView } from '@corral/client';
 import type { TextAttachment } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { forgetKeptInputs } from '@corral/react';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -57,8 +57,8 @@ vi.mock('../../workbench/PierreCode.tsx', () => ({
     </div>
   ),
 }));
-vi.mock('@corral/react/design-kit', async (original) => ({
-  ...(await original<typeof import('@corral/react/design-kit')>()),
+vi.mock('@corral/react/components', async (original) => ({
+  ...(await original<typeof import('@corral/react/components')>()),
   Select: ({
     value,
     label,

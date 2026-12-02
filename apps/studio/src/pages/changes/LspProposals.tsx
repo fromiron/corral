@@ -3,12 +3,12 @@ import type { LspProposal, LspProposalSummary } from '@corral/contracts';
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Select,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { RefreshCw } from '@corral/react/icons';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -131,7 +131,7 @@ export function LspProposals({
           if (!open && !busy) setSelected(null);
         }}
       >
-        <DialogPopup className="w-[min(95vw,1000px)] max-w-[1000px] gap-3 overflow-auto p-5">
+        <DialogContent className="w-[min(95vw,1000px)] max-w-[1000px] gap-3 overflow-auto p-5">
           <DialogTitle>{detail?.title ?? t('heading')}</DialogTitle>
           <DialogDescription>{t('applyHint')}</DialogDescription>
           {error ? (
@@ -191,7 +191,7 @@ export function LspProposals({
               ) : null}
             </>
           ) : null}
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </section>
   );

@@ -5,14 +5,14 @@ import {
   BannerTitle,
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Input,
   Select,
   Textarea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { desktop } from '../../desktop.tsx';
@@ -545,9 +545,9 @@ export function ResourceEditor({
         }
       }}
     >
-      <DialogPopup className="max-w-3xl p-6" showCloseButton={false}>
+      <DialogContent className="max-w-3xl p-6" showCloseButton={false}>
         {editorContent()}
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

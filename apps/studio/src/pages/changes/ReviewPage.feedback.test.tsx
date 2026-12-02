@@ -22,8 +22,8 @@ vi.mock('@tanstack/react-router', () => ({ Link: () => null, useNavigate: () => 
 vi.mock('../../workbench/useModels.ts', () => ({
   useModelProfiles: () => fixture.profiles,
 }));
-vi.mock('@corral/react/design-kit', async (original) => ({
-  ...(await original<typeof import('@corral/react/design-kit')>()),
+vi.mock('@corral/react/components', async (original) => ({
+  ...(await original<typeof import('@corral/react/components')>()),
   Select: ({
     value,
     onValueChange,

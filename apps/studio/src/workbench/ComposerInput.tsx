@@ -1,7 +1,7 @@
 // The composer's text box with one menu for `/` commands and `@` references, after
 // keyboard first, IME safe. The renderer only reads names; picking a file grants nothing.
 import { rankFuzzy } from '@corral/core';
-import { fontWeights, type InputMessageInputProps, Kbd } from '@corral/react/design-kit';
+import { fontWeights, type InputMessageInputProps, Kbd } from '@corral/react/components';
 import {
   Bot,
   File,

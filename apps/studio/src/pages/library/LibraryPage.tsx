@@ -1,6 +1,6 @@
 import { Identifier } from '@corral/contracts';
 import type { CorralSummary, ProjectSummary } from '@corral/core';
-import { TermTooltip } from '@corral/react';
+
 import {
   Button,
   Page,
@@ -9,9 +9,10 @@ import {
   TabPanel,
   Tabs,
   TabsList,
+  TermTooltip,
   tabStripItem,
   tabStripList,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useReducer, useState } from 'react';

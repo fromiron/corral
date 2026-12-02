@@ -1,5 +1,4 @@
-import { TermHint } from '@corral/react';
-import { Button, fontWeights, KitSwitch, Select } from '@corral/react/design-kit';
+import { Button, fontWeights, Select, Switch, TermHint } from '@corral/react/components';
 import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { ShortcutTable } from '../../CommandPalette.tsx';
@@ -176,7 +175,7 @@ export function SettingsPage({
                 <div>
                   <h3>{t('notifyOn')}</h3>
                 </div>
-                <KitSwitch
+                <Switch
                   label={t('notifyOn')}
                   checked={notify}
                   onToggle={() => changePreferences({ notify: !notify })}

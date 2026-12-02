@@ -7,7 +7,7 @@ import {
   type ProviderAuthView,
   type SourcedValue,
 } from '@corral/client';
-import { providerMark } from '@corral/react';
+
 import {
   Button,
   type Connection,
@@ -23,7 +23,8 @@ import {
   Popover,
   PopoverPopup,
   PopoverTrigger,
-} from '@corral/react/design-kit';
+  providerMark,
+} from '@corral/react/components';
 import { Brain, Ellipsis, ImageIcon, Plus, RefreshCw, Search } from '@corral/react/icons';
 import { type KeyboardEvent, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -683,7 +684,8 @@ function ConnectionDetails({
         ) : null}
         {provider.endpoint ? (
           <Button
-            variant="ghost-destructive"
+            variant="ghost"
+            tone="destructive"
             size="compact"
             disabled={busy || !config}
             aria-label={t('removeNamed', { name: provider.name })}

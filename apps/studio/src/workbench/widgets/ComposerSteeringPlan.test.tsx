@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { WorkPlan } from '@corral/contracts';
 import { type ExecutionView, emptyProjection } from '@corral/core';
-import { ExecutionSteering } from '@corral/react';
+import { ExecutionSteering } from '@corral/react/components';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';

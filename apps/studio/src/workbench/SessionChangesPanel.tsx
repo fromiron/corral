@@ -13,7 +13,7 @@ import {
   Tabs,
   TabsList,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Ellipsis, GitBranch } from '@corral/react/icons';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -335,9 +335,7 @@ export function SessionChangesPanel({
               >
                 <span className="flex w-full items-center justify-between gap-3">
                   {tr('prPreview')}
-                  <Badge size="sm" variant="secondary">
-                    {tr('previewBadge')}
-                  </Badge>
+                  <Badge size="compact">{tr('previewBadge')}</Badge>
                 </span>
               </MenuItem>
               {/* The baseline always covers the whole current copy (#78 IA-07); the item names

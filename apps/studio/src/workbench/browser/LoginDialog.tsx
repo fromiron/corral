@@ -5,14 +5,14 @@
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   InputField,
   InputGroup,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type FormEvent, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BrowserBridge } from '../../../../desktop/src/browser-bridge.ts';
@@ -69,7 +69,7 @@ function LoginForm({
         if (!open) answer(null);
       }}
     >
-      <DialogPopup
+      <DialogContent
         initialFocus={() => form.current?.querySelector('input') ?? true}
         className="w-[min(95vw,420px)]"
       >
@@ -104,7 +104,7 @@ function LoginForm({
             <Button type="submit">{t('signIn')}</Button>
           </DialogFooter>
         </form>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

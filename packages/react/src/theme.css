@@ -1,5 +1,5 @@
-/* Copy-in kit values stay in design-kit/tokens.css; Corral roles live here. */
-@import "./design-kit/tokens.css";
+/* Copy-in kit values stay in tokens.css; Corral roles live here. */
+@import "./tokens.css";
 
 /* Same selectors as the kit's theme blocks, so these roles win when the theme class is set. */
 :root,
@@ -26,7 +26,6 @@
   --sidebar: var(--surface-2);
   --subtle: var(--hover);
   --danger: var(--destructive);
-  --media-control-background: rgb(0 0 0 / 65%);
 
   --control-radius: 8px;
   --panel-radius: 12px;
@@ -85,11 +84,6 @@
   --text-ui--line-height: var(--lh-body);
   --text-reader: 15px;
   --text-reader--line-height: 28px;
-  --radius-sm: 4px;
-  --radius-md: var(--control-radius);
-  --radius-lg: var(--control-radius);
-  --radius-xl: var(--panel-radius);
-  --radius-2xl: var(--panel-radius);
   --shadow-sm: var(--shadow-2);
   --shadow-md: var(--shadow-3);
   --shadow-lg: var(--shadow-4);

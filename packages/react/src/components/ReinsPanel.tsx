@@ -2,11 +2,11 @@ import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { Button, cn, fontWeights, KitBadge, Textarea } from '../design-kit/index.ts';
 import { keepInput, keptInput } from '../keptInputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { CommandReceipts } from './CommandReceipts.tsx';
 import { ExecutionSteering } from './ExecutionSteering.tsx';
+import { Badge, Button, cn, fontWeights, Textarea } from './index.ts';
 import { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
 import { TermHint } from './TermHint.tsx';
 
@@ -297,10 +297,10 @@ export function ReinsPanel({
               ['scope', 'scopeValue'],
             ] as const
           ).map(([name, value]) => (
-            <KitBadge key={name} data-reins-chip>
+            <Badge key={name} data-reins-chip>
               <span className="sr-only">{t(name)}: </span>
               {t(value)}
-            </KitBadge>
+            </Badge>
           ))}
         </div>
       ) : (
@@ -363,7 +363,7 @@ export function ReinsPanel({
       {cancelTarget?.runId === runId &&
       cancelTarget.executionId === target.executionId &&
       !target.finished ? (
-        <div className="flex flex-col gap-2 rounded border border-danger p-2 text-caption">
+        <div className="flex flex-col gap-2 rounded-sm border border-danger p-2 text-caption">
           <p>{t('cancelExecutionExplain', { executionId: target.executionId })}</p>
           <Button
             type="button"

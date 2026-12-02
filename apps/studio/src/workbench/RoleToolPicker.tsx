@@ -6,11 +6,11 @@ import {
   CheckboxItem,
   cn,
   Dialog,
+  DialogContent,
   DialogFooter,
-  DialogPopup,
   DialogTitle,
   Input,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { CHOSEN_BUTTON_ROW } from './chosenRow.ts';
@@ -113,7 +113,7 @@ export function RoleToolPicker({
         } else onClose();
       }}
     >
-      <DialogPopup
+      <DialogContent
         size="lg"
         className="grid min-w-0 gap-3"
         aria-label={role('add')}
@@ -229,7 +229,7 @@ export function RoleToolPicker({
             {mode === 'seat' ? apply('applySeat', { name: targetLabel }) : apply('applyOriginal')}
           </Button>
         </DialogFooter>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

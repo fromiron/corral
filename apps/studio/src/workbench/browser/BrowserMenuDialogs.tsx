@@ -4,13 +4,13 @@
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BrowserBridge, SitePermission } from '../../../../desktop/src/browser-bridge.ts';
@@ -66,7 +66,7 @@ export function SitePermissionsDialog({
         if (!open) onClose();
       }}
     >
-      <DialogPopup className="w-[min(95vw,420px)]">
+      <DialogContent className="w-[min(95vw,420px)]">
         <DialogHeader>
           <DialogTitle>{t('sitePermissions')}</DialogTitle>
           <DialogDescription>{host}</DialogDescription>
@@ -96,7 +96,7 @@ export function SitePermissionsDialog({
             </ul>
           )}
         </DialogPanel>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }
@@ -159,7 +159,7 @@ export function ClearDataDialog({
         if (!next) onClose();
       }}
     >
-      <DialogPopup initialFocus={cancel}>
+      <DialogContent initialFocus={cancel}>
         <DialogHeader>
           <DialogTitle>{t('clearTitle', { project: name ?? '' })}</DialogTitle>
           <DialogDescription>{t('clearBody')}</DialogDescription>
@@ -169,7 +169,8 @@ export function ClearDataDialog({
             {t('cancel')}
           </Button>
           <Button
-            variant="destructive"
+            variant="primary"
+            tone="destructive"
             onClick={() => {
               void bridge.clearProjectData(projectId).catch(() => {});
               onClose();
@@ -178,7 +179,7 @@ export function ClearDataDialog({
             {t('clear')}
           </Button>
         </DialogFooter>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

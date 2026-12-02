@@ -1,4 +1,4 @@
-import { Button, fontWeights } from '@corral/react/design-kit';
+import { Button, fontWeights } from '@corral/react/components';
 import { RefreshCw } from '@corral/react/icons';
 import { useContext, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

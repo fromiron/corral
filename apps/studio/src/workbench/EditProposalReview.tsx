@@ -9,10 +9,10 @@ import {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import type { DocumentBuffer, DocumentStore } from './documents/store.ts';
@@ -361,7 +361,7 @@ function ProposalReview({
           if (!value) close();
         }}
       >
-        <DialogPopup
+        <DialogContent
           showCloseButton={false}
           className="flex w-[min(95vw,1000px)] max-w-[1000px] flex-col gap-3 overflow-auto p-5"
         >
@@ -501,7 +501,7 @@ function ProposalReview({
               {t('close')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

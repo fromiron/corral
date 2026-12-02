@@ -2,14 +2,9 @@ import type { CorralNode } from '@corral/contracts';
 import type { RunStats } from '@corral/core';
 import { useFormatter, useTranslations } from 'use-intl';
 import { usePresenceWord } from '../components/PresenceBadge.tsx';
-import {
-  Popover,
-  PopoverPopup,
-  PopoverTitle,
-  PopoverTrigger,
-} from '../design-kit/adapters/popover.tsx';
-import { useSize } from '../design-kit/lib/size-context.tsx';
-import { cn } from '../design-kit/lib/utils.ts';
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from '../components/ui/popover.tsx';
+import { useSize } from '../lib/size-context.tsx';
+import { cn } from '../lib/utils.ts';
 import type { StatFigure } from './runStats.ts';
 
 const chip =
@@ -113,7 +108,7 @@ export function RunStatsFigures({
                         type="button"
                         className={cn(
                           size.type.caption,
-                          'grid w-full grid-cols-[1fr_auto] gap-x-3 rounded-md px-2 py-1.5 text-left hover:bg-accent',
+                          'grid w-full grid-cols-[1fr_auto] gap-x-3 rounded-lg px-2 py-1.5 text-left hover:bg-accent',
                         )}
                         onClick={() => onOpenRun?.(counted.runId)}
                       >

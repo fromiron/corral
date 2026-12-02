@@ -1,4 +1,4 @@
-import { Elevated, InputMessage, Tooltip, useShape } from '@corral/react/design-kit';
+import { Elevated, InputMessage, Tooltip, useShape } from '@corral/react/components';
 import { cloneElement, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { AppCommand } from '../../../commandRegistry.ts';
 import { sendKeyLabel } from '../../../shortcuts.ts';

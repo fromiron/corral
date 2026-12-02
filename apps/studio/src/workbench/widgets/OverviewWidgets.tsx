@@ -1,4 +1,4 @@
-import { executionPresence, type PresenceKind, usePresenceWord } from '@corral/react';
+import { executionPresence, type PresenceKind } from '@corral/react';
 import {
   AgentIdentity,
   type AgentStatus,
@@ -14,15 +14,16 @@ import {
   CardGroup,
   CardHeader,
   CardMedia,
+  CardTitle,
   fontWeights,
-  KitCardTitle,
   Meter,
   Popover,
   PopoverPopup,
   PopoverTrigger,
   Sparkline,
   Tooltip,
-} from '@corral/react/design-kit';
+  usePresenceWord,
+} from '@corral/react/components';
 import {
   ArrowLeft,
   Bot,
@@ -276,12 +277,12 @@ function AttentionWidget({ model }: { model: ChatWidgetModel }) {
 /** The kit title stacks a hidden copy in a grid cell, so the icon row lives inside it. */
 function WidgetTitle({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
   return (
-    <KitCardTitle className="text-caption text-muted-foreground">
+    <CardTitle className="text-caption text-muted-foreground">
       <span className="inline-flex items-center gap-2">
         <Icon size={14} aria-hidden="true" />
         {children}
       </span>
-    </KitCardTitle>
+    </CardTitle>
   );
 }
 
@@ -528,7 +529,7 @@ function ResultsWidget({ model }: { model: ChatWidgetModel }) {
             <CardHeader className="pr-4">
               {/* An inline title is trimmed to its baseline; unclipped, it keeps its descenders
                   and wraps a long name instead of cutting it (as Needs you does). */}
-              <KitCardTitle className="[&>span]:overflow-visible">{result.name}</KitCardTitle>
+              <CardTitle className="[&>span]:overflow-visible">{result.name}</CardTitle>
               {result.madeBy ? (
                 <CardDescription>
                   <span className="text-caption text-muted-foreground">{result.madeBy}</span>
@@ -565,7 +566,7 @@ function ChangesWidget({ model }: { model: ChatWidgetModel }) {
       >
         <CardMedia icon={FileDiff} />
         <CardHeader className="pr-4">
-          <KitCardTitle className="[&>span]:overflow-visible">{t('changes')}</KitCardTitle>
+          <CardTitle className="[&>span]:overflow-visible">{t('changes')}</CardTitle>
           <CardDescription>
             {model.changesLabel === 'error' ? (
               <span className="text-body text-muted-foreground">{tw('changesError')}</span>

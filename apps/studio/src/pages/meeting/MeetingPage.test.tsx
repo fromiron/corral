@@ -51,16 +51,13 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: any) => <a href="#run">{children}</a>,
   useRouter: () => ({ invalidate: async () => {} }),
 }));
-vi.mock('@corral/react', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@corral/react')>()),
+vi.mock('@corral/react/components', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@corral/react/components')>()),
   SafeMarkdown: ({ text }: any) => <p>{text}</p>,
   FailureNotice: ({ message }: any) => <p data-testid="provider-failure">{message}</p>,
   CopyTextButton: ({ text }: any) => (
     <button type="button" aria-label="copyMessage" data-copy={text} />
   ),
-}));
-vi.mock('@corral/react/design-kit', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@corral/react/design-kit')>()),
   Button: ({ children, variant: _v, size: _s, ...props }: any) => (
     <button {...props}>{children}</button>
   ),

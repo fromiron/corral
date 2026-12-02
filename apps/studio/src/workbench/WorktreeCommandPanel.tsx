@@ -1,6 +1,6 @@
 import type { WorktreeCommandView } from '@corral/client';
 import type { CommandReport } from '@corral/contracts';
-import { Button, fontWeights } from '@corral/react/design-kit';
+import { Button, fontWeights } from '@corral/react/components';
 import { RefreshCw } from '@corral/react/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -147,7 +147,7 @@ function CommandPanel({ sessionId }: { sessionId: string }) {
       )}
       {current ? (
         <div className="min-w-0 space-y-2">
-          <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded bg-subtle p-2 text-caption">
+          <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-subtle p-2 text-caption">
             {current.command ?? t('unavailableCommand')}
           </pre>
           <p className="break-words text-caption text-muted-foreground">
@@ -199,7 +199,7 @@ function CommandPanel({ sessionId }: { sessionId: string }) {
             <summary className="cursor-pointer text-caption text-muted-foreground">
               {t('output')}
             </summary>
-            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-subtle p-2 text-caption">
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-subtle p-2 text-caption">
               {detail?.id === selected ? detail.output || t('noOutput') : t('loading')}
             </pre>
             {detail?.id === selected && detail.truncated ? (

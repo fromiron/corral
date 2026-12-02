@@ -2,11 +2,11 @@ import { ApiError, type LocalAiView } from '@corral/client';
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   Select,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -232,7 +232,7 @@ export function LocalAiPanel({ pollMs = 1000 }: { pollMs?: number }) {
         </div>
       ) : null}
       <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogPopup className="p-6" showCloseButton={false}>
+        <DialogContent className="p-6" showCloseButton={false}>
           <DialogTitle>{t('removeTitle')}</DialogTitle>
           <DialogDescription className="my-4">
             {t('removeConfirm', {
@@ -254,7 +254,7 @@ export function LocalAiPanel({ pollMs = 1000 }: { pollMs?: number }) {
               {t('remove')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </section>
   );

@@ -1,6 +1,11 @@
 import type { RoleRunOverrides } from '@corral/contracts';
-import { ModelSelect, profileChoices, ReasoningSelect } from '@corral/react';
-import { fontWeights } from '@corral/react/design-kit';
+
+import {
+  fontWeights,
+  ModelSelect,
+  profileChoices,
+  ReasoningSelect,
+} from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { ProfileInfo, RoleModel } from './useModels.ts';
@@ -23,7 +28,7 @@ export function RunRoleOverrides({
   if (!roles.length) return null;
   return (
     <details
-      className="rounded fill-group p-2 text-caption"
+      className="rounded-lg fill-group p-2 text-caption"
       data-testid="run-role-overrides"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >

@@ -11,15 +11,16 @@ import type {
 } from '@corral/client';
 import { TERMINAL_RUN_STATUSES, type TextAttachment } from '@corral/contracts';
 import type { RunSummary, SessionEntryStart, WorkSession } from '@corral/core';
-import { EmptyView } from '@corral/react';
+
 import {
   Badge,
   Button,
   cn,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
+  EmptyView,
   fontWeights,
   Input,
   Menu,
@@ -32,7 +33,7 @@ import {
   Select,
   Tooltip,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import {
   Check,
   ChevronDown,
@@ -1000,7 +1001,7 @@ export function FileDiff({
                 className={
                   fill
                     ? 'max-h-[min(70dvh,40rem)] @min-[880px]/review:max-h-none @min-[880px]/review:min-h-0 @min-[880px]/review:flex-1'
-                    : 'max-h-[min(65vh,600px)] rounded fill-group'
+                    : 'max-h-[min(65vh,600px)] rounded-lg fill-group'
                 }
                 {...(commentable
                   ? {
@@ -1801,7 +1802,7 @@ export function DecisionPanel({
           if (!open) setRevertTarget(null);
         }}
       >
-        <DialogPopup showCloseButton={false} bottomStickOnMobile={false}>
+        <DialogContent showCloseButton={false}>
           <DialogTitle>{t('confirmRevert')}</DialogTitle>
           <DialogDescription>{t('confirmRevertNote')}</DialogDescription>
           <ul className="my-3 max-h-48 list-none overflow-y-auto p-0 font-mono text-caption">
@@ -1831,7 +1832,7 @@ export function DecisionPanel({
               {t('confirmRevert')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );
@@ -1855,7 +1856,7 @@ function ProvenanceMark({
 }) {
   const t = useTranslations('Files');
   return (
-    <Badge size="sm" variant="secondary" title={t(`provenance.${provenance}`)}>
+    <Badge size="compact" title={t(`provenance.${provenance}`)}>
       {t(`provenanceMark.${provenance}`)}
     </Badge>
   );

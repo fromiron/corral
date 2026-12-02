@@ -2,12 +2,12 @@ import type { ModelCatalogMetadata } from '@corral/client';
 import {
   Button,
   Dialog,
-  DialogPopup,
+  DialogContent,
   DialogTitle,
   fontWeights,
   InputField,
   InputGroup,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Search, X } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -56,7 +56,7 @@ export function ModelCatalogDialog({
     ) ?? [];
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup
+      <DialogContent
         data-settings-sheet
         size="lg"
         showCloseButton={false}
@@ -67,7 +67,7 @@ export function ModelCatalogDialog({
         </div>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon-compact"
           className="absolute right-3 top-3"
           aria-label={ta('close')}
           onClick={onClose}
@@ -141,7 +141,7 @@ export function ModelCatalogDialog({
             <p className="m-0 text-caption text-muted-foreground">{t('metadataOnly')}</p>
           </>
         ) : null}
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

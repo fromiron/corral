@@ -1,15 +1,17 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { DirectiveView, RunSummary, SessionEntry, SessionEntryDismissal } from '@corral/core';
-import { CopyTextButton, MessageBody, runPresence } from '@corral/react';
+import { runPresence } from '@corral/react';
 import {
   Button,
-  KitChatMessage,
+  ChatMessage,
+  CopyTextButton,
+  MessageBody,
   Popover,
   PopoverPopup,
   PopoverTrigger,
   Skeleton,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { PanelRight, Pencil, Settings } from '@corral/react/icons';
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
@@ -174,7 +176,7 @@ export function EntryCard({
             entrance but not its position animation: the conversation holds every row in place
             itself (features/composer-flow.md "튐 없는 본문"), and a re-render while the view
             follows its end or while the line's words change would slide the message. */}
-        <KitChatMessage
+        <ChatMessage
           from="user"
           layout={false}
           // The line may take the column's width, not only the message's 80%: a reason fits
@@ -261,7 +263,7 @@ export function EntryCard({
               : t('youAsked', { intent: t(`intent.${entry.intent}`) })}{' '}
             · {t(`state.${entry.state}`)}
           </span>
-        </KitChatMessage>
+        </ChatMessage>
       </div>
       {runRow}
     </article>

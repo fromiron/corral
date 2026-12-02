@@ -143,7 +143,6 @@ const PACKAGES = [
 
 export const COMMENT_GROUPS: Group[] = [
   ...['desktop', 'server', 'studio'].map((name) => ({ name, root: `apps/${name}` })),
-  { name: 'design-kit', root: 'packages/react/src/design-kit' },
   { name: 'react', root: 'packages/react' },
   ...PACKAGES.map((name) => ({ name, root: `packages/${name}` })),
 ];

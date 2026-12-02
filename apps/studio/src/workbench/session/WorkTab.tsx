@@ -4,7 +4,7 @@ import {
   type RunSummary,
   type WorkSession,
 } from '@corral/core';
-import { cn, fontWeights, useSize } from '@corral/react/design-kit';
+import { cn, fontWeights, useSize } from '@corral/react/components';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useBinding } from '../../pages/FilesViews.tsx';

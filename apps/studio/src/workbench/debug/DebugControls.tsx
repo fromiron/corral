@@ -10,13 +10,13 @@ import {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Input,
   Select,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -385,7 +385,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
               ? (['continue', 'next', 'stepIn', 'stepOut'] as const).map((kind) => (
                   <Button
                     key={kind}
-                    variant={kind === 'continue' ? 'default' : 'outline'}
+                    variant={kind === 'continue' ? 'primary' : 'tertiary'}
                     disabled={busy}
                     onClick={() => void command(kind)}
                   >
@@ -554,7 +554,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
             </Button>
           </div>
           {visibleResult?.value !== undefined ? (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-2 text-caption">
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-2 text-caption">
               {visibleResult.value}
             </pre>
           ) : null}
@@ -588,7 +588,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
           >
             {t('output')}
           </summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-2">
+          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-2">
             {session.output}
           </pre>
         </details>
@@ -599,7 +599,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
         </p>
       ) : null}
       <Dialog open={review && Boolean(inspected)} onOpenChange={setReview}>
-        <DialogPopup
+        <DialogContent
           showCloseButton={false}
           className="flex max-h-[85dvh] max-w-xl flex-col gap-3 overflow-y-auto p-5"
         >
@@ -613,7 +613,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
               <p className="text-caption">
                 {t('adapter')}: {inspected.adapter.name}
               </p>
-              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded fill-group p-2 text-caption">
+              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg fill-group p-2 text-caption">
                 {JSON.stringify(inspected.adapter.argv)}
               </pre>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-caption">
@@ -693,7 +693,7 @@ export function DebugControls({ api, target, copy, store }: Props) {
               </div>
             </>
           ) : null}
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </section>
   );

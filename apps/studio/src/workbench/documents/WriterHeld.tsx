@@ -12,7 +12,7 @@ import {
   BannerDescription,
   BannerTitle,
   Button,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

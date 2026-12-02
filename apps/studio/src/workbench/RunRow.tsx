@@ -1,4 +1,4 @@
-import { cn, MetaDot, useSize } from '@corral/react/design-kit';
+import { cn, MetaDot, useSize } from '@corral/react/components';
 import { Fragment, type ReactNode, type Ref } from 'react';
 
 // The run row in a conversation (docs/specs/features/composer-flow.md, "튐 없는 본문" rule 3):

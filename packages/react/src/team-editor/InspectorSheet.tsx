@@ -16,13 +16,13 @@ import { type ReactNode, useId, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
   Button,
   Checkbox,
   Input,
-  KitAccordion,
-  KitAccordionContent,
-  KitAccordionItem,
-  KitAccordionTrigger,
   Menu,
   MenuItem,
   MenuPopup,
@@ -30,9 +30,7 @@ import {
   Select,
   Textarea,
   useSize,
-} from '../design-kit/index.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
-import { cn } from '../design-kit/lib/utils.ts';
+} from '../components/index.ts';
 import type { EditorDraft } from '../editor/model.ts';
 import type { EditorStore } from '../editor/store.ts';
 import {
@@ -44,7 +42,9 @@ import {
   Trash2,
   TriangleAlert,
   X,
-} from '../ui/icons.ts';
+} from '../icons.ts';
+import { fontWeights } from '../lib/font-weight.ts';
+import { cn } from '../lib/utils.ts';
 import {
   applyPattern,
   checkPorts,
@@ -372,7 +372,7 @@ export function InspectorSheet({
                 type="button"
                 className={cn(
                   size.type.caption,
-                  'flex w-full gap-1.5 rounded-md px-1.5 py-1 text-left enabled:hover:bg-hover',
+                  'flex w-full gap-1.5 rounded-lg px-1.5 py-1 text-left enabled:hover:bg-hover',
                 )}
                 onClick={() => {
                   if (edge) onSelect({ nodes: [], edge });
@@ -457,9 +457,9 @@ export function InspectorSheet({
             {...batch}
           />
         </Field>
-        <KitAccordion className="w-full">
-          <KitAccordionItem value="limits">
-            <KitAccordionTrigger>
+        <Accordion className="w-full">
+          <AccordionItem value="limits">
+            <AccordionTrigger>
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
                 <span>{f('limits')}</span>
                 <span className="text-muted-foreground">
@@ -469,15 +469,15 @@ export function InspectorSheet({
                   })}
                 </span>
               </span>
-            </KitAccordionTrigger>
-            <KitAccordionContent>
+            </AccordionTrigger>
+            <AccordionContent>
               <div className="grid grid-cols-2 gap-3 text-foreground">
                 {limitField('maxDelegationDepth', f('maxDelegationDepth'))}
                 {limitField('maxSpawns', f('maxSpawns'))}
               </div>
-            </KitAccordionContent>
-          </KitAccordionItem>
-        </KitAccordion>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
       </>
     );
   } else if (selection.edge) {

@@ -1,5 +1,5 @@
 import type { SessionIntent } from '@corral/core';
-import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/design-kit';
+import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/components';
 import { X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import type { RefObject } from 'react';
@@ -177,7 +177,7 @@ export function ComposerNotices({
             <li
               key={item.id}
               data-missing={missing.has(item.id) || undefined}
-              className={`flex max-w-full items-center gap-1 rounded-md py-0.5 pr-0.5 pl-2 text-caption ${missing.has(item.id) ? 'bg-danger/10 text-danger line-through' : 'bg-subtle'}`}
+              className={`flex max-w-full items-center gap-1 rounded-lg py-0.5 pr-0.5 pl-2 text-caption ${missing.has(item.id) ? 'bg-danger/10 text-danger line-through' : 'bg-subtle'}`}
             >
               <span className="truncate font-mono" title={mentionLabel(item)}>
                 {mentionLabel(item)}
@@ -185,7 +185,7 @@ export function ComposerNotices({
               {missing.has(item.id) ? <span className="sr-only">{tc('referenceGone')}</span> : null}
               <Button
                 variant="ghost"
-                size="icon-tiny"
+                size="icon-compact"
                 aria-label={tc('removeReference', { label: mentionLabel(item) })}
                 onClick={() => onRemoveChip(item)}
               >

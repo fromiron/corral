@@ -12,20 +12,20 @@ import {
 import { useTranslations } from 'use-intl';
 import {
   Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Input,
-  KitDialog,
-  KitDialogContent,
-  KitDialogFooter,
-  KitDialogHeader,
-  KitDialogTitle,
   TabItem,
   TabPanel,
   Tabs,
   TabsList,
   Textarea,
-} from '../design-kit/index.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
+} from '../components/index.ts';
 import { defaultAgentRole } from '../editor/model.ts';
+import { fontWeights } from '../lib/font-weight.ts';
 import type { AgentSource, ReplacementChange, TeamReference } from './commands.ts';
 import type { TeamEditorProps } from './TeamEditor.tsx';
 
@@ -55,7 +55,7 @@ function AgentDialog({
 }) {
   const composing = useRef(false);
   return (
-    <KitDialog
+    <Dialog
       open
       onOpenChange={(open, details) => {
         const event = details.event;
@@ -68,7 +68,7 @@ function AgentDialog({
         else if (!open) onClose();
       }}
     >
-      <KitDialogContent
+      <DialogContent
         size={small ? 'sm' : 'lg'}
         initialFocus={initialFocus}
         finalFocus={returnFocus}
@@ -100,14 +100,14 @@ function AgentDialog({
           }
         }}
       >
-        <KitDialogHeader className="shrink-0">
-          <KitDialogTitle>{title}</KitDialogTitle>
-        </KitDialogHeader>
+        <DialogHeader className="shrink-0">
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
         <div className={scrollList ? 'flex min-h-0 min-w-0 flex-col gap-3' : 'grid min-w-0 gap-3'}>
           {children}
         </div>
-      </KitDialogContent>
-    </KitDialog>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -346,7 +346,7 @@ export function AgentPicker({
           </>
         ))
       )}
-      <KitDialogFooter className="mt-2 shrink-0 flex-wrap">
+      <DialogFooter className="mt-2 shrink-0 flex-wrap">
         {face === 'list' && !preview && (
           <Button variant="tertiary" onClick={() => setFace('custom')}>
             {t('custom')}
@@ -371,7 +371,7 @@ export function AgentPicker({
         {typeof face === 'object' && result && !('error' in result) && (
           <Button onClick={() => onChoose(face)}>{t('replace')}</Button>
         )}
-      </KitDialogFooter>
+      </DialogFooter>
     </AgentDialog>
   );
 }
@@ -432,14 +432,14 @@ export function SaveAgentDialog({
           {error}
         </p>
       )}
-      <KitDialogFooter className="mt-2">
+      <DialogFooter className="mt-2">
         <Button variant="secondary" disabled={busy} onClick={onClose}>
           {t('cancel')}
         </Button>
         <Button disabled={busy || !name.trim() || !prompt.trim()} onClick={() => void submit()}>
           {t('save')}
         </Button>
-      </KitDialogFooter>
+      </DialogFooter>
     </AgentDialog>
   );
 }

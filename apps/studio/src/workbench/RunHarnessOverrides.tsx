@@ -6,7 +6,7 @@ import type {
   RoleMcpToolRef,
   RoleSkillRef,
 } from '@corral/contracts';
-import { Button, Select } from '@corral/react/design-kit';
+import { Button, Select } from '@corral/react/components';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { HarnessPreviewView } from '../pages/harness/HarnessSettingsPage.tsx';
@@ -71,7 +71,7 @@ export function RunHarnessOverrides({
   }, [api]);
   if (!api || !roles.some((role) => role.harness)) return null;
   return (
-    <details className="rounded fill-group p-2 text-caption">
+    <details className="rounded-lg fill-group p-2 text-caption">
       <summary className="cursor-pointer">
         {t('runStyles')}
         {Object.keys(value).length ? ` · ${Object.keys(value).length}` : ''}

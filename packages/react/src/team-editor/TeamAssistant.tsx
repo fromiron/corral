@@ -18,23 +18,18 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  Badge,
   Button,
   Dialog,
   DialogContent,
   DialogTitle,
   DialogTrigger,
   InputMessage,
-  KitBadge,
   Switch,
   Tooltip,
   useShape,
   useSize,
-} from '../design-kit/index.ts';
-import { focusRing, focusRingInset } from '../design-kit/lib/focus.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
-import { spring } from '../design-kit/lib/springs.ts';
-import { surfaceClasses, surfaceHoverClasses } from '../design-kit/lib/surface-classes.ts';
-import { cn } from '../design-kit/lib/utils.ts';
+} from '../components/index.ts';
 import type { EditorDraft } from '../editor/model.ts';
 import type { EditorStore } from '../editor/store.ts';
 import {
@@ -47,7 +42,12 @@ import {
   ShieldCheck,
   Sparkles,
   Split,
-} from '../ui/icons.ts';
+} from '../icons.ts';
+import { focusRing, focusRingInset } from '../lib/focus.ts';
+import { fontWeights } from '../lib/font-weight.ts';
+import { spring } from '../lib/springs.ts';
+import { surfaceClasses, surfaceHoverClasses } from '../lib/surface-classes.ts';
+import { cn } from '../lib/utils.ts';
 import {
   type AssistantActions,
   assistantConversation,
@@ -124,9 +124,9 @@ function SeatRow({
         {skills.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {skills.map((name) => (
-              <KitBadge key={name} size="compact">
+              <Badge key={name} size="compact">
                 {name}
-              </KitBadge>
+              </Badge>
             ))}
           </div>
         )}
@@ -668,7 +668,7 @@ export function TeamAssistant({
                 key={turn.id}
                 className={
                   turn.role === 'user'
-                    ? 'max-w-[90%] justify-self-end whitespace-pre-wrap rounded-md bg-muted px-3 py-1.5 text-foreground'
+                    ? 'max-w-[90%] justify-self-end whitespace-pre-wrap rounded-lg bg-muted px-3 py-1.5 text-foreground'
                     : 'whitespace-pre-wrap'
                 }
               >
@@ -697,7 +697,7 @@ export function TeamAssistant({
                   {/* A new team's proposal is always the model's, named once beside the input; an
                     edit's chip tells the model's change from one a choice made. */}
                   {proposal.origin !== 'choice' && !proposal.plan && (
-                    <KitBadge size="compact">{origin}</KitBadge>
+                    <Badge size="compact">{origin}</Badge>
                   )}
                 </div>
                 {!proposal.plan && <p className="text-muted-foreground">{proposal.reason}</p>}

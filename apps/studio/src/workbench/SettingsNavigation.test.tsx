@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ProjectSummary } from '@corral/core';
-import { Dialog, DialogPopup, SidebarProvider } from '@corral/react/design-kit';
+import { Dialog, DialogContent, SidebarProvider } from '@corral/react/components';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -68,7 +68,7 @@ async function render(overlay: boolean, projectId?: string, inbox = 0) {
         >
           {overlay ? (
             <Dialog open>
-              <DialogPopup>{navigation}</DialogPopup>
+              <DialogContent>{navigation}</DialogContent>
             </Dialog>
           ) : (
             navigation

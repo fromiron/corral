@@ -6,7 +6,7 @@ import type {
   TextRange,
   WorkspaceTarget,
 } from '@corral/contracts';
-import { Button, Input, Switch } from '@corral/react/design-kit';
+import { Button, Input, Switch } from '@corral/react/components';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
@@ -310,7 +310,7 @@ export function ContentSearch({
         </p>
       ) : null}
       {edits?.previewFileEdits && result?.matches.length ? (
-        <div className="flex flex-col gap-2 rounded fill-group p-2">
+        <div className="flex flex-col gap-2 fill-group p-2">
           <label htmlFor={replacementId} className="flex flex-col gap-1 text-caption">
             {te('replacement')}
             <Input
@@ -364,7 +364,7 @@ export function ContentSearch({
                     width: '100%',
                     height: row.size,
                   }}
-                  className="flex min-w-0 flex-col justify-center gap-1 rounded px-2 text-left text-caption hover:bg-card"
+                  className="flex min-w-0 flex-col justify-center gap-1 rounded-sm px-2 text-left text-caption hover:bg-card"
                 >
                   <span className="w-full truncate">
                     {match.path}:{match.range.startLine}:{match.range.startColumn}

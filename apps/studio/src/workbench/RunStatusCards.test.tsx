@@ -2,7 +2,7 @@
 import type { ModelCallView } from '@corral/core';
 import { emptyProjection } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
-import { Accordion } from '@corral/react/design-kit';
+import { Accordion } from '@corral/react/components';
 import { linearCorral } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';

@@ -1,14 +1,16 @@
 import type { EffectiveHarnessSnapshot } from '@corral/contracts';
-import { type EditorDraft, type EditorStore, ModelSelect, profileChoices } from '@corral/react';
+import { type EditorDraft, type EditorStore } from '@corral/react';
 import {
   Button,
   Checkbox,
   Dialog,
-  DialogPopup,
+  DialogContent,
   DialogTitle,
+  ModelSelect,
+  profileChoices,
   Select,
   Textarea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type RefObject, useEffect, useMemo, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -158,7 +160,7 @@ export function MarkdownAgentImport({
         </span>
       ) : null}
       <Dialog open={open} onOpenChange={(next) => !next && close()}>
-        <DialogPopup
+        <DialogContent
           aria-label={text('Import a callable agent', '위임할 에이전트 가져오기')}
           showCloseButton={false}
           finalFocus={finalFocus}
@@ -212,7 +214,7 @@ export function MarkdownAgentImport({
             </label>
             {source ? (
               <section
-                className="flex flex-col gap-2 rounded fill-group p-3 text-body"
+                className="flex flex-col gap-2 fill-group p-3 text-body"
                 aria-label={text('Import preview', '가져오기 미리보기')}
               >
                 <strong>{candidate.name}</strong>
@@ -443,7 +445,7 @@ export function MarkdownAgentImport({
               {text('Add to Corral', 'Corral에 추가')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

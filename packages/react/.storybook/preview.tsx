@@ -2,8 +2,8 @@ import type { Preview } from '@storybook/react-vite';
 import { IntlProvider } from 'use-intl';
 import { applyAppearance } from '../../../apps/studio/src/workbench/themes/appearance.ts';
 import type { PaletteId } from '../../../apps/studio/src/workbench/themes/palette.ts';
+import { DesignKitProvider } from '../src/components/index.ts';
 import messages from '../src/messages/en.json' with { type: 'json' };
-import { DesignKitProvider } from '../src/ui/index.ts';
 import '../src/fonts.css';
 import './preview.css';
 

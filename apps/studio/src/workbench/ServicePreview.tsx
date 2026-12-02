@@ -1,5 +1,5 @@
 import type { UserTaskView, WorkspacePreview } from '@corral/client';
-import { Button, fontWeights, Input, Select } from '@corral/react/design-kit';
+import { Button, fontWeights, Input, Select } from '@corral/react/components';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

@@ -12,7 +12,9 @@ import {
 import { describe, expect, it } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import {
+  applyEvent,
   Coordinator,
+  emptyProjection,
   InProcessTransport,
   type RunProjection,
   SPEC_HARD_CAPS,
@@ -356,6 +358,45 @@ describe('review loop and approvals', () => {
     const lastWrite = executionsOf(final, 'write').at(-1);
     expect(final.tasks[lastWrite?.taskId ?? '']?.status).toBe('completed');
     expect(Object.values(final.reviews).at(-1)?.verdict).toBe('pass');
+  });
+
+  it('keeps the evidence each issue cites, live and replayed', async () => {
+    const transport = runtime({
+      review: (input) => {
+        const draft = input.inputs.find((i) => i.name === 'draft')?.artifactVersionId ?? '';
+        return JSON.stringify({
+          targetArtifactVersionId: draft,
+          criteriaVersionId: input.criteriaVersionId,
+          verdict: 'revise',
+          issues: [
+            {
+              criterionId: 'criterion_1',
+              reason: 'Cite the source.',
+              severity: 'required',
+              evidenceRefs: [draft, 'note_7'],
+            },
+          ],
+          evidenceRefs: [],
+        });
+      },
+    });
+    const { runId, events } = await start(transport);
+    const reviewed = await waitForProjection(
+      transport,
+      runId,
+      (p) => Object.keys(p.reviews).length > 0,
+    );
+    const [review] = Object.values(reviewed.reviews);
+    expect(review?.issues).toEqual([
+      {
+        criterionId: 'criterion_1',
+        reason: 'Cite the source.',
+        severity: 'required',
+        evidenceRefs: [review?.targetVersionId, 'note_7'],
+      },
+    ]);
+    const replayed = events.reduce(applyEvent, emptyProjection(runId));
+    expect(Object.values(replayed.reviews)[0]?.issues).toEqual(review?.issues);
   });
 
   it('a malformed or mismatched review is never a pass', async () => {

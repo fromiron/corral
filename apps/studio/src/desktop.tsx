@@ -1,4 +1,4 @@
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { FolderOpen } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

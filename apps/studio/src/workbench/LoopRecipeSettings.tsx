@@ -1,7 +1,7 @@
 import { type LoopNode, type RegisteredCheck, ReviewRecipeRevision } from '@corral/contracts';
 import { reviewCriteriaHash } from '@corral/core';
 import { useStudioStores } from '@corral/react';
-import { Button, Checkbox, fontWeights, Input, Select, Textarea } from '@corral/react/design-kit';
+import { Button, Checkbox, fontWeights, Input, Select, Textarea } from '@corral/react/components';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';

@@ -3,9 +3,9 @@ import { canReadArtifactBody, type RunProjection } from '@corral/core';
 import { useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { AgentCard, Button, DecisionTree, fontWeights } from '../design-kit/index.ts';
 import { type FlowEvidenceRef, type RunFlowDecision, runFlowDecisions } from '../run/flow.ts';
 import type { RunSessionStore } from '../run/session.ts';
+import { AgentCard, Button, DecisionTree, fontWeights } from './index.ts';
 
 /** Only named verification facts cross the host boundary; output text stays in Checks. */
 export interface RunFlowCheck {
@@ -196,7 +196,7 @@ function EvidenceSummary({
     evidence.id;
   const author = artifact ? projection.executions[artifact.authorExecutionId] : undefined;
   return (
-    <li className="grid gap-1 rounded bg-muted/40 px-2.5 py-2" data-evidence-id={evidence.id}>
+    <li className="grid gap-1 rounded-sm bg-muted/40 px-2.5 py-2" data-evidence-id={evidence.id}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-foreground" style={{ fontVariationSettings: fontWeights.semibold }}>
           {t(`evidenceKind.${evidence.kind}`)} · {name}

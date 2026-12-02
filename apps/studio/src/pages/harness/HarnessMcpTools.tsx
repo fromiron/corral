@@ -1,6 +1,6 @@
 import type { HarnessApi, McpProbeResult } from '@corral/client';
 import type { ProjectToolConfigRevision, RegisteredMcpServer } from '@corral/contracts';
-import { Checkbox, fontWeights } from '@corral/react/design-kit';
+import { Checkbox, fontWeights } from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { McpConnection } from '../../workbench/harness/McpConnection.tsx';

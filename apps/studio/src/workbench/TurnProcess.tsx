@@ -1,29 +1,29 @@
 import { ExecutionStatus, type RunEvent } from '@corral/contracts';
 import { pendingInteractions, type RunProjection } from '@corral/core';
 import {
-  AdviceSummary,
-  AdviceText,
   buildTurnProcess,
-  ExecutionToolGroup,
   executionViewPresence,
-  FailureNotice,
   type Presence,
   type ProcessRow,
   projectionPresence,
-  ReasoningLevelLabel,
-  ReasoningSummary,
   type RunSessionState,
   statusPresence,
   type TurnProcess as TurnProcessModel,
   turnSummary,
 } from '@corral/react';
 import {
+  AdviceSummary,
+  AdviceText,
   Collapse,
   cn,
   DisclosureChevron,
+  ExecutionToolGroup,
+  FailureNotice,
   focusRing,
   fontWeights,
   MetaDot,
+  ReasoningLevelLabel,
+  ReasoningSummary,
   RollNumber,
   ThinkingStep,
   ThinkingStepSource,
@@ -31,7 +31,7 @@ import {
   ThinkingSteps,
   ThinkingStepsContent,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { MetaLine, RunHead } from './RunRow.tsx';

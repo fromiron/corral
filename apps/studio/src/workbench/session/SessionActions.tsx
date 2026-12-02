@@ -13,7 +13,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Ellipsis, FileDiff, PanelBottom, PanelRight } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useRef, useState } from 'react';

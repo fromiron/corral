@@ -1,13 +1,7 @@
 import type { EffortLevel, ReasoningResolution, RouteRecord } from '@corral/contracts';
 import type { ModelCallView } from '@corral/core';
 import { useFormatter, useTranslations } from 'use-intl';
-import {
-  Button,
-  Popover,
-  PopoverPopup,
-  PopoverTitle,
-  PopoverTrigger,
-} from '../design-kit/index.ts';
+import { Button, Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from './index.ts';
 
 type Call = Pick<ModelCallView, 'reasoning' | 'reasoningWire' | 'reasoningSettled'>;
 
@@ -226,11 +220,11 @@ function RouteSummary({
       <PopoverTrigger
         render={
           <Button
-            variant="ghost-muted"
-            size="sm-multiline"
+            variant="ghost"
+            size="compact"
             data-testid="reasoning-summary"
             title={resolution.preparationId}
-            className="text-caption text-muted-foreground"
+            className="h-auto min-h-7 whitespace-normal text-caption text-muted-foreground"
           />
         }
       >

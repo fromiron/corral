@@ -1,5 +1,5 @@
 import type { LocalAiView } from '@corral/client';
-import { Button, KitBadge } from '@corral/react/design-kit';
+import { Badge, Button } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -198,9 +198,9 @@ export function DiagnosticsSettingsPage() {
             >
               <div className="flex min-w-0 flex-col items-start gap-1.5">
                 <h3 id={`diagnostic-${row.id}`}>{t(`rows.${row.id}`)}</h3>
-                <KitBadge variant="dot" size="compact" color={TONE_COLOR[row.tone]}>
+                <Badge variant="dot" size="compact" color={TONE_COLOR[row.tone]}>
                   {status(row)}
-                </KitBadge>
+                </Badge>
                 {row.causes.map((value) => {
                   const text = cause(value);
                   return text ? (

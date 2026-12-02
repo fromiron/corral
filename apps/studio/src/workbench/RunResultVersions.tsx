@@ -11,7 +11,7 @@ import {
   TableHeader,
   TableRow,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Fragment, useMemo } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';

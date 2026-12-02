@@ -8,7 +8,7 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import { activeMeetingDecision, type CorralSummary, type WorkSession } from '@corral/core';
-import { Button, fontWeights, Input, Select } from '@corral/react/design-kit';
+import { Button, fontWeights, Input, Select } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -463,10 +463,7 @@ export function MeetingHandoffLinks({
         {t('history')}
       </h2>
       {receipts.map((receipt) => (
-        <article
-          key={receipt.commandId}
-          className="flex min-w-0 flex-col gap-2 rounded-lg fill-group p-3"
-        >
+        <article key={receipt.commandId} className="flex min-w-0 flex-col gap-2 fill-group p-3">
           <p className="wrap-anywhere">
             {t('decisionVersion')}: {receipt.decisionVersionId} · {t(`state.${receipt.state}`)}
           </p>
@@ -562,7 +559,8 @@ export function MeetingHandoffLinks({
               ))) ? (
             <div>
               <Button
-                variant="ghost-destructive"
+                variant="ghost"
+                tone="destructive"
                 disabled={busy}
                 onClick={() => void actOn(receipt, 'cancel')}
               >

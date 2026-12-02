@@ -2,19 +2,6 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import {
-  KitAccordion as Accordion,
-  KitAccordionContent as AccordionContent,
-  KitAccordionItem as AccordionItem,
-  KitAccordionTrigger as AccordionTrigger,
-  KitBadge as Badge,
-  KitButton as Button,
-  KitChatMessage as ChatMessage,
-  fontWeights,
-  type ToolCall,
-  ToolCallGroup,
-  type ToolCallLabels,
-} from '../design-kit/index.ts';
-import {
   type AdviceEntry,
   type DeliveredAdvice,
   deliveredAdvice,
@@ -26,6 +13,19 @@ import type { RunSessionStore } from '../run/session.ts';
 import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
 import { AdviceBlock } from './AdviceLine.tsx';
 import { FailureNotice } from './FailureNotice.tsx';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  Badge,
+  Button,
+  ChatMessage,
+  fontWeights,
+  type ToolCall,
+  ToolCallGroup,
+  type ToolCallLabels,
+} from './index.ts';
 import { ReasoningSummary } from './ReasoningSummary.tsx';
 import { ReviewVersion } from './ReviewVersion.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';

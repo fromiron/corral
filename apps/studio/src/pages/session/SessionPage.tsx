@@ -8,7 +8,7 @@ import {
   type TabsClosableHandle,
   Tooltip,
   tabsClosableIds,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { X } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import {

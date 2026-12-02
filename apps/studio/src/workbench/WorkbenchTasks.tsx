@@ -1,5 +1,5 @@
 import type { TaskCandidates, UserTaskView } from '@corral/client';
-import { Button, fontWeights } from '@corral/react/design-kit';
+import { Button, fontWeights } from '@corral/react/components';
 import { Play, Square } from '@corral/react/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -176,7 +176,10 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
             const live = tasks.find((task) => task.script === script.name && open(task));
             const last = live ?? tasks.find((task) => task.script === script.name);
             return (
-              <li key={script.name} className="flex min-w-0 items-center gap-2 rounded px-1 py-0.5">
+              <li
+                key={script.name}
+                className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-0.5"
+              >
                 <Button
                   variant={last && last.operationId === selected ? 'secondary' : 'ghost'}
                   disabled={!last}
@@ -227,7 +230,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
         <pre
           role="log"
           aria-label={t('output', { script: current.script })}
-          className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-subtle p-2 text-caption"
+          className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-subtle p-2 text-caption"
         >
           {shown}
         </pre>

@@ -15,15 +15,15 @@ import {
   Button,
   Checkbox,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Input,
   RadioGroup,
   RadioItem,
   Select,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -521,7 +521,7 @@ function LocalEngine({
         ) : null}
       </div>
       <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogPopup className="p-6" showCloseButton={false}>
+        <DialogContent className="p-6" showCloseButton={false}>
           <DialogTitle>{t('removeTitle')}</DialogTitle>
           <DialogDescription className="my-4">
             {t('removeConfirm', {
@@ -542,7 +542,7 @@ function LocalEngine({
               {t('remove')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
       <Labeled label={t('device')}>
         <Select<LocalDevice>

@@ -2,28 +2,28 @@ import { usageTotals } from '@corral/core';
 import { useId } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import {
-  KitAccordion,
-  KitAccordionContent,
-  KitAccordionItem,
-  KitAccordionTrigger,
-  KitCard,
-  KitCardContent,
-  KitCardHeader,
-  KitCardTitle,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '../design-kit/index.ts';
 import { useAgentName } from '../run/advisor.ts';
 import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import { usageByAgent } from '../run/usage-by-agent.ts';
 import { reportedInput } from '../run/usage-input.ts';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from './index.ts';
 
 // Runs have no usage budget (product contract §9): this shows what was used, never a limit.
 
@@ -96,18 +96,18 @@ export function UsageInspector({
     (id) => projection.executions[id]?.parentExecutionId,
   ).length;
   return (
-    <KitCard
+    <Card
       role="region"
       {...(headed ? { 'aria-labelledby': headingId } : { 'aria-label': t('heading') })}
     >
       {headed ? (
-        <KitCardHeader>
+        <CardHeader>
           <h3 id={headingId}>
-            <KitCardTitle>{t('heading')}</KitCardTitle>
+            <CardTitle>{t('heading')}</CardTitle>
           </h3>
-        </KitCardHeader>
+        </CardHeader>
       ) : null}
-      <KitCardContent className="flex flex-col gap-3">
+      <CardContent className="flex flex-col gap-3">
         <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1">
           <dt>{t('outputTokens')}</dt>
           <dd>{t('tokens', { count: totals.outputTokens })}</dd>
@@ -209,10 +209,10 @@ export function UsageInspector({
           </Table>
         ) : null}
         {calls.length + others.length > 0 ? (
-          <KitAccordion type="multiple" className="w-full">
-            <KitAccordionItem value="requests">
-              <KitAccordionTrigger>{t('byRequest')}</KitAccordionTrigger>
-              <KitAccordionContent>
+          <Accordion type="multiple" className="w-full">
+            <AccordionItem value="requests">
+              <AccordionTrigger>{t('byRequest')}</AccordionTrigger>
+              <AccordionContent>
                 <ul className="mt-1 flex flex-col gap-1">
                   {calls.map((call, index) => {
                     const output = call.usage?.outputTokens ?? null;
@@ -254,12 +254,12 @@ export function UsageInspector({
                     </li>
                   ))}
                 </ul>
-              </KitAccordionContent>
-            </KitAccordionItem>
-          </KitAccordion>
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
         ) : null}
-      </KitCardContent>
-    </KitCard>
+      </CardContent>
+    </Card>
   );
 }
 

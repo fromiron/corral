@@ -1,4 +1,4 @@
-import { DesignKitProvider, SizeScope } from '@corral/react/design-kit';
+import { DesignKitProvider, SizeScope } from '@corral/react/components';
 import { useEffect, useRef, useState } from 'react';
 import { IntlProvider } from 'use-intl';
 import {

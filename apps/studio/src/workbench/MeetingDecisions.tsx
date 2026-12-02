@@ -1,6 +1,6 @@
 import type { MeetingDecisionContent, MeetingView } from '@corral/contracts';
 import { activeMeetingDecision, type WorkSession } from '@corral/core';
-import { Button, fontWeights, Textarea } from '@corral/react/design-kit';
+import { Button, fontWeights, Textarea } from '@corral/react/components';
 import { useEffect, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -172,7 +172,7 @@ export function MeetingDecisions({
         return (
           <article
             key={minutes.minutesId}
-            className="flex min-w-0 flex-col gap-3 rounded-lg fill-group p-3"
+            className="flex min-w-0 flex-col gap-3 fill-group p-3"
             aria-label={t('minutes')}
           >
             {/* The panel title names the records; each minutes is told apart by its time. */}
@@ -293,7 +293,7 @@ export function MeetingDecisions({
       {draft ? (
         <form
           ref={form}
-          className="flex flex-col gap-3 rounded-lg fill-group p-3"
+          className="flex flex-col gap-3 fill-group p-3"
           onSubmit={(event) => {
             event.preventDefault();
             void run('adopt');
@@ -353,7 +353,7 @@ export function MeetingDecisions({
         return (
           <article
             key={decision.versionId}
-            className="flex min-w-0 flex-col gap-3 rounded-lg fill-group p-3"
+            className="flex min-w-0 flex-col gap-3 fill-group p-3"
             aria-label={t('decision')}
           >
             <h3 className="text-subtitle" style={semibold}>
@@ -391,7 +391,8 @@ export function MeetingDecisions({
                     {t('revise')}
                   </Button>
                   <Button
-                    variant="ghost-destructive"
+                    variant="ghost"
+                    tone="destructive"
                     disabled={busy}
                     onClick={() => {
                       setWithdrawal({ versionId: decision.versionId, reason: '' });
@@ -424,7 +425,8 @@ export function MeetingDecisions({
                     </label>
                     <div className="flex gap-2">
                       <Button
-                        variant="destructive"
+                        variant="primary"
+                        tone="destructive"
                         type="submit"
                         disabled={busy || !withdrawal.reason.trim()}
                       >

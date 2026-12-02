@@ -11,24 +11,24 @@ import {
   type RunSummary,
   type WorkSession,
 } from '@corral/core';
-import { TermHint } from '@corral/react';
+
 import {
+  Badge,
   Banner,
   BannerActions,
   BannerTitle,
   Button,
   cn,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   EmptyState,
   fontWeights,
   InputField,
   InputGroup,
-  KitBadge,
   Menu,
   MenuItem,
   MenuPopup,
@@ -47,11 +47,12 @@ import {
   TabPanel,
   Tabs,
   TabsList,
+  TermHint,
   Textarea,
   tabStripItem,
   tabStripList,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowRight, ChevronDown, Ellipsis, MessageCircle, Pin, Users } from '@corral/react/icons';
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import {
@@ -174,9 +175,9 @@ export function WorkspacePage() {
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                   <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
                     {archived ? (
-                      <KitBadge variant="dot" size="compact" color="gray">
+                      <Badge variant="dot" size="compact" color="gray">
                         {tp('archived')}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                     <FolderBadge folder={folder} />
                     {inboxItems.length > 0 ? (
@@ -392,9 +393,9 @@ function FolderBadge({ folder }: { folder: Folder }) {
   if (folder.state === 'loading') return null;
   const state = folderState(folder);
   return (
-    <KitBadge variant="dot" size="compact" color={FOLDER_TONE[state]}>
+    <Badge variant="dot" size="compact" color={FOLDER_TONE[state]}>
       {t(state)}
-    </KitBadge>
+    </Badge>
   );
 }
 
@@ -504,7 +505,7 @@ function ProjectMenu({
         </MenuPopup>
       </Menu>
       <Dialog open={editing} onOpenChange={(open) => !open && setEditing(false)}>
-        <DialogPopup>
+        <DialogContent>
           <form onSubmit={submit}>
             <DialogHeader>
               <DialogTitle>{t('rename')}</DialogTitle>
@@ -537,7 +538,7 @@ function ProjectMenu({
               <Button type="submit">{t('save')}</Button>
             </DialogFooter>
           </form>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );
@@ -734,7 +735,7 @@ function NewConversation({
           if (!open && !saving) setDetailsOpen(false);
         }}
       >
-        <DialogPopup initialFocus={startButton} className="w-[min(95vw,560px)]">
+        <DialogContent initialFocus={startButton} className="w-[min(95vw,560px)]">
           <form onSubmit={create} aria-label={t('new')}>
             <DialogHeader>
               <DialogTitle>{tw('newConversation')}</DialogTitle>
@@ -813,7 +814,7 @@ function NewConversation({
               </Button>
             </DialogFooter>
           </form>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );
@@ -966,19 +967,19 @@ function EnvironmentPanel({
                       {session.title}
                     </Link>
                     {copy.state === 'copy' && copy.worktree.missing ? (
-                      <KitBadge variant="dot" size="compact" color="red" className="ml-2">
+                      <Badge variant="dot" size="compact" color="red" className="ml-2">
                         {t('copyMissing')}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                     {copy.state === 'copy' && setupWord(copy.worktree.setup) ? (
-                      <KitBadge
+                      <Badge
                         variant="dot"
                         size="compact"
                         color={SETUP_COLOR[setupWord(copy.worktree.setup) as SetupWord]}
                         className="ml-2"
                       >
                         {tFiles(setupWord(copy.worktree.setup) as SetupWord)}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                   </TableCell>
                   {/* No API reports a copy's location; it is not guessed. */}
@@ -1353,7 +1354,7 @@ function SessionRow({
           {...(terminal ? { search: { panel: 'terminal' as const, terminal } } : {})}
           data-session-kind={x.meeting ? 'meeting' : 'session'}
           className={cn(
-            'flex min-w-0 flex-1 items-center rounded-md transition-colors hover:bg-hover',
+            'flex min-w-0 flex-1 items-center rounded-lg transition-colors hover:bg-hover',
             // The row takes the density's control height, as sidebar and table rows do.
             size.variant === 'compact'
               ? 'min-h-7 gap-2 px-1.5 py-1'

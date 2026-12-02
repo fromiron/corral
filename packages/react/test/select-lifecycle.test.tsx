@@ -2,12 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it } from 'vitest';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-} from '../src/design-kit/components/ui/select.tsx';
+import { Select, SelectContent, SelectItem, SelectTrigger } from '../src/components/ui/select.tsx';
 
 function Fixture({ controlled = false }: { controlled?: boolean }) {
   const [open, setOpen] = useState(false);

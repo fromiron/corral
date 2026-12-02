@@ -1,5 +1,5 @@
 import { useTranslations } from 'use-intl';
-import { KitBadge } from '../design-kit/index.ts';
+import { Badge } from './index.ts';
 
 // Status is never conveyed by colour alone: every badge has a dot and text. These are the words of
 // Tasks, instruction delivery, receipts and questions; a Run's or execution's state is its
@@ -62,8 +62,8 @@ export function StatusDot({ status, label }: { status: string; label?: string })
 export function StatusBadge({ status, label }: { status: string; label?: string }) {
   const t = useTranslations('Status');
   return (
-    <KitBadge variant="dot" color={COLOR[statusTone(status)]} data-status={status}>
+    <Badge variant="dot" color={COLOR[statusTone(status)]} data-status={status}>
       {label ?? (t.has(status) ? t(status) : status)}
-    </KitBadge>
+    </Badge>
   );
 }

@@ -2,8 +2,14 @@
 // per note with its number, the note mark and its name tag, opening what goes with it, and a
 // remove that takes its screenshot along. Everything shown came from a page and is plain text.
 import { type ImageAttachment, type TextAttachment, textAttachmentKey } from '@corral/contracts';
-import { AnnotationContents } from '@corral/react';
-import { Button, Popover, PopoverPopup, PopoverTrigger } from '@corral/react/design-kit';
+
+import {
+  AnnotationContents,
+  Button,
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
+} from '@corral/react/components';
 import { SquarePen, X } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -41,7 +47,7 @@ export function NoteChips({
           <li
             key={key}
             data-note-chip={view.n}
-            className="flex max-w-full items-center gap-0.5 rounded-md bg-subtle p-0.5 text-caption"
+            className="flex max-w-full items-center gap-0.5 rounded-lg bg-subtle p-0.5 text-caption"
           >
             <Popover>
               <PopoverTrigger
@@ -77,7 +83,7 @@ export function NoteChips({
             <Button
               type="button"
               variant="ghost"
-              size="icon-tiny"
+              size="icon-compact"
               disabled={disabled}
               aria-label={t('removeNote', { n: view.n })}
               onClick={() => onChange(withoutNote({ attachments, images }, key))}

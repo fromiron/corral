@@ -1,7 +1,7 @@
 import {
+  Badge,
   Button,
   Kbd,
-  KitBadge,
   Menu,
   MenuCheckboxItem,
   MenuItem,
@@ -11,7 +11,7 @@ import {
   MenuSeparator,
   MenuShortcut,
   MenuTrigger,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowRight, ChevronDown } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
 import { sendKeyLabels } from '../../../shortcuts.ts';
@@ -266,13 +266,13 @@ function TargetBadge({
   warning?: boolean;
 }) {
   return (
-    <KitBadge color={warning ? 'amber' : 'gray'}>
+    <Badge color={warning ? 'amber' : 'gray'}>
       <span className="inline-flex max-w-56 items-center gap-1.5">
         <ArrowRight aria-hidden="true" className="size-3 shrink-0" />
         <span className="min-w-0 truncate">{label}</span>
         {choosable ? <ChevronDown aria-hidden="true" className="size-3 shrink-0" /> : null}
       </span>
-    </KitBadge>
+    </Badge>
   );
 }
 

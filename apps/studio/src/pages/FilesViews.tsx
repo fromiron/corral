@@ -1,6 +1,15 @@
 import type { VerifyCommand, WorkspaceBindingView, WorktreeView } from '@corral/client';
-import { EmptyView, type EmptyViewAction, TermHint } from '@corral/react';
-import { Button, fontWeights, Input, Switch, Textarea } from '@corral/react/design-kit';
+
+import {
+  Button,
+  EmptyView,
+  type EmptyViewAction,
+  fontWeights,
+  Input,
+  Switch,
+  TermHint,
+  Textarea,
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -414,7 +423,7 @@ export function WorkingCopyPanel({
   return (
     <section
       aria-labelledby="copy-heading"
-      className="flex flex-col gap-2 rounded-md fill-group p-3 text-body"
+      className="flex flex-col gap-2 fill-group p-3 text-body"
     >
       {/* The pane's one place for the Paddock term (glossary.md): after its title. */}
       <div className="flex items-center gap-1">

@@ -21,29 +21,29 @@ import { useReducedMotion } from 'motion/react';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { ModelSelect, type ProfileChoice, profileChoices } from '../components/ModelSelect.tsx';
-import { ReasoningSelect } from '../components/ReasoningSelect.tsx';
 import {
-  KitButton as Button,
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  Button,
+  CheckboxGroup,
+  CheckboxItem,
   Collapse,
   Input,
-  KitAccordion,
-  KitAccordionContent,
-  KitAccordionItem,
-  KitAccordionTrigger,
-  KitCheckboxGroup,
-  KitCheckboxItem,
-  KitInputField,
-  KitInputGroup,
-  KitRadioGroup,
-  KitRadioItem,
-  KitSwitch,
+  InputField,
+  InputGroup,
+  RadioGroup,
+  RadioItem,
   Select,
+  Switch,
   TabItem,
   Tabs,
   TabsList,
   Textarea,
-} from '../design-kit/index.ts';
+} from '../components/index.ts';
+import { ModelSelect, type ProfileChoice, profileChoices } from '../components/ModelSelect.tsx';
+import { ReasoningSelect } from '../components/ReasoningSelect.tsx';
 import {
   ADVISOR_READ_TOOLS,
   connectCapability,
@@ -51,7 +51,7 @@ import {
   withDefinition,
 } from '../editor/model.ts';
 import type { EditorStore } from '../editor/store.ts';
-import { X } from '../ui/icons.ts';
+import { X } from '../icons.ts';
 import {
   patchNode,
   removeItems,
@@ -214,7 +214,7 @@ export function NodeSettings({
         />
       ) : null}
       {node.type === 'output' ? (
-        <KitSwitch
+        <Switch
           label={t('requireApproval')}
           checked={node.requireApproval}
           onToggle={() => update(node.id, { requireApproval: !node.requireApproval })}
@@ -246,7 +246,7 @@ function Invocation({ editor, node }: { editor: EditorStore; node: AgentNode }) 
   return (
     <fieldset>
       <legend className="text-caption">{t('invocation')}</legend>
-      <KitRadioGroup
+      <RadioGroup
         aria-label={t('invocation')}
         value={node.invocation}
         onValueChange={(value) =>
@@ -254,9 +254,9 @@ function Invocation({ editor, node }: { editor: EditorStore; node: AgentNode }) 
         }
       >
         {INVOCATIONS.map((value, index) => (
-          <KitRadioItem key={value} index={index} value={value} label={t(value)} />
+          <RadioItem key={value} index={index} value={value} label={t(value)} />
         ))}
-      </KitRadioGroup>
+      </RadioGroup>
     </fieldset>
   );
 }
@@ -398,14 +398,14 @@ function Disclosure({
   children: ReactNode;
 }) {
   return (
-    <KitAccordion className="w-full" defaultValue={defaultOpen ? 'open' : ''} {...control}>
-      <KitAccordionItem value="open">
-        <KitAccordionTrigger>{label}</KitAccordionTrigger>
-        <KitAccordionContent>
+    <Accordion className="w-full" defaultValue={defaultOpen ? 'open' : ''} {...control}>
+      <AccordionItem value="open">
+        <AccordionTrigger>{label}</AccordionTrigger>
+        <AccordionContent>
           <div className="grid min-w-0 gap-3 text-foreground">{children}</div>
-        </KitAccordionContent>
-      </KitAccordionItem>
-    </KitAccordion>
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
   );
 }
 
@@ -679,7 +679,7 @@ function RequiredReviews({
             }
             className="grid gap-1"
           >
-            <KitSwitch
+            <Switch
               label={t('requireReview')}
               checked={checked}
               disabled={disabled}
@@ -794,7 +794,7 @@ function WorkTools({
   return (
     <>
       <div className="flex flex-col gap-1">
-        <KitSwitch
+        <Switch
           className={trailingSwitch}
           label={t('fileTools')}
           checked={role.allowedWorkTools.includes('write_file')}
@@ -822,7 +822,7 @@ function WorkTools({
         </label>
       ) : null}
       <div className="flex flex-col gap-1">
-        <KitSwitch
+        <Switch
           className={trailingSwitch}
           label={t('runCommand')}
           checked={role.allowedWorkTools.includes('run_command')}
@@ -833,7 +833,7 @@ function WorkTools({
         <p className="text-caption text-muted-foreground">{t('runCommandHint')}</p>
       </div>
       {teamSeat ? (
-        <KitSwitch
+        <Switch
           className={trailingSwitch}
           label={t('teamPlanOwner')}
           checked={draft.definition.planOwnerRoleId === role.id}
@@ -843,7 +843,7 @@ function WorkTools({
         />
       ) : null}
       <div className="flex flex-col gap-1">
-        <KitSwitch
+        <Switch
           className={trailingSwitch}
           label={t('generateImage')}
           checked={role.allowedWorkTools.includes('generate_image')}
@@ -874,10 +874,10 @@ function WorkTools({
           </span>
         </div>
       ) : null}
-      <KitAccordion className="w-full">
-        <KitAccordionItem value="previews">
-          <KitAccordionTrigger className="pl-0">{t('previews')}</KitAccordionTrigger>
-          <KitAccordionContent>
+      <Accordion className="w-full">
+        <AccordionItem value="previews">
+          <AccordionTrigger className="pl-0">{t('previews')}</AccordionTrigger>
+          <AccordionContent>
             <div className="mt-2 flex flex-col gap-3">
               {(
                 [
@@ -887,7 +887,7 @@ function WorkTools({
                 ] as const
               ).map(([key, tool]) => (
                 <div key={key} className="flex flex-col gap-1">
-                  <KitSwitch
+                  <Switch
                     className={trailingSwitch}
                     label={t(key)}
                     checked={role.allowedWorkTools.includes(tool)}
@@ -899,9 +899,9 @@ function WorkTools({
                 </div>
               ))}
             </div>
-          </KitAccordionContent>
-        </KitAccordionItem>
-      </KitAccordion>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
       <label htmlFor={`${id}-contract`} className="flex flex-col gap-1 text-caption">
         {t('contract')}
         <Select
@@ -1001,13 +1001,9 @@ function AdvisorFields({
         <span id={`${id}-reads`} className="text-caption">
           {t('readTools')}
         </span>
-        <KitCheckboxGroup
-          aria-labelledby={`${id}-reads`}
-          checkedIndices={checked}
-          className="w-full"
-        >
+        <CheckboxGroup aria-labelledby={`${id}-reads`} checkedIndices={checked} className="w-full">
           {ADVISOR_READ_TOOLS.map((tool, index) => (
-            <KitCheckboxItem
+            <CheckboxItem
               key={tool}
               index={index}
               label={t(`readTool.${tool}`)}
@@ -1021,12 +1017,12 @@ function AdvisorFields({
               }
             />
           ))}
-        </KitCheckboxGroup>
+        </CheckboxGroup>
       </div>
       <div className="flex items-center gap-2 text-body">
         <span aria-hidden="true">{t('reviewEvery')}</span>
-        <KitInputGroup className="w-16" {...session}>
-          <KitInputField
+        <InputGroup className="w-16" {...session}>
+          <InputField
             index={0}
             label={t('reviewField')}
             labelHidden
@@ -1041,7 +1037,7 @@ function AdvisorFields({
                 );
             }}
           />
-        </KitInputGroup>
+        </InputGroup>
         <span aria-hidden="true">{t('reviewRequests', { count: review.interval })}</span>
       </div>
     </>
@@ -1124,7 +1120,7 @@ function LoopLimit({
         <span id={`${id}-limit`} className="text-caption">
           {t('group')}
         </span>
-        <KitSwitch
+        <Switch
           label={t('unlimited')}
           checked={unlimited}
           disabled={recipe && !unlimited}
@@ -1146,8 +1142,8 @@ function LoopLimit({
       >
         <div className="flex items-center gap-2 text-body">
           <span aria-hidden="true">{t('upTo')}</span>
-          <KitInputGroup className="w-16" {...session}>
-            <KitInputField
+          <InputGroup className="w-16" {...session}>
+            <InputField
               index={0}
               label={t('roundsField')}
               labelHidden
@@ -1160,7 +1156,7 @@ function LoopLimit({
                   editor.getState().updateNode(node.id, { maxIterations: value });
               }}
             />
-          </KitInputGroup>
+          </InputGroup>
           <span aria-hidden="true">{t('rounds', { count: node.maxIterations ?? 0 })}</span>
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body">
@@ -1205,8 +1201,8 @@ function LoopLimit({
             })}
           />
         ) : (
-          <KitInputGroup className="w-full" {...session}>
-            <KitInputField
+          <InputGroup className="w-full" {...session}>
+            <InputField
               index={0}
               label={t('model')}
               value={policy.modelProfile}
@@ -1216,7 +1212,7 @@ function LoopLimit({
                   write({ limitPolicy: { kind: 'upper_model', modelProfile } });
               }}
             />
-          </KitInputGroup>
+          </InputGroup>
         )
       ) : null}
     </fieldset>
@@ -1481,8 +1477,8 @@ function InputsEditor({
             ...sources.map((a) => ({ value: a.id, label: a.label })),
           ]}
         />
-        <KitInputGroup className="w-full">
-          <KitInputField
+        <InputGroup className="w-full">
+          <InputField
             index={0}
             label={t('inputName')}
             labelHidden
@@ -1490,10 +1486,10 @@ function InputsEditor({
             value={name}
             onChange={setName}
           />
-        </KitInputGroup>
+        </InputGroup>
         {kind === 'explicit_version' ? (
-          <KitInputGroup className="col-span-2 w-full">
-            <KitInputField
+          <InputGroup className="col-span-2 w-full">
+            <InputField
               index={0}
               label={t('inputVersion')}
               labelHidden
@@ -1501,7 +1497,7 @@ function InputsEditor({
               value={version}
               onChange={setVersion}
             />
-          </KitInputGroup>
+          </InputGroup>
         ) : null}
         <Button variant="tertiary" type="button" disabled={!ready} onClick={add}>
           {t('add')}
@@ -1554,7 +1550,7 @@ function Calls({
               </Button>
             </span>
             {link.kind === 'delegate' ? (
-              <KitSwitch
+              <Switch
                 className={trailingSwitch}
                 label={t('parentQuestions')}
                 checked={link.parentQuestions === true}

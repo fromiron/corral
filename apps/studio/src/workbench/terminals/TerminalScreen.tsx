@@ -15,7 +15,7 @@ import {
   MenuPopup,
   MenuTrigger,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Ellipsis } from '@corral/react/icons';
 import { lazy, Suspense, useId, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
@@ -203,7 +203,7 @@ export function TerminalScreen({
             <span>{t('disconnected')}</span>
             <span aria-hidden="true">·</span>
             <Button
-              variant="link"
+              variant="ghost"
               disabled={entry.busy}
               onClick={() => run(() => store.reconnect(terminalId))}
             >

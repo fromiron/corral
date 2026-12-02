@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { ImageIcon } from '../design-kit/icons.ts';
-import { Button } from '../design-kit/index.ts';
+import { ImageIcon } from '../icons.ts';
+import { Button } from './index.ts';
 
 // What a page annotation carries (docs/specs/features/browser-annotate.md 보내는 것: 보이는 것),
 // shown the same wherever a person checks it: the overlay note's label popover, the composer's
@@ -123,7 +123,7 @@ export function AnnotationContents({
         <img
           src={screenshot.src}
           alt={screenshot.alt}
-          className="max-h-32 max-w-full self-start rounded-md border border-border object-contain"
+          className="max-h-32 max-w-full self-start rounded-lg border border-border object-contain"
         />
       ) : (
         <p className="flex items-center gap-1.5 text-muted-foreground">

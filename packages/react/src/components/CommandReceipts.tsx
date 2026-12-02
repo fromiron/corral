@@ -8,10 +8,10 @@ import type {
 import { type ComponentProps, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { RefreshCw } from '../design-kit/icons.ts';
-import { Button, cn, focusRing, fontWeights, Tooltip } from '../design-kit/index.ts';
+import { RefreshCw } from '../icons.ts';
 import type { RunSessionState, RunSessionStore } from '../run/session.ts';
 import { FailureNotice } from './FailureNotice.tsx';
+import { Button, cn, focusRing, fontWeights, Tooltip } from './index.ts';
 import { StatusBadge, StatusDot } from './StatusBadge.tsx';
 
 /** A command these receipts settled: its result already shows where the person acted. */
@@ -225,7 +225,7 @@ export function CommandReceipts({
         <h3 style={{ fontVariationSettings: fontWeights.semibold }}>{t('receipts')}</h3>
       ) : null}
       {lost.map(({ command }) => (
-        <div key={command.commandId} className="rounded border border-warning p-2">
+        <div key={command.commandId} className="rounded-sm border border-warning p-2">
           <p title={command.commandId}>{lostName(command).join(' · ')}</p>
           <p role="alert">{t('receiptUnconfirmed')}</p>
           <Button

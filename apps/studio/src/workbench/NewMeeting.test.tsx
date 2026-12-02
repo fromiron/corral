@@ -18,15 +18,31 @@ vi.mock('../services.tsx', () => ({ useServices: () => state.services }));
 vi.mock('./useModels.ts', () => ({ useModelProfiles: () => state.profiles }));
 vi.mock('../projects.ts', () => ({ projectsChanged: vi.fn() }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
-vi.mock('@corral/react/design-kit', async (importOriginal) => ({
-  fontWeights: (await importOriginal<typeof import('@corral/react/design-kit')>()).fontWeights,
+vi.mock('@corral/react/components', async (importOriginal) => ({
+  fontWeights: (await importOriginal<typeof import('@corral/react/components')>()).fontWeights,
+  profileChoices: (await importOriginal<typeof import('@corral/react/components')>())
+    .profileChoices,
   Input: (props: any) => <input {...props} />,
   Textarea: (props: any) => <textarea {...props} />,
   Button: ({ children, variant: _v, size: _s, ...props }: any) => (
     <button {...props}>{children}</button>
   ),
   Dialog: ({ children }: any) => <div>{children}</div>,
-  DialogPopup: ({ children }: any) => <div role="dialog">{children}</div>,
+  ModelSelect: ({ label, options, value, onValueChange }: any) => (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(event) => onValueChange(event.target.value)}
+    >
+      <option value="" />
+      {options.map((option: any) => (
+        <option key={option.id} value={option.id}>
+          {option.name}
+        </option>
+      ))}
+    </select>
+  ),
+  DialogContent: ({ children }: any) => <div role="dialog">{children}</div>,
   DialogTitle: ({ children }: any) => <h2>{children}</h2>,
   DialogDescription: ({ children }: any) => <p>{children}</p>,
   DialogHeader: ({ children }: any) => <div>{children}</div>,
@@ -54,23 +70,6 @@ vi.mock('@corral/react/design-kit', async (importOriginal) => ({
   ),
 }));
 // The searchable model field, as a native select over the same rows.
-vi.mock('@corral/react', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@corral/react')>()),
-  ModelSelect: ({ label, options, value, onValueChange }: any) => (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(event) => onValueChange(event.target.value)}
-    >
-      <option value="" />
-      {options.map((option: any) => (
-        <option key={option.id} value={option.id}>
-          {option.name}
-        </option>
-      ))}
-    </select>
-  ),
-}));
 const { StartMeeting } = await import('./NewMeeting.tsx');
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {

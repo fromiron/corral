@@ -1,5 +1,5 @@
 import { IMAGE_MAX_BYTES, IMAGE_MAX_COUNT, type ImageAttachment } from '@corral/contracts';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
@@ -43,7 +43,7 @@ export function ImageAttachmentList({
     <ul aria-label={t('imageAttachments')} className="flex flex-wrap gap-2">
       {images.map((image) => (
         <li key={image.imageId}>
-          <details className="rounded fill-group p-2 text-caption">
+          <details className="fill-group p-2 text-caption">
             <summary className="cursor-pointer">
               {image.name} · {image.width}×{image.height} · {image.sha256.slice(0, 12)}
             </summary>

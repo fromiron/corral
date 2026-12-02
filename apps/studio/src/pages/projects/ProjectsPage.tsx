@@ -1,16 +1,16 @@
 import { ApiError } from '@corral/client';
 import { DEFAULT_PROJECT_ID, type ProjectSummary } from '@corral/core';
 import {
+  Badge,
   Button,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   InputField,
   InputGroup,
-  KitBadge,
   Page,
   Table,
   TableBody,
@@ -19,7 +19,7 @@ import {
   TableHeader,
   TableRow,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -232,9 +232,9 @@ export function ProjectsPage() {
                           {label}
                         </Link>
                         {project.archivedAt ? (
-                          <KitBadge variant="dot" size="compact" color="gray">
+                          <Badge variant="dot" size="compact" color="gray">
                             {t('archived')}
-                          </KitBadge>
+                          </Badge>
                         ) : null}
                       </div>
                       {project.description ? (
@@ -288,7 +288,7 @@ export function ProjectsPage() {
         ) : null}
       </Page>
       <Dialog open={creating} onOpenChange={(open) => (open ? setCreating(true) : leave())}>
-        <DialogPopup
+        <DialogContent
           className="w-[min(95vw,560px)]"
           initialFocus={() => nameField.current?.querySelector('input') ?? true}
           finalFocus={trigger}
@@ -409,7 +409,7 @@ export function ProjectsPage() {
               )}
             </DialogFooter>
           </form>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </main>
   );

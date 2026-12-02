@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { Button } from '../design-kit/index.ts';
 import { CopyTextButton } from './CopyTextButton.tsx';
+import { Button } from './index.ts';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 
 /**

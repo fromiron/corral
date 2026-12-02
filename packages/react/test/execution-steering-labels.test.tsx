@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
-import type { AgentSteeringLabels } from '../src/design-kit/components/agent/agent-steering.tsx';
+import type { AgentSteeringLabels } from '../src/components/agent/agent-steering.tsx';
 import enMessages from '../src/messages/en.json' with { type: 'json' };
 import koMessages from '../src/messages/ko.json' with { type: 'json' };
 import type { RunSessionState } from '../src/run/session.ts';
@@ -14,7 +14,7 @@ import type { RunSessionState } from '../src/run/session.ts';
 // The kit ships English default labels ("Steer the agent", "Queue for the next step", …). The
 // Reins area must name everything it shows or reads aloud from the messages, in both languages.
 const captured: { labels?: Partial<AgentSteeringLabels> } = {};
-vi.mock('../src/design-kit/components/agent/agent-steering.tsx', () => ({
+vi.mock('../src/components/agent/agent-steering.tsx', () => ({
   AgentSteering: (props: { labels?: Partial<AgentSteeringLabels> }) => {
     captured.labels = props.labels;
     return null;
@@ -45,7 +45,7 @@ function session() {
 // Every label the kit can show comes from its own `AgentSteeringLabels` interface, read from the
 // source, so a label the kit adds later fails here until the Reins area names it too.
 const kitSource = readFileSync(
-  resolve(__dirname, '../src/design-kit/components/agent/agent-steering.tsx'),
+  resolve(__dirname, '../src/components/agent/agent-steering.tsx'),
   'utf8',
 );
 // Read by the TypeScript parser, so optional labels and labels after a comment that holds a brace

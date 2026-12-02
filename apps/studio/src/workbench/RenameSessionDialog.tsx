@@ -1,13 +1,13 @@
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   Input,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 
@@ -40,7 +40,7 @@ export function RenameSessionDialog({
   };
   return (
     <Dialog open={title !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup data-testid="rename-session-dialog">
+      <DialogContent data-testid="rename-session-dialog">
         <DialogHeader>
           <DialogTitle>{t('rename')}</DialogTitle>
         </DialogHeader>
@@ -64,7 +64,7 @@ export function RenameSessionDialog({
             {t('save')}
           </Button>
         </DialogFooter>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

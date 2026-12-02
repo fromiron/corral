@@ -4,22 +4,22 @@ import { Bot, Cog, type LucideIcon, User } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import {
-  formatJson,
-  highlightJson,
-  KitButton,
-  KitCard,
-  KitCardAction,
-  KitCardContent,
-  KitCardHeader,
-  KitCardTitle,
-  Select,
-  useSize,
-} from '../design-kit/index.ts';
-import { formatClock } from '../design-kit/lib/agent-format.ts';
+import { formatClock } from '../lib/agent-format.ts';
 import { useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
+import {
+  Button,
+  Card,
+  CardAction,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  formatJson,
+  highlightJson,
+  Select,
+  useSize,
+} from './index.ts';
 import { EventText } from './RunText.tsx';
 
 // Committed events of one run. Only the rows in view are in the DOM, so a run
@@ -199,16 +199,16 @@ export function Timeline({
           : 'flex flex-col gap-4'
       }
     >
-      <KitCard className={fill ? 'flex min-h-0 flex-1 flex-col @3xl:h-full' : undefined}>
+      <Card className={fill ? 'flex min-h-0 flex-1 flex-col @3xl:h-full' : undefined}>
         {headed ? (
-          <KitCardHeader>
+          <CardHeader>
             <h3 id="timeline-heading">
-              <KitCardTitle>{t('heading')}</KitCardTitle>
+              <CardTitle>{t('heading')}</CardTitle>
             </h3>
-            <KitCardAction>{count}</KitCardAction>
-          </KitCardHeader>
+            <CardAction>{count}</CardAction>
+          </CardHeader>
         ) : null}
-        <KitCardContent
+        <CardContent
           className={fill ? 'flex min-h-0 flex-1 flex-col gap-3' : 'flex flex-col gap-3'}
         >
           <div className="flex flex-wrap items-end gap-2">
@@ -262,7 +262,7 @@ export function Timeline({
                       className="absolute left-0 w-full"
                       style={{ height: rowHeight, transform: `translateY(${item.start}px)` }}
                     >
-                      <KitButton
+                      <Button
                         type="button"
                         variant={isSelected ? 'secondary' : 'ghost'}
                         aria-pressed={isSelected}
@@ -293,23 +293,23 @@ export function Timeline({
                         <span className="ml-auto shrink-0 font-mono text-muted-foreground">
                           {event.type}
                         </span>
-                      </KitButton>
+                      </Button>
                     </li>
                   );
                 })}
               </ul>
             )}
           </div>
-        </KitCardContent>
-      </KitCard>
+        </CardContent>
+      </Card>
       {selected ? (
-        <KitCard data-testid="timeline-selected">
-          <KitCardHeader>
+        <Card data-testid="timeline-selected">
+          <CardHeader>
             <h4>
-              <KitCardTitle>{t('selected')}</KitCardTitle>
+              <CardTitle>{t('selected')}</CardTitle>
             </h4>
-          </KitCardHeader>
-          <KitCardContent className="grid gap-4">
+          </CardHeader>
+          <CardContent className="grid gap-4">
             <div className="grid gap-1">
               <p className="text-foreground">
                 <EventText
@@ -333,7 +333,7 @@ export function Timeline({
                 <ul className="grid gap-0.5">
                   {causes.map((cause) => (
                     <li key={cause.eventId}>
-                      <KitButton
+                      <Button
                         type="button"
                         variant="ghost"
                         className="w-full justify-start text-left"
@@ -350,7 +350,7 @@ export function Timeline({
                             context={context}
                           />
                         </span>
-                      </KitButton>
+                      </Button>
                     </li>
                   ))}
                 </ul>
@@ -365,13 +365,13 @@ export function Timeline({
                       labelOf(selected.executionId)}
                   </span>
                   {onOpenExecution ? (
-                    <KitButton
+                    <Button
                       type="button"
                       variant="secondary"
                       onClick={() => selected.executionId && onOpenExecution(selected.executionId)}
                     >
                       {t('openExecution')}
-                    </KitButton>
+                    </Button>
                   ) : null}
                 </div>
               </section>
@@ -382,8 +382,8 @@ export function Timeline({
                 <code>{highlightJson(formatJson(selected.payload))}</code>
               </pre>
             </section>
-          </KitCardContent>
-        </KitCard>
+          </CardContent>
+        </Card>
       ) : null}
     </section>
   );

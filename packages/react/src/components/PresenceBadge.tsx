@@ -1,8 +1,8 @@
 import { useCallback } from 'react';
 import { useTranslations } from 'use-intl';
-import { AgentStatusIcon, cn, KitBadge, useSize } from '../design-kit/index.ts';
 import type { Presence, PresenceTone } from '../run/presence.ts';
 import { statusPresence } from '../run/projectionPresence.ts';
+import { AgentStatusIcon, Badge, cn, useSize } from './index.ts';
 
 // The colour of a state comes from its tone alone, wherever it shows: dot, mark or badge
 // (docs/specs/features/presence.md). The kit glyph gives only the shape.
@@ -62,7 +62,7 @@ export function PresenceBadge({
 }) {
   const t = useTranslations('Presence');
   return (
-    <KitBadge color={presenceBadgeColor(presence.tone)} data-presence={presence.kind}>
+    <Badge color={presenceBadgeColor(presence.tone)} data-presence={presence.kind}>
       <span className="inline-flex items-center gap-1">
         {presence.glyph ? (
           <span className={cn('inline-flex', presenceTextClass(presence.tone))}>
@@ -75,7 +75,7 @@ export function PresenceBadge({
           <span data-presence-detail>{`· ${t(presence.detailKey)}`}</span>
         ) : null}
       </span>
-    </KitBadge>
+    </Badge>
   );
 }
 

@@ -150,7 +150,7 @@ A1·A2를 주 세션이 하는 동안 A3와 A5의 1차가 함께 돌 수 있다.
 | C6 실행 탭과 좁은 폭의 탭 | Fable | `RunPage.tsx`, `RunCanvas.tsx`, `WorkspacePage.tsx`의 탭 줄과 머리 | 없음 | 만들고 병합했다 |
 | C7 새 회의 폼 | Fable이 정하고 Opus | `NewMeeting.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
 | C8 동시에 기다리는 승인 카드 | Fable이 정하고 Opus | `ApprovalPanel.tsx`, `PendingTray.tsx` | Fable의 명세 커밋 | 만들고 병합했다(주 세션이 구현까지). 남긴 것은 아래 |
-| C9 토큰과 대비 | Fable | `design-kit/tokens.css`, `theme.css`, `index.css`, `workbench/themes/tokens.ts`, `CommandPalette.tsx` | 없음 | 만들고 병합했다(고정폭 글꼴은 따로) |
+| C9 토큰과 대비 | Fable | `tokens.css`, `theme.css`, `index.css`, `workbench/themes/tokens.ts`, `CommandPalette.tsx` | 없음 | 만들고 병합했다(고정폭 글꼴은 따로) |
 | C10 토큰 정리와 테마 QA | Opus | C9와 같은 토큰 파일, Storybook 스토리 | C9 뒤 | 만들고 병합했다 |
 
 순서는 C1, C2, C6, C4, C5, C9다. 주 세션이 C1을 하는 동안 C7과 C8이, C6을 하는 동안 C3가, C9 뒤에 C10이 돈다.
