@@ -3,10 +3,10 @@ import type { MessageBranchPreview } from '@corral/contracts';
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Switch,
@@ -100,7 +100,7 @@ export function MessageBranch({
           if (!busy) setOpen(value);
         }}
       >
-        <DialogPopup>
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t(requestStart ? 'requestOpen' : 'open')}</DialogTitle>
             <DialogDescription>
@@ -193,7 +193,7 @@ export function MessageBranch({
               </p>
             ) : null}
           </DialogPanel>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

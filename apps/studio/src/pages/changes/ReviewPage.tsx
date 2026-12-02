@@ -17,8 +17,8 @@ import {
   Button,
   cn,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Input,
@@ -1801,7 +1801,7 @@ export function DecisionPanel({
           if (!open) setRevertTarget(null);
         }}
       >
-        <DialogPopup showCloseButton={false} bottomStickOnMobile={false}>
+        <DialogContent showCloseButton={false}>
           <DialogTitle>{t('confirmRevert')}</DialogTitle>
           <DialogDescription>{t('confirmRevertNote')}</DialogDescription>
           <ul className="my-3 max-h-48 list-none overflow-y-auto p-0 font-mono text-caption">
@@ -1831,7 +1831,7 @@ export function DecisionPanel({
               {t('confirmRevert')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

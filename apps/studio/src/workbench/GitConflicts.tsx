@@ -8,8 +8,8 @@ import {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
 } from '@corral/react/components';
 import {
@@ -190,7 +190,7 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
           if (!next) close();
         }}
       >
-        <DialogPopup className="flex max-h-[90dvh] w-[min(68rem,96vw)] max-w-none flex-col gap-3 overflow-y-auto p-5">
+        <DialogContent className="flex max-h-[90dvh] w-[min(68rem,96vw)] max-w-none flex-col gap-3 overflow-y-auto p-5">
           <DialogTitle>{t('title')}</DialogTitle>
           <DialogDescription>{t('description')}</DialogDescription>
           <p className="shrink-0 whitespace-pre-wrap break-all font-mono text-body">{path}</p>
@@ -265,7 +265,7 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
               </Button>
             ) : null}
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

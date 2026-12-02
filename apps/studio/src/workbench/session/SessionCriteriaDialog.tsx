@@ -1,10 +1,10 @@
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
 } from '@corral/react/components';
 import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from 'react';
@@ -77,7 +77,7 @@ export function SessionCriteriaDialog({
         if (!open && !saving) onClose();
       }}
     >
-      <DialogPopup
+      <DialogContent
         initialFocus={field}
         // A menu item that opened it is gone by now: its menu's trigger stands in for it.
         finalFocus={() => (opener.current?.isConnected ? opener.current : true)}
@@ -118,7 +118,7 @@ export function SessionCriteriaDialog({
             </Button>
           </DialogFooter>
         </form>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

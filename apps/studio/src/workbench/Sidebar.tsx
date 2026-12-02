@@ -11,7 +11,7 @@ import {
   Button,
   cn,
   Dialog,
-  DialogPopup,
+  DialogContent,
   DialogTitle,
   fontWeights,
   Sidebar as KitSidebar,
@@ -1092,21 +1092,20 @@ export function SidebarDrawer({
   model: ReturnType<typeof useCorralSidebar>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  finalFocus?: ComponentProps<typeof DialogPopup>['finalFocus'];
+  finalFocus?: ComponentProps<typeof DialogContent>['finalFocus'];
 }) {
   const shell = useTranslations('Shell');
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup
+      <DialogContent
         className="mobile-sidebar-dialog"
         position="left"
         showCloseButton={false}
-        bottomStickOnMobile={false}
         finalFocus={finalFocus}
       >
         <DialogTitle className="sr-only">{shell('title')}</DialogTitle>
         <Sidebar model={model} mobile />
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

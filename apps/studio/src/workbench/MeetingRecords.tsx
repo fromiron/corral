@@ -2,7 +2,7 @@ import {
   Button,
   cn,
   Dialog,
-  DialogPopup,
+  DialogContent,
   DialogTitle,
   fontWeights,
   Tooltip,
@@ -110,7 +110,7 @@ export function MeetingRecordsDrawer({
   const t = useTranslations('Meetings');
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogPopup
+      <DialogContent
         data-meeting-records
         position="left"
         showCloseButton={false}
@@ -133,7 +133,7 @@ export function MeetingRecordsDrawer({
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
           {children}
         </div>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

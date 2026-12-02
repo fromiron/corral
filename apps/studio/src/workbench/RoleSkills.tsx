@@ -12,8 +12,8 @@ import {
   CheckboxGroup,
   CheckboxItem,
   Dialog,
+  DialogContent,
   DialogFooter,
-  DialogPopup,
   DialogTitle,
   Input,
 } from '@corral/react/components';
@@ -491,7 +491,7 @@ function Picker({
         } else onClose();
       }}
     >
-      <DialogPopup
+      <DialogContent
         className="grid gap-3"
         size="lg"
         initialFocus={search}
@@ -630,7 +630,7 @@ function Picker({
             </DialogFooter>
           </>
         )}
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }
@@ -695,7 +695,7 @@ function SkillDetail({
         } else onClose();
       }}
     >
-      <DialogPopup
+      <DialogContent
         className="grid gap-3"
         size="lg"
         finalFocus={restoreFocus}
@@ -781,7 +781,7 @@ function SkillDetail({
             </Button>
           </div>
         )}
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

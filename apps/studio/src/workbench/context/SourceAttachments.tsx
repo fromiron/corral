@@ -8,8 +8,8 @@ import {
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
 } from '@corral/react/components';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
@@ -154,7 +154,7 @@ export function SourceAttachments(props: {
           if (!open) close();
         }}
       >
-        <DialogPopup className="flex max-w-3xl flex-col gap-3 p-6" showCloseButton={false}>
+        <DialogContent className="flex max-w-3xl flex-col gap-3 p-6" showCloseButton={false}>
           <DialogTitle>{t(preview?.replace ? 'replacementPreview' : 'sourcePreview')}</DialogTitle>
           <DialogDescription>{t('readonlySnapshot')}</DialogDescription>
           {preview ? (
@@ -188,7 +188,7 @@ export function SourceAttachments(props: {
               </div>
             </>
           ) : null}
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

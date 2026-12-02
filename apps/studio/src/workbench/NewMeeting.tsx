@@ -4,9 +4,9 @@ import {
   Button,
   Collapse,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogPopup,
   DialogTitle,
   Input,
   type ModelOption,
@@ -222,7 +222,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
         if (!next && !saving) onClose();
       }}
     >
-      <DialogPopup size="lg" className="overflow-hidden">
+      <DialogContent size="lg" className="overflow-hidden">
         <form
           id={formId}
           className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
@@ -471,7 +471,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
             </DialogFooter>
           </div>
         </form>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

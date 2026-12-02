@@ -20,10 +20,10 @@ import {
   Button,
   cn,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   EmptyState,
   fontWeights,
@@ -504,7 +504,7 @@ function ProjectMenu({
         </MenuPopup>
       </Menu>
       <Dialog open={editing} onOpenChange={(open) => !open && setEditing(false)}>
-        <DialogPopup>
+        <DialogContent>
           <form onSubmit={submit}>
             <DialogHeader>
               <DialogTitle>{t('rename')}</DialogTitle>
@@ -537,7 +537,7 @@ function ProjectMenu({
               <Button type="submit">{t('save')}</Button>
             </DialogFooter>
           </form>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );
@@ -734,7 +734,7 @@ function NewConversation({
           if (!open && !saving) setDetailsOpen(false);
         }}
       >
-        <DialogPopup initialFocus={startButton} className="w-[min(95vw,560px)]">
+        <DialogContent initialFocus={startButton} className="w-[min(95vw,560px)]">
           <form onSubmit={create} aria-label={t('new')}>
             <DialogHeader>
               <DialogTitle>{tw('newConversation')}</DialogTitle>
@@ -813,7 +813,7 @@ function NewConversation({
               </Button>
             </DialogFooter>
           </form>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

@@ -9,8 +9,8 @@ import {
   Button,
   Checkbox,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Select,
@@ -258,7 +258,7 @@ function SequenceControls({
           if (!open && !sending) setReview(null);
         }}
       >
-        <DialogPopup
+        <DialogContent
           showCloseButton={false}
           className="flex max-w-xl flex-col gap-3 overflow-auto p-5"
         >
@@ -348,7 +348,7 @@ function SequenceControls({
               </div>
             </>
           ) : null}
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </section>
   );

@@ -2,8 +2,8 @@ import { ApiError, type CopyRemovalPlan, type SessionDeletionSummary } from '@co
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
 } from '@corral/react/components';
 import { useEffect, useState } from 'react';
@@ -126,11 +126,7 @@ export function SessionDeletionDialog({
         if (!next && !busy) onClose();
       }}
     >
-      <DialogPopup
-        showCloseButton={false}
-        bottomStickOnMobile={false}
-        className="flex flex-col gap-4 p-6"
-      >
+      <DialogContent showCloseButton={false} className="flex flex-col gap-4 p-6">
         <DialogTitle>{t('deleteTitle')}</DialogTitle>
         <DialogDescription>{t('deleteExplain')}</DialogDescription>
         {!seen && !error ? <p role="status">{t('deleteLoading')}</p> : null}
@@ -218,7 +214,7 @@ export function SessionDeletionDialog({
             {t('deleteConfirm')}
           </Button>
         </div>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

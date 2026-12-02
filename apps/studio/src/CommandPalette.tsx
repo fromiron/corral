@@ -11,9 +11,9 @@ import {
   type CommandMenuItemData,
   CommandMenuList,
   Dialog,
+  DialogContent,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Kbd,
@@ -817,7 +817,7 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
         if (!next) onClose();
       }}
     >
-      <DialogPopup size="lg">
+      <DialogContent size="lg">
         <HoldPages />
         <DialogHeader>
           <DialogTitle>{t('label')}</DialogTitle>
@@ -825,7 +825,7 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
         <DialogPanel>
           <ShortcutTable />
         </DialogPanel>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

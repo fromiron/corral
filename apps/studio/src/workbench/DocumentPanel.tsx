@@ -5,8 +5,8 @@ import {
   BannerTitle,
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Menu,
@@ -746,9 +746,8 @@ export function DocumentPanel({
             if (!open && !capturing) setCaptured(null);
           }}
         >
-          <DialogPopup
+          <DialogContent
             showCloseButton={false}
-            bottomStickOnMobile={false}
             finalFocus={() => (restoreCaptureFocus.current ? (more.current ?? false) : false)}
             className="flex max-h-[85dvh] flex-col gap-3 overflow-auto p-6"
           >
@@ -788,7 +787,7 @@ export function DocumentPanel({
                 {t('cancel')}
               </Button>
             </div>
-          </DialogPopup>
+          </DialogContent>
         </Dialog>
       ) : null}
     </div>

@@ -2,8 +2,8 @@ import type { CopyRemovalPlan } from '@corral/client';
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
 } from '@corral/react/components';
 import { useEffect, useState } from 'react';
@@ -95,11 +95,7 @@ export function CopyRemovalDialog({
         if (!next && !busy) onClose();
       }}
     >
-      <DialogPopup
-        showCloseButton={false}
-        bottomStickOnMobile={false}
-        className="flex flex-col gap-4 p-6"
-      >
+      <DialogContent showCloseButton={false} className="flex flex-col gap-4 p-6">
         <DialogTitle>{t('removalTitle')}</DialogTitle>
         <DialogDescription>{t('removeConfirm')}</DialogDescription>
         {!seen && !error ? <p role="status">{t('removalLoading')}</p> : null}
@@ -167,7 +163,7 @@ export function CopyRemovalDialog({
             {t('removeCopy')}
           </Button>
         </div>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

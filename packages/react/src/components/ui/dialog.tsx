@@ -4,6 +4,7 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { motion } from 'motion/react';
 import {
   type ButtonHTMLAttributes,
+  type ComponentProps,
   createContext,
   forwardRef,
   type HTMLAttributes,
@@ -17,6 +18,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useTranslations } from 'use-intl';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { omit } from '../../lib/omit.ts';
@@ -27,6 +29,7 @@ import { surfaceClasses } from '../../lib/surface-classes.ts';
 import { SurfaceProvider, useSurface } from '../../lib/surface-context.tsx';
 import { cn } from '../../lib/utils.ts';
 import { Button } from './button.tsx';
+import { ScrollArea } from './scroll-area.tsx';
 
 const DIALOG_OFFSET = 4;
 
@@ -170,7 +173,7 @@ interface DialogContentProps extends HTMLAttributes<HTMLDivElement> {
    *  way out, e.g. a command menu that closes on Escape and on a pick.
    *  @default true */
   showCloseButton?: boolean;
-  /** The ✕'s accessible name, in the app's language. @default "Close" */
+  /** The ✕'s accessible name. @default the app's word for Close */
   closeLabel?: string;
   /** Where the panel sits: centered, or anchored 12dvh from the top so a
    *  panel whose height follows its content (a command menu) keeps its top
@@ -186,7 +189,7 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
       size = 'sm',
       container,
       showCloseButton = true,
-      closeLabel = 'Close',
+      closeLabel: closeLabelProp,
       position = 'center',
       initialFocus,
       finalFocus,
@@ -194,6 +197,8 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
     },
     ref,
   ) => {
+    const t = useTranslations('Common');
+    const closeLabel = closeLabelProp ?? t('close');
     const icons = useIcons();
     const XIcon = icons.x;
     const shape = useShape();
@@ -262,6 +267,7 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
               <motion.div
                 // Base UI's props first, then the consumer's on top.
                 {...rest}
+                data-slot="dialog-popup"
                 {...(props as Omit<
                   React.HTMLAttributes<HTMLDivElement>,
                   | 'onDrag'
@@ -282,6 +288,7 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
                   size === 'lg' && (compact ? 'max-w-[480px]' : 'max-w-[540px]'),
                   size === 'xl' && (compact ? 'max-w-[800px]' : 'max-w-[880px]'),
                   shape.container,
+                  'max-h-[calc(100dvh-2rem)] overflow-y-auto [-webkit-app-region:no-drag]',
                   className,
                 )}
                 style={{
@@ -333,11 +340,40 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
 DialogContent.displayName = 'DialogContent';
 
 function DialogHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('flex flex-col gap-1.5 mb-4', className)} {...props} />;
+  return (
+    <div
+      data-slot="dialog-header"
+      className={cn('flex flex-col gap-1.5 mb-4', className)}
+      {...props}
+    />
+  );
 }
 
 function DialogFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('flex justify-end gap-2 mt-6', className)} {...props} />;
+  return (
+    <div
+      data-slot="dialog-footer"
+      className={cn('flex justify-end gap-2 mt-6', className)}
+      {...props}
+    />
+  );
+}
+
+function DialogPanel({
+  scrollFade = true,
+  className,
+  ...props
+}: ComponentProps<'div'> & { scrollFade?: boolean }) {
+  return (
+    <ScrollArea
+      orientation="both"
+      scrollFade={scrollFade}
+      className="size-full min-h-0 rounded-[inherit] -m-1 w-[calc(100%+0.5rem)]"
+      viewportClassName={scrollFade ? undefined : 'scroll-py-2'}
+    >
+      <div data-slot="dialog-panel" className={cn('p-1', className)} {...props} />
+    </ScrollArea>
+  );
 }
 
 const DialogTitle = forwardRef<HTMLHeadingElement, HTMLAttributes<HTMLHeadingElement>>(
@@ -346,6 +382,7 @@ const DialogTitle = forwardRef<HTMLHeadingElement, HTMLAttributes<HTMLHeadingEle
     return (
       <DialogPrimitive.Title
         ref={ref}
+        data-slot="dialog-title"
         className={cn(
           typeClass('title', compact ? 'compact' : 'default'),
           'text-foreground',
@@ -365,6 +402,7 @@ const DialogDescription = forwardRef<HTMLParagraphElement, HTMLAttributes<HTMLPa
     return (
       <DialogPrimitive.Description
         ref={ref}
+        data-slot="dialog-description"
         className={cn(
           typeClass('body', compact ? 'compact' : 'default'),
           'text-muted-foreground',
@@ -385,6 +423,7 @@ export {
   DialogDescription,
   DialogFooter,
   DialogHeader,
+  DialogPanel,
   DialogTitle,
   DialogTrigger,
 };

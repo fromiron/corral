@@ -1,8 +1,8 @@
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
 } from '@corral/react/components';
 import { type ComponentProps, useRef } from 'react';
@@ -29,7 +29,7 @@ export function DocumentCloseDialog({
   failed: boolean;
   saveDisabled?: boolean;
   discardDisabled?: boolean;
-  finalFocus?: ComponentProps<typeof DialogPopup>['finalFocus'];
+  finalFocus?: ComponentProps<typeof DialogContent>['finalFocus'];
   onChoose(choice: CloseChoice): void;
   onDismiss(): void;
 }) {
@@ -42,12 +42,11 @@ export function DocumentCloseDialog({
         if (!open && !busy) onDismiss();
       }}
     >
-      <DialogPopup
+      <DialogContent
         finalFocus={finalFocus}
         // Asked, the person keeps editing unless they choose otherwise.
         initialFocus={keep}
         showCloseButton={false}
-        bottomStickOnMobile={false}
         className="flex flex-col gap-4 p-6"
       >
         <DialogTitle>{t('closeTitle', { path: path ?? '' })}</DialogTitle>
@@ -72,7 +71,7 @@ export function DocumentCloseDialog({
             {t('saveClose')}
           </Button>
         </div>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

@@ -4,10 +4,10 @@ import {
   Badge,
   Button,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   InputField,
   InputGroup,
@@ -288,7 +288,7 @@ export function ProjectsPage() {
         ) : null}
       </Page>
       <Dialog open={creating} onOpenChange={(open) => (open ? setCreating(true) : leave())}>
-        <DialogPopup
+        <DialogContent
           className="w-[min(95vw,560px)]"
           initialFocus={() => nameField.current?.querySelector('input') ?? true}
           finalFocus={trigger}
@@ -409,7 +409,7 @@ export function ProjectsPage() {
               )}
             </DialogFooter>
           </form>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </main>
   );

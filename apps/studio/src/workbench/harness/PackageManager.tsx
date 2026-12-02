@@ -4,9 +4,9 @@ import {
   Button,
   Collapse,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogPopup,
   DialogTitle,
   DisclosureChevron,
   focusRingInset,
@@ -255,7 +255,7 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
             void closeAdding(details.event);
           }}
         >
-          <DialogPopup size="lg" className="overflow-hidden" finalFocus={add}>
+          <DialogContent size="lg" className="overflow-hidden" finalFocus={add}>
             <form
               className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
               onSubmit={(event) => {
@@ -386,7 +386,7 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
                 </DialogFooter>
               </div>
             </form>
-          </DialogPopup>
+          </DialogContent>
         </Dialog>
       ) : null}
       {confirmation.dialog}

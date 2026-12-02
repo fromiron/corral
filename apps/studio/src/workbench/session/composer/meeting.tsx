@@ -14,9 +14,9 @@ import {
   BannerTitle,
   Button,
   Dialog,
+  DialogContent,
   DialogHeader,
   DialogPanel,
-  DialogPopup,
   DialogTitle,
   Menu,
   MenuItem,
@@ -425,7 +425,7 @@ export function MeetingSend({
         </p>
       ) : null}
       <Dialog open={evidenceOpen} onOpenChange={showEvidence}>
-        <DialogPopup>
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('evidence')}</DialogTitle>
           </DialogHeader>
@@ -444,7 +444,7 @@ export function MeetingSend({
               />
             ) : null}
           </DialogPanel>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </ComposerSurface.Shell>
   );

@@ -15,9 +15,9 @@ import {
   CardDescription,
   CardTitle,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogPopup,
   DialogTitle,
   EmptyState,
   Input,
@@ -160,7 +160,7 @@ function OriginalDialog({
         }
       }}
     >
-      <DialogPopup size="lg" finalFocus={() => copy.opener}>
+      <DialogContent size="lg" finalFocus={() => copy.opener}>
         <DialogHeader>
           <DialogTitle>
             {t(
@@ -249,7 +249,7 @@ function OriginalDialog({
             </>
           )}
         </DialogFooter>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

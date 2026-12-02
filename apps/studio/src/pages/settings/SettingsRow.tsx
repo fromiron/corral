@@ -2,9 +2,9 @@ import {
   Button,
   Collapse,
   Dialog,
+  DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogPopup,
   DialogTitle,
   DisclosureChevron,
   focusRingInset,
@@ -156,7 +156,7 @@ export function SettingsFormDialog({
         onClose();
       }}
     >
-      <DialogPopup size="lg" className="overflow-hidden" finalFocus={returnFocus}>
+      <DialogContent size="lg" className="overflow-hidden" finalFocus={returnFocus}>
         <form
           className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
           onSubmit={(event) => {
@@ -192,7 +192,7 @@ export function SettingsFormDialog({
             </DialogFooter>
           </div>
         </form>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

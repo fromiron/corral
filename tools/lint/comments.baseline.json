@@ -224,7 +224,6 @@
   },
   "react": {
     "packages/react/.storybook/preview.tsx": 3,
-    "packages/react/src/adapters/dialog.tsx": 1,
     "packages/react/src/adapters/menu.stories.tsx": 12,
     "packages/react/src/adapters/menu.tsx": 5,
     "packages/react/src/adapters/select.tsx": 4,

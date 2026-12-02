@@ -1,4 +1,3 @@
-export * from '../adapters/dialog.tsx';
 export * from '../adapters/menu.tsx';
 export * from '../adapters/select.tsx';
 export { useControllable } from '../hooks/use-controllable.ts';
@@ -238,14 +237,7 @@ export {
   type CommandMenuProps,
   CommandMenuShortcut,
 } from './ui/command-menu.tsx';
-export {
-  Dialog as KitDialog,
-  DialogContent as KitDialogContent,
-  DialogDescription as KitDialogDescription,
-  DialogFooter as KitDialogFooter,
-  DialogHeader as KitDialogHeader,
-  DialogTitle as KitDialogTitle,
-} from './ui/dialog.tsx';
+export * from './ui/dialog.tsx';
 export * from './ui/input.tsx';
 export {
   InputCopy,

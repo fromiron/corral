@@ -2,7 +2,7 @@ import type { ModelCatalogMetadata } from '@corral/client';
 import {
   Button,
   Dialog,
-  DialogPopup,
+  DialogContent,
   DialogTitle,
   fontWeights,
   InputField,
@@ -56,7 +56,7 @@ export function ModelCatalogDialog({
     ) ?? [];
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup
+      <DialogContent
         data-settings-sheet
         size="lg"
         showCloseButton={false}
@@ -141,7 +141,7 @@ export function ModelCatalogDialog({
             <p className="m-0 text-caption text-muted-foreground">{t('metadataOnly')}</p>
           </>
         ) : null}
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

@@ -1,8 +1,8 @@
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   fontWeights,
   Menu,
@@ -370,10 +370,9 @@ export function AppearanceSettings({
           if (!open) setDeleting(null);
         }}
       >
-        <DialogPopup
+        <DialogContent
           className="flex flex-col gap-4 p-6"
           showCloseButton={false}
-          bottomStickOnMobile={false}
           finalFocus={() => (afterDelete.current ? (target(afterDelete.current) ?? true) : true)}
         >
           <DialogTitle>{tt('deleteTitle', { name: deleting?.palette.name ?? '' })}</DialogTitle>
@@ -397,7 +396,7 @@ export function AppearanceSettings({
               {tt('delete')}
             </Button>
           </div>
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </>
   );

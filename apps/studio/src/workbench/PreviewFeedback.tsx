@@ -10,8 +10,8 @@ import { createTextAttachment } from '@corral/core';
 import {
   Button,
   Dialog,
+  DialogContent,
   DialogDescription,
-  DialogPopup,
   DialogTitle,
   Switch,
 } from '@corral/react/components';
@@ -323,7 +323,7 @@ export function PreviewFeedback({
           if (!open) cancel();
         }}
       >
-        <DialogPopup
+        <DialogContent
           className="flex max-h-[85vh] max-w-3xl flex-col gap-3 overflow-y-auto p-6"
           showCloseButton={false}
         >
@@ -378,7 +378,7 @@ export function PreviewFeedback({
               </div>
             </>
           ) : null}
-        </DialogPopup>
+        </DialogContent>
       </Dialog>
     </section>
   );
