@@ -127,7 +127,13 @@ assert(
 contained(require.resolve('node-pty'));
 const pty = require('node-pty');
 assert.equal(typeof pty.spawn, 'function');
-// P07 currently enables user terminals on Linux; other hosts still verify native loading.
+// Windows loads its PTY bindings when a terminal starts, so load them explicitly for packaging.
+if (process.platform === 'win32') {
+  const requirePty = createRequire(resolved('node-pty'));
+  const { loadNativeModule } = requirePty('./utils.js');
+  loadNativeModule('conpty');
+  loadNativeModule('conpty_console_list');
+}
 if (process.platform === 'linux') {
   await new Promise((resolve, reject) => {
     const terminal = pty.spawn(

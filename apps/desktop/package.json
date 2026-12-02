@@ -47,6 +47,8 @@
       ]
     },
     "portable": {
+      "useZip": true,
+      "unpackDirName": true,
       "artifactName": "Corral-${version}-${arch}-portable.${ext}"
     },
     "nsis": {

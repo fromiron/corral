@@ -43,6 +43,14 @@ host identity instead of shipping native libraries built for another OS.
 The script accepts no cross-build target switches. Signing and notarization require the
 release owner's credentials; an unsigned local build is not a signed release.
 
+On Windows, the portable launcher uses NSIS to extract files directly into a temporary
+folder unique to each launch. To time a cold start, run the portable executable through
+the Studio smoke check with a fresh profile:
+
+```powershell
+pnpm --filter @corral/desktop exec node scripts/windows-app-smoke.ts release/Corral-0.1.0-x64-portable.exe
+```
+
 On Linux, run the existing isolated smoke workflow with host Node and package managers removed
 from the app's `PATH`:
 
