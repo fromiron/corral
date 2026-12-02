@@ -1,8 +1,6 @@
 export * from '../adapters/dialog.tsx';
 export * from '../adapters/menu.tsx';
-export * from '../adapters/scroll-area.tsx';
 export * from '../adapters/select.tsx';
-export * from '../adapters/tooltip.tsx';
 export { useControllable } from '../hooks/use-controllable.ts';
 export { useNow } from '../hooks/use-now.ts';
 export { formatClock, formatCost, formatTimeOfDay } from '../lib/agent-format.ts';
@@ -266,6 +264,7 @@ export {
   type InputMessageProps,
   type QueuedMessage,
 } from './ui/input-message.tsx';
+export * from './ui/kbd.tsx';
 export * from './ui/popover.tsx';
 export * from './ui/preview-cards.tsx';
 export {
@@ -274,6 +273,7 @@ export {
   RadioItem,
   RadioItem as KitRadioItem,
 } from './ui/radio-group.tsx';
+export * from './ui/scroll-area.tsx';
 export * from './ui/side-panel-frame.tsx';
 export * from './ui/sidebar.tsx';
 export * from './ui/skeleton.tsx';
@@ -322,3 +322,4 @@ export {
   ThinkingStepsContent,
   ThinkingStepsHeader,
 } from './ui/thinking-steps.tsx';
+export * from './ui/tooltip.tsx';

@@ -167,7 +167,11 @@ export function SettingsFormDialog({
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
-          <ScrollArea scrollFade className="-m-1 h-auto w-[calc(100%+0.5rem)]">
+          <ScrollArea
+            orientation="both"
+            scrollFade
+            className="size-full min-h-0 rounded-[inherit] -m-1 h-auto w-[calc(100%+0.5rem)]"
+          >
             <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4 p-1">
               {children}
             </fieldset>

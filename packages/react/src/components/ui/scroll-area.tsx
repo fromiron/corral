@@ -23,6 +23,47 @@ interface ScrollAreaProps extends ComponentPropsWithoutRef<'div'> {
   viewportTabIndex?: number;
   /** Which axes get scrollbars. Defaults to `"vertical"`. */
   orientation?: Orientation;
+  scrollFade?: boolean;
+  scrollFadePadding?: boolean;
+  scrollbarGutter?: boolean;
+  hideScrollbars?: boolean;
+  chainVerticalScroll?: boolean;
+}
+
+function viewportClasses({
+  scrollFade,
+  scrollFadePadding,
+  scrollbarGutter,
+  hideScrollbars,
+  chainVerticalScroll,
+}: Pick<
+  ScrollAreaProps,
+  'scrollFade' | 'scrollFadePadding' | 'scrollbarGutter' | 'hideScrollbars' | 'chainVerticalScroll'
+>) {
+  return cn(
+    'overscroll-contain focus-visible:outline-2 focus-visible:outline-focus-ring',
+    chainVerticalScroll && 'overscroll-y-auto',
+    scrollFade && 'scroll-fade focus-visible:mask-none',
+    scrollFade && (scrollFadePadding ? 'scroll-p-6' : 'scroll-py-2 has-focus-visible:mask-none'),
+    scrollbarGutter && 'scrollbar-gutter-stable',
+    hideScrollbars && '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+  );
+}
+
+function getVirtualizedScrollFadeClassName({ top, bottom }: { top: boolean; bottom: boolean }) {
+  if (!top && !bottom) return undefined;
+  return cn(
+    'virtualized-scroll-fade [--fade-size:1.5rem]',
+    top &&
+      bottom &&
+      '[--virtualized-scroll-fade-mask:linear-gradient(to_bottom,transparent,black_var(--fade-size),black_calc(100%-var(--fade-size)),transparent)]',
+    top &&
+      !bottom &&
+      '[--virtualized-scroll-fade-mask:linear-gradient(to_bottom,transparent,black_var(--fade-size))]',
+    !top &&
+      bottom &&
+      '[--virtualized-scroll-fade-mask:linear-gradient(to_bottom,black_calc(100%-var(--fade-size)),transparent)]',
+  );
 }
 
 const ScrollArea = forwardRef<ComponentRef<typeof ScrollAreaPrimitive.Root>, ScrollAreaProps>(
@@ -33,11 +74,28 @@ const ScrollArea = forwardRef<ComponentRef<typeof ScrollAreaPrimitive.Root>, Scr
       viewportClassName,
       viewportTabIndex,
       orientation = 'vertical',
+      scrollFade = false,
+      scrollFadePadding = true,
+      scrollbarGutter = false,
+      hideScrollbars = false,
+      chainVerticalScroll = false,
       ...props
     },
     ref,
   ) => {
     const isTouch = useTouchPrimary();
+    const viewport = viewportClasses({
+      scrollFade,
+      scrollFadePadding,
+      scrollbarGutter,
+      hideScrollbars,
+      chainVerticalScroll,
+    });
+    const root = cn(
+      'relative overflow-hidden',
+      hideScrollbars && '[&>[data-slot=scroll-area-scrollbar]]:hidden',
+      className,
+    );
 
     return (
       <ScrollAreaContext.Provider value={isTouch}>
@@ -48,13 +106,14 @@ const ScrollArea = forwardRef<ComponentRef<typeof ScrollAreaPrimitive.Root>, Scr
             role="group"
             data-slot="scroll-area"
             aria-roledescription="scroll area"
-            className={cn('relative overflow-hidden', className)}
+            className={root}
             {...props}
           >
             <div
               data-slot="scroll-area-viewport"
               className={cn(
                 'size-full rounded-[inherit]',
+                viewport,
                 orientation === 'vertical' && 'overflow-y-auto',
                 orientation === 'horizontal' && 'overflow-x-auto',
                 orientation === 'both' && 'overflow-auto',
@@ -66,16 +125,11 @@ const ScrollArea = forwardRef<ComponentRef<typeof ScrollAreaPrimitive.Root>, Scr
             </div>
           </div>
         ) : (
-          <ScrollAreaPrimitive.Root
-            ref={ref}
-            data-slot="scroll-area"
-            className={cn('relative overflow-hidden', className)}
-            {...props}
-          >
+          <ScrollAreaPrimitive.Root ref={ref} data-slot="scroll-area" className={root} {...props}>
             <ScrollAreaPrimitive.Viewport
               tabIndex={viewportTabIndex}
               data-slot="scroll-area-viewport"
-              className={cn('size-full rounded-[inherit]', viewportClassName)}
+              className={cn('size-full rounded-[inherit]', viewport, viewportClassName)}
             >
               {/* Content gives Base UI an intrinsic size to measure
                   horizontal overflow against. */}
@@ -145,4 +199,4 @@ const ScrollBar = forwardRef<
 ScrollBar.displayName = 'ScrollBar';
 
 export type { ScrollAreaProps };
-export { ScrollArea, ScrollBar };
+export { getVirtualizedScrollFadeClassName, ScrollArea, ScrollBar };

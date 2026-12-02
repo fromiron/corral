@@ -10,8 +10,8 @@ import {
   DialogHeader as KitDialogHeader,
   DialogTitle as KitDialogTitle,
 } from '../components/ui/dialog.tsx';
+import { ScrollArea } from '../components/ui/scroll-area.tsx';
 import { cn } from '../lib/utils.ts';
-import { ScrollArea } from './scroll-area.tsx';
 
 export { Dialog, DialogClose, DialogTrigger } from '../components/ui/dialog.tsx';
 export const DialogPortal = DialogPrimitive.Portal;
@@ -67,7 +67,12 @@ export function DialogPanel({
   ...props
 }: ComponentProps<'div'> & { scrollFade?: boolean }) {
   return (
-    <ScrollArea scrollFade={scrollFade} className="-m-1 w-[calc(100%+0.5rem)]">
+    <ScrollArea
+      orientation="both"
+      scrollFade={scrollFade}
+      className="size-full min-h-0 rounded-[inherit] -m-1 w-[calc(100%+0.5rem)]"
+      viewportClassName={scrollFade ? undefined : 'scroll-py-2'}
+    >
       <div data-slot="dialog-panel" className={cn('p-1', className)} {...props} />
     </ScrollArea>
   );

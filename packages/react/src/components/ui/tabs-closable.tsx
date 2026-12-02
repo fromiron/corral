@@ -20,7 +20,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Tooltip } from '../../adapters/tooltip.tsx';
 import { type ItemRect, useFluidHover } from '../../hooks/use-fluid-hover.ts';
 import { focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
@@ -31,6 +30,7 @@ import { spring, tween } from '../../lib/springs.ts';
 import { dropSlot, reorderIndex } from '../../lib/tab-drag.ts';
 import { cn } from '../../lib/utils.ts';
 import { useIsMac } from './command-menu.tsx';
+import { Tooltip } from './tooltip.tsx';
 
 // -----------------------------------------------------------------------------
 // A strip of tabs that open and close one by one, for a panel head. The

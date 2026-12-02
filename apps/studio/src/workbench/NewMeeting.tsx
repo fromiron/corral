@@ -231,7 +231,11 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
           <DialogHeader>
             <DialogTitle>{t('newTitle')}</DialogTitle>
           </DialogHeader>
-          <ScrollArea scrollFade className="-m-1 h-auto w-[calc(100%+0.5rem)]">
+          <ScrollArea
+            orientation="both"
+            scrollFade
+            className="size-full min-h-0 rounded-[inherit] -m-1 h-auto w-[calc(100%+0.5rem)]"
+          >
             <div className="flex flex-col gap-4 p-1">
               <label className="flex flex-col gap-1">
                 <span className={FIELD_LABEL}>{t('title')}</span>

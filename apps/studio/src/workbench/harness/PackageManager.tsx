@@ -277,7 +277,11 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
               <DialogHeader>
                 <DialogTitle>{t('add')}</DialogTitle>
               </DialogHeader>
-              <ScrollArea scrollFade className="-m-1 h-auto w-[calc(100%+0.5rem)]">
+              <ScrollArea
+                orientation="both"
+                scrollFade
+                className="size-full min-h-0 rounded-[inherit] -m-1 h-auto w-[calc(100%+0.5rem)]"
+              >
                 <div className="p-1">
                   {review ? (
                     <ReviewedCopy review={review} />
