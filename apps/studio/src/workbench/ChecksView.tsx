@@ -1,8 +1,8 @@
 import type { VerificationResultView, WorkspaceBindingView } from '@corral/client';
 import type { TextAttachment } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
-import { EmptyView } from '@corral/react';
-import { Button, cn, fontWeights, Tooltip } from '@corral/react/components';
+
+import { Button, cn, EmptyView, fontWeights, Tooltip } from '@corral/react/components';
 import { Check, Info, Settings, X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';

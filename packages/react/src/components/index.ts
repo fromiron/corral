@@ -9,6 +9,22 @@ export { useSize } from '../lib/size-context.tsx';
 export { UIProvider as DesignKitProvider } from '../lib/ui-provider.tsx';
 export { cn } from '../lib/utils.ts';
 export {
+  ActivityBar,
+  type ActivityBarControls,
+  type ActivityBarLine,
+  type ActivityBarProps,
+  type ActivityBarRole,
+  type ActivityState,
+  type ActivityTarget,
+} from './ActivityBar.tsx';
+export { AdviceSummary, AdviceText } from './AdviceLine.tsx';
+export {
+  AnnotationContents,
+  type AnnotationContentsProps,
+} from './AnnotationContents.tsx';
+export { ApprovalPanel, callLine, waitingToolPlan } from './ApprovalPanel.tsx';
+export { ArtifactViewer, GeneratedImage, ReviewSummary } from './ArtifactViewer.tsx';
+export {
   type AgentCheckpoint,
   AgentCheckpoints,
   type AgentCheckpointsLabels,
@@ -145,6 +161,7 @@ export {
   type ToolCallLabels,
   type ToolCallStatus,
 } from './agent/tool-call-card.tsx';
+export { executionAgentStatus, runAgentStatus } from './agentStatus.ts';
 export {
   EmptyState,
   Page,
@@ -161,6 +178,71 @@ export {
   type QueuedStackProps,
   useQueueCardHeight,
 } from './blocks/queued-stack.tsx';
+export { CommandReceipts, useOpenReceipts } from './CommandReceipts.tsx';
+export { ContinueDecisions, isContinueDecision } from './ContinueDecisions.tsx';
+export { CopyTextButton } from './CopyTextButton.tsx';
+export { CorralSymbol, CorralWordmark } from './CorralLogo.tsx';
+export { chipClass } from './chip.ts';
+export { EmptyView, type EmptyViewAction } from './EmptyView.tsx';
+export { ExecutionSteering, type ExecutionSteeringProps } from './ExecutionSteering.tsx';
+export {
+  ExecutionToolGroup,
+  ExecutionTranscript,
+} from './ExecutionTranscript.tsx';
+export { FailureNotice } from './FailureNotice.tsx';
+export { HarnessDetails } from './HarnessDetails.tsx';
+export { answeredExtensionNotices, InteractionPanel } from './InteractionPanel.tsx';
+export { MessageBody } from './MessageBody.tsx';
+export {
+  ModelSelect,
+  type ProfileChoice,
+  profileChoices,
+  providerMark,
+} from './ModelSelect.tsx';
+export { PathCrumb } from './PathCrumb.tsx';
+export {
+  PresenceBadge,
+  PresenceDot,
+  PresenceLabel,
+  type PresenceTarget,
+  presenceBadgeColor,
+  presenceDotClass,
+  presenceTextClass,
+  usePresenceWord,
+} from './PresenceBadge.tsx';
+export { QuestionsPanel } from './QuestionsPanel.tsx';
+export { ReasoningSelect } from './ReasoningSelect.tsx';
+export { ReasoningLevelLabel, ReasoningSummary } from './ReasoningSummary.tsx';
+export { RecipeStatusPanel } from './RecipeStatusPanel.tsx';
+export { ReinsPanel, type SteerTarget } from './ReinsPanel.tsx';
+export {
+  clipToCodePoints,
+  RequestAreaContext,
+  type RequestRun,
+  RequestRunContext,
+} from './RequestCard.tsx';
+export { RoutingTally } from './RoutingTally.tsx';
+export { RunActions } from './RunActions.tsx';
+export { RunCanvas } from './RunCanvas.tsx';
+export { type ComparedRun, RunComparison } from './RunComparison.tsx';
+export { RunControls } from './RunControls.tsx';
+export {
+  DecisionDetail,
+  type RunFlowCheck,
+  RunFlowDecisions,
+} from './RunFlowDecisions.tsx';
+export { isHtmlDocument, ResultReader, RunResults } from './RunResults.tsx';
+export { describeEvent, EventText, RunReason } from './RunText.tsx';
+export {
+  ExecutionTree,
+  type RoundInspection,
+  RunOutput,
+  RunView,
+  useRoundInspection,
+} from './RunView.tsx';
+export { SafeMarkdown } from './SafeMarkdown.tsx';
+export { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
+export { StatusBadge, StatusDot, statusTone } from './StatusBadge.tsx';
 export { SidebarSearchField } from './sidebar-app/search-field.tsx';
 export {
   SidebarWorkspaceHeader,
@@ -168,6 +250,15 @@ export {
   type SidebarWorkspaceHeaderProps,
 } from './sidebar-app/workspace-header.tsx';
 export { WorkspaceTile } from './sidebar-app/workspace-tile.tsx';
+export { TaskBoard } from './TaskBoard.tsx';
+export {
+  TermContent,
+  TermHint,
+  type TermId,
+  TermTooltip,
+} from './TermHint.tsx';
+export { Timeline } from './Timeline.tsx';
+export { UsageInspector } from './UsageInspector.tsx';
 export {
   Accordion,
   Accordion as KitAccordion,
@@ -315,3 +406,4 @@ export {
   ThinkingStepsHeader,
 } from './ui/thinking-steps.tsx';
 export * from './ui/tooltip.tsx';
+export { primaryWorkPlan, useRunWorkPlan, WorkPlanPanel } from './WorkPlanPanel.tsx';

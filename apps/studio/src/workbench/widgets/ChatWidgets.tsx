@@ -1,5 +1,13 @@
-import { chipClass, type PresenceKind, statusPresence, usePresenceWord } from '@corral/react';
-import { AgentSteeringPlan, Button, fontWeights, Meter, Select } from '@corral/react/components';
+import { type PresenceKind, statusPresence } from '@corral/react';
+import {
+  AgentSteeringPlan,
+  Button,
+  chipClass,
+  fontWeights,
+  Meter,
+  Select,
+  usePresenceWord,
+} from '@corral/react/components';
 import { ArrowRight, ChevronDown, FileDiff } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ComponentProps, type ReactNode, useId, useState } from 'react';

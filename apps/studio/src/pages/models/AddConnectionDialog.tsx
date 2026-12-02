@@ -7,7 +7,7 @@ import {
   type ModelProfileView,
   type ProviderAuthView,
 } from '@corral/client';
-import { providerMark } from '@corral/react';
+
 import {
   Button,
   ConnectedMark,
@@ -18,6 +18,7 @@ import {
   InputCopy,
   InputField,
   InputGroup,
+  providerMark,
   TabItem,
   Tabs,
   TabsList,

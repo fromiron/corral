@@ -7,7 +7,7 @@ import {
   type ProviderAuthView,
   type SourcedValue,
 } from '@corral/client';
-import { providerMark } from '@corral/react';
+
 import {
   Button,
   type Connection,
@@ -23,6 +23,7 @@ import {
   Popover,
   PopoverPopup,
   PopoverTrigger,
+  providerMark,
 } from '@corral/react/components';
 import { Brain, Ellipsis, ImageIcon, Plus, RefreshCw, Search } from '@corral/react/icons';
 import { type KeyboardEvent, useMemo, useRef, useState } from 'react';

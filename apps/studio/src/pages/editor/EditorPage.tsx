@@ -1,17 +1,12 @@
 import type { HarnessOverrides, HarnessPreviewRole, RoleRunOverrides } from '@corral/contracts';
 import type { CorralRecord, ProjectSummary } from '@corral/core';
 import {
-  ApprovalPanel,
-  ArtifactViewer,
   compileDraft,
   createRunSession,
   type DraftCompilation,
   type EditorDraft,
   exportDefinition,
-  ReinsPanel,
-  RunControls,
   type RunSessionStore,
-  RunView,
   StudioStoresProvider,
   TEAM_EDITOR_BESIDE_MIN,
   type TeamAssistantHost,
@@ -23,6 +18,8 @@ import {
   useStudioStores,
 } from '@corral/react';
 import {
+  ApprovalPanel,
+  ArtifactViewer,
   Badge,
   Banner,
   BannerActions,
@@ -33,6 +30,9 @@ import {
   MenuItem,
   MenuPopup,
   MenuTrigger,
+  ReinsPanel,
+  RunControls,
+  RunView,
   Select,
   TabItem,
   TabPanel,

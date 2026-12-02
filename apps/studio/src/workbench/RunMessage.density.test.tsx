@@ -35,8 +35,8 @@ vi.mock('./MessageBranch.tsx', () => ({ MessageBranch: () => null }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#run">{children}</a>,
 }));
-vi.mock('@corral/react', async (original) => ({
-  ...(await original<typeof import('@corral/react')>()),
+vi.mock('@corral/react/components', async (original) => ({
+  ...(await original<typeof import('@corral/react/components')>()),
   ExecutionTranscript: () => <p data-testid="density-transcript">Full transcript</p>,
 }));
 const disposals: (() => Promise<void>)[] = [];

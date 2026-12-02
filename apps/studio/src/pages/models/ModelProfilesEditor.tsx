@@ -6,7 +6,7 @@ import {
 } from '@corral/client';
 import { type ProfileContextResolution, SCHEMA_VERSION } from '@corral/contracts';
 import { parseWorkspaceConfig } from '@corral/core';
-import { ModelSelect, providerMark } from '@corral/react';
+
 import {
   Button,
   Collapse,
@@ -15,6 +15,8 @@ import {
   InputField,
   InputGroup,
   type ModelOption,
+  ModelSelect,
+  providerMark,
   Switch,
   Tooltip,
 } from '@corral/react/components';

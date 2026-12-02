@@ -1,12 +1,14 @@
 import { type MeetingConfig, type MeetingView, SECRETARY_ID } from '@corral/contracts';
 import type { MeetingResult, WorkSession } from '@corral/core';
-import { CopyTextButton, FailureNotice, SafeMarkdown } from '@corral/react';
+
 import {
   AgentIdentity,
   type AgentStatus,
   AgentStatusLabel,
   Button,
+  CopyTextButton,
   cn,
+  FailureNotice,
   fontWeights,
   KitChatMessage,
   Menu,
@@ -14,6 +16,7 @@ import {
   MenuPopup,
   MenuSeparator,
   MenuTrigger,
+  SafeMarkdown,
   Tooltip,
 } from '@corral/react/components';
 import { Ellipsis, PanelRight } from '@corral/react/icons';

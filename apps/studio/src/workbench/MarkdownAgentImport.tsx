@@ -1,11 +1,13 @@
 import type { EffectiveHarnessSnapshot } from '@corral/contracts';
-import { type EditorDraft, type EditorStore, ModelSelect, profileChoices } from '@corral/react';
+import { type EditorDraft, type EditorStore } from '@corral/react';
 import {
   Button,
   Checkbox,
   Dialog,
   DialogContent,
   DialogTitle,
+  ModelSelect,
+  profileChoices,
   Select,
   Textarea,
 } from '@corral/react/components';

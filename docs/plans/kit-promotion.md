@@ -16,8 +16,8 @@
 | 단계 | 내용 | 끝난 모습 | 상태 |
 |---|---|---|---|
 | 1 | 옮기기 | `design-kit/`의 파일이 위 자리로 옮겨지고, 입구가 `@corral/react/components`다. 쓰지 않는 다섯과 `ui/` 재수출이 없다. lint 그룹·baseline, Biome, design guard, DESIGN.md가 새 경로를 가리킨다. 동작과 화면은 그대로다. | 끝남 |
-| 2 | 두 벌 합치기 | adapter가 없고 컴포넌트마다 킷 API 하나다. 옛 variant·size 이름을 쓰는 호출부가 없다. Corral 래퍼와 킷 컴포넌트의 이름이 겹치지 않는다(AgentLanes 등). design guard 중 "공유 컨트롤의 hover에 accent를 쓰지 않는다"가 `components/ui`까지 본다. | 끝남(AgentLanes 등 래퍼 이름은 3단계에서) |
-| 3 | 입구 하나 | 도메인 컴포넌트도 `@corral/react/components`로 나가고, `@corral/react`는 컴포넌트를 내보내지 않는다. | 대기 |
+| 2 | 두 벌 합치기 | adapter가 없고 컴포넌트마다 킷 API 하나다. 옛 variant·size 이름을 쓰는 호출부가 없다. Corral 래퍼와 킷 컴포넌트의 이름이 겹치지 않는다(AgentLanes 등). design guard 중 "공유 컨트롤의 hover에 accent를 쓰지 않는다"가 `components/ui`까지 본다. | 끝남 |
+| 3 | 입구 하나 | 도메인 컴포넌트도 `@corral/react/components`로 나가고, `@corral/react`는 컴포넌트를 내보내지 않는다. | 끝남 |
 | 4 | 문서 | 킷 README의 출처·각색 기록이 남을 자리를 정하고, DESIGN.md와 AGENTS.md의 "kit" 규칙을 새 구조에 맞춘다. | 대기 |
 
 ## 확인 방법
@@ -29,4 +29,6 @@
 
 2단계에서 한 것: `adapters/`가 없다. Button, Badge, Card, Tooltip, ScrollArea, Dialog, Select는 킷 컴포넌트 하나가 adapter의 동작을 흡수했고(옛 이름과 `Kit…` 별칭은 호출부에서 바꿨다), Menu는 Corral 부품으로 `components/ui/menu.tsx`에 있고 킷의 행은 `DropdownItem`이다. adapter가 아니던 Corral 부품은 `components/ui`로 옮겼다. 쓰지 않던 킷 CardButton과 media 변형, 그 토큰을 지웠다. 화면 비교에서 바뀐 것은 사이드바 열기 버튼의 아이콘(16→14px)뿐이다. 스크롤 영역은 키보드 포커스 때 윤곽선이 보인다.
 
-3단계: `components/`의 Corral 래퍼 중 킷 컴포넌트와 이름이 겹치는 것(AgentLanes, AgentSteering, DecisionInbox, ModelPicker)의 이름을 정하고, 도메인 컴포넌트를 `@corral/react/components`로 내보낸 뒤 `@corral/react`에서 컴포넌트를 뺀다.
+3단계에서 한 것: Corral의 도메인 컴포넌트와 그 옆 도우미 97개가 `@corral/react/components`로 나가고 `@corral/react`는 컴포넌트를 내보내지 않는다. 겹친다고 적었던 AgentLanes·AgentSteering·DecisionInbox·ModelPicker는 `components/`에 있는 킷 컴포넌트의 이야기 파일이었고 두 번째 컴포넌트가 아니었다. 화면 비교에서 바뀐 것은 없다.
+
+4단계: 킷 README(`components/README.md`)의 출처·각색 기록이 남을 자리를 정하고, DESIGN.md와 AGENTS.md에서 `design-kit`과 adapter를 말하는 규칙을 지금 구조(킷에서 온 컴포넌트가 Corral의 것이고, `~/Toys/design_kit`은 참고 자료)에 맞춘다.

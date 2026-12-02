@@ -7,7 +7,6 @@ import {
 } from '@corral/core';
 import {
   agentName,
-  callLine,
   executionPresence,
   executionWatching,
   type Presence,
@@ -15,8 +14,8 @@ import {
   type RunSessionStore,
   runPresence,
   toolTarget,
-  waitingToolPlan,
 } from '@corral/react';
+import { callLine, waitingToolPlan } from '@corral/react/components';
 import { type RefObject, useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslations } from 'use-intl';

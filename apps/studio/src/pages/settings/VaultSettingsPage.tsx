@@ -6,7 +6,7 @@ import type {
   VaultStatus,
 } from '@corral/client';
 import type { CorralNode } from '@corral/contracts';
-import { ModelSelect, profileChoices } from '@corral/react';
+
 import {
   Button,
   Checkbox,
@@ -15,6 +15,8 @@ import {
   fontWeights,
   Input,
   type ModelOption,
+  ModelSelect,
+  profileChoices,
   Select,
 } from '@corral/react/components';
 import { X } from '@corral/react/icons';

@@ -1,5 +1,5 @@
 import type { MeetingView } from '@corral/contracts';
-import { ActivityBar, type ActivityBarLine, type ActivityBarRole } from '@corral/react';
+import { ActivityBar, type ActivityBarLine, type ActivityBarRole } from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { answerLabel, meetingLine, meetingRows } from './meetingActivity.ts';

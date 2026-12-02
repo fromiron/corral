@@ -5,16 +5,11 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-import {
-  executionAgentStatus,
-  executionIntervals,
-  executionToolEntries,
-  useAgentName,
-  usePresenceWord,
-} from '@corral/react';
+import { executionIntervals, executionToolEntries, useAgentName } from '@corral/react';
 import {
   AgentLanes,
   type AgentLanesLabels,
+  executionAgentStatus,
   formatClock,
   type LaneAgent,
   type LaneHandoff,
@@ -23,6 +18,7 @@ import {
   Tabs,
   TabsList,
   useNow,
+  usePresenceWord,
 } from '@corral/react/components';
 import { useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';

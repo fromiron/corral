@@ -1,5 +1,5 @@
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { usePresenceWord } from '@corral/react';
+
 import {
   Button,
   CommandMenu,
@@ -18,6 +18,7 @@ import {
   fontWeights,
   Kbd,
   Keycap,
+  usePresenceWord,
 } from '@corral/react/components';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {

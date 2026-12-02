@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { expect, it, vi } from 'vitest';
-import { EmptyView } from '../src/index.ts';
+import { EmptyView } from '../src/components/index.ts';
 
 it('shows the kit empty state with its one action as a secondary button inside its frame', () => {
   const act = vi.fn();

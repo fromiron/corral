@@ -11,7 +11,7 @@ import {
   type RunSummary,
   type WorkSession,
 } from '@corral/core';
-import { TermHint } from '@corral/react';
+
 import {
   Badge,
   Banner,
@@ -47,6 +47,7 @@ import {
   TabPanel,
   Tabs,
   TabsList,
+  TermHint,
   Textarea,
   tabStripItem,
   tabStripList,

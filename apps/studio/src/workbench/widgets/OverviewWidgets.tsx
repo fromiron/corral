@@ -1,4 +1,4 @@
-import { executionPresence, type PresenceKind, usePresenceWord } from '@corral/react';
+import { executionPresence, type PresenceKind } from '@corral/react';
 import {
   AgentIdentity,
   type AgentStatus,
@@ -22,6 +22,7 @@ import {
   PopoverTrigger,
   Sparkline,
   Tooltip,
+  usePresenceWord,
 } from '@corral/react/components';
 import {
   ArrowLeft,

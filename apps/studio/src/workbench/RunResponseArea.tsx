@@ -1,14 +1,14 @@
 import { pendingInteractions } from '@corral/core';
+import { type RunSessionStore } from '@corral/react';
 import {
   ApprovalPanel,
+  Button,
   CommandReceipts,
   ContinueDecisions,
   isContinueDecision,
   RequestAreaContext,
   RequestRunContext,
-  type RunSessionStore,
-} from '@corral/react';
-import { Button } from '@corral/react/components';
+} from '@corral/react/components';
 import { type ReactNode, type Ref, useContext } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';

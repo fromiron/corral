@@ -1,5 +1,5 @@
 import type { SessionAdvisor } from '@corral/core';
-import { TermTooltip } from '@corral/react';
+
 import {
   Button,
   LiveDot,
@@ -7,6 +7,7 @@ import {
   PopoverPopup,
   PopoverTrigger,
   Switch,
+  TermTooltip,
 } from '@corral/react/components';
 import { Eye } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
