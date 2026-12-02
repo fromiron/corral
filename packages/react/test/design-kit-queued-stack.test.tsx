@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { QueuedStack } from '../src/design-kit/components/blocks/queued-stack.tsx';
-import type { QueuedMessage } from '../src/design-kit/components/ui/input-message.tsx';
+import { QueuedStack } from '../src/components/blocks/queued-stack.tsx';
+import type { QueuedMessage } from '../src/components/ui/input-message.tsx';
 
 const queue: QueuedMessage[] = [
   { id: 'first', text: 'First', files: [] },

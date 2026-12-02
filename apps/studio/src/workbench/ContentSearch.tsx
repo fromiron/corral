@@ -6,7 +6,7 @@ import type {
   TextRange,
   WorkspaceTarget,
 } from '@corral/contracts';
-import { Button, Input, Switch } from '@corral/react/design-kit';
+import { Button, Input, Switch } from '@corral/react/components';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';

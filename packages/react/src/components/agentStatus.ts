@@ -1,6 +1,6 @@
 import type { ExecutionStatus, RunStatus } from '@corral/contracts';
-import type { AgentStatus } from '../design-kit/components/agent/agent-primitives.tsx';
 import { executionPresence, runPresence } from '../run/presence.ts';
+import type { AgentStatus } from './agent/agent-primitives.tsx';
 
 // The kit's six agent states drive its glyphs and motion. The glyph a status takes is the one its
 // presence gives (docs/specs/features/presence.md): this only reads it for callers that hold a

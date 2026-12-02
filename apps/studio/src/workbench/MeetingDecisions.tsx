@@ -1,6 +1,6 @@
 import type { MeetingDecisionContent, MeetingView } from '@corral/contracts';
 import { activeMeetingDecision, type WorkSession } from '@corral/core';
-import { Button, fontWeights, Textarea } from '@corral/react/design-kit';
+import { Button, fontWeights, Textarea } from '@corral/react/components';
 import { useEffect, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';

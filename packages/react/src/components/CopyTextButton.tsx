@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { Check, Copy } from '../design-kit/icons.ts';
-import { Button, Tooltip } from '../design-kit/index.ts';
+import { Check, Copy } from '../icons.ts';
+import { Button, Tooltip } from './index.ts';
 
 /** An icon button that copies the exact text; its name says what, its status says how it went. */
 export function CopyTextButton({ text, code = false }: { text: string; code?: boolean }) {

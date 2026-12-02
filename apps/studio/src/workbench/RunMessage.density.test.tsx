@@ -2,7 +2,7 @@
 import type { RunEvent } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
-import { Menu, MenuPopup, MenuTrigger } from '@corral/react/design-kit';
+import { Menu, MenuPopup, MenuTrigger } from '@corral/react/components';
 import { linearCorral } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';

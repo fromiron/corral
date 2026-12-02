@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ColorPicker, ColorPickerPopover } from '../src/design-kit/components/ui/color-picker.tsx';
+import { ColorPicker, ColorPickerPopover } from '../src/components/ui/color-picker.tsx';
 
 // The kit color picker as Corral copies it: opaque `#rrggbb` only, hex the one format, the
 // host's swatches and localized labels.

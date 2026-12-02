@@ -16,7 +16,7 @@ import {
   Input,
   type ModelOption,
   Select,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { X } from '@corral/react/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

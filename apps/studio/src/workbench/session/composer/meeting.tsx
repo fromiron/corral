@@ -25,7 +25,7 @@ import {
   type QueuedMessage as QueuedCard,
   Textarea,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { FileText, ListChecks, Plus, X } from '@corral/react/icons';
 import {
   type Ref,

@@ -2,11 +2,11 @@ import { canReadArtifactBody } from '@corral/core';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { Button, fontWeights, TabItem, TabPanel, Tabs, TabsList } from '../design-kit/index.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import { type ResultItem, type ResultReview, runResults } from '../run/results.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { GeneratedImage } from './ArtifactViewer.tsx';
+import { Button, fontWeights, TabItem, TabPanel, Tabs, TabsList } from './index.ts';
 import { usePresenceWord } from './PresenceBadge.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 

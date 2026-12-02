@@ -10,7 +10,7 @@ import {
   type CommandMenuItemData,
   CommandMenuList,
   fontWeights,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { FileText, Folder } from '@corral/react/icons';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';

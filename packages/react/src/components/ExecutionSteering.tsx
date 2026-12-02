@@ -1,7 +1,6 @@
 import { type ReactNode, useMemo } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { AgentSteering, type SteerStep } from '../design-kit/components/agent/agent-steering.tsx';
 import { useAgentName, useSeverityName } from '../run/advisor.ts';
 import { executionIntervals } from '../run/history.ts';
 import { type Presence, type PresenceKind, runPresence } from '../run/presence.ts';
@@ -9,6 +8,7 @@ import { executionViewPresence } from '../run/projectionPresence.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { buildTranscript } from '../run/transcript.ts';
 import { useWorkPlanSnapshot } from '../run/work-plan-snapshot.ts';
+import { AgentSteering, type SteerStep } from './agent/agent-steering.tsx';
 import { ExecutionToolGroup } from './ExecutionTranscript.tsx';
 import type { SteerTarget } from './ReinsPanel.tsx';
 import { StatusBadge } from './StatusBadge.tsx';

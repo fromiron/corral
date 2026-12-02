@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { HarnessApi } from '@corral/client';
 import type { HarnessDocumentDraft, HarnessEntryView } from '@corral/contracts';
-import { Dialog, DialogPopup } from '@corral/react/design-kit';
+import { Dialog, DialogPopup } from '@corral/react/components';
 import { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';

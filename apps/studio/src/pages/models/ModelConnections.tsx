@@ -23,7 +23,7 @@ import {
   Popover,
   PopoverPopup,
   PopoverTrigger,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Brain, Ellipsis, ImageIcon, Plus, RefreshCw, Search } from '@corral/react/icons';
 import { type KeyboardEvent, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';

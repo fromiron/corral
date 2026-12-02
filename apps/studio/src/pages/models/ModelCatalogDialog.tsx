@@ -7,7 +7,7 @@ import {
   fontWeights,
   InputField,
   InputGroup,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Search, X } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';

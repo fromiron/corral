@@ -1,5 +1,5 @@
 import { type ComparedRun, RunComparison } from '@corral/react';
-import { Button, EmptyState, fontWeights, ThinkingIndicator } from '@corral/react/design-kit';
+import { Button, EmptyState, fontWeights, ThinkingIndicator } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

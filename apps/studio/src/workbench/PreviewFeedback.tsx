@@ -14,7 +14,7 @@ import {
   DialogPopup,
   DialogTitle,
   Switch,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { previewDesktop as desktop } from '../desktop.tsx';

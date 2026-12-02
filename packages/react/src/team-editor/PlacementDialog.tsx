@@ -8,8 +8,8 @@ import {
   KitDialogFooter,
   KitDialogHeader,
   KitDialogTitle,
-} from '../design-kit/index.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
+} from '../components/index.ts';
+import { fontWeights } from '../lib/font-weight.ts';
 import type { Placement } from './commands.ts';
 import type { PlacementPrompt } from './placement-preview.ts';
 

@@ -13,7 +13,7 @@ import {
   ScrollArea,
   Textarea,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ChevronRight, Users, X } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';

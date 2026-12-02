@@ -14,7 +14,7 @@ import {
   Select,
   Switch,
   Textarea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useSettingsCommand, useSettingsForm, useSettingsTask } from '../SettingsLifecycle.tsx';

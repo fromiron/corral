@@ -10,7 +10,7 @@ import {
   InputField,
   InputGroup,
   Textarea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ExternalLink, GitPullRequest } from '@corral/react/icons';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';

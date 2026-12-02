@@ -15,7 +15,7 @@ vi.mock('./AutoModelMenu.tsx', () => ({ AutoModelMenu: () => null }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: any) => <a href="/">{children}</a>,
 }));
-vi.mock('@corral/react/design-kit', () => ({
+vi.mock('@corral/react/components', () => ({
   fontWeights: { normal: '', semibold: '', bold: '' },
   Input: (props: any) => <input {...props} />,
   Textarea: (props: any) => <textarea {...props} />,

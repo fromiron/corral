@@ -3,7 +3,7 @@ import type { TextAttachment } from '@corral/contracts';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { canReadArtifactBody, type RunSummary, type WorkSession } from '@corral/core';
 import { PresenceLabel, runResults } from '@corral/react';
-import { Button, SectionLabel, Tooltip } from '@corral/react/design-kit';
+import { Button, SectionLabel, Tooltip } from '@corral/react/components';
 import { FileText, PanelRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';

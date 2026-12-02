@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { SizeScope } from '@corral/react/design-kit';
+import { SizeScope } from '@corral/react/components';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';

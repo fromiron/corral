@@ -26,7 +26,7 @@ import {
   Textarea,
   tabStripItem,
   tabStripList,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Plus } from '@corral/react/icons';
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

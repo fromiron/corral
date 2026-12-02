@@ -5,7 +5,7 @@ import {
   Select,
   SidebarProvider,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { X } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';

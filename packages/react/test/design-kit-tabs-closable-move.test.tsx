@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { Bug, File, GitCompare, Terminal } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { SidePanelFrame } from '../src/design-kit/adapters/side-panel-frame.tsx';
-import { TabsClosable, type TabsClosableTab } from '../src/design-kit/adapters/tabs-closable.tsx';
+import { SidePanelFrame } from '../src/adapters/side-panel-frame.tsx';
+import { TabsClosable, type TabsClosableTab } from '../src/adapters/tabs-closable.tsx';
 import { STEP_DRAG_TYPE } from '../src/team-editor/TeamGraphCanvas.tsx';
 
 // session-panel.md S4: a terminal tab moves between the panel's strip and the dock's by drag. Two

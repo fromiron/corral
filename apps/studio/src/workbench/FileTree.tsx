@@ -1,4 +1,4 @@
-import { useSize } from '@corral/react/design-kit';
+import { useSize } from '@corral/react/components';
 import { ChevronRight, FileText, Folder, FolderOpen } from '@corral/react/icons';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';

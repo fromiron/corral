@@ -7,7 +7,7 @@ import {
   PopoverPopup,
   PopoverTrigger,
   SizeScope,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Check } from '@corral/react/icons';
 import { useFormatter, useTranslations } from 'use-intl';
 import { rankedScores, roundMeta } from './meetingSelection.ts';

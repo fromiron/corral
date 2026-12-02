@@ -38,7 +38,7 @@ import {
   TabPanel,
   Tabs,
   TabsList,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Activity, ChevronDown, Ellipsis, Play, Redo2, Undo2, X } from '@corral/react/icons';
 import { Link, Outlet, useBlocker, useNavigate, useRouter } from '@tanstack/react-router';
 import {

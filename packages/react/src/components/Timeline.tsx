@@ -4,6 +4,10 @@ import { Bot, Cog, type LucideIcon, User } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { formatClock } from '../lib/agent-format.ts';
+import { useAgentName } from '../run/advisor.ts';
+import { useRunDisplay } from '../run/display.tsx';
+import type { RunSessionStore } from '../run/session.ts';
 import {
   formatJson,
   highlightJson,
@@ -15,11 +19,7 @@ import {
   KitCardTitle,
   Select,
   useSize,
-} from '../design-kit/index.ts';
-import { formatClock } from '../design-kit/lib/agent-format.ts';
-import { useAgentName } from '../run/advisor.ts';
-import { useRunDisplay } from '../run/display.tsx';
-import type { RunSessionStore } from '../run/session.ts';
+} from './index.ts';
 import { EventText } from './RunText.tsx';
 
 // Committed events of one run. Only the rows in view are in the DOM, so a run

@@ -13,22 +13,10 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import {
-  AgentCard,
-  AgentGraphNode,
-  type AgentMark,
-  type AgentStatus,
-  Button,
-  Popover,
-  PopoverClose,
-  PopoverCreateHandle,
-  PopoverPopup,
-  PopoverTitle,
-  PopoverTrigger,
-} from '../design-kit/index.ts';
-import { useShape } from '../design-kit/lib/shape-context.tsx';
-import { spring } from '../design-kit/lib/springs.ts';
-import { cn } from '../design-kit/lib/utils.ts';
+import { ArrowRight, X } from '../icons.ts';
+import { useShape } from '../lib/shape-context.tsx';
+import { spring } from '../lib/springs.ts';
+import { cn } from '../lib/utils.ts';
 import {
   buildRunAgentGraph,
   type RunAgentGraph,
@@ -47,8 +35,20 @@ import { type ObservedAgentModel, observedAgentModels } from '../run/agent-model
 import { type RunDisplaySnapshot, useRunDisplay } from '../run/display.tsx';
 import type { NodeRunStatus } from '../run/selectors.ts';
 import type { RunSessionStore } from '../run/session.ts';
-import { ArrowRight, X } from '../ui/icons.ts';
 import { type Bounds, type FitRule, useGraphViewport, ZoomControls } from './GraphViewport.tsx';
+import {
+  AgentCard,
+  AgentGraphNode,
+  type AgentMark,
+  type AgentStatus,
+  Button,
+  Popover,
+  PopoverClose,
+  PopoverCreateHandle,
+  PopoverPopup,
+  PopoverTitle,
+  PopoverTrigger,
+} from './index.ts';
 import { type AgentPresentation, RunAgentList } from './RunAgentList.tsx';
 
 /**

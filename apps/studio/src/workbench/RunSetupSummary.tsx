@@ -1,6 +1,6 @@
 import type { CorralDefinition } from '@corral/contracts';
 import { reviewedOutputBinding } from '@corral/core';
-import { fontWeights } from '@corral/react/design-kit';
+import { fontWeights } from '@corral/react/components';
 import { memo, useId } from 'react';
 import { useTranslations } from 'use-intl';
 

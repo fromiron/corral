@@ -30,9 +30,7 @@ import {
   Select,
   Textarea,
   useSize,
-} from '../design-kit/index.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
-import { cn } from '../design-kit/lib/utils.ts';
+} from '../components/index.ts';
 import type { EditorDraft } from '../editor/model.ts';
 import type { EditorStore } from '../editor/store.ts';
 import {
@@ -44,7 +42,9 @@ import {
   Trash2,
   TriangleAlert,
   X,
-} from '../ui/icons.ts';
+} from '../icons.ts';
+import { fontWeights } from '../lib/font-weight.ts';
+import { cn } from '../lib/utils.ts';
 import {
   applyPattern,
   checkPorts,

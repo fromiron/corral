@@ -2,7 +2,7 @@
 import type { HarnessEntryView, PackageView, ProjectToolConfigRevision } from '@corral/contracts';
 import { type CorralRepository, createKeyValueCorralRepository } from '@corral/core';
 import { emptyDraft, exportDefinition } from '@corral/react';
-import { tabStripItem, tabStripList } from '@corral/react/design-kit';
+import { tabStripItem, tabStripList } from '@corral/react/components';
 import {
   createMemoryHistory,
   createRootRoute,

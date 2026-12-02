@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { TabItem, Tabs, TabsList } from '../src/design-kit/components/ui/tabs.tsx';
-import { SurfaceProvider } from '../src/design-kit/lib/surface-context.tsx';
+import { TabItem, Tabs, TabsList } from '../src/components/ui/tabs.tsx';
+import { SurfaceProvider } from '../src/lib/surface-context.tsx';
 
 // The selected tab is a pill inside the list's track, not a floating surface: its fill rises
 // with the substrate so it stays apart from the track, but its shadow stays the quiet step the

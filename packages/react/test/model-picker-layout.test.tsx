@@ -4,7 +4,7 @@ import { render, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { expect, it, vi } from 'vitest';
 import { AutoModelMenu } from '../../../apps/studio/src/workbench/AutoModelMenu.tsx';
-import { DesignKitProvider, ModelPicker } from '../src/design-kit/index.ts';
+import { DesignKitProvider, ModelPicker } from '../src/components/index.ts';
 import messages from '../src/messages/en.json' with { type: 'json' };
 
 function show(fixed: boolean) {

@@ -2,11 +2,11 @@ import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { Button, cn, fontWeights, KitBadge, Textarea } from '../design-kit/index.ts';
 import { keepInput, keptInput } from '../keptInputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { CommandReceipts } from './CommandReceipts.tsx';
 import { ExecutionSteering } from './ExecutionSteering.tsx';
+import { Button, cn, fontWeights, KitBadge, Textarea } from './index.ts';
 import { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
 import { TermHint } from './TermHint.tsx';
 

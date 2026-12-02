@@ -39,7 +39,7 @@ import {
   SidebarWorkspaceHeader,
   Tooltip,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import {
   BookOpen,
   ChevronDown,

@@ -78,8 +78,8 @@ vi.mock('../../workbench/theme-colors.ts', () => ({
   },
 }));
 // The kit select's options as a native list (the editor's base), each group under its label.
-vi.mock('@corral/react/design-kit', async (original) => ({
-  ...(await original<typeof import('@corral/react/design-kit')>()),
+vi.mock('@corral/react/components', async (original) => ({
+  ...(await original<typeof import('@corral/react/components')>()),
   Select: ({
     label,
     options,

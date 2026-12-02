@@ -1,6 +1,6 @@
 import type { AutoModelChoice } from '@corral/contracts';
 import { profileChoices } from '@corral/react';
-import { type ModelOption, ModelPicker, type ModelPickerChoice } from '@corral/react/design-kit';
+import { type ModelOption, ModelPicker, type ModelPickerChoice } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 import { reasoningFrom, reasoningValue } from './autoChoice.ts';
 import type { ProfileInfo } from './useModels.ts';

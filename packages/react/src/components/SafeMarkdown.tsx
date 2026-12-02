@@ -2,15 +2,8 @@ import { useMemo } from 'react';
 import Markdown, { type Components, defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useTranslations } from 'use-intl';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '../design-kit/index.ts';
 import { CodeBlock } from './CodeBlock.tsx';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './index.ts';
 
 // Model output as Markdown, never as HTML. Raw HTML in the text is
 // dropped within Markdown; complete HTML documents stay readable as escaped source. Links

@@ -2,7 +2,7 @@
 // frame, the hover or keyboard outline with its name tag, the markers, the busy line, the note.
 // One full-size surface alone takes the pointer, the wheel and the page area's keys; everything
 // drawn over it lets the pointer through to it, except the note.
-import { Elevated } from '@corral/react/design-kit';
+import { Elevated } from '@corral/react/components';
 import { Check, TriangleAlert } from '@corral/react/icons';
 import {
   type KeyboardEvent,

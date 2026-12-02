@@ -11,7 +11,7 @@ import {
   Tooltip,
   TooltipProvider,
   useShape,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { PanelLeft, RefreshCw, Search } from '@corral/react/icons';
 import {
   type ErrorComponentProps,

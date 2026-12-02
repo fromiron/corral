@@ -13,7 +13,7 @@ import {
   Tabs,
   TabsList,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Ellipsis, GitBranch } from '@corral/react/icons';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';

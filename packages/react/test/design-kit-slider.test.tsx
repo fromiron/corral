@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { Slider } from '../src/design-kit/components/ui/slider.tsx';
+import { Slider } from '../src/components/ui/slider.tsx';
 
 describe('supplied Slider integration', () => {
   it('uses Base UI arrow keys with a controlled cursor across 10,000 events', async () => {

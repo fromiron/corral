@@ -46,8 +46,8 @@ vi.mock('./useWorkspaceFiles.ts', () => ({
       : fixture.files.scope,
   }),
 }));
-vi.mock('@corral/react/design-kit', async (original) => ({
-  ...(await original<typeof import('@corral/react/design-kit')>()),
+vi.mock('@corral/react/components', async (original) => ({
+  ...(await original<typeof import('@corral/react/components')>()),
   Select: ({
     label,
     value,

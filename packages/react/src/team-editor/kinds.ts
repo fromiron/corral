@@ -12,7 +12,7 @@ import {
   ShieldCheck,
   UserCheck,
   Users,
-} from '../ui/icons.ts';
+} from '../icons.ts';
 import type { StepKind } from './commands.ts';
 
 // What each kind of step looks like in the team editor: its icon and badge colour, shared by the

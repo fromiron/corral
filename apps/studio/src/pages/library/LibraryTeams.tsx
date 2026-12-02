@@ -22,7 +22,7 @@ import {
   TableHeader,
   TableRow,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Info } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { type ChangeEvent, useMemo, useRef, useState } from 'react';

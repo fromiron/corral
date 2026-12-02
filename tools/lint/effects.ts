@@ -93,7 +93,6 @@ export const effects: Rule = {
   name: 'effects',
   baseline: 'tools/lint/effects.baseline.json',
   groups: [
-    { name: 'design-kit', root: 'packages/react/src/design-kit' },
     { name: 'react', root: 'packages/react/src' },
     { name: 'studio', root: 'apps/studio/src' },
   ],

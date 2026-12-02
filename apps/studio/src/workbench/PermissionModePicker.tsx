@@ -1,5 +1,5 @@
 import type { PermissionMode } from '@corral/contracts';
-import { Select, Tooltip } from '@corral/react/design-kit';
+import { Select, Tooltip } from '@corral/react/components';
 import { Shield } from '@corral/react/icons';
 import { cloneElement } from 'react';
 import { useTranslations } from 'use-intl';

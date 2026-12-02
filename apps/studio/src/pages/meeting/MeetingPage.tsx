@@ -15,7 +15,7 @@ import {
   MenuSeparator,
   MenuTrigger,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Ellipsis, PanelRight } from '@corral/react/icons';
 import { Link, useRouter } from '@tanstack/react-router';
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';

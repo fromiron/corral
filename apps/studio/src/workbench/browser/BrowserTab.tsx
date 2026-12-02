@@ -15,7 +15,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowLeft, ArrowRight, Ellipsis, RefreshCw, SquarePen, X } from '@corral/react/icons';
 import {
   type FormEvent,

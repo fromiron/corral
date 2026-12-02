@@ -6,7 +6,7 @@ import {
   fontWeights,
   Input,
   Switch,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { WORKSPACE_CHANGED } from '../pages/FilesViews.tsx';

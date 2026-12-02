@@ -14,7 +14,7 @@ import {
   Tabs,
   TabsList,
   useShape,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowRight, Check, Globe, MessageSquare } from '@corral/react/icons';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';

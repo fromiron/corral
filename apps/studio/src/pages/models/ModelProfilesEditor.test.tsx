@@ -8,7 +8,7 @@ import {
 } from '@corral/client';
 import { SCHEMA_VERSION } from '@corral/contracts';
 import { parseWorkspaceConfig } from '@corral/core';
-import { DesignKitProvider } from '@corral/react/design-kit';
+import { DesignKitProvider } from '@corral/react/components';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';

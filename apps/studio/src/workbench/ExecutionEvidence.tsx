@@ -1,6 +1,6 @@
 import type { FileOperationView, VerificationResultView } from '@corral/client';
 import type { RunSessionStore } from '@corral/react';
-import { Button, fontWeights, useSize } from '@corral/react/design-kit';
+import { Button, fontWeights, useSize } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

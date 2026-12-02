@@ -11,7 +11,7 @@ import {
   TabsList,
   tabStripItem,
   tabStripList,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useReducer, useState } from 'react';

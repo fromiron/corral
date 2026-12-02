@@ -1,5 +1,5 @@
 import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
-import { AgentAvatar, Button, fontWeights, Tooltip } from '@corral/react/design-kit';
+import { AgentAvatar, Button, fontWeights, Tooltip } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 import { useModelProfiles } from './useModels.ts';
 

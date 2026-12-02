@@ -1,5 +1,5 @@
 import type { HTMLAttributes, ReactElement, ReactNode, Ref } from 'react';
-import { Button, cn, EmptyState } from '../design-kit/index.ts';
+import { Button, cn, EmptyState } from './index.ts';
 
 /** The one next step an empty view offers. */
 export interface EmptyViewAction {

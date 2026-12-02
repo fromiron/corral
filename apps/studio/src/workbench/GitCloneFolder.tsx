@@ -1,4 +1,4 @@
-import { Button, fontWeights, Input } from '@corral/react/design-kit';
+import { Button, fontWeights, Input } from '@corral/react/components';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type CloneOperation, projectRequest } from '../projects-api.ts';

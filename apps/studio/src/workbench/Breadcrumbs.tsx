@@ -7,7 +7,7 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuTrigger,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ChevronDown } from '@corral/react/icons';
 import { useFormatter, useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';

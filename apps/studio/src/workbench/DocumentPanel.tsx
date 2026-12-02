@@ -21,7 +21,7 @@ import {
   PopoverPopup,
   Textarea,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Check, Ellipsis, FileDiff } from '@corral/react/icons';
 import {
   lazy,

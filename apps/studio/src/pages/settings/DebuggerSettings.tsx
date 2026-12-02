@@ -4,7 +4,7 @@ import {
   RegisteredDebugAdapter,
   RegisteredDebugConfiguration,
 } from '@corral/contracts';
-import { Button, fontWeights, Input, Select, Switch, Textarea } from '@corral/react/design-kit';
+import { Button, fontWeights, Input, Select, Switch, Textarea } from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';

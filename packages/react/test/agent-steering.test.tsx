@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { AgentSteering } from '../src/design-kit/components/agent/agent-steering.tsx';
+import { AgentSteering } from '../src/components/agent/agent-steering.tsx';
 
 describe('host-composed agent steering', () => {
   it('does not submit the default input while an IME composition is being confirmed', () => {

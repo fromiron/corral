@@ -1,4 +1,4 @@
-import type { AgentMark } from '@corral/react/design-kit';
+import type { AgentMark } from '@corral/react/components';
 import { Folder, Globe, MessageCircle, Pencil, Users } from '@corral/react/icons';
 
 /** The kit icon a tool's name suggests; tools with no clear match show no mark. */

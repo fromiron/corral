@@ -27,7 +27,7 @@ import {
   TableHeader,
   TableRow,
   Textarea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';

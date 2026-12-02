@@ -21,8 +21,6 @@ import { useReducedMotion } from 'motion/react';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { ModelSelect, type ProfileChoice, profileChoices } from '../components/ModelSelect.tsx';
-import { ReasoningSelect } from '../components/ReasoningSelect.tsx';
 import {
   KitButton as Button,
   Collapse,
@@ -43,7 +41,9 @@ import {
   Tabs,
   TabsList,
   Textarea,
-} from '../design-kit/index.ts';
+} from '../components/index.ts';
+import { ModelSelect, type ProfileChoice, profileChoices } from '../components/ModelSelect.tsx';
+import { ReasoningSelect } from '../components/ReasoningSelect.tsx';
 import {
   ADVISOR_READ_TOOLS,
   connectCapability,
@@ -51,7 +51,7 @@ import {
   withDefinition,
 } from '../editor/model.ts';
 import type { EditorStore } from '../editor/store.ts';
-import { X } from '../ui/icons.ts';
+import { X } from '../icons.ts';
 import {
   patchNode,
   removeItems,

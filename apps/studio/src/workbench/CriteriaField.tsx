@@ -1,5 +1,5 @@
 import { SESSION_CRITERIA_MAX, SESSION_CRITERION_MAX } from '@corral/core';
-import { Textarea } from '@corral/react/design-kit';
+import { Textarea } from '@corral/react/components';
 import type { Ref } from 'react';
 import { useTranslations } from 'use-intl';
 import { criteriaProblem } from './sessionCriteria.ts';

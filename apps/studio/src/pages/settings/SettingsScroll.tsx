@@ -1,4 +1,4 @@
-import { cn, ScrollArea } from '@corral/react/design-kit';
+import { cn, ScrollArea } from '@corral/react/components';
 import type { ReactNode } from 'react';
 
 /**

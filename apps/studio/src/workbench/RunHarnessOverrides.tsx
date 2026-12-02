@@ -6,7 +6,7 @@ import type {
   RoleMcpToolRef,
   RoleSkillRef,
 } from '@corral/contracts';
-import { Button, Select } from '@corral/react/design-kit';
+import { Button, Select } from '@corral/react/components';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { HarnessPreviewView } from '../pages/harness/HarnessSettingsPage.tsx';

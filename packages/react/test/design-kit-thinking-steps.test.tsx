@@ -4,7 +4,7 @@ import {
   ThinkingStep,
   ThinkingSteps,
   ThinkingStepsContent,
-} from '../src/design-kit/components/ui/thinking-steps.tsx';
+} from '../src/components/ui/thinking-steps.tsx';
 
 /** The step's outer element, the one whose height grows a new step in. */
 function stepFrame(label: string): HTMLElement {

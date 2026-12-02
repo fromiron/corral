@@ -2,7 +2,7 @@ import type { RoutingFallbackReason } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 import { useId } from 'react';
 import { useTranslations } from 'use-intl';
-import { KitCard, KitCardContent, KitCardHeader, KitCardTitle } from '../design-kit/index.ts';
+import { KitCard, KitCardContent, KitCardHeader, KitCardTitle } from './index.ts';
 
 /** A run's judged requests, how many took the recommendation, and its fallbacks by reason. */
 export function RoutingTally({ projection }: { projection: RunProjection }) {

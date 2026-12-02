@@ -1,5 +1,5 @@
 import type { TaskCandidates, UserTaskView } from '@corral/client';
-import { Button, fontWeights } from '@corral/react/design-kit';
+import { Button, fontWeights } from '@corral/react/components';
 import { Play, Square } from '@corral/react/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

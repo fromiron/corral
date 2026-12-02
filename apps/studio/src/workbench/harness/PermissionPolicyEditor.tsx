@@ -1,6 +1,6 @@
 import type { ToolDescriptor, ToolPermissionPolicy } from '@corral/contracts';
 import { toolDescriptorHash } from '@corral/core';
-import { Button, fontWeights, Input, Select, Switch } from '@corral/react/design-kit';
+import { Button, fontWeights, Input, Select, Switch } from '@corral/react/components';
 import { useId } from 'react';
 import { useTranslations } from 'use-intl';
 

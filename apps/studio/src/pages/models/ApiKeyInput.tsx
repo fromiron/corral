@@ -1,4 +1,4 @@
-import { Button, Input } from '@corral/react/design-kit';
+import { Button, Input } from '@corral/react/components';
 import { Eye, EyeOff } from '@corral/react/icons';
 import { useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';

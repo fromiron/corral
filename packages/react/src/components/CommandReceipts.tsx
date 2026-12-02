@@ -8,10 +8,10 @@ import type {
 import { type ComponentProps, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { RefreshCw } from '../design-kit/icons.ts';
-import { Button, cn, focusRing, fontWeights, Tooltip } from '../design-kit/index.ts';
+import { RefreshCw } from '../icons.ts';
 import type { RunSessionState, RunSessionStore } from '../run/session.ts';
 import { FailureNotice } from './FailureNotice.tsx';
+import { Button, cn, focusRing, fontWeights, Tooltip } from './index.ts';
 import { StatusBadge, StatusDot } from './StatusBadge.tsx';
 
 /** A command these receipts settled: its result already shows where the person acted. */

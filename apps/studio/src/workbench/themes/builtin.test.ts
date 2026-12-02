@@ -90,7 +90,7 @@ const notice = readFileSync(join(root, 'THIRD-PARTY-NOTICES/themes.md'), 'utf8')
  * The kit's overlays for a pointed-at and a chosen row, read from its token file: the color and
  * the strength per base. A theme that writes none of its own is drawn with these.
  */
-const kitTokens = readFileSync(join(root, 'packages/react/src/design-kit/tokens.css'), 'utf8');
+const kitTokens = readFileSync(join(root, 'packages/react/src/tokens.css'), 'utf8');
 type Overlay = { color: string; amount: number };
 function overlayOf(value: string): Overlay {
   const [red, green, blue, amount] = (/^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/.exec(value) ?? [])

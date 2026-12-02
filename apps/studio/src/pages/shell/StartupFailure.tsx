@@ -1,4 +1,4 @@
-import { Button, fontWeights } from '@corral/react/design-kit';
+import { Button, fontWeights } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 
 export function StartupFailure() {

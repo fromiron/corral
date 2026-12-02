@@ -2,6 +2,12 @@ import { usageTotals } from '@corral/core';
 import { useId } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { useAgentName } from '../run/advisor.ts';
+import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
+import { useRunDisplay } from '../run/display.tsx';
+import type { RunSessionStore } from '../run/session.ts';
+import { usageByAgent } from '../run/usage-by-agent.ts';
+import { reportedInput } from '../run/usage-input.ts';
 import {
   KitAccordion,
   KitAccordionContent,
@@ -17,13 +23,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '../design-kit/index.ts';
-import { useAgentName } from '../run/advisor.ts';
-import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
-import { useRunDisplay } from '../run/display.tsx';
-import type { RunSessionStore } from '../run/session.ts';
-import { usageByAgent } from '../run/usage-by-agent.ts';
-import { reportedInput } from '../run/usage-input.ts';
+} from './index.ts';
 
 // Runs have no usage budget (product contract §9): this shows what was used, never a limit.
 

@@ -1,4 +1,4 @@
-import { cn, useShape } from '@corral/react/design-kit';
+import { cn, useShape } from '@corral/react/components';
 import { ArrowRight, Repeat2 } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
 import type { TeamShapeRole, TeamShapeStep } from '../../templates.ts';

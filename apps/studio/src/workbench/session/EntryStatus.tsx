@@ -7,7 +7,7 @@ import {
   PopoverPopup,
   PopoverTrigger,
   SizeScope,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { isValidElement, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import type { SessionPanel } from '../panels/registry.ts';

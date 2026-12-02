@@ -5,7 +5,7 @@ import {
   emptyProjection,
   type RunProjection,
 } from '@corral/core';
-import { SizeScope } from '@corral/react/design-kit';
+import { SizeScope } from '@corral/react/components';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';

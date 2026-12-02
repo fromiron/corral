@@ -1,4 +1,4 @@
-import { Button, Input, Popover, PopoverPopup } from '@corral/react/design-kit';
+import { Button, Input, Popover, PopoverPopup } from '@corral/react/components';
 import { type ReactNode, type RefObject, useId, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 

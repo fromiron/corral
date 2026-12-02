@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it } from 'vitest';
-import { RadioGroup, RadioItem } from '../src/design-kit/components/ui/radio-group.tsx';
+import { RadioGroup, RadioItem } from '../src/components/ui/radio-group.tsx';
 
 function Choices() {
   const [value, setValue] = useState('flow');

@@ -1,4 +1,4 @@
-import { Button, cn, LiveDot } from '@corral/react/design-kit';
+import { Button, cn, LiveDot } from '@corral/react/components';
 import { CircleAlert, CircleCheck, Info, TriangleAlert } from '@corral/react/icons';
 import type { CSSProperties, ReactNode } from 'react';
 import { useTranslations } from 'use-intl';

@@ -11,7 +11,7 @@ import {
   MenuSeparator,
   MenuShortcut,
   MenuTrigger,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowRight, ChevronDown } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
 import { sendKeyLabels } from '../../../shortcuts.ts';

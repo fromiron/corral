@@ -16,7 +16,7 @@ import {
   KitCardTitle,
   Page,
   SectionLabel,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowLeft, X } from '@corral/react/icons';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import {

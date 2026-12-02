@@ -2,6 +2,11 @@ import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/cont
 import type { ExecutionView, RunProjection } from '@corral/core';
 import { type ReactElement, type ReactNode, useMemo } from 'react';
 import { useTranslations } from 'use-intl';
+import type { RunAgentGraphNode } from '../run/agent-graph.ts';
+import { useRunDisplay } from '../run/display.tsx';
+import { executionIntervals } from '../run/history.ts';
+import { currentAttempts } from '../run/selectors.ts';
+import type { RunSessionStore } from '../run/session.ts';
 import {
   type AgentStatus,
   AgentStatusBadge,
@@ -15,12 +20,7 @@ import {
   TableRow,
   useNow,
   useSize,
-} from '../design-kit/index.ts';
-import type { RunAgentGraphNode } from '../run/agent-graph.ts';
-import { useRunDisplay } from '../run/display.tsx';
-import { executionIntervals } from '../run/history.ts';
-import { currentAttempts } from '../run/selectors.ts';
-import type { RunSessionStore } from '../run/session.ts';
+} from './index.ts';
 
 /** What the map's node shows of an agent; the list repeats it, not a second derivation. */
 export interface AgentPresentation {

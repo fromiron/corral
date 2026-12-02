@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
-import { AgentSteeringPlan, Elevated, Meter } from '../design-kit/index.ts';
 import { ActivityBar, type ActivityBarProps, type ActivityBarRole } from './ActivityBar.tsx';
 import { chipClass } from './chip.ts';
+import { AgentSteeringPlan, Elevated, Meter } from './index.ts';
 
 // The composer's activity bar in its five situations, inside the composer's one raised card as
 // the session screen shows it: nothing running, one role at work, three roles at work, a request

@@ -42,7 +42,7 @@ import {
   ThinkingStepsHeader,
   Tooltip,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ChevronRight, FileText, LoaderCircle, Pause } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import {

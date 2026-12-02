@@ -62,7 +62,7 @@ import {
   TabsList,
   ToolStack,
   useNow,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Check, Copy, Info, X } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {

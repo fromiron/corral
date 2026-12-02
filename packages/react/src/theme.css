@@ -1,5 +1,5 @@
-/* Copy-in kit values stay in design-kit/tokens.css; Corral roles live here. */
-@import "./design-kit/tokens.css";
+/* Copy-in kit values stay in tokens.css; Corral roles live here. */
+@import "./tokens.css";
 
 /* Same selectors as the kit's theme blocks, so these roles win when the theme class is set. */
 :root,

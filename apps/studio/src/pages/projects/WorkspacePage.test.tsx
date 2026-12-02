@@ -6,7 +6,7 @@ import type {
   WorktreeView,
 } from '@corral/client';
 import type { NewSession, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { tabStripItem, tabStripList } from '@corral/react/design-kit';
+import { tabStripItem, tabStripList } from '@corral/react/components';
 import {
   createMemoryHistory,
   createRootRoute,

@@ -14,7 +14,7 @@ import {
   PreviewCardButton,
   PreviewCardGrid,
   PreviewCardGroup,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Ellipsis, Plus } from '@corral/react/icons';
 import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

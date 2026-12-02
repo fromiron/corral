@@ -31,7 +31,7 @@ import {
   ThinkingSteps,
   ThinkingStepsContent,
   useSize,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { MetaLine, RunHead } from './RunRow.tsx';

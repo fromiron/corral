@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { DecisionTree } from '../src/design-kit/components/agent/decision-tree.tsx';
+import { DecisionTree } from '../src/components/agent/decision-tree.tsx';
 
 const decision = {
   question: 'Which recorded branch?',

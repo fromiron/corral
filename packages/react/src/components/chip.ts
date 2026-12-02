@@ -1,4 +1,4 @@
-import { focusRing } from '../design-kit/lib/focus.ts';
+import { focusRing } from '../lib/focus.ts';
 
 /**
  * The composer's small chip control (features/composer-flow.md "활동 바"): no border and no fill

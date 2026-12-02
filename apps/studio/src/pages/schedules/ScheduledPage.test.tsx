@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { Schedule, ScheduleDraft, ScheduledOccurrence } from '@corral/contracts';
 import type { RunSummary } from '@corral/core';
-import { Button } from '@corral/react/design-kit';
+import { Button } from '@corral/react/components';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';

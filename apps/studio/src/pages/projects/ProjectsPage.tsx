@@ -19,7 +19,7 @@ import {
   TableHeader,
   TableRow,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

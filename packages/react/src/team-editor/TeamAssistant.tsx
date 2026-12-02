@@ -29,12 +29,7 @@ import {
   Tooltip,
   useShape,
   useSize,
-} from '../design-kit/index.ts';
-import { focusRing, focusRingInset } from '../design-kit/lib/focus.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
-import { spring } from '../design-kit/lib/springs.ts';
-import { surfaceClasses, surfaceHoverClasses } from '../design-kit/lib/surface-classes.ts';
-import { cn } from '../design-kit/lib/utils.ts';
+} from '../components/index.ts';
 import type { EditorDraft } from '../editor/model.ts';
 import type { EditorStore } from '../editor/store.ts';
 import {
@@ -47,7 +42,12 @@ import {
   ShieldCheck,
   Sparkles,
   Split,
-} from '../ui/icons.ts';
+} from '../icons.ts';
+import { focusRing, focusRingInset } from '../lib/focus.ts';
+import { fontWeights } from '../lib/font-weight.ts';
+import { spring } from '../lib/springs.ts';
+import { surfaceClasses, surfaceHoverClasses } from '../lib/surface-classes.ts';
+import { cn } from '../lib/utils.ts';
 import {
   type AssistantActions,
   assistantConversation,

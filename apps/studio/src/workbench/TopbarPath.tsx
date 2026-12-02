@@ -11,7 +11,7 @@ import {
   MenuSeparator,
   MenuTrigger,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ChevronDown, Folder } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';

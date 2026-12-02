@@ -2,8 +2,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'use-intl';
 import { expect, it } from 'vitest';
+import { Button, TabItem, Tabs, TabsList } from '../src/components/index.ts';
 import { TermHint, TermTooltip } from '../src/components/TermHint.tsx';
-import { Button, TabItem, Tabs, TabsList } from '../src/design-kit/index.ts';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 

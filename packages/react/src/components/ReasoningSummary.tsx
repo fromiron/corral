@@ -1,13 +1,7 @@
 import type { EffortLevel, ReasoningResolution, RouteRecord } from '@corral/contracts';
 import type { ModelCallView } from '@corral/core';
 import { useFormatter, useTranslations } from 'use-intl';
-import {
-  Button,
-  Popover,
-  PopoverPopup,
-  PopoverTitle,
-  PopoverTrigger,
-} from '../design-kit/index.ts';
+import { Button, Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from './index.ts';
 
 type Call = Pick<ModelCallView, 'reasoning' | 'reasoningWire' | 'reasoningSettled'>;
 

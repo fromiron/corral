@@ -1,6 +1,6 @@
 import type { ReviewCommentView } from '@corral/client';
 import { keepInput, keptInput } from '@corral/react';
-import { Button, Input, Select, Textarea } from '@corral/react/design-kit';
+import { Button, Input, Select, Textarea } from '@corral/react/components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type CommentKind, composeCommentBody, parseCommentBody } from './reviewComments.ts';

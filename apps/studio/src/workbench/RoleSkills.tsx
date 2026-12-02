@@ -16,7 +16,7 @@ import {
   DialogPopup,
   DialogTitle,
   Input,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Plus, X } from '@corral/react/icons';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

@@ -1,5 +1,5 @@
 import type { SessionIntent } from '@corral/core';
-import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/design-kit';
+import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/components';
 import { X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import type { RefObject } from 'react';

@@ -1,5 +1,5 @@
 import { type Presence, presenceTextClass } from '@corral/react';
-import { AgentStatusIcon, cn } from '@corral/react/design-kit';
+import { AgentStatusIcon, cn } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 
 /**

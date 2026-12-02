@@ -12,8 +12,12 @@ import {
   useState,
 } from 'react';
 import { useTranslations } from 'use-intl';
-import { useControllable } from '../design-kit/hooks/use-controllable.ts';
-import { Check, Pause, Play, Square } from '../design-kit/icons.ts';
+import { useControllable } from '../hooks/use-controllable.ts';
+import { Check, Pause, Play, Square } from '../icons.ts';
+import { fontWeights } from '../lib/font-weight.ts';
+import { spring } from '../lib/springs.ts';
+import type { PresenceTone } from '../run/presence.ts';
+import { chipClass } from './chip.ts';
 import {
   type AgentStatus,
   AgentStatusIcon,
@@ -25,11 +29,7 @@ import {
   formatClock,
   MetaDot,
   useNow,
-} from '../design-kit/index.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
-import { spring } from '../design-kit/lib/springs.ts';
-import type { PresenceTone } from '../run/presence.ts';
-import { chipClass } from './chip.ts';
+} from './index.ts';
 import { TermHint } from './TermHint.tsx';
 
 // The composer's one line about the run (features/composer-flow.md "활동 바"): a mark, one line

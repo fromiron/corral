@@ -59,8 +59,8 @@ vi.mock('@corral/react', async (importOriginal) => ({
     <button type="button" aria-label="copyMessage" data-copy={text} />
   ),
 }));
-vi.mock('@corral/react/design-kit', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@corral/react/design-kit')>()),
+vi.mock('@corral/react/components', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@corral/react/components')>()),
   Button: ({ children, variant: _v, size: _s, ...props }: any) => (
     <button {...props}>{children}</button>
   ),

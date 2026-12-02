@@ -5,7 +5,7 @@ import {
   TabsList,
   tabStripItem,
   tabStripList,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 

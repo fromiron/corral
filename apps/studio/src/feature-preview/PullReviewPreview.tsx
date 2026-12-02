@@ -18,7 +18,7 @@ import {
   Tabs,
   TabsList,
   Textarea,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { MessageSquare } from '@corral/react/icons';
 import { useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';

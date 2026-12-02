@@ -2,9 +2,9 @@ import type { RunEvent } from '@corral/contracts';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { Button, fontWeights } from '../design-kit/index.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { FirstRow } from './FirstRow.tsx';
+import { Button, fontWeights } from './index.ts';
 
 /** Whether the panel shows: a review recipe stopped, or judged a round. */
 export const recipeStatusShown = (events: readonly RunEvent[]) =>

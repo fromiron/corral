@@ -22,7 +22,7 @@ import {
   TabItem,
   Tabs,
   TabsList,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { ArrowLeft, Download, ExternalLink, Globe } from '@corral/react/icons';
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

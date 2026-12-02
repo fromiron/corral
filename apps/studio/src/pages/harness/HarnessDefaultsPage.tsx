@@ -1,5 +1,5 @@
 import type { HarnessDefault, HarnessProfileRevision, HarnessProfileView } from '@corral/contracts';
-import { Button, Select } from '@corral/react/design-kit';
+import { Button, Select } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';

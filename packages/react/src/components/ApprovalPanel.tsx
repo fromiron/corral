@@ -12,6 +12,10 @@ import { type ApprovalView, validToolPermissionPlan } from '@corral/core';
 import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import type { RunSessionStore } from '../run/session.ts';
+import { FirstRow, RowAction } from './FirstRow.tsx';
+import { useFreshDecisions } from './freshDecisions.ts';
+import { InteractionPanel, interactionShown } from './InteractionPanel.tsx';
 import {
   Accordion,
   AccordionContent,
@@ -24,11 +28,7 @@ import {
   Button,
   fontWeights,
   SizeScope,
-} from '../design-kit/index.ts';
-import type { RunSessionStore } from '../run/session.ts';
-import { FirstRow, RowAction } from './FirstRow.tsx';
-import { useFreshDecisions } from './freshDecisions.ts';
-import { InteractionPanel, interactionShown } from './InteractionPanel.tsx';
+} from './index.ts';
 import { RecipeStatusPanel, recipeStatusShown } from './RecipeStatusPanel.tsx';
 import {
   RequestAreaContext,

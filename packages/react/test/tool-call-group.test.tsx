@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { ToolCallCard, ToolCallGroup } from '../src/design-kit/index.ts';
+import { ToolCallCard, ToolCallGroup } from '../src/components/index.ts';
 
 const calls = [
   { id: 'a', name: 'search_web', status: 'success' as const, latencyMs: 1500 },

@@ -1,4 +1,4 @@
-import { Button, EmptyState, TabsSubtle, TabsSubtleItem } from '@corral/react/design-kit';
+import { Button, EmptyState, TabsSubtle, TabsSubtleItem } from '@corral/react/components';
 import { type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';

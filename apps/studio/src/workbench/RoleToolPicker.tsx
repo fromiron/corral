@@ -10,7 +10,7 @@ import {
   DialogPopup,
   DialogTitle,
   Input,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { CHOSEN_BUTTON_ROW } from './chosenRow.ts';

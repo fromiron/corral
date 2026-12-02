@@ -18,7 +18,7 @@ import {
   type ModelOption,
   Switch,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Info, Plus, X } from '@corral/react/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

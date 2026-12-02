@@ -18,7 +18,7 @@ import {
   fontWeights,
   Kbd,
   Keycap,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   Fragment,

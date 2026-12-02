@@ -1,4 +1,4 @@
-import type { AgentStatus, DiffFile, FindingSeverity } from '@corral/react/design-kit';
+import type { AgentStatus, DiffFile, FindingSeverity } from '@corral/react/components';
 
 // The one sample set every feature preview draws (docs/specs/features/feature-preview.md): one
 // fictional project, its sessions, runs and files, seen at one fixed moment. Nothing here comes

@@ -6,7 +6,7 @@ import {
   DialogPopup,
   DialogTitle,
   Select,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { useEffect, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';

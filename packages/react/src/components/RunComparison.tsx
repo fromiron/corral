@@ -2,6 +2,9 @@ import type { RunProjection } from '@corral/core';
 import { useId, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { diffLines } from '../artifacts/diff.ts';
+import { type CompareKey, compareRuns } from '../run/compare.ts';
+import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
+import { requestOpen } from '../run/transcript.ts';
 import {
   KitAccordion,
   KitAccordionContent,
@@ -19,10 +22,7 @@ import {
   KitTableHead,
   KitTableHeader,
   KitTableRow,
-} from '../design-kit/index.ts';
-import { type CompareKey, compareRuns } from '../run/compare.ts';
-import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
-import { requestOpen } from '../run/transcript.ts';
+} from './index.ts';
 import { usePresenceWord } from './PresenceBadge.tsx';
 import { ReasoningSummary } from './ReasoningSummary.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';

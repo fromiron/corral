@@ -22,7 +22,7 @@ import {
   PopoverTrigger,
   Sparkline,
   Tooltip,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import {
   ArrowLeft,
   Bot,

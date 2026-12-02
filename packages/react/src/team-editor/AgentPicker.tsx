@@ -23,9 +23,9 @@ import {
   Tabs,
   TabsList,
   Textarea,
-} from '../design-kit/index.ts';
-import { fontWeights } from '../design-kit/lib/font-weight.ts';
+} from '../components/index.ts';
 import { defaultAgentRole } from '../editor/model.ts';
+import { fontWeights } from '../lib/font-weight.ts';
 import type { AgentSource, ReplacementChange, TeamReference } from './commands.ts';
 import type { TeamEditorProps } from './TeamEditor.tsx';
 

@@ -14,7 +14,7 @@ vi.mock('./useModels.ts', () => ({
     { profileId: 'model-b', label: 'OpenAI · Test B' },
   ],
 }));
-vi.mock('@corral/react/design-kit', () => ({
+vi.mock('@corral/react/components', () => ({
   fontWeights: { normal: '', semibold: '', bold: '' },
   AgentAvatar: () => null,
   AgentStatusLabel: ({ label }: { label: string }) => <span>{label}</span>,

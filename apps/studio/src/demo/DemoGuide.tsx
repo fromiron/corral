@@ -1,5 +1,5 @@
 import type { RunSessionStore } from '@corral/react';
-import { Button, fontWeights, Switch } from '@corral/react/design-kit';
+import { Button, fontWeights, Switch } from '@corral/react/components';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';

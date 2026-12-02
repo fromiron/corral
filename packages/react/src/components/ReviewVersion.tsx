@@ -1,9 +1,9 @@
 import { canReadArtifactBody } from '@corral/core';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { Button } from '../design-kit/index.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
+import { Button } from './index.ts';
 
 /** A review stays attached to the version requested, even after that body retires. */
 export function ReviewVersion({

@@ -15,7 +15,7 @@ import {
   ScrollArea,
   Select,
   Switch,
-} from '@corral/react/design-kit';
+} from '@corral/react/components';
 import { Plus, Trash2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type RefObject, useEffect, useId, useRef, useState } from 'react';
