@@ -1,6 +1,11 @@
 import type { RoleRunOverrides } from '@corral/contracts';
-import { ModelSelect, profileChoices, ReasoningSelect } from '@corral/react';
-import { fontWeights } from '@corral/react/components';
+
+import {
+  fontWeights,
+  ModelSelect,
+  profileChoices,
+  ReasoningSelect,
+} from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { ProfileInfo, RoleModel } from './useModels.ts';

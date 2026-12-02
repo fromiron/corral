@@ -79,6 +79,12 @@ vi.mock('@corral/react', async (original) => {
       fixture.replays++;
       return module.reconstructRunHistory(...args);
     },
+  };
+});
+vi.mock('@corral/react/components', async (original) => {
+  const module = await original<typeof import('@corral/react/components')>();
+  return {
+    ...module,
     RunResults: () => <output data-testid="results">Results</output>,
     // Like the real reader, it carries its own close.
     ArtifactViewer: ({ versionId, onClose }: { versionId: string; onClose?: () => void }) => (

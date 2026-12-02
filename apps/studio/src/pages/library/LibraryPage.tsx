@@ -1,6 +1,6 @@
 import { Identifier } from '@corral/contracts';
 import type { CorralSummary, ProjectSummary } from '@corral/core';
-import { TermTooltip } from '@corral/react';
+
 import {
   Button,
   Page,
@@ -9,6 +9,7 @@ import {
   TabPanel,
   Tabs,
   TabsList,
+  TermTooltip,
   tabStripItem,
   tabStripList,
 } from '@corral/react/components';

@@ -1,14 +1,10 @@
 import type { InboxItemView } from '@corral/client';
 import type { CorralSummary, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import {
-  CorralSymbol,
-  CorralWordmark,
-  type Presence,
-  sessionGroupOf,
-  usePresenceWord,
-} from '@corral/react';
+import { type Presence, sessionGroupOf } from '@corral/react';
 import {
   Button,
+  CorralSymbol,
+  CorralWordmark,
   cn,
   Dialog,
   DialogContent,
@@ -38,6 +34,7 @@ import {
   SidebarSearchField,
   SidebarWorkspaceHeader,
   Tooltip,
+  usePresenceWord,
   useSize,
 } from '@corral/react/components';
 import {

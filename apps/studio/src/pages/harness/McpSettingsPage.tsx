@@ -1,7 +1,7 @@
 import type { HarnessApi, McpProbeResult } from '@corral/client';
 import type { ProjectToolConfigRevision, RegisteredMcpServer } from '@corral/contracts';
-import { EmptyView } from '@corral/react';
-import { Button, cn, fontWeights, Input, Switch } from '@corral/react/components';
+
+import { Button, cn, EmptyView, fontWeights, Input, Switch } from '@corral/react/components';
 import { Plus } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';

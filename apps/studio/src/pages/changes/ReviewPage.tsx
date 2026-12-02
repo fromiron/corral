@@ -11,7 +11,7 @@ import type {
 } from '@corral/client';
 import { TERMINAL_RUN_STATUSES, type TextAttachment } from '@corral/contracts';
 import type { RunSummary, SessionEntryStart, WorkSession } from '@corral/core';
-import { EmptyView } from '@corral/react';
+
 import {
   Badge,
   Button,
@@ -20,6 +20,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  EmptyView,
   fontWeights,
   Input,
   Menu,

@@ -1,6 +1,12 @@
 import type { RunProjection } from '@corral/core';
-import { type Presence, presenceTextClass, projectionPresence } from '@corral/react';
-import { AgentCard, AgentStatusIcon, AgentSteeringPlan, cn } from '@corral/react/components';
+import { type Presence, projectionPresence } from '@corral/react';
+import {
+  AgentCard,
+  AgentStatusIcon,
+  AgentSteeringPlan,
+  cn,
+  presenceTextClass,
+} from '@corral/react/components';
 import { ChevronRight } from '@corral/react/icons';
 import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';

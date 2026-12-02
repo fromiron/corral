@@ -1,9 +1,11 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { DirectiveView, RunSummary, SessionEntry, SessionEntryDismissal } from '@corral/core';
-import { CopyTextButton, MessageBody, runPresence } from '@corral/react';
+import { runPresence } from '@corral/react';
 import {
   Button,
+  CopyTextButton,
   KitChatMessage,
+  MessageBody,
   Popover,
   PopoverPopup,
   PopoverTrigger,

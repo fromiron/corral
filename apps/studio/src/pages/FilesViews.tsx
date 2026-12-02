@@ -1,6 +1,15 @@
 import type { VerifyCommand, WorkspaceBindingView, WorktreeView } from '@corral/client';
-import { EmptyView, type EmptyViewAction, TermHint } from '@corral/react';
-import { Button, fontWeights, Input, Switch, Textarea } from '@corral/react/components';
+
+import {
+  Button,
+  EmptyView,
+  type EmptyViewAction,
+  fontWeights,
+  Input,
+  Switch,
+  TermHint,
+  Textarea,
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';

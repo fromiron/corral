@@ -1,7 +1,8 @@
 import type { FileBrowseScope } from '@corral/client';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { type CorralSummary, canReadArtifactBody, type RunSummary, rankFuzzy } from '@corral/core';
-import { runResults, usePresenceWord } from '@corral/react';
+import { runResults } from '@corral/react';
+import { usePresenceWord } from '@corral/react/components';
 import { useCallback, useEffect, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { WORKSPACE_CHANGED } from '../pages/FilesViews.tsx';

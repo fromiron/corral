@@ -1,5 +1,4 @@
-import { TermHint } from '@corral/react';
-import { Button, fontWeights, KitSwitch, Select } from '@corral/react/components';
+import { Button, fontWeights, KitSwitch, Select, TermHint } from '@corral/react/components';
 import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { ShortcutTable } from '../../CommandPalette.tsx';

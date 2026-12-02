@@ -1,10 +1,11 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import { agentName, HarnessDetails, type RunSessionStore } from '@corral/react';
+import { agentName, type RunSessionStore } from '@corral/react';
 import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
   fontWeights,
+  HarnessDetails,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';

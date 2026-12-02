@@ -1,5 +1,5 @@
 import type { MeetingConfig } from '@corral/contracts';
-import { ModelSelect, profileChoices } from '@corral/react';
+
 import {
   Button,
   Collapse,
@@ -10,6 +10,8 @@ import {
   DialogTitle,
   Input,
   type ModelOption,
+  ModelSelect,
+  profileChoices,
   ScrollArea,
   Textarea,
   Tooltip,

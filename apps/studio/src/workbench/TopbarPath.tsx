@@ -1,5 +1,5 @@
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { PathCrumb } from '@corral/react';
+
 import {
   Button,
   fontWeights,
@@ -10,6 +10,7 @@ import {
   MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
+  PathCrumb,
   Tooltip,
 } from '@corral/react/components';
 import { ChevronDown, Folder } from '@corral/react/icons';

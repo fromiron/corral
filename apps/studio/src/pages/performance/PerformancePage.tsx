@@ -4,11 +4,10 @@ import {
   createEditorStore,
   createRunSession,
   draftFromDefinition,
-  RunView,
   StudioStoresProvider,
   TeamEditor,
-  Timeline,
 } from '@corral/react';
+import { RunView, Timeline } from '@corral/react/components';
 import { useLayoutEffect, useState } from 'react';
 import { useStore } from 'zustand';
 import { useSkillLabel } from '../../workbench/RoleSkills.tsx';

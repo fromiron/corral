@@ -2,7 +2,7 @@
 // it carried, from its body, as its chip and the overlay show it, with its screenshot from the
 // request's image. Everything in it came from a page, so it is plain text.
 import { type ImageAttachment, type TextAttachment, textAttachmentKey } from '@corral/contracts';
-import { AnnotationContents } from '@corral/react';
+import { AnnotationContents } from '@corral/react/components';
 import { SquarePen } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
 import { noteScreenshotHash, pageNoteView } from './noteChips.ts';

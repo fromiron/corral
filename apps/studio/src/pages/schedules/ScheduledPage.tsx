@@ -6,7 +6,7 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { PresenceBadge, runPresence } from '@corral/react';
+import { runPresence } from '@corral/react';
 import {
   Badge,
   Banner,
@@ -17,6 +17,7 @@ import {
   fontWeights,
   Input,
   Page,
+  PresenceBadge,
   SectionLabel,
   Select,
   Switch,
