@@ -16,7 +16,7 @@
 | 단계 | 내용 | 끝난 모습 | 상태 |
 |---|---|---|---|
 | 1 | 옮기기 | `design-kit/`의 파일이 위 자리로 옮겨지고, 입구가 `@corral/react/components`다. 쓰지 않는 다섯과 `ui/` 재수출이 없다. lint 그룹·baseline, Biome, design guard, DESIGN.md가 새 경로를 가리킨다. 동작과 화면은 그대로다. | 끝남 |
-| 2 | 두 벌 합치기 | adapter가 없고 컴포넌트마다 킷 API 하나다. 옛 variant·size 이름을 쓰는 호출부가 없다. Corral 래퍼와 킷 컴포넌트의 이름이 겹치지 않는다(AgentLanes 등). design guard 중 "공유 컨트롤의 hover에 accent를 쓰지 않는다"가 `components/ui`까지 본다(지금은 `adapters`만 보며, 킷 `card.tsx`의 secondary가 `hover:bg-accent/80`이다. 이 테마의 accent는 회색이다). | 대기 |
+| 2 | 두 벌 합치기 | adapter가 없고 컴포넌트마다 킷 API 하나다. 옛 variant·size 이름을 쓰는 호출부가 없다. Corral 래퍼와 킷 컴포넌트의 이름이 겹치지 않는다(AgentLanes 등). design guard 중 "공유 컨트롤의 hover에 accent를 쓰지 않는다"가 `components/ui`까지 본다. | 끝남(AgentLanes 등 래퍼 이름은 3단계에서) |
 | 3 | 입구 하나 | 도메인 컴포넌트도 `@corral/react/components`로 나가고, `@corral/react`는 컴포넌트를 내보내지 않는다. | 대기 |
 | 4 | 문서 | 킷 README의 출처·각색 기록이 남을 자리를 정하고, DESIGN.md와 AGENTS.md의 "kit" 규칙을 새 구조에 맞춘다. | 대기 |
 
@@ -27,31 +27,6 @@
 
 ## 다음
 
-2단계. 두 벌인 것과 쓰는 파일 수(2026-12-02, 킷 폴더 밖):
+2단계에서 한 것: `adapters/`가 없다. Button, Badge, Card, Tooltip, ScrollArea, Dialog, Select는 킷 컴포넌트 하나가 adapter의 동작을 흡수했고(옛 이름과 `Kit…` 별칭은 호출부에서 바꿨다), Menu는 Corral 부품으로 `components/ui/menu.tsx`에 있고 킷의 행은 `DropdownItem`이다. adapter가 아니던 Corral 부품은 `components/ui`로 옮겼다. 쓰지 않던 킷 CardButton과 media 변형, 그 토큰을 지웠다. 화면 비교에서 바뀐 것은 사이드바 열기 버튼의 아이콘(16→14px)뿐이다. 스크롤 영역은 키보드 포커스 때 윤곽선이 보인다.
 
-| 컴포넌트 | adapter API를 쓰는 파일 | 킷 이름(`Kit…` 등)을 쓰는 파일 | adapter가 더한 것 |
-|---|---:|---:|---|
-| Button | 211 | 9 | 옛 variant·size 이름, 밀도를 따르는 크기, 아이콘 크기, 파괴적·경고·미디어 색, 여러 줄 |
-| Dialog | 48 | 2 | shadcn식 하위 컴포넌트 |
-| Select | 49 | 0 | 옵션 목록 API |
-| Tooltip | 47 | 0 | |
-| Menu(킷 Dropdown) | 23 | 0 | Base UI 메뉴 다리(410줄) |
-| Popover | 17 | 0 | |
-| Checkbox | 14 | 1 | |
-| Badge | 9 | 18 | |
-| Card | 6 | 6 | |
-| ScrollArea | 4 | 0 | |
-
-Button, Badge, Card는 끝났다. Button은 킷 Button 하나가 adapter의 동작(밀도를 따르는 크기, 아이콘 children, `data-slot`, 기본 `type`)과 `tone`(destructive, warning)을 갖는다. Badge는 킷의 variant(solid, dot)·color·size만 쓰고, Card는 부품을 제 이름으로 내보낸다. 화면에서 바뀐 것은 사이드바 열기 버튼의 아이콘(16→14px, compact 밀도의 icon 버튼 규칙)뿐이다.
-
-남은 adapter와 정한 방향:
-
-| adapter | 킷에 같은 이름이 있나 | 방향 |
-|---|---|---|
-| checkbox | 없음(킷은 CheckboxGroup·CheckboxItem) | Corral 부품으로 `components/ui`에 옮긴다. `KitCheckbox…` 별칭은 제 이름으로 |
-| popover | 없음 | Corral 부품으로 옮긴다 |
-| tooltip | 있음 | 킷 Tooltip이 `shortcut`, `escapeThrough`, `refuseOpen`을 받는다. `Kbd`는 Corral 부품으로 남는다 |
-| scroll-area | 있음 | 킷 ScrollArea가 adapter의 선택(`scrollFade`, `scrollbarGutter`, `hideScrollbars`, `chainVerticalScroll`)을 기본 꺼진 prop으로 받는다. adapter의 기본값(양방향, `size-full`)은 호출부가 적는다 |
-| dialog | 있음 | 킷 DialogContent가 `data-slot`, 번역된 닫기 이름, 높이 제한, `variant="media"`를 갖는다. `DialogPopup` 별칭과 쓰지 않는 prop(`bottomStickOnMobile`, footer `variant`)은 지운다. `DialogPanel`은 Corral 부품으로 남는다 |
-| select, menu | 있음(킷 Select, Dropdown) | 읽고 정한다 |
-| input, textarea, skeleton, side-panel-frame, splitter, tabs-closable, tab-strip, preview-cards, utils | 없음 | `components/ui`로 옮긴다 |
+3단계: `components/`의 Corral 래퍼 중 킷 컴포넌트와 이름이 겹치는 것(AgentLanes, AgentSteering, DecisionInbox, ModelPicker)의 이름을 정하고, 도메인 컴포넌트를 `@corral/react/components`로 내보낸 뒤 `@corral/react`에서 컴포넌트를 뺀다.
