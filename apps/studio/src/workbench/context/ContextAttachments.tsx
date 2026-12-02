@@ -194,7 +194,7 @@ function CaptureRow({
             if (event.currentTarget.open) void check();
           }}
         >
-          <summary className="flex cursor-pointer list-none items-center gap-1 rounded py-1 text-caption [&::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center gap-1 rounded-sm py-1 text-caption [&::-webkit-details-marker]:hidden">
             <ChevronRight className="size-3 shrink-0 group-open:rotate-90" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="flex min-w-0 items-center gap-1">
@@ -247,7 +247,7 @@ function CaptureRow({
             </div>
           ) : null}
           <p className="mt-1 text-caption text-muted-foreground">{t('preview')}</p>
-          <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded p-1 text-caption">
+          <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-sm p-1 text-caption">
             {item.text}
           </pre>
         </details>

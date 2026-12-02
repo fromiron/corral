@@ -312,7 +312,7 @@ it('before any measured request the context detail states its state once, with n
   expect(visible(detail)).toContain(messages.Widgets.measurementPending);
   expect(visible(detail)).not.toMatch(/appears after|No measured request/);
   // Nor is an empty note box left behind.
-  expect(detail?.querySelector('.bg-subtle.rounded-lg')).toBeNull();
+  expect(detail?.querySelector('div.bg-subtle.rounded-lg')).toBeNull();
 });
 
 it('before any measured request the Korean context detail says 측정 전 once', async () => {

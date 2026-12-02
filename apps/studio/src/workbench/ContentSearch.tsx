@@ -364,7 +364,7 @@ export function ContentSearch({
                     width: '100%',
                     height: row.size,
                   }}
-                  className="flex min-w-0 flex-col justify-center gap-1 rounded px-2 text-left text-caption hover:bg-card"
+                  className="flex min-w-0 flex-col justify-center gap-1 rounded-sm px-2 text-left text-caption hover:bg-card"
                 >
                   <span className="w-full truncate">
                     {match.path}:{match.range.startLine}:{match.range.startColumn}

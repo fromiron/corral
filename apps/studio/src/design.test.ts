@@ -94,6 +94,25 @@ describe('design guard (Workbench polish P0)', () => {
     expect(found).toEqual([]);
   });
 
+  // DESIGN.md: radii are Tailwind's default scale, one value per name. Corral draws sm, lg, xl and
+  // 3xl; md (6px), 2xl (16px) and the deprecated bare `rounded` (sm again) stay out of its code.
+  it('names radii by the Tailwind steps Corral draws, never md, 2xl or the bare alias', () => {
+    const side = '(?:-(?:t|b|l|r|s|e|tl|tr|bl|br|ss|se|es|ee))?';
+    const unused = new RegExp(`(?<![\\w-])rounded${side}(?:-(?:md|2xl))?(?![\\w(-])`, 'g');
+    const found = [...text]
+      .filter(([path]) => /\.tsx?$/.test(path))
+      .filter(([path]) => !where(path).startsWith('packages/react/src/design-kit/'))
+      .flatMap(([path, body]) =>
+        [
+          ...body
+            .replace(/\/\*[\s\S]*?\*\//g, '')
+            .replace(/\/\/.*$/gm, '')
+            .matchAll(unused),
+        ].map((match) => `${where(path)}: ${match[0]}`),
+      );
+    expect(found).toEqual([]);
+  });
+
   it('does not extend the touch-field exception to local or other pixel sizes', () => {
     const shared = join(root, 'packages/react/src/design-kit/lib/type-scale.ts');
     const touchRole = "const fieldTouchClass = 'pointer-coarse:text-[16px]';";

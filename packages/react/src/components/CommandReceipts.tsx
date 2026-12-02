@@ -225,7 +225,7 @@ export function CommandReceipts({
         <h3 style={{ fontVariationSettings: fontWeights.semibold }}>{t('receipts')}</h3>
       ) : null}
       {lost.map(({ command }) => (
-        <div key={command.commandId} className="rounded border border-warning p-2">
+        <div key={command.commandId} className="rounded-sm border border-warning p-2">
           <p title={command.commandId}>{lostName(command).join(' · ')}</p>
           <p role="alert">{t('receiptUnconfirmed')}</p>
           <Button

@@ -363,7 +363,7 @@ export function ReinsPanel({
       {cancelTarget?.runId === runId &&
       cancelTarget.executionId === target.executionId &&
       !target.finished ? (
-        <div className="flex flex-col gap-2 rounded border border-danger p-2 text-caption">
+        <div className="flex flex-col gap-2 rounded-sm border border-danger p-2 text-caption">
           <p>{t('cancelExecutionExplain', { executionId: target.executionId })}</p>
           <Button
             type="button"

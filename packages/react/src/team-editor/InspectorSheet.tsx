@@ -372,7 +372,7 @@ export function InspectorSheet({
                 type="button"
                 className={cn(
                   size.type.caption,
-                  'flex w-full gap-1.5 rounded-md px-1.5 py-1 text-left enabled:hover:bg-hover',
+                  'flex w-full gap-1.5 rounded-lg px-1.5 py-1 text-left enabled:hover:bg-hover',
                 )}
                 onClick={() => {
                   if (edge) onSelect({ nodes: [], edge });

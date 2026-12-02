@@ -196,7 +196,7 @@ function EvidenceSummary({
     evidence.id;
   const author = artifact ? projection.executions[artifact.authorExecutionId] : undefined;
   return (
-    <li className="grid gap-1 rounded bg-muted/40 px-2.5 py-2" data-evidence-id={evidence.id}>
+    <li className="grid gap-1 rounded-sm bg-muted/40 px-2.5 py-2" data-evidence-id={evidence.id}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-foreground" style={{ fontVariationSettings: fontWeights.semibold }}>
           {t(`evidenceKind.${evidence.kind}`)} · {name}

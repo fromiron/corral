@@ -696,7 +696,7 @@ export function ExecutionTree({
                 <li
                   key={item.id}
                   data-handoff
-                  className="rounded-md bg-muted px-1.5 text-caption text-muted-foreground"
+                  className="rounded-lg bg-muted px-1.5 text-caption text-muted-foreground"
                 >
                   {item.text}
                 </li>

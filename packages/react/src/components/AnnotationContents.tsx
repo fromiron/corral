@@ -123,7 +123,7 @@ export function AnnotationContents({
         <img
           src={screenshot.src}
           alt={screenshot.alt}
-          className="max-h-32 max-w-full self-start rounded-md border border-border object-contain"
+          className="max-h-32 max-w-full self-start rounded-lg border border-border object-contain"
         />
       ) : (
         <p className="flex items-center gap-1.5 text-muted-foreground">

@@ -30,10 +30,8 @@ typography:
     fontWeight: 400
 rounded:
   sm: 4px
-  md: 8px
   lg: 8px
   xl: 12px
-  2xl: 12px
   3xl: 24px
 ---
 
@@ -125,7 +123,7 @@ Execution history follows the AgentRun separation of roles: the central workspac
 
 Use Tailwind's existing 4px spacing unit: 4–8px for related controls, 12–16px within components, and 24px between sections. Let the page own outer padding; avoid stacking page padding with another full-size wrapper. Preserve the established 640px settings and 1024px sidebar boundaries, task-specific workbench container queries, and the chat measure: a 744px conversation column including its gutters (its text 696px) over a composer as wide as the chat content (46rem, 736px), so the composer's tool row holds on one line. An empty conversation is the kit home, whose composer is 672px. Narrow layouts must keep primary actions and recovery controls reachable.
 
-Radius names are the Tailwind utilities as the theme sets them, which the front matter lists: `rounded-sm` 4px, `rounded-md` and `rounded-lg` 8px, `rounded-xl` and `rounded-2xl` 12px, `rounded-3xl` 24px. Controls use an 8px radius (`rounded-lg`); panels and popup containers use 12px (`rounded-xl`). A group fill (`fill-group`) is a panel and brings its own 12px; a code block or a row drawn on one takes the 8px item radius (`rounded-lg`), and a group fill takes no other radius class. The content area inset beside the sidebar takes the kit's 24px corner (`rounded-3xl`). A menu item inset 4px inside a 12px popup uses 8px corners. Independent inputs inside a card keep their own 8px radius; do not treat them as concentric surfaces. Compact badges and keycaps may use 4px. Avatars, status dots and explicitly pill-shaped chips remain circular exceptions.
+Radii are Tailwind's default scale, one value per name, and the theme does not redefine it. Corral draws four of its steps, which the front matter lists: `rounded-sm` 4px, `rounded-lg` 8px, `rounded-xl` 12px and `rounded-3xl` 24px; `rounded-md` (6px), `rounded-2xl` (16px) and the deprecated bare `rounded` are not used. Controls use an 8px radius (`rounded-lg`); panels and popup containers use 12px (`rounded-xl`). A group fill (`fill-group`) is a panel and brings its own 12px; a code block or a row drawn on one takes the 8px item radius (`rounded-lg`), and a group fill takes no other radius class. The content area inset beside the sidebar takes the kit's 24px corner (`rounded-3xl`). A menu item inset 4px inside a 12px popup uses 8px corners. Independent inputs inside a card keep their own 8px radius; do not treat them as concentric surfaces. Compact badges and keycaps may use 4px. Avatars, status dots and explicitly pill-shaped chips remain circular exceptions.
 
 The source kit keeps all eight elevation levels. Menus rise two levels and dialogs four levels above their context, capped at level 8; nested menus can therefore use levels 6–8. Use the source component's surface and shadow recipes rather than assigning another fixed background at the call site. Do not add decorative gradients, glows or independent shadow recipes. Media overlays may retain their dark scrim so controls remain readable over arbitrary images.
 

@@ -257,7 +257,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                     <fieldset
                       key={item.key}
                       aria-label={t('participantDefault', { number })}
-                      className={`min-w-0 rounded p-1.5 transition-colors motion-reduce:transition-none ${item.open ? 'fill-group' : ''}`}
+                      className={`min-w-0 rounded-sm p-1.5 transition-colors motion-reduce:transition-none ${item.open ? 'fill-group' : ''}`}
                     >
                       <div className={`grid items-center gap-2 ${COLUMNS}`}>
                         <Tooltip content={t('participantDetails', { number })}>

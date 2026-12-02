@@ -469,7 +469,7 @@ function EvidenceChips({
       {value.map((item) => (
         <li
           key={textAttachmentKey(item)}
-          className="flex max-w-full items-center gap-1 rounded-md bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
+          className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
         >
           <FileText size={12} aria-hidden className="shrink-0 text-muted-foreground" />
           <span className="truncate" title={item.name}>

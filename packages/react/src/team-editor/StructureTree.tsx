@@ -138,7 +138,7 @@ export function StructureTree({
       <li key={node.id}>
         <div
           className={cn(
-            'flex items-center gap-1 rounded-md pr-1',
+            'flex items-center gap-1 rounded-lg pr-1',
             selected.has(node.id) ? 'bg-active' : 'hover:bg-hover',
             dropping && 'outline-2 outline-emphasis',
           )}
@@ -152,7 +152,7 @@ export function StructureTree({
               aria-expanded={open}
               className={cn(
                 focusRing,
-                'inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground',
+                'inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground',
               )}
               onClick={() => onToggle(node.id)}
             >
@@ -168,7 +168,7 @@ export function StructureTree({
             className={cn(
               focusRing,
               size.type.body,
-              'flex min-h-8 min-w-0 grow items-center gap-2 rounded-md px-1 text-left text-foreground',
+              'flex min-h-8 min-w-0 grow items-center gap-2 rounded-lg px-1 text-left text-foreground',
               reviewLoop && 'py-1',
             )}
             onDragStart={(event) => {
@@ -230,7 +230,7 @@ export function StructureTree({
     >
       <div
         className={cn(
-          'mx-2 mt-2 mb-1 flex items-center gap-2 rounded-md py-1.5 pr-0.5 pl-2',
+          'mx-2 mt-2 mb-1 flex items-center gap-2 rounded-lg py-1.5 pr-0.5 pl-2',
           over === '__top' && 'outline-2 outline-emphasis',
         )}
         {...dropProps(null, '__top')}

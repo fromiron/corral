@@ -124,7 +124,7 @@ function SearchResult({
   );
   return sources.length > 1 ? (
     <details>
-      <summary className="rounded p-2">{content}</summary>
+      <summary className="rounded-sm p-2">{content}</summary>
       <ul className="space-y-1 pl-3">
         {sources.map((source, index) => (
           <li key={JSON.stringify(source)}>

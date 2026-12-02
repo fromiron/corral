@@ -535,7 +535,7 @@ export function ActivityBar({
                 aria-label={t('details')}
                 onClick={() => setOpen(!open)}
                 className={cn(
-                  'grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground after:absolute after:inset-0 after:rounded-[inherit] hover:text-foreground',
+                  'grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground after:absolute after:inset-0 after:rounded-[inherit] hover:text-foreground',
                   focusRing,
                 )}
               >

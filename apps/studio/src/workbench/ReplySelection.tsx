@@ -683,7 +683,7 @@ function SentQuote({ item, quote }: { item: TextAttachment; quote: string }) {
         <PopoverTrigger
           ref={chip}
           render={<button type="button" />}
-          className="flex max-w-full cursor-pointer items-center gap-1 rounded-md bg-subtle px-2 py-0.5 text-left text-caption hover:text-foreground"
+          className="flex max-w-full cursor-pointer items-center gap-1 rounded-lg bg-subtle px-2 py-0.5 text-left text-caption hover:text-foreground"
           aria-label={t('goToQuote', { text })}
           aria-describedby={missing ? said : undefined}
           onClick={async (event) => {

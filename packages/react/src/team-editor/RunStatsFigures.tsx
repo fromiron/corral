@@ -113,7 +113,7 @@ export function RunStatsFigures({
                         type="button"
                         className={cn(
                           size.type.caption,
-                          'grid w-full grid-cols-[1fr_auto] gap-x-3 rounded-md px-2 py-1.5 text-left hover:bg-accent',
+                          'grid w-full grid-cols-[1fr_auto] gap-x-3 rounded-lg px-2 py-1.5 text-left hover:bg-accent',
                         )}
                         onClick={() => onOpenRun?.(counted.runId)}
                       >

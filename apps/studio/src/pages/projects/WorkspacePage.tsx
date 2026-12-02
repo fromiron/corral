@@ -1353,7 +1353,7 @@ function SessionRow({
           {...(terminal ? { search: { panel: 'terminal' as const, terminal } } : {})}
           data-session-kind={x.meeting ? 'meeting' : 'session'}
           className={cn(
-            'flex min-w-0 flex-1 items-center rounded-md transition-colors hover:bg-hover',
+            'flex min-w-0 flex-1 items-center rounded-lg transition-colors hover:bg-hover',
             // The row takes the density's control height, as sidebar and table rows do.
             size.variant === 'compact'
               ? 'min-h-7 gap-2 px-1.5 py-1'

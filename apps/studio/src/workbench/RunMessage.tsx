@@ -387,7 +387,7 @@ export function RunMessage({
             {state.streamError}
           </p>
         ) : (
-          <div className="h-4 w-24 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+          <div className="h-4 w-24 animate-pulse rounded-sm bg-muted motion-reduce:animate-none" />
         )}
         {/* Recovery stays reachable even when the run's record cannot be read. */}
         {endActions ? <div className="flex flex-wrap gap-2">{endActions}</div> : null}

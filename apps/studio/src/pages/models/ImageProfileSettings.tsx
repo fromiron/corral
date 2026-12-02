@@ -108,7 +108,7 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
         {data?.profiles.map((profile) => (
           <li
             key={profile.profileId}
-            className="flex flex-wrap items-center gap-2 rounded border border-border p-2 text-body"
+            className="flex flex-wrap items-center gap-2 rounded-sm border border-border p-2 text-body"
           >
             <div className="min-w-0 flex-1">
               <p className="break-words" style={{ fontVariationSettings: fontWeights.semibold }}>

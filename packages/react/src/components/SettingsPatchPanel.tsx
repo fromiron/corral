@@ -296,7 +296,7 @@ export function SettingsPatchPanel({
                 ) : null}
                 {preview ? (
                   <div
-                    className="flex flex-col gap-2 rounded border border-primary p-2"
+                    className="flex flex-col gap-2 rounded-sm border border-primary p-2"
                     data-testid="patch-preview"
                   >
                     <h4 style={{ fontVariationSettings: fontWeights.semibold }}>{t('diff')}</h4>

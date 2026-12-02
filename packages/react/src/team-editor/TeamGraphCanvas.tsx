@@ -796,7 +796,7 @@ export function TeamGraphCanvas({
                     className={cn(
                       focusRing,
                       size.type.body,
-                      'flex min-w-0 items-center gap-2 rounded-md px-1 text-left text-foreground',
+                      'flex min-w-0 items-center gap-2 rounded-lg px-1 text-left text-foreground',
                     )}
                     onClick={(event) => select(event, item.id)}
                   >
@@ -1238,7 +1238,7 @@ export function TeamGraphCanvas({
           }}
         >
           {resultOffer ? (
-            <div className="flex max-w-56 gap-1 rounded-md bg-background">
+            <div className="flex max-w-56 gap-1 rounded-lg bg-background">
               <Button
                 size="compact"
                 variant="secondary"
@@ -1343,7 +1343,7 @@ export function TeamGraphCanvas({
         </div>
       ) : null}
       {drop?.check.ok && drop.check.label ? (
-        <p className="pointer-events-none absolute bottom-3 left-3 z-20 rounded-md border border-border bg-card px-2 py-1 text-caption shadow-sm">
+        <p className="pointer-events-none absolute bottom-3 left-3 z-20 rounded-lg border border-border bg-card px-2 py-1 text-caption shadow-sm">
           {drop.check.label}
         </p>
       ) : null}
@@ -1352,7 +1352,7 @@ export function TeamGraphCanvas({
           role="status"
           className={cn(
             size.type.caption,
-            'pointer-events-none absolute z-30 max-w-64 rounded-md border border-border bg-background px-2 py-1 text-destructive shadow-sm',
+            'pointer-events-none absolute z-30 max-w-64 rounded-lg border border-border bg-background px-2 py-1 text-destructive shadow-sm',
           )}
           style={{
             left: refusal.at.x * viewport.k + viewport.x + 14,

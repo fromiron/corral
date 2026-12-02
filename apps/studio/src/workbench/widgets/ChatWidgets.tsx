@@ -147,7 +147,7 @@ export function ContextDetail({ model }: { model: ChatWidgetModel }) {
       <div>
         <div className="flex items-center justify-between gap-3">
           <DetailTitle>{t('context')}</DetailTitle>
-          <span className="rounded-md bg-subtle px-2 py-0.5 text-micro text-muted-foreground">
+          <span className="rounded-lg bg-subtle px-2 py-0.5 text-micro text-muted-foreground">
             {measurementWord(context, t)}
           </span>
         </div>

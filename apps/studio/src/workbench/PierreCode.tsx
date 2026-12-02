@@ -214,7 +214,7 @@ export function DiffCode({
     <CodeFrame theme={theme}>
       <CodeView
         ref={viewer}
-        className={cn('min-h-24 overflow-auto', className ?? 'max-h-[min(65vh,600px)] rounded')}
+        className={cn('min-h-24 overflow-auto', className ?? 'max-h-[min(65vh,600px)] rounded-sm')}
         items={items}
         selectedLines={selection ? { id: 'comparison', range: selection } : null}
         onSelectedLinesChange={(next) => {
