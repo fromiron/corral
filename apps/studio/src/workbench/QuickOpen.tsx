@@ -396,7 +396,7 @@ export function QuickOpen({
             onCompositionEnd={() => setComposing(false)}
           />
           {targetLabel ? (
-            <Badge id={targetId} variant="secondary" size="sm" className="shrink-0">
+            <Badge id={targetId} size="compact" className="shrink-0">
               {targetLabel}
             </Badge>
           ) : (

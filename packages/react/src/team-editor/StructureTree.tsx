@@ -2,7 +2,7 @@ import type { CorralDefinition, CorralNode } from '@corral/contracts';
 import { type Diagnostic, isBox } from '@corral/core';
 import { Fragment, type DragEvent as ReactDragEvent, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { Button, Keycap, KitBadge, useSize } from '../components/index.ts';
+import { Badge, Button, Keycap, useSize } from '../components/index.ts';
 import { formatShortcut, useIsMac } from '../components/ui/command-menu.tsx';
 import {
   ChevronDown,
@@ -35,7 +35,7 @@ export function ProblemCountBadge({
 }) {
   const t = useTranslations('TeamEditor');
   return (
-    <KitBadge
+    <Badge
       size="compact"
       color={
         diagnostics.some((issue) => issue.severity === 'error')
@@ -46,7 +46,7 @@ export function ProblemCountBadge({
       }
     >
       {validationStatus ?? t('problems', { count: diagnostics.length })}
-    </KitBadge>
+    </Badge>
   );
 }
 

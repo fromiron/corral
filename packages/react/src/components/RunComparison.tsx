@@ -7,15 +7,15 @@ import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
 import { requestOpen } from '../run/transcript.ts';
 import {
   Button,
+  Card,
+  CardAction,
+  CardContent,
+  CardHeader,
+  CardTitle,
   KitAccordion,
   KitAccordionContent,
   KitAccordionItem,
   KitAccordionTrigger,
-  KitCard,
-  KitCardAction,
-  KitCardContent,
-  KitCardHeader,
-  KitCardTitle,
   KitTable,
   KitTableBody,
   KitTableCell,
@@ -82,13 +82,13 @@ export function RunComparison({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <KitCard>
-        <KitCardHeader>
+      <Card>
+        <CardHeader>
           <h3 id={tableId}>
-            <KitCardTitle>{t('figures')}</KitCardTitle>
+            <CardTitle>{t('figures')}</CardTitle>
           </h3>
-        </KitCardHeader>
-        <KitCardContent className="overflow-x-auto">
+        </CardHeader>
+        <CardContent className="overflow-x-auto">
           <KitTable aria-labelledby={tableId} className="table-fixed">
             <KitTableHeader>
               <KitTableRow>
@@ -157,8 +157,8 @@ export function RunComparison({
               ) : null}
             </KitTableBody>
           </KitTable>
-        </KitCardContent>
-      </KitCard>
+        </CardContent>
+      </Card>
 
       <KitAccordion className="w-full">
         <KitAccordionItem value="reasoning">
@@ -168,7 +168,7 @@ export function RunComparison({
               {[a, b].map((run) => (
                 <div key={run.projection.runId}>
                   <h4>
-                    <KitCardTitle>{run.name ?? t('unnamedRun')}</KitCardTitle>
+                    <CardTitle>{run.name ?? t('unnamedRun')}</CardTitle>
                   </h4>
                   <ul className="flex flex-col gap-2">
                     {Object.values(run.projection.modelCalls).map((call) => (
@@ -191,13 +191,13 @@ export function RunComparison({
           </KitAccordionContent>
         </KitAccordionItem>
       </KitAccordion>
-      <KitCard role="region" aria-labelledby={outputsId}>
-        <KitCardHeader>
+      <Card role="region" aria-labelledby={outputsId}>
+        <CardHeader>
           <h3 id={outputsId}>
-            <KitCardTitle>{t('outputs')}</KitCardTitle>
+            <CardTitle>{t('outputs')}</CardTitle>
           </h3>
           {a.output !== null && b.output !== null ? (
-            <KitCardAction>
+            <CardAction>
               <Button
                 type="button"
                 variant="tertiary"
@@ -206,10 +206,10 @@ export function RunComparison({
               >
                 {showDiff ? t('sideBySide') : t('showDiff')}
               </Button>
-            </KitCardAction>
+            </CardAction>
           ) : null}
-        </KitCardHeader>
-        <KitCardContent>
+        </CardHeader>
+        <CardContent>
           {diff ? (
             <pre className="overflow-x-auto font-mono">
               {diff.map((line, i) => (
@@ -233,25 +233,25 @@ export function RunComparison({
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {[a, b].map((run) => (
-                <KitCard key={run.projection.runId}>
-                  <KitCardHeader>
+                <Card key={run.projection.runId}>
+                  <CardHeader>
                     <h4>
-                      <KitCardTitle>{run.name ?? t('unnamedRun')}</KitCardTitle>
+                      <CardTitle>{run.name ?? t('unnamedRun')}</CardTitle>
                     </h4>
-                  </KitCardHeader>
-                  <KitCardContent className="max-h-[60vh] overflow-auto">
+                  </CardHeader>
+                  <CardContent className="max-h-[60vh] overflow-auto">
                     {run.output === null ? (
                       <p className="text-muted-foreground">{t('noOutput')}</p>
                     ) : (
                       <SafeMarkdown text={run.output} />
                     )}
-                  </KitCardContent>
-                </KitCard>
+                  </CardContent>
+                </Card>
               ))}
             </div>
           )}
-        </KitCardContent>
-      </KitCard>
+        </CardContent>
+      </Card>
     </div>
   );
 }

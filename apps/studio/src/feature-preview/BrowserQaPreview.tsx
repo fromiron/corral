@@ -1,8 +1,8 @@
 import {
+  Badge,
   Button,
   cn,
   fontWeights,
-  KitBadge,
   TabItem,
   Table,
   TableBody,
@@ -234,13 +234,13 @@ function ConsoleStep({ done }: { done: boolean }) {
             {SAMPLE_BROWSER.console.map((line, index) => (
               <TableRow key={line.source} index={index}>
                 <TableCell>
-                  <KitBadge
+                  <Badge
                     variant="dot"
                     size="compact"
                     color={line.level === 'error' ? 'red' : 'amber'}
                   >
                     {t(`levels.${line.level}`)}
-                  </KitBadge>
+                  </Badge>
                 </TableCell>
                 <TableCell className="font-mono text-caption text-foreground">
                   {line.message}

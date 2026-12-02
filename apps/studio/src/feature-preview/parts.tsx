@@ -1,4 +1,4 @@
-import { KitBadge } from '@corral/react/components';
+import { Badge } from '@corral/react/components';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { SAMPLE_SESSIONS, type SampleRun } from './fixture.ts';
@@ -8,9 +8,9 @@ import { useSample } from './labels.ts';
 export function Simulated({ children }: { children?: ReactNode }) {
   const t = useTranslations('FeaturePreview');
   return (
-    <KitBadge variant="dot" color="blue" size="compact" data-simulated="">
+    <Badge variant="dot" color="blue" size="compact" data-simulated="">
       {children ?? t('simulated')}
-    </KitBadge>
+    </Badge>
   );
 }
 

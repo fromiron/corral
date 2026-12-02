@@ -10,13 +10,13 @@ import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import {
   Button,
+  Card,
+  CardAction,
+  CardContent,
+  CardHeader,
+  CardTitle,
   formatJson,
   highlightJson,
-  KitCard,
-  KitCardAction,
-  KitCardContent,
-  KitCardHeader,
-  KitCardTitle,
   Select,
   useSize,
 } from './index.ts';
@@ -199,16 +199,16 @@ export function Timeline({
           : 'flex flex-col gap-4'
       }
     >
-      <KitCard className={fill ? 'flex min-h-0 flex-1 flex-col @3xl:h-full' : undefined}>
+      <Card className={fill ? 'flex min-h-0 flex-1 flex-col @3xl:h-full' : undefined}>
         {headed ? (
-          <KitCardHeader>
+          <CardHeader>
             <h3 id="timeline-heading">
-              <KitCardTitle>{t('heading')}</KitCardTitle>
+              <CardTitle>{t('heading')}</CardTitle>
             </h3>
-            <KitCardAction>{count}</KitCardAction>
-          </KitCardHeader>
+            <CardAction>{count}</CardAction>
+          </CardHeader>
         ) : null}
-        <KitCardContent
+        <CardContent
           className={fill ? 'flex min-h-0 flex-1 flex-col gap-3' : 'flex flex-col gap-3'}
         >
           <div className="flex flex-wrap items-end gap-2">
@@ -300,16 +300,16 @@ export function Timeline({
               </ul>
             )}
           </div>
-        </KitCardContent>
-      </KitCard>
+        </CardContent>
+      </Card>
       {selected ? (
-        <KitCard data-testid="timeline-selected">
-          <KitCardHeader>
+        <Card data-testid="timeline-selected">
+          <CardHeader>
             <h4>
-              <KitCardTitle>{t('selected')}</KitCardTitle>
+              <CardTitle>{t('selected')}</CardTitle>
             </h4>
-          </KitCardHeader>
-          <KitCardContent className="grid gap-4">
+          </CardHeader>
+          <CardContent className="grid gap-4">
             <div className="grid gap-1">
               <p className="text-foreground">
                 <EventText
@@ -382,8 +382,8 @@ export function Timeline({
                 <code>{highlightJson(formatJson(selected.payload))}</code>
               </pre>
             </section>
-          </KitCardContent>
-        </KitCard>
+          </CardContent>
+        </Card>
       ) : null}
     </section>
   );

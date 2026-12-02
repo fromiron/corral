@@ -1,6 +1,7 @@
 import { ApiError } from '@corral/client';
 import { DEFAULT_PROJECT_ID, type ProjectSummary } from '@corral/core';
 import {
+  Badge,
   Button,
   Dialog,
   DialogFooter,
@@ -10,7 +11,6 @@ import {
   DialogTitle,
   InputField,
   InputGroup,
-  KitBadge,
   Page,
   Table,
   TableBody,
@@ -232,9 +232,9 @@ export function ProjectsPage() {
                           {label}
                         </Link>
                         {project.archivedAt ? (
-                          <KitBadge variant="dot" size="compact" color="gray">
+                          <Badge variant="dot" size="compact" color="gray">
                             {t('archived')}
-                          </KitBadge>
+                          </Badge>
                         ) : null}
                       </div>
                       {project.description ? (

@@ -1855,7 +1855,7 @@ function ProvenanceMark({
 }) {
   const t = useTranslations('Files');
   return (
-    <Badge size="sm" variant="secondary" title={t(`provenance.${provenance}`)}>
+    <Badge size="compact" title={t(`provenance.${provenance}`)}>
       {t(`provenanceMark.${provenance}`)}
     </Badge>
   );

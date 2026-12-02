@@ -10,10 +10,10 @@ import {
   CardFooter,
   CardGroup,
   CardHeader,
+  CardTitle,
   cn,
   EmptyState,
   fontWeights,
-  KitCardTitle,
   Page,
   SectionLabel,
 } from '@corral/react/components';
@@ -475,9 +475,9 @@ export function InboxPage() {
                       >
                         <CardHeader className="[overflow-wrap:anywhere]">
                           {/* Titles wrap here, so the kit's one-line clip would only cut glyphs. */}
-                          <KitCardTitle className="[&>span]:overflow-visible">
+                          <CardTitle className="[&>span]:overflow-visible">
                             {entry.item.sessionTitle}
-                          </KitCardTitle>
+                          </CardTitle>
                           {line ? <CardDescription>{lineView(entry)}</CardDescription> : null}
                         </CardHeader>
                         {project ? (

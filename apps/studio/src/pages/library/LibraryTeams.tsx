@@ -8,9 +8,9 @@ import {
   CardContent,
   CardFooter,
   CardHeader,
+  CardTitle,
   EmptyState,
   fontWeights,
-  KitCardTitle,
   Menu,
   MenuItem,
   MenuPopup,
@@ -295,7 +295,7 @@ export function LibraryTeams({
             >
               {/* The name heads it; its version, size and save time are on its row. */}
               <h2>
-                <KitCardTitle>{selected.name}</KitCardTitle>
+                <CardTitle>{selected.name}</CardTitle>
               </h2>
               <div className="flex flex-col items-stretch gap-2">
                 {archived ? null : (
@@ -431,13 +431,11 @@ export function LibraryTemplates({
             <Card className="h-full">
               <CardHeader>
                 <h2 id={`template-${id}`}>
-                  <KitCardTitle>{t(`template.${id}.name`)}</KitCardTitle>
+                  <CardTitle>{t(`template.${id}.name`)}</CardTitle>
                 </h2>
                 {readOnly ? (
                   <CardAction className="row-span-1">
-                    <Badge variant="secondary" size="sm">
-                      {t('readOnly')}
-                    </Badge>
+                    <Badge size="compact">{t('readOnly')}</Badge>
                   </CardAction>
                 ) : null}
               </CardHeader>

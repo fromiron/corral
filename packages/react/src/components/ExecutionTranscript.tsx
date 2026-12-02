@@ -18,7 +18,7 @@ import {
   KitAccordionContent as AccordionContent,
   KitAccordionItem as AccordionItem,
   KitAccordionTrigger as AccordionTrigger,
-  KitBadge as Badge,
+  Badge,
   Button,
   KitChatMessage as ChatMessage,
   fontWeights,

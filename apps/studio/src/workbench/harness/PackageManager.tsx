@@ -458,7 +458,7 @@ function PackageRow({
             {item.resource.version}
           </span>
           {untrusted ? (
-            <Badge id={trust} variant="warning" className="shrink-0">
+            <Badge id={trust} color="amber" className="shrink-0">
               {t('untrusted')}
             </Badge>
           ) : null}

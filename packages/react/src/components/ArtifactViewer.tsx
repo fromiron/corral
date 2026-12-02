@@ -11,12 +11,12 @@ import {
   KitAccordionItem as AccordionItem,
   KitAccordionTrigger as AccordionTrigger,
   Button,
-  KitCard as Card,
-  KitCardAction as CardAction,
-  KitCardContent as CardContent,
-  KitCardDescription as CardDescription,
-  KitCardHeader as CardHeader,
-  KitCardTitle as CardTitle,
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
   fontWeights,
 } from './index.ts';
 import { SafeMarkdown } from './SafeMarkdown.tsx';

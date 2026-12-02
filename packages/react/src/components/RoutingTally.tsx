@@ -2,7 +2,7 @@ import type { RoutingFallbackReason } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 import { useId } from 'react';
 import { useTranslations } from 'use-intl';
-import { KitCard, KitCardContent, KitCardHeader, KitCardTitle } from './index.ts';
+import { Card, CardContent, CardHeader, CardTitle } from './index.ts';
 
 /** A run's judged requests, how many took the recommendation, and its fallbacks by reason. */
 export function RoutingTally({ projection }: { projection: RunProjection }) {
@@ -21,13 +21,13 @@ export function RoutingTally({ projection }: { projection: RunProjection }) {
   }
   const byCount = [...fallbacks].sort((a, b) => b[1] - a[1]);
   return (
-    <KitCard role="region" aria-labelledby={heading}>
-      <KitCardHeader>
+    <Card role="region" aria-labelledby={heading}>
+      <CardHeader>
         <h3 id={heading}>
-          <KitCardTitle>{t('tally.heading')}</KitCardTitle>
+          <CardTitle>{t('tally.heading')}</CardTitle>
         </h3>
-      </KitCardHeader>
-      <KitCardContent>
+      </CardHeader>
+      <CardContent>
         <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1">
           <dt>{t('tally.judged')}</dt>
           <dd>{judged.length}</dd>
@@ -41,8 +41,8 @@ export function RoutingTally({ projection }: { projection: RunProjection }) {
             />
           ))}
         </dl>
-      </KitCardContent>
-    </KitCard>
+      </CardContent>
+    </Card>
   );
 }
 

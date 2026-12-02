@@ -1,5 +1,3 @@
-export * from '../adapters/badge.tsx';
-export * from '../adapters/card.tsx';
 export * from '../adapters/checkbox.tsx';
 export * from '../adapters/dialog.tsx';
 export * from '../adapters/input.tsx';
@@ -197,7 +195,7 @@ export {
   AccordionTrigger,
   AccordionTrigger as KitAccordionTrigger,
 } from './ui/accordion.tsx';
-export { Badge as KitBadge } from './ui/badge.tsx';
+export * from './ui/badge.tsx';
 export {
   Banner,
   BannerAction,
@@ -207,16 +205,15 @@ export {
 } from './ui/banner.tsx';
 export * from './ui/button.tsx';
 export {
-  Card as KitCard,
-  CardAction as KitCardAction,
-  CardContent as KitCardContent,
-  CardDescription as KitCardDescription,
-  CardFooter as KitCardFooter,
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
   CardGroup,
-  CardGroup as KitCardGroup,
-  CardHeader as KitCardHeader,
+  CardHeader,
   CardMedia,
-  CardTitle as KitCardTitle,
+  CardTitle,
 } from './ui/card.tsx';
 export { ChatMessage as KitChatMessage } from './ui/chat-message.tsx';
 export {

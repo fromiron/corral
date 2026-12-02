@@ -146,7 +146,7 @@ export function DocumentHeader({
       </p>
       {beside === target.kind ? null : (
         <Tooltip content={source}>
-          <Badge variant="secondary" className="shrink-0">
+          <Badge className="shrink-0">
             <span className="inline-flex items-center gap-1">
               <SourceIcon aria-hidden className="size-3 shrink-0" />
               <span className="@max-xl/head:sr-only">{source}</span>

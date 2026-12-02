@@ -12,6 +12,8 @@ import {
 } from '@corral/react';
 import {
   Button,
+  CardDescription,
+  CardTitle,
   Dialog,
   DialogFooter,
   DialogHeader,
@@ -19,8 +21,6 @@ import {
   DialogTitle,
   EmptyState,
   Input,
-  KitCardDescription,
-  KitCardTitle,
   Switch,
   Table,
   TableBody,
@@ -505,12 +505,12 @@ export function LibraryAgents({
                   The description reads as the name's own line, so it takes no heading. */}
               <div className="grid gap-1">
                 <h2>
-                  <KitCardTitle>{chosen.role.name}</KitCardTitle>
+                  <CardTitle>{chosen.role.name}</CardTitle>
                 </h2>
                 {chosenDescription ? (
-                  <KitCardDescription className="whitespace-pre-wrap break-words">
+                  <CardDescription className="whitespace-pre-wrap break-words">
                     {chosenDescription}
-                  </KitCardDescription>
+                  </CardDescription>
                 ) : null}
               </div>
               <div className="flex flex-wrap gap-2">

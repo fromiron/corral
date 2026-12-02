@@ -13,6 +13,7 @@ import {
 } from '@corral/core';
 import { TermHint } from '@corral/react';
 import {
+  Badge,
   Banner,
   BannerActions,
   BannerTitle,
@@ -28,7 +29,6 @@ import {
   fontWeights,
   InputField,
   InputGroup,
-  KitBadge,
   Menu,
   MenuItem,
   MenuPopup,
@@ -174,9 +174,9 @@ export function WorkspacePage() {
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                   <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
                     {archived ? (
-                      <KitBadge variant="dot" size="compact" color="gray">
+                      <Badge variant="dot" size="compact" color="gray">
                         {tp('archived')}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                     <FolderBadge folder={folder} />
                     {inboxItems.length > 0 ? (
@@ -392,9 +392,9 @@ function FolderBadge({ folder }: { folder: Folder }) {
   if (folder.state === 'loading') return null;
   const state = folderState(folder);
   return (
-    <KitBadge variant="dot" size="compact" color={FOLDER_TONE[state]}>
+    <Badge variant="dot" size="compact" color={FOLDER_TONE[state]}>
       {t(state)}
-    </KitBadge>
+    </Badge>
   );
 }
 
@@ -966,19 +966,19 @@ function EnvironmentPanel({
                       {session.title}
                     </Link>
                     {copy.state === 'copy' && copy.worktree.missing ? (
-                      <KitBadge variant="dot" size="compact" color="red" className="ml-2">
+                      <Badge variant="dot" size="compact" color="red" className="ml-2">
                         {t('copyMissing')}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                     {copy.state === 'copy' && setupWord(copy.worktree.setup) ? (
-                      <KitBadge
+                      <Badge
                         variant="dot"
                         size="compact"
                         color={SETUP_COLOR[setupWord(copy.worktree.setup) as SetupWord]}
                         className="ml-2"
                       >
                         {tFiles(setupWord(copy.worktree.setup) as SetupWord)}
-                      </KitBadge>
+                      </Badge>
                     ) : null}
                   </TableCell>
                   {/* No API reports a copy's location; it is not guessed. */}

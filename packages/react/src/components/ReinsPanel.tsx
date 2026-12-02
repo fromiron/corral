@@ -6,7 +6,7 @@ import { keepInput, keptInput } from '../keptInputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { CommandReceipts } from './CommandReceipts.tsx';
 import { ExecutionSteering } from './ExecutionSteering.tsx';
-import { Button, cn, fontWeights, KitBadge, Textarea } from './index.ts';
+import { Badge, Button, cn, fontWeights, Textarea } from './index.ts';
 import { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
 import { TermHint } from './TermHint.tsx';
 
@@ -297,10 +297,10 @@ export function ReinsPanel({
               ['scope', 'scopeValue'],
             ] as const
           ).map(([name, value]) => (
-            <KitBadge key={name} data-reins-chip>
+            <Badge key={name} data-reins-chip>
               <span className="sr-only">{t(name)}: </span>
               {t(value)}
-            </KitBadge>
+            </Badge>
           ))}
         </div>
       ) : (

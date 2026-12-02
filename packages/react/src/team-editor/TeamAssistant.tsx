@@ -18,13 +18,13 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  Badge,
   Button,
   Dialog,
   DialogContent,
   DialogTitle,
   DialogTrigger,
   InputMessage,
-  KitBadge,
   Switch,
   Tooltip,
   useShape,
@@ -124,9 +124,9 @@ function SeatRow({
         {skills.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {skills.map((name) => (
-              <KitBadge key={name} size="compact">
+              <Badge key={name} size="compact">
                 {name}
-              </KitBadge>
+              </Badge>
             ))}
           </div>
         )}
@@ -697,7 +697,7 @@ export function TeamAssistant({
                   {/* A new team's proposal is always the model's, named once beside the input; an
                     edit's chip tells the model's change from one a choice made. */}
                   {proposal.origin !== 'choice' && !proposal.plan && (
-                    <KitBadge size="compact">{origin}</KitBadge>
+                    <Badge size="compact">{origin}</Badge>
                   )}
                 </div>
                 {!proposal.plan && <p className="text-muted-foreground">{proposal.reason}</p>}

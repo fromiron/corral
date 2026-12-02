@@ -600,7 +600,7 @@ function Picker({
                         className="relative z-10 flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1 pl-9 text-caption text-muted-foreground"
                       >
                         <span className="break-words">{entry.description}</span>
-                        {mark ? <Badge variant="secondary">{mark}</Badge> : null}
+                        {mark ? <Badge>{mark}</Badge> : null}
                       </div>
                     </div>
                   );
@@ -715,9 +715,7 @@ function SkillDetail({
             <EntryContent key={keyOf(entry)} api={api} entry={entry} onRead={setRead} />
             {adopting || !entry.resource.trustedAt ? (
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">
-                  {entry.resource.trustedAt ? h('trusted') : r('needsTrust')}
-                </Badge>
+                <Badge>{entry.resource.trustedAt ? h('trusted') : r('needsTrust')}</Badge>
                 {!entry.resource.trustedAt ? (
                   <Button
                     variant="tertiary"
