@@ -1,5 +1,4 @@
 export * from '../adapters/menu.tsx';
-export * from '../adapters/select.tsx';
 export { useControllable } from '../hooks/use-controllable.ts';
 export { useNow } from '../hooks/use-now.ts';
 export { formatClock, formatCost, formatTimeOfDay } from '../lib/agent-format.ts';
@@ -266,6 +265,7 @@ export {
   RadioItem as KitRadioItem,
 } from './ui/radio-group.tsx';
 export * from './ui/scroll-area.tsx';
+export * from './ui/select.tsx';
 export * from './ui/side-panel-frame.tsx';
 export * from './ui/sidebar.tsx';
 export * from './ui/skeleton.tsx';

@@ -220,12 +220,9 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'packages/react/src/components/CopyTextButton.tsx', near: /code \?/ },
 ];
 
-/**
- * Fixed kit sizes, also inside a size expression: the compact steps and their legacy names, and
- * the adapter Select's `sm`, which pins the default step.
- */
+/** Fixed kit sizes, also inside a size expression: the compact steps. */
 const fixedSize =
-  /\bsize=(?:"|\{[^}]*')(?:compact|icon-compact|sm|xs|icon-sm|icon-xs|sm-multiline|icon-tiny|micro|icon-micro)(?:"|'[^}]*\})|useSize\('compact'\)|typeClasses\.compact/g;
+  /\bsize=(?:"|\{[^}]*')(?:compact|icon-compact)(?:"|'[^}]*\})|useSize\('compact'\)|typeClasses\.compact/g;
 
 /** The JSX element a match sits in, from its `<` to the `>` that closes the opening tag. */
 function element(body: string, index: number): string {
@@ -294,7 +291,7 @@ describe('interface density guard', () => {
       "const label = useSize('compact').type;",
       "<Button size={code ? 'icon-compact' : 'icon'} />",
       '<Button size="icon" />',
-      '<Select size="sm" />',
+      '<Select size="compact" />',
       "<SafeMarkdown text={text} size={sessionId ? 'chat' : 'compact'} />",
     ].join('\n');
     expect(fixedSizes('x.tsx', body).map((p) => [p.line, p.size, p.element])).toEqual([
@@ -310,7 +307,7 @@ describe('interface density guard', () => {
         "size={code ? 'icon-compact' : 'icon'}",
         "<Button size={code ? 'icon-compact' : 'icon'} />",
       ],
-      [10, 'size="sm"', '<Select size="sm" />'],
+      [10, 'size="compact"', '<Select size="compact" />'],
     ]);
   });
 });
