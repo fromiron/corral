@@ -1,6 +1,11 @@
 import { CorralDefinition } from '@corral/contracts';
 import { Coordinator, InProcessTransport, type RunProjection } from '@corral/core';
-import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
+import {
+  FakeClock,
+  ScriptedAgentAdapter,
+  type ScriptedAgentOptions,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
@@ -20,14 +25,14 @@ async function until(session: RunSessionStore, check: (p: RunProjection) => bool
   throw new Error('condition not reached');
 }
 
-async function teamAwaitingApproval() {
+async function teamAwaitingApproval(options: Partial<ScriptedAgentOptions> = {}) {
   const clock = new FakeClock();
   const transport = new InProcessTransport(
     new Coordinator({
       clock,
       ids: new SequentialIdFactory(),
       timers: clock,
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      agents: new ScriptedAgentAdapter({ turns: 1, ...options }),
     }),
   );
   const session = createRunSession(transport);
@@ -209,6 +214,42 @@ describe('approvals and reviews in Studio', () => {
     await waitFor(() => expect(reviewView.container).toHaveTextContent('Revise'));
     expect(reviewView.container).toHaveTextContent('Cite a primary source');
     expect(reviewView.container).toHaveTextContent(draft1?.artifactVersionId ?? 'missing');
+  });
+
+  it('lists what an issue cites without opening an id the run never made', async () => {
+    const { session, projection } = await teamAwaitingApproval({
+      review: (input) => {
+        const draft = input.inputs.find((i) => i.name === 'draft')?.artifactVersionId ?? '';
+        return JSON.stringify({
+          targetArtifactVersionId: draft,
+          criteriaVersionId: input.criteriaVersionId,
+          verdict: 'revise',
+          issues: [
+            {
+              criterionId: 'criterion_1',
+              reason: 'Cite the source.',
+              severity: 'required',
+              evidenceRefs: [draft, 'note_7'],
+            },
+          ],
+          evidenceRefs: [],
+        });
+      },
+    });
+    const review = Object.values(projection.reviews)[0];
+    wrap(
+      <ArtifactViewer
+        session={session}
+        versionId={review?.reviewVersionId ?? ''}
+        onClose={vi.fn()}
+      />,
+    );
+    const viewer = await screen.findByTestId('artifact-viewer');
+    await waitFor(() => expect(viewer).toHaveTextContent('Cite the source.'));
+    expect(viewer).toHaveTextContent(`Cited · ${review?.targetVersionId} · note_7`);
+    // The run is still live, where an id it never made would otherwise read as openable.
+    expect(projection.status).toBe('awaiting_user');
+    expect(within(viewer).queryByRole('button', { name: 'note_7' })).toBeNull();
   });
 });
 

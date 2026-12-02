@@ -225,7 +225,12 @@ export interface ReviewView {
   targetVersionId: string;
   criteriaVersionId: string;
   verdict: 'pass' | 'revise' | 'inconclusive';
-  issues: { criterionId: string; reason: string; severity: 'required' | 'advisory' }[];
+  issues: {
+    criterionId: string;
+    reason: string;
+    severity: 'required' | 'advisory';
+    evidenceRefs: string[];
+  }[];
 }
 
 /** One `loop.escalated` fact and where it sits in the run. */
@@ -764,10 +769,11 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         targetVersionId,
         criteriaVersionId,
         verdict,
-        issues: issues.map(({ criterionId, reason, severity }) => ({
+        issues: issues.map(({ criterionId, reason, severity, evidenceRefs }) => ({
           criterionId,
           reason,
           severity,
+          evidenceRefs,
         })),
       };
       // Recorded again, it is the latest: it moves to the end of the key order.

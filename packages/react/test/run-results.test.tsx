@@ -1,5 +1,5 @@
 import { type ArtifactVersionView, emptyProjection, type RunProjection } from '@corral/core';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
 import { isHtmlDocument, RunResults, sandboxedSrcDoc } from '../src/components/RunResults.tsx';
@@ -116,29 +116,62 @@ describe('runResults', () => {
     ).toBe('pending');
   });
 
-  it('links each version to its latest review verdict', () => {
-    const p = projectionWith(
-      [version('d1', 'draft', 1), version('r1', 'review', 1, { contract: 'review' })],
+  it('keeps every review of a version in recorded order, not only the last', () => {
+    expect(runResults(twoReviews()).final[0]?.reviews).toEqual([
       {
-        status: 'succeeded',
-        output: { nodeId: 'out', artifactVersionIds: ['d1'] },
-        reviews: {
-          r1: {
-            stale: false,
-            newCriteriaVersionId: null,
-            reviewVersionId: 'r1',
-            targetVersionId: 'd1',
-            criteriaVersionId: 'c1',
-            verdict: 'pass',
-            issues: [],
-          },
-        },
+        reviewVersionId: 'r1',
+        verdict: 'revise',
+        stale: false,
+        reviewerExecutionId: 'exec_2',
+        reviewerExecutionNumber: 2,
       },
-    );
-    expect(runResults(p).final[0]?.review).toEqual({ verdict: 'pass', stale: false });
-    expect(runResults(p).intermediate[0]?.latest.review).toBeNull();
+      {
+        reviewVersionId: 'r2',
+        verdict: 'pass',
+        stale: true,
+        reviewerExecutionId: 'exec_3',
+        reviewerExecutionNumber: 3,
+      },
+    ]);
+    // The reviews are results too, and nothing reviewed them.
+    expect(
+      runResults(twoReviews()).intermediate.flatMap((g) => g.versions.map((v) => v.reviews)),
+    ).toEqual([[], []]);
   });
 });
+
+function reviewOf(
+  id: string,
+  verdict: 'pass' | 'revise' | 'inconclusive',
+  stale = false,
+): RunProjection['reviews'][string] {
+  return {
+    stale,
+    newCriteriaVersionId: null,
+    reviewVersionId: id,
+    targetVersionId: 'd1',
+    criteriaVersionId: 'c1',
+    verdict,
+    issues: [],
+  };
+}
+
+/** A final draft that a security reviewer sent back and a later, now stale, review passed. */
+function twoReviews(reviews = { r1: reviewOf('r1', 'revise'), r2: reviewOf('r2', 'pass', true) }) {
+  return projectionWith(
+    [
+      version('d1', 'draft', 1),
+      version('r1', 'security', 1, { contract: 'review', authorExecutionId: 'exec_2' }),
+      version('r2', 'style', 1, { contract: 'review', authorExecutionId: 'exec_3' }),
+    ],
+    {
+      status: 'succeeded',
+      executionOrder: ['exec_1', 'exec_2', 'exec_3'],
+      output: { nodeId: 'out', artifactVersionIds: ['d1'] },
+      reviews,
+    },
+  );
+}
 
 describe('HTML preview isolation ', () => {
   it('recognises whole HTML documents only', () => {
@@ -222,6 +255,62 @@ describe('RunResults view', () => {
     expect(states).toHaveTextContent('Review: none');
     expect(states).toHaveTextContent('Submitted');
     expect(states).not.toHaveTextContent('No file changes or checks in this run');
+  });
+
+  it('shows each review of a version, so a later pass does not hide a revise', () => {
+    const session = sessionStore({
+      runId: 'run_1',
+      projection: twoReviews(),
+      artifactTexts: { d1: 'draft body' },
+    });
+    wrap(<RunResults session={session} selectedId="d1" onSelect={vi.fn()} />);
+    const list = screen.getByRole('navigation', { name: 'Results' });
+    expect(within(list).getByRole('button', { name: /^draft v1/ })).toHaveTextContent(
+      'Revise 1 · Pass 1',
+    );
+    const states = screen.getByRole('list', { name: 'Result state' });
+    expect(
+      within(states)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'Run: Completed',
+      'Review: Revise · execution 2',
+      'Review: Pass · execution 3 · stale',
+      'Not submitted',
+    ]);
+  });
+
+  it('keeps a single review to its verdict', () => {
+    const session = sessionStore({
+      runId: 'run_1',
+      projection: twoReviews({ r1: reviewOf('r1', 'pass'), r2: reviewOf('r2', 'pass') }),
+      artifactTexts: { d1: 'draft body' },
+    });
+    wrap(<RunResults session={session} selectedId="d1" onSelect={vi.fn()} />);
+    const list = screen.getByRole('navigation', { name: 'Results' });
+    expect(within(list).getByRole('button', { name: /^draft v1/ })).toHaveTextContent('Pass 2');
+    cleanup();
+    const one = projectionWith([version('d1', 'draft', 1)], {
+      status: 'succeeded',
+      output: { nodeId: 'out', artifactVersionIds: ['d1'] },
+      reviews: { r1: reviewOf('r1', 'revise') },
+    });
+    wrap(
+      <RunResults
+        session={sessionStore({ runId: 'run_1', projection: one, artifactTexts: { d1: 'x' } })}
+        selectedId="d1"
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(
+      within(screen.getByRole('navigation', { name: 'Results' })).getByRole('button', {
+        name: /^draft v1/,
+      }),
+    ).toHaveTextContent(/^draft v1Revise$/);
+    expect(screen.getByRole('list', { name: 'Result state' })).toHaveTextContent(
+      /Review: Revise(?! ·)/,
+    );
   });
 
   it('does not offer a failed run’s intermediate body as a current final result', () => {

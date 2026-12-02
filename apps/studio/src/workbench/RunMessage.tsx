@@ -1224,6 +1224,11 @@ function ChatResult({
   // No body is on its way: what is unconfirmed or readable but unread waits for nothing.
   const unread = readEnded && (!bodyMetadataCurrent || (readable && !result.media && !review));
   const { location, search } = resultLink(projection, sessionId);
+  const artifactLink = (id: string) => (
+    <Link {...location} search={search(id)} className="underline">
+      {projection.artifacts[id]?.name ?? id} · {id}
+    </Link>
+  );
   const actions = actionsInTail ? null : (
     <ResultActions
       projection={projection}
@@ -1292,11 +1297,8 @@ function ChatResult({
           ) : review ? (
             <ReviewSummary
               review={review}
-              artifactLink={(id) => (
-                <Link {...location} search={search(id)} className="underline">
-                  {projection.artifacts[id]?.name ?? id} · {id}
-                </Link>
-              )}
+              artifactLink={artifactLink}
+              evidenceLink={(id) => (projection.artifacts[id] ? artifactLink(id) : null)}
               target={
                 <Link
                   {...location}
