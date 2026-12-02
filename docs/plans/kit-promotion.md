@@ -42,4 +42,16 @@
 | Card | 6 | 6 | |
 | ScrollArea | 4 | 0 | |
 
-Button은 끝났다: 킷 Button(`components/ui/button.tsx`) 하나가 adapter의 동작(밀도를 따르는 크기, 아이콘 children, `data-slot`, 기본 `type`)과 `tone`(destructive, warning)을 갖고, 옛 이름 33곳과 `KitButton`을 바꿨다. 화면에서 바뀐 것은 사이드바 열기 버튼의 아이콘(16→14px, compact 밀도의 icon 버튼 규칙)뿐이다. 다음은 Badge와 Card(킷 이름도 함께 쓰임). 나머지도 컴포넌트마다 같은 방식으로 하고, 매번 화면 비교로 바뀐 요소를 확인한다. adapter가 아닌 Corral 부품(input, textarea, skeleton, side-panel-frame, splitter, tabs-closable, preview-cards)은 `components/ui`로 옮기기만 한다.
+Button, Badge, Card는 끝났다. Button은 킷 Button 하나가 adapter의 동작(밀도를 따르는 크기, 아이콘 children, `data-slot`, 기본 `type`)과 `tone`(destructive, warning)을 갖는다. Badge는 킷의 variant(solid, dot)·color·size만 쓰고, Card는 부품을 제 이름으로 내보낸다. 화면에서 바뀐 것은 사이드바 열기 버튼의 아이콘(16→14px, compact 밀도의 icon 버튼 규칙)뿐이다.
+
+남은 adapter와 정한 방향:
+
+| adapter | 킷에 같은 이름이 있나 | 방향 |
+|---|---|---|
+| checkbox | 없음(킷은 CheckboxGroup·CheckboxItem) | Corral 부품으로 `components/ui`에 옮긴다. `KitCheckbox…` 별칭은 제 이름으로 |
+| popover | 없음 | Corral 부품으로 옮긴다 |
+| tooltip | 있음 | 킷 Tooltip이 `shortcut`, `escapeThrough`, `refuseOpen`을 받는다. `Kbd`는 Corral 부품으로 남는다 |
+| scroll-area | 있음 | 킷 ScrollArea가 adapter의 선택(`scrollFade`, `scrollbarGutter`, `hideScrollbars`, `chainVerticalScroll`)을 기본 꺼진 prop으로 받는다. adapter의 기본값(양방향, `size-full`)은 호출부가 적는다 |
+| dialog | 있음 | 킷 DialogContent가 `data-slot`, 번역된 닫기 이름, 높이 제한, `variant="media"`를 갖는다. `DialogPopup` 별칭과 쓰지 않는 prop(`bottomStickOnMobile`, footer `variant`)은 지운다. `DialogPanel`은 Corral 부품으로 남는다 |
+| select, menu | 있음(킷 Select, Dropdown) | 읽고 정한다 |
+| input, textarea, skeleton, side-panel-frame, splitter, tabs-closable, tab-strip, preview-cards, utils | 없음 | `components/ui`로 옮긴다 |
