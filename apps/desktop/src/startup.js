@@ -57,14 +57,18 @@ function logLine(path) {
 }
 async function update() {
   const info = await window.corralDesktop.info();
-  if (info.status === 'starting' && info.slowFor !== null && info.slowFor !== undefined)
+  if (info.status === 'starting')
     showDetail(
-      [
-        ko ? `${info.slowFor}초째 시작하는 중입니다.` : `Still starting after ${info.slowFor} s.`,
-        logLine(info.serverLog),
-      ]
-        .filter(Boolean)
-        .join(' '),
+      info.slowFor === null || info.slowFor === undefined
+        ? null
+        : [
+            ko
+              ? `${info.slowFor}초째 시작하는 중입니다.`
+              : `Still starting after ${info.slowFor} s.`,
+            logLine(info.serverLog),
+          ]
+            .filter(Boolean)
+            .join(' '),
     );
   if (info.cleanupFailed) {
     document.getElementById('title').textContent = ko
