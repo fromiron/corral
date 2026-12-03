@@ -101,6 +101,7 @@ export function GitPanel({
   const hasCopy = copied?.sessionId === sessionId ? copied.present : null;
   const source = chosen ?? (hasCopy === false ? 'project' : 'session');
   const [trusted, setTrusted] = useState(false);
+  const [unlinked, setUnlinked] = useState(false);
   const [busy, setBusy] = useState<Pending | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<Pending | null>(null);
   const [failure, setFailure] = useState<{ key: string; detail?: string } | null>(null);
@@ -133,8 +134,16 @@ export function GitPanel({
     let live = true;
     if (!workspaces?.binding) return;
     void workspaces.binding(projectId).then(
-      (binding) => live && setTrusted(Boolean(binding?.trusted)),
-      () => live && setTrusted(false),
+      (binding) => {
+        if (!live) return;
+        setTrusted(Boolean(binding?.trusted));
+        setUnlinked(binding === null);
+      },
+      () => {
+        if (!live) return;
+        setTrusted(false);
+        setUnlinked(false);
+      },
     );
     return () => {
       live = false;
@@ -586,7 +595,9 @@ export function GitPanel({
         <p role="status" className="text-caption text-muted-foreground">
           {t('loading')}
         </p>
-      ) : result.error && !(paddockFailureSaid && source === 'session') ? (
+      ) : result.error &&
+        !(paddockFailureSaid && source === 'session') &&
+        !(unlinked && source === 'project') ? (
         <p role="alert" className="text-caption text-muted-foreground">
           {t('unavailable')}
         </p>
