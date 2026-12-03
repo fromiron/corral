@@ -25,6 +25,7 @@ createInterface({ input: process.stdin }).on('line', line => {
 });`,
     );
     const controller = new AbortController();
+    const timeoutMs = 10_000;
     const result = probeMcp({
       server: {
         id: 'local',
@@ -32,7 +33,7 @@ createInterface({ input: process.stdin }).on('line', line => {
         transport: 'stdio',
         argv: [process.execPath, script, marker],
         exposure: 'direct',
-        timeoutMs: 10000,
+        timeoutMs,
       },
       cwd: root,
       leaseDirectory: leases,
@@ -44,7 +45,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       (error) => error as Error,
     );
     try {
-      await expect.poll(() => existsSync(marker)).toBe(true);
+      await expect.poll(() => existsSync(marker), { timeout: timeoutMs }).toBe(true);
       const pids = JSON.parse(readFileSync(marker, 'utf8')) as number[];
       controller.abort();
       expect((await outcome)?.message).toBe('MCP probe cancelled');

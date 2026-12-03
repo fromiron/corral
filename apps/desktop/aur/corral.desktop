@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Corral
+Comment=Local-first AI workbench
+Exec=corral-desktop %U
+Terminal=false
+Type=Application
+Icon=corral
+StartupWMClass=corral
+Categories=Development;

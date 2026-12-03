@@ -47,13 +47,13 @@ prerelease는 안정 버전이나 MIT 라이선스만으로 승인되지 않는�
 
 ## Windows x64 배포 후보
 
-GitHub Actions의 **Windows x64 distribution**은 Markdown만 바꾼 경우를 제외한 PR, 수동 실행, `v*` 태그에서 동작한다. Windows 러너에서 같은 소스로 사용자별 NSIS 설치형과 포터블 EXE를 만든다. 포터블은 직접 실행하고, 설치형은 현재 사용자로 설치한 뒤 설치된 앱을 실행한다. 두 앱에서 Studio 설정을 열고 정상 종료를 확인한다. 설치형은 제거한 뒤 실행 파일과 프로그램 제거 등록이 사라졌는지도 확인한다.
+GitHub Actions의 **Windows x64 distribution**은 `main`으로 가는 릴리스 PR(Markdown만 바꾼 경우 제외), 수동 실행, `v*` 태그에서 동작한다. `develop`으로 가는 PR에서는 빌드하지 않는다. Windows 러너에서 같은 소스로 사용자별 NSIS 설치형과 포터블 EXE를 만든다. 포터블은 직접 실행하고, 설치형은 현재 사용자로 설치한 뒤 설치된 앱을 실행한다. 두 앱에서 Studio 설정을 열고 정상 종료를 확인한다. 설치형은 제거한 뒤 실행 파일과 프로그램 제거 등록이 사라졌는지도 확인한다.
 
 성공한 실행의 **Artifacts → corral-windows-x64**에서 `-setup.exe`와 `-portable.exe`를 함께 내려받는다. 이 단계의 결과는 미서명 배포 후보다. 공개 배포와 업데이트 채널의 서명 절차는 [Desktop 안내](../../apps/desktop/README.md)를 따른다.
 
 ## Linux x64 배포 후보
 
-GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(Markdown만 바꾼 경우를 제외한 PR, 수동 실행, `v*` 태그)에서 동작한다. Ubuntu 러너에서 같은 소스로 AppImage를 만들고, 가상 디스플레이에서 새 프로필로 실행해 Studio 설정을 열고 정상 종료를 확인한다.
+GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(`main`으로 가는 릴리스 PR, 수동 실행, `v*` 태그)에서 동작한다. Ubuntu 러너에서 같은 소스로 AppImage를 만들고, 가상 디스플레이에서 새 프로필로 실행해 Studio 설정을 열고 정상 종료를 확인한다.
 
 성공한 실행의 **Artifacts → corral-linux-x64**에서 `-x86_64.AppImage`를 내려받는다. 이 단계의 결과도 미서명 배포 후보다.
 
@@ -64,3 +64,12 @@ GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(Markdow
 - 태그는 `v` 뒤에 `apps/desktop/package.json`의 버전을 그대로 쓴다(예: `v0.0.1-alpha.1`). 배포 파일 이름이 태그의 버전과 맞지 않으면 draft를 만들지 않는다.
 - draft는 공개되지 않는다. 릴리스 담당자가 파일과 노트를 확인한 뒤 GitHub에서 직접 Publish한다.
 - 같은 태그는 `.github/workflows/release.yml`의 결정적 gate도 시작한다. draft는 그 결과를 기다리지 않는다.
+
+## AUR 패키지
+
+Arch Linux용 `corral-desktop-bin`은 Publish한 릴리스의 AppImage를 내려받아 설치한다. 패키지 파일은 [`apps/desktop/aur`](../../apps/desktop/aur/PKGBUILD)에 있고, 같은 파일을 AUR 저장소 `ssh://aur@aur.archlinux.org/corral-desktop-bin.git`에도 올린다. 릴리스를 Publish한 뒤 순서대로 갱신한다.
+
+1. `PKGBUILD`의 `_tag`를 새 태그로, `pkgver`를 태그에서 `v`와 `-`를 뺀 값(`v0.0.1-alpha.1` → `0.0.1alpha.1`)으로, `pkgrel`을 1로 바꾼다.
+2. `updpkgsums`(pacman-contrib)로 sha256을 갱신한다. AppImage 값이 릴리스의 `SHA256SUMS.txt`와 같은지 확인한다.
+3. `makepkg -f`로 빌드한다. `makepkg --printsrcinfo > .SRCINFO`로 `.SRCINFO`를 다시 만든다.
+4. 이 저장소에 커밋한 뒤 `PKGBUILD`, `.SRCINFO`, `corral.desktop`을 AUR 저장소에 push한다.
