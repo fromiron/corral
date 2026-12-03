@@ -49,7 +49,7 @@ chmod +x Corral-*-x86_64.AppImage
 ./Corral-*-x86_64.AppImage
 ```
 
-AppImage는 FUSE 2(`libfuse2`, Ubuntu 24.04는 `libfuse2t64`)가 필요하다. 없으면 `--appimage-extract-and-run`을 붙여 실행한다. Ubuntu 23.10 이후에서 창이 뜨지 않으면 AppArmor가 Chromium sandbox를 막고 있을 수 있다. [AppImage의 Electron sandbox 안내](https://docs.appimage.org/user-guide/troubleshooting/electron-sandboxing.html)를 본다.
+AppImage는 FUSE 2(`libfuse2`, Ubuntu 24.04는 `libfuse2t64`)가 필요하다. 없으면 `--appimage-extract-and-run`을 붙여 실행한다.
 
 ## 처음 쓸 때
 

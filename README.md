@@ -49,7 +49,7 @@ chmod +x Corral-*-x86_64.AppImage
 ./Corral-*-x86_64.AppImage
 ```
 
-AppImages need FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it, run the file with `--appimage-extract-and-run`. If no window opens on Ubuntu 23.10 or later, AppArmor may be blocking the Chromium sandbox; see [AppImage's notes on Electron sandboxing](https://docs.appimage.org/user-guide/troubleshooting/electron-sandboxing.html).
+AppImages need FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it, run the file with `--appimage-extract-and-run`.
 
 ## First steps
 
