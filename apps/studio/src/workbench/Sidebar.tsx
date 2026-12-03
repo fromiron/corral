@@ -312,7 +312,7 @@ export const Sidebar = memo(function Sidebar({
   const ago = useSessionAge();
   const profiles = useModelProfiles();
   const connected = Boolean(profiles?.some((p) => p.available));
-  const { repository, mode, live, sessionDeletion } = useServices();
+  const { repository, mode, live, sessionDeletion, leaveDemo } = useServices();
   const router = useRouter();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -583,7 +583,7 @@ export const Sidebar = memo(function Sidebar({
                     <CorralWordmark className="h-3.5 w-auto" />
                   </span>
                   <span className="sr-only">Corral</span>
-                  {noModel || !connectionWord ? null : (
+                  {noModel || leaveDemo || !connectionWord ? null : (
                     <span
                       data-testid="sidebar-connection"
                       className={word}
@@ -625,6 +625,19 @@ export const Sidebar = memo(function Sidebar({
               aria-label={shell('openModelSettings')}
               className="shrink-0 px-1.5"
               onClick={() => void navigate(settingsNavigation.link('models'))}
+            >
+              <span className={word} style={{ fontVariationSettings: fontWeights.normal }}>
+                {connectionWord}
+              </span>
+            </Button>
+          ) : leaveDemo ? (
+            <Button
+              data-testid="sidebar-connection"
+              variant="ghost"
+              size="compact"
+              aria-label={shell('leaveDemo')}
+              className="shrink-0 px-1.5"
+              onClick={leaveDemo}
             >
               <span className={word} style={{ fontVariationSettings: fontWeights.normal }}>
                 {connectionWord}

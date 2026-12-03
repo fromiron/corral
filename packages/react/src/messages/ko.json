@@ -132,7 +132,8 @@
     "stateDemo": "데모",
     "stateSimulated": "시뮬레이션",
     "stateNoModel": "모델 없음",
-    "openModelSettings": "모델 없음: 모델 설정 열기"
+    "openModelSettings": "모델 없음: 모델 설정 열기",
+    "leaveDemo": "데모: 작업공간으로 돌아가기"
   },
   "Canvas": {
     "ports": {

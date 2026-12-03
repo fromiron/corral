@@ -132,7 +132,8 @@
     "stateDemo": "Demo",
     "stateSimulated": "Simulated",
     "stateNoModel": "No model",
-    "openModelSettings": "No model: open model settings"
+    "openModelSettings": "No model: open model settings",
+    "leaveDemo": "Demo: back to the workspace"
   },
   "Canvas": {
     "ports": {
