@@ -1,4 +1,4 @@
-import type { spawn } from 'node:child_process';
+import type { SpawnOptions, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +18,11 @@ afterEach(async () => {
   for (const directory of directories.splice(0))
     rmSync(directory, { recursive: true, force: true });
 });
-async function fixture(mode = 'full', onSpawn?: (identity: PtySessionIdentity) => void) {
+async function fixture(
+  mode = 'full',
+  onSpawn?: (identity: PtySessionIdentity) => void,
+  launch = spawnOwnedProcess as typeof spawn,
+) {
   const cwd = mkdtempSync(join(tmpdir(), 'corral-language-'));
   directories.push(cwd);
   const received: { uri: string; version: number | undefined; diagnostics: unknown[] }[] = [];
@@ -47,7 +51,7 @@ async function fixture(mode = 'full', onSpawn?: (identity: PtySessionIdentity) =
       onSpawn?.(identity);
     },
     spawn: (...args: Parameters<typeof spawn>) => {
-      const child = (spawnOwnedProcess as typeof spawn)(...args);
+      const child = launch(...args);
       if (child.pid) started.push(child.pid);
       child.stderr?.on('data', () => waiting());
       return child;
@@ -189,6 +193,39 @@ it.skipIf(process.platform !== 'linux')(
     ).rejects.toThrow('language server could not start');
     expect(unrecorded).toBeGreaterThan(0);
     expect(() => process.kill(unrecorded, 0)).toThrow();
+  },
+);
+
+it.skipIf(process.platform !== 'linux')(
+  'waits for a just-started server to carry its owner mark and refuses one that never does',
+  async () => {
+    const pids: number[] = [];
+    const markedAfterStart = (script: string) =>
+      ((executable: string, args: readonly string[], options: SpawnOptions) => {
+        const { CORRAL_PROCESS_OWNER: owner, ...env } = options.env ?? {};
+        const child = spawnOwnedProcess(
+          '/bin/sh',
+          ['-c', script, owner ?? '', executable, ...args],
+          {
+            ...options,
+            env,
+          },
+        );
+        if (child.pid) pids.push(child.pid);
+        return child;
+      }) as typeof spawn;
+    const late = await fixture(
+      'full',
+      undefined,
+      markedAfterStart('sleep 0.2; exec env "CORRAL_PROCESS_OWNER=$0" "$@"'),
+    );
+    expect(late.identities).toEqual(pids);
+    await late.connection.sync(late.document);
+    await expect(fixture('full', undefined, markedAfterStart('exec "$@"'))).rejects.toThrow(
+      'language server could not start',
+    );
+    expect(pids).toHaveLength(2);
+    expect(() => process.kill(pids[1] as number, 0)).toThrow();
   },
 );
 
