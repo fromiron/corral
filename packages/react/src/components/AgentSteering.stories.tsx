@@ -110,6 +110,10 @@ export const PausedExecution: Story = {
     await expect(tool).toHaveTextContent('Paused');
     await expect(tool.closest('[data-status]')).toHaveAttribute('data-status', 'waiting');
     await userEvent.click(tool);
+    const details = canvasElement.ownerDocument.getElementById(
+      tool.getAttribute('aria-controls') ?? '',
+    );
+    await waitFor(() => expect(details && getComputedStyle(details).opacity).toBe('1'));
     await expect(canvasElement.querySelector('.shimmer-text')).toBeNull();
     await expect(canvasElement.querySelector('.pulse-soft')).toBeNull();
     await expect(canvas.getAllByRole('textbox')).toHaveLength(1);

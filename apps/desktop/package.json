@@ -76,6 +76,7 @@
       ],
       "category": "Development",
       "artifactName": "Corral-${version}-${arch}.${ext}",
+      "executableArgs": [],
       "syncDesktopName": true
     },
     "executableName": "corral"

@@ -1,0 +1,53 @@
+pkgname=corral-desktop-bin
+pkgver=0.0.1alpha.1
+_tag=v0.0.1-alpha.1
+pkgrel=1
+pkgdesc='Local-first AI workbench: design teams of agents as a graph and steer their runs'
+arch=('x86_64')
+url='https://github.com/fromiron/corral'
+license=('MIT')
+depends=(
+  'alsa-lib' 'at-spi2-core' 'cairo' 'dbus' 'expat' 'gcc-libs' 'glib2' 'glibc' 'gtk3'
+  'libcups' 'libnotify' 'libx11' 'libxcb' 'libxcomposite' 'libxdamage' 'libxext'
+  'libxfixes' 'libxkbcommon' 'libxrandr' 'mesa' 'nspr' 'nss' 'pango' 'systemd-libs'
+)
+optdepends=(
+  'git: Paddocks, the Git worktrees where runs change files'
+  'github-cli: open pull requests from a Paddock'
+  'xdg-utils: open links in the default browser'
+)
+provides=('corral-desktop')
+conflicts=('corral-desktop')
+options=('!strip' '!debug')
+_appimage="Corral-${_tag#v}-x86_64.AppImage"
+source=(
+  "$url/releases/download/$_tag/$_appimage"
+  "LICENSE-$_tag::https://raw.githubusercontent.com/fromiron/corral/$_tag/LICENSE"
+  'corral.desktop'
+)
+noextract=("$_appimage")
+sha256sums=('8f707e78117f62efc9986fe17dbea2240eba5403eccd7b8b816e164d433e7e36'
+            '530b0b6917fec0f6995582781335a6d7973b2a2d7ad888e001171742b5fddba7'
+            'a7c111432c439d14452ad0e9b9234ebab2ccc743764382d829b71e059c898904')
+
+prepare() {
+  rm -rf squashfs-root
+  chmod +x "$_appimage"
+  "./$_appimage" --appimage-extract >/dev/null
+}
+
+package() {
+  local app="$pkgdir/opt/corral-desktop"
+  install -d "$app"
+  cp -a --no-preserve=ownership squashfs-root/. "$app/"
+  rm -r "$app"/{AppRun,.DirIcon,corral.desktop,corral.png,usr}
+  chmod -R u+rwX,go+rX,go-w "$app"
+  chmod 4755 "$app/chrome-sandbox"
+
+  install -d "$pkgdir/usr/bin"
+  ln -s /opt/corral-desktop/corral "$pkgdir/usr/bin/corral-desktop"
+  install -Dm644 corral.desktop "$pkgdir/usr/share/applications/corral.desktop"
+  install -Dm644 squashfs-root/usr/share/icons/hicolor/512x512/apps/corral.png \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/corral.png"
+  install -Dm644 "LICENSE-$_tag" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

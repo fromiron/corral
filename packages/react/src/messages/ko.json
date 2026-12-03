@@ -108,6 +108,7 @@
     "serverShort": "로컬 · 시뮬레이션",
     "demoShort": "데모 · 시뮬레이션",
     "connectionFailed": "서버에 연결하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.",
+    "fillField": "이 칸을 채워 주세요.",
     "retryConnection": "다시 시도",
     "retry": "다시 시도"
   },
@@ -132,7 +133,8 @@
     "stateDemo": "데모",
     "stateSimulated": "시뮬레이션",
     "stateNoModel": "모델 없음",
-    "openModelSettings": "모델 없음: 모델 설정 열기"
+    "openModelSettings": "모델 없음: 모델 설정 열기",
+    "leaveDemo": "데모: 작업공간으로 돌아가기"
   },
   "Canvas": {
     "ports": {
@@ -2148,6 +2150,9 @@
       "SCHEMA_INVALID": "드라이브 전체나 홈 폴더가 아닌 프로젝트 폴더를 고르세요.",
       "CAPABILITY_DENIED": "Corral의 데이터 폴더는 작업 폴더가 될 수 없습니다. 다른 폴더를 고르세요.",
       "REVISION_CONFLICT": "이 프로젝트에는 이미 폴더가 있습니다.",
+      "relative": "폴더의 전체 경로를 입력하세요.",
+      "notFolder": "이 경로는 폴더가 아니라 파일입니다.",
+      "unreadable": "Corral이 이 폴더를 읽을 수 없습니다. 폴더 권한을 확인하세요.",
       "other": "폴더를 연결하지 못했습니다: {message}"
     }
   },
@@ -2400,6 +2405,7 @@
     "copyHeading": "Paddock",
     "noFolder": "이 대화에 Paddock을 만들려면 프로젝트 원본 폴더를 연결하세요.",
     "notTrusted": "먼저 원본 폴더를 신뢰하세요.",
+    "notGitCopy": "Paddock은 Git 저장소에서만 만듭니다. 이 폴더는 Git 저장소가 아닙니다.",
     "openTrust": "신뢰 설정 열기",
     "openFolderSettings": "폴더 및 도구 열기",
     "create": "{head}에서 Paddock 만들기",
@@ -2815,6 +2821,7 @@
     "densityBasic": "기본",
     "densityDetailed": "상세 활동",
     "developmentBuild": "개발 빌드",
+    "manualUpdates": "이 빌드는 스스로 업데이트하지 않습니다. 새 릴리스는 직접 설치하세요.",
     "homeTitle": "무엇을 할지 알려 주세요"
   },
   "Composer": {
@@ -2893,6 +2900,8 @@
     },
     "missingReferences": "더 이상 없는 참조가 {count}개 있습니다. 보내기 전에 빼세요.",
     "tooManyItems": "한 요청에는 참조·텍스트 첨부·이미지를 합쳐 {max}개까지 실을 수 있습니다. 보내기 전에 {over}개를 빼세요.",
+    "textCount": "{length, number} / {max, number}",
+    "textOver": "한도보다 {over, number}자 많습니다 · {length, number} / {max, number}",
     "referenceGone": "(더 이상 없음)",
     "models": {
       "title": "이 대화의 모델",
@@ -5906,7 +5915,7 @@
     "roundStopped": "응답을 중지했습니다.",
     "modelUnavailable": "연결되지 않음",
     "modelsLoading": "모델 연결을 확인하고 있습니다.",
-    "noConnectedModels": "연결된 모델이 없습니다. 설정에서 모델을 연결한 뒤 회의를 만들어 주세요.",
+    "noConnectedModels": "회의를 만들려면 먼저 모델을 연결해야 합니다.",
     "unavailableParticipants": "{names}: 모델이 연결되지 않았습니다. 모델을 바꾸거나 이 참가자를 빼 주세요.",
     "removeUnavailable": "미연결 참가자 빼기",
     "secretaryUnavailable": "비서에게 연결된 모델을 선택해 주세요.",
@@ -6279,6 +6288,9 @@
       "CONTEXT_OVERFLOW": "요청이 이 모델의 컨텍스트 한도를 넘었습니다.",
       "SERVER": "모델 제공자를 일시적으로 사용할 수 없습니다.",
       "TRANSPORT": "모델 제공자에 연결할 수 없습니다.",
+      "CONNECTION_LOST": "응답이 오기 전에 모델 서버와의 연결이 끊겼습니다.",
+      "NO_ANSWER": "모델 서버가 모델의 답이 아닌 응답을 보냈습니다.",
+      "NO_RESPONSE": "모델 서버가 응답하지 않았습니다.",
       "CANCELLED": "모델 요청이 취소되었습니다."
     },
     "recovery": {
@@ -6288,6 +6300,9 @@
       "CONTEXT_OVERFLOW": "메시지를 줄이거나 필요한 내용만 담아 새 대화를 시작하세요.",
       "SERVER": "제공자가 복구될 때까지 기다리거나 다른 모델을 선택한 뒤 재시도하세요.",
       "TRANSPORT": "네트워크와 접속 주소를 확인하세요. 로컬 모델 서버가 필요하면 실행한 뒤 재시도하세요.",
+      "CONNECTION_LOST": "모델 서버가 실행 중인지 확인한 뒤 재시도하세요.",
+      "NO_ANSWER": "설정 → 모델에서 엔드포인트 주소와 모델을 확인한 뒤 재시도하세요.",
+      "NO_RESPONSE": "모델 서버가 실행 중이고 멈추지 않았는지 확인한 뒤 재시도하세요.",
       "CANCELLED": "준비되면 메시지를 다시 보내세요."
     }
   },
@@ -6875,6 +6890,7 @@
       "signInFailed": "로그인을 마치지 못함",
       "addressChanged": "주소가 바뀜",
       "permissions": "로그인 파일 권한 확인 필요",
+      "needsKey": "키 필요",
       "fetch": {
         "authentication": "키가 거절됨",
         "rateLimit": "요청 제한됨",
@@ -6974,6 +6990,7 @@
     "accessKey": "API 키",
     "accessNone": "키 없음",
     "keepKey": "비워 두면 저장한 키를 그대로 씁니다",
+    "keyRequired": "키를 넣거나 키 없음을 고르세요.",
     "reading": "모델 목록을 읽는 중",
     "foundBefore": "모델 ",
     "foundAfter": "{count, plural, other {개를 쓸 수 있습니다}}",
@@ -6988,7 +7005,8 @@
       "server": "서버에 오류가 났습니다. 나중에 다시 시도하세요.",
       "redirect": "주소가 요청을 다른 곳으로 보냈습니다. 주소를 확인하세요.",
       "unsupported": "이 주소에서 모델 목록을 찾지 못했습니다. API 기본 경로(보통 /v1)까지 적었는지 확인하세요.",
-      "connection": "주소에 닿지 않습니다. 주소와 서버가 켜져 있는지 확인하세요."
+      "connection": "주소에 닿지 않습니다. 주소와 서버가 켜져 있는지 확인하세요.",
+      "needsKey": "이 서버는 키가 필요합니다. API 키를 고르세요."
     },
     "listFailed": "모델 목록을 읽지 못했습니다.",
     "listFailedBecause": "모델 목록을 읽지 못했습니다: {message}"

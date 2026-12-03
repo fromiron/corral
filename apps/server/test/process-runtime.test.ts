@@ -184,10 +184,17 @@ describe('owned command runtime (real OS processes)', () => {
       const outsider = createConnection({ host: '127.0.0.1', port: foreignPort });
       outsider.on('error', () => {});
       try {
-        await Promise.all([once(socket, 'connect'), once(outsider, 'connect')]);
-        expect(
-          await runtime.attestConnection(service.operationId, port, socket.localPort as number),
-        ).toBe(true);
+        await Promise.all([
+          once(socket, 'connect'),
+          once(outsider, 'connect'),
+          once(foreign, 'connection'),
+        ]);
+        await expect
+          .poll(
+            () => runtime.attestConnection(service.operationId, port, socket.localPort as number),
+            { timeout: 5000 },
+          )
+          .toBe(true);
         expect(
           await runtime.attestConnection(
             service.operationId,

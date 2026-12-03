@@ -15,6 +15,17 @@ export interface ProviderFailure {
   requestId: string | null;
   /** When a usage limit resets, if the provider said so (features/usage-limit-resend.md). */
   resetAt?: string;
+  /** What an outcome of unknown code is known to be, so a person can be told (llm-runtime.md). */
+  cause?: FailureCause;
+}
+export type FailureCause = 'connection_lost' | 'no_answer' | 'no_response';
+const CAUSES: readonly string[] = ['connection_lost', 'no_answer', 'no_response'];
+function causeOf(text: string): FailureCause | null {
+  if (/^(?:Connection error\.|(?:\w*Error: )?terminated)(?::|$)/i.test(text))
+    return 'connection_lost';
+  if (/^Stream ended without finish_reason$/i.test(text)) return 'no_answer';
+  if (/^Request timed out\./i.test(text)) return 'no_response';
+  return null;
 }
 // Pi turns a ChatGPT usage limit's `resets_at` into these words (openai-codex-responses.js).
 const CHATGPT_RESET = /Try again in ~(\d{1,6}) min\b/;
@@ -52,7 +63,8 @@ export function providerFailure(
         (typeof value.requestId === 'string' && /^[\w:.-]{1,200}$/.test(value.requestId))) &&
       (value.resetAt === undefined ||
         (typeof value.resetAt === 'string' &&
-          new Date(Date.parse(value.resetAt)).toISOString() === value.resetAt))
+          new Date(Date.parse(value.resetAt)).toISOString() === value.resetAt)) &&
+      (value.cause === undefined || (value.code === 'UNKNOWN' && CAUSES.includes(value.cause)))
     )
       return {
         code: value.code,
@@ -60,6 +72,7 @@ export function providerFailure(
         retryAfterMs: value.retryAfterMs,
         requestId: value.requestId,
         ...(value.resetAt ? { resetAt: value.resetAt } : {}),
+        ...(value.cause ? { cause: value.cause } : {}),
       };
   } catch {
     /* Raw provider errors are classified without retaining their text. */
@@ -107,12 +120,14 @@ export function providerFailure(
     minutes !== undefined ? Number(minutes) * 60_000 : null,
   ].filter((value) => value !== null);
   const resetMs = code === 'QUOTA' && stated.length ? Math.max(...stated) : null;
+  const cause = code === 'UNKNOWN' ? causeOf(text) : null;
   return {
     code,
     status,
     retryAfterMs: Number.isFinite(retryAfterMs) ? retryAfterMs : null,
     requestId: requestId && /^[\w:.-]{1,200}$/.test(requestId) ? requestId : null,
     ...(resetMs !== null ? { resetAt: new Date(now + resetMs).toISOString() } : {}),
+    ...(cause ? { cause } : {}),
   };
 }
 export function retryDelay(

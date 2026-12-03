@@ -341,9 +341,7 @@ describe('headless exec and eval (roadmap Core-③)', () => {
           io(cwd, output),
         ),
       ).toBe(1);
-      expect(output).toEqual([
-        'Command failed. Check the input, workspace, port and local model setup.',
-      ]);
+      expect(output).toEqual([`Unknown option ${flags[0]}. See corral --help.`]);
     }
   });
   const io = (cwd: string, output: string[]) => ({

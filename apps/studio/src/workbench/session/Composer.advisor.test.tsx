@@ -628,7 +628,7 @@ describe('when the setting is not known', () => {
   });
 });
 
-// glossary.md, "설명이 붙는 용어": the tool line's Corral choice and Advisor button explain their
+// glossary.md, "Terms with an explanation": the tool line's Corral choice and Advisor button explain their
 // terms in their tooltips, keep their names, and the composer has no term icon.
 describe('the terms on the tool line', () => {
   const chip = (f: Awaited<ReturnType<typeof mount>>) =>

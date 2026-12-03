@@ -610,6 +610,19 @@ it('keeps the reason New schedule is disabled after a failed read, and never cla
   expect(button('New schedule').disabled).toBe(false);
 });
 
+it('says one reason once when the schedules and the conversations fail alike, and retries both', async () => {
+  fixture.services.repository.listProjects.mockRejectedValueOnce(new Error('Server offline'));
+  fixture.api.list.mockRejectedValueOnce(new Error('Server offline'));
+  await page();
+  const alerts = [...container.querySelectorAll('[role="alert"]')];
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]?.textContent).toContain('Server offline');
+  await click(button(messages.Schedules.retry));
+  await settle();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(button('New schedule').disabled).toBe(false);
+});
+
 const form = () => container.querySelector<HTMLFormElement>('form');
 const refused = (message: string, status: number, code?: string) =>
   Object.assign(new Error(message), { status, ...(code ? { code } : {}) });

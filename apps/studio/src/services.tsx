@@ -46,6 +46,7 @@ import type {} from './desktop.tsx';
 import { createRunSessions } from './runSessions.ts';
 import { createDemoRuntime } from './runtime.ts';
 import { sessionFetch } from './sessionConnection.ts';
+import { showDefaultTitles } from './workbench/defaultTitle.ts';
 
 // App-wide services. Studio served by the local server talks to it (saved Corrals, persistent
 // runs); opened any other way it runs the in-browser runtime with simulated agents.
@@ -61,6 +62,7 @@ export interface StudioServices {
    * request would be refused while something else works in the copy is wrong there.
    */
   sharedDevelopment?: boolean;
+  leaveDemo?: () => void;
   /** The server's path search engine now; the browser demo has only the built-in one. */
   pathEngine?: () => Promise<PathEngineStatus>;
   workspaceId?: string;
@@ -185,7 +187,7 @@ export async function createStudioServices(): Promise<StudioServices> {
     const choices = await modesApi.read().catch(() => ({ modes: {} }));
     let modeWrite: Promise<void> = Promise.resolve();
     const runs = createRunSessions(transport, recovery);
-    const repository = new RestCorralRepository(http);
+    const repository = showDefaultTitles(new RestCorralRepository(http));
     return {
       mode: 'server',
       serverVersion: health.version,
@@ -236,10 +238,12 @@ export async function createStudioServices(): Promise<StudioServices> {
     };
   }
   const { store, persistent } = browserStore(window.location.pathname === '/demo');
-  const repository = createKeyValueCorralRepository(store, {
-    clock: systemClock,
-    newCorralId,
-  });
+  const repository = showDefaultTitles(
+    createKeyValueCorralRepository(store, {
+      clock: systemClock,
+      newCorralId,
+    }),
+  );
   const { transport, workspace, readHistory, armGuidePause } = createDemoRuntime(repository);
   const runs = createRunSessions(transport);
   // The demo's agents are simulated, so the local rule chooses and no model is called.
@@ -263,6 +267,7 @@ export async function createStudioServices(): Promise<StudioServices> {
   });
   return {
     mode: 'browser',
+    ...(servedByLocalServer() ? { leaveDemo: () => window.location.assign('/') } : {}),
     terminals: null,
     sessionDeletion: null,
     persistent,

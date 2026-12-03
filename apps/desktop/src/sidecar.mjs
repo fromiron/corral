@@ -5,11 +5,13 @@ import {
   defaultLocalIntelligence,
   loadFff,
   startCorralServer,
+  startupProblem,
 } from '@corral/server';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { ScriptedAgentAdapter, simulatedReply } from '@corral/testkit';
 
 // IPC is the only place the bootstrap capability leaves this process. Never print it.
-const [workspace, staticDir, port = '0', mockOnly = 'false', worktreeRoot] = process.argv.slice(2);
+const [workspace, staticDir, port = '0', mockOnly = 'false', worktreeRoot, version] =
+  process.argv.slice(2);
 let server;
 let stopping = false;
 let cleanupFailed = false;
@@ -27,9 +29,13 @@ const options = {
   worktreeRoot,
   host: '127.0.0.1',
   allowSharedDevelopment: true,
+  ...(version ? { version } : {}),
   port: Number(port),
   agents: new ScriptedAgentAdapter({
     turns: 2,
+    simulated: true,
+    reply: simulatedReply,
+    appendNotes: false,
     // Desktop smoke runs need a live request while they open the run controls.
     beforeReply: () => new Promise((done) => setTimeout(done, mockOnly === 'true' ? 1500 : 300)),
   }),
@@ -41,7 +47,7 @@ try {
   try {
     server = await startCorralServer(options);
   } catch (error) {
-    if (error?.code !== 'EADDRINUSE' || !options.port) throw error;
+    if (startupProblem(error).kind !== 'port_in_use' || !options.port) throw error;
     server = await startCorralServer({ ...options, port: 0 });
   }
   const git = await promisify(execFile)('git', ['--version'], {
@@ -63,7 +69,7 @@ try {
   send({
     type: 'failed',
     cleanupFailed,
-    reason: 'The workspace could not be opened. It may be in use, inaccessible, or incompatible.',
+    problem: startupProblem(error),
   });
   if (!cleanupFailed) {
     process.exitCode = 1;

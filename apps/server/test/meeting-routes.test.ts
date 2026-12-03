@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MeetingView } from '@corral/contracts';
@@ -6,6 +7,7 @@ import { createLocalIntelligence } from '@corral/local-intelligence';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
+import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 it('uses the shared local selector through HTTP and preserves its choice on replay', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-meeting-selection-'));
@@ -388,5 +390,72 @@ it('continues a held mention chain over HTTP', async () => {
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('calls a participant by the model names the server shows for its profile', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-meeting-model-'));
+  await mkdir(join(root, '.corral'), { recursive: true });
+  writeFileSync(
+    join(root, '.corral', 'config.json'),
+    JSON.stringify({ schemaVersion: '0.1', modelProfiles: FAKE_PROFILES }),
+  );
+  const token = 'test-bootstrap-token-0123456789abcdef';
+  const configDir = mkdtempSync(join(tmpdir(), 'corral-meeting-model-config-'));
+  const fake = fakeOpenAI({ configDir });
+  const server = await startCorralServer({
+    workspace: root,
+    worktreeRoot: join(root, 'copies'),
+    port: 0,
+    bootstrapToken: token,
+    live: fake.live,
+    agents: new ScriptedAgentAdapter({ turns: 1, collaborate: false, appendNotes: false }),
+  });
+  try {
+    const login = await fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.url },
+      body: JSON.stringify({ token }),
+    });
+    const headers = {
+      cookie: (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '',
+      origin: server.url,
+      'content-type': 'application/json',
+      'x-corral-csrf': login.headers.get('x-corral-csrf') ?? '',
+    };
+    const post = (path: string, body: unknown) =>
+      fetch(`${server.url}/api/v1${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+    const { session } = await (
+      await post('/sessions', {
+        projectId: 'default',
+        title: 'Dinner',
+        meeting: {
+          version: 1,
+          participants: [
+            { participantId: 'sol', name: '솔', prompt: '', modelProfile: 'model-a' },
+            { participantId: 'luna', name: '루나', prompt: '', modelProfile: 'model-b' },
+          ],
+          secretary: { modelProfile: 'model-a' },
+        },
+      })
+    ).json();
+    const path = `/sessions/${session.sessionId}/meeting/rounds`;
+    const send = (commandId: string, text: string) =>
+      post(path, { commandId, kind: 'message', mode: 'mock', text });
+    const byId = await send('by_id', '@gpt-test-b 어떻게 생각해?');
+    expect(byId.ok).toBe(true);
+    const byName = await send('by_name', 'Test A, 어떻게 생각해?');
+    expect(byName.ok).toBe(true);
+    const view: MeetingView = (await byName.json()).view;
+    expect(view.rounds.map(({ kind, participantIds }) => ({ kind, participantIds }))).toEqual([
+      { kind: 'mention', participantIds: ['luna'] },
+      { kind: 'all', participantIds: ['sol'] },
+    ]);
+    expect(view.rounds[1]!.selection).toEqual({ strategy: 'address', reason: 'addressed' });
+    expect((await send('by_part', '@Test 어떻게 생각해?')).status).toBe(400);
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(configDir, { recursive: true, force: true });
   }
 });

@@ -78,16 +78,40 @@ test('project session list distinguishes and archives empty sessions', async ({ 
   await expect(empty.getByRole('button', { name: /^Restore conversation: / })).toBeVisible();
 });
 
+test('an unnamed browser conversation follows the selected language after reload', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await newConversation(page);
+  const link = page.getByTestId('app-sidebar').locator(`a[href="${new URL(page.url()).pathname}"]`);
+  await expect(link).toContainText('New conversation');
+  await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
+  await page.reload();
+  await expect(link).toContainText('새 대화');
+});
+
 test('sidebar session links remain keyboard reachable and row menu returns focus', async ({
   page,
 }) => {
   await page.goto('/');
   await newConversation(page);
   const firstUrl = page.url();
-  await page
+  const newFromSidebar = page
     .getByTestId('app-sidebar')
-    .getByRole('link', { name: 'New conversation', exact: true })
+    .getByRole('link', { name: 'New conversation', exact: true });
+  // An empty conversation is opened again instead of a second one (workbench.md 기본 입구).
+  await newFromSidebar.click();
+  await expect(page).toHaveURL(firstUrl);
+  await page
+    .getByRole('banner')
+    .getByRole('button', { name: /Actions for/ })
     .click();
+  await page.getByRole('menuitem', { name: 'Rename conversation', exact: true }).click();
+  const rename = page.getByTestId('rename-session-dialog');
+  await rename.getByRole('textbox', { name: 'Conversation title' }).fill('Named first');
+  await rename.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(rename).toBeHidden();
+  await newFromSidebar.click();
   await expect(page).not.toHaveURL(firstUrl);
   await expect(requestBox(page)).toBeVisible();
   await page.goto('/');

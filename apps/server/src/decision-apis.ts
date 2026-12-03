@@ -17,6 +17,7 @@ import {
 } from '@corral/contracts';
 import type { CredentialStore } from '@earendil-works/pi-ai';
 import { z } from 'zod';
+import { credentialsDamage } from './startup-errors.ts';
 
 // Decision-only APIs (docs/specs/features/decision-apis.md), each one a Manual effort routing
 // engine. An API sees only the frame's state and the fixed question. Keys live in the user's
@@ -373,7 +374,10 @@ export class DecisionApiJudge {
 }
 
 async function readKey(credentials: CredentialStore, id: DecisionApiId) {
-  const stored = await credentials.read(credentialId(id));
+  const stored = await credentials.read(credentialId(id)).catch((error: unknown) => {
+    if (credentialsDamage(error)) return undefined;
+    throw error;
+  });
   return stored?.type === 'api_key' && stored.key ? stored.key : null;
 }
 

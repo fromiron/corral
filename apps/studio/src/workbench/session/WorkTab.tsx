@@ -228,6 +228,7 @@ export function WorkTab({
                   resendDropped={placement.resendDropped.get(entry.entryId)}
                   runsListed={runsListed}
                   arriving={Boolean(entry.runId && arriving.has(entry.runId))}
+                  superseded={placement.superseded.has(entry.entryId)}
                 />
               ),
             })),

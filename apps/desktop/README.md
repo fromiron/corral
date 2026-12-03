@@ -72,6 +72,19 @@ workspace. Native dialogs use deterministic test answers; the actual app lifecyc
 workspace, model credentials or paid model calls. An AppImage may need FUSE 2; environments
 without FUSE can use its standard `--appimage-extract-and-run` mode.
 
+[`aur/`](aur/PKGBUILD) holds the Arch Linux package `corral-desktop-bin`: the files of its AUR
+Git repository. It installs a published release's AppImage unpacked into `/opt/corral-desktop`,
+so FUSE is not needed. The command is `corral-desktop` because the AUR's `corral` is the Pony
+package manager; the menu entry keeps `corral.desktop`, the `desktopName` the app declares.
+`pkgver` is the release version without its hyphen (`0.0.1alpha.1`), which pacman sorts before
+`0.0.1`. Before a release is published, build it from a folder that already holds the AppImage
+and smoke-test the unpacked app:
+
+```sh
+cd apps/desktop/aur
+SRCDEST=<folder with the AppImage> makepkg -f
+```
+
 The normal app workspace starts under Electron's per-user app data directory. Settings can
 open an existing workspace explicitly; changing it does not copy, move or delete existing
 data. There is one desktop instance per app data directory and a separate server ownership

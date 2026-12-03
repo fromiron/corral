@@ -535,8 +535,11 @@ export function textOf(message: AssistantMessage): string {
 }
 
 export function settledFailure(text: string) {
-  const { code, status, resetAt } = providerFailure(text);
-  return { error: safe(text), failure: { code, status, resetAt: resetAt ?? null } };
+  const { code, status, resetAt, cause } = providerFailure(text);
+  return {
+    error: safe(text),
+    failure: { code, status, resetAt: resetAt ?? null, ...(cause ? { cause } : {}) },
+  };
 }
 
 /** Provider errors can echo request details; keep a short message without credentials. */

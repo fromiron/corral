@@ -13,6 +13,8 @@ pnpm release:gate
 
 gate는 순서대로 의존성 버전·Node/peer 호환성, contracts:check, lint, typecheck, unit/contract/integration/Storybook axe, release policy self-test, production build, 전체 브라우저 E2E(키보드·IME 포함), production 정적 데모의 Chromium/Firefox 핵심 흐름, 고정 부하 성능, 라이선스/SBOM을 실행한다. 실패한 단계에서 멈추며 `test-results/release/evidence.json`에 단계별 결과와 시각을 남긴다. green 결과를 만들려고 retry하지 않는다.
 
+`pnpm release:gate --core`는 브라우저 E2E, 정적 데모, 성능 단계를 빼고 나머지만 실행한다. 이 증거는 그 단계들만 통과했음을 보이며, 모든 단계를 요구하는 `release:check`로는 출시 준비가 되지 않는다.
+
 
 ## 현재 후보와 live 결과
 
@@ -42,25 +44,35 @@ prerelease는 안정 버전이나 MIT 라이선스만으로 승인되지 않는�
 
 형식 근거: [pnpm 10 licenses](https://pnpm.io/10.x/cli/licenses), [SPDX 2.3](https://spdx.github.io/spdx-spec/v2.3.1/). 새 의존성 없이 설치된 pnpm 10.34.9의 JSON 출력과 표준 SPDX package inventory를 사용한다. SPDX 프로젝트의 2.3 공식 JSON Schema(CC-BY-3.0, 원본 LICENSE 동봉)를 `tools/release/spdx.schema.json`에 고정하고 루트 개발 의존성 ajv로 매번 생성 결과를 검증한다.
 
-`.github/workflows/release.yml`은 수동 실행 또는 버전 태그에서 같은 결정적 gate를 실행하고 inventory·측정 JSON·CPU profile·flamegraph를 보관한다. Playwright trace는 로컬 진단용이며 소스 경로를 포함할 수 있어 공개 artifact에 자동 업로드하지 않는다. 이 workflow는 live 증명이나 공개 릴리스를 발행하지 않는다.
+`.github/workflows/release.yml`은 수동 실행 때, 그리고 아래 **Desktop release**가 버전 태그에서 부를 때 `--core` gate를 실행하고 그 증거와 inventory를 보관한다. GitHub의 4코어 러너는 로컬보다 몇 배 느려서 브라우저 E2E의 타이밍과 성능 예산을 그 위에서 판정하지 않는다. 이 셋은 릴리스 담당자가 로컬에서 전체 gate로 돌린다. Playwright trace는 로컬 진단용이며 소스 경로를 포함할 수 있어 공개 artifact에 자동 업로드하지 않는다. 이 workflow는 live 증명이나 공개 릴리스를 발행하지 않는다.
 
 
 ## Windows x64 배포 후보
 
-GitHub Actions의 **Windows x64 distribution**은 Markdown만 바꾼 경우를 제외한 PR, 수동 실행, `v*` 태그에서 동작한다. Windows 러너에서 같은 소스로 사용자별 NSIS 설치형과 포터블 EXE를 만든다. 포터블은 직접 실행하고, 설치형은 현재 사용자로 설치한 뒤 설치된 앱을 실행한다. 두 앱에서 Studio 설정을 열고 정상 종료를 확인한다. 설치형은 제거한 뒤 실행 파일과 프로그램 제거 등록이 사라졌는지도 확인한다.
+GitHub Actions의 **Windows x64 distribution**은 `main`으로 가는 릴리스 PR(Markdown만 바꾼 경우 제외), 수동 실행, `v*` 태그에서 동작한다. `develop`으로 가는 PR에서는 빌드하지 않는다. Windows 러너에서 같은 소스로 사용자별 NSIS 설치형과 포터블 EXE를 만든다. 포터블은 직접 실행하고, 설치형은 현재 사용자로 설치한 뒤 설치된 앱을 실행한다. 두 앱에서 Studio 설정을 열고 정상 종료를 확인한다. 설치형은 제거한 뒤 실행 파일과 프로그램 제거 등록이 사라졌는지도 확인한다.
 
 성공한 실행의 **Artifacts → corral-windows-x64**에서 `-setup.exe`와 `-portable.exe`를 함께 내려받는다. 이 단계의 결과는 미서명 배포 후보다. 공개 배포와 업데이트 채널의 서명 절차는 [Desktop 안내](../../apps/desktop/README.md)를 따른다.
 
 ## Linux x64 배포 후보
 
-GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(Markdown만 바꾼 경우를 제외한 PR, 수동 실행, `v*` 태그)에서 동작한다. Ubuntu 러너에서 같은 소스로 AppImage를 만들고, 가상 디스플레이에서 새 프로필로 실행해 Studio 설정을 열고 정상 종료를 확인한다.
+GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(`main`으로 가는 릴리스 PR, 수동 실행, `v*` 태그)에서 동작한다. Ubuntu 러너에서 같은 소스로 AppImage를 만들고, 가상 디스플레이에서 새 프로필로 실행해 Studio 설정을 열고 정상 종료를 확인한다.
 
 성공한 실행의 **Artifacts → corral-linux-x64**에서 `-x86_64.AppImage`를 내려받는다. 이 단계의 결과도 미서명 배포 후보다.
 
 ## 데스크톱 릴리스
 
-`v*` 태그를 push하면 **Desktop release**가 위의 두 배포 워크플로를 그대로 불러 태그의 소스로 빌드하고 검증한다. 둘 다 통과하면 설치형·포터블 EXE와 AppImage, 그 체크섬 `SHA256SUMS.txt`를 첨부한 GitHub **draft prerelease**를 만든다.
+`v*` 태그를 push하면 **Desktop release**가 결정적 gate(`release.yml`)와 위의 두 배포 워크플로를 그대로 불러 태그의 소스로 검증하고 빌드한다. 셋 다 통과하면 설치형·포터블 EXE와 AppImage, 그 체크섬 `SHA256SUMS.txt`를 첨부한 GitHub **draft prerelease**를 만든다.
 
 - 태그는 `v` 뒤에 `apps/desktop/package.json`의 버전을 그대로 쓴다(예: `v0.0.1-alpha.1`). 배포 파일 이름이 태그의 버전과 맞지 않으면 draft를 만들지 않는다.
 - draft는 공개되지 않는다. 릴리스 담당자가 파일과 노트를 확인한 뒤 GitHub에서 직접 Publish한다.
-- 같은 태그는 `.github/workflows/release.yml`의 결정적 gate도 시작한다. draft는 그 결과를 기다리지 않는다.
+- gate나 배포 워크플로 가운데 하나라도 실패하면 draft를 만들지 않는다.
+- draft의 노트는 워크플로가 쓴다: 자동 업데이트가 없다는 것, Windows SmartScreen의 **More info → Run anyway**, AppImage의 `chmod +x`와 FUSE 2(`libfuse2`) 또는 `--appimage-extract-and-run`.
+
+## AUR 패키지
+
+Arch Linux용 `corral-desktop-bin`은 Publish한 릴리스의 AppImage를 내려받아 설치한다. 패키지 파일은 [`apps/desktop/aur`](../../apps/desktop/aur/PKGBUILD)에 있고, 같은 파일을 AUR 저장소 `ssh://aur@aur.archlinux.org/corral-desktop-bin.git`에도 올린다. 릴리스를 Publish한 뒤 순서대로 갱신한다.
+
+1. `PKGBUILD`의 `_tag`를 새 태그로, `pkgver`를 태그에서 `v`와 `-`를 뺀 값(`v0.0.1-alpha.1` → `0.0.1alpha.1`)으로, `pkgrel`을 1로 바꾼다.
+2. `updpkgsums`(pacman-contrib)로 sha256을 갱신한다. AppImage 값이 릴리스의 `SHA256SUMS.txt`와 같은지 확인한다.
+3. `makepkg -f`로 빌드한다. `makepkg --printsrcinfo > .SRCINFO`로 `.SRCINFO`를 다시 만든다.
+4. 이 저장소에 커밋한 뒤 `PKGBUILD`, `.SRCINFO`, `corral.desktop`을 AUR 저장소에 push한다.

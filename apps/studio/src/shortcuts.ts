@@ -88,6 +88,14 @@ export const LOCAL_KEYS = [
 
 /** Shortcuts that work while the focus is in a text field (the composer, an input). */
 const WHILE_TYPING: readonly ShortcutId[] = ['palette', 'help', 'composer.focus', 'run.stop'];
+const COMPOSER_ALSO_HEARS: readonly ShortcutId[] = [
+  'view.sidebar',
+  'session.new',
+  'session.jump',
+  'settings',
+  'nav.back',
+  'nav.forward',
+];
 
 /**
  * Whether a shortcut acts while the focus is in a text field. The dock's key also acts in a
@@ -96,6 +104,7 @@ const WHILE_TYPING: readonly ShortcutId[] = ['palette', 'help', 'composer.focus'
  */
 export function passesTyping(id: ShortcutId, target: Element | null): boolean {
   if (WHILE_TYPING.includes(id)) return true;
+  if (COMPOSER_ALSO_HEARS.includes(id) && target?.closest('[data-composer-input]')) return true;
   return id === 'view.dock' && Boolean(target?.closest('[data-terminal-screen]'));
 }
 

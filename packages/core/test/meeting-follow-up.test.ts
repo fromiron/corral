@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { followsUp } from '../src/meeting-follow-up.ts';
+
+describe('a message that follows up on the last answer', () => {
+  it.each([
+    '왜?',
+    '왜요?',
+    '어째서?',
+    '어떻게?',
+    '진짜?',
+    '그래서?',
+    '왜 그렇게 생각해?',
+    '자세히 알려줘',
+    '좀 더 자세히',
+    '더 알려줘',
+    '구체적으로 말해줘',
+    '예시 들어줘',
+    '그거 맛있어?',
+    '그건 어디서 팔아?',
+    '그중에 뭐가 제일 나아?',
+    '방금 말한 거 다시 말해줘',
+    '아까 그 메뉴 이름이 뭐였지?',
+    'why?',
+    'Why not?',
+    'how so?',
+    'Really?',
+    'more details please',
+    'can you elaborate?',
+    'tell me more',
+    'that sounds good, where?',
+    'It is spicy?',
+    'those are expensive?',
+    'なぜ？',
+    'どうして？',
+    'もう少し詳しく',
+    '詳しく教えて',
+    '具体的には？',
+    'それはどこで買える？',
+    'さっきのメニューは？',
+  ])('%s', (text) => {
+    expect(followsUp(text)).toBe(true);
+  });
+
+  it.each([
+    '저녁 메뉴는 뭐가 좋을까?',
+    '다른 메뉴는?',
+    '디저트는?',
+    '왜 하늘은 파래?',
+    '더 맛있는 거 없어?',
+    'What about dessert?',
+    'Is it going to rain tomorrow?',
+    'Why is the sky blue?',
+    'This weekend, where should we go?',
+    '明日の天気は？',
+    'なぜ空は青いの？',
+    'ルナどう思う？',
+  ])('%s is a new question', (text) => {
+    expect(followsUp(text)).toBe(false);
+  });
+});

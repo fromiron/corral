@@ -877,3 +877,21 @@ export async function importTeam(page: Page, definition: unknown, delay?: number
   });
   await expect(page).toHaveURL(/\/corrals\/[^/]+\/edit$/);
 }
+
+// Playwright's own dispatchEvent crashes Firefox on Studio's text fields; the same event built in the page does not.
+export const dispatchInPage = (
+  target: Locator,
+  type: 'keydown' | 'compositionstart' | 'compositionupdate' | 'compositionend',
+  init: { key?: string; code?: string; keyCode?: number; isComposing?: boolean; data?: string },
+) =>
+  target.evaluate(
+    (element, [eventType, eventInit]) => {
+      const options = { bubbles: true, cancelable: true, composed: true, ...eventInit };
+      element.dispatchEvent(
+        eventType === 'keydown'
+          ? new KeyboardEvent(eventType, options)
+          : new CompositionEvent(eventType, options),
+      );
+    },
+    [type, init] as const,
+  );

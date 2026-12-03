@@ -19,14 +19,26 @@
 
 ## Corral이 하는 일
 
-- **요청으로 시작한다.** 대화를 열 때 팀·템플릿·폴더를 먼저 고르지 않아도 된다. 작업에 팀이 필요하면 저장해 둔 팀, *Corral*을 고른다.
+- **요청으로 시작한다.** 대화를 열 때 팀·템플릿·폴더를 먼저 고르지 않아도 된다. 작업에 팀이 필요하면 [Corral](#용어)을 고른다.
 - **팀을 그래프로 설계한다.** 단계·Loop·검증 판정·최종 결과를 흐름 그래프에 놓고 직접 고치거나, 목표를 적어 AI로 초안을 만든다. 기능 구현, 버그 수정, 리팩터링, 성능 개선, 반증 리뷰, 기술 결정, 조사 템플릿이 있다.
-- **Reins로 실행을 조율한다.** 실행을 일시정지·재개·중지하고, 단계 하나를 취소하거나 다시 시작한다. 메시지는 진행 중인 단계에 합류하거나, 끼어들거나, 다음 요청으로 기다리게 보낸다.
-- **파일은 Paddock에서 바꾼다.** 파일을 고치는 실행은 원본 폴더가 아니라 프로젝트의 격리된 Git worktree인 Paddock에서 일한다. 거기서 변경을 검토한 뒤 커밋·푸시하거나, 로그인해 둔 GitHub CLI로 풀 리퀘스트를 연다.
+- **[Reins](#용어)로 실행을 조율한다.** 실행을 일시정지·재개·중지하고, 단계 하나를 취소하거나 다시 시작한다. 메시지는 진행 중인 단계에 합류하거나, 끼어들거나, 다음 요청으로 기다리게 보낸다.
+- **파일은 [Paddock](#용어)에서 바꾼다.** 파일을 고치는 실행은 원본 폴더가 아니라 Paddock에서 일한다. 거기서 변경을 검토한 뒤 커밋·푸시하거나, 로그인해 둔 GitHub CLI로 풀 리퀘스트를 연다.
 - **도구는 대화 옆에 둔다.** 패널에서 주석을 달 수 있는 브라우저 탭, 파일, 변경, 결과를 열고, 아래 도크에서 터미널을 쓴다.
 - **모델은 직접 연결한다.** 구독으로 로그인하거나(ChatGPT, Claude, GitHub Copilot 등), API 키를 넣거나, Ollama·LM Studio·OpenRouter 같은 OpenAI 호환 엔드포인트를 쓴다. 자격 증명은 작업 공간 밖의 사용자 설정 폴더에만 저장한다.
 
 ![기능 구현 템플릿의 흐름 그래프](docs/assets/readme/flow-graph.ko.png)
+
+## 용어
+
+Corral은 몇몇 부분에 이름을 지어 부른다. 화면 용어 전체는 [용어집](docs/specs/glossary.md)에 있다.
+
+- **Corral**: 저장해 두고 다시 쓰는 팀이다. 역할과 일이 넘어가는 순서를 담는다. 앱의 이름도 Corral이다.
+- **Reins**: 진행 중인 실행을 다루는 조작이다. 지시를 보내고, 일시정지·재개·중지하고, 단계 하나를 취소하거나 다시 시작한다.
+- **Paddock**: 대화마다 따로 두는 프로젝트 사본(Git worktree)이다. 실행이 원본 폴더를 건드리지 않고 파일을 바꾼다.
+- **Harness**: 역할이 쓰는 스킬·확장·도구를 한 묶음으로 저장한 것이다.
+- **Outrider**: 다른 역할의 일을 지켜보다가 조언하는 역할이다. 일을 직접 하지는 않는다.
+- **Pi**: Corral이 각 역할을 실행하는 오픈 소스 에이전트 런타임([earendil-works/pi](https://github.com/earendil-works/pi))이다. **연결 추가**에 나오는 공급자가 Pi의 공급자다.
+- **D&D**: 단계를 직접 놓고 잇는 드래그 앤 드롭 팀 편집기다. 명세가 이 줄임말을 쓴다.
 
 ## 내려받기
 
@@ -54,9 +66,11 @@ AppImage는 FUSE 2(`libfuse2`, Ubuntu 24.04는 `libfuse2t64`)가 필요하다. �
 ## 처음 쓸 때
 
 1. Corral을 연다. 앱이 자체 로컬 서버를 띄우므로 Node.js는 필요 없다.
-2. **설정 → 모델**의 **연결** 탭에서 **연결 추가**를 누른다. 연결 방법별 안내는 [모델 연결](docs/guides/models.md)에 있다.
+2. **설정 → 모델**의 **연결** 탭에서 **연결 추가**를 누른다. 연결 방법별 안내는 [모델 연결](docs/guides/models.ko.md)에 있다.
 3. **새 대화**를 열고 요청을 적는다. 팀으로 일하려면 **라이브러리 → 템플릿**에서 템플릿으로 대화를 시작한다.
-4. 실행이 파일을 바꾸게 하려면 프로젝트에 Git 저장소인 원본 폴더를 연결하고, 대화의 **변경** 탭에서 **Paddock 준비**를 누른다. Git은 따로 설치한다.
+4. 실행이 파일을 바꾸게 하려면 대화의 **변경** 탭에서 **Paddock 준비**를 누른다. 그러면 열리는 준비 화면이 다음 단계를 하나씩 보인다: 프로젝트 원본 폴더 연결, 신뢰, Paddock 만들기 순서다. Paddock은 Git 저장소에서만 만들고, Git은 따로 설치한다.
+
+단계별 안내는 [빠른 시작(영문)](docs/guides/quickstart.md)에 있다.
 
 ![라이브러리의 팀 템플릿](docs/assets/readme/templates.ko.png)
 
@@ -69,7 +83,12 @@ AppImage는 FUSE 2(`libfuse2`, Ubuntu 24.04는 `libfuse2t64`)가 필요하다. �
 
 ## 소스에서 빌드
 
-Node 26.x(26.13.1 이상, CI는 [`.node-version`](.node-version)의 버전)와 pnpm 10.34.9이 필요하다. Desktop 패키지는 Rust 도구(`cargo`)도 필요하다.
+필요한 것:
+
+- **Node 26.13.1 이상의 26.x.** CI는 [`.node-version`](.node-version)의 버전을 쓴다. [fnm](https://github.com/Schniz/fnm)이면 저장소에서 `fnm install`, 이어서 `fnm use`를 실행한다. 두 명령 모두 그 파일을 읽는다. [nvm](https://github.com/nvm-sh/nvm)이면 `nvm install 26.13.1`을 실행한다.
+- **pnpm 10.34.9.** Node 26에는 Corepack이 없으므로 `npm install -g pnpm@10.34.9`로 설치한다.
+- **Linux에서는 Python 3, `make`, C++ 컴파일러**(`g++` 등). 터미널 패키지 `node-pty`는 Linux용 미리 빌드한 바이너리가 없어서 `pnpm install`이 node-gyp로 컴파일한다. Windows와 macOS는 미리 빌드한 바이너리를 쓴다. `pnpm install`이 `node-pty`에서 멈추면 이 도구를 설치하고 다시 실행한다. 설치가 끝나기 전에는 `pnpm dev`가 `vite: not found`로 실패한다.
+- **Rust 도구(`cargo`)**는 Desktop 패키지에만 필요하다.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -98,7 +117,7 @@ pnpm release:gate  # 릴리스 후보가 통과해야 하는 전체 검사
 
 ## 문서
 
-Corral은 명세 우선으로 개발한다. 제품 동작의 정본은 [`docs/specs`](docs/specs/README.md)다. 개발 에이전트는 [공통 작업 규칙](AGENTS.md)부터 읽는다.
+Corral은 명세 우선으로 개발한다. 제품 동작의 정본은 [`docs/specs`](docs/specs/README.md)다. 기여자는 [CONTRIBUTING.md](CONTRIBUTING.md)(영문)부터, 개발 에이전트는 [공통 작업 규칙](AGENTS.md)부터 읽는다.
 
 | 질문 | 읽을 문서 |
 |---|---|

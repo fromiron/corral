@@ -599,6 +599,17 @@ it('does not repeat a failed Paddock read its host already says, and says the or
   expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('Git.unavailable');
 });
 
+it('with no source folder linked, the view says nothing of Git it could not read: the copy setup above names the step', async () => {
+  const gitStatus = vi.fn(async (): Promise<GitStatus> => {
+    throw new ApiError(404, 'TARGET_NOT_FOUND', 'this project has no folder');
+  });
+  const f = await mount({ gitStatus, binding: async () => null, worktree: async () => null });
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(f.container.querySelector('[role=combobox]')?.textContent).toContain('Git.projectSource');
+  expect(f.container.querySelector('[role="alert"]')).toBeNull();
+  expect(f.container.querySelector('[role="status"]')).toBeNull();
+});
+
 it('tells its host when the person refreshes', async () => {
   sessionStorage.clear();
   documents.value = {};

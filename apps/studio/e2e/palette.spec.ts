@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openFlowGraph } from './workbench.ts';
+import { dispatchInPage, openFlowGraph } from './workbench.ts';
 
 // Command palette, shortcut help and the workspace template gallery (roadmap UX-A5).
 
@@ -47,13 +47,9 @@ test('the palette closes with Escape, and an IME composition Enter does not run 
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   const input = palette.getByRole('combobox', { name: 'Search commands' });
-  await input.fill('새 코럴');
-  await input.dispatchEvent('keydown', {
-    key: 'Enter',
-    isComposing: true,
-    keyCode: 229,
-    bubbles: true,
-  });
+  await input.fill('research team');
+  await expect(palette.getByRole('option').first()).toHaveText(/Research team/);
+  await dispatchInPage(input, 'keydown', { key: 'Enter', isComposing: true, keyCode: 229 });
   await expect(page).toHaveURL(before);
   await expect(palette).toBeVisible();
   await input.press('Escape');

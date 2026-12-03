@@ -16,7 +16,7 @@ import { refusalKind } from '../../refusal.ts';
 import { TerminalWriterNotice } from '../../TerminalWriterNotice.tsx';
 import { TextAttachmentPicker } from '../../TextAttachments.tsx';
 import type { RoleModel } from '../../useModels.ts';
-import { START_ITEMS_MAX, startItemsOver } from './availability.ts';
+import { requestTextCount, START_ITEMS_MAX, startItemsOver } from './availability.ts';
 import type { Refusal } from './send.ts';
 import type { ComposerDraftState } from './useComposerDraft.ts';
 
@@ -24,7 +24,15 @@ import type { ComposerDraftState } from './useComposerDraft.ts';
 // attachments the request carries, and where it goes.
 
 /** Connect the models, or try the demo instead. */
-function ConnectModels({ testId, title }: { testId: string; title: string }) {
+function ConnectModels({
+  testId,
+  title,
+  connectRef,
+}: {
+  testId: string;
+  title: string;
+  connectRef?: RefObject<HTMLButtonElement | null>;
+}) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
   const navigation = useSettingsNavigation();
@@ -32,8 +40,10 @@ function ConnectModels({ testId, title }: { testId: string; title: string }) {
     <Banner data-testid={testId} status="warning" contrast="high">
       <BannerTitle>{title}</BannerTitle>
       <BannerActions>
-        <Button render={<Link {...navigation.link('models')} />}>{tc('models.connect')}</Button>
-        <Button variant="tertiary" render={<a href="/demo" target="_blank" rel="noreferrer" />}>
+        <Button ref={connectRef} render={<Link {...navigation.link('models')} />}>
+          {tc('models.connect')}
+        </Button>
+        <Button variant="tertiary" render={<a href="/demo" />}>
           {t('tryDemo')}
         </Button>
       </BannerActions>
@@ -48,6 +58,7 @@ export function ComposerNotices({
   onChooseIntent,
   notReady,
   autoBlockedModel,
+  connectRef,
   missingTeam,
   refusal,
   onRetry,
@@ -70,6 +81,7 @@ export function ComposerNotices({
   notReady: RoleModel[];
   /** The auto model that is not connected; null when it is. */
   autoBlockedModel: string | null;
+  connectRef?: RefObject<HTMLButtonElement | null>;
   missingTeam: boolean;
   refusal: Refusal | null;
   onRetry: () => void;
@@ -93,6 +105,7 @@ export function ComposerNotices({
     | 'attachmentsBusy'
     | 'imagesBusy'
     | 'references'
+    | 'text'
   >;
   imageFiles: RefObject<HTMLInputElement | null>;
   textFiles: RefObject<HTMLInputElement | null>;
@@ -111,6 +124,7 @@ export function ComposerNotices({
   const plainImages = images.filter((image) => !shots.includes(image));
   const plainAttachments = attachments.filter((item) => !isNote(item));
   const overLimit = startItemsOver(intent, draft);
+  const count = requestTextCount(intent, draft.text);
   return (
     <>
       {intent !== 'steer' ? <TerminalWriterNotice sessionId={sessionId} /> : null}
@@ -129,6 +143,7 @@ export function ComposerNotices({
       {notReady.length ? (
         <ConnectModels
           testId="models-not-ready"
+          connectRef={connectRef}
           title={tc('models.notReady', {
             roles: notReady.map((r) => `${r.name} (${r.profileId})`).join(', '),
           })}
@@ -137,6 +152,7 @@ export function ComposerNotices({
       {autoBlockedModel !== null ? (
         <ConnectModels
           testId="models-not-ready"
+          connectRef={connectRef}
           title={t('autoNotReady', { model: autoBlockedModel })}
         />
       ) : null}
@@ -164,6 +180,15 @@ export function ComposerNotices({
       {overLimit > 0 ? (
         <p role="alert" data-testid="start-items-limit" className="text-caption text-danger">
           {tc('tooManyItems', { max: START_ITEMS_MAX, over: overLimit })}
+        </p>
+      ) : null}
+      {count ? (
+        <p
+          data-testid="request-text-count"
+          {...(count.over ? { role: 'status' } : {})}
+          className={`text-caption tabular-nums ${count.over ? 'text-danger' : 'text-muted-foreground'}`}
+        >
+          {count.over ? tc('textOver', count) : tc('textCount', count)}
         </p>
       ) : null}
       {missingChipCount ? (

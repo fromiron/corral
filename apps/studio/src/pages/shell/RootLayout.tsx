@@ -28,7 +28,7 @@ import { CommandLayer } from '../../CommandPalette.tsx';
 import { OPEN_PALETTE, useRegisterCommands } from '../../commandRegistry.ts';
 import { desktop, onTopbarDoubleClick } from '../../desktop.tsx';
 import { useServices } from '../../services.tsx';
-import { SESSION_MISSING } from '../../sessionConnection.ts';
+import { SESSION_MISSING, ServerUnreachable } from '../../sessionConnection.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
 import type { WorkspaceTemplateId } from '../../templates.ts';
@@ -470,7 +470,9 @@ export function ErrorView({ error }: ErrorComponentProps) {
       <h2 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
         {error instanceof ApiError && error.status === 429
           ? t('tooManyRequests')
-          : t('error', { message: error instanceof Error ? error.message : String(error) })}
+          : error instanceof ServerUnreachable
+            ? error.message
+            : t('error', { message: error instanceof Error ? error.message : String(error) })}
       </h2>
       <div className="flex gap-2">
         <Button variant="tertiary" size="compact" onClick={() => router.invalidate()}>
@@ -483,6 +485,19 @@ export function ErrorView({ error }: ErrorComponentProps) {
       </div>
     </main>
   );
+}
+
+export function PageErrorView(props: ErrorComponentProps) {
+  const t = useTranslations('Studio');
+  if (props.error instanceof ApiError && props.error.code === 'SESSION_INVALID')
+    return (
+      <main className="flex flex-col items-start gap-3 p-6">
+        <Button variant="secondary" onClick={() => window.location.reload()}>
+          {t('retryConnection')}
+        </Button>
+      </main>
+    );
+  return <ErrorView {...props} />;
 }
 
 /** Server mode without a session: nothing can be read, so say how to get one. */

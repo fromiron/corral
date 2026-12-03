@@ -174,7 +174,9 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     try {
       await page.getByRole('button', { name: 'Cancel team choice', exact: true }).click();
       await expect(page.getByTestId('refusal')).toHaveAttribute('data-kind', 'network');
-      await expect(page.getByTestId('refusal')).toContainText('Failed to fetch');
+      await expect(page.getByTestId('refusal')).toContainText(
+        'Corral could not connect to this server.',
+      );
     } finally {
       releaseWorker();
       releaseResponse();
@@ -252,7 +254,9 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     const runId = corral.server.coordinator.listRuns()[0]?.runId;
     try {
       await page.getByRole('button', { name: 'Cancel team choice', exact: true }).click();
-      await expect(page.getByRole('alert').filter({ hasText: 'Failed to fetch' })).toBeVisible();
+      await expect(
+        page.getByRole('alert').filter({ hasText: 'Corral could not connect to this server.' }),
+      ).toBeVisible();
     } finally {
       releaseWorker();
       releaseResponse();

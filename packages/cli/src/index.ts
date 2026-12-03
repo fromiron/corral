@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -17,6 +17,7 @@ import {
 } from '@corral/core';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { executeOnce, loadSuite, runSuite, summaryTable } from './exec.ts';
+import { CliError, readInput, readJson } from './input.ts';
 
 const terminal = (p: RunProjection) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status);
@@ -137,13 +138,27 @@ export async function watchRun(
 
 export interface CliIO {
   cwd: string;
+  defaultPort?: number;
   write(line: string): void;
   signal: AbortSignal;
   onLine?(listener: (line: string) => void): () => void;
 }
 
-const usage =
-  'corral dev [--demo] | validate <file> | run <file> [--input <brief>] [--watch] [--demo] | inspect <run-id> | inspect --archive <file> | export <run-id> [--redact | --private] | local-ai install|status [--data-dir <dir>] | exec <file|auto> [--model-profile <id>] [--effort <level>] [--input <brief>] [--answers <file>] [--demo] [--json] | eval <suite.json> [--demo] [--out <file>] | eval <coding-suite.json> --hashline-binary <fixture-driver> [--out <file>]';
+const usage = [
+  'Usage:',
+  '  corral dev [--demo] [--port <number>] [--workspace <dir>]',
+  '  corral validate <file>',
+  '  corral run <file> [--input <file> | --text <brief>] [--watch] [--demo] [--port <number>]',
+  '  corral inspect <run-id> | corral inspect --archive <file>',
+  '  corral export <run-id> [--redact | --private]',
+  '  corral local-ai install|status [--data-dir <dir>]',
+  '  corral exec <file|auto> [--input <file> | --text <brief>] [--model-profile <id>] [--effort <level>] [--answers <file>] [--demo] [--json]',
+  '  corral eval <suite.json> [--demo] [--out <file>]',
+  '  corral eval <coding-suite.json> --hashline-binary <fixture-driver> [--out <file>]',
+].join('\n');
+
+const DEFAULT_PORT = 4317;
+const GENERIC_FAILURE = 'Command failed. Check the input, workspace, port and local model setup.';
 
 export async function runCli(args: string[], io: CliIO): Promise<number> {
   let server: import('@corral/server').CorralServer | undefined;
@@ -156,11 +171,12 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         demo: { type: 'boolean', default: false },
         watch: { type: 'boolean', default: false },
         input: { type: 'string' },
+        text: { type: 'string' },
         answers: { type: 'string' },
         'model-profile': { type: 'string' },
         effort: { type: 'string' },
         workspace: { type: 'string' },
-        port: { type: 'string', default: '4317' },
+        port: { type: 'string' },
         static: { type: 'string' },
         redact: { type: 'boolean', default: false },
         private: { type: 'boolean', default: false },
@@ -186,8 +202,8 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       return 1;
     }
     if ((values['model-profile'] || values.effort) && !(command === 'exec' && target === 'auto'))
-      throw new Error(
-        'Model/effort options require exec auto; custom teams keep their own workflow',
+      throw new CliError(
+        '--model-profile and --effort need exec auto; custom teams keep their own workflow.',
       );
     if (command === 'local-ai') return await localAi(target, values['data-dir'], io);
     const workspace = resolve(io.cwd, values.workspace ?? '.');
@@ -202,7 +218,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
           const { evaluateCodingTools, hashlineFixtureDriver, HASHLINE_COMMIT } = await import(
             '@corral/server'
           );
-          const suite = CodingEvalSuite.parse(JSON.parse(readInput(resolve(io.cwd, target))));
+          const suite = CodingEvalSuite.parse(readJson(resolve(io.cwd, target), 'The suite'));
           const binary = resolve(io.cwd, values['hashline-binary']);
           const digest = createHash('sha256');
           for await (const chunk of createReadStream(binary)) digest.update(chunk);
@@ -251,6 +267,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
           writeFileSync(resolve(io.cwd, values.out), `${JSON.stringify(report, null, 2)}\n`);
         return report.summary.every((s) => s.runs > 0) ? 0 : 1;
       }
+      const brief = briefFrom(values, io.cwd);
       const autoChoice =
         target === 'auto'
           ? {
@@ -259,31 +276,32 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
                 ? {
                     reasoning: {
                       mode: 'fixed' as const,
-                      level: ReasoningLevel.parse(values.effort),
+                      level: effortLevel(values.effort),
                     },
                   }
                 : {}),
             }
           : undefined;
-      if (autoChoice && !values.input) throw new Error('exec auto requires --input <brief file>');
+      if (autoChoice && brief === undefined)
+        throw new CliError('exec auto needs --input <file> or --text <brief>.');
       const compiled = compileDefinition(
         autoChoice
           ? autoDefinition({
               id: 'cli_auto',
               template: 'single',
-              brief: readInput(resolve(io.cwd, values.input!)),
+              brief: brief ?? '',
               choice: autoChoice,
               fileTools: false,
             })
-          : JSON.parse(readInput(resolve(io.cwd, target))),
+          : readJson(resolve(io.cwd, target), 'The Corral file'),
       );
       if (!compiled.ok) {
         io.write(`Invalid Corral: ${compiled.diagnostics.map((d) => d.code).join(', ')}`);
         return 1;
       }
-      if (values.input) compiled.definition.input.brief = readInput(resolve(io.cwd, values.input));
+      if (brief !== undefined) compiled.definition.input.brief = brief;
       const answers = values.answers
-        ? UserAnswerFile.parse(JSON.parse(readInput(resolve(io.cwd, values.answers))))
+        ? UserAnswerFile.parse(readJson(resolve(io.cwd, values.answers), 'The --answers file'))
         : [];
       server = await startHeadless(values, workspace);
       const result = await executeOnce(
@@ -318,7 +336,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         io.write(usage);
         return 1;
       }
-      const compiled = compileDefinition(JSON.parse(readInput(resolve(io.cwd, target))));
+      const compiled = compileDefinition(readJson(resolve(io.cwd, target), 'The Corral file'));
       if (!compiled.ok) {
         io.write(`Invalid Corral: ${compiled.diagnostics.map((d) => d.code).join(', ')}`);
         return 1;
@@ -327,7 +345,8 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         io.write('Corral is valid.');
         return 0;
       }
-      if (values.input) compiled.definition.input.brief = readInput(resolve(io.cwd, values.input));
+      const brief = briefFrom(values, io.cwd);
+      if (brief !== undefined) compiled.definition.input.brief = brief;
       server = await startServer(values, workspace, io);
       if (io.signal.aborted) return 130;
       const transport = new InProcessTransport(server.coordinator);
@@ -368,11 +387,12 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
             commandId,
           });
       }
+      io.write('Corral stopped.');
       return 0;
     }
     if (command === 'inspect' && values.archive) {
       const history = openRunArchive(
-        JSON.parse(readInput(resolve(io.cwd, values.archive), 64 * 1024 * 1024)),
+        readJson(resolve(io.cwd, values.archive), 'The archive', 64 * 1024 * 1024),
       );
       io.write(JSON.stringify(history, null, 2));
       return 0;
@@ -381,7 +401,10 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       io.write(usage);
       return 1;
     }
-    const db = openReadOnlyDatabase(join(workspace, '.corral', 'corral.db'));
+    const dbPath = join(workspace, '.corral', 'corral.db');
+    if (!existsSync(dbPath))
+      throw new CliError('This folder has no Corral workspace. Use --workspace <dir>.');
+    const db = openReadOnlyDatabase(dbPath);
     try {
       const store = new SqliteRunStore(db);
       if (command === 'export')
@@ -404,8 +427,8 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
     } finally {
       db.close();
     }
-  } catch {
-    io.write('Command failed. Check the input, workspace, port and local model setup.');
+  } catch (error) {
+    io.write(await failureLine(error));
     return 1;
   } finally {
     if (server) {
@@ -423,10 +446,45 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
   }
 }
 
-function readInput(path: string, maximumBytes = 2 * 1024 * 1024): string {
-  if (!statSync(path).isFile() || statSync(path).size > maximumBytes)
-    throw new Error('input is not a bounded file');
-  return readFileSync(path, 'utf8');
+function briefFrom(values: { input?: string; text?: string }, cwd: string): string | undefined {
+  if (values.input !== undefined && values.text !== undefined)
+    throw new CliError('Use --input <file> or --text <brief>, not both.');
+  if (values.text !== undefined) {
+    if (!values.text.trim()) throw new CliError('The --text brief is empty.');
+    return values.text;
+  }
+  return values.input === undefined
+    ? undefined
+    : readInput(resolve(cwd, values.input), 'The --input file');
+}
+
+function effortLevel(value: string) {
+  const level = ReasoningLevel.safeParse(value);
+  if (!level.success)
+    throw new CliError(`--effort must be one of ${ReasoningLevel.options.join(', ')}.`);
+  return level.data;
+}
+
+async function failureLine(error: unknown): Promise<string> {
+  if (error instanceof CliError) return error.message;
+  const { argumentFailure, startupMessage } = await import('@corral/server');
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS'))
+    return argumentFailure(error, 'corral --help');
+  if (code === 'SQLITE_CORRUPT' || code === 'SQLITE_NOTADB')
+    return startupMessage({ kind: 'damaged', file: '.corral/corral.db' });
+  return GENERIC_FAILURE;
+}
+
+async function opened<T>(start: () => Promise<T>): Promise<T> {
+  try {
+    return await start();
+  } catch (error) {
+    const { startupMessage, startupProblem } = await import('@corral/server');
+    const problem = startupProblem(error);
+    if (problem.kind === 'unknown') throw error;
+    throw new CliError(startupMessage(problem));
+  }
 }
 
 /**
@@ -489,13 +547,20 @@ async function startHeadless(values: { demo?: boolean }, workspace: string) {
     '@corral/server'
   );
   const { ScriptedAgentAdapter, simulatedReply } = await import('@corral/testkit');
-  return startCorralServer({
-    workspace,
-    port: 0,
-    agents: new ScriptedAgentAdapter({ turns: 2, reply: simulatedReply, appendNotes: false }),
-    localIntelligence: defaultLocalIntelligence(),
-    ...(values.demo ? {} : { live: createLiveModels() }),
-  });
+  return opened(() =>
+    startCorralServer({
+      workspace,
+      port: 0,
+      agents: new ScriptedAgentAdapter({
+        turns: 2,
+        simulated: true,
+        reply: simulatedReply,
+        appendNotes: false,
+      }),
+      localIntelligence: defaultLocalIntelligence(),
+      ...(values.demo ? {} : { live: createLiveModels() }),
+    }),
+  );
 }
 
 async function startServer(
@@ -506,10 +571,24 @@ async function startServer(
 ) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
   const staticDir = resolve(io.cwd, values.static ?? join(root, 'apps/studio/dist'));
-  const port = Number(values.port);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('invalid port');
+  const {
+    createLiveModels,
+    defaultLocalIntelligence,
+    ensurePortFree,
+    INVALID_PORT,
+    loadFff,
+    parsePort,
+    startCorralServer,
+    startupProblem,
+  } = await import('@corral/server');
+  const port = await choosePort(values.port, io.defaultPort ?? DEFAULT_PORT, {
+    ensurePortFree,
+    INVALID_PORT,
+    parsePort,
+    startupProblem,
+  });
   if (!existsSync(join(staticDir, 'index.html'))) {
-    if (values.static) throw new Error('Studio build is missing');
+    if (values.static) throw new CliError('The --static folder has no Studio build (index.html).');
     io.write('Building Studio.');
     await new Promise<void>((done, reject) => {
       const child = spawn('pnpm', ['--filter', '@corral/studio', 'build'], {
@@ -523,18 +602,45 @@ async function startServer(
       );
     });
   }
-  const { createLiveModels, defaultLocalIntelligence, loadFff, startCorralServer } = await import(
-    '@corral/server'
-  );
   const { ScriptedAgentAdapter, simulatedReply } = await import('@corral/testkit');
-  return startCorralServer({
-    workspace,
-    port,
-    staticDir,
-    allowSharedDevelopment,
-    localIntelligence: defaultLocalIntelligence(),
-    fff: loadFff,
-    agents: new ScriptedAgentAdapter({ turns: 2, reply: simulatedReply, appendNotes: false }),
-    ...(values.demo ? {} : { live: createLiveModels() }),
-  });
+  return opened(() =>
+    startCorralServer({
+      workspace,
+      port,
+      staticDir,
+      allowSharedDevelopment,
+      localIntelligence: defaultLocalIntelligence(),
+      fff: loadFff,
+      agents: new ScriptedAgentAdapter({
+        turns: 2,
+        simulated: true,
+        reply: simulatedReply,
+        appendNotes: false,
+      }),
+      ...(values.demo ? {} : { live: createLiveModels() }),
+    }),
+  );
+}
+
+async function choosePort(
+  given: string | undefined,
+  defaultPort: number,
+  server: Pick<
+    typeof import('@corral/server'),
+    'ensurePortFree' | 'INVALID_PORT' | 'parsePort' | 'startupProblem'
+  >,
+): Promise<number> {
+  if (given !== undefined) {
+    const port = server.parsePort(given);
+    if (port === null) throw new CliError(server.INVALID_PORT);
+    await opened(() => server.ensurePortFree('127.0.0.1', port));
+    return port;
+  }
+  try {
+    await server.ensurePortFree('127.0.0.1', defaultPort);
+    return defaultPort;
+  } catch (error) {
+    if (server.startupProblem(error).kind !== 'port_in_use') throw error;
+    return 0;
+  }
 }

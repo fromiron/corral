@@ -95,10 +95,10 @@ export class SessionSearch {
       }[];
       for (const session of sessions) {
         const id = `metadata:${session.id}`,
-          cursor = `${session.revision}:${session.project_revision}`;
+          cursor = `v2:${session.revision}:${session.project_revision}`;
         if ((state.get(id) as { cursor: string } | undefined)?.cursor !== cursor) {
           this.db.prepare('DELETE FROM session_search_v1 WHERE id=?').run(id);
-          const text = `${session.project_name}\n${session.title}\n${session.objective}\n${session.id}`;
+          const text = `${session.project_name}\n${session.title}\n${session.objective}`;
           add.run(
             id,
             session.id,

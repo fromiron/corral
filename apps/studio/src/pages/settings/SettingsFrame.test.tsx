@@ -187,7 +187,7 @@ it.each([
   },
 );
 
-// glossary.md, "설명이 붙는 용어": the work-style section's title explains the term by one icon
+// glossary.md, "Terms with an explanation": the work-style section's title explains the term by one icon
 // right after it, hidden with the title on narrow screens; no other section draws one.
 it.each(Object.keys(LABELS))(
   'explains a term after the %s title only where it names one',

@@ -136,6 +136,8 @@ test('signing in from Settings shows the connection and its models, never the to
   await modelSettingsTab(page, 'Connections');
   await openai.getByRole('button', { name: 'Connect: OpenAI', exact: true }).click();
   const dialog = sheet(page);
+  // A provider with both ways starts nothing until one is chosen (model-connections.md).
+  await dialog.getByRole('button', { name: 'Subscription', exact: true }).click();
   const link = dialog.getByRole('link', { name: 'Open sign-in page' });
   await expect(link).toHaveAttribute('href', 'https://auth.example.test/authorize?state=s1');
   await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
@@ -247,7 +249,7 @@ test('an API key typed under Models runs live, is never shown, and can be remove
   const openai = connection(page, 'OpenAI');
   await openai.getByRole('button', { name: 'Connect: OpenAI', exact: true }).click();
   const dialog = sheet(page);
-  await dialog.getByRole('tab', { name: 'API key', exact: true }).click();
+  await dialog.getByRole('button', { name: 'API key', exact: true }).click();
   const key = dialog.getByLabel('API key', { exact: true });
   await key.fill('sk-e2e-entered-secret');
   await expect(key).toHaveAttribute('type', 'password');
@@ -499,24 +501,17 @@ test.describe('editing models on the Models page', () => {
     const again = await readConfig(page);
     expect(again.modelProviders.map((p: { id: string }) => p.id)).toEqual(['hive']);
     expect(JSON.stringify(again)).not.toContain('fixture-inline-key');
+    // Once saved, the key has one home, and the saved key never comes back into a field.
+    await expect(key).toHaveAttribute('placeholder', 'Leave blank to keep the saved key');
+    expect(await page.content()).not.toContain('fixture-inline-key');
+
+    // A new address that never listed its models leaves with the dialog, key and all.
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(dialog).toHaveCount(0);
-
-    // The row holds the key without showing it: it can be disconnected.
-    const hive = connection(page, 'Hive');
-    await expand(hive);
-    await expect(hive.getByRole('button', { name: 'Disconnect Hive', exact: true })).toBeVisible();
-    expect(await page.content()).not.toContain('fixture-inline-key');
-    // Once saved, the key has one home, and the saved key never comes back into a field.
-    await hive.getByRole('button', { name: 'Edit address', exact: true }).click();
-    const edit = sheet(page);
-    await expect(field(edit, 'Address')).toHaveValue('https://models.example.test/v1');
-    await expect(edit.getByLabel('API key', { exact: true })).toHaveValue('');
-    await expect(edit.getByLabel('API key', { exact: true })).toHaveAttribute(
-      'placeholder',
-      'Leave blank to keep the saved key',
-    );
-    expect(await page.content()).not.toContain('fixture-inline-key');
+    await expect(connection(page, 'Hive')).toHaveCount(0);
+    await expect
+      .poll(async () => (await readConfig(page)).modelProviders.map((p: { id: string }) => p.id))
+      .toEqual([]);
     expect(corral.errors.filter((e) => !e.includes('503'))).toEqual([]);
   });
 
@@ -553,6 +548,7 @@ test.describe('editing models on the Models page', () => {
       .getByRole('button', { name: 'Connect: OpenAI', exact: true })
       .click();
     const dialog = sheet(page);
+    await dialog.getByRole('button', { name: 'Subscription', exact: true }).click();
     await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toBeVisible();
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(dialog).toHaveCount(0);
@@ -755,6 +751,7 @@ test('slow OAuth status reads do not overlap or starve the completed login', asy
     .getByRole('button', { name: 'Connect: OpenAI', exact: true })
     .click();
   const dialog = sheet(page);
+  await dialog.getByRole('button', { name: 'Subscription', exact: true }).click();
   await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toBeVisible();
   let pending = 0,
     peak = 0;

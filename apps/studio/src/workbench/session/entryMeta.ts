@@ -99,6 +99,7 @@ export interface EntryPlacement {
   /** Carried requests whose source message is in the conversation, which says it was carried. */
   sourced: Set<string>;
   resendDropped: Map<string, SessionEntryDismissal>;
+  superseded: Set<string>;
 }
 
 /**
@@ -120,12 +121,19 @@ export function placeEntries(
     emptyFor: new Map(),
     sourced: new Set(),
     resendDropped: new Map(),
+    superseded: new Set(),
   };
   for (const entry of entries)
     if (entry.resend && entry.state === 'dismissed' && entry.dismissal)
       placement.resendDropped.set(entry.resend.of, entry.dismissal);
   const steers = entries.filter((entry) => entry.intent === 'steer' && entry.state !== 'dismissed');
   const shown = entries.filter(inConversation);
+  const started = (entry: SessionEntry) =>
+    (entry.intent === 'next' || entry.intent === 'queue') && entry.runId != null;
+  shown.forEach((entry, at) => {
+    if (started(entry) && shown.slice(at + 1).some(started))
+      placement.superseded.add(entry.entryId);
+  });
   for (const entry of entries) {
     if (!entry.carriedFrom) continue;
     const source = steers.find((steer) => directiveOf(steer)?.directiveId === entry.carriedFrom);

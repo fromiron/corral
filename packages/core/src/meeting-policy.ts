@@ -29,17 +29,24 @@ export interface FallbackSpeaker {
   reason: Exclude<MeetingSelectionReason<'fallback'>, 'analysis_off'>;
 }
 
-/** The fallback when no usable score remains: the reply target, the recent speaker, then rotation. */
+/** Reply target, recent speaker on a follow-up, then rotation to the first without a turn. */
 export function fallbackSpeaker(
   candidates: readonly string[],
-  context: { replyTo: string | null | undefined; recent: string | null | undefined; turn: number },
+  context: {
+    replyTo: string | null | undefined;
+    recent: string | null | undefined;
+    followUp: boolean;
+    hadTurn: readonly string[];
+    turn: number;
+  },
 ): FallbackSpeaker {
   const allowed = candidates.filter((id) => id !== SECRETARY_ID);
   if (context.replyTo && allowed.includes(context.replyTo))
     return { participantId: context.replyTo, reason: 'reply_target' };
-  if (context.recent && allowed.includes(context.recent))
+  if (context.followUp && context.recent && allowed.includes(context.recent))
     return { participantId: context.recent, reason: 'recent_speaker' };
-  const next = allowed[context.turn % allowed.length];
+  const rotation = allowed.map((_, n) => allowed[(context.turn + n) % allowed.length]!);
+  const next = rotation.find((id) => !context.hadTurn.includes(id)) ?? rotation[0];
   return next
     ? { participantId: next, reason: 'rotation' }
     : { participantId: null, reason: 'nobody_available' };

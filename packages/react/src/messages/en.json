@@ -108,6 +108,7 @@
     "serverShort": "Local · simulated",
     "demoShort": "Demo · simulated",
     "connectionFailed": "Corral could not connect to this server. Check the connection, then try again.",
+    "fillField": "Fill in this field.",
     "retryConnection": "Try again",
     "retry": "Try again"
   },
@@ -132,7 +133,8 @@
     "stateDemo": "Demo",
     "stateSimulated": "Simulated",
     "stateNoModel": "No model",
-    "openModelSettings": "No model: open model settings"
+    "openModelSettings": "No model: open model settings",
+    "leaveDemo": "Demo: back to the workspace"
   },
   "Canvas": {
     "ports": {
@@ -2148,6 +2150,9 @@
       "SCHEMA_INVALID": "Choose a project folder, not a whole drive or your home folder.",
       "CAPABILITY_DENIED": "Corral’s own data folder cannot be a work folder. Choose another folder.",
       "REVISION_CONFLICT": "This project already has a folder.",
+      "relative": "Enter the folder’s full path.",
+      "notFolder": "This path is a file, not a folder.",
+      "unreadable": "Corral can’t read this folder. Check its permissions.",
       "other": "The folder was not linked: {message}"
     }
   },
@@ -2400,6 +2405,7 @@
     "copyHeading": "Paddock",
     "noFolder": "Link a project source folder to give this conversation a Paddock.",
     "notTrusted": "Trust the source folder first.",
+    "notGitCopy": "Paddocks are made only in Git repositories. This folder is not one.",
     "openTrust": "Open trust settings",
     "openFolderSettings": "Open Folders & tools",
     "create": "Make a Paddock from {head}",
@@ -2815,6 +2821,7 @@
     "densityBasic": "Basic",
     "densityDetailed": "Detailed activity",
     "developmentBuild": "Development build",
+    "manualUpdates": "This build doesn’t update itself. Install new releases by hand.",
     "homeTitle": "What should we work on?"
   },
   "Composer": {
@@ -2893,6 +2900,8 @@
     },
     "missingReferences": "{count, plural, one {A reference no longer exists.} other {# references no longer exist.}} Remove it before sending.",
     "tooManyItems": "A request carries up to {max} references, text attachments and images in all. Remove {over} before sending.",
+    "textCount": "{length, number} / {max, number}",
+    "textOver": "{over, plural, one {# character} other {# characters}} over the limit · {length, number} / {max, number}",
     "referenceGone": "(no longer exists)",
     "models": {
       "title": "Models for this conversation",
@@ -5906,7 +5915,7 @@
     "roundStopped": "You stopped the replies.",
     "modelUnavailable": "Not connected",
     "modelsLoading": "Checking model connections…",
-    "noConnectedModels": "No models are connected. Connect a model in settings before creating a meeting.",
+    "noConnectedModels": "A meeting needs a connected model first.",
     "unavailableParticipants": "{names}: models are not connected. Choose another model or remove these participants.",
     "removeUnavailable": "Remove disconnected participants",
     "secretaryUnavailable": "Choose a connected model for the secretary.",
@@ -6279,6 +6288,9 @@
       "CONTEXT_OVERFLOW": "The request exceeds this model’s context limit.",
       "SERVER": "The model provider is temporarily unavailable.",
       "TRANSPORT": "The model provider could not be reached.",
+      "CONNECTION_LOST": "The connection to the model server closed before a reply arrived.",
+      "NO_ANSWER": "The model server replied without a model answer.",
+      "NO_RESPONSE": "The model server did not respond.",
       "CANCELLED": "The model request was cancelled."
     },
     "recovery": {
@@ -6288,6 +6300,9 @@
       "CONTEXT_OVERFLOW": "Shorten the message or start a new conversation with the needed context.",
       "SERVER": "Wait for the provider to recover or choose another configured model, then retry.",
       "TRANSPORT": "Check the network and endpoint address. Start the local model server if needed, then retry.",
+      "CONNECTION_LOST": "Check that the model server is still running, then retry.",
+      "NO_ANSWER": "Check the endpoint address and model in Settings → Models, then retry.",
+      "NO_RESPONSE": "Check that the model server is running and not stuck, then retry.",
       "CANCELLED": "Send the message again when you are ready."
     }
   },
@@ -6875,6 +6890,7 @@
       "signInFailed": "Sign-in didn’t finish",
       "addressChanged": "Address changed",
       "permissions": "Login file not private",
+      "needsKey": "Needs a key",
       "fetch": {
         "authentication": "Key refused",
         "rateLimit": "Rate limited",
@@ -6974,6 +6990,7 @@
     "accessKey": "API key",
     "accessNone": "No key",
     "keepKey": "Leave blank to keep the saved key",
+    "keyRequired": "Enter the key, or choose No key.",
     "reading": "Reading the model list",
     "foundBefore": "",
     "foundAfter": "{count, plural, one { model ready} other { models ready}}",
@@ -6988,7 +7005,8 @@
       "server": "The server had an error. Try again later.",
       "redirect": "The address sent the request elsewhere. Check the address.",
       "unsupported": "No model list at this address. Check that it ends where /models is (often /v1).",
-      "connection": "Couldn’t reach the address. Check it and that the server is running."
+      "connection": "Couldn’t reach the address. Check it and that the server is running.",
+      "needsKey": "This server needs a key. Choose API key."
     },
     "listFailed": "The model list could not be read.",
     "listFailedBecause": "The model list could not be read: {message}"

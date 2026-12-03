@@ -636,6 +636,28 @@ describe('worker lifecycle and protocol checks', () => {
       }),
       'TRANSPORT',
     ],
+    ['Connection error.: other side closed (UND_ERR_SOCKET)', 'CONNECTION_LOST'],
+    ['Stream ended without finish_reason', 'NO_ANSWER'],
+    [
+      JSON.stringify({
+        code: 'UNKNOWN',
+        status: null,
+        retryAfterMs: null,
+        requestId: null,
+        cause: 'no_response',
+      }),
+      'NO_RESPONSE',
+    ],
+    [
+      JSON.stringify({
+        code: 'UNKNOWN',
+        status: 200,
+        retryAfterMs: null,
+        requestId: null,
+        cause: 'no_answer',
+      }),
+      'NO_ANSWER',
+    ],
   ])('keeps only the safe provider failure classification from %s', async (error, cause) => {
     const { adapter, worker } = scriptedWorker();
     const handle = await adapter.start(startInput(), recordingHost().host);
