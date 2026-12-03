@@ -65,6 +65,33 @@ export function retryDelayAfter(
   );
 }
 
+export const NO_RESPONSE_TIMEOUT_MS = 5 * 60_000;
+
+export interface RequestTimers {
+  after(ms: number, fn: () => void): () => void;
+}
+
+const realTimers: RequestTimers = {
+  after(ms, fn) {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  },
+};
+
+function noResponse(message: AssistantMessage): AssistantMessage {
+  return {
+    ...message,
+    stopReason: 'error',
+    errorMessage: JSON.stringify({
+      code: 'UNKNOWN',
+      status: null,
+      retryAfterMs: null,
+      requestId: null,
+      cause: 'no_response',
+    }),
+  };
+}
+
 /** Each open obtains a new host permit; only the final attempt reaches the agent loop. */
 export function managedRetryStream(options: {
   model: Pick<Model<string>, 'id' | 'provider' | 'api'>;
@@ -79,6 +106,7 @@ export function managedRetryStream(options: {
   watchLoops?: boolean;
   random?: () => number;
   delay?: (ms: number, signal: AbortSignal) => Promise<boolean>;
+  timers?: RequestTimers;
 }) {
   const out = createAssistantMessageEventStream();
   void (async () => {
@@ -95,30 +123,46 @@ export function managedRetryStream(options: {
       let held: AssistantMessageEvent[] | null = [];
       let terminal: Extract<AssistantMessageEvent, { type: 'done' | 'error' }> | undefined;
       let responseStarted = false;
-      for await (const event of stream) {
-        if (looped) continue;
-        if (event.type === 'done' || event.type === 'error') {
-          terminal = event;
-          continue;
-        }
-        responseStarted = true;
-        if (watch && held && (event.type === 'thinking_delta' || event.type === 'thinking_end')) {
-          const loop = event.type === 'thinking_delta' ? watch.push(event.delta) : watch.flush();
-          if (loop && !options.signal.aborted) {
-            looped = true;
-            cut.abort();
+      let timedOut = false;
+      const stopWaiting = (options.timers ?? realTimers).after(NO_RESPONSE_TIMEOUT_MS, () => {
+        timedOut = true;
+        cut.abort();
+      });
+      try {
+        for await (const event of stream) {
+          stopWaiting();
+          if (looped) continue;
+          if (event.type === 'done' || event.type === 'error') {
+            terminal = event;
             continue;
           }
-        }
-        if (held) {
-          held.push(event);
-          if (!isReplaySafe(event.partial)) {
-            for (const heldEvent of held) out.push(heldEvent);
-            held = null;
+          responseStarted = true;
+          if (watch && held && (event.type === 'thinking_delta' || event.type === 'thinking_end')) {
+            const loop = event.type === 'thinking_delta' ? watch.push(event.delta) : watch.flush();
+            if (loop && !options.signal.aborted) {
+              looped = true;
+              cut.abort();
+              continue;
+            }
           }
-        } else out.push(event);
+          if (held) {
+            held.push(event);
+            if (!isReplaySafe(event.partial)) {
+              for (const heldEvent of held) out.push(heldEvent);
+              held = null;
+            }
+          } else out.push(event);
+        }
+      } finally {
+        stopWaiting();
       }
       const message = await stream.result();
+      if (timedOut && !options.signal.aborted) {
+        const failed = noResponse(message);
+        out.push({ type: 'error', reason: 'error', error: failed });
+        out.end(failed);
+        return;
+      }
       if (looped && !options.signal.aborted) {
         await options.beforeRetry?.(message);
         continue;

@@ -50,6 +50,9 @@ it.each([
   ['HTTP 429 (RATE_LIMIT)', 'The model provider is limiting requests.'],
   ['HTTP 503 (SERVER)', 'The model provider is temporarily unavailable.'],
   ['TRANSPORT', 'The model provider could not be reached.'],
+  ['CONNECTION_LOST', 'The connection to the model server closed before a reply arrived.'],
+  ['NO_ANSWER', 'The model server replied without a model answer.'],
+  ['NO_RESPONSE', 'The model server did not respond.'],
 ])('explains the sanitized provider failure %s without requiring diagnostics', (reason, label) => {
   render(
     <IntlProvider locale="en" messages={en}>
@@ -84,3 +87,16 @@ it('does not treat arbitrary diagnostic text as a trusted provider classificatio
   expect(container.querySelector('details')).not.toHaveAttribute('open');
   expect(container.querySelector('details code')).toHaveTextContent('raw response AUTH HTTP 401');
 });
+
+it.each(['CONNECTION_LOST', 'NO_ANSWER', 'NO_RESPONSE'] as const)(
+  'says what to do next after %s, in Korean too',
+  (cause) => {
+    render(
+      <IntlProvider locale="ko" messages={ko}>
+        <FailureNotice message={`the model request failed: ${cause}`} />
+      </IntlProvider>,
+    );
+    expect(screen.getByText(ko.Failure.provider[cause])).toBeVisible();
+    expect(screen.getByText(ko.Failure.recovery[cause])).toBeVisible();
+  },
+);

@@ -377,3 +377,62 @@ it('actual Pi HTTP failures retain Retry-After and request ID before SDK rejecti
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+it.each([
+  ['a 200 HTML page', 'no_answer'],
+  ['a 200 stream with empty choices', 'no_answer'],
+  ['a connection closed before any response', 'connection_lost'],
+] as const)('names %s, sent over real HTTP, by its cause', async (kind, cause) => {
+  const { createServer } = await import('node:http');
+  const { createModels } = await import('@earendil-works/pi-ai');
+  const { endpointProvider } = await import('@corral/adapter-pi');
+  const server = createServer((request, response) => {
+    request.resume();
+    request.on('end', () => {
+      if (kind === 'a connection closed before any response') return request.socket.destroy();
+      if (kind === 'a 200 HTML page') {
+        response.writeHead(200, { 'content-type': 'text/html' });
+        return response.end('<html><body>Fixture</body></html>');
+      }
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.end(`data: ${JSON.stringify({ choices: [] })}\n\ndata: [DONE]\n\n`);
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('no port');
+  const models = createModels();
+  models.setProvider(
+    endpointProvider('fixture', {
+      name: 'Loopback',
+      baseUrl: `http://127.0.0.1:${address.port}/v1`,
+      keyless: true,
+      models: [{ id: 'fixture', contextWindow: 32000, maxOutput: 512, reasoning: false }],
+    }),
+  );
+  const records = new Map<string, ModelAttempt>();
+  const runtime = new ModelRequestRuntime({
+    store: {
+      put: (a) => records.set(a.attemptId, structuredClone(a)),
+      get: (id) => records.get(id) ?? null,
+      list: () => [...records.values()],
+    },
+    acquire: async () => () => {},
+    now: () => new Date('2026-10-24T00:00:00Z'),
+  });
+  try {
+    const result = await runtime
+      .stream(
+        models,
+        models.getModel('fixture', 'fixture')!,
+        { messages: [{ role: 'user', content: 'synthetic', timestamp: 0 }] },
+        { requestId: 'http', purpose: 'draft', owner: { kind: 'draft', id: 'http' }, revision: 0 },
+      )
+      .result();
+    expect(JSON.parse(result.errorMessage!)).toMatchObject({ code: 'UNKNOWN', cause });
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

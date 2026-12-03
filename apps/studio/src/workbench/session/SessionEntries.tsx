@@ -49,6 +49,7 @@ export function EntryCard({
   resendDropped,
   runsListed = true,
   arriving = false,
+  superseded = false,
 }: {
   sessionId: string;
   entry: SessionEntry;
@@ -72,6 +73,7 @@ export function EntryCard({
   runsListed?: boolean;
   /** The request's run is on its way to the run list: the row's place is kept for it. */
   arriving?: boolean;
+  superseded?: boolean;
 }) {
   const t = useTranslations('Sessions');
   const { workspaces } = useServices();
@@ -127,7 +129,10 @@ export function EntryCard({
         .join(' · ')
     : null;
   const unfinished =
-    run && ['cancelled', 'interrupted', 'failed'].includes(run.status) && entry.intent !== 'steer';
+    run &&
+    !superseded &&
+    ['cancelled', 'interrupted', 'failed'].includes(run.status) &&
+    entry.intent !== 'steer';
   // An instruction's attachments live in its directive; a request keeps its own.
   const attachments = entry.intent === 'steer' ? record?.directive.attachments : entry.attachments;
   // A page note shows what it carried, with its screenshot; the rest are listed as before.

@@ -6288,6 +6288,9 @@
       "CONTEXT_OVERFLOW": "The request exceeds this model’s context limit.",
       "SERVER": "The model provider is temporarily unavailable.",
       "TRANSPORT": "The model provider could not be reached.",
+      "CONNECTION_LOST": "The connection to the model server closed before a reply arrived.",
+      "NO_ANSWER": "The model server replied without a model answer.",
+      "NO_RESPONSE": "The model server did not respond.",
       "CANCELLED": "The model request was cancelled."
     },
     "recovery": {
@@ -6297,6 +6300,9 @@
       "CONTEXT_OVERFLOW": "Shorten the message or start a new conversation with the needed context.",
       "SERVER": "Wait for the provider to recover or choose another configured model, then retry.",
       "TRANSPORT": "Check the network and endpoint address. Start the local model server if needed, then retry.",
+      "CONNECTION_LOST": "Check that the model server is still running, then retry.",
+      "NO_ANSWER": "Check the endpoint address and model in Settings → Models, then retry.",
+      "NO_RESPONSE": "Check that the model server is running and not stuck, then retry.",
       "CANCELLED": "Send the message again when you are ready."
     }
   },

@@ -287,7 +287,7 @@ export class ScriptedAgentAdapter implements AgentAdapter {
       }
     };
 
-    const settlement = run();
+    const settlement = run().then((settled) => ({ ...settled, simulated: true as const }));
     return {
       cancel: async () => {
         cancelled = true;
