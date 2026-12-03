@@ -704,7 +704,10 @@ describe('Add connection', () => {
   it.each(['connected', 'connection'] as const)(
     'preserves the result of a pending address after Back (%s)',
     async (kind) => {
-      const saving = Promise.withResolvers<ModelConfig>();
+      let finishSave!: (value: ModelConfig) => void;
+      const saving = new Promise<ModelConfig>((resolve) => {
+        finishSave = resolve;
+      });
       const baseUrl = 'http://127.0.0.1:8080/v1';
       const saved: ModelConfig = {
         ...config,
@@ -720,7 +723,7 @@ describe('Add connection', () => {
         ],
       };
       fixture.models = {
-        saveConfig: vi.fn().mockReturnValueOnce(saving.promise).mockResolvedValue(config),
+        saveConfig: vi.fn().mockReturnValueOnce(saving).mockResolvedValue(config),
         config: vi.fn(async () => saved),
         setApiKey: vi.fn(async () => []),
         logout: vi.fn(async () => []),
@@ -737,7 +740,7 @@ describe('Add connection', () => {
       await type(field('API key'), 'fixture-key');
       await click(control('Connect'));
       await click(control('Back'));
-      await act(async () => saving.resolve(saved));
+      await act(async () => finishSave(saved));
       await faceSettles();
       expect(row('Mistral')).toBeDefined();
       if (kind === 'connected') {
