@@ -77,6 +77,7 @@ import { useSettingsNavigation, workHref } from '../../workbench/navigation.ts';
 import {
   EMPTY_DRAFT,
   type NewSessionDraft,
+  latestEmptySession,
   newSessionDraftKey,
 } from '../../workbench/newSessionDraft.ts';
 import { type SetupWord, setupWord } from '../../workbench/PaddockSetupStatus.tsx';
@@ -634,6 +635,17 @@ function NewConversation({
         ? chooseTeam((await repository.list()).filter((item) => item.projectId === projectId))
         : team;
       if (!active.current) return;
+      const reused =
+        hasDetails || teamId ? null : latestEmptySession(await repository.listSessions(projectId));
+      if (reused) {
+        if (!active.current || router.state.location.search.settings) return;
+        await navigate({
+          to: '/sessions/$sessionId',
+          params: { sessionId: reused.sessionId },
+          replace: focus,
+        });
+        return;
+      }
       if (isSuggested(teamId)) {
         const id = teamId.slice(9) as (typeof suggested)[number];
         const made = await createFromTemplate(repository, id, templateText, projectId);

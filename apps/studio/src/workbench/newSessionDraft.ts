@@ -1,3 +1,5 @@
+import type { WorkSession } from '@corral/core';
+
 // The project's "new conversation" details (name, purpose, team, completion criteria),
 // remembered in this browser until a conversation starts with them.
 
@@ -37,4 +39,23 @@ export function chooseNewSessionTeam(projectId: string, corralId: string) {
   } catch {
     // Without storage the project page opens with the team unchosen.
   }
+}
+
+/** What New conversation opens instead of making another (workbench.md 기본 입구). */
+export function latestEmptySession<T extends WorkSession>(sessions: readonly T[]): T | null {
+  const empty = sessions.filter(
+    (session) =>
+      session.autoTitle === true &&
+      session.entries.length === 0 &&
+      !session.objective.trim() &&
+      !session.criteria?.length &&
+      session.corralId === null &&
+      !session.archivedAt &&
+      !session.meeting &&
+      !session.parentSessionId,
+  );
+  return empty.reduce<T | null>(
+    (latest, session) => (!latest || session.updatedAt > latest.updatedAt ? session : latest),
+    null,
+  );
 }
