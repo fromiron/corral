@@ -132,7 +132,8 @@
     "stateDemo": "Demo",
     "stateSimulated": "Simulated",
     "stateNoModel": "No model",
-    "openModelSettings": "No model: open model settings"
+    "openModelSettings": "No model: open model settings",
+    "leaveDemo": "Demo: back to the workspace"
   },
   "Canvas": {
     "ports": {
@@ -5910,7 +5911,7 @@
     "roundStopped": "You stopped the replies.",
     "modelUnavailable": "Not connected",
     "modelsLoading": "Checking model connections…",
-    "noConnectedModels": "No models are connected. Connect a model in settings before creating a meeting.",
+    "noConnectedModels": "A meeting needs a connected model first.",
     "unavailableParticipants": "{names}: models are not connected. Choose another model or remove these participants.",
     "removeUnavailable": "Remove disconnected participants",
     "secretaryUnavailable": "Choose a connected model for the secretary.",
@@ -6879,6 +6880,7 @@
       "signInFailed": "Sign-in didn’t finish",
       "addressChanged": "Address changed",
       "permissions": "Login file not private",
+      "needsKey": "Needs a key",
       "fetch": {
         "authentication": "Key refused",
         "rateLimit": "Rate limited",
@@ -6978,6 +6980,7 @@
     "accessKey": "API key",
     "accessNone": "No key",
     "keepKey": "Leave blank to keep the saved key",
+    "keyRequired": "Enter the key, or choose No key.",
     "reading": "Reading the model list",
     "foundBefore": "",
     "foundAfter": "{count, plural, one { model ready} other { models ready}}",
@@ -6992,7 +6995,8 @@
       "server": "The server had an error. Try again later.",
       "redirect": "The address sent the request elsewhere. Check the address.",
       "unsupported": "No model list at this address. Check that it ends where /models is (often /v1).",
-      "connection": "Couldn’t reach the address. Check it and that the server is running."
+      "connection": "Couldn’t reach the address. Check it and that the server is running.",
+      "needsKey": "This server needs a key. Choose API key."
     },
     "listFailed": "The model list could not be read.",
     "listFailedBecause": "The model list could not be read: {message}"

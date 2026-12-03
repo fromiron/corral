@@ -44,9 +44,11 @@ export type AddConnectionStart =
 type Face =
   | { face: 'find' }
   | { face: 'import' }
-  | { face: 'connect'; providerId: string; method: 'oauth' | 'apiKey' }
+  | { face: 'connect'; providerId: string; method: Method | null }
   | { face: 'address'; providerId: string | null; editing: boolean }
   | { face: 'found'; providerId: string };
+
+type Method = 'oauth' | 'apiKey';
 
 const ADDRESS = '__address';
 /** How often a face reads the lists again while it waits for them to settle. */
@@ -113,18 +115,25 @@ export function AddConnectionDialog({
 }) {
   const t = useTranslations('AddConnection');
   const { models } = useServices();
+  const refresh = useModelSettingsRefresh();
   const methodsOf = (providerId: string) =>
     catalog.find((entry) => entry.providerId === providerId)?.methods ??
     providers.find((entry) => entry.providerId === providerId)?.methods ?? {
       oauth: false,
       apiKey: false,
     };
+  const methodFor = (providerId: string): Method | null => {
+    const { oauth, apiKey } = methodsOf(providerId);
+    if (oauth && apiKey)
+      return providers.find((entry) => entry.providerId === providerId)?.login ? 'oauth' : null;
+    return oauth ? 'oauth' : 'apiKey';
+  };
   const initial = (from: AddConnectionStart): Face =>
     from.face === 'connect'
       ? {
           face: 'connect',
           providerId: from.providerId,
-          method: from.method ?? (methodsOf(from.providerId).oauth ? 'oauth' : 'apiKey'),
+          method: from.method ?? methodFor(from.providerId),
         }
       : from.face === 'address'
         ? {
@@ -159,8 +168,13 @@ export function AddConnectionDialog({
   const cancelLogin = () => {
     const running = login.current;
     login.current = null;
-    if (running) void models?.cancelLogin(running.providerId).catch(() => {});
+    if (running) stopLogin(running.providerId);
   };
+  const stopLogin = (providerId: string) =>
+    void models
+      ?.cancelLogin(providerId)
+      .then(() => refresh())
+      .catch(() => {});
   useEffect(
     () => () => {
       const running = login.current;
@@ -168,15 +182,34 @@ export function AddConnectionDialog({
     },
     [models],
   );
+  const unconnected = useRef<string | null>(null);
+  const discardUnconnected = () => {
+    const id = unconnected.current;
+    unconnected.current = null;
+    if (!id || !models) return;
+    void (async () => {
+      const now = await models.config();
+      if (now.modelProviders.some((entry) => entry.id === id))
+        await models.saveConfig({
+          revision: now.revision,
+          modelProfiles: now.modelProfiles,
+          modelProviders: now.modelProviders.filter((entry) => entry.id !== id),
+        });
+      await models.logout(id).catch(() => {});
+      await refresh();
+    })().catch(() => {});
+  };
   const go = (next: Face) => {
     if (face.face === 'connect' && (next.face !== 'found' || next.providerId !== face.providerId))
       cancelLogin();
+    if (face.face === 'address' && next.face !== 'found') discardUnconnected();
     setTyped(false);
     setFace(next);
   };
   const close = async () => {
     if ((typed || kept) && !(await confirmLeave())) return;
     if (face.face !== 'found') cancelLogin();
+    discardUnconnected();
     setDrafts({});
     onOpenChange(false);
   };
@@ -250,11 +283,7 @@ export function AddConnectionDialog({
           go(
             entry.id === ADDRESS
               ? { face: 'address', providerId: null, editing: false }
-              : {
-                  face: 'connect',
-                  providerId: entry.id,
-                  method: methodsOf(entry.id).oauth ? 'oauth' : 'apiKey',
-                },
+              : { face: 'connect', providerId: entry.id, method: methodFor(entry.id) },
           )
         }
         labels={{
@@ -287,14 +316,27 @@ export function AddConnectionDialog({
     const both = methods.oauth && methods.apiKey;
     body = (
       <div className="grid gap-4">
-        {both ? (
+        {face.method === null ? (
+          <>
+            <fieldset aria-label={t('how')} className="m-0 grid grid-cols-2 gap-2 border-0 p-0">
+              <Button variant="tertiary" onClick={() => setFace({ ...face, method: 'oauth' })}>
+                {t('methods.oauth')}
+              </Button>
+              <Button variant="tertiary" onClick={() => setFace({ ...face, method: 'apiKey' })}>
+                {t('methods.apiKey')}
+              </Button>
+            </fieldset>
+            <div className="flex justify-start">{back}</div>
+          </>
+        ) : null}
+        {face.method !== null && both ? (
           <Tabs
             value={face.method}
             onValueChange={(method) => {
               if (method === face.method) return;
               cancelLogin();
               setTyped(false);
-              setFace({ ...face, method: method as 'oauth' | 'apiKey' });
+              setFace({ ...face, method: method as Method });
             }}
             className="w-full"
           >
@@ -304,7 +346,7 @@ export function AddConnectionDialog({
             </TabsList>
           </Tabs>
         ) : null}
-        {face.method === 'oauth' ? (
+        {face.method === null ? null : face.method === 'oauth' ? (
           <SignInFace
             key={face.providerId}
             providerId={face.providerId}
@@ -336,13 +378,18 @@ export function AddConnectionDialog({
         onDraft={keep(`address:${endpoint?.id ?? ''}`)}
         editing={face.editing}
         config={config}
+        providers={providers}
         takenIds={[
           ...catalog.map((entry) => entry.providerId),
           ...providers.map((entry) => entry.providerId),
           ...(config?.modelProviders.map((entry) => entry.id) ?? []),
         ]}
         onTyped={setTyped}
+        onSavedNew={(id) => {
+          unconnected.current = id;
+        }}
         onDone={(id) => {
+          unconnected.current = null;
           setDrafts(({ [`address:${endpoint?.id ?? ''}`]: _done, ...rest }) => rest);
           go({ face: 'found', providerId: id });
         }}
@@ -795,8 +842,10 @@ function AddressFace({
   onDraft,
   editing,
   config,
+  providers,
   takenIds,
   onTyped,
+  onSavedNew,
   onDone,
   back,
 }: {
@@ -805,8 +854,10 @@ function AddressFace({
   onDraft: (change: Draft) => void;
   editing: boolean;
   config: ModelConfig | null;
+  providers: ProviderAuthView[];
   takenIds: string[];
   onTyped: (typed: boolean) => void;
+  onSavedNew: (id: string) => void;
   onDone: (id: string) => void;
   back: ReactNode;
 }) {
@@ -824,12 +875,17 @@ function AddressFace({
   const setAccess = (value: EndpointConfig['access']) => onDraft({ access: value });
   const setKey = (value: string) => onDraft({ key: value });
   const [invalid, setInvalid] = useState(false);
+  const [keyMissing, setKeyMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The endpoint this face saved, before the parent's config has caught up with it.
   const saved = useRef<{ endpoint: EndpointConfig; revision: string } | null>(null);
   // Typed input is whatever differs from the endpoint as saved, and a typed key.
   const kept = saved.current?.endpoint ?? endpoint;
+  const stored = providers.find((entry) => entry.providerId === kept?.id);
+  const keySaved = Boolean(
+    stored?.signedIn && stored.method === 'api_key' && !stored.endpointChanged,
+  );
   const typed =
     name !== (kept?.name ?? '') ||
     address !== (kept?.baseUrl ?? '') ||
@@ -872,6 +928,7 @@ function AddressFace({
       });
       revision = result.revision;
       saved.current = { endpoint: next, revision };
+      if (!endpoint) onSavedNew(next.id);
     }
     const typedKey = key.trim();
     if (access === 'api_key' && typedKey) {
@@ -881,6 +938,7 @@ function AddressFace({
     const fetched = await models.refreshEndpointModels(next.id, revision);
     await refresh().catch(() => {});
     if (fetched.kind === 'connected') onDone(next.id);
+    else if (fetched.kind === 'authentication' && access === 'none') setError(t('fetch.needsKey'));
     else setError(t(`fetch.${fetched.kind}`));
   };
 
@@ -889,6 +947,10 @@ function AddressFace({
     if (!models || !config || busy) return;
     if (addressProblem(address)) {
       setInvalid(true);
+      return;
+    }
+    if (access === 'api_key' && !key.trim() && !keySaved) {
+      setKeyMissing(true);
       return;
     }
     setBusy(true);
@@ -945,6 +1007,8 @@ function AddressFace({
         value={access}
         onValueChange={(value) => {
           setAccess(value as EndpointConfig['access']);
+          setError(null);
+          setKeyMissing(false);
           // No key: a key typed for it does not stay behind.
           if (value === 'none') setKey('');
         }}
@@ -960,8 +1024,12 @@ function AddressFace({
           kitLabel
           value={key}
           disabled={busy}
-          {...(endpoint || saved.current ? { placeholder: t('keepKey') } : {})}
-          onChange={setKey}
+          {...(keySaved ? { placeholder: t('keepKey') } : {})}
+          {...(keyMissing ? { error: t('keyRequired') } : {})}
+          onChange={(value) => {
+            setKey(value);
+            setKeyMissing(false);
+          }}
         />
       ) : null}
       {error ? (

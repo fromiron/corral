@@ -23,6 +23,7 @@ import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { sessionRunMode } from './autoChoice.ts';
+import { useSettingsNavigation } from './navigation.ts';
 import { useModelProfiles } from './useModels.ts';
 
 const TEMPLATE = ['architect', 'builder', 'tester'] as const;
@@ -106,6 +107,8 @@ export function NewMeetingHost() {
 export function NewMeetingDialog({ projectId, onClose }: { projectId: string; onClose(): void }) {
   const t = useTranslations('Meetings');
   const tm = useTranslations('ModelSelect');
+  const ts = useTranslations('Sessions');
+  const settings = useSettingsNavigation();
   const { repository, mode, live } = useServices();
   const navigate = useNavigate();
   const profiles = useModelProfiles();
@@ -134,8 +137,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
         profiles?.some((profile) => profile.profileId === option.value && profile.available),
       )
     : options;
-  const pick = (index: number) =>
-    available[index % available.length]?.value ?? options[0]?.value ?? '';
+  const pick = (index: number) => available[index % available.length]?.value ?? '';
   const [title, setTitle] = useState(t('defaultTitle'));
   const [draftParticipants, setParticipants] = useState<Draft[]>(() =>
     TEMPLATE.map((id, index) => blank(id, pick(index))),
@@ -172,7 +174,8 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
     !liveModels ||
     profiles?.some((profile) => profile.profileId === profileId && profile.available);
   const unavailable = participants.filter((item) => !isAvailable(item.modelProfile));
-  const ready = options.length > 0 && unavailable.length === 0 && isAvailable(secretary);
+  const ready = available.length > 0 && unavailable.length === 0 && isAvailable(secretary);
+  const noModel = liveModels && profiles !== null && !available.length;
   const change = (key: string, patch: Partial<Draft>) =>
     setParticipants((current) =>
       current.map((item) => (item.key === key ? { ...item, ...patch } : item)),
@@ -422,12 +425,23 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                   {t('modelsLoading')}
                 </p>
               ) : null}
-              {liveModels && profiles !== null && !available.length ? (
-                <p role="alert" className="text-danger">
-                  {t('noConnectedModels')}
-                </p>
+              {noModel ? (
+                <div role="alert" className="flex flex-wrap items-center gap-2">
+                  <p className="text-danger">{t('noConnectedModels')}</p>
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="tertiary"
+                    onClick={() => {
+                      onClose();
+                      void navigate(settings.link('models'));
+                    }}
+                  >
+                    {ts('connectModel')}
+                  </Button>
+                </div>
               ) : null}
-              {liveModels && profiles !== null && unavailable.length ? (
+              {liveModels && profiles !== null && !noModel && unavailable.length ? (
                 <div role="alert" className="flex flex-col gap-2">
                   <p className="text-danger">
                     {t('unavailableParticipants', {
@@ -452,7 +466,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                   ) : null}
                 </div>
               ) : null}
-              {liveModels && profiles !== null && !isAvailable(secretary) ? (
+              {liveModels && profiles !== null && !noModel && !isAvailable(secretary) ? (
                 <p role="alert" className="text-danger">
                   {t('secretaryUnavailable')}
                 </p>

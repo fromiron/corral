@@ -297,6 +297,40 @@ describe('Add connection', () => {
     expect(fixture.models.cancelLogin).not.toHaveBeenCalled();
   });
 
+  it('starts nothing for a provider with two methods until the person picks one', async () => {
+    fixture.models = {
+      startLogin: vi.fn(async () => waiting),
+      cancelLogin: vi.fn(async () => []),
+    };
+    state.providers = [];
+    currentStart = { face: 'connect', providerId: 'openai' };
+    await show(currentStart);
+    expect(title()).toBe('OpenAI');
+    expect(fixture.models.startLogin).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain('Preparing sign-in');
+    expect(field('API key')).toBeUndefined();
+    await click(control('Subscription'));
+    await faceSettles();
+    expect(fixture.models.startLogin).toHaveBeenCalledWith('openai');
+  });
+
+  it('cancels a sign-in when the person switches to the API key, and reads the lists again', async () => {
+    fixture.models = {
+      startLogin: vi.fn(async () => waiting),
+      cancelLogin: vi.fn(async () => []),
+    };
+    state.providers = [];
+    currentStart = { face: 'connect', providerId: 'openai', method: 'oauth' };
+    await show(currentStart);
+    expect(fixture.models.startLogin).toHaveBeenCalledWith('openai');
+    fixture.refresh.mockClear();
+    await click(control('API key'));
+    await faceSettles();
+    expect(fixture.models.cancelLogin).toHaveBeenCalledWith('openai');
+    expect(fixture.refresh).toHaveBeenCalled();
+    expect(field('API key')).toBeDefined();
+  });
+
   it('takes the final address when the sign-in callback does not arrive, and cancels on Back', async () => {
     fixture.models = {
       startLogin: vi.fn(async () => ({
@@ -525,6 +559,166 @@ describe('Add connection', () => {
     // The server answered: the key leaves the page.
     expect(field('API key')?.value).toBe('');
     expect(alertText()).toBe('needs an account id');
+  });
+
+  it('asks for the key a new address needs instead of sending nothing', async () => {
+    fixture.models = {
+      saveConfig: vi.fn(async () => config),
+      refreshEndpointModels: vi.fn(),
+    };
+    currentStart = { face: 'address' };
+    await show(currentStart);
+    expect(field('API key')?.placeholder).toBe('');
+    await type(field('Address'), 'http://127.0.0.1:11434/v1');
+    await click(control('Connect'));
+    expect(fixture.models.saveConfig).not.toHaveBeenCalled();
+    expect(fixture.models.refreshEndpointModels).not.toHaveBeenCalled();
+    expect(field('API key')?.getAttribute('aria-invalid')).toBe('true');
+    expect(document.body.textContent).toContain(messages.AddConnection.keyRequired);
+    expect(document.body.textContent).not.toContain('refused the key');
+  });
+
+  it('keeps a saved key when its field is left blank', async () => {
+    const local = {
+      id: 'local',
+      name: 'Local',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      access: 'api_key' as const,
+      models: [],
+    };
+    state.config = { ...config, modelProviders: [local] };
+    state.providers = [
+      provider({
+        providerId: 'local',
+        endpoint: '127.0.0.1:11434',
+        methods: { oauth: false, apiKey: true },
+        signedIn: true,
+        method: 'api_key',
+        source: 'corral',
+      }),
+    ];
+    fixture.models = {
+      refreshEndpointModels: vi.fn(async () => ({
+        kind: 'connected' as const,
+        status: 200,
+        fetchedAt: '2026-11-11T00:00:00Z',
+        modelCount: 1,
+      })),
+    };
+    currentStart = { face: 'address', providerId: 'local' };
+    await show(currentStart);
+    expect(field('API key')?.placeholder).toBe(messages.AddConnection.keepKey);
+    await click(control('Save'));
+    expect(fixture.models.refreshEndpointModels).toHaveBeenCalledWith('local', 'r1');
+  });
+
+  it('says a keyless address needs a key, and drops that once the access changes', async () => {
+    const saved: ModelConfig = {
+      ...config,
+      revision: 'r2',
+      modelProviders: [
+        {
+          id: '127-0-0-1-8080',
+          name: '127.0.0.1:8080',
+          baseUrl: 'http://127.0.0.1:8080/v1',
+          access: 'none',
+          models: [],
+        },
+      ],
+    };
+    fixture.models = {
+      saveConfig: vi.fn(async () => saved),
+      refreshEndpointModels: vi.fn(async () => ({
+        kind: 'authentication' as const,
+        status: 401,
+        fetchedAt: '2026-11-11T00:00:00Z',
+        modelCount: 0,
+      })),
+    };
+    currentStart = { face: 'address' };
+    await show(currentStart);
+    await type(field('Address'), 'http://127.0.0.1:8080/v1');
+    await click(control('No key'));
+    await click(control('Connect'));
+    expect(alertText()).toBe(messages.AddConnection.fetch.needsKey);
+    await click(control('API key'));
+    expect(alertText()).toBe('');
+  });
+
+  it.each([['Close'], ['Back']])(
+    'removes a new address that never connected when the person leaves with %s',
+    async (leave) => {
+      const added = {
+        id: 'local-server',
+        name: 'Local server',
+        baseUrl: 'http://127.0.0.1:9/v1',
+        access: 'none' as const,
+        models: [],
+      };
+      const saved: ModelConfig = { ...config, revision: 'r2', modelProviders: [added] };
+      fixture.models = {
+        saveConfig: vi
+          .fn()
+          .mockResolvedValueOnce(saved)
+          .mockResolvedValue({ ...config, revision: 'r3' }),
+        config: vi.fn(async () => saved),
+        logout: vi.fn(async () => []),
+        refreshEndpointModels: vi.fn(async () => ({
+          kind: 'connection' as const,
+          status: null,
+          fetchedAt: '2026-11-11T00:00:00Z',
+          modelCount: 0,
+        })),
+      };
+      currentStart = { face: 'address' };
+      await show(currentStart);
+      await type(field('Name'), 'Local server');
+      await type(field('Address'), 'http://127.0.0.1:9/v1');
+      await click(control('No key'));
+      await click(control('Connect'));
+      expect(alertText()).toContain('Couldn’t reach the address');
+      await click(control(leave));
+      await settle();
+      expect(fixture.models.saveConfig).toHaveBeenLastCalledWith({
+        revision: 'r2',
+        modelProfiles: [],
+        modelProviders: [],
+      });
+    },
+  );
+
+  it('keeps an address that has connected once when the dialog closes', async () => {
+    fixture.models = {
+      saveConfig: vi.fn(async () => ({
+        ...config,
+        revision: 'r2',
+        modelProviders: [
+          {
+            id: 'local',
+            name: 'Local',
+            baseUrl: 'http://127.0.0.1:9/v1',
+            access: 'none' as const,
+            models: [],
+          },
+        ],
+      })),
+      refreshEndpointModels: vi.fn(async () => ({
+        kind: 'connected' as const,
+        status: 200,
+        fetchedAt: '2026-11-11T00:00:00Z',
+        modelCount: 1,
+      })),
+    };
+    currentStart = { face: 'address' };
+    await show(currentStart);
+    await type(field('Name'), 'Local');
+    await type(field('Address'), 'http://127.0.0.1:9/v1');
+    await click(control('No key'));
+    await click(control('Connect'));
+    await faceSettles();
+    await click(control('Close'));
+    await settle();
+    expect(fixture.models.saveConfig).toHaveBeenCalledTimes(1);
   });
 
   it('clears a typed key when an address is switched to no key', async () => {
