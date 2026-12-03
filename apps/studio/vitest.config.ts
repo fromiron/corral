@@ -6,7 +6,7 @@ export default defineProject({
   test: {
     testTimeout,
     name: 'studio',
-    include: ['src/**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
     setupFiles: ['./src/vitest.setup.ts'],
     passWithNoTests: true,
   },
