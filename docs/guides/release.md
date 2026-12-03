@@ -47,13 +47,13 @@ prerelease는 안정 버전이나 MIT 라이선스만으로 승인되지 않는�
 
 ## Windows x64 배포 후보
 
-GitHub Actions의 **Windows x64 distribution**은 Markdown만 바꾼 경우를 제외한 PR, 수동 실행, `v*` 태그에서 동작한다. Windows 러너에서 같은 소스로 사용자별 NSIS 설치형과 포터블 EXE를 만든다. 포터블은 직접 실행하고, 설치형은 현재 사용자로 설치한 뒤 설치된 앱을 실행한다. 두 앱에서 Studio 설정을 열고 정상 종료를 확인한다. 설치형은 제거한 뒤 실행 파일과 프로그램 제거 등록이 사라졌는지도 확인한다.
+GitHub Actions의 **Windows x64 distribution**은 `main`으로 가는 릴리스 PR(Markdown만 바꾼 경우 제외), 수동 실행, `v*` 태그에서 동작한다. `develop`으로 가는 PR에서는 빌드하지 않는다. Windows 러너에서 같은 소스로 사용자별 NSIS 설치형과 포터블 EXE를 만든다. 포터블은 직접 실행하고, 설치형은 현재 사용자로 설치한 뒤 설치된 앱을 실행한다. 두 앱에서 Studio 설정을 열고 정상 종료를 확인한다. 설치형은 제거한 뒤 실행 파일과 프로그램 제거 등록이 사라졌는지도 확인한다.
 
 성공한 실행의 **Artifacts → corral-windows-x64**에서 `-setup.exe`와 `-portable.exe`를 함께 내려받는다. 이 단계의 결과는 미서명 배포 후보다. 공개 배포와 업데이트 채널의 서명 절차는 [Desktop 안내](../../apps/desktop/README.md)를 따른다.
 
 ## Linux x64 배포 후보
 
-GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(Markdown만 바꾼 경우를 제외한 PR, 수동 실행, `v*` 태그)에서 동작한다. Ubuntu 러너에서 같은 소스로 AppImage를 만들고, 가상 디스플레이에서 새 프로필로 실행해 Studio 설정을 열고 정상 종료를 확인한다.
+GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(`main`으로 가는 릴리스 PR, 수동 실행, `v*` 태그)에서 동작한다. Ubuntu 러너에서 같은 소스로 AppImage를 만들고, 가상 디스플레이에서 새 프로필로 실행해 Studio 설정을 열고 정상 종료를 확인한다.
 
 성공한 실행의 **Artifacts → corral-linux-x64**에서 `-x86_64.AppImage`를 내려받는다. 이 단계의 결과도 미서명 배포 후보다.
 
