@@ -36,6 +36,7 @@ it('opens the simulation demo in this window, not a new one', async () => {
     container.remove();
   });
   const draft = {
+    text: '',
     attachmentEpoch: 0,
     images: [],
     setImages: () => {},

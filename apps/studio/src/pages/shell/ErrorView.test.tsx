@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { ServerUnreachable } from '../../sessionConnection.ts';
 import { ErrorView } from './RootLayout.tsx';
 
 vi.mock('@tanstack/react-router', async (original) => ({
@@ -51,4 +52,14 @@ it('keeps the server’s reason for any other failure', async () => {
   expect(await show(new ApiError(409, 'LIMIT_REACHED', 'the queue is full'))).toBe(
     messages.Studio.error.replace('{message}', 'the queue is full'),
   );
+});
+
+it('says an unreachable server in the page’s words alone', async () => {
+  expect(await show(new ServerUnreachable())).toBe(messages.Studio.connectionFailed);
+});
+
+it('is every page’s error view, so a page that fails keeps the sidebar and top bar', async () => {
+  const { createStudioRouter } = await import('../../router.tsx');
+  const router = createStudioRouter({} as Parameters<typeof createStudioRouter>[0]);
+  expect(router.options.defaultErrorComponent).toBe(ErrorView);
 });

@@ -108,6 +108,7 @@
     "serverShort": "로컬 · 시뮬레이션",
     "demoShort": "데모 · 시뮬레이션",
     "connectionFailed": "서버에 연결하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.",
+    "fillField": "이 칸을 채워 주세요.",
     "retryConnection": "다시 시도",
     "retry": "다시 시도"
   },
@@ -2898,6 +2899,8 @@
     },
     "missingReferences": "더 이상 없는 참조가 {count}개 있습니다. 보내기 전에 빼세요.",
     "tooManyItems": "한 요청에는 참조·텍스트 첨부·이미지를 합쳐 {max}개까지 실을 수 있습니다. 보내기 전에 {over}개를 빼세요.",
+    "textCount": "{length, number} / {max, number}",
+    "textOver": "한도보다 {over, number}자 많습니다 · {length, number} / {max, number}",
     "referenceGone": "(더 이상 없음)",
     "models": {
       "title": "이 대화의 모델",

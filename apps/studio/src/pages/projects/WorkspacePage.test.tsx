@@ -395,6 +395,43 @@ it('shows one empty state when the project has no sessions; the header alone sta
   expect(router.state.location.pathname).toBe('/sessions/session_9');
 });
 
+it('opens the newest empty conversation instead of making another', async () => {
+  const blank = (sessionId: string, updatedAt: string, extra: Partial<WorkSession> = {}) => ({
+    ...session(sessionId, 'New conversation'),
+    autoTitle: true,
+    updatedAt,
+    ...extra,
+  });
+  const later = '2026-11-12T00:00:00.000Z';
+  const listSessions = vi.fn(async () => [
+    blank('session_old', '2026-11-11T00:00:00.000Z'),
+    blank('session_empty', '2026-11-11T12:00:00.000Z'),
+    // Not empty: asked something, archived, a meeting, a sub-session, a purpose or a team.
+    blank('session_asked', later, {
+      entries: [{ entryId: 'e1' } as unknown as WorkSession['entries'][number]],
+    }),
+    blank('session_archived', later, { archivedAt: later }),
+    blank('session_meeting', later, { meeting: {} as WorkSession['meeting'] }),
+    blank('session_child', later, { parentSessionId: 'session_old' }),
+    blank('session_purpose', later, { objective: 'Ship it' }),
+    blank('session_team', later, { corralId: 'team_1' }),
+    blank('session_criteria', later, { criteria: ['Tests pass'] }),
+    // A conversation someone named is not empty, even without a request.
+    { ...session('session_named', 'Plan'), updatedAt: later },
+  ]);
+  const createSession = vi.fn(async () => ({ ok: true, session: session('session_9', 'New') }));
+  fixture.services = { ...fixture.services, repository: { listSessions, createSession } };
+  const { container, router } = await render();
+  const start = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'New conversation',
+  );
+  await act(async () => start?.click());
+  await settle();
+  expect(listSessions).toHaveBeenCalledWith('alpha');
+  expect(createSession).not.toHaveBeenCalled();
+  expect(router.state.location.pathname).toBe('/sessions/session_empty');
+});
+
 it('lets the group name a session without a run; its row says neither that nor "no runs"', async () => {
   fixture.services = {
     ...fixture.services,

@@ -29,6 +29,8 @@ function readStored(): string | null {
   }
 }
 
+export const currentMessages = () => MESSAGES[initialLocale(readStored())];
+
 const LocaleContext = createContext<{ locale: Locale; setLocale(locale: Locale): void }>({
   locale: 'en',
   setLocale: () => {},
@@ -38,9 +40,30 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(() => initialLocale(readStored()));
   useEffect(() => {
     document.documentElement.lang = locale;
+    const flagged = new WeakSet<EventTarget>();
+    const sayMissing = (event: Event) => {
+      const field = event.target as HTMLInputElement;
+      if (!field.validity) return;
+      const missing = field.validity.valueMissing;
+      field.setCustomValidity(missing ? MESSAGES[locale].Studio.fillField : '');
+      if (missing) flagged.add(field);
+      else flagged.delete(field);
+    };
+    const clear = (event: Event) => {
+      if (!event.target || !flagged.delete(event.target)) return;
+      (event.target as HTMLInputElement).setCustomValidity('');
+    };
+    document.addEventListener('invalid', sayMissing, true);
+    document.addEventListener('input', clear, true);
+    document.addEventListener('change', clear, true);
     // A chosen language also names the desktop menus and dialogs; without a choice they keep
     // following the system, as the page does (#84).
     if (readStored()) void window.corralDesktop?.locale?.(locale).catch(() => {});
+    return () => {
+      document.removeEventListener('invalid', sayMissing, true);
+      document.removeEventListener('input', clear, true);
+      document.removeEventListener('change', clear, true);
+    };
   }, [locale]);
   const setLocale = (next: Locale) => {
     setLocaleState(next);

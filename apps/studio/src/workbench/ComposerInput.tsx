@@ -346,6 +346,7 @@ export function ComposerInput({
       <textarea
         {...textareaProps}
         ref={inputRef}
+        data-composer-input=""
         aria-label={label}
         {...(menus
           ? {

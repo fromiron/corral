@@ -355,7 +355,8 @@ export interface CorralRepository {
 }
 
 const TITLE_MAX = 120;
-const ENTRY_MAX = 20_000;
+export const REQUEST_TEXT_MAX = 20_000;
+const ENTRY_MAX = REQUEST_TEXT_MAX;
 const ENTRIES_MAX = 1_000;
 
 export interface NewSession {

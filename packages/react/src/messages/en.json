@@ -108,6 +108,7 @@
     "serverShort": "Local · simulated",
     "demoShort": "Demo · simulated",
     "connectionFailed": "Corral could not connect to this server. Check the connection, then try again.",
+    "fillField": "Fill in this field.",
     "retryConnection": "Try again",
     "retry": "Try again"
   },
@@ -2898,6 +2899,8 @@
     },
     "missingReferences": "{count, plural, one {A reference no longer exists.} other {# references no longer exist.}} Remove it before sending.",
     "tooManyItems": "A request carries up to {max} references, text attachments and images in all. Remove {over} before sending.",
+    "textCount": "{length, number} / {max, number}",
+    "textOver": "{over, plural, one {# character} other {# characters}} over the limit · {length, number} / {max, number}",
     "referenceGone": "(no longer exists)",
     "models": {
       "title": "Models for this conversation",
