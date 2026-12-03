@@ -1,13 +1,36 @@
-# 예제의 실행 의미
+# Examples
 
-`research-team.corral.json`은 저장 정의의 예시다. **이 팩에는 실제 Corral 실행기나 설치 가능한 CLI가 없다.** JSON Schema와 일부 참조/연결의 정적 검사만 수행했다.
+These files are sample Corral definitions and command shapes. Check or run them from a source checkout with the [Corral CLI](../packages/cli/README.md):
 
-제어 흐름: Research → Loop(Writer → Reviewer → Decision) → Approval → Output.
+```sh
+pnpm corral validate examples/research-team.corral.json        # prints "Corral is valid."
+pnpm corral exec examples/research-brief.corral.json --demo    # runs with simulated agents
+```
 
-동적 관계: Research→Helper 위임, Writer→Responder 질문, Responder→Helper 위임. Responder는 Research와 같은 역할을 쓸 수 있지만 별도 callable node이므로 미래 설정 패치의 대상은 각각 다르다. callable 노드는 제어 그래프 순서로 자동 실행하지 않는다.
+`validate` compiles a definition and reports its diagnostic codes; it runs nothing. `--demo` uses simulated agents and calls no model.
 
-Review Decision의 `revise`는 Loop.repeat, `pass`는 Loop.exit에 연결된다. Loop.next로 나오는 draft는 마지막으로 통과한 iteration의 Writer 제출 버전이다. Approval의 reject는 Run 사용자 반려 종료의 내장 결과이며 Output으로 연결하지 않는다. review `inconclusive`는 사용자 확인으로 정지하는 내장 결과다.
+| File | What it is |
+|---|---|
+| `research-team.corral.json` | A research, writing and review team with a review loop and a final approval |
+| `research-brief.corral.json` | A smaller research team with a delegated helper and a responder the writer can ask; no approval |
+| `commands.json` | Ten standalone examples of command shapes |
+| `review-pass.json`, `review-revise.json` | Review results used as fixtures, not real model evaluations |
+| `eval/` | Definitions and suites for [comparison experiments](../docs/guides/evaluation.md) |
 
-`commands.json`은 명령 모양의 독립 예시이며, 10개를 그대로 순서대로 실행하면 모두 성공한다는 뜻이 아니다. 대상 instance·revision·approval 상태를 먼저 충족해야 한다. schema 통과는 그 precondition 충족을 증명하지 않는다.
+## `research-team.corral.json`
 
-모든 model profile은 자리표시 이름이다. 실제 모델명·키를 이 파일에 넣지 않고 server ModelRegistry에서 해석한다. `review-pass.json`도 실제 모델 평가 결과가 아닌 fixture다.
+Control flow: Research → Loop(Writer → Reviewer → Decision) → Approval → Output.
+
+Dynamic relations: Research delegates to Helper, Writer asks Responder, and Responder delegates to Helper. Responder may use the same role as Research, but it is a separate callable node, so a later settings patch targets each one separately. Callable nodes do not run automatically in control-graph order.
+
+The review Decision's `revise` connects to Loop.repeat and `pass` to Loop.exit. The draft that leaves through Loop.next is the Writer's submission from the last iteration that passed. Rejecting the Approval is the run's built-in outcome for a user rejection and does not connect to Output. A review result of `inconclusive` is a built-in outcome that stops for the user to check.
+
+Because of the Approval, `corral exec` cannot finish this team on its own: it cancels the run and says a person must decide. Run it in Studio or with `corral run --watch` instead.
+
+## `commands.json`
+
+Each command is a standalone example of a command's shape. Running all ten in order does not mean all ten succeed: each needs its target instance, revision and approval state in place first. Passing the schema does not prove those preconditions.
+
+## Model profiles
+
+Every model profile here is a placeholder name. Real model names and keys never go in these files; the server's model registry resolves each profile. See [Model connections](../docs/guides/models.md).
