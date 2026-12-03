@@ -56,9 +56,10 @@ export const MessageBranchRequest = MessageBranchFields.extend({
   expectedHash: ContentHash,
 }).refine(validPoint, 'choose a result or the original request');
 export type MessageBranchRequest = z.infer<typeof MessageBranchRequest>;
+export const SESSION_TITLE_MAX = 120;
 export const SubSessionRequest = z.strictObject({
   commandId: Identifier,
-  title: z.string().min(1).max(120),
+  title: z.string().min(1).max(SESSION_TITLE_MAX),
 });
 export type SubSessionRequest = z.infer<typeof SubSessionRequest>;
 export const BranchedFrom = z.strictObject({

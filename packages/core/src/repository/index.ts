@@ -18,6 +18,7 @@ import {
   RunInput,
   type RunReference,
   RunReferences,
+  SESSION_TITLE_MAX,
   StartFrom,
   type TextAttachment,
 } from '@corral/contracts';
@@ -354,7 +355,6 @@ export interface CorralRepository {
   ): Promise<SessionResult>;
 }
 
-const TITLE_MAX = 120;
 const ENTRY_MAX = 20_000;
 const ENTRIES_MAX = 1_000;
 
@@ -384,11 +384,11 @@ export function planSessionCreate(
   const objective = (input.objective ?? '').trim();
   // A session may start from its purpose alone; the title is then its first line.
   const title = (input.title.trim() || objective.split('\n')[0]?.slice(0, 60) || '').trim();
-  if (!title || title.length > TITLE_MAX)
+  if (!title || title.length > SESSION_TITLE_MAX)
     return {
       ok: false,
       error: 'invalid',
-      message: `A session title has 1 to ${TITLE_MAX} characters.`,
+      message: `A session title has 1 to ${SESSION_TITLE_MAX} characters.`,
     };
   if (objective.length > ENTRY_MAX)
     return { ok: false, error: 'invalid', message: 'The session purpose is too long.' };
@@ -459,11 +459,11 @@ export function planSessionUpdate(
   if (current.meeting && criteria?.data.length)
     return { ok: false, error: 'invalid', message: MEETING_CRITERIA };
   const title = change.title?.trim();
-  if (title !== undefined && (!title || title.length > TITLE_MAX))
+  if (title !== undefined && (!title || title.length > SESSION_TITLE_MAX))
     return {
       ok: false,
       error: 'invalid',
-      message: `A session title has 1 to ${TITLE_MAX} characters.`,
+      message: `A session title has 1 to ${SESSION_TITLE_MAX} characters.`,
     };
   const pinOnly =
     change.pinned !== undefined &&

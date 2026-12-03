@@ -120,6 +120,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import packageJson from '../package.json' with { type: 'json' };
+import { clientErrorHandler } from './client-errors.ts';
 import {
   DecisionApis,
   decisionApiConsent,
@@ -359,7 +360,7 @@ const EntryState = z.enum(['started', 'queued', 'sent', 'refused', 'undelivered'
 const CriteriaBody = z.array(z.string().max(2_000)).max(100).optional();
 const CreateSession = z.strictObject({
   projectId: Identifier,
-  title: z.string().max(200),
+  title: z.string(),
   autoTitle: z.boolean().optional(),
   objective: z.string().max(20_000).optional(),
   criteria: CriteriaBody,
@@ -372,7 +373,7 @@ const DeleteSession = z.strictObject({
   copyGeneration: z.int().min(1).optional(),
 });
 const UpdateSession = z.strictObject({
-  title: z.string().max(200).optional(),
+  title: z.string().optional(),
   objective: z.string().max(20_000).optional(),
   criteria: CriteriaBody,
   corralId: Identifier.nullable().optional(),
@@ -829,6 +830,7 @@ async function createCorralServer(
     requestTimeout: requestTimeoutMs,
     forceCloseConnections: true,
     return503OnClosing: true,
+    clientErrorHandler,
   });
   resources.defer(() => app.close());
   let restartClosing = false;
