@@ -148,7 +148,7 @@ flowchart LR
 
 ### ABS-07 — 실제 Windows/macOS 앱과 앱 수명
 
-- Desktop이 번들하는 Node는 [CI와 같은 버전 고정값](../../.node-version)을 사용한다. Studio의 Desktop 정보에는 실제로 시작한 sidecar가 보고한 Node 버전을 표시한다.
+- Desktop이 번들하는 Node는 [CI와 같은 버전 고정값](../../.node-version)을 사용한다. Studio의 Desktop 정보에는 실제로 시작한 sidecar가 보고한 Node 버전을 표시한다. 패키지한 앱의 sidecar는 health의 `version`으로 앱 버전을 보고한다. 개발 실행(`electron .`)의 sidecar는 서버 패키지의 버전을 그대로 보고한다.
 - Windows 패키지를 첫 사용 가능 단계에 둔다. `prepare.ts`의 Linux assert만 제거하지 말고 OS/arch별 bundled Node·native SQLite·로컬 AI 패키지 자산과 헬퍼 실행·worker 경로·서버 시작/종료를 검증한다.
 - Windows 설치형/portable, macOS dmg/zip, 기존 Linux AppImage를 release matrix로 관리한다. 실제 검증한 arch만 지원으로 표시한다.
 - Windows 포터블 EXE는 처음 실행하는 사용자 환경에서 설치 과정 없이 번들 서버를 시작하고 4분 안에 조작할 수 있는 Studio 창을 연다.

@@ -9,7 +9,8 @@ import {
 import { ScriptedAgentAdapter } from '@corral/testkit';
 
 // IPC is the only place the bootstrap capability leaves this process. Never print it.
-const [workspace, staticDir, port = '0', mockOnly = 'false', worktreeRoot] = process.argv.slice(2);
+const [workspace, staticDir, port = '0', mockOnly = 'false', worktreeRoot, version] =
+  process.argv.slice(2);
 let server;
 let stopping = false;
 let cleanupFailed = false;
@@ -27,6 +28,7 @@ const options = {
   worktreeRoot,
   host: '127.0.0.1',
   allowSharedDevelopment: true,
+  ...(version ? { version } : {}),
   port: Number(port),
   agents: new ScriptedAgentAdapter({
     turns: 2,

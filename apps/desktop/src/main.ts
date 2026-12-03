@@ -449,6 +449,7 @@ async function startServer() {
         String(saved.port),
         String(process.argv.includes('--mock-only')),
         join(app.getPath('userData'), 'worktrees'),
+        app.isPackaged ? app.getVersion() : '',
       ],
       {
         execPath: join(runtime, process.platform === 'win32' ? 'node.exe' : 'node'),
