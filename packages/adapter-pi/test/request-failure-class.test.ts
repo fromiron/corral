@@ -1,9 +1,13 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
   type AssistantMessageEventStream,
   createAssistantMessageEventStream,
+  createModels,
   fauxAssistantMessage,
 } from '@earendil-works/pi-ai';
 import { expect, it } from 'vitest';
+import { endpointProvider } from '../src/endpoint.ts';
 import { providerFailure, retryDelay } from '../src/ported/dsh/retry.ts';
 import {
   LEGACY_PROTOCOL_VERSION,
@@ -193,4 +197,56 @@ it('does not count the wait before the request is sent', async () => {
   ready();
   expect((await result.result()).stopReason).toBe('stop');
   expect(timers.set()).toEqual([]);
+});
+
+it('cuts a real request whose server never sends headers, once, as no response', async () => {
+  let received = 0;
+  const server = createServer(() => {
+    received++;
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const models = createModels();
+    models.setProvider(
+      endpointProvider('silent', {
+        name: 'Silent',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        keyless: true,
+        models: [{ id: 'fixture', contextWindow: 8000, maxOutput: 64, reasoning: false }],
+      }),
+    );
+    const model = models.getModel('silent', 'fixture');
+    if (!model) throw new Error('no model');
+    let opened = 0;
+    const result = managedRetryStream({
+      model,
+      signal: new AbortController().signal,
+      timers: {
+        after(_ms, fn) {
+          const timer = setTimeout(fn, 200);
+          return () => clearTimeout(timer);
+        },
+      },
+      open: (_attempt, signal) => {
+        opened++;
+        return models.streamSimple(
+          model,
+          { messages: [{ role: 'user', content: 'hi', timestamp: 0 }] },
+          { signal, maxRetries: 0 },
+        );
+      },
+    });
+    const message = await result.result();
+    expect(message.stopReason).toBe('error');
+    expect(providerFailure(message.errorMessage ?? '')).toMatchObject({
+      code: 'UNKNOWN',
+      cause: 'no_response',
+    });
+    expect(opened).toBe(1);
+    expect(received).toBe(1);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
