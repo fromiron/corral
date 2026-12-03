@@ -1093,6 +1093,7 @@ else {
       gitAvailable,
       workspace: saved.workspace,
       node: nodeVersion,
+      updates: updater?.enabled ?? false,
     }));
     handle('window', (action) => {
       if (action === 'minimize') window?.minimize();

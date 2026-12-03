@@ -2815,6 +2815,7 @@
     "densityBasic": "기본",
     "densityDetailed": "상세 활동",
     "developmentBuild": "개발 빌드",
+    "manualUpdates": "이 빌드는 스스로 업데이트하지 않습니다. 새 릴리스는 직접 설치하세요.",
     "homeTitle": "무엇을 할지 알려 주세요"
   },
   "Composer": {

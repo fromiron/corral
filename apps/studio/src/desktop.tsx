@@ -14,6 +14,7 @@ interface DesktopInfo {
   gitAvailable: boolean;
   workspace: string;
   node: string;
+  updates: boolean;
 }
 interface PreviewBridge {
   openPreview(sessionId: string, leaseId: string): Promise<void>;
@@ -121,6 +122,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
           <div>
             <h3>{t('version')}</h3>
             <p>{version}</p>
+            {info && !info.updates ? <p>{t('manualUpdates')}</p> : null}
             {info && !info.gitAvailable ? (
               <p role="status" className="text-warning">
                 {t('gitMissing')}

@@ -42,3 +42,41 @@ it('writes the version once: the row’s name, then the version or the developme
     value: messages.Desktop.developmentBuild,
   });
 });
+
+async function desktopAbout(updates: boolean) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.resetModules();
+  vi.stubGlobal('corralDesktop', {
+    info: async () => ({
+      version: '0.0.1-alpha.1',
+      platform: 'linux',
+      overlay: true,
+      status: 'ready',
+      gitAvailable: true,
+      workspace: '/data/workspaces/default',
+      node: '26.13.1',
+      updates,
+    }),
+  });
+  const { DesktopAbout: About } = await import('./desktop.tsx');
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanup.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages}>
+        <About />
+      </IntlProvider>,
+    ),
+  );
+  return container.textContent ?? '';
+}
+
+it('says under the version that a build without an update channel is updated by hand', async () => {
+  expect(await desktopAbout(false)).toContain(messages.Desktop.manualUpdates);
+  expect(await desktopAbout(true)).not.toContain(messages.Desktop.manualUpdates);
+});

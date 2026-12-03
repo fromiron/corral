@@ -27,6 +27,10 @@ export class DesktopUpdater {
   private prepare: () => Promise<boolean>;
   private recover: () => Promise<void>;
 
+  get enabled() {
+    return this.state !== 'disabled';
+  }
+
   constructor(options: {
     parent: () => BrowserWindow | null;
     changed: () => void;
