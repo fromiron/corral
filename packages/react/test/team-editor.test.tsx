@@ -135,7 +135,7 @@ describe('team editor', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     toggle.focus();
     await user.keyboard(' ');
-    expect(screen.getByText('On request')).toBeVisible();
+    await waitFor(() => expect(screen.getByText('On request')).toBeVisible());
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     const enabled = editor.getState().draft;
     expect(enabled.definition.sharedOutrider?.artifactReview).toBe(true);
