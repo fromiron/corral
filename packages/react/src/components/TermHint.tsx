@@ -3,7 +3,7 @@ import { useTranslations } from 'use-intl';
 import { Info } from '../icons.ts';
 import { Button, fontWeights, Popover, PopoverPopup, PopoverTrigger, Tooltip } from './index.ts';
 
-/** The coined names that explain themselves (glossary.md, "설명이 붙는 용어"). */
+/** The coined names that explain themselves (glossary.md, "Terms with an explanation"). */
 export type TermId = 'corral' | 'execution' | 'harness' | 'reins' | 'paddock' | 'outrider';
 
 /**

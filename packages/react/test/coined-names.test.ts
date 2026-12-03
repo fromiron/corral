@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 
-// glossary.md, "고유한 이름": Harness, Paddock and Outrider are Corral's own names, the same Latin
+// glossary.md, "Coined names": Harness, Paddock and Outrider are Corral's own names, the same Latin
 // word in both languages, and the screen calls each concept by that one name.
 
 type Tree = { [key: string]: string | Tree };
@@ -54,7 +54,7 @@ describe('the hints of the coined names', () => {
 
 /**
  * Text written for the model keeps the words the model's tool descriptions use (glossary.md,
- * "고유한 이름"): a role's duty is sent to the model as its instructions, so its "working copy" /
+ * "Coined names"): a role's duty is sent to the model as its instructions, so its "working copy" /
  * "작업 사본" stays.
  */
 const MODEL_FACING = new Set([

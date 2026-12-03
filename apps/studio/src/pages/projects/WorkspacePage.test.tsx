@@ -440,7 +440,7 @@ it('shows the source folder and each working copy, saying where nothing is known
   expect(panel.textContent).not.toContain(messages.Workspace.folder.ready);
 });
 
-// glossary.md, "설명이 붙는 용어": the Paddock list's section label explains the term by one
+// glossary.md, "Terms with an explanation": the Paddock list's section label explains the term by one
 // icon right after it, outside the heading.
 it('explains the Paddock once, after the label of the Paddock list', async () => {
   const { container } = await render();

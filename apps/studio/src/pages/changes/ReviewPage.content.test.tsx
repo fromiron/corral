@@ -178,7 +178,7 @@ it('selects review files through the Changes tab that holds the review', async (
   }
 });
 
-// glossary.md, "설명이 붙는 용어": in the Changes pane the pane's own setup view is the place
+// glossary.md, "Terms with an explanation": in the Changes pane the pane's own setup view is the place
 // for the Paddock term (FilesViews), so the review draws no Paddock icon.
 it('without a Paddock, draws no Paddock icon', async () => {
   const view = await mount({ noCopy: true });
