@@ -1,5 +1,15 @@
+import { closeSync, mkdtempSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { RunSleepBlocker, runRoute, trayRunState } from '../src/lifecycle.ts';
+import {
+  openServerLog,
+  RunSleepBlocker,
+  runRoute,
+  SERVER_START_LIMIT_MS,
+  slowStartSeconds,
+  trayRunState,
+} from '../src/lifecycle.ts';
 import { recentWorkspaces } from '../src/security.ts';
 
 it('simultaneous runs share a blocker and terminal runs release it', () => {
@@ -59,4 +69,25 @@ it('the tray says each unfinished run state in the words of the presence table',
   // A status the table does not know is not made to look like one it does.
   expect(trayRunState('something_new', false)).toBe('Preparing');
   expect(trayRunState('something_new', true)).toBe('준비 중');
+});
+
+it('waits four minutes for the bundled server and calls a start slow after 15 seconds', () => {
+  expect(SERVER_START_LIMIT_MS).toBe(4 * 60_000);
+  expect(slowStartSeconds(null, 100_000)).toBeNull();
+  expect(slowStartSeconds(100_000, 114_999)).toBeNull();
+  expect(slowStartSeconds(100_000, 115_000)).toBe(15);
+  expect(slowStartSeconds(100_000, 172_400)).toBe(72);
+});
+
+it('starts a fresh server log on each start and leaves an open file for the server to write', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'corral-log-')), 'logs');
+  const first = openServerLog(dir);
+  writeSync(first.fd, 'first start\n');
+  closeSync(first.fd);
+  const second = openServerLog(dir);
+  writeSync(second.fd, 'second start\n');
+  closeSync(second.fd);
+  expect(second.path).toBe(join(dir, 'server.log'));
+  expect(readFileSync(second.path, 'utf8')).toBe('second start\n');
+  rmSync(dirname(dir), { recursive: true, force: true });
 });

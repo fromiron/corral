@@ -152,6 +152,7 @@ flowchart LR
 - Windows 패키지를 첫 사용 가능 단계에 둔다. `prepare.ts`의 Linux assert만 제거하지 말고 OS/arch별 bundled Node·native SQLite·로컬 AI 패키지 자산과 헬퍼 실행·worker 경로·서버 시작/종료를 검증한다.
 - Windows 설치형/portable, macOS dmg/zip, 기존 Linux AppImage를 release matrix로 관리한다. 실제 검증한 arch만 지원으로 표시한다.
 - Windows 포터블 EXE는 처음 실행하는 사용자 환경에서 설치 과정 없이 번들 서버를 시작하고 4분 안에 조작할 수 있는 Studio 창을 연다.
+- 데스크톱은 번들 서버가 준비되기를 4분까지 기다린다. 번들 서버의 표준 출력과 오류는 앱 로그 폴더의 `server.log`에 시작할 때마다 새로 쓴다. 시작이 15초를 넘기면 시작 화면은 기다린 시간과 그 파일의 위치를 한 줄로 보이고, 시작에 실패했을 때도 그 위치를 보인다.
 - Windows x64 배포 후보는 포터블 EXE와 사용자별 설치형 EXE를 함께 제공한다. 설치형은 설치 후 Studio를 열 수 있고, 제거하면 설치한 실행 파일과 사용자의 프로그램 제거 등록이 사라진다. 두 형식을 같은 소스에서 빌드해 각각 검증한 뒤 배포 후보로 보관한다.
 - Linux x64 배포 후보는 AppImage를 제공한다. 같은 소스에서 빌드한 AppImage를 새 프로필로 실행해 번들 서버로 Studio를 열고 정상 종료하는지 검증한 뒤 배포 후보로 보관한다. AppImage의 바탕 화면 항목(`.desktop`)은 `--no-sandbox`를 고정하지 않는다. 비특권 사용자 네임스페이스를 쓸 수 없는 시스템에서만 AppImage의 실행 스크립트(AppRun)가 `--no-sandbox`를 붙인다.
 - 데스크톱 앱을 `--version`으로 실행하면 `Corral <앱 버전>` 한 줄을, `--help`로 실행하면 쓸 수 있는 옵션(`--data-dir=<절대 경로>`, `--mock-only`, `--version`, `--help`)을 표준 출력에 쓰고 끝난다. 창, 데이터 폴더, 단일 실행 잠금, 번들 서버를 만들지 않는다. 그 밖의 인자는 Chromium 스위치일 수 있으므로 거절하지 않고 평소처럼 시작한다.
