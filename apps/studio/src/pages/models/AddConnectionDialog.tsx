@@ -300,10 +300,10 @@ export function AddConnectionDialog({
         {face.method === null ? (
           <>
             <fieldset aria-label={t('how')} className="m-0 grid grid-cols-2 gap-2 border-0 p-0">
-              <Button variant="secondary" onClick={() => setFace({ ...face, method: 'oauth' })}>
+              <Button variant="tertiary" onClick={() => setFace({ ...face, method: 'oauth' })}>
                 {t('methods.oauth')}
               </Button>
-              <Button variant="secondary" onClick={() => setFace({ ...face, method: 'apiKey' })}>
+              <Button variant="tertiary" onClick={() => setFace({ ...face, method: 'apiKey' })}>
                 {t('methods.apiKey')}
               </Button>
             </fieldset>
