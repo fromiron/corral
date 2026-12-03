@@ -38,7 +38,7 @@ const launcher = spawn(
       TMP: scratch,
       TEMP: scratch,
     },
-    stdio: 'ignore',
+    stdio: ['ignore', 'ignore', windows ? 'ignore' : 'inherit'],
   },
 );
 const exit = new Promise<number | null>((done) => launcher.once('close', done));
@@ -48,7 +48,11 @@ try {
   await expect
     .poll(
       async () => {
-        assert.equal(launcher.exitCode, null, 'The app exited during startup');
+        assert.deepEqual(
+          [launcher.exitCode, launcher.signalCode],
+          [null, null],
+          'The app exited during startup',
+        );
         const response = await fetch(`${debugUrl}/json/version`, {
           signal: AbortSignal.timeout(1000),
         }).catch(() => null);
