@@ -29,6 +29,9 @@ function readStored(): string | null {
   }
 }
 
+/** The language the page shows now, for words said outside React (a failed fetch). */
+export const currentMessages = () => MESSAGES[initialLocale(readStored())];
+
 const LocaleContext = createContext<{ locale: Locale; setLocale(locale: Locale): void }>({
   locale: 'en',
   setLocale: () => {},

@@ -549,6 +549,7 @@ export function createStudioRouter(
     ]),
     context: { services, runLookupMs },
     defaultPreload: false,
+    defaultErrorComponent: ErrorView,
   });
 }
 

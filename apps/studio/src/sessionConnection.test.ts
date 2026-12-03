@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { SESSION_MISSING, sessionFetch } from './sessionConnection.ts';
+import { koMessages } from '@corral/react';
+import { SESSION_MISSING, ServerUnreachable, sessionFetch } from './sessionConnection.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -34,4 +35,32 @@ it('does not treat a denied operation as expired authentication', async () => {
   } finally {
     window.removeEventListener(SESSION_MISSING, expired);
   }
+});
+
+it('says a server it cannot reach in the chosen language, not the browser’s words', async () => {
+  localStorage.setItem('corral:locale', 'ko');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }),
+  );
+  try {
+    const failure = await sessionFetch('/api/v1/projects').catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ServerUnreachable);
+    expect((failure as Error).message).toBe(koMessages.Studio.connectionFailed);
+  } finally {
+    localStorage.removeItem('corral:locale');
+  }
+});
+
+it('lets an aborted request stay an abort', async () => {
+  const abort = new DOMException('The operation was aborted.', 'AbortError');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      throw abort;
+    }),
+  );
+  expect(await sessionFetch('/api/v1/projects').catch((error: unknown) => error)).toBe(abort);
 });
