@@ -12,13 +12,13 @@ const session = (title: string, autoTitle: boolean) =>
 it('shows an unnamed conversation’s default title in the language chosen now', async () => {
   localStorage.setItem('corral:locale', 'ko');
   const repository = showDefaultTitles({
-    listSessions: async () => [
+    listSessions: async (_projectId: string) => [
       session(enMessages.Sessions.new, true),
       // Named, or a sub-session that has its own name while it waits for a request.
       session(enMessages.Sessions.new, false),
       session('Fix the build', true),
     ],
-    getSession: async () => session(enMessages.Sessions.new, true),
+    getSession: async (_sessionId: string) => session(enMessages.Sessions.new, true),
   });
   expect((await repository.listSessions('p')).map((s) => s.title)).toEqual([
     koMessages.Sessions.new,
