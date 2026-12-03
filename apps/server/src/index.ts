@@ -16,8 +16,12 @@ export { defaultLocalIntelligence } from './local-ai.ts';
 export * from './models/index.ts';
 export { RandomIdFactory, systemClock, systemTimers } from './runtime.ts';
 export {
+  argumentFailure,
   describeStartupFailure,
   ensurePortFree,
+  INVALID_PORT,
+  parsePort,
   type StartupProblem,
+  startupMessage,
   startupProblem,
 } from './startup-errors.ts';

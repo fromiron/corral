@@ -114,3 +114,28 @@ export async function ensurePortFree(host: string, port: number): Promise<void> 
     probe.listen({ host, port, exclusive: true }, () => probe.close(() => resolve()));
   });
 }
+
+export const INVALID_PORT = '--port must be a whole number from 0 to 65535.';
+
+export function parsePort(value: string | undefined): number | null {
+  if (value === undefined || !/^\d{1,5}$/.test(value)) return null;
+  const port = Number(value);
+  return port <= 65535 ? port : null;
+}
+
+export function argumentFailure(error: unknown, help: string): string {
+  const message = error instanceof Error ? error.message : '';
+  const option = /'(-[^' ]+)/.exec(message)?.[1] ?? '';
+  switch (codeOf(error)) {
+    case 'ERR_PARSE_ARGS_UNKNOWN_OPTION':
+      return `Unknown option ${option}. See ${help}.`;
+    case 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE':
+      return /does not take an argument/.test(message)
+        ? `${option} takes no value. See ${help}.`
+        : `${option} needs a value. See ${help}.`;
+    case 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL':
+      return `Unexpected argument. See ${help}.`;
+    default:
+      return `The arguments could not be read. See ${help}.`;
+  }
+}

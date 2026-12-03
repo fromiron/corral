@@ -8,6 +8,7 @@
 corral exec examples/eval/single-agent.corral.json --input brief.txt --json
 ```
 
+- `--input <file>`은 지시문 파일이고, 글을 바로 넘기려면 `--text <brief>`를 쓴다(둘 중 하나).
 - Studio를 빌드하거나 띄우지 않는다. 같은 Coordinator·SQLite 기록을 쓴다.
 - `--demo`는 시뮬레이션 에이전트, 없으면 실제 모델(로컬 로그인 필요).
 - **사람의 결정을 대신하지 않는다(스펙 §12).** 승인·결정이 필요한 지점에 닿으면 기다리지 않고 Run을 취소하고 종료 코드 3으로 끝난다. 결정이 필요한 Corral은 Studio나 `corral run --watch`로 실행한다.
