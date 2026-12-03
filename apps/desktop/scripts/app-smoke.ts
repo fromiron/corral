@@ -4,14 +4,15 @@ import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
 
+const windows = process.platform === 'win32';
 assert(
-  process.platform === 'win32' && process.argv[2],
-  'Pass the portable or installed Corral executable',
+  (windows || process.platform === 'linux') && process.argv[2],
+  'Pass the packaged Corral executable: a Windows EXE or a Linux AppImage',
 );
 const executable = resolve(process.argv[2]);
 const listener = createServer();
@@ -21,7 +22,7 @@ const address = listener.address();
 assert(address && typeof address === 'object');
 await new Promise<void>((done) => listener.close(() => done()));
 const debugUrl = `http://127.0.0.1:${address.port}`;
-const scratch = await mkdtemp(join(tmpdir(), 'corral-windows-'));
+const scratch = await mkdtemp(join(tmpdir(), 'corral-app-smoke-'));
 const profile = join(scratch, 'profile');
 const started = performance.now();
 const startupLimit = 240_000;
@@ -30,6 +31,7 @@ const launcher = spawn(
   executable,
   [`--data-dir=${profile}`, `--remote-debugging-port=${address.port}`],
   {
+    detached: !windows,
     env: {
       ...process.env,
       CORRAL_CONFIG_DIR: join(scratch, 'config'),
@@ -46,7 +48,7 @@ try {
   await expect
     .poll(
       async () => {
-        assert.equal(launcher.exitCode, null, 'Windows app exited during startup');
+        assert.equal(launcher.exitCode, null, 'The app exited during startup');
         const response = await fetch(`${debugUrl}/json/version`, {
           signal: AbortSignal.timeout(1000),
         }).catch(() => null);
@@ -66,14 +68,16 @@ try {
   assert(elapsed < startupLimit);
   const saved = JSON.parse(await readFile(join(profile, 'desktop.json'), 'utf8'));
   assert.equal(new URL(page.url()).origin, `http://127.0.0.1:${saved.port}`);
-  console.log(`Windows EXE to interactive Studio: ${(elapsed / 1000).toFixed(1)} s`);
+  console.log(`${basename(executable)} to interactive Studio: ${(elapsed / 1000).toFixed(1)} s`);
   await page.close({ runBeforeUnload: true });
   const result = await Promise.race([exit, delay(120_000, null, { ref: false })]);
-  assert.equal(result, 0, 'Windows app must exit cleanly');
+  assert.equal(result, 0, 'The app must exit cleanly');
 } finally {
   await browser?.close().catch(() => {});
   if (launcher.pid && launcher.exitCode === null && launcher.signalCode === null) {
-    spawnSync('taskkill.exe', ['/PID', String(launcher.pid), '/T', '/F'], { windowsHide: true });
+    if (windows)
+      spawnSync('taskkill.exe', ['/PID', String(launcher.pid), '/T', '/F'], { windowsHide: true });
+    else process.kill(-launcher.pid, 'SIGKILL');
     await Promise.race([exit, delay(5000, null, { ref: false })]);
   }
   await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
