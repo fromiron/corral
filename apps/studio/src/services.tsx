@@ -61,7 +61,6 @@ export interface StudioServices {
    * request would be refused while something else works in the copy is wrong there.
    */
   sharedDevelopment?: boolean;
-  /** Set when a local server opened this demo: reloads the app onto that server's workspace. */
   leaveDemo?: () => void;
   /** The server's path search engine now; the browser demo has only the built-in one. */
   pathEngine?: () => Promise<PathEngineStatus>;
