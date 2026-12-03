@@ -2148,6 +2148,9 @@
       "SCHEMA_INVALID": "Choose a project folder, not a whole drive or your home folder.",
       "CAPABILITY_DENIED": "Corral’s own data folder cannot be a work folder. Choose another folder.",
       "REVISION_CONFLICT": "This project already has a folder.",
+      "relative": "Enter the folder’s full path.",
+      "notFolder": "This path is a file, not a folder.",
+      "unreadable": "Corral can’t read this folder. Check its permissions.",
       "other": "The folder was not linked: {message}"
     }
   },

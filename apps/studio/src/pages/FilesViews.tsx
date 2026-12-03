@@ -16,6 +16,7 @@ import { useTranslations } from 'use-intl';
 import { desktop } from '../desktop.tsx';
 import { useServices } from '../services.tsx';
 import { CopyRemovalDialog } from '../workbench/CopyRemovalDialog.tsx';
+import { useFolderRefusal } from '../workbench/folderRefusal.ts';
 import { useSettingsNavigation } from '../workbench/navigation.ts';
 import { useSettingsForm, useSettingsTask } from '../workbench/SettingsLifecycle.tsx';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from '../workbench/workspaceEvents.ts';
@@ -101,6 +102,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const runSettingsTask = useSettingsTask(`work-folder:${projectId}`);
+  const folderRefusal = useFolderRefusal();
   useSettingsForm({
     dirty: (mode === 'server' && !binding && Boolean(path)) || checks !== null || setup !== null,
     pending,
@@ -118,7 +120,11 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
       </div>
     );
   if (binding === undefined) return null;
-  const act = async (work: () => Promise<unknown>) => {
+  const act = async (
+    work: () => Promise<unknown>,
+    explain = (failure: unknown) =>
+      t('failed', { message: failure instanceof Error ? failure.message : String(failure) }),
+  ) => {
     setPending(true);
     setError(null);
     try {
@@ -126,16 +132,18 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
       await reload();
       window.dispatchEvent(new Event(WORKSPACE_CHANGED));
     } catch (failure) {
-      setError(
-        t('failed', { message: failure instanceof Error ? failure.message : String(failure) }),
-      );
+      setError(explain(failure));
     } finally {
       setPending(false);
     }
   };
   const link = (event: FormEvent) => {
     event.preventDefault();
-    void act(() => workspaces.bind(projectId, path.trim()));
+    void act(() => workspaces.bind(projectId, path.trim()), folderRefusal);
+  };
+  const choosePath = (value: string) => {
+    setPath(value);
+    setError(null);
   };
 
   return (
@@ -157,7 +165,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
             {mode === 'server' && !desktop ? (
               <Input
                 value={path}
-                onChange={(e) => setPath(e.target.value)}
+                onChange={(e) => choosePath(e.target.value)}
                 spellCheck={false}
                 aria-label={t('pathLabel')}
                 className="font-mono sm:w-80"
@@ -176,7 +184,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                     onClick={() => {
                       if (!desktop) return;
                       void desktop.pickFolder().then((folder) => {
-                        if (folder) setPath(folder);
+                        if (folder) choosePath(folder);
                       });
                     }}
                   >
