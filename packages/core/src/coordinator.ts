@@ -6603,9 +6603,9 @@ export class Coordinator {
     );
     for (const effect of Object.values(run.projection.effects)) {
       if (effect.scope !== input.executionId || effect.status !== 'admitted') continue;
-      // An open judgment call was closed when the execution ended: Corral's stop, with no
-      // claim about the remote.
-      if (effect.kind === 'decision') {
+      // An open judgment call, or a simulated request nothing received, was closed when the
+      // execution ended: Corral's stop, with no claim about the remote.
+      if (effect.kind === 'decision' || (effect.kind === 'model_request' && settlement.simulated)) {
         drafts.push({
           type: 'effect.settled',
           executionId: input.executionId,

@@ -289,6 +289,7 @@ export interface AgentSettlement {
   error?: string;
   usageLimit?: { resetAt: string };
   terminationMode?: 'normal' | 'forced' | 'unconfirmed';
+  simulated?: true;
 }
 
 export interface AgentHandle {

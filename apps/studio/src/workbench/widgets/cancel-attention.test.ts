@@ -1,5 +1,11 @@
 import { Coordinator, emptyProjection, usageTotals } from '@corral/core';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import {
+  FakeClock,
+  Gate,
+  linearCorral,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { actionCopy, actionRequired, effectAttention } from './selectors.ts';
 
@@ -170,4 +176,54 @@ it('a cancelled model request is not presented as an unconfirmed file operation'
   expect(copy()).toEqual(['actionUnclear', 'actionModelUnknown']);
   projection.effects.model.outcome = 'cancelled';
   expect(copy()).toEqual(['actionUnclear']);
+});
+
+it('a cancelled simulated run claims no unconfirmed model request and no unreported usage', async () => {
+  const replying = new Gate();
+  const held = new Gate();
+  const coordinator = new Coordinator({
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory(),
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      beforeReply: async () => {
+        replying.open();
+        await held.wait();
+      },
+    }),
+  });
+  const start = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'start',
+    mode: 'mock',
+    definition: linearCorral(['writer']),
+  });
+  if (!start.runId) throw new Error('run did not start');
+  const runId = start.runId;
+  await replying.wait();
+  coordinator.submit({
+    schemaVersion: '0.1',
+    commandId: 'stop',
+    type: 'cancel',
+    runId,
+    payload: { scope: { kind: 'run' }, reason: 'User cancelled during a simulated reply' },
+  });
+  held.open();
+  await vi.waitFor(() =>
+    expect(coordinator.getSnapshot(runId).projection.status).toBe('cancelled'),
+  );
+  const projection = coordinator.getSnapshot(runId).projection;
+  const model = Object.values(projection.effects).find((e) => e.kind === 'model_request');
+  expect(model?.outcome).toBe('cancelled');
+  expect(usageTotals(projection).unknown).toBe(0);
+  expect(
+    actionCopy(
+      actionRequired({
+        pendingApprovals: 0,
+        pendingQuestions: 0,
+        runStatus: projection.status,
+        ...effectAttention(projection),
+      }),
+    ),
+  ).toEqual([]);
 });

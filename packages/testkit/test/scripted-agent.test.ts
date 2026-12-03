@@ -99,7 +99,10 @@ describe('ScriptedAgentAdapter', () => {
   it('runs each turn through the host, then writes and submits the final text', async () => {
     const host = new RecordingHost();
     const handle = await new ScriptedAgentAdapter({ turns: 2 }).start(input, host);
-    await expect(handle.waitForSettlement()).resolves.toEqual({ outcome: 'succeeded' });
+    await expect(handle.waitForSettlement()).resolves.toEqual({
+      outcome: 'succeeded',
+      simulated: true,
+    });
     expect(host.calls).toEqual([
       'prepare',
       'dispatch:call_0001',
@@ -143,7 +146,10 @@ describe('ScriptedAgentAdapter', () => {
     while (gate.waiting === 0) await Promise.resolve();
     await handle.cancel('user cancelled');
     gate.open();
-    await expect(handle.waitForSettlement()).resolves.toEqual({ outcome: 'cancelled' });
+    await expect(handle.waitForSettlement()).resolves.toEqual({
+      outcome: 'cancelled',
+      simulated: true,
+    });
     expect(host.calls).toEqual(['prepare', 'dispatch:call_0001']);
   });
 
@@ -195,7 +201,10 @@ describe('ScriptedAgentAdapter', () => {
         return 'Answer in prose.';
       },
     }).start(responder, host);
-    await expect(handle.waitForSettlement()).resolves.toEqual({ outcome: 'succeeded' });
+    await expect(handle.waitForSettlement()).resolves.toEqual({
+      outcome: 'succeeded',
+      simulated: true,
+    });
     expect(seen).toEqual([['answers q_0001']]);
     expect(host.observations[0]?.text).toBe('Answer in prose.');
   });
