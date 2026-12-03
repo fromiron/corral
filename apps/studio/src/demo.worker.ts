@@ -37,6 +37,7 @@ const transport = new InProcessTransport(
     },
     agents: new ScriptedAgentAdapter({
       turns: DEMO_TURNS,
+      simulated: true,
       reply: createDemoReply(),
       // The demo writes answers and versions read into its replies (demo/script.ts).
       appendNotes: false,

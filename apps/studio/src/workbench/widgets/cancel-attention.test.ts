@@ -186,6 +186,7 @@ it('a cancelled simulated run claims no unconfirmed model request and no unrepor
     ids: new SequentialIdFactory(),
     agents: new ScriptedAgentAdapter({
       turns: 1,
+      simulated: true,
       beforeReply: async () => {
         replying.open();
         await held.wait();

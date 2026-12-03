@@ -201,8 +201,10 @@ it('does not count the wait before the request is sent', async () => {
 
 it('cuts a real request whose server never sends headers, once, as no response', async () => {
   let received = 0;
+  let expire: (() => void) | undefined;
   const server = createServer(() => {
     received++;
+    expire?.();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
@@ -224,8 +226,11 @@ it('cuts a real request whose server never sends headers, once, as no response',
       signal: new AbortController().signal,
       timers: {
         after(_ms, fn) {
-          const timer = setTimeout(fn, 200);
-          return () => clearTimeout(timer);
+          expire = fn;
+          if (received > 0) fn();
+          return () => {
+            expire = undefined;
+          };
         },
       },
       open: (_attempt, signal) => {
