@@ -9,6 +9,7 @@ import type { ProfileInfo } from './useModels.ts';
 const state = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
   profiles: null as ProfileInfo[] | null,
+  navigate: vi.fn(),
 }));
 vi.mock('use-intl', () => ({
   useTranslations: () => (key: string, values?: { number?: number }) =>
@@ -17,7 +18,7 @@ vi.mock('use-intl', () => ({
 vi.mock('../services.tsx', () => ({ useServices: () => state.services }));
 vi.mock('./useModels.ts', () => ({ useModelProfiles: () => state.profiles }));
 vi.mock('../projects.ts', () => ({ projectsChanged: vi.fn() }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => state.navigate }));
 vi.mock('@corral/react/components', async (importOriginal) => ({
   fontWeights: (await importOriginal<typeof import('@corral/react/components')>()).fontWeights,
   profileChoices: (await importOriginal<typeof import('@corral/react/components')>())
@@ -475,6 +476,21 @@ it('says why Create is off beside it, outside the part that scrolls', async () =
   expect(beside('secretaryUnavailable')).toBe(true);
   expect(f.button('removeUnavailable')?.closest('[data-scrolls]')).toBeNull();
   expect(f.button('create')?.disabled).toBe(true);
+});
+
+it('with no connected model says only that, leaves the models empty and offers to connect one', async () => {
+  const f = await mount([profile('model-a', false)]);
+  const said = [...f.container.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
+  expect(said).toEqual([expect.stringContaining('noConnectedModels')]);
+  expect(visibleTexts(f.container).join(' ')).not.toContain('model-a');
+  const models = [...f.container.querySelectorAll<HTMLSelectElement>('select')];
+  expect(models.length).toBeGreaterThan(0);
+  expect(models.every((select) => select.value === '')).toBe(true);
+  expect(f.button('create')?.disabled).toBe(true);
+  state.navigate.mockClear();
+  await act(async () => f.button('connectModel')!.click());
+  expect(state.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: expect.any(String) }));
+  expect(f.container.querySelector('[role="dialog"]')).toBeNull();
 });
 
 it('uses readable numbered participant names for simulated models', async () => {

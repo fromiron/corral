@@ -5906,7 +5906,7 @@
     "roundStopped": "You stopped the replies.",
     "modelUnavailable": "Not connected",
     "modelsLoading": "Checking model connections…",
-    "noConnectedModels": "No models are connected. Connect a model in settings before creating a meeting.",
+    "noConnectedModels": "A meeting needs a connected model first.",
     "unavailableParticipants": "{names}: models are not connected. Choose another model or remove these participants.",
     "removeUnavailable": "Remove disconnected participants",
     "secretaryUnavailable": "Choose a connected model for the secretary.",

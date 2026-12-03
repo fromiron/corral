@@ -5906,7 +5906,7 @@
     "roundStopped": "응답을 중지했습니다.",
     "modelUnavailable": "연결되지 않음",
     "modelsLoading": "모델 연결을 확인하고 있습니다.",
-    "noConnectedModels": "연결된 모델이 없습니다. 설정에서 모델을 연결한 뒤 회의를 만들어 주세요.",
+    "noConnectedModels": "회의를 만들려면 먼저 모델을 연결해야 합니다.",
     "unavailableParticipants": "{names}: 모델이 연결되지 않았습니다. 모델을 바꾸거나 이 참가자를 빼 주세요.",
     "removeUnavailable": "미연결 참가자 빼기",
     "secretaryUnavailable": "비서에게 연결된 모델을 선택해 주세요.",
