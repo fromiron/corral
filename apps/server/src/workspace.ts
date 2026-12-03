@@ -9,6 +9,8 @@ import {
   parseWorkspaceConfig,
   type WorkspaceConfig,
 } from '@corral/core';
+import { type Db, openDatabase } from '@corral/storage-sqlite';
+import { damagedFile, StartupError } from './startup-errors.ts';
 
 // Workspace layout:
 //   <workspace>/.corral/corral.db     SQLite (WAL)
@@ -35,7 +37,7 @@ export function prepareWorkspace(root: string): Workspace {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   }
   const id = readFileSync(identity, 'utf8').trim();
-  if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error('invalid workspace identity');
+  if (!/^[a-f0-9-]{36}$/.test(id)) throw damagedFile('.corral/workspace-id');
   const { config, revision } = readWorkspaceConfig(root);
   return {
     root,
@@ -47,6 +49,19 @@ export function prepareWorkspace(root: string): Workspace {
   };
 }
 
+export function openWorkspaceDatabase(path: string): Db {
+  try {
+    return openDatabase(path);
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === 'SQLITE_CORRUPT' || code === 'SQLITE_NOTADB')
+      throw damagedFile('.corral/corral.db');
+    if (code === 'SQLITE_CANTOPEN' || code === 'SQLITE_READONLY' || code === 'SQLITE_PERM')
+      throw new StartupError({ kind: 'denied', file: '.corral/corral.db' });
+    throw error;
+  }
+}
+
 /** Values and their save guard must come from the same bytes, even after an external edit. */
 export function readWorkspaceConfig(root: string) {
   const path = join(root, CONFIG);
@@ -55,10 +70,10 @@ export function readWorkspaceConfig(root: string) {
   try {
     raw = text === null ? { schemaVersion: '0.1' } : JSON.parse(text);
   } catch {
-    throw new Error(`${CONFIG} is not valid JSON`);
+    throw damagedFile('.corral/config.json', 'not valid JSON');
   }
   const parsed = parseWorkspaceConfig(raw);
-  if (!parsed.ok) throw new Error(`${CONFIG}: ${parsed.errors.join('; ')}`);
+  if (!parsed.ok) throw damagedFile('.corral/config.json', parsed.errors.join('; '));
   return {
     config: parsed.config,
     revision: text === null ? 'none' : createHash('sha256').update(text).digest('hex'),

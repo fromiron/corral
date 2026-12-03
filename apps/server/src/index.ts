@@ -15,3 +15,9 @@ export { createLiveModels } from './live-models.ts';
 export { defaultLocalIntelligence } from './local-ai.ts';
 export * from './models/index.ts';
 export { RandomIdFactory, systemClock, systemTimers } from './runtime.ts';
+export {
+  describeStartupFailure,
+  ensurePortFree,
+  type StartupProblem,
+  startupProblem,
+} from './startup-errors.ts';

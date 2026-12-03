@@ -108,7 +108,6 @@ import {
 import { LangGraphRunner } from '@corral/runner-langgraph';
 import {
   deleteSessionRecords,
-  openDatabase,
   previewSessionDeletion,
   SqliteAgentLibrary,
   SqliteCorralRepository,
@@ -197,6 +196,7 @@ import { prepareBranchSession } from './session-branches.ts';
 import { createSessionQueue } from './session-queue.ts';
 import { SessionSearch } from './session-search.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
+import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
 import { openSubSession } from './sub-sessions.ts';
 import { providersVaultAdapter } from './vault/providers.ts';
 import { registerVaultRoutes } from './vault/routes.ts';
@@ -206,6 +206,7 @@ import { registerVoiceRoutes } from './voice/routes.ts';
 import {
   configRevision,
   currentEffortRouting,
+  openWorkspaceDatabase,
   prepareWorkspace,
   readWorkspaceConfig,
   writeEffortRouting,
@@ -480,10 +481,14 @@ export async function startCorralServer(options: ServerOptions): Promise<CorralS
   const resources = new AsyncDisposableStack();
   const closeResources = onceResourceCleanup(() => resources.disposeAsync(), releaseOwnership);
   try {
+    await ensurePortFree(options.host ?? '127.0.0.1', options.port ?? 0);
     return await createCorralServer(options, resources, closeResources);
   } catch (error) {
     await closeResources();
-    throw error;
+    const code = (error as { code?: unknown } | null)?.code;
+    throw code === 'SQLITE_CORRUPT' || code === 'SQLITE_NOTADB'
+      ? damagedFile('.corral/corral.db')
+      : error;
   }
 }
 
@@ -501,7 +506,7 @@ async function createCorralServer(
   await recoverSdkWorkers(workerLeaseDirectory);
   const clock = options.clock ?? systemClock;
   const ids = options.ids ?? new RandomIdFactory();
-  const db = openDatabase(workspace.dbPath);
+  const db = openWorkspaceDatabase(workspace.dbPath);
   const images = new ImageStore(db, clock);
   resources.defer(() => {
     db.close();
@@ -669,6 +674,10 @@ async function createCorralServer(
 
   const modelAttempts = new SqliteModelAttemptStore(db);
   modelAttempts.recoverInterrupted(clock.nowIso());
+  await options.live?.credentials.list().catch((error: unknown) => {
+    const damage = credentialsDamage(error);
+    if (damage) console.warn(damage.message);
+  });
   const decisionApis =
     options.decisionApis ??
     (options.live
@@ -1187,12 +1196,19 @@ async function createCorralServer(
   app.get('/api/v1/model-profiles', async () => registry?.profilesView() ?? []);
   app.get('/api/v1/model-auth', async () => registry?.authView() ?? []);
   type ProviderParams = { Params: { providerId: string } };
+  const damagedCredentials = (reply: FastifyReply, error: unknown) => {
+    const damage = credentialsDamage(error);
+    if (!damage) throw error;
+    return fail(reply, 'STORAGE_UNAVAILABLE', damage.message);
+  };
   const registryFailure = (reply: FastifyReply, error: unknown) =>
-    error instanceof RegistryError && error.code === 'unsupported'
-      ? fail(reply, 'COMMAND_NOT_SUPPORTED', error.message)
-      : error instanceof RegistryError && error.code === 'conflict'
-        ? fail(reply, 'REVISION_CONFLICT', error.message)
-        : fail(reply, 'TARGET_NOT_FOUND', 'no such model provider');
+    credentialsDamage(error)
+      ? damagedCredentials(reply, error)
+      : error instanceof RegistryError && error.code === 'unsupported'
+        ? fail(reply, 'COMMAND_NOT_SUPPORTED', error.message)
+        : error instanceof RegistryError && error.code === 'conflict'
+          ? fail(reply, 'REVISION_CONFLICT', error.message)
+          : fail(reply, 'TARGET_NOT_FOUND', 'no such model provider');
   const noLive = (reply: FastifyReply) =>
     fail(reply, 'COMMAND_NOT_SUPPORTED', 'this server has no live model connection');
   app.post<ProviderParams>('/api/v1/model-auth/:providerId/login', async (request, reply) => {
@@ -1336,13 +1352,21 @@ async function createCorralServer(
       .strictObject({ key: z.string().trim().min(1).max(4096) })
       .safeParse(request.body);
     if (!parsed.success) return fail(reply, 'SCHEMA_INVALID', 'enter an API key');
-    await decisionApis.setKey(id, parsed.data.key);
+    try {
+      await decisionApis.setKey(id, parsed.data.key);
+    } catch (error) {
+      return damagedCredentials(reply, error);
+    }
     return decisionApis.list();
   });
   app.delete<DecisionApiParams>('/api/v1/decision-apis/:id/api-key', async (request, reply) => {
     const id = knownApi(request.params.id);
     if (!id) return fail(reply, 'TARGET_NOT_FOUND', 'unknown decision API');
-    await decisionApis?.deleteKey(id);
+    try {
+      await decisionApis?.deleteKey(id);
+    } catch (error) {
+      return damagedCredentials(reply, error);
+    }
     return listDecisionApis();
   });
 
