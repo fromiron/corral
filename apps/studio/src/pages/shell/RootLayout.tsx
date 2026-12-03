@@ -487,6 +487,19 @@ export function ErrorView({ error }: ErrorComponentProps) {
   );
 }
 
+export function PageErrorView(props: ErrorComponentProps) {
+  const t = useTranslations('Studio');
+  if (props.error instanceof ApiError && props.error.code === 'SESSION_INVALID')
+    return (
+      <main className="flex flex-col items-start gap-3 p-6">
+        <Button variant="secondary" onClick={() => window.location.reload()}>
+          {t('retryConnection')}
+        </Button>
+      </main>
+    );
+  return <ErrorView {...props} />;
+}
+
 /** Server mode without a session: nothing can be read, so say how to get one. */
 export function SessionMissingView() {
   const t = useTranslations('Studio');

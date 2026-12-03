@@ -84,10 +84,22 @@ test('sidebar session links remain keyboard reachable and row menu returns focus
   await page.goto('/');
   await newConversation(page);
   const firstUrl = page.url();
-  await page
+  const newFromSidebar = page
     .getByTestId('app-sidebar')
-    .getByRole('link', { name: 'New conversation', exact: true })
+    .getByRole('link', { name: 'New conversation', exact: true });
+  // An empty conversation is opened again instead of a second one (workbench.md 기본 입구).
+  await newFromSidebar.click();
+  await expect(page).toHaveURL(firstUrl);
+  await page
+    .getByRole('banner')
+    .getByRole('button', { name: /Actions for/ })
     .click();
+  await page.getByRole('menuitem', { name: 'Rename conversation', exact: true }).click();
+  const rename = page.getByTestId('rename-session-dialog');
+  await rename.getByRole('textbox', { name: 'Conversation title' }).fill('Named first');
+  await rename.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(rename).toBeHidden();
+  await newFromSidebar.click();
   await expect(page).not.toHaveURL(firstUrl);
   await expect(requestBox(page)).toBeVisible();
   await page.goto('/');
