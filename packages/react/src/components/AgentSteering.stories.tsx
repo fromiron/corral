@@ -110,7 +110,6 @@ export const PausedExecution: Story = {
     await expect(tool).toHaveTextContent('Paused');
     await expect(tool.closest('[data-status]')).toHaveAttribute('data-status', 'waiting');
     await userEvent.click(tool);
-    // The tool's details fade in as they open; Axe compares their settled colours.
     const details = canvasElement.ownerDocument.getElementById(
       tool.getAttribute('aria-controls') ?? '',
     );
