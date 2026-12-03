@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -17,6 +17,7 @@ import {
 } from '@corral/core';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { executeOnce, loadSuite, runSuite, summaryTable } from './exec.ts';
+import { CliError, readInput, readJson } from './input.ts';
 
 const terminal = (p: RunProjection) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status);
@@ -155,8 +156,6 @@ const usage = [
   '  corral eval <suite.json> [--demo] [--out <file>]',
   '  corral eval <coding-suite.json> --hashline-binary <fixture-driver> [--out <file>]',
 ].join('\n');
-
-class CliError extends Error {}
 
 const DEFAULT_PORT = 4317;
 const GENERIC_FAILURE = 'Command failed. Check the input, workspace, port and local model setup.';
@@ -444,39 +443,6 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       }
       await server.close();
     }
-  }
-}
-
-function readInput(path: string, role: string, maximumBytes = 2 * 1024 * 1024): string {
-  let stat: ReturnType<typeof statSync>;
-  try {
-    stat = statSync(path);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR')
-      throw new CliError(
-        role === 'The --input file'
-          ? 'The --input file does not exist. To pass the brief as text, use --text <brief>.'
-          : `${role} does not exist.`,
-      );
-    throw new CliError(`${role} cannot be read.`);
-  }
-  if (!stat.isFile()) throw new CliError(`${role} is not a file.`);
-  if (stat.size > maximumBytes)
-    throw new CliError(`${role} is larger than ${Math.round(maximumBytes / 1024 / 1024)} MiB.`);
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    throw new CliError(`${role} cannot be read.`);
-  }
-}
-
-function readJson(path: string, role: string, maximumBytes?: number): unknown {
-  const text = readInput(path, role, maximumBytes);
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new CliError(`${role} is not valid JSON.`);
   }
 }
 

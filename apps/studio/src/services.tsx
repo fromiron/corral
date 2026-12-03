@@ -238,10 +238,12 @@ export async function createStudioServices(): Promise<StudioServices> {
     };
   }
   const { store, persistent } = browserStore(window.location.pathname === '/demo');
-  const repository = createKeyValueCorralRepository(store, {
-    clock: systemClock,
-    newCorralId,
-  });
+  const repository = showDefaultTitles(
+    createKeyValueCorralRepository(store, {
+      clock: systemClock,
+      newCorralId,
+    }),
+  );
   const { transport, workspace, readHistory, armGuidePause } = createDemoRuntime(repository);
   const runs = createRunSessions(transport);
   // The demo's agents are simulated, so the local rule chooses and no model is called.

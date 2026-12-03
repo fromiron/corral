@@ -24,7 +24,15 @@ import {
   TabsList,
 } from '@corral/react/components';
 import { ArrowLeft, Download, ExternalLink, Globe } from '@corral/react/icons';
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
@@ -78,16 +86,16 @@ const conflicted = (failure: unknown) =>
   failure instanceof ApiError && failure.code === 'REVISION_CONFLICT';
 
 /** https anywhere; http only on this computer, where a key cannot leave it (the server agrees). */
-function addressProblem(text: string): boolean {
+function addressUrl(text: string): URL | null {
   try {
     const url = new URL(text.trim());
-    if (url.protocol === 'https:') return false;
-    return !(
-      url.protocol === 'http:' &&
+    if (url.protocol === 'https:') return url;
+    return url.protocol === 'http:' &&
       ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase())
-    );
+      ? url
+      : null;
   } catch {
-    return true;
+    return null;
   }
 }
 
@@ -175,19 +183,18 @@ export function AddConnectionDialog({
       ?.cancelLogin(providerId)
       .then(() => refresh())
       .catch(() => {});
-  useEffect(
-    () => () => {
-      const running = login.current;
-      if (running) void models?.cancelLogin(running.providerId).catch(() => {});
-    },
-    [models],
-  );
-  const unconnected = useRef<string | null>(null);
-  const discardUnconnected = () => {
-    const id = unconnected.current;
-    unconnected.current = null;
-    if (!id || !models) return;
+  const addressVisit = useRef<{ unconnected: string | null; pending: Promise<void> | null }>({
+    unconnected: null,
+    pending: null,
+  });
+  const discardUnconnected = useCallback(() => {
+    const visit = addressVisit.current;
+    if (!models || (!visit.unconnected && !visit.pending)) return;
+    addressVisit.current = { unconnected: null, pending: null };
     void (async () => {
+      await visit.pending?.catch(() => {});
+      const id = visit.unconnected;
+      if (!id) return;
       const now = await models.config();
       if (now.modelProviders.some((entry) => entry.id === id))
         await models.saveConfig({
@@ -198,7 +205,15 @@ export function AddConnectionDialog({
       await models.logout(id).catch(() => {});
       await refresh();
     })().catch(() => {});
-  };
+  }, [models, refresh]);
+  useEffect(
+    () => () => {
+      const running = login.current;
+      if (running) void models?.cancelLogin(running.providerId).catch(() => {});
+      discardUnconnected();
+    },
+    [models, discardUnconnected],
+  );
   const go = (next: Face) => {
     if (face.face === 'connect' && (next.face !== 'found' || next.providerId !== face.providerId))
       cancelLogin();
@@ -371,25 +386,31 @@ export function AddConnectionDialog({
       </div>
     );
   } else if (face.face === 'address') {
+    const visit = addressVisit.current;
     body = (
       <AddressFace
         endpoint={endpoint ?? null}
         draft={drafts[`address:${endpoint?.id ?? ''}`] ?? {}}
-        onDraft={keep(`address:${endpoint?.id ?? ''}`)}
+        onDraft={(change) => {
+          if (addressVisit.current === visit) keep(`address:${endpoint?.id ?? ''}`)(change);
+        }}
         editing={face.editing}
         config={config}
         providers={providers}
         takenIds={[
           ...catalog.map((entry) => entry.providerId),
           ...providers.map((entry) => entry.providerId),
-          ...(config?.modelProviders.map((entry) => entry.id) ?? []),
         ]}
         onTyped={setTyped}
+        onPending={(work) => {
+          visit.pending = work;
+        }}
         onSavedNew={(id) => {
-          unconnected.current = id;
+          visit.unconnected = id;
         }}
         onDone={(id) => {
-          unconnected.current = null;
+          visit.unconnected = null;
+          if (addressVisit.current !== visit) return;
           setDrafts(({ [`address:${endpoint?.id ?? ''}`]: _done, ...rest }) => rest);
           go({ face: 'found', providerId: id });
         }}
@@ -845,6 +866,7 @@ function AddressFace({
   providers,
   takenIds,
   onTyped,
+  onPending,
   onSavedNew,
   onDone,
   back,
@@ -857,6 +879,7 @@ function AddressFace({
   providers: ProviderAuthView[];
   takenIds: string[];
   onTyped: (typed: boolean) => void;
+  onPending: (work: Promise<void>) => void;
   onSavedNew: (id: string) => void;
   onDone: (id: string) => void;
   back: ReactNode;
@@ -884,7 +907,11 @@ function AddressFace({
   const kept = saved.current?.endpoint ?? endpoint;
   const stored = providers.find((entry) => entry.providerId === kept?.id);
   const keySaved = Boolean(
-    stored?.signedIn && stored.method === 'api_key' && !stored.endpointChanged,
+    kept &&
+      stored?.signedIn &&
+      stored.method === 'api_key' &&
+      !stored.endpointChanged &&
+      addressUrl(address)?.origin === new URL(kept.baseUrl).origin,
   );
   const typed =
     name !== (kept?.name ?? '') ||
@@ -908,7 +935,7 @@ function AddressFace({
     const next: EndpointConfig = current
       ? { ...current, name: label, baseUrl, access }
       : {
-          id: endpointIdFor(label, takenIds),
+          id: endpointIdFor(label, [...takenIds, ...onto.modelProviders.map((entry) => entry.id)]),
           name: label,
           baseUrl,
           access,
@@ -945,7 +972,7 @@ function AddressFace({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!models || !config || busy) return;
-    if (addressProblem(address)) {
+    if (!addressUrl(address)) {
       setInvalid(true);
       return;
     }
@@ -956,7 +983,7 @@ function AddressFace({
     setBusy(true);
     setError(null);
     try {
-      await runTask(async () => {
+      const work = runTask(async () => {
         try {
           await connect(config);
         } catch (failure) {
@@ -965,6 +992,8 @@ function AddressFace({
           await connect(await models.config());
         }
       });
+      onPending(work);
+      await work;
     } catch (failure) {
       // A key the server answered about leaves the page; one that never reached it stays.
       if (failure instanceof ApiError) setKey('');

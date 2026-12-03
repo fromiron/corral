@@ -87,6 +87,15 @@ describe('argument failures say what was wrong', () => {
     });
   });
 
+  it('distinguishes a missing evaluation suite from an unreadable JSON document', async () => {
+    const cwd = workspace();
+    const missing = await cli(['eval', 'missing.json', '--demo'], cwd);
+    expect(missing.code).toBe(1);
+    expect(missing.output.join(' ')).toMatch(/suite.*does not exist/i);
+    const directory = await cli(['eval', cwd, '--demo'], cwd);
+    expect(directory.output.join(' ')).toMatch(/suite.*not a file/i);
+  });
+
   it('says when the folder has no workspace to inspect', async () => {
     const cwd = workspace();
     expect(await cli(['inspect', 'run_x'], cwd)).toEqual({

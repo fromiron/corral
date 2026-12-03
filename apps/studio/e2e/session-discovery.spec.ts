@@ -78,6 +78,18 @@ test('project session list distinguishes and archives empty sessions', async ({ 
   await expect(empty.getByRole('button', { name: /^Restore conversation: / })).toBeVisible();
 });
 
+test('an unnamed browser conversation follows the selected language after reload', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await newConversation(page);
+  const link = page.getByTestId('app-sidebar').locator(`a[href="${new URL(page.url()).pathname}"]`);
+  await expect(link).toContainText('New conversation');
+  await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
+  await page.reload();
+  await expect(link).toContainText('새 대화');
+});
+
 test('sidebar session links remain keyboard reachable and row menu returns focus', async ({
   page,
 }) => {

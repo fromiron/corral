@@ -147,10 +147,15 @@ describe('ports', () => {
 });
 
 describe('damaged credentials.json', () => {
-  it('opens the workspace without saved keys and refuses to overwrite the file', async () => {
+  it.each([
+    '{"version":1,"cred',
+    '{"version":1,"credentials":[]}',
+    '{"version":1,"credentials":null}',
+    '{"version":1,"credentials":{"other":null}}',
+  ])('opens the workspace and preserves damaged credentials (%#)', async (contents) => {
     const configDir = temp('config');
     const file = join(configDir, 'credentials.json');
-    writeFileSync(file, '{"version":1,"cred', { mode: 0o600 });
+    writeFileSync(file, contents, { mode: 0o600 });
     const workspace = temp('workspace');
     mkdirSync(join(workspace, '.corral'));
     writeFileSync(
@@ -193,7 +198,7 @@ describe('damaged credentials.json', () => {
         },
       });
     }
-    expect(readFileSync(file, 'utf8')).toBe('{"version":1,"cred');
+    expect(readFileSync(file, 'utf8')).toBe(contents);
   });
 });
 

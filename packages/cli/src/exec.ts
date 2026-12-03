@@ -8,6 +8,8 @@ import {
   type EvalSuite,
 } from '@corral/core';
 
+import { CliError, readJson } from './input.ts';
+
 export {
   type EvalReport,
   type EvalSuite,
@@ -23,14 +25,13 @@ export function loadSuite(
   const errors: string[] = [];
   let document: EvalSuiteDocument;
   try {
-    if (statSync(path).size > 4 * 1024 * 1024)
-      return { ok: false, errors: ['suite exceeds 4 MiB'] };
-    const parsed = EvalSuiteDocument.safeParse(JSON.parse(readFileSync(path, 'utf8')));
+    const parsed = EvalSuiteDocument.safeParse(readJson(path, 'The suite', 4 * 1024 * 1024));
     if (!parsed.success)
       return { ok: false, errors: parsed.error.issues.map((issue) => issue.message) };
     document = parsed.data;
-  } catch {
-    return { ok: false, errors: ['suite is not valid JSON'] };
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return { ok: false, errors: [error.message] };
   }
   const loaded: EvalSuite['variants'] = [];
   for (const variant of document.variants) {

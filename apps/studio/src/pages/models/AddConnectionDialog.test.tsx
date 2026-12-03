@@ -578,39 +578,53 @@ describe('Add connection', () => {
     expect(document.body.textContent).not.toContain('refused the key');
   });
 
-  it('keeps a saved key when its field is left blank', async () => {
-    const local = {
-      id: 'local',
-      name: 'Local',
-      baseUrl: 'http://127.0.0.1:11434/v1',
-      access: 'api_key' as const,
-      models: [],
-    };
-    state.config = { ...config, modelProviders: [local] };
-    state.providers = [
-      provider({
-        providerId: 'local',
-        endpoint: '127.0.0.1:11434',
-        methods: { oauth: false, apiKey: true },
-        signedIn: true,
-        method: 'api_key',
-        source: 'corral',
-      }),
-    ];
-    fixture.models = {
-      refreshEndpointModels: vi.fn(async () => ({
-        kind: 'connected' as const,
-        status: 200,
-        fetchedAt: '2026-11-11T00:00:00Z',
-        modelCount: 1,
-      })),
-    };
-    currentStart = { face: 'address', providerId: 'local' };
-    await show(currentStart);
-    expect(field('API key')?.placeholder).toBe(messages.AddConnection.keepKey);
-    await click(control('Save'));
-    expect(fixture.models.refreshEndpointModels).toHaveBeenCalledWith('local', 'r1');
-  });
+  it.each([true, false])(
+    'only reuses the saved key on its origin (same origin: %s)',
+    async (sameOrigin) => {
+      const local = {
+        id: 'local',
+        name: 'Local',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        access: 'api_key' as const,
+        models: [],
+      };
+      state.config = { ...config, modelProviders: [local] };
+      state.providers = [
+        provider({
+          providerId: 'local',
+          endpoint: '127.0.0.1:11434',
+          methods: { oauth: false, apiKey: true },
+          signedIn: true,
+          method: 'api_key',
+          source: 'corral',
+        }),
+      ];
+      fixture.models = {
+        saveConfig: vi.fn(async () => ({ ...config, revision: 'r2' })),
+        refreshEndpointModels: vi.fn(async () => ({
+          kind: 'connected' as const,
+          status: 200,
+          fetchedAt: '2026-11-11T00:00:00Z',
+          modelCount: 1,
+        })),
+      };
+      currentStart = { face: 'address', providerId: 'local' };
+      await show(currentStart);
+      expect(field('API key')?.placeholder).toBe(messages.AddConnection.keepKey);
+      await type(
+        field('Address'),
+        sameOrigin ? 'http://127.0.0.1:11434/v2' : 'http://127.0.0.1:9999/v1',
+      );
+      await click(control('Save'));
+      if (sameOrigin) {
+        expect(fixture.models.refreshEndpointModels).toHaveBeenCalledWith('local', 'r2');
+      } else {
+        expect(field('API key')?.placeholder).toBe('');
+        expect(field('API key')?.getAttribute('aria-invalid')).toBe('true');
+        expect(fixture.models.saveConfig).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it('says a keyless address needs a key, and drops that once the access changes', async () => {
     const saved: ModelConfig = {
@@ -687,6 +701,59 @@ describe('Add connection', () => {
     },
   );
 
+  it.each(['connected', 'connection'] as const)(
+    'preserves the result of a pending address after Back (%s)',
+    async (kind) => {
+      const saving = Promise.withResolvers<ModelConfig>();
+      const baseUrl = 'http://127.0.0.1:8080/v1';
+      const saved: ModelConfig = {
+        ...config,
+        revision: 'r2',
+        modelProviders: [
+          {
+            id: 'local',
+            name: 'Local',
+            baseUrl,
+            access: 'api_key',
+            models: [],
+          },
+        ],
+      };
+      fixture.models = {
+        saveConfig: vi.fn().mockReturnValueOnce(saving.promise).mockResolvedValue(config),
+        config: vi.fn(async () => saved),
+        setApiKey: vi.fn(async () => []),
+        logout: vi.fn(async () => []),
+        refreshEndpointModels: vi.fn(async () => ({
+          kind,
+          status: kind === 'connected' ? 200 : null,
+          fetchedAt: '2026-11-11T00:00:00Z',
+          modelCount: kind === 'connected' ? 1 : 0,
+        })),
+      };
+      await show({ face: 'address' });
+      await type(field('Name'), 'Local');
+      await type(field('Address'), baseUrl);
+      await type(field('API key'), 'fixture-key');
+      await click(control('Connect'));
+      await click(control('Back'));
+      await act(async () => saving.resolve(saved));
+      await faceSettles();
+      expect(row('Mistral')).toBeDefined();
+      if (kind === 'connected') {
+        expect(fixture.models.saveConfig).toHaveBeenCalledTimes(1);
+        expect(fixture.models.logout).not.toHaveBeenCalled();
+      } else {
+        expect(fixture.models.saveConfig).toHaveBeenLastCalledWith({
+          revision: 'r2',
+          modelProviders: [],
+          modelProfiles: [],
+        });
+        expect(fixture.models.logout).toHaveBeenCalledWith('local');
+      }
+    },
+  );
+
   it('keeps an address that has connected once when the dialog closes', async () => {
     fixture.models = {
       saveConfig: vi.fn(async () => ({
@@ -750,13 +817,21 @@ describe('Add connection', () => {
     expect(control('Done')).toBeDefined();
   });
 
-  it('adds an address again on the new revision when only the revision moved', async () => {
+  it('adds an address on the new revision without replacing a concurrent addition with the same name', async () => {
+    const existing = {
+      id: 'local',
+      name: 'Local',
+      baseUrl: 'https://other.example/v1',
+      access: 'api_key' as const,
+      models: [],
+    };
     const saved = (revision: string): ModelConfig => ({
       ...config,
       revision,
       modelProviders: [
+        existing,
         {
-          id: 'local',
+          id: 'local-2',
           name: 'Local',
           baseUrl: 'http://127.0.0.1:11434/v1',
           access: 'none',
@@ -769,7 +844,7 @@ describe('Add connection', () => {
         .fn()
         .mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'the config changed'))
         .mockResolvedValue(saved('r3')),
-      config: vi.fn(async () => ({ ...config, revision: 'r2' })),
+      config: vi.fn(async () => ({ ...config, revision: 'r2', modelProviders: [existing] })),
       refreshEndpointModels: vi.fn(async () => ({
         kind: 'connected' as const,
         status: 200,
@@ -785,9 +860,9 @@ describe('Add connection', () => {
     await click(control('Connect'));
     expect(fixture.models.saveConfig).toHaveBeenCalledTimes(2);
     expect(fixture.models.saveConfig).toHaveBeenLastCalledWith(
-      expect.objectContaining({ revision: 'r2' }),
+      expect.objectContaining({ revision: 'r2', modelProviders: saved('r3').modelProviders }),
     );
-    expect(fixture.models.refreshEndpointModels).toHaveBeenCalledWith('local', 'r3');
+    expect(fixture.models.refreshEndpointModels).toHaveBeenCalledWith('local-2', 'r3');
     expect(alertText()).toBe('');
   });
 
