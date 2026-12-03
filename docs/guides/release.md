@@ -56,3 +56,11 @@ GitHub Actions의 **Windows x64 distribution**은 Markdown만 바꾼 경우를 �
 GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(Markdown만 바꾼 경우를 제외한 PR, 수동 실행, `v*` 태그)에서 동작한다. Ubuntu 러너에서 같은 소스로 AppImage를 만들고, 가상 디스플레이에서 새 프로필로 실행해 Studio 설정을 열고 정상 종료를 확인한다.
 
 성공한 실행의 **Artifacts → corral-linux-x64**에서 `-x86_64.AppImage`를 내려받는다. 이 단계의 결과도 미서명 배포 후보다.
+
+## 데스크톱 릴리스
+
+`v*` 태그를 push하면 **Desktop release**가 위의 두 배포 워크플로를 그대로 불러 태그의 소스로 빌드하고 검증한다. 둘 다 통과하면 설치형·포터블 EXE와 AppImage, 그 체크섬 `SHA256SUMS.txt`를 첨부한 GitHub **draft prerelease**를 만든다.
+
+- 태그는 `v` 뒤에 `apps/desktop/package.json`의 버전을 그대로 쓴다(예: `v0.0.1-alpha.1`). 배포 파일 이름이 태그의 버전과 맞지 않으면 draft를 만들지 않는다.
+- draft는 공개되지 않는다. 릴리스 담당자가 파일과 노트를 확인한 뒤 GitHub에서 직접 Publish한다.
+- 같은 태그는 `.github/workflows/release.yml`의 결정적 gate도 시작한다. draft는 그 결과를 기다리지 않는다.
