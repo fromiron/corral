@@ -81,7 +81,6 @@ export function ComposerNotices({
   notReady: RoleModel[];
   /** The auto model that is not connected; null when it is. */
   autoBlockedModel: string | null;
-  /** The banner's Connect a model, where a send held for a model takes the focus. */
   connectRef?: RefObject<HTMLButtonElement | null>;
   missingTeam: boolean;
   refusal: Refusal | null;

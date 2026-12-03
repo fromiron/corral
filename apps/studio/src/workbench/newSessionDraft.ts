@@ -41,7 +41,6 @@ export function chooseNewSessionTeam(projectId: string, corralId: string) {
   }
 }
 
-/** What New conversation opens instead of making another (workbench.md 기본 입구). */
 export function latestEmptySession<T extends WorkSession>(sessions: readonly T[]): T | null {
   const empty = sessions.filter(
     (session) =>

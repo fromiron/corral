@@ -27,7 +27,6 @@ const ControlRevision = z.int().min(0).max(1_000_000);
 const optionalRevision = { ...base, expectedControlRevision: ControlRevision.optional() };
 const requiredRevision = { ...base, expectedControlRevision: ControlRevision };
 
-/** The longest instruction a join or an interrupt carries to a running agent. */
 export const STEER_TEXT_MAX = 12_000;
 
 export const SteerCommand = z.strictObject({

@@ -2275,7 +2275,12 @@ describe('a command that takes a value', () => {
 
 it('keeps the text and takes the focus to Connect a model when a send has no connected model', async () => {
   fixture.profiles = [
-    { profileId: 'model-a', label: 'OpenAI · GPT-6 Luna', available: false, reasoningCapabilities: null },
+    {
+      profileId: 'model-a',
+      label: 'OpenAI · GPT-6 Luna',
+      available: false,
+      reasoningCapabilities: null,
+    },
   ];
   const { container, type, press, startAuto } = await mount({ active: null, executions: {} });
   await type('Fix the login bug');

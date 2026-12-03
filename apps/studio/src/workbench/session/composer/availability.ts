@@ -29,7 +29,6 @@ export function startItemsOver(
   );
 }
 
-/** The text's length against its limit from 90% of it on (features/composer-flow.md); else null. */
 export function requestTextCount(intent: SessionIntent, text: string) {
   const max = intent === 'steer' ? STEER_TEXT_MAX : REQUEST_TEXT_MAX;
   if (text.length < max * 0.9) return null;

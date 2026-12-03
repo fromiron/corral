@@ -76,8 +76,8 @@ import { NewMeetingDialog } from '../../workbench/NewMeeting.tsx';
 import { useSettingsNavigation, workHref } from '../../workbench/navigation.ts';
 import {
   EMPTY_DRAFT,
-  type NewSessionDraft,
   latestEmptySession,
+  type NewSessionDraft,
   newSessionDraftKey,
 } from '../../workbench/newSessionDraft.ts';
 import { type SetupWord, setupWord } from '../../workbench/PaddockSetupStatus.tsx';

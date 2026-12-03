@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+
 import { koMessages } from '@corral/react';
+import { afterEach, expect, it, vi } from 'vitest';
 import { SESSION_MISSING, ServerUnreachable, sessionFetch } from './sessionConnection.ts';
 
 afterEach(() => vi.unstubAllGlobals());

@@ -12,7 +12,6 @@ export const sessionFetch: typeof fetch = async (input, init) => {
   return response;
 };
 
-/** The server did not answer at all; the message is in the page's language. */
 export class ServerUnreachable extends Error {
   constructor() {
     super(currentMessages().Studio.connectionFailed);
