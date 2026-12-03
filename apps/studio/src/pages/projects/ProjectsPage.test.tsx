@@ -262,6 +262,7 @@ it('a refused folder link keeps the dialog open with the cause, and linking agai
   expect(button(footer, messages.Projects.openWithoutFolder)).toBeDefined();
   const folderInput = [...footer.querySelectorAll<HTMLInputElement>('input')][2];
   await type(folderInput as HTMLInputElement, '/work/client-a');
+  expect(form()?.textContent).not.toContain(messages.Projects.folderRefused.TARGET_NOT_FOUND);
   await act(async () => button(footer, messages.Projects.linkAgain).click());
   await settle();
   const repository = fixture.services.repository as Record<string, ReturnType<typeof vi.fn>>;

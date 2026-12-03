@@ -10,8 +10,8 @@ import {
   teamFromTemplate,
 } from './workbench.ts';
 
-// The Paddock explains itself where it stands as a title (docs/specs/glossary.md, "설명이 붙는
-// 용어"; features/term-hints.md): the Changes pane, the Changes page and the project's
+// The Paddock explains itself where it stands as a title (docs/specs/glossary.md, "Terms with an
+// explanation"; features/term-hints.md): the Changes pane, the Changes page and the project's
 // Environment tab, one icon each, on the title's line without making it taller.
 
 const terms = en.Terms as unknown as Record<string, { name: string; meaning: string }>;

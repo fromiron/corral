@@ -3,11 +3,30 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalJson } from '@corral/contracts';
 import type { Credential, CredentialInfo, CredentialStore } from '@earendil-works/pi-ai';
+import { z } from 'zod';
 import { ensurePrivateDirectory, protectPrivatePaths } from '../private-files.ts';
+import { credentialsDamaged } from '../startup-errors.ts';
 
 // pi-ai's CredentialStore on one file (0600, in a 0700 directory). Writes go through
 // `modify`, one provider at a time, and replace the file atomically. Nothing here logs or
 // returns a token except to pi-ai, which resolves request auth from it.
+
+const credentialMap = z.record(
+  z.string(),
+  z.discriminatedUnion('type', [
+    z.object({
+      type: z.literal('api_key'),
+      key: z.string().optional(),
+      env: z.record(z.string(), z.string()).optional(),
+    }),
+    z.object({
+      type: z.literal('oauth'),
+      access: z.string(),
+      refresh: z.string(),
+      expires: z.number(),
+    }),
+  ]),
+);
 
 interface FileShape {
   version: 1;
@@ -156,10 +175,11 @@ export class FileCredentialStore implements CredentialStore {
     if (!existsSync(this.file)) return { version: 1, credentials: {} };
     try {
       const parsed = JSON.parse(readFileSync(this.file, 'utf-8')) as FileShape;
-      if (parsed.version !== 1 || typeof parsed.credentials !== 'object') throw new Error();
+      if (parsed.version !== 1 || !credentialMap.safeParse(parsed.credentials).success)
+        throw new Error();
       return parsed;
     } catch {
-      throw new Error('The saved sign-in file cannot be read; sign in again.');
+      throw credentialsDamaged();
     }
   }
 

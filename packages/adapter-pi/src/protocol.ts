@@ -161,6 +161,7 @@ export const WorkerFrame = z.discriminatedUnion('type', [
         ]),
         status: z.int().min(100).max(599).nullable(),
         resetAt: z.iso.datetime().nullable(),
+        cause: z.enum(['connection_lost', 'no_answer', 'no_response']).optional(),
       })
       .optional(),
   }),

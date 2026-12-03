@@ -11,6 +11,7 @@ export function ApiKeyInput({
   describedBy,
   placeholder,
   kitLabel = false,
+  error,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -21,6 +22,7 @@ export function ApiKeyInput({
   placeholder?: string;
   /** Sets the label like the kit's InputField labels beside it (body size, inset). */
   kitLabel?: boolean;
+  error?: string;
 }) {
   const t = useTranslations('Models');
   const id = useId();
@@ -49,7 +51,8 @@ export function ApiKeyInput({
           value={value}
           onChange={(event) => onChange(event.target.value)}
           disabled={disabled}
-          aria-describedby={describedBy}
+          aria-describedby={error ? `${id}-error` : describedBy}
+          aria-invalid={error ? true : undefined}
           placeholder={placeholder}
           autoComplete="off"
           autoCapitalize="none"
@@ -72,6 +75,11 @@ export function ApiKeyInput({
           {visible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
         </Button>
       </div>
+      {error ? (
+        <p id={`${id}-error`} className="m-0 pl-2.5 text-caption text-danger">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -558,6 +558,21 @@ it.each([
   },
 );
 
+it('turns the demo word into the way back when a local server opened the demo', async () => {
+  const leaveDemo = vi.fn();
+  fixture.services = { repository: {}, mode: 'browser', live: false, leaveDemo };
+  fixture.profiles = [];
+  const container = await mount();
+  const back = container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${messages.Shell.leaveDemo}"]`,
+  );
+  expect(visibleText(back)).toBe(messages.Shell.stateDemo);
+  // The word is said once: beside the menu, not in it as well.
+  expect(visibleText(corralMenu(container))).toBe('Corral');
+  await act(async () => back?.click());
+  expect(leaveDemo).toHaveBeenCalledTimes(1);
+});
+
 // workbench.md: the sidebar does not keep a badge for a normal model connection; the header's
 // word is only for no model, the demo and simulation.
 it('shows no state word or mark for a live server with a model', async () => {

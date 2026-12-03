@@ -973,7 +973,7 @@ const described = (element: Element | null | undefined) =>
     .map((id) => document.getElementById(id)?.textContent ?? '')
     .join(' ');
 
-// glossary.md, "설명이 붙는 용어": the Corral tab's tooltip explains the term; its name, its
+// glossary.md, "Terms with an explanation": the Corral tab's tooltip explains the term; its name, its
 // selection and the other tabs stay as they were, and the screen has no Corral icon.
 it.each(['en', 'ko'] as const)(
   'explains Corral in the tooltip of the Corral tab only (%s)',

@@ -1,5 +1,13 @@
 import { type ChildProcess, fork } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import {
   app,
@@ -23,7 +31,16 @@ import {
 import { OVERLAY_SCHEME } from './annotate-overlay.ts';
 import { annotateHandlers, browserHandlers } from './browser-ipc.ts';
 import { BrowserTabs } from './browser-tabs.ts';
-import { type DesktopRun, RunSleepBlocker, runRoute, trayRunState } from './lifecycle.ts';
+import { commandLineReply } from './command-line.ts';
+import {
+  type DesktopRun,
+  openServerLog,
+  RunSleepBlocker,
+  runRoute,
+  SERVER_START_LIMIT_MS,
+  slowStartSeconds,
+  trayRunState,
+} from './lifecycle.ts';
 import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.ts';
 import { installStudioMicrophone } from './microphone.ts';
 import { DesktopPreviews } from './preview.ts';
@@ -43,6 +60,11 @@ import {
 import { hasWindowUnsavedEdits } from './unsaved.ts';
 import { DesktopUpdater } from './updater.ts';
 
+const reply = commandLineReply(process.argv, app.getVersion());
+if (reply !== null) {
+  process.stdout.write(reply);
+  process.exit(0);
+}
 app.setName('Corral');
 withoutPageAddresses(process);
 const dataArg = process.argv.find((arg) => arg.startsWith('--data-dir='))?.slice(11);
@@ -118,6 +140,9 @@ let child: ChildProcess | null = null;
 let origin: string | null = null;
 let status: 'starting' | 'ready' | 'failed' = 'starting';
 let cleanupFailed = false;
+let failure: unknown = null;
+let startedAt: number | null = null;
+let serverLog = '';
 let gitAvailable = false;
 let nodeVersion = '';
 let closing = false;
@@ -404,6 +429,8 @@ async function stopServer(idleOnly = false) {
 async function startServer() {
   if (!window || child) return;
   status = 'starting';
+  failure = null;
+  startedAt = Date.now();
   nodeVersion = '';
   origin = null;
   const own = ++generation;
@@ -435,6 +462,13 @@ async function startServer() {
     delete env.NODE_OPTIONS;
     delete env.NODE_PATH;
     delete env.ELECTRON_RUN_AS_NODE;
+    let log: { path: string; fd: number } | null = null;
+    try {
+      log = openServerLog(app.getPath('logs'));
+    } catch {
+      log = null;
+    }
+    serverLog = log?.path ?? '';
     child = fork(
       join(runtime, 'server/sidecar.mjs'),
       [
@@ -443,6 +477,7 @@ async function startServer() {
         String(saved.port),
         String(process.argv.includes('--mock-only')),
         join(app.getPath('userData'), 'worktrees'),
+        app.isPackaged ? app.getVersion() : '',
       ],
       {
         execPath: join(runtime, process.platform === 'win32' ? 'node.exe' : 'node'),
@@ -450,23 +485,25 @@ async function startServer() {
         env,
         detached: true,
         windowsHide: true,
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        stdio: ['ignore', log?.fd ?? 'ignore', log?.fd ?? 'ignore', 'ipc'],
         serialization: 'json',
         execArgv: [],
       },
     );
+    if (log) closeSync(log.fd);
     const sidecar = child;
     const timer = setTimeout(() => {
       if (own === generation) {
         fail();
         void stopServer();
       }
-    }, 30000);
+    }, SERVER_START_LIMIT_MS);
     sidecar.on('message', (value: unknown) => {
       if (own !== generation) return;
       const message = value as {
         type?: string;
         cleanupFailed?: boolean;
+        problem?: unknown;
         url?: string;
         bootstrapUrl?: string;
         git?: boolean;
@@ -474,6 +511,7 @@ async function startServer() {
       };
       if (message.type === 'failed') {
         clearTimeout(timer);
+        failure = message.problem ?? null;
         if (message.cleanupFailed === true) cleanupFailed = true;
         fail();
         return;
@@ -1082,10 +1120,14 @@ else {
       platform: process.platform,
       overlay: process.platform !== 'darwin',
       status,
+      failure: status === 'failed' ? failure : null,
+      slowFor: status === 'starting' ? slowStartSeconds(startedAt, Date.now()) : null,
+      serverLog,
       cleanupFailed,
       gitAvailable,
       workspace: saved.workspace,
       node: nodeVersion,
+      updates: updater?.enabled ?? false,
     }));
     handle('window', (action) => {
       if (action === 'minimize') window?.minimize();

@@ -88,7 +88,7 @@ it.each(['same', 'different'])(
 it('releases ownership when listening fails', async () => {
   const owner = await start(workspace());
   const root = workspace();
-  await expect(start(root, Number(new URL(owner.url).port))).rejects.toThrow('EADDRINUSE');
+  await expect(start(root, Number(new URL(owner.url).port))).rejects.toThrow('is already in use');
   expect((await start(root)).coordinator.admitting).toBe(true);
 });
 

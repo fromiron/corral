@@ -1,3 +1,6 @@
+import { mkdirSync, openSync } from 'node:fs';
+import { join } from 'node:path';
+
 /** A desktop projection of Coordinator activity; it never decides run state. */
 export interface DesktopRun {
   runId: string;
@@ -60,4 +63,18 @@ export class RunSleepBlocker {
     if (this.id !== null) this.power.stop(this.id);
     this.id = null;
   }
+}
+
+export const SERVER_START_LIMIT_MS = 4 * 60_000;
+const SLOW_START_MS = 15_000;
+
+export function slowStartSeconds(startedAtMs: number | null, nowMs: number): number | null {
+  if (startedAtMs === null || nowMs - startedAtMs < SLOW_START_MS) return null;
+  return Math.floor((nowMs - startedAtMs) / 1000);
+}
+
+export function openServerLog(dir: string): { path: string; fd: number } {
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, 'server.log');
+  return { path, fd: openSync(path, 'w') };
 }

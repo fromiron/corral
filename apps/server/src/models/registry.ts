@@ -47,6 +47,7 @@ import type {
   Models,
   MutableModels,
 } from '@earendil-works/pi-ai';
+import { credentialsDamage } from '../startup-errors.ts';
 import type { ModelCatalogService } from './catalog-service.ts';
 import { connectionProfileId } from './connection-models.ts';
 import {
@@ -86,6 +87,7 @@ type TeamModelResult<T> =
       message: string;
     };
 
+const waitsForSlotUnderCallersOwnLimit = { after: () => () => {} };
 export type TeamOperationResult = TeamModelResult<TeamAssistantResponse>;
 
 export interface ProfileConfig extends ProfileContextOverrides {
@@ -368,6 +370,7 @@ export class ModelRegistry implements ModelResolver {
           model,
           signal: options?.signal ?? new AbortController().signal,
           open,
+          timers: waitsForSlotUnderCallersOwnLimit,
         });
   }
 
@@ -1730,6 +1733,8 @@ function limitsOf(
 /** Sign-in errors in plain words; never the token endpoint's response body. */
 function loginError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
+  const damage = credentialsDamage(error);
+  if (damage) return damage.message;
   if (/cancel/i.test(text)) return 'Sign-in was cancelled.';
   if (/port \d+ is in use/i.test(text)) return text.slice(0, 200);
   if (/token request failed/i.test(text)) return 'The provider refused the sign-in. Try again.';

@@ -147,6 +147,19 @@ describe('ScriptedAgentAdapter', () => {
     expect(host.calls).toEqual(['prepare', 'dispatch:call_0001']);
   });
 
+  it('says it is a simulation only when made as one, so a stand-in for a live agent stays live', async () => {
+    const simulation = await new ScriptedAgentAdapter({ turns: 1, simulated: true }).start(
+      input,
+      new RecordingHost(),
+    );
+    await expect(simulation.waitForSettlement()).resolves.toEqual({
+      outcome: 'succeeded',
+      simulated: true,
+    });
+    const standIn = await new ScriptedAgentAdapter({ turns: 1 }).start(input, new RecordingHost());
+    await expect(standIn.waitForSettlement()).resolves.not.toHaveProperty('simulated');
+  });
+
   it('settles as failed when the host refuses a tool', async () => {
     const host = new RecordingHost();
     host.denyTool = 'write_artifact';

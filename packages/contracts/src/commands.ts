@@ -27,12 +27,14 @@ const ControlRevision = z.int().min(0).max(1_000_000);
 const optionalRevision = { ...base, expectedControlRevision: ControlRevision.optional() };
 const requiredRevision = { ...base, expectedControlRevision: ControlRevision };
 
+export const STEER_TEXT_MAX = 12_000;
+
 export const SteerCommand = z.strictObject({
   ...optionalRevision,
   type: z.literal('steer'),
   payload: z.strictObject({
     targetExecutionId: Identifier,
-    text: z.string().min(1).max(12000),
+    text: z.string().min(1).max(STEER_TEXT_MAX),
     delivery: z.enum(['next_request', 'interrupt']),
     /** Text attachments only, under the same caps as a new request's. */
     attachments: TextAttachments.optional(),

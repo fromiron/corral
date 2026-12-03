@@ -102,6 +102,19 @@ describe('a connection row says one thing', () => {
       action: 'enterKeyAgain',
     });
     expect(fetched('connection')).toMatchObject({ cause: 'fetch.connection', action: 'retry' });
+    // An address added without a key that asks for one: it needs a key, not the key again.
+    expect(
+      connectionState(
+        provider({
+          providerId: 'local',
+          endpoint: '127.0.0.1:8080',
+          methods: { oauth: false, apiKey: true },
+          signedIn: true,
+          method: 'none',
+          modelFetch: { kind: 'authentication', status: 401, fetchedAt: '2026-11-11T00:00:00Z' },
+        }),
+      ),
+    ).toMatchObject({ kind: 'action', cause: 'needsKey', action: 'editAddress' });
     expect(fetched('redirect')).toMatchObject({ cause: 'fetch.redirect', action: 'editAddress' });
     expect(
       connectionState(

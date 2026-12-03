@@ -221,6 +221,7 @@ function SessionComposer({
   );
   const roles = useTeamRoles(team);
   const input = useRef<HTMLTextAreaElement>(null);
+  const connectModel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (session.entries.length === 0) input.current?.focus();
   }, [session.entries.length]);
@@ -365,8 +366,11 @@ function SessionComposer({
     const body = text.trim();
     const how = 'role' in pick ? forKey(pick.role) : forChoice(pick.choice);
     const explicitQueue = 'role' in pick ? pick.role === 'queue' : pick.choice === 'queue';
-    if (!body || busy || autoSaving.current || availableFor(how.intent, explicitQueue).unavailable)
+    const now = availableFor(how.intent, explicitQueue);
+    if (!body || busy || autoSaving.current || now.unavailable) {
+      if (body && (now.autoBlocked || now.notReady.length)) connectModel.current?.focus();
       return;
+    }
     // Whether the advisor rides along is not known: the session is read first, or nothing goes.
     if (advisorUnknown && !(await recheckAdvisor())) {
       if (mounted.current) setError(tc('advisor.unconfirmedSend'));
@@ -680,6 +684,7 @@ function SessionComposer({
           }}
           notReady={notReady}
           autoBlockedModel={autoBlocked ? (autoProfile?.label ?? autoChoice.modelProfile) : null}
+          connectRef={connectModel}
           missingTeam={missingTeam}
           refusal={refusal}
           onRetry={() => void send(lastPick.current)}

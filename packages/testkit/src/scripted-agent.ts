@@ -34,6 +34,7 @@ export interface ScriptedAgentOptions {
   script?: (input: AgentStartInput, host: AgentHost) => Promise<AgentSettlement | null>;
   /** Use the protocol tools a role and its links allow (spawn/await, ask, reply). Default on. */
   collaborate?: boolean;
+  simulated?: boolean;
   /**
    * What a reviewer submits: a verdict (written as a valid review of the draft it was given),
    * or raw text. Default: revise in round 1, pass after (demos and tests only).
@@ -287,7 +288,9 @@ export class ScriptedAgentAdapter implements AgentAdapter {
       }
     };
 
-    const settlement = run();
+    const settlement = this.options.simulated
+      ? run().then((settled) => ({ ...settled, simulated: true as const }))
+      : run();
     return {
       cancel: async () => {
         cancelled = true;

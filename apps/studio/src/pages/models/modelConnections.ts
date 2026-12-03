@@ -23,6 +23,7 @@ export type ConnectionCause =
   | 'signInFailed'
   | 'addressChanged'
   | 'permissions'
+  | 'needsKey'
   | `fetch.${Exclude<EndpointCheckKind, 'connected'>}`;
 /** The one thing the person does about it. */
 export type ConnectionAction =
@@ -60,6 +61,8 @@ export function connectionState(provider: ProviderAuthView): ConnectionState {
   if (!provider.signedIn || !provider.method)
     return { kind: 'action', status: 'needs-auth', cause: 'notConnected', action: 'connect' };
   const fetched = provider.endpoint ? provider.modelFetch?.kind : undefined;
+  if (fetched === 'authentication' && provider.method === 'none')
+    return { kind: 'action', status: 'error', cause: 'needsKey', action: 'editAddress' };
   if (fetched && fetched !== 'connected')
     return {
       kind: 'action',

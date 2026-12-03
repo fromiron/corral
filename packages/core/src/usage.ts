@@ -42,6 +42,7 @@ interface UsageSource {
   >;
   executions: Record<string, { status: string } | undefined>;
   usage: Record<string, UsageRecordView>;
+  effects?: Record<string, { kind: string; modelCallId: string | null; outcome?: string | null }>;
 }
 
 export interface UsageTotals {
@@ -71,13 +72,20 @@ export function usageTotals(p: UsageSource): UsageTotals {
     imageCostMicros: 0,
     imageCostUnknown: 0,
   };
-  for (const call of Object.values(p.modelCalls)) {
+  const stoppedBeforeAnyReceiver = new Set(
+    Object.values(p.effects ?? {}).flatMap((effect) =>
+      effect.kind === 'model_request' && effect.outcome === 'cancelled' && effect.modelCallId
+        ? [effect.modelCallId]
+        : [],
+    ),
+  );
+  for (const [modelCallId, call] of Object.entries(p.modelCalls)) {
     totals.requests += 1;
     const output = call.usage?.outputTokens ?? null;
     if (output !== null) totals.outputTokens += output;
-    else if (call.finished || ENDED.has(p.executions[call.executionId]?.status ?? ''))
-      totals.unknown += 1;
-    else totals.inFlight += 1;
+    else if (call.finished || ENDED.has(p.executions[call.executionId]?.status ?? '')) {
+      if (!stoppedBeforeAnyReceiver.has(modelCallId)) totals.unknown += 1;
+    } else totals.inFlight += 1;
   }
   for (const record of Object.values(p.usage)) {
     if (record.kind === 'image') {

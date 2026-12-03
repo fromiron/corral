@@ -241,7 +241,7 @@ test.describe('active work and credentials', () => {
       await dialog.getByRole('link', { name: 'Models', exact: true }).click();
       // A key is typed on the provider's API key face of Add connection, over Settings.
       const face = await addConnection(page, 'OpenAI');
-      await face.getByRole('tab', { name: 'API key', exact: true }).click();
+      await face.getByRole('button', { name: 'API key', exact: true }).click();
       const key = face.getByLabel('API key', { exact: true });
       await key.fill('fixture-secret');
       await key.dispatchEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true });
@@ -282,7 +282,7 @@ test.describe('active work and credentials', () => {
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await dialog.getByRole('link', { name: 'Models', exact: true }).click();
       const again = await addConnection(page, 'OpenAI');
-      await again.getByRole('tab', { name: 'API key', exact: true }).click();
+      await again.getByRole('button', { name: 'API key', exact: true }).click();
       await expect(again.getByLabel('API key', { exact: true })).toHaveValue('');
     } finally {
       release();

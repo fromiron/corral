@@ -1,4 +1,3 @@
-import { ApiError } from '@corral/client';
 import { DEFAULT_PROJECT_ID, type ProjectSummary } from '@corral/core';
 import {
   Badge,
@@ -29,19 +28,11 @@ import { projectsRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { createDemoExamples, useTemplateText } from '../../templates.ts';
 import { ABOVE_CHOSEN_TABLE_ROW, CHOSEN_TABLE_ROW } from '../../workbench/chosenRow.ts';
+import { useFolderRefusal } from '../../workbench/folderRefusal.ts';
 import { type GitCloneDraft, GitCloneFolder } from '../../workbench/GitCloneFolder.tsx';
 import { useSessionAge } from '../../workbench/useSessionAge.ts';
 
 const NO_CLONE: GitCloneDraft = { source: '', destination: '' };
-const REFUSAL_CODES = [
-  'TARGET_NOT_FOUND',
-  'SCHEMA_INVALID',
-  'CAPABILITY_DENIED',
-  'REVISION_CONFLICT',
-] as const;
-type RefusalCode = (typeof REFUSAL_CODES)[number];
-const refusalCode = (code: string): code is RefusalCode =>
-  (REFUSAL_CODES as readonly string[]).includes(code);
 
 /**
  * /projects: every project, listed first, and archived ones on request. A new project is made in
@@ -68,7 +59,12 @@ export function ProjectsPage() {
   const [folder, setFolder] = useState('');
   const [clone, setClone] = useState<GitCloneDraft>(NO_CLONE);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [made, setMade] = useState<{ projectId: string; refusal: string } | null>(null);
+  const [made, setMade] = useState<{ projectId: string; refusal: string | null } | null>(null);
+  const folderRefusal = useFolderRefusal();
+  const chooseFolder = (value: string) => {
+    setFolder(value);
+    setMade((current) => current && { ...current, refusal: null });
+  };
   const trigger = useRef<HTMLButtonElement>(null);
   const nameField = useRef<HTMLDivElement>(null);
   const folderField = useRef<HTMLDivElement>(null);
@@ -114,14 +110,6 @@ export function ProjectsPage() {
     if (!result.ok) return setCreateError(t('failed', { message: result.message }));
     projectsChanged();
     await link(result.project.projectId);
-  };
-  const folderRefusal = (failure: unknown) => {
-    const code = failure instanceof ApiError ? failure.code : null;
-    return code && refusalCode(code)
-      ? t(`folderRefused.${code}`)
-      : t('folderRefused.other', {
-          message: failure instanceof Error ? failure.message : String(failure),
-        });
   };
   const leave = () => {
     if (made) {
@@ -324,9 +312,9 @@ export function ProjectsPage() {
                       index={2}
                       label={t('folderOptional')}
                       value={folder}
-                      onChange={setFolder}
+                      onChange={chooseFolder}
                       spellCheck={false}
-                      error={made?.refusal}
+                      error={made?.refusal ?? undefined}
                     />
                   ) : null}
                 </InputGroup>
@@ -352,23 +340,23 @@ export function ProjectsPage() {
                           onClick={() => {
                             if (desktop) {
                               void desktop.pickFolder().then((chosen) => {
-                                if (chosen) setFolder(chosen);
+                                if (chosen) chooseFolder(chosen);
                               });
                               return;
                             }
-                            setFolder('demo://example-repo');
+                            chooseFolder('demo://example-repo');
                           }}
                         >
                           {mode === 'browser' ? t('linkExample') : t('chooseFolder')}
                         </Button>
                       )}
                       {folder ? (
-                        <Button type="button" variant="ghost" onClick={() => setFolder('')}>
+                        <Button type="button" variant="ghost" onClick={() => chooseFolder('')}>
                           {t('clearFolder')}
                         </Button>
                       ) : null}
                     </div>
-                    {made ? (
+                    {made?.refusal ? (
                       <p role="alert" className="m-0 text-destructive">
                         {made.refusal}
                       </p>
@@ -376,7 +364,7 @@ export function ProjectsPage() {
                   </div>
                 ) : null}
                 {mode === 'server' && workspaces ? (
-                  <GitCloneFolder onSelect={setFolder} draft={clone} onDraftChange={setClone} />
+                  <GitCloneFolder onSelect={chooseFolder} draft={clone} onDraftChange={setClone} />
                 ) : null}
                 {createError ? (
                   <p role="alert" className="text-body text-destructive">

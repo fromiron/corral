@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AutoModelChoice, AutoRoute } from './auto-team.ts';
 import { Identifier } from './ids.ts';
+import { SESSION_TITLE_MAX } from './session-continuity.ts';
 
 export const MeetingHandoffExecution = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('corral'), corralId: Identifier }),
@@ -26,7 +27,10 @@ export const MeetingHandoffRequest = z.strictObject({
   decisionVersionId: Identifier,
   target: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('existing'), sessionId: Identifier }),
-    z.strictObject({ kind: z.literal('new'), title: z.string().trim().min(1).max(120) }),
+    z.strictObject({
+      kind: z.literal('new'),
+      title: z.string().trim().min(1).max(SESSION_TITLE_MAX),
+    }),
   ]),
   action: z.enum(['draft', 'start']),
   execution: MeetingHandoffExecution,

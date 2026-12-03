@@ -65,7 +65,11 @@ const named = (container: HTMLElement, name: string) =>
   [...container.querySelectorAll('button')].find((button) => button.textContent === name);
 
 it('a failed Paddock read says why and offers Try again, never Make a Paddock', async () => {
-  fixture.binding.mockResolvedValue({ trusted: true, status: { head: 'main', changed: 0 } });
+  fixture.binding.mockResolvedValue({
+    trusted: true,
+    isGit: true,
+    status: { head: 'main', changed: 0 },
+  });
   fixture.worktree.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(null);
   const container = await render();
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(

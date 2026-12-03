@@ -24,7 +24,15 @@ import {
   TabsList,
 } from '@corral/react/components';
 import { ArrowLeft, Download, ExternalLink, Globe } from '@corral/react/icons';
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
@@ -44,9 +52,11 @@ export type AddConnectionStart =
 type Face =
   | { face: 'find' }
   | { face: 'import' }
-  | { face: 'connect'; providerId: string; method: 'oauth' | 'apiKey' }
+  | { face: 'connect'; providerId: string; method: Method | null }
   | { face: 'address'; providerId: string | null; editing: boolean }
   | { face: 'found'; providerId: string };
+
+type Method = 'oauth' | 'apiKey';
 
 const ADDRESS = '__address';
 /** How often a face reads the lists again while it waits for them to settle. */
@@ -76,16 +86,16 @@ const conflicted = (failure: unknown) =>
   failure instanceof ApiError && failure.code === 'REVISION_CONFLICT';
 
 /** https anywhere; http only on this computer, where a key cannot leave it (the server agrees). */
-function addressProblem(text: string): boolean {
+function addressUrl(text: string): URL | null {
   try {
     const url = new URL(text.trim());
-    if (url.protocol === 'https:') return false;
-    return !(
-      url.protocol === 'http:' &&
+    if (url.protocol === 'https:') return url;
+    return url.protocol === 'http:' &&
       ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase())
-    );
+      ? url
+      : null;
   } catch {
-    return true;
+    return null;
   }
 }
 
@@ -113,18 +123,25 @@ export function AddConnectionDialog({
 }) {
   const t = useTranslations('AddConnection');
   const { models } = useServices();
+  const refresh = useModelSettingsRefresh();
   const methodsOf = (providerId: string) =>
     catalog.find((entry) => entry.providerId === providerId)?.methods ??
     providers.find((entry) => entry.providerId === providerId)?.methods ?? {
       oauth: false,
       apiKey: false,
     };
+  const methodFor = (providerId: string): Method | null => {
+    const { oauth, apiKey } = methodsOf(providerId);
+    if (oauth && apiKey)
+      return providers.find((entry) => entry.providerId === providerId)?.login ? 'oauth' : null;
+    return oauth ? 'oauth' : 'apiKey';
+  };
   const initial = (from: AddConnectionStart): Face =>
     from.face === 'connect'
       ? {
           face: 'connect',
           providerId: from.providerId,
-          method: from.method ?? (methodsOf(from.providerId).oauth ? 'oauth' : 'apiKey'),
+          method: from.method ?? methodFor(from.providerId),
         }
       : from.face === 'address'
         ? {
@@ -159,24 +176,55 @@ export function AddConnectionDialog({
   const cancelLogin = () => {
     const running = login.current;
     login.current = null;
-    if (running) void models?.cancelLogin(running.providerId).catch(() => {});
+    if (running) stopLogin(running.providerId);
   };
+  const stopLogin = (providerId: string) =>
+    void models
+      ?.cancelLogin(providerId)
+      .then(() => refresh())
+      .catch(() => {});
+  const addressVisit = useRef<{ unconnected: string | null; pending: Promise<void> | null }>({
+    unconnected: null,
+    pending: null,
+  });
+  const discardUnconnected = useCallback(() => {
+    const visit = addressVisit.current;
+    if (!models || (!visit.unconnected && !visit.pending)) return;
+    addressVisit.current = { unconnected: null, pending: null };
+    void (async () => {
+      await visit.pending?.catch(() => {});
+      const id = visit.unconnected;
+      if (!id) return;
+      const now = await models.config();
+      if (now.modelProviders.some((entry) => entry.id === id))
+        await models.saveConfig({
+          revision: now.revision,
+          modelProfiles: now.modelProfiles,
+          modelProviders: now.modelProviders.filter((entry) => entry.id !== id),
+        });
+      await models.logout(id).catch(() => {});
+      await refresh();
+    })().catch(() => {});
+  }, [models, refresh]);
   useEffect(
     () => () => {
       const running = login.current;
       if (running) void models?.cancelLogin(running.providerId).catch(() => {});
+      discardUnconnected();
     },
-    [models],
+    [models, discardUnconnected],
   );
   const go = (next: Face) => {
     if (face.face === 'connect' && (next.face !== 'found' || next.providerId !== face.providerId))
       cancelLogin();
+    if (face.face === 'address' && next.face !== 'found') discardUnconnected();
     setTyped(false);
     setFace(next);
   };
   const close = async () => {
     if ((typed || kept) && !(await confirmLeave())) return;
     if (face.face !== 'found') cancelLogin();
+    discardUnconnected();
     setDrafts({});
     onOpenChange(false);
   };
@@ -250,11 +298,7 @@ export function AddConnectionDialog({
           go(
             entry.id === ADDRESS
               ? { face: 'address', providerId: null, editing: false }
-              : {
-                  face: 'connect',
-                  providerId: entry.id,
-                  method: methodsOf(entry.id).oauth ? 'oauth' : 'apiKey',
-                },
+              : { face: 'connect', providerId: entry.id, method: methodFor(entry.id) },
           )
         }
         labels={{
@@ -287,14 +331,27 @@ export function AddConnectionDialog({
     const both = methods.oauth && methods.apiKey;
     body = (
       <div className="grid gap-4">
-        {both ? (
+        {face.method === null ? (
+          <>
+            <fieldset aria-label={t('how')} className="m-0 grid grid-cols-2 gap-2 border-0 p-0">
+              <Button variant="tertiary" onClick={() => setFace({ ...face, method: 'oauth' })}>
+                {t('methods.oauth')}
+              </Button>
+              <Button variant="tertiary" onClick={() => setFace({ ...face, method: 'apiKey' })}>
+                {t('methods.apiKey')}
+              </Button>
+            </fieldset>
+            <div className="flex justify-start">{back}</div>
+          </>
+        ) : null}
+        {face.method !== null && both ? (
           <Tabs
             value={face.method}
             onValueChange={(method) => {
               if (method === face.method) return;
               cancelLogin();
               setTyped(false);
-              setFace({ ...face, method: method as 'oauth' | 'apiKey' });
+              setFace({ ...face, method: method as Method });
             }}
             className="w-full"
           >
@@ -304,7 +361,7 @@ export function AddConnectionDialog({
             </TabsList>
           </Tabs>
         ) : null}
-        {face.method === 'oauth' ? (
+        {face.method === null ? null : face.method === 'oauth' ? (
           <SignInFace
             key={face.providerId}
             providerId={face.providerId}
@@ -329,20 +386,31 @@ export function AddConnectionDialog({
       </div>
     );
   } else if (face.face === 'address') {
+    const visit = addressVisit.current;
     body = (
       <AddressFace
         endpoint={endpoint ?? null}
         draft={drafts[`address:${endpoint?.id ?? ''}`] ?? {}}
-        onDraft={keep(`address:${endpoint?.id ?? ''}`)}
+        onDraft={(change) => {
+          if (addressVisit.current === visit) keep(`address:${endpoint?.id ?? ''}`)(change);
+        }}
         editing={face.editing}
         config={config}
+        providers={providers}
         takenIds={[
           ...catalog.map((entry) => entry.providerId),
           ...providers.map((entry) => entry.providerId),
-          ...(config?.modelProviders.map((entry) => entry.id) ?? []),
         ]}
         onTyped={setTyped}
+        onPending={(work) => {
+          visit.pending = work;
+        }}
+        onSavedNew={(id) => {
+          visit.unconnected = id;
+        }}
         onDone={(id) => {
+          visit.unconnected = null;
+          if (addressVisit.current !== visit) return;
           setDrafts(({ [`address:${endpoint?.id ?? ''}`]: _done, ...rest }) => rest);
           go({ face: 'found', providerId: id });
         }}
@@ -795,8 +863,11 @@ function AddressFace({
   onDraft,
   editing,
   config,
+  providers,
   takenIds,
   onTyped,
+  onPending,
+  onSavedNew,
   onDone,
   back,
 }: {
@@ -805,8 +876,11 @@ function AddressFace({
   onDraft: (change: Draft) => void;
   editing: boolean;
   config: ModelConfig | null;
+  providers: ProviderAuthView[];
   takenIds: string[];
   onTyped: (typed: boolean) => void;
+  onPending: (work: Promise<void>) => void;
+  onSavedNew: (id: string) => void;
   onDone: (id: string) => void;
   back: ReactNode;
 }) {
@@ -824,12 +898,21 @@ function AddressFace({
   const setAccess = (value: EndpointConfig['access']) => onDraft({ access: value });
   const setKey = (value: string) => onDraft({ key: value });
   const [invalid, setInvalid] = useState(false);
+  const [keyMissing, setKeyMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The endpoint this face saved, before the parent's config has caught up with it.
   const saved = useRef<{ endpoint: EndpointConfig; revision: string } | null>(null);
   // Typed input is whatever differs from the endpoint as saved, and a typed key.
   const kept = saved.current?.endpoint ?? endpoint;
+  const stored = providers.find((entry) => entry.providerId === kept?.id);
+  const keySaved = Boolean(
+    kept &&
+      stored?.signedIn &&
+      stored.method === 'api_key' &&
+      !stored.endpointChanged &&
+      addressUrl(address)?.origin === new URL(kept.baseUrl).origin,
+  );
   const typed =
     name !== (kept?.name ?? '') ||
     address !== (kept?.baseUrl ?? '') ||
@@ -852,7 +935,7 @@ function AddressFace({
     const next: EndpointConfig = current
       ? { ...current, name: label, baseUrl, access }
       : {
-          id: endpointIdFor(label, takenIds),
+          id: endpointIdFor(label, [...takenIds, ...onto.modelProviders.map((entry) => entry.id)]),
           name: label,
           baseUrl,
           access,
@@ -872,6 +955,7 @@ function AddressFace({
       });
       revision = result.revision;
       saved.current = { endpoint: next, revision };
+      if (!endpoint) onSavedNew(next.id);
     }
     const typedKey = key.trim();
     if (access === 'api_key' && typedKey) {
@@ -881,20 +965,25 @@ function AddressFace({
     const fetched = await models.refreshEndpointModels(next.id, revision);
     await refresh().catch(() => {});
     if (fetched.kind === 'connected') onDone(next.id);
+    else if (fetched.kind === 'authentication' && access === 'none') setError(t('fetch.needsKey'));
     else setError(t(`fetch.${fetched.kind}`));
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!models || !config || busy) return;
-    if (addressProblem(address)) {
+    if (!addressUrl(address)) {
       setInvalid(true);
+      return;
+    }
+    if (access === 'api_key' && !key.trim() && !keySaved) {
+      setKeyMissing(true);
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await runTask(async () => {
+      const work = runTask(async () => {
         try {
           await connect(config);
         } catch (failure) {
@@ -903,6 +992,8 @@ function AddressFace({
           await connect(await models.config());
         }
       });
+      onPending(work);
+      await work;
     } catch (failure) {
       // A key the server answered about leaves the page; one that never reached it stays.
       if (failure instanceof ApiError) setKey('');
@@ -945,6 +1036,8 @@ function AddressFace({
         value={access}
         onValueChange={(value) => {
           setAccess(value as EndpointConfig['access']);
+          setError(null);
+          setKeyMissing(false);
           // No key: a key typed for it does not stay behind.
           if (value === 'none') setKey('');
         }}
@@ -960,8 +1053,12 @@ function AddressFace({
           kitLabel
           value={key}
           disabled={busy}
-          {...(endpoint || saved.current ? { placeholder: t('keepKey') } : {})}
-          onChange={setKey}
+          {...(keySaved ? { placeholder: t('keepKey') } : {})}
+          {...(keyMissing ? { error: t('keyRequired') } : {})}
+          onChange={(value) => {
+            setKey(value);
+            setKeyMissing(false);
+          }}
         />
       ) : null}
       {error ? (

@@ -202,6 +202,7 @@ async function show(
     runsListed?: boolean;
     runs?: RunSummary[];
     resendDropped?: SessionEntryDismissal;
+    superseded?: boolean;
   } = {},
 ) {
   const onPanel = vi.fn();
@@ -234,6 +235,7 @@ async function show(
           {...(options.sourceShown ? { sourceShown: true } : {})}
           {...(options.runsListed === false ? { runsListed: false } : {})}
           {...(options.resendDropped ? { resendDropped: options.resendDropped } : {})}
+          {...(options.superseded ? { superseded: true } : {})}
         />
       </IntlProvider>,
     ),
@@ -817,4 +819,32 @@ it('a drawn instruction asks for its run’s record with what is known of the ru
 it('an instruction whose run was read but has no directive for it is not known to be delivered', async () => {
   const f = await show(entry(), { record: null });
   expect(f.said()).toBe(m.unknown);
+});
+
+it('a request with a later started request after it no longer offers to retry its run', () => {
+  const cancelled = request({ entryId: 'entry_cancelled', runId: 'run_cancelled' });
+  const retried = request({ entryId: 'entry_retried', runId: 'run_retried' });
+  const waiting = request({
+    entryId: 'entry_queued',
+    intent: 'queue',
+    state: 'queued',
+    runId: null,
+  });
+  const steer = entry({ runId: 'run_retried' });
+  expect([...placeEntries([cancelled], () => null).superseded]).toEqual([]);
+  // A queued request, or an instruction to the run, has started nothing new of its own.
+  expect([...placeEntries([cancelled, waiting, steer], () => null).superseded]).toEqual([]);
+  expect([...placeEntries([cancelled, retried], () => null).superseded]).toEqual([
+    cancelled.entryId,
+  ]);
+});
+
+it('a cancelled run’s retry and restore go once a later request has started', async () => {
+  const runs = [summary('run_next', 'cancelled')];
+  const latest = await show(request(), { runs });
+  expect(latest.button(messages.Sessions.retryRequest)).toBeDefined();
+  expect(latest.button(messages.Sessions.restoreRequest)).toBeDefined();
+  const earlier = await show(request(), { runs, superseded: true });
+  expect(earlier.button(messages.Sessions.retryRequest)).toBeUndefined();
+  expect(earlier.button(messages.Sessions.restoreRequest)).toBeUndefined();
 });

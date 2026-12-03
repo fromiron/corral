@@ -483,12 +483,22 @@ export function ScheduledPage() {
             className="flex flex-wrap items-center gap-2 text-body text-destructive"
           >
             <p className="m-0">{readError}</p>
-            <Button variant="tertiary" size="compact" onClick={() => void refresh()}>
+            <Button
+              variant="tertiary"
+              size="compact"
+              onClick={() => {
+                void refresh();
+                if (sessionsError === readError) {
+                  setSessionsError(null);
+                  setSessionsRead((count) => count + 1);
+                }
+              }}
+            >
               {t('retry')}
             </Button>
           </div>
         ) : null}
-        {sessionsError ? (
+        {sessionsError && sessionsError !== readError ? (
           <div
             role="alert"
             className="flex flex-wrap items-center gap-2 text-body text-destructive"

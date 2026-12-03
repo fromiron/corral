@@ -157,7 +157,7 @@ test('API key reveal controls keep a gap and the input height in both settings f
   };
   // A provider's key, on its API key face of Add connection.
   const provider = await addConnection(page, 'OpenAI');
-  await provider.getByRole('tab', { name: 'API key', exact: true }).click();
+  await provider.getByRole('button', { name: 'API key', exact: true }).click();
   await checkPair(
     provider.getByLabel('API key', { exact: true }),
     provider.getByRole('button', { name: 'Show API key', exact: true }),
