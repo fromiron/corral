@@ -617,7 +617,13 @@ describe('Add connection', () => {
       ...config,
       revision: 'r2',
       modelProviders: [
-        { id: '127-0-0-1-8080', name: '127.0.0.1:8080', baseUrl: 'http://127.0.0.1:8080/v1', access: 'none', models: [] },
+        {
+          id: '127-0-0-1-8080',
+          name: '127.0.0.1:8080',
+          baseUrl: 'http://127.0.0.1:8080/v1',
+          access: 'none',
+          models: [],
+        },
       ],
     };
     fixture.models = {

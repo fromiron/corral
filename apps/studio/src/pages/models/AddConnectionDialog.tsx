@@ -122,7 +122,6 @@ export function AddConnectionDialog({
       oauth: false,
       apiKey: false,
     };
-  /** The method a provider opens on: one it alone has, or a sign-in already running; else none. */
   const methodFor = (providerId: string): Method | null => {
     const { oauth, apiKey } = methodsOf(providerId);
     if (oauth && apiKey)
@@ -300,14 +299,14 @@ export function AddConnectionDialog({
       <div className="grid gap-4">
         {face.method === null ? (
           <>
-            <div role="group" aria-label={t('how')} className="grid grid-cols-2 gap-2">
+            <fieldset aria-label={t('how')} className="m-0 grid grid-cols-2 gap-2 border-0 p-0">
               <Button variant="secondary" onClick={() => setFace({ ...face, method: 'oauth' })}>
                 {t('methods.oauth')}
               </Button>
               <Button variant="secondary" onClick={() => setFace({ ...face, method: 'apiKey' })}>
                 {t('methods.apiKey')}
               </Button>
-            </div>
+            </fieldset>
             <div className="flex justify-start">{back}</div>
           </>
         ) : null}

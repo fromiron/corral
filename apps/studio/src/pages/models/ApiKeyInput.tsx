@@ -22,7 +22,6 @@ export function ApiKeyInput({
   placeholder?: string;
   /** Sets the label like the kit's InputField labels beside it (body size, inset). */
   kitLabel?: boolean;
-  /** What is wrong with the value, said under the field. */
   error?: string;
 }) {
   const t = useTranslations('Models');
