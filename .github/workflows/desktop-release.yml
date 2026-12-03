@@ -8,13 +8,15 @@ permissions:
   contents: read
 
 jobs:
+  gate:
+    uses: ./.github/workflows/release.yml
   windows:
     uses: ./.github/workflows/windows-distribution.yml
   linux:
     uses: ./.github/workflows/linux-distribution.yml
 
   draft:
-    needs: [windows, linux]
+    needs: [gate, windows, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -23,6 +25,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: release
+          pattern: corral-*-x64
           merge-multiple: true
       - name: Create the draft prerelease
         working-directory: release
