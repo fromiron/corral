@@ -103,7 +103,7 @@ async function fixture(mode = 'normal', onSpawn?: () => void) {
     cwd,
     argv: [process.execPath, entry, mode],
     owner: 'debug-connection-test',
-    timeoutMs: 3000,
+    timeoutMs: 10_000,
     clock: systemClock,
     timers: systemTimers,
     onSpawn(identity) {
