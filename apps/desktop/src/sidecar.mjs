@@ -6,7 +6,7 @@ import {
   loadFff,
   startCorralServer,
 } from '@corral/server';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { ScriptedAgentAdapter, simulatedReply } from '@corral/testkit';
 
 // IPC is the only place the bootstrap capability leaves this process. Never print it.
 const [workspace, staticDir, port = '0', mockOnly = 'false', worktreeRoot] = process.argv.slice(2);
@@ -30,6 +30,8 @@ const options = {
   port: Number(port),
   agents: new ScriptedAgentAdapter({
     turns: 2,
+    reply: simulatedReply,
+    appendNotes: false,
     // Desktop smoke runs need a live request while they open the run controls.
     beforeReply: () => new Promise((done) => setTimeout(done, mockOnly === 'true' ? 1500 : 300)),
   }),
