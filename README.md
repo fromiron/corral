@@ -19,14 +19,26 @@
 
 ## What Corral does
 
-- **Start with a request.** A conversation needs no team, template or folder first. Choose a saved team, a *Corral*, when the work calls for one.
+- **Start with a request.** A conversation needs no team, template or folder first. Choose a Corral when the work calls for a team.
 - **Design teams as a graph.** Steps, loops, review decisions and the final result sit in a flow graph that you edit by hand or draft with AI from a goal. Templates cover feature work, bug fixes, refactoring, performance, adversarial review, technical decisions and research.
 - **Steer runs with Reins.** Pause, resume or stop a run, cancel or restart a single step, and send a message that joins the current step, interrupts it, or waits as the next request.
-- **Change files in a Paddock.** A run that edits files works in a Paddock, an isolated Git worktree of your project, instead of your source folder. Review the changes there, then commit, push or open a pull request through your signed-in GitHub CLI.
+- **Change files in a Paddock.** A run that edits files works in a Paddock instead of your source folder. Review the changes there, then commit, push or open a pull request through your signed-in GitHub CLI.
 - **Keep the tools beside the conversation.** A side panel holds a browser tab you can annotate, open files, changes and results, with a terminal below.
 - **Bring your own models.** Sign in with a subscription (ChatGPT, Claude, GitHub Copilot and others), enter an API key, or use an OpenAI-compatible endpoint such as Ollama, LM Studio or OpenRouter. Credentials stay in your user configuration folder, outside the workspace.
 
 ![The flow graph of the Feature template](docs/assets/readme/flow-graph.en.png)
+
+## Terms
+
+Corral names a few of its own parts. The [glossary](docs/specs/glossary.md) holds every screen term.
+
+- **Corral**: a saved, reusable team, holding its roles and the order work passes between them. Corral is also the app's name.
+- **Reins**: the controls for a run in progress. Give it an instruction, pause, resume or stop it, or cancel or restart one step.
+- **Paddock**: a copy of the project (a Git worktree) kept for one conversation, so its runs can change files without touching the source folder.
+- **Harness**: the skills, extensions and tools a role may use, saved as one set.
+- **Outrider**: a role that watches another role's work and advises it, without doing the work itself.
+- **Pi**: the open-source agent runtime ([earendil-works/pi](https://github.com/earendil-works/pi)) that Corral runs each role on; its providers are the ones **Add connection** offers.
+- **D&D**: the drag-and-drop team editor, where you place and connect steps by hand. The specs use this short name.
 
 ## Download
 
@@ -56,7 +68,9 @@ AppImages need FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it
 1. Open Corral. It starts its own local server, so Node.js is not needed.
 2. Open **Settings → Models**, then choose **Add connection** on the **Connections** tab. [Model connections](docs/guides/models.md) covers each sign-in method.
 3. Start a **New conversation** and type a request. To work as a team, open **Library → Templates** and start a conversation from a template.
-4. To let a run change files, give the project a source folder that is a Git repository, then choose **Set up a Paddock** in the conversation's **Changes** tab. Git is installed separately.
+4. To let a run change files, choose **Set up a Paddock** in the conversation's **Changes** tab. It leads you to link the project's source folder, trust it, and make the Paddock. A Paddock needs a Git repository; Git is installed separately.
+
+The [quickstart](docs/guides/quickstart.md) walks through each step.
 
 ![Team templates in the Library](docs/assets/readme/templates.en.png)
 
@@ -66,7 +80,7 @@ AppImages need FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it
 - The builds are unsigned and there is no update feed; download new versions from Releases.
 - Data stored by one alpha may not open in the next.
 - Pull requests work only with repositories on github.com.
-- The specs and guides under `docs/` are written in Korean.
+- The specs under `docs/specs` and the testing, release and evaluation guides are written in Korean.
 
 ## Build from source
 
@@ -104,7 +118,7 @@ Tests and the release gate never call paid models or search. [Testing](docs/guid
 
 ## Documentation
 
-Corral is developed spec-first: [`docs/specs`](docs/specs/README.md) is the source of truth for product behavior. Development agents start with [AGENTS.md](AGENTS.md).
+Corral is developed spec-first: [`docs/specs`](docs/specs/README.md) is the source of truth for product behavior. Contributors start with [CONTRIBUTING.md](CONTRIBUTING.md), and development agents with [AGENTS.md](AGENTS.md).
 
 | Question | Read |
 |---|---|
