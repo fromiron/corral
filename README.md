@@ -19,10 +19,10 @@
 
 ## What Corral does
 
-- **Start with a request.** A conversation needs no team, template or folder first. Choose a Corral when the work calls for a team.
+- **Start with a request.** A conversation needs no team, template or folder first. Choose a [Corral](#terms) when the work calls for a team.
 - **Design teams as a graph.** Steps, loops, review decisions and the final result sit in a flow graph that you edit by hand or draft with AI from a goal. Templates cover feature work, bug fixes, refactoring, performance, adversarial review, technical decisions and research.
-- **Steer runs with Reins.** Pause, resume or stop a run, cancel or restart a single step, and send a message that joins the current step, interrupts it, or waits as the next request.
-- **Change files in a Paddock.** A run that edits files works in a Paddock instead of your source folder. Review the changes there, then commit, push or open a pull request through your signed-in GitHub CLI.
+- **Steer runs with [Reins](#terms).** Pause, resume or stop a run, cancel or restart a single step, and send a message that joins the current step, interrupts it, or waits as the next request.
+- **Change files in a [Paddock](#terms).** A run that edits files works in a Paddock instead of your source folder. Review the changes there, then commit, push or open a pull request through your signed-in GitHub CLI.
 - **Keep the tools beside the conversation.** A side panel holds a browser tab you can annotate, open files, changes and results, with a terminal below.
 - **Bring your own models.** Sign in with a subscription (ChatGPT, Claude, GitHub Copilot and others), enter an API key, or use an OpenAI-compatible endpoint such as Ollama, LM Studio or OpenRouter. Credentials stay in your user configuration folder, outside the workspace.
 
@@ -68,7 +68,7 @@ AppImages need FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it
 1. Open Corral. It starts its own local server, so Node.js is not needed.
 2. Open **Settings → Models**, then choose **Add connection** on the **Connections** tab. [Model connections](docs/guides/models.md) covers each sign-in method.
 3. Start a **New conversation** and type a request. To work as a team, open **Library → Templates** and start a conversation from a template.
-4. To let a run change files, choose **Set up a Paddock** in the conversation's **Changes** tab. It leads you to link the project's source folder, trust it, and make the Paddock. A Paddock needs a Git repository; Git is installed separately.
+4. To let a run change files, choose **Set up a Paddock** in the conversation's **Changes** tab. The setup view it opens shows one next step at a time: link the project's source folder, trust it, then make the Paddock. A Paddock needs a Git repository; Git is installed separately.
 
 The [quickstart](docs/guides/quickstart.md) walks through each step.
 
@@ -80,13 +80,13 @@ The [quickstart](docs/guides/quickstart.md) walks through each step.
 - The builds are unsigned and there is no update feed; download new versions from Releases.
 - Data stored by one alpha may not open in the next.
 - Pull requests work only with repositories on github.com.
-- The specs under `docs/specs` and the testing, release and evaluation guides are written in Korean.
+- Most specs under `docs/specs`, and the testing, release and evaluation guides, are written in Korean.
 
 ## Build from source
 
 You need:
 
-- **Node 26.13.1 or a later 26.x.** CI uses the version in [`.node-version`](.node-version). With [fnm](https://github.com/Schniz/fnm), run `fnm install` in the repository; it reads that file. With [nvm](https://github.com/nvm-sh/nvm), run `nvm install 26.13.1`.
+- **Node 26.13.1 or a later 26.x.** CI uses the version in [`.node-version`](.node-version). With [fnm](https://github.com/Schniz/fnm), run `fnm install` and then `fnm use` in the repository; both read that file. With [nvm](https://github.com/nvm-sh/nvm), run `nvm install 26.13.1`.
 - **pnpm 10.34.9.** Node 26 does not include Corepack, so install it with `npm install -g pnpm@10.34.9`.
 - **On Linux, Python 3, `make` and a C++ compiler** such as `g++`. The terminal package `node-pty` has no prebuilt Linux binary, so `pnpm install` compiles it with node-gyp. Windows and macOS use its prebuilt binaries. If `pnpm install` stops at `node-pty`, install these tools and run it again; until it finishes, `pnpm dev` fails with `vite: not found`.
 - **A Rust toolchain (`cargo`)** for the desktop package only.

@@ -19,10 +19,10 @@
 
 ## Corral이 하는 일
 
-- **요청으로 시작한다.** 대화를 열 때 팀·템플릿·폴더를 먼저 고르지 않아도 된다. 작업에 팀이 필요하면 Corral을 고른다.
+- **요청으로 시작한다.** 대화를 열 때 팀·템플릿·폴더를 먼저 고르지 않아도 된다. 작업에 팀이 필요하면 [Corral](#용어)을 고른다.
 - **팀을 그래프로 설계한다.** 단계·Loop·검증 판정·최종 결과를 흐름 그래프에 놓고 직접 고치거나, 목표를 적어 AI로 초안을 만든다. 기능 구현, 버그 수정, 리팩터링, 성능 개선, 반증 리뷰, 기술 결정, 조사 템플릿이 있다.
-- **Reins로 실행을 조율한다.** 실행을 일시정지·재개·중지하고, 단계 하나를 취소하거나 다시 시작한다. 메시지는 진행 중인 단계에 합류하거나, 끼어들거나, 다음 요청으로 기다리게 보낸다.
-- **파일은 Paddock에서 바꾼다.** 파일을 고치는 실행은 원본 폴더가 아니라 Paddock에서 일한다. 거기서 변경을 검토한 뒤 커밋·푸시하거나, 로그인해 둔 GitHub CLI로 풀 리퀘스트를 연다.
+- **[Reins](#용어)로 실행을 조율한다.** 실행을 일시정지·재개·중지하고, 단계 하나를 취소하거나 다시 시작한다. 메시지는 진행 중인 단계에 합류하거나, 끼어들거나, 다음 요청으로 기다리게 보낸다.
+- **파일은 [Paddock](#용어)에서 바꾼다.** 파일을 고치는 실행은 원본 폴더가 아니라 Paddock에서 일한다. 거기서 변경을 검토한 뒤 커밋·푸시하거나, 로그인해 둔 GitHub CLI로 풀 리퀘스트를 연다.
 - **도구는 대화 옆에 둔다.** 패널에서 주석을 달 수 있는 브라우저 탭, 파일, 변경, 결과를 열고, 아래 도크에서 터미널을 쓴다.
 - **모델은 직접 연결한다.** 구독으로 로그인하거나(ChatGPT, Claude, GitHub Copilot 등), API 키를 넣거나, Ollama·LM Studio·OpenRouter 같은 OpenAI 호환 엔드포인트를 쓴다. 자격 증명은 작업 공간 밖의 사용자 설정 폴더에만 저장한다.
 
@@ -68,7 +68,7 @@ AppImage는 FUSE 2(`libfuse2`, Ubuntu 24.04는 `libfuse2t64`)가 필요하다. �
 1. Corral을 연다. 앱이 자체 로컬 서버를 띄우므로 Node.js는 필요 없다.
 2. **설정 → 모델**의 **연결** 탭에서 **연결 추가**를 누른다. 연결 방법별 안내는 [모델 연결](docs/guides/models.ko.md)에 있다.
 3. **새 대화**를 열고 요청을 적는다. 팀으로 일하려면 **라이브러리 → 템플릿**에서 템플릿으로 대화를 시작한다.
-4. 실행이 파일을 바꾸게 하려면 대화의 **변경** 탭에서 **Paddock 준비**를 누른다. 그 화면이 프로젝트 원본 폴더 연결, 신뢰, Paddock 만들기 순서로 안내한다. Paddock은 Git 저장소에서만 만들고, Git은 따로 설치한다.
+4. 실행이 파일을 바꾸게 하려면 대화의 **변경** 탭에서 **Paddock 준비**를 누른다. 그러면 열리는 준비 화면이 다음 단계를 하나씩 보인다: 프로젝트 원본 폴더 연결, 신뢰, Paddock 만들기 순서다. Paddock은 Git 저장소에서만 만들고, Git은 따로 설치한다.
 
 단계별 안내는 [빠른 시작(영문)](docs/guides/quickstart.md)에 있다.
 
@@ -85,7 +85,7 @@ AppImage는 FUSE 2(`libfuse2`, Ubuntu 24.04는 `libfuse2t64`)가 필요하다. �
 
 필요한 것:
 
-- **Node 26.13.1 이상의 26.x.** CI는 [`.node-version`](.node-version)의 버전을 쓴다. [fnm](https://github.com/Schniz/fnm)이면 저장소에서 `fnm install`을 실행한다. 이 명령이 그 파일을 읽는다. [nvm](https://github.com/nvm-sh/nvm)이면 `nvm install 26.13.1`을 실행한다.
+- **Node 26.13.1 이상의 26.x.** CI는 [`.node-version`](.node-version)의 버전을 쓴다. [fnm](https://github.com/Schniz/fnm)이면 저장소에서 `fnm install`, 이어서 `fnm use`를 실행한다. 두 명령 모두 그 파일을 읽는다. [nvm](https://github.com/nvm-sh/nvm)이면 `nvm install 26.13.1`을 실행한다.
 - **pnpm 10.34.9.** Node 26에는 Corepack이 없으므로 `npm install -g pnpm@10.34.9`로 설치한다.
 - **Linux에서는 Python 3, `make`, C++ 컴파일러**(`g++` 등). 터미널 패키지 `node-pty`는 Linux용 미리 빌드한 바이너리가 없어서 `pnpm install`이 node-gyp로 컴파일한다. Windows와 macOS는 미리 빌드한 바이너리를 쓴다. `pnpm install`이 `node-pty`에서 멈추면 이 도구를 설치하고 다시 실행한다. 설치가 끝나기 전에는 `pnpm dev`가 `vite: not found`로 실패한다.
 - **Rust 도구(`cargo`)**는 Desktop 패키지에만 필요하다.

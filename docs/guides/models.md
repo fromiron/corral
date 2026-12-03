@@ -173,7 +173,7 @@ The context is taken in this order: the profile's explicit value → a per-model
 
 Besides the entered values, the screen shows the effective values, their sources, the estimated compaction threshold and the settings version. Automatic compaction happens when the measured input is **greater than** `floor((context - reserve) × 0.9)`. An actual provider overflow separately triggers one compaction recovery attempt. `reserve=0` does not turn compaction off, and `keep=0` does not guarantee that all original text is removed. The reserve is not a general response-length setting. The final output cap of the summary request follows Corral's existing permit.
 
-Core and the SDK use the same compaction engine. It uses the SDK's public request-preparation hook and session compaction entries, and it never runs alongside the SDK's internal automatic compaction or retry.
+Core and the SDK use the same compaction engine. It uses the SDK's public request-preparation hook and session compaction entries, and it never runs alongside the SDK's internal automatic compaction or retry. This setting does not raise the provider's actual context limit.
 
 The values are fixed for a run before its first automatic-choice call. If the settings change during a run, later roles, sub-agents and resumed support keep the original values. The new values apply from the next run and from queued requests that actually start. A run whose past policy was not recorded is not assumed to have the current settings.
 
