@@ -1,60 +1,125 @@
-# Corral
+<p align="center">
+  <img src="apps/desktop/build/icon.png" width="88" alt="">
+</p>
 
-**대화로 작업을 시작하고, 필요한 팀을 D&D로 설계하며, Reins로 실행을 조율하는 로컬 우선 AI 도구.**
+<h1 align="center">Corral</h1>
 
-React Studio, 명령·이벤트 Coordinator, SQLite 기록, Pi worker와 Electron Desktop을 포함한 TypeScript 모노레포다. 일반 대화에 Corral 제작을 먼저 요구하지 않으며, 직접 설계한 Corral도 선택해 사용할 수 있다. 승인 계약·구현·환경별 검증 상태는 구분한다.
+<p align="center">
+  A local-first AI workbench. Start work in a conversation, design the team of agents you need as a graph, and steer its runs with Reins.
+</p>
 
-## 실행
+<p align="center">
+  English · <a href="README.ko.md">한국어</a>
+</p>
 
-Node 26.13.1 이상인 26.x와 pnpm 10.34.9이 필요하다. 검증·CI 기준은 [`.node-version`](.node-version)에 고정한다.
+> [!WARNING]
+> **Alpha.** `0.0.1-alpha.1` is the first public build. It is unsigned and has no auto-update, and a later alpha may store data in a way this one cannot read.
+
+![A team open in the Corral team editor: a design step, an implementation and verification loop, and the final result](docs/assets/readme/team-composition.en.png)
+
+## What Corral does
+
+- **Start with a request.** A conversation needs no team, template or folder first. Choose a saved team, a *Corral*, when the work calls for one.
+- **Design teams as a graph.** Steps, loops, review decisions and the final result sit in a flow graph that you edit by hand or draft with AI from a goal. Templates cover feature work, bug fixes, refactoring, performance, adversarial review, technical decisions and research.
+- **Steer runs with Reins.** Pause, resume or stop a run, cancel or restart a single step, and send a message that joins the current step, interrupts it, or waits as the next request.
+- **Change files in a Paddock.** A run that edits files works in a Paddock, an isolated Git worktree of your project, instead of your source folder. Review the changes there, then commit, push or open a pull request through your signed-in GitHub CLI.
+- **Keep the tools beside the conversation.** A side panel holds a browser tab you can annotate, open files, changes and results, with a terminal below.
+- **Bring your own models.** Sign in with a subscription (ChatGPT, Claude, GitHub Copilot and others), enter an API key, or use an OpenAI-compatible endpoint such as Ollama, LM Studio or OpenRouter. Credentials stay in your user configuration folder, outside the workspace.
+
+![The flow graph of the Feature template](docs/assets/readme/flow-graph.en.png)
+
+## Download
+
+Download from [Releases](https://github.com/fromiron/corral/releases).
+
+| System | File | Notes |
+|---|---|---|
+| Windows x64 | `Corral-<version>-x64-setup.exe` | Installs for the current user |
+| Windows x64 | `Corral-<version>-x64-portable.exe` | Runs without installing. It unpacks itself on every launch, so it starts more slowly than the installed app |
+| Linux x64 | `Corral-<version>-x86_64.AppImage` | A single file; nothing to install |
+
+There is no macOS build yet. `SHA256SUMS.txt` in each release lists the checksum of every file.
+
+**Windows.** The builds are unsigned, so SmartScreen shows "Windows protected your PC". Choose **More info**, then **Run anyway**.
+
+**Linux.** Make the AppImage executable and run it:
+
+```sh
+chmod +x Corral-*-x86_64.AppImage
+./Corral-*-x86_64.AppImage
+```
+
+AppImages need FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it, run the file with `--appimage-extract-and-run`. If no window opens on Ubuntu 23.10 or later, AppArmor may be blocking the Chromium sandbox; see [AppImage's notes on Electron sandboxing](https://docs.appimage.org/user-guide/troubleshooting/electron-sandboxing.html).
+
+## First steps
+
+1. Open Corral. It starts its own local server, so Node.js is not needed.
+2. Open **Settings**, go to **Models** and choose **Add connection**. [Model connections](docs/guides/models.md) covers each sign-in method.
+3. Start a **New conversation** and type a request. To work as a team, open **Library → Templates** and start a conversation from a template.
+4. To let a run change files, give the project a source folder that is a Git repository, then choose **Set up a Paddock** in the conversation's **Changes** tab. Git is installed separately.
+
+![Team templates in the Library](docs/assets/readme/templates.en.png)
+
+## Known limits
+
+- Windows x64 and Linux x64 only. arm64 and macOS build from source but are untested.
+- The builds are unsigned and there is no update feed; download new versions from Releases.
+- Data stored by one alpha may not open in the next.
+- Pull requests work only with repositories on github.com.
+- The specs and guides under `docs/` are written in Korean.
+
+## Build from source
+
+You need Node 26.x (26.13.1 or later; CI uses the version in [`.node-version`](.node-version)) and pnpm 10.34.9. The desktop package also needs a Rust toolchain (`cargo`).
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev          # 브라우저의 모의 runtime. 화면 수정은 바로 반영된다
-pnpm dev --live   # 같은 화면을 로컬 서버에 붙인다. 연결된 모델을 호출할 수 있다
-pnpm serve        # production Studio + 로컬 서버, 출력된 bootstrap 링크로 접속
-pnpm storybook    # 상태별 component와 접근성 검사
+pnpm dev          # Studio in the browser with simulated agents; edits reload at once
+pnpm dev --live   # the same Studio on the local server, which can call connected models
+pnpm serve        # production Studio and the local server; open the bootstrap link it prints
+pnpm storybook    # components by state, with accessibility checks
 ```
 
-`pnpm dev`와 `/demo`는 모의 에이전트만 실행한다. `pnpm dev --live`는 Studio를 미리 빌드하지 않고 로컬 서버와 Vite를 함께 띄운 뒤, 열어야 할 `http://localhost:5173/#bootstrap=…` 링크를 출력한다. 그 화면에서 [모델 설정](docs/guides/models.md)을 마치면 연결된 모델을 호출할 수 있다. `apps/studio`와 `packages/react`의 수정은 바로 반영되고, 서버와 Coordinator의 수정은 명령을 다시 실행해야 반영된다. credential은 서버 측 설정에 보관하며 Corral 정의나 이벤트에 포함하지 않는다. Desktop 실행·패키징 절차는 [Desktop 안내](apps/desktop/README.md)를 따른다. 공개 배포나 모든 플랫폼·공급자의 검증 완료를 뜻하지 않는다.
+`pnpm dev` and `/demo` run simulated agents only. `pnpm dev --live` prints an `http://localhost:5173/#bootstrap=…` link to open. [apps/desktop](apps/desktop/README.md) explains how to build and package the desktop app, and the [release guide](docs/guides/release.md) how a release is checked and published.
 
-## 문서
-
-개발 에이전트는 [공통 작업 규칙](AGENTS.md)을 먼저 읽고 [명세 지도](docs/specs/README.md)에서 작업 범위를 고른다. `CLAUDE.md`는 공통 규칙을 가져오기만 한다. 제품 동작의 정본은 `docs/specs/`다.
-
-| 질문 | 읽을 문서 |
-|---|---|
-| 현재 제품 계약과 기본 흐름은? | [제품](docs/specs/product.md), [Workbench](docs/specs/workbench.md) |
-| 상태·실행·권한을 누가 소유하는가? | [구조](docs/specs/architecture.md), [실행과 안전](docs/specs/execution-and-safety.md) |
-| 모델·추론·Skill·API를 바꾸려면? | [모델과 리소스](docs/specs/models-and-resources.md), [API](docs/specs/api.md) |
-| 기능별 수용 기준은? | [features](docs/specs/features/) |
-| 모델 연결·출시·평가는? | [guides](docs/guides/) |
-
-## 검증
+### Checks
 
 ```sh
 pnpm contracts:check
 pnpm deps:check
-pnpm --filter @corral/studio exec playwright install --with-deps chromium
+pnpm lint
+pnpm typecheck
 pnpm test
 pnpm build
-pnpm test:e2e           # Chromium 핵심 스모크 2개
-pnpm test:e2e:extended  # 필요할 때만 상세·다중 브라우저 검사
-pnpm test:performance
-pnpm release:gate
+pnpm test:e2e      # the two core Chromium smoke tests
+pnpm release:gate  # everything a release candidate must pass
 ```
 
-위 명령은 실행 절차이지 이 commit에서의 통과 증거가 아니다. 기본·선택 검사의 기준은 [테스트 운영](docs/guides/testing.md)을 따른다. 일반 테스트·release gate는 유료 모델/검색을 호출하지 않는다. 실제 공급자 smoke에는 별도 opt-in과 상한이 필요하며, `release:check`는 같은 후보의 live 증거를 요구한다. [출시 절차](docs/guides/release.md)를 참고한다.
+Tests and the release gate never call paid models or search. [Testing](docs/guides/testing.md) says which checks to run when.
 
-## 구조와 라이선스
+## Documentation
 
-| 위치 | 역할 |
+Corral is developed spec-first: [`docs/specs`](docs/specs/README.md) is the source of truth for product behavior. Development agents start with [AGENTS.md](AGENTS.md).
+
+| Question | Read |
 |---|---|
-| `apps/studio`, `packages/react` | 프로젝트·세션·대화, 그래프 편집, Reins와 결과 UI |
-| `apps/desktop` | Electron 셸과 로컬 runtime 패키징 |
-| `apps/server`, `packages/client` | 설정·서비스, REST/SSE와 클라이언트 |
-| `packages/core`, `packages/contracts` | Coordinator와 계약·검증 |
-| `packages/storage-sqlite`, `packages/adapter-pi`, `packages/runner-langgraph` | 저장과 실행 어댑터 |
-| `packages/cli`, `packages/testkit`, `tools/release`, `tests/live` | CLI·테스트 도구·출시 검사 |
+| What does the product promise, and what is the basic flow? | [Product](docs/specs/product.md), [Workbench](docs/specs/workbench.md) |
+| Who owns state, execution and permissions? | [Architecture](docs/specs/architecture.md), [Execution and safety](docs/specs/execution-and-safety.md) |
+| How do models, reasoning, Skills and the API work? | [Models and resources](docs/specs/models-and-resources.md), [API](docs/specs/api.md) |
+| What are the acceptance criteria of a feature? | [features](docs/specs/features/) |
+| How are models connected, releases made and quality evaluated? | [guides](docs/guides/) |
 
-[MIT 라이선스](LICENSE)를 사용한다. 실제 의존성 기록은 [dependency lock](docs/dependency-lock.json), 차용물의 고지는 [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES) 및 각 번들 디렉터리에 있다. 과거 참고 제품의 동작을 Corral의 현재 계약으로 취급하지 않는다.
+## Repository layout
+
+| Path | Role |
+|---|---|
+| `apps/studio`, `packages/react` | Projects, conversations, the team editor, Reins and results |
+| `apps/desktop` | Electron shell and the packaged local runtime |
+| `apps/server`, `packages/client` | Settings and services, REST/SSE and its client |
+| `packages/core`, `packages/contracts` | Coordinator, contracts and validation |
+| `packages/storage-sqlite`, `packages/adapter-pi`, `packages/runner-langgraph` | Storage and execution adapters |
+| `packages/cli`, `packages/testkit`, `tools/release`, `tests/live` | CLI, test tooling and release checks |
+
+## License
+
+[MIT](LICENSE). Dependency records are in [docs/dependency-lock.json](docs/dependency-lock.json). Notices for third-party code are in [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES) and in each bundled directory.

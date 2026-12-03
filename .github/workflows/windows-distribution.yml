@@ -5,8 +5,7 @@ on:
     paths-ignore:
       - '**/*.md'
   workflow_dispatch:
-  push:
-    tags: ['v*']
+  workflow_call:
 
 permissions:
   contents: read
