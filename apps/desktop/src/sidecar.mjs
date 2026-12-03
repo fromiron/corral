@@ -5,6 +5,7 @@ import {
   defaultLocalIntelligence,
   loadFff,
   startCorralServer,
+  startupProblem,
 } from '@corral/server';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 
@@ -43,7 +44,7 @@ try {
   try {
     server = await startCorralServer(options);
   } catch (error) {
-    if (error?.code !== 'EADDRINUSE' || !options.port) throw error;
+    if (startupProblem(error).kind !== 'port_in_use' || !options.port) throw error;
     server = await startCorralServer({ ...options, port: 0 });
   }
   const git = await promisify(execFile)('git', ['--version'], {
@@ -65,7 +66,7 @@ try {
   send({
     type: 'failed',
     cleanupFailed,
-    reason: 'The workspace could not be opened. It may be in use, inaccessible, or incompatible.',
+    problem: startupProblem(error),
   });
   if (!cleanupFailed) {
     process.exitCode = 1;

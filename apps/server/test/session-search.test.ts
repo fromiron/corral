@@ -192,3 +192,26 @@ it('finds an advisor’s advice as model text, never as the person’s message',
     db.close();
   }
 });
+
+it('finds sessions by title and purpose, never by their internal ID, including rows indexed before', () => {
+  const db = openDatabase(':memory:');
+  try {
+    db.prepare(
+      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_internal','default',NULL,'Café plan','Ship it',0,1,'x','x',NULL,'[]')",
+    ).run();
+    const text = 'Default\nCafé plan\nShip it\nsession_internal';
+    db.prepare(
+      "INSERT INTO session_search_v1(id,session_id,run_id,entry_id,artifact_id,sequence,kind,normalized,source_text,source_hash) VALUES ('metadata:session_internal','session_internal',NULL,NULL,NULL,NULL,'session',?,?,'h')",
+    ).run(text.toLowerCase(), text);
+    db.prepare(
+      "INSERT INTO session_search_state_v1 VALUES ('metadata:session_internal','1:1')",
+    ).run();
+    const search = new SessionSearch(db);
+    for (const query of ['session_', 'internal', 'session_internal'])
+      expect(search.search({ query, includeTranscript: false }).hits, query).toHaveLength(0);
+    for (const query of ['café', 'café', 'CAFÉ', 'ship it'])
+      expect(search.search({ query, includeTranscript: false }).hits, query).toHaveLength(1);
+  } finally {
+    db.close();
+  }
+});

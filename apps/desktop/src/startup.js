@@ -14,6 +14,38 @@ document.documentElement.lang = ko ? 'ko' : 'en';
 document.getElementById('retry').onclick = () => window.corralDesktop.retry();
 document.getElementById('open').onclick = () => window.corralDesktop.openWorkspace();
 document.getElementById('close').onclick = () => window.corralDesktop.window('close');
+function failureText(problem) {
+  const damaged = {
+    '.corral/config.json': ko
+      ? '.corral/config.json을 읽을 수 없습니다. 고치거나 사본으로 되돌리세요. 옆으로 옮기면 기본 설정으로 열리고, 그 안의 모델 프로필·엔드포인트·한도는 쓰이지 않습니다.'
+      : '.corral/config.json cannot be read. Fix it or restore a copy; moving it aside opens the workspace with default settings, without the model profiles, endpoints and limits saved in it.',
+    '.corral/corral.db': ko
+      ? '.corral/corral.db가 손상됐습니다. 백업으로 되돌리세요. -wal·-shm 파일과 함께 옆으로 옮기면 빈 작업 공간으로 열리고, 그 안의 세션과 실행 기록은 잃습니다.'
+      : '.corral/corral.db is damaged. Restore it from a backup; moving it aside with its -wal and -shm files opens an empty workspace, and the sessions and run history in it are lost.',
+    '.corral/workspace-id': ko
+      ? '.corral/workspace-id가 손상됐습니다. 옆으로 옮기면 Corral이 새로 만듭니다. 세션과 실행은 남습니다.'
+      : '.corral/workspace-id is damaged. Move it aside and Corral makes a new one; sessions and runs are kept.',
+  };
+  const file = typeof problem?.file === 'string' ? problem.file : null;
+  switch (problem?.kind) {
+    case 'damaged':
+      return damaged[file] ?? null;
+    case 'denied':
+      return ko
+        ? `이 사용자는 ${file ?? '작업 공간 폴더'}에 접근할 수 없습니다. 권한을 준 뒤 다시 시도하세요.`
+        : `Corral cannot read or write ${file ?? 'the workspace folder'}. Give this user access to it, then try again.`;
+    case 'not_a_folder':
+      return ko
+        ? '작업 공간 경로가 폴더가 아닙니다. 다른 작업 공간을 여세요.'
+        : 'The workspace path is not a folder. Open another workspace.';
+    case 'in_use':
+      return ko
+        ? '다른 Corral 서버가 이 작업 공간을 열고 있습니다. 그 서버를 멈추거나 다른 작업 공간을 여세요.'
+        : 'This workspace is already open in another Corral server. Stop that server or open another workspace.';
+    default:
+      return null;
+  }
+}
 async function update() {
   const info = await window.corralDesktop.info();
   if (info.cleanupFailed) {
@@ -32,9 +64,11 @@ async function update() {
     document.getElementById('title').textContent = ko
       ? '작업 공간을 열지 못했습니다'
       : 'Could not open this workspace';
-    document.getElementById('message').textContent = ko
-      ? '다른 Corral이 사용 중이거나 접근할 수 없는 폴더일 수 있습니다. 진행 중이던 실행은 자동으로 다시 시작하지 않습니다.'
-      : 'The folder may be in use or inaccessible. Interrupted runs are not resumed automatically.';
+    document.getElementById('message').textContent =
+      failureText(info.failure) ??
+      (ko
+        ? '다른 Corral이 사용 중이거나 접근할 수 없는 폴더일 수 있습니다. 진행 중이던 실행은 자동으로 다시 시작하지 않습니다.'
+        : 'The folder may be in use or inaccessible. Interrupted runs are not resumed automatically.');
     document.getElementById('actions').hidden = false;
   }
 }

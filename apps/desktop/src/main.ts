@@ -124,6 +124,7 @@ let child: ChildProcess | null = null;
 let origin: string | null = null;
 let status: 'starting' | 'ready' | 'failed' = 'starting';
 let cleanupFailed = false;
+let failure: unknown = null;
 let gitAvailable = false;
 let nodeVersion = '';
 let closing = false;
@@ -410,6 +411,7 @@ async function stopServer(idleOnly = false) {
 async function startServer() {
   if (!window || child) return;
   status = 'starting';
+  failure = null;
   nodeVersion = '';
   origin = null;
   const own = ++generation;
@@ -474,6 +476,7 @@ async function startServer() {
       const message = value as {
         type?: string;
         cleanupFailed?: boolean;
+        problem?: unknown;
         url?: string;
         bootstrapUrl?: string;
         git?: boolean;
@@ -481,6 +484,7 @@ async function startServer() {
       };
       if (message.type === 'failed') {
         clearTimeout(timer);
+        failure = message.problem ?? null;
         if (message.cleanupFailed === true) cleanupFailed = true;
         fail();
         return;
@@ -1089,6 +1093,7 @@ else {
       platform: process.platform,
       overlay: process.platform !== 'darwin',
       status,
+      failure: status === 'failed' ? failure : null,
       cleanupFailed,
       gitAvailable,
       workspace: saved.workspace,

@@ -499,7 +499,7 @@
     "apps/server/src/inputs.ts": 4,
     "apps/server/src/live-models.ts": 4,
     "apps/server/src/local-ai.ts": 12,
-    "apps/server/src/main.ts": 4,
+    "apps/server/src/main.ts": 3,
     "apps/server/src/meeting-handoffs.ts": 4,
     "apps/server/src/models/catalog-service.ts": 11,
     "apps/server/src/models/codex-login.ts": 19,

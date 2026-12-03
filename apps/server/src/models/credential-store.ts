@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { canonicalJson } from '@corral/contracts';
 import type { Credential, CredentialInfo, CredentialStore } from '@earendil-works/pi-ai';
 import { ensurePrivateDirectory, protectPrivatePaths } from '../private-files.ts';
+import { credentialsDamaged } from '../startup-errors.ts';
 
 // pi-ai's CredentialStore on one file (0600, in a 0700 directory). Writes go through
 // `modify`, one provider at a time, and replace the file atomically. Nothing here logs or
@@ -159,7 +160,7 @@ export class FileCredentialStore implements CredentialStore {
       if (parsed.version !== 1 || typeof parsed.credentials !== 'object') throw new Error();
       return parsed;
     } catch {
-      throw new Error('The saved sign-in file cannot be read; sign in again.');
+      throw credentialsDamaged();
     }
   }
 
