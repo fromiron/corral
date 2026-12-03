@@ -222,27 +222,51 @@ describe('the default meeting policy', () => {
 });
 
 describe('meeting fallback speaker', () => {
-  it('prefers the reply target, then the recent speaker, then rotation', () => {
-    expect(fallbackSpeaker(roster, { replyTo: 'tester', recent: 'builder', turn: 0 })).toEqual({
-      participantId: 'tester',
-      reason: 'reply_target',
-    });
-    expect(fallbackSpeaker(roster, { replyTo: 'foreign', recent: 'builder', turn: 0 })).toEqual({
-      participantId: 'builder',
-      reason: 'recent_speaker',
-    });
-    expect(fallbackSpeaker(roster, { replyTo: null, recent: null, turn: 4 })).toEqual({
+  const quiet = { replyTo: null, recent: null, followUp: false, hadTurn: [], turn: 0 };
+
+  it('prefers the reply target, then the recent speaker on a follow-up, then rotation', () => {
+    expect(
+      fallbackSpeaker(roster, { ...quiet, replyTo: 'tester', recent: 'builder', followUp: true }),
+    ).toEqual({ participantId: 'tester', reason: 'reply_target' });
+    expect(
+      fallbackSpeaker(roster, { ...quiet, replyTo: 'foreign', recent: 'builder', followUp: true }),
+    ).toEqual({ participantId: 'builder', reason: 'recent_speaker' });
+    expect(fallbackSpeaker(roster, { ...quiet, turn: 4 })).toEqual({
       participantId: 'builder',
       reason: 'rotation',
     });
   });
 
+  it('keeps the recent speaker only for a follow-up', () => {
+    expect(
+      fallbackSpeaker(roster, { ...quiet, recent: 'builder', hadTurn: ['builder'], turn: 1 }),
+    ).toEqual({ participantId: 'tester', reason: 'rotation' });
+  });
+
+  it('rotates to the first participant without a turn from the rotation position', () => {
+    const turned = (hadTurn: string[], turn: number) =>
+      fallbackSpeaker(roster, { ...quiet, hadTurn, turn }).participantId;
+    expect(turned([], 1)).toBe('builder');
+    expect(turned(['builder'], 1)).toBe('tester');
+    expect(turned(['builder', 'tester'], 1)).toBe('architect');
+    expect(turned(['architect'], 0)).toBe('builder');
+    expect(turned(roster, 1)).toBe('builder');
+    expect(turned(roster, 5)).toBe('tester');
+  });
+
   it('never falls back to the secretary and has nobody when nobody is allowed', () => {
     expect(
-      fallbackSpeaker(['secretary', 'tester'], { replyTo: 'secretary', recent: null, turn: 0 })
-        .participantId,
+      fallbackSpeaker(['secretary', 'tester'], { ...quiet, replyTo: 'secretary' }).participantId,
     ).toBe('tester');
-    expect(fallbackSpeaker(['secretary'], { replyTo: null, recent: null, turn: 0 })).toEqual({
+    expect(
+      fallbackSpeaker(['secretary', 'tester'], {
+        ...quiet,
+        recent: 'secretary',
+        followUp: true,
+        hadTurn: ['tester'],
+      }),
+    ).toEqual({ participantId: 'tester', reason: 'rotation' });
+    expect(fallbackSpeaker(['secretary'], quiet)).toEqual({
       participantId: null,
       reason: 'nobody_available',
     });

@@ -83,6 +83,7 @@ import {
   MeetingDecisionsService,
   type MeetingResult,
   MeetingService,
+  modelShownNames,
   openRunArchive,
   type ProjectResult,
   parseWorkspaceConfig,
@@ -787,6 +788,10 @@ async function createCorralServer(
       : {}),
     continuation: (runId, sessionId, participantId, definition, mode) =>
       coordinator.meetingContinuation(runId, sessionId, participantId, definition.roles[0]!, mode),
+    modelNames: (profileId) => {
+      const shown = registry?.shownModel(profileId);
+      return shown ? modelShownNames(shown) : [];
+    },
     random: Math.random,
     repository: corrals,
     transport: new InProcessTransport(coordinator),

@@ -1,6 +1,6 @@
 import type { ModelProfileView } from '@corral/client';
 import type { HarnessBindingRef, ReasoningCapabilities, ReasoningPolicy } from '@corral/contracts';
-import type { CorralSummary } from '@corral/core';
+import { type CorralSummary, modelProfileLabel } from '@corral/core';
 import { useEffect, useState } from 'react';
 import { useServices } from '../services.tsx';
 import { profileReady } from './modelReadiness.ts';
@@ -66,7 +66,7 @@ export function useModelProfileRead(): ProfileInfo[] | null | 'failed' {
             modelName: p.modelName,
             reasoningCapabilities: p.reasoningCapabilities,
             imageInput: p.imageInput,
-            label: `${p.providerName} · ${p.modelName ?? p.modelId}`,
+            label: modelProfileLabel(p),
             available: profileReady(p),
           })),
         ),

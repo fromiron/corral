@@ -34,6 +34,7 @@ import {
   type RouteAnswer,
   readAssistantAnswer,
   resolveProfileContext,
+  type ShownModel,
 } from '@corral/core';
 import { accountModelStream, withSessionAffinityOptions } from '@corral/pi-runtime-port';
 import type {
@@ -1324,6 +1325,17 @@ export class ModelRegistry implements ModelResolver {
       }
     }
     return [...named, ...connection];
+  }
+
+  shownModel(profileId: string): ShownModel | null {
+    const found = this.profileFor(profileId);
+    if (!found.ok) return null;
+    const { provider, model } = found.config;
+    return {
+      providerName: this.providerName(provider),
+      modelId: model,
+      modelName: this.models.getModel(provider, model)?.name ?? null,
+    };
   }
 
   private profileView(profile: ProfileConfig): Omit<ModelProfileView, 'source'> {

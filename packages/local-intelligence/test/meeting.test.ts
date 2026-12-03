@@ -79,6 +79,18 @@ describe('meeting selector', () => {
     ]);
   });
 
+  it('scores someone without a role by their own turns alone, and 0 before they speak', () => {
+    expect(
+      blendedScores([
+        { participantId: 'a', role: null, history: 0.6 },
+        { participantId: 'b', role: null, history: null },
+      ]),
+    ).toEqual([
+      { participantId: 'a', score: 0.6 },
+      { participantId: 'b', score: 0 },
+    ]);
+  });
+
   it('returns a score for every participant and no needsReply', async () => {
     const selector = new LocalMeetingSelector(
       engine({
@@ -292,6 +304,69 @@ describe('meeting selector', () => {
     };
     await expect(selector.select(blank)).resolves.toBeNull();
     expect(fake.embed).not.toHaveBeenCalled();
+  });
+
+  it('abstains in a meeting without roles while a candidate has not spoken', async () => {
+    const fake = engine({ question: [1, 0, 0], 'answer a': [1, 0, 0] });
+    const selector = new LocalMeetingSelector(fake, 'release');
+    await expect(
+      selector.select({
+        ...input,
+        participants: input.participants.map((p) => ({ ...p, prompt: '' })),
+        history: [{ participantId: 'a', text: 'answer a' }],
+      }),
+    ).resolves.toBeNull();
+    expect(fake.embed).not.toHaveBeenCalled();
+  });
+
+  it('scores a meeting without roles by posted turns alone once everyone has spoken', async () => {
+    const fake = engine({
+      question: [1, 0, 0],
+      Ann: [0, 1, 0],
+      Bo: [1, 0, 0],
+      'answer a': [1, 0, 0],
+      'answer b': [0.6, 0.8, 0],
+    });
+    const selector = new LocalMeetingSelector(fake, 'release');
+    const result = await selector.select({
+      ...input,
+      participants: input.participants.map((p) => ({ ...p, prompt: '' })),
+      history: [
+        { participantId: 'a', text: 'answer a' },
+        { participantId: 'b', text: 'answer b' },
+      ],
+    });
+    expect(result?.scores.map(({ participantId, score }) => [participantId, score])).toEqual([
+      ['a', 1],
+      ['b', expect.closeTo(0.6, 5)],
+    ]);
+    const embedded = fake.embed.mock.calls.map(([request]) => request.texts[0]);
+    expect(embedded).not.toContain('Ann');
+    expect(embedded).not.toContain('Bo');
+  });
+
+  it('in a meeting with some roles, mixes no name into the score of someone without one', async () => {
+    const fake = engine({
+      question: [1, 0, 0],
+      'Ann\nrole a': [0, 1, 0],
+      'answer a': [1, 0, 0],
+      Bo: [0, 1, 0],
+      'answer b': [1, 0, 0],
+    });
+    const selector = new LocalMeetingSelector(fake, 'release');
+    const result = await selector.select({
+      ...input,
+      participants: [input.participants[0]!, { participantId: 'b', name: 'Bo', prompt: '' }],
+      history: [
+        { participantId: 'a', text: 'answer a' },
+        { participantId: 'b', text: 'answer b' },
+      ],
+    });
+    expect(result?.scores).toEqual([
+      { participantId: 'a', score: 0.75 },
+      { participantId: 'b', score: 1 },
+    ]);
+    expect(fake.embed.mock.calls.map(([request]) => request.texts[0])).not.toContain('Bo');
   });
 
   it('has nothing to choose with one candidate', async () => {
