@@ -69,7 +69,12 @@ AppImage는 FUSE 2(`libfuse2`, Ubuntu 24.04는 `libfuse2t64`)가 필요하다. �
 
 ## 소스에서 빌드
 
-Node 26.x(26.13.1 이상, CI는 [`.node-version`](.node-version)의 버전)와 pnpm 10.34.9이 필요하다. Desktop 패키지는 Rust 도구(`cargo`)도 필요하다.
+필요한 것:
+
+- **Node 26.13.1 이상의 26.x.** CI는 [`.node-version`](.node-version)의 버전을 쓴다. [fnm](https://github.com/Schniz/fnm)이면 저장소에서 `fnm install`을 실행한다. 이 명령이 그 파일을 읽는다. [nvm](https://github.com/nvm-sh/nvm)이면 `nvm install 26.13.1`을 실행한다.
+- **pnpm 10.34.9.** Node 26에는 Corepack이 없으므로 `npm install -g pnpm@10.34.9`로 설치한다.
+- **Linux에서는 Python 3, `make`, C++ 컴파일러**(`g++` 등). 터미널 패키지 `node-pty`는 Linux용 미리 빌드한 바이너리가 없어서 `pnpm install`이 node-gyp로 컴파일한다. Windows와 macOS는 미리 빌드한 바이너리를 쓴다. `pnpm install`이 `node-pty`에서 멈추면 이 도구를 설치하고 다시 실행한다. 설치가 끝나기 전에는 `pnpm dev`가 `vite: not found`로 실패한다.
+- **Rust 도구(`cargo`)**는 Desktop 패키지에만 필요하다.
 
 ```sh
 pnpm install --frozen-lockfile
