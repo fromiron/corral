@@ -48,7 +48,13 @@ folder unique to each launch. To time a cold start, run the portable executable 
 the Studio smoke check with a fresh profile:
 
 ```powershell
-pnpm --filter @corral/desktop exec node scripts/windows-app-smoke.ts release/Corral-0.1.0-x64-portable.exe
+pnpm --filter @corral/desktop exec node scripts/app-smoke.ts release/Corral-0.1.0-x64-portable.exe
+```
+
+The same check times a Linux AppImage. CI runs it under `xvfb-run`:
+
+```sh
+pnpm --filter @corral/desktop exec node scripts/app-smoke.ts release/Corral-0.1.0-x86_64.AppImage
 ```
 
 On Linux, run the existing isolated smoke workflow with host Node and package managers removed

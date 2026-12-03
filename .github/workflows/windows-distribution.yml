@@ -37,7 +37,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          node scripts/windows-app-smoke.ts "release/Corral-$version-x64-portable.exe"
+          node scripts/app-smoke.ts "release/Corral-$version-x64-portable.exe"
 
       - name: Install, launch and uninstall the per-user app
         working-directory: apps/desktop
@@ -53,7 +53,7 @@ jobs:
           $registration = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
             Where-Object { $_.DisplayVersion -eq $version -and $_.UninstallString -like "*$uninstaller*" })
           if ($registration.Count -ne 1) { throw 'Per-user uninstall registration missing or ambiguous' }
-          node scripts/windows-app-smoke.ts $app
+          node scripts/app-smoke.ts $app
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $process = Start-Process -FilePath $uninstaller -ArgumentList '/S', '/currentuser' -WindowStyle Hidden -Wait -PassThru
