@@ -24,7 +24,15 @@ import type { ComposerDraftState } from './useComposerDraft.ts';
 // attachments the request carries, and where it goes.
 
 /** Connect the models, or try the demo instead. */
-function ConnectModels({ testId, title }: { testId: string; title: string }) {
+function ConnectModels({
+  testId,
+  title,
+  connectRef,
+}: {
+  testId: string;
+  title: string;
+  connectRef?: RefObject<HTMLButtonElement | null>;
+}) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
   const navigation = useSettingsNavigation();
@@ -32,7 +40,9 @@ function ConnectModels({ testId, title }: { testId: string; title: string }) {
     <Banner data-testid={testId} status="warning" contrast="high">
       <BannerTitle>{title}</BannerTitle>
       <BannerActions>
-        <Button render={<Link {...navigation.link('models')} />}>{tc('models.connect')}</Button>
+        <Button ref={connectRef} render={<Link {...navigation.link('models')} />}>
+          {tc('models.connect')}
+        </Button>
         <Button variant="tertiary" render={<a href="/demo" target="_blank" rel="noreferrer" />}>
           {t('tryDemo')}
         </Button>
@@ -48,6 +58,7 @@ export function ComposerNotices({
   onChooseIntent,
   notReady,
   autoBlockedModel,
+  connectRef,
   missingTeam,
   refusal,
   onRetry,
@@ -70,6 +81,8 @@ export function ComposerNotices({
   notReady: RoleModel[];
   /** The auto model that is not connected; null when it is. */
   autoBlockedModel: string | null;
+  /** The banner's Connect a model, where a send held for a model takes the focus. */
+  connectRef?: RefObject<HTMLButtonElement | null>;
   missingTeam: boolean;
   refusal: Refusal | null;
   onRetry: () => void;
@@ -131,6 +144,7 @@ export function ComposerNotices({
       {notReady.length ? (
         <ConnectModels
           testId="models-not-ready"
+          connectRef={connectRef}
           title={tc('models.notReady', {
             roles: notReady.map((r) => `${r.name} (${r.profileId})`).join(', '),
           })}
@@ -139,6 +153,7 @@ export function ComposerNotices({
       {autoBlockedModel !== null ? (
         <ConnectModels
           testId="models-not-ready"
+          connectRef={connectRef}
           title={t('autoNotReady', { model: autoBlockedModel })}
         />
       ) : null}

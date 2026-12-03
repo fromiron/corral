@@ -3,7 +3,7 @@ import type { ImageAttachment, RunReference, TextAttachment } from '@corral/cont
 import type { RunProjection, RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection, queuedSessionCommandId } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
-import { act, type ReactNode } from 'react';
+import { act, type ReactNode, type Ref } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,11 +24,16 @@ const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
   navigate: vi.fn(),
   invalidate: vi.fn(async () => {}),
+  profiles: null as unknown[] | null,
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../router.tsx', () => ({ sessionRoute: {}, runRoute: {} }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children }: { children: ReactNode }) => <a href="#session">{children}</a>,
+  Link: ({ children, ref }: { children: ReactNode; ref?: Ref<HTMLAnchorElement> }) => (
+    <a ref={ref} href="#session">
+      {children}
+    </a>
+  ),
   useNavigate: () => fixture.navigate,
   useRouter: () => ({
     invalidate: fixture.invalidate,
@@ -40,7 +45,7 @@ vi.mock('../navigation.ts', () => ({
   settingsInteractionBlocked: () => false,
 }));
 vi.mock('../useModels.ts', () => ({
-  useModelProfiles: () => null,
+  useModelProfiles: () => fixture.profiles,
   useTeamRoles: () => [],
 }));
 vi.mock('../useMentionSearch.ts', () => ({
@@ -54,6 +59,7 @@ const disposals: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of disposals.splice(0).reverse()) await dispose();
   setCommands('composer', null);
+  fixture.profiles = null;
   window.localStorage.clear();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -2265,4 +2271,16 @@ describe('a command that takes a value', () => {
       'Write a size like 200000, 200k or 1m, or off to clear it.',
     ]);
   });
+});
+
+it('keeps the text and takes the focus to Connect a model when a send has no connected model', async () => {
+  fixture.profiles = [
+    { profileId: 'model-a', label: 'OpenAI · GPT-6 Luna', available: false, reasoningCapabilities: null },
+  ];
+  const { container, type, press, startAuto } = await mount({ active: null, executions: {} });
+  await type('Fix the login bug');
+  await press();
+  expect(startAuto).not.toHaveBeenCalled();
+  expect(container.querySelector('textarea')?.value).toBe('Fix the login bug');
+  expect(document.activeElement?.textContent).toBe(messages.Composer.models.connect);
 });
