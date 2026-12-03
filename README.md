@@ -54,7 +54,7 @@ AppImages need FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it
 ## First steps
 
 1. Open Corral. It starts its own local server, so Node.js is not needed.
-2. Open **Settings**, go to **Models** and choose **Add connection**. [Model connections](docs/guides/models.md) covers each sign-in method.
+2. Open **Settings → Models**, then choose **Add connection** on the **Connections** tab. [Model connections](docs/guides/models.md) covers each sign-in method.
 3. Start a **New conversation** and type a request. To work as a team, open **Library → Templates** and start a conversation from a template.
 4. To let a run change files, give the project a source folder that is a Git repository, then choose **Set up a Paddock** in the conversation's **Changes** tab. Git is installed separately.
 

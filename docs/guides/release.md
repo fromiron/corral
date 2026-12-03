@@ -63,4 +63,4 @@ GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(Markdow
 
 - 태그는 `v` 뒤에 `apps/desktop/package.json`의 버전을 그대로 쓴다(예: `v0.0.1-alpha.1`). 배포 파일 이름이 태그의 버전과 맞지 않으면 draft를 만들지 않는다.
 - draft는 공개되지 않는다. 릴리스 담당자가 파일과 노트를 확인한 뒤 GitHub에서 직접 Publish한다.
-- 같은 태그는 `.github/workflows/release.yml`의 결정적 gate도 실행한다. draft는 그 결과를 기다리지 않으므로 Publish 전에 확인한다.
+- 같은 태그는 `.github/workflows/release.yml`의 결정적 gate도 시작한다. draft는 그 결과를 기다리지 않는다.
