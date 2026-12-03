@@ -24,7 +24,7 @@ import { RunPage } from './pages/run/RunPage.tsx';
 import { ScheduledPage } from './pages/schedules/ScheduledPage.tsx';
 import { SessionPage } from './pages/session/SessionPage.tsx';
 import { VaultSettingsPage } from './pages/settings/VaultSettingsPage.tsx';
-import { ErrorView, NotFoundView, RootLayout } from './pages/shell/RootLayout.tsx';
+import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
 import { currentProject, projectOfRun } from './projects.ts';
 import type { StudioServices } from './services.tsx';
 import { WORKSPACE_TEMPLATES } from './templates.ts';
@@ -549,7 +549,7 @@ export function createStudioRouter(
     ]),
     context: { services, runLookupMs },
     defaultPreload: false,
-    defaultErrorComponent: ErrorView,
+    defaultErrorComponent: PageErrorView,
   });
 }
 
