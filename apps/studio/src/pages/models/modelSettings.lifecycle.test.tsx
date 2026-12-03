@@ -210,6 +210,8 @@ describe('add connection with the real leave guard and tasks', () => {
       ),
     );
     await settle(300);
+    await click(control('Subscription'));
+    await settle(300);
     expect(fixture.services.models.startLogin).toHaveBeenLastCalledWith('anthropic');
     await act(async () => first.reject(new Error('offline')));
     await click(control('Close'));

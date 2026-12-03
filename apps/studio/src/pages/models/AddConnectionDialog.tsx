@@ -44,9 +44,11 @@ export type AddConnectionStart =
 type Face =
   | { face: 'find' }
   | { face: 'import' }
-  | { face: 'connect'; providerId: string; method: 'oauth' | 'apiKey' }
+  | { face: 'connect'; providerId: string; method: Method | null }
   | { face: 'address'; providerId: string | null; editing: boolean }
   | { face: 'found'; providerId: string };
+
+type Method = 'oauth' | 'apiKey';
 
 const ADDRESS = '__address';
 /** How often a face reads the lists again while it waits for them to settle. */
@@ -113,18 +115,26 @@ export function AddConnectionDialog({
 }) {
   const t = useTranslations('AddConnection');
   const { models } = useServices();
+  const refresh = useModelSettingsRefresh();
   const methodsOf = (providerId: string) =>
     catalog.find((entry) => entry.providerId === providerId)?.methods ??
     providers.find((entry) => entry.providerId === providerId)?.methods ?? {
       oauth: false,
       apiKey: false,
     };
+  /** The method a provider opens on: one it alone has, or a sign-in already running; else none. */
+  const methodFor = (providerId: string): Method | null => {
+    const { oauth, apiKey } = methodsOf(providerId);
+    if (oauth && apiKey)
+      return providers.find((entry) => entry.providerId === providerId)?.login ? 'oauth' : null;
+    return oauth ? 'oauth' : 'apiKey';
+  };
   const initial = (from: AddConnectionStart): Face =>
     from.face === 'connect'
       ? {
           face: 'connect',
           providerId: from.providerId,
-          method: from.method ?? (methodsOf(from.providerId).oauth ? 'oauth' : 'apiKey'),
+          method: from.method ?? methodFor(from.providerId),
         }
       : from.face === 'address'
         ? {
@@ -159,8 +169,13 @@ export function AddConnectionDialog({
   const cancelLogin = () => {
     const running = login.current;
     login.current = null;
-    if (running) void models?.cancelLogin(running.providerId).catch(() => {});
+    if (running) stopLogin(running.providerId);
   };
+  const stopLogin = (providerId: string) =>
+    void models
+      ?.cancelLogin(providerId)
+      .then(() => refresh())
+      .catch(() => {});
   useEffect(
     () => () => {
       const running = login.current;
@@ -250,11 +265,7 @@ export function AddConnectionDialog({
           go(
             entry.id === ADDRESS
               ? { face: 'address', providerId: null, editing: false }
-              : {
-                  face: 'connect',
-                  providerId: entry.id,
-                  method: methodsOf(entry.id).oauth ? 'oauth' : 'apiKey',
-                },
+              : { face: 'connect', providerId: entry.id, method: methodFor(entry.id) },
           )
         }
         labels={{
@@ -287,14 +298,27 @@ export function AddConnectionDialog({
     const both = methods.oauth && methods.apiKey;
     body = (
       <div className="grid gap-4">
-        {both ? (
+        {face.method === null ? (
+          <>
+            <div role="group" aria-label={t('how')} className="grid grid-cols-2 gap-2">
+              <Button variant="secondary" onClick={() => setFace({ ...face, method: 'oauth' })}>
+                {t('methods.oauth')}
+              </Button>
+              <Button variant="secondary" onClick={() => setFace({ ...face, method: 'apiKey' })}>
+                {t('methods.apiKey')}
+              </Button>
+            </div>
+            <div className="flex justify-start">{back}</div>
+          </>
+        ) : null}
+        {face.method !== null && both ? (
           <Tabs
             value={face.method}
             onValueChange={(method) => {
               if (method === face.method) return;
               cancelLogin();
               setTyped(false);
-              setFace({ ...face, method: method as 'oauth' | 'apiKey' });
+              setFace({ ...face, method: method as Method });
             }}
             className="w-full"
           >
@@ -304,7 +328,7 @@ export function AddConnectionDialog({
             </TabsList>
           </Tabs>
         ) : null}
-        {face.method === 'oauth' ? (
+        {face.method === null ? null : face.method === 'oauth' ? (
           <SignInFace
             key={face.providerId}
             providerId={face.providerId}

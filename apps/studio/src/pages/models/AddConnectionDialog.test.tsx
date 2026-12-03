@@ -297,6 +297,40 @@ describe('Add connection', () => {
     expect(fixture.models.cancelLogin).not.toHaveBeenCalled();
   });
 
+  it('starts nothing for a provider with two methods until the person picks one', async () => {
+    fixture.models = {
+      startLogin: vi.fn(async () => waiting),
+      cancelLogin: vi.fn(async () => []),
+    };
+    state.providers = [];
+    currentStart = { face: 'connect', providerId: 'openai' };
+    await show(currentStart);
+    expect(title()).toBe('OpenAI');
+    expect(fixture.models.startLogin).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain('Preparing sign-in');
+    expect(field('API key')).toBeUndefined();
+    await click(control('Subscription'));
+    await faceSettles();
+    expect(fixture.models.startLogin).toHaveBeenCalledWith('openai');
+  });
+
+  it('cancels a sign-in when the person switches to the API key, and reads the lists again', async () => {
+    fixture.models = {
+      startLogin: vi.fn(async () => waiting),
+      cancelLogin: vi.fn(async () => []),
+    };
+    state.providers = [];
+    currentStart = { face: 'connect', providerId: 'openai', method: 'oauth' };
+    await show(currentStart);
+    expect(fixture.models.startLogin).toHaveBeenCalledWith('openai');
+    fixture.refresh.mockClear();
+    await click(control('API key'));
+    await faceSettles();
+    expect(fixture.models.cancelLogin).toHaveBeenCalledWith('openai');
+    expect(fixture.refresh).toHaveBeenCalled();
+    expect(field('API key')).toBeDefined();
+  });
+
   it('takes the final address when the sign-in callback does not arrive, and cancels on Back', async () => {
     fixture.models = {
       startLogin: vi.fn(async () => ({
