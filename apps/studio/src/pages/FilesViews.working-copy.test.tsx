@@ -6,10 +6,13 @@ import { expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { WORKSPACE_CHANGED, WorkingCopyPanel } from './FilesViews.tsx';
 
-const fixture = vi.hoisted(() => ({ copy: null as unknown }));
+const fixture = vi.hoisted(() => ({
+  copy: null as unknown,
+  binding: { trusted: true, isGit: true, status: { head: 'main', changed: 0 } } as unknown,
+}));
 vi.mock('../services.tsx', () => {
   const workspaces = {
-    binding: async () => ({ trusted: true, status: { head: 'main', changed: 0 } }),
+    binding: async () => fixture.binding,
     worktree: async () => fixture.copy,
   };
   return { useServices: () => ({ workspaces }) };
@@ -152,3 +155,35 @@ it.each([
     vi.unstubAllGlobals();
   }
 });
+
+it.each([true, false])(
+  'a folder that is not a Git repository (trusted: %s) cannot make a Paddock and says why',
+  async (trusted) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    fixture.copy = null;
+    fixture.binding = { trusted, isGit: false, status: null };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          <IntlProvider locale="en" messages={messages} timeZone="UTC">
+            <WorkingCopyPanel sessionId="session" projectId="project" />
+          </IntlProvider>,
+        ),
+      );
+      const frame = container.querySelector('[data-slot="empty-state"]');
+      expect(frame?.textContent).toContain(messages.Files.notGitCopy);
+      expect(frame?.textContent).not.toContain(messages.Files.notTrusted);
+      const make = frame?.lastElementChild as HTMLButtonElement | null | undefined;
+      expect(make?.textContent).toBe(messages.Commands.makeCopy);
+      expect(make?.disabled).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      fixture.binding = { trusted: true, isGit: true, status: { head: 'main', changed: 0 } };
+      vi.unstubAllGlobals();
+    }
+  },
+);

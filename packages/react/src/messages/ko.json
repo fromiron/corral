@@ -2403,6 +2403,7 @@
     "copyHeading": "Paddock",
     "noFolder": "이 대화에 Paddock을 만들려면 프로젝트 원본 폴더를 연결하세요.",
     "notTrusted": "먼저 원본 폴더를 신뢰하세요.",
+    "notGitCopy": "Paddock은 Git 저장소에서만 만듭니다. 이 폴더는 Git 저장소가 아닙니다.",
     "openTrust": "신뢰 설정 열기",
     "openFolderSettings": "폴더 및 도구 열기",
     "create": "{head}에서 Paddock 만들기",

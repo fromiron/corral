@@ -333,6 +333,7 @@ export function WorkingCopyPanel({
   projectId: string;
 }) {
   const t = useTranslations('Files');
+  const tc = useTranslations('Commands');
   const { workspaces } = useServices();
   const folder = useBinding(projectId);
   const { binding } = folder;
@@ -401,16 +402,18 @@ export function WorkingCopyPanel({
     const left = binding?.status?.changed ?? 0;
     const next: { text?: string; action: EmptyViewAction } = !binding
       ? { text: t('noFolder'), action: { label: t('openFolderSettings'), render: folderSettings } }
-      : !binding.trusted
-        ? { text: t('notTrusted'), action: { label: t('openTrust'), render: folderSettings } }
-        : {
-            ...(left > 0 ? { text: t('createHint', { changed: left }) } : {}),
-            action: {
-              label: t('create', { head: binding.status?.head ?? 'HEAD' }),
-              disabled: busy,
-              onClick: () => void act(() => workspaces.createWorktree(sessionId)),
-            },
-          };
+      : !binding.isGit
+        ? { text: t('notGitCopy'), action: { label: tc('makeCopy'), disabled: true } }
+        : !binding.trusted
+          ? { text: t('notTrusted'), action: { label: t('openTrust'), render: folderSettings } }
+          : {
+              ...(left > 0 ? { text: t('createHint', { changed: left }) } : {}),
+              action: {
+                label: t('create', { head: binding.status?.head ?? 'HEAD' }),
+                disabled: busy,
+                onClick: () => void act(() => workspaces.createWorktree(sessionId)),
+              },
+            };
     return (
       <section aria-label={t('copyHeading')} className="flex flex-col gap-2">
         {/* The pane's one place for the Paddock term (glossary.md): after the empty title. */}
