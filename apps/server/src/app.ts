@@ -256,6 +256,7 @@ export interface ServerOptions {
   gh?: GhRunner;
   /** Opt-in only for a local launcher; remote and generic servers leave this off. */
   allowSharedDevelopment?: boolean;
+  version?: string;
   /**
    * FFF's native module for path search ranking: launchers pass `loadFff`, tests a fake. Without
    * it path search uses only the built-in engine.
@@ -943,7 +944,7 @@ async function createCorralServer(
   app.get('/api/v1/health', async () => ({
     ok: true,
     schemaVersion: SCHEMA_VERSION,
-    version: packageJson.version,
+    version: options.version ?? packageJson.version,
     backendSessionId,
     live: registry !== null,
     pathEngine: await files.pathEngineStatus(),

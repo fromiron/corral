@@ -148,16 +148,17 @@ flowchart LR
 
 ### ABS-07 — 실제 Windows/macOS 앱과 앱 수명
 
-- Desktop이 번들하는 Node는 [CI와 같은 버전 고정값](../../.node-version)을 사용한다. Studio의 Desktop 정보에는 실제로 시작한 sidecar가 보고한 Node 버전을 표시한다.
+- Desktop이 번들하는 Node는 [CI와 같은 버전 고정값](../../.node-version)을 사용한다. Studio의 Desktop 정보에는 실제로 시작한 sidecar가 보고한 Node 버전을 표시한다. 패키지한 앱의 sidecar는 health의 `version`으로 앱 버전을 보고한다. 개발 실행(`electron .`)의 sidecar는 서버 패키지의 버전을 그대로 보고한다.
 - Windows 패키지를 첫 사용 가능 단계에 둔다. `prepare.ts`의 Linux assert만 제거하지 말고 OS/arch별 bundled Node·native SQLite·로컬 AI 패키지 자산과 헬퍼 실행·worker 경로·서버 시작/종료를 검증한다.
 - Windows 설치형/portable, macOS dmg/zip, 기존 Linux AppImage를 release matrix로 관리한다. 실제 검증한 arch만 지원으로 표시한다.
 - Windows 포터블 EXE는 처음 실행하는 사용자 환경에서 설치 과정 없이 번들 서버를 시작하고 4분 안에 조작할 수 있는 Studio 창을 연다.
 - Windows x64 배포 후보는 포터블 EXE와 사용자별 설치형 EXE를 함께 제공한다. 설치형은 설치 후 Studio를 열 수 있고, 제거하면 설치한 실행 파일과 사용자의 프로그램 제거 등록이 사라진다. 두 형식을 같은 소스에서 빌드해 각각 검증한 뒤 배포 후보로 보관한다.
-- Linux x64 배포 후보는 AppImage를 제공한다. 같은 소스에서 빌드한 AppImage를 새 프로필로 실행해 번들 서버로 Studio를 열고 정상 종료하는지 검증한 뒤 배포 후보로 보관한다.
+- Linux x64 배포 후보는 AppImage를 제공한다. 같은 소스에서 빌드한 AppImage를 새 프로필로 실행해 번들 서버로 Studio를 열고 정상 종료하는지 검증한 뒤 배포 후보로 보관한다. AppImage의 바탕 화면 항목(`.desktop`)은 `--no-sandbox`를 고정하지 않는다. 비특권 사용자 네임스페이스를 쓸 수 없는 시스템에서만 AppImage의 실행 스크립트(AppRun)가 `--no-sandbox`를 붙인다.
+- 데스크톱 앱을 `--version`으로 실행하면 `Corral <앱 버전>` 한 줄을, `--help`로 실행하면 쓸 수 있는 옵션(`--data-dir=<절대 경로>`, `--mock-only`, `--version`, `--help`)을 표준 출력에 쓰고 끝난다. 창, 데이터 폴더, 단일 실행 잠금, 번들 서버를 만들지 않는다. 그 밖의 인자는 Chromium 스위치일 수 있으므로 거절하지 않고 평소처럼 시작한다.
 - 트레이는 기존 세션 목록/명령으로 열기·승인 대기 이동·실행 취소를 제공한다. 창 닫기와 앱 종료를 구분하고, 활성 Run이 있을 때의 종료 확인·숨기기 설정을 둔다.
 - 절전 방지는 활성 실행 수에 따라 하나의 blocker를 소유한다. 전부 종료/앱 종료 시 해제하고, 승인 대기나 일시정지 중 유지 여부를 설정으로 명시한다.
 - 시작 재시도나 작업 공간 전환으로 대체된 이전 복구 페이지의 늦은 로드 실패는 현재 앱의 설치 실패로 보고하지 않는다. 현재 시작 세대와 같은 살아 있는 창의 실제 복구 실패는 계속 표시하며 workspace 자료를 보존한다.
-- 업데이트는 확인→다운로드→준비→명시 재시작이다. 활성 Run/미저장 문서가 있으면 설치 재시작을 유예한다. 서명·배포 channel·호환 schema·이전 설치 복구를 검증한다.
+- 업데이트는 확인→다운로드→준비→명시 재시작이다. 활성 Run/미저장 문서가 있으면 설치 재시작을 유예한다. 서명·배포 channel·호환 schema·이전 설치 복구를 검증한다. 업데이트 채널 없이 패키지한 앱은 스스로 업데이트하지 않는다. 설정의 정보는 그 앱의 버전 아래에 새 릴리스를 직접 설치한다는 한 줄을 보인다.
 - 단축키는 `commandRegistry`의 command ID에 사용자 binding을 얹는다. 충돌·예약 OS 키·IME·입력란 동작·기본값 복원을 검증한다.
 
 **완료:** 개발 서버가 없는 사용자 환경에서 설치→프로젝트→명령→취소→종료→재실행이 된다. 빌드 성공만으로 Windows/macOS 지원을 선언하지 않는다.

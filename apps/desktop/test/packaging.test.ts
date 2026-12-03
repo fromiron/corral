@@ -184,3 +184,8 @@ describe.skipIf(process.platform === 'win32')('corresponding source copy', () =>
 function isLink(path: string) {
   return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
 }
+
+it('leaves the Chromium sandbox decision to AppRun instead of fixing --no-sandbox in the desktop entry', () => {
+  const desktop = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  expect(desktop.build.linux.executableArgs).toEqual([]);
+});

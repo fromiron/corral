@@ -42,7 +42,7 @@ prerelease는 안정 버전이나 MIT 라이선스만으로 승인되지 않는�
 
 형식 근거: [pnpm 10 licenses](https://pnpm.io/10.x/cli/licenses), [SPDX 2.3](https://spdx.github.io/spdx-spec/v2.3.1/). 새 의존성 없이 설치된 pnpm 10.34.9의 JSON 출력과 표준 SPDX package inventory를 사용한다. SPDX 프로젝트의 2.3 공식 JSON Schema(CC-BY-3.0, 원본 LICENSE 동봉)를 `tools/release/spdx.schema.json`에 고정하고 루트 개발 의존성 ajv로 매번 생성 결과를 검증한다.
 
-`.github/workflows/release.yml`은 수동 실행 또는 버전 태그에서 같은 결정적 gate를 실행하고 inventory·측정 JSON·CPU profile·flamegraph를 보관한다. Playwright trace는 로컬 진단용이며 소스 경로를 포함할 수 있어 공개 artifact에 자동 업로드하지 않는다. 이 workflow는 live 증명이나 공개 릴리스를 발행하지 않는다.
+`.github/workflows/release.yml`은 수동 실행 때, 그리고 아래 **Desktop release**가 버전 태그에서 부를 때 같은 결정적 gate를 실행하고 inventory·측정 JSON·CPU profile·flamegraph를 보관한다. Playwright trace는 로컬 진단용이며 소스 경로를 포함할 수 있어 공개 artifact에 자동 업로드하지 않는다. 이 workflow는 live 증명이나 공개 릴리스를 발행하지 않는다.
 
 
 ## Windows x64 배포 후보
@@ -59,11 +59,12 @@ GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(`main`�
 
 ## 데스크톱 릴리스
 
-`v*` 태그를 push하면 **Desktop release**가 위의 두 배포 워크플로를 그대로 불러 태그의 소스로 빌드하고 검증한다. 둘 다 통과하면 설치형·포터블 EXE와 AppImage, 그 체크섬 `SHA256SUMS.txt`를 첨부한 GitHub **draft prerelease**를 만든다.
+`v*` 태그를 push하면 **Desktop release**가 결정적 gate(`release.yml`)와 위의 두 배포 워크플로를 그대로 불러 태그의 소스로 검증하고 빌드한다. 셋 다 통과하면 설치형·포터블 EXE와 AppImage, 그 체크섬 `SHA256SUMS.txt`를 첨부한 GitHub **draft prerelease**를 만든다.
 
 - 태그는 `v` 뒤에 `apps/desktop/package.json`의 버전을 그대로 쓴다(예: `v0.0.1-alpha.1`). 배포 파일 이름이 태그의 버전과 맞지 않으면 draft를 만들지 않는다.
 - draft는 공개되지 않는다. 릴리스 담당자가 파일과 노트를 확인한 뒤 GitHub에서 직접 Publish한다.
-- 같은 태그는 `.github/workflows/release.yml`의 결정적 gate도 시작한다. draft는 그 결과를 기다리지 않는다.
+- gate나 배포 워크플로 가운데 하나라도 실패하면 draft를 만들지 않는다.
+- draft의 노트는 워크플로가 쓴다: 자동 업데이트가 없다는 것, Windows SmartScreen의 **More info → Run anyway**, AppImage의 `chmod +x`와 FUSE 2(`libfuse2`) 또는 `--appimage-extract-and-run`.
 
 ## AUR 패키지
 

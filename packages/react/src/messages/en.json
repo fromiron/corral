@@ -2821,6 +2821,7 @@
     "densityBasic": "Basic",
     "densityDetailed": "Detailed activity",
     "developmentBuild": "Development build",
+    "manualUpdates": "This build doesn’t update itself. Install new releases by hand.",
     "homeTitle": "What should we work on?"
   },
   "Composer": {
