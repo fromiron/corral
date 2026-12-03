@@ -98,7 +98,7 @@ it('an open copy card follows creation and removal from another entry point', as
   }
 });
 
-// glossary.md, "설명이 붙는 용어": the Paddock's title explains the term by one icon right after
+// glossary.md, "Terms with an explanation": the Paddock's title explains the term by one icon right after
 // it; without a Paddock, the empty state's title is the place.
 const terms = messages.Terms as Record<string, string | { name: string; meaning: string }>;
 const about = messages.Terms.about.replace('{term}', 'Paddock');

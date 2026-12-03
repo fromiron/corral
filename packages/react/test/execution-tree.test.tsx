@@ -244,7 +244,7 @@ describe('execution card tree', () => {
     expect(screen.getByRole('button', { name: /1 needs you/ })).toBeInTheDocument();
   });
 
-  // glossary.md, "설명이 붙는 용어": the tree's title is where Execution explains itself.
+  // glossary.md, "Terms with an explanation": the tree's title is where Execution explains itself.
   it('puts the execution term’s icon right after its title, and none when untitled', async () => {
     const user = userEvent.setup();
     renderTree();

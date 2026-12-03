@@ -33,7 +33,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// glossary.md, "설명이 붙는 용어": the Inspector's work-style label is where the term explains
+// glossary.md, "Terms with an explanation": the Inspector's work-style label is where the term explains
 // itself in the editor, by an icon right after the label.
 it('puts the work style icon right after the Inspector label', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
