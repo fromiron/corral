@@ -17,21 +17,18 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @corral/studio exec playwright install --with-deps chromium firefox
+      - run: pnpm --filter @corral/studio exec playwright install --with-deps chromium
       - name: Install Linux check isolation
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Let bubblewrap set up its namespaces past Ubuntu's AppArmor user-namespace restriction
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # Storybook axe and keyboard/IME E2E are included. This never calls paid providers.
-      - run: pnpm release:gate
+      # Storybook axe is included; the browser E2E, demo and performance suites run in the full local gate.
+      # This never calls paid providers.
+      - run: pnpm release:gate --core
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: deterministic-release-evidence
           if-no-files-found: error
-          path: |
-            test-results/release/
-            test-results/performance/**/measurements.json
-            test-results/performance/**/*.cpuprofile
-            test-results/performance/**/*.svg
+          path: test-results/release/
       # This workflow creates candidate evidence, not a release or a live-smoke attestation.

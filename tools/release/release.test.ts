@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   assertSpdxDocument,
+  CORE_GATES,
   createInventory,
   GATES,
   type ReleaseEvidence,
   verifyEvidence,
+  verifyGates,
 } from './policy.ts';
 
 test('a generated inventory passes the vendored SPDX 2.3 schema and a broken one does not', () => {
@@ -117,6 +119,23 @@ test('deterministic and separately capped live proof match the candidate', () =>
     outputTokensPerCall: 256,
   };
   verifyEvidence(current, 'new');
+});
+test('the core gate leaves out only the browser suites, and its evidence never declares a release ready', () => {
+  assert.deepEqual(
+    GATES.filter((gate) => !CORE_GATES.includes(gate)),
+    ['e2e', 'demo-production', 'performance'],
+  );
+  const core: ReleaseEvidence = {
+    candidate: 'new',
+    gates: Object.fromEntries(
+      CORE_GATES.map((gate) => [gate, { status: 'passed', completedAt: '2026-10-15T00:00:00Z' }]),
+    ),
+  };
+  verifyGates(core, 'new', CORE_GATES);
+  assert.throws(() => verifyEvidence(core, 'new', false), /Missing or failed gate: e2e/);
+  core.gates.tests = { status: 'failed', completedAt: '2026-10-15T00:00:00Z' };
+  assert.throws(() => verifyGates(core, 'new', CORE_GATES), /Missing or failed gate: tests/);
+  assert.throws(() => verifyGates(core, 'old', CORE_GATES), /candidate/);
 });
 test('absent, failed, stale and uncapped live proof remains a blocking result', () => {
   assert.throws(() => verifyEvidence(evidence(), 'new'), /live smoke/);

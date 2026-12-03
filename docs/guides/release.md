@@ -13,6 +13,8 @@ pnpm release:gate
 
 gate는 순서대로 의존성 버전·Node/peer 호환성, contracts:check, lint, typecheck, unit/contract/integration/Storybook axe, release policy self-test, production build, 전체 브라우저 E2E(키보드·IME 포함), production 정적 데모의 Chromium/Firefox 핵심 흐름, 고정 부하 성능, 라이선스/SBOM을 실행한다. 실패한 단계에서 멈추며 `test-results/release/evidence.json`에 단계별 결과와 시각을 남긴다. green 결과를 만들려고 retry하지 않는다.
 
+`pnpm release:gate --core`는 브라우저 E2E, 정적 데모, 성능 단계를 빼고 나머지만 실행한다. 이 증거는 그 단계들만 통과했음을 보이며, 모든 단계를 요구하는 `release:check`로는 출시 준비가 되지 않는다.
+
 
 ## 현재 후보와 live 결과
 
@@ -42,7 +44,7 @@ prerelease는 안정 버전이나 MIT 라이선스만으로 승인되지 않는�
 
 형식 근거: [pnpm 10 licenses](https://pnpm.io/10.x/cli/licenses), [SPDX 2.3](https://spdx.github.io/spdx-spec/v2.3.1/). 새 의존성 없이 설치된 pnpm 10.34.9의 JSON 출력과 표준 SPDX package inventory를 사용한다. SPDX 프로젝트의 2.3 공식 JSON Schema(CC-BY-3.0, 원본 LICENSE 동봉)를 `tools/release/spdx.schema.json`에 고정하고 루트 개발 의존성 ajv로 매번 생성 결과를 검증한다.
 
-`.github/workflows/release.yml`은 수동 실행 또는 버전 태그에서 같은 결정적 gate를 실행하고 inventory·측정 JSON·CPU profile·flamegraph를 보관한다. Playwright trace는 로컬 진단용이며 소스 경로를 포함할 수 있어 공개 artifact에 자동 업로드하지 않는다. 이 workflow는 live 증명이나 공개 릴리스를 발행하지 않는다.
+`.github/workflows/release.yml`은 수동 실행 또는 버전 태그에서 `--core` gate를 실행하고 그 증거와 inventory를 보관한다. GitHub의 4코어 러너는 로컬보다 몇 배 느려서 브라우저 E2E의 타이밍과 성능 예산을 그 위에서 판정하지 않는다. 이 셋은 릴리스 담당자가 로컬에서 전체 gate로 돌린다. Playwright trace는 로컬 진단용이며 소스 경로를 포함할 수 있어 공개 artifact에 자동 업로드하지 않는다. 이 workflow는 live 증명이나 공개 릴리스를 발행하지 않는다.
 
 
 ## Windows x64 배포 후보
@@ -63,7 +65,7 @@ GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(`main`�
 
 - 태그는 `v` 뒤에 `apps/desktop/package.json`의 버전을 그대로 쓴다(예: `v0.0.1-alpha.1`). 배포 파일 이름이 태그의 버전과 맞지 않으면 draft를 만들지 않는다.
 - draft는 공개되지 않는다. 릴리스 담당자가 파일과 노트를 확인한 뒤 GitHub에서 직접 Publish한다.
-- 같은 태그는 `.github/workflows/release.yml`의 결정적 gate도 시작한다. draft는 그 결과를 기다리지 않는다.
+- 같은 태그는 `.github/workflows/release.yml`의 `--core` gate도 시작한다. draft는 그 결과를 기다리지 않는다.
 
 ## AUR 패키지
 
