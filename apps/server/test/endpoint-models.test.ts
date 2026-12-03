@@ -349,6 +349,13 @@ describe('the registry fetches, caches and applies endpoint lists', () => {
     ]);
     expect(views[0]!.reasoningCapabilities.levels).toEqual(['low', 'medium', 'high']);
     expect(views[1]!.reasoningCapabilities.levels).toEqual([]);
+    for (const view of views)
+      expect(registry.shownModel(view.profileId)).toEqual({
+        providerName: view.providerName,
+        modelId: view.modelId,
+        modelName: view.modelName,
+      });
+    expect(registry.shownModel('router:missing')).toBeNull();
     expect(registry.authView()[0]).toMatchObject({
       providerId: 'router',
       modelCount: 2,
