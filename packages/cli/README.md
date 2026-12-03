@@ -15,8 +15,8 @@ pnpm corral validate examples/research-team.corral.json
 | `validate <file>` | Compiles a definition and prints `Corral is valid.` or its diagnostic codes. Runs nothing |
 | `run <file> [--input <brief>] [--watch] [--demo]` | Starts a run on a local server and follows it. With `--watch`, type `approve <id>` or `reject <id>` to answer a pending approval |
 | `exec <file\|auto> [--input <brief>] [--answers <file>] [--json] [--demo]` | Runs a definition once without Studio. A run that needs a person to approve is cancelled |
-| `inspect <run-id>`, `inspect --archive <file>` | Prints a stored run or an exported archive |
-| `export <run-id> [--redact \| --private]` | Prints a run as an archive |
+| `inspect <run-id>`, `inspect --archive <file>` | Prints a stored run, or an exported archive, as JSON |
+| `export <run-id> [--redact \| --private]` | Prints a run as a JSON archive that `inspect --archive` reads |
 | `local-ai install\|status [--data-dir <dir>]` | Installs the local AI bundle, or reports whether it is installed |
 | `eval <suite.json> [--demo] [--out <file>]` | Runs a comparison suite; see [comparison experiments](../../docs/guides/evaluation.md) |
 
