@@ -108,6 +108,7 @@
     "serverShort": "Local · simulated",
     "demoShort": "Demo · simulated",
     "connectionFailed": "Corral could not connect to this server. Check the connection, then try again.",
+    "fillField": "Fill in this field.",
     "retryConnection": "Try again",
     "retry": "Try again"
   },

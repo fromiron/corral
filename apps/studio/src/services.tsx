@@ -46,6 +46,7 @@ import type {} from './desktop.tsx';
 import { createRunSessions } from './runSessions.ts';
 import { createDemoRuntime } from './runtime.ts';
 import { sessionFetch } from './sessionConnection.ts';
+import { showDefaultTitles } from './workbench/defaultTitle.ts';
 
 // App-wide services. Studio served by the local server talks to it (saved Corrals, persistent
 // runs); opened any other way it runs the in-browser runtime with simulated agents.
@@ -185,7 +186,7 @@ export async function createStudioServices(): Promise<StudioServices> {
     const choices = await modesApi.read().catch(() => ({ modes: {} }));
     let modeWrite: Promise<void> = Promise.resolve();
     const runs = createRunSessions(transport, recovery);
-    const repository = new RestCorralRepository(http);
+    const repository = showDefaultTitles(new RestCorralRepository(http));
     return {
       mode: 'server',
       serverVersion: health.version,
