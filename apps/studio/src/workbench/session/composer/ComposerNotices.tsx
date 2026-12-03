@@ -33,7 +33,7 @@ function ConnectModels({ testId, title }: { testId: string; title: string }) {
       <BannerTitle>{title}</BannerTitle>
       <BannerActions>
         <Button render={<Link {...navigation.link('models')} />}>{tc('models.connect')}</Button>
-        <Button variant="tertiary" render={<a href="/demo" target="_blank" rel="noreferrer" />}>
+        <Button variant="tertiary" render={<a href="/demo" />}>
           {t('tryDemo')}
         </Button>
       </BannerActions>
