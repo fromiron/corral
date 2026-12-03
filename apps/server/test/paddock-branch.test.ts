@@ -65,9 +65,11 @@ it('makes a Paddock on a branch named from the session title and a short id', as
   }
 });
 
-it('keeps letters of any script, cuts at 40 characters, and falls back to session', async () => {
+it('keeps only ASCII letters and digits, cuts at 40 characters, and falls back to session', async () => {
   for (const [title, slug] of [
-    ['로그인 고치기', '로그인-고치기'],
+    ['로그인 고치기', 'session'],
+    ['새 대화 v2 로그인', 'v2'],
+    ['Café crème', 'cafe-creme'],
     ['!!!', 'session'],
     [`${'a'.repeat(30)} ${'b'.repeat(30)}`, `${'a'.repeat(30)}-${'b'.repeat(9)}`],
   ] as const) {

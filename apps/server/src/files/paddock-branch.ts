@@ -4,9 +4,10 @@ import { git } from './git.ts';
 export function paddockBranch(title: string, sessionId: string): string {
   const slug =
     title
-      .normalize('NFC')
+      .normalize('NFKD')
+      .replace(/\p{M}+/gu, '')
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 40)
       .replace(/-+$/, '') || 'session';
