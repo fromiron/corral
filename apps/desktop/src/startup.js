@@ -46,8 +46,26 @@ function failureText(problem) {
       return null;
   }
 }
+function showDetail(text) {
+  const detail = document.getElementById('detail');
+  detail.textContent = text ?? '';
+  detail.hidden = !text;
+}
+function logLine(path) {
+  if (!path) return null;
+  return ko ? `서버 기록: ${path}` : `Server log: ${path}`;
+}
 async function update() {
   const info = await window.corralDesktop.info();
+  if (info.status === 'starting' && info.slowFor !== null && info.slowFor !== undefined)
+    showDetail(
+      [
+        ko ? `${info.slowFor}초째 시작하는 중입니다.` : `Still starting after ${info.slowFor} s.`,
+        logLine(info.serverLog),
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
   if (info.cleanupFailed) {
     document.getElementById('title').textContent = ko
       ? '작업 정리가 완료되지 않았습니다'
@@ -69,6 +87,7 @@ async function update() {
       (ko
         ? '다른 Corral이 사용 중이거나 접근할 수 없는 폴더일 수 있습니다. 진행 중이던 실행은 자동으로 다시 시작하지 않습니다.'
         : 'The folder may be in use or inaccessible. Interrupted runs are not resumed automatically.');
+    showDetail(logLine(info.serverLog));
     document.getElementById('actions').hidden = false;
   }
 }
