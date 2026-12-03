@@ -99,10 +99,7 @@ describe('ScriptedAgentAdapter', () => {
   it('runs each turn through the host, then writes and submits the final text', async () => {
     const host = new RecordingHost();
     const handle = await new ScriptedAgentAdapter({ turns: 2 }).start(input, host);
-    await expect(handle.waitForSettlement()).resolves.toEqual({
-      outcome: 'succeeded',
-      simulated: true,
-    });
+    await expect(handle.waitForSettlement()).resolves.toEqual({ outcome: 'succeeded' });
     expect(host.calls).toEqual([
       'prepare',
       'dispatch:call_0001',
@@ -146,11 +143,21 @@ describe('ScriptedAgentAdapter', () => {
     while (gate.waiting === 0) await Promise.resolve();
     await handle.cancel('user cancelled');
     gate.open();
-    await expect(handle.waitForSettlement()).resolves.toEqual({
-      outcome: 'cancelled',
+    await expect(handle.waitForSettlement()).resolves.toEqual({ outcome: 'cancelled' });
+    expect(host.calls).toEqual(['prepare', 'dispatch:call_0001']);
+  });
+
+  it('says it is a simulation only when made as one, so a stand-in for a live agent stays live', async () => {
+    const simulation = await new ScriptedAgentAdapter({ turns: 1, simulated: true }).start(
+      input,
+      new RecordingHost(),
+    );
+    await expect(simulation.waitForSettlement()).resolves.toEqual({
+      outcome: 'succeeded',
       simulated: true,
     });
-    expect(host.calls).toEqual(['prepare', 'dispatch:call_0001']);
+    const standIn = await new ScriptedAgentAdapter({ turns: 1 }).start(input, new RecordingHost());
+    await expect(standIn.waitForSettlement()).resolves.not.toHaveProperty('simulated');
   });
 
   it('settles as failed when the host refuses a tool', async () => {
@@ -201,10 +208,7 @@ describe('ScriptedAgentAdapter', () => {
         return 'Answer in prose.';
       },
     }).start(responder, host);
-    await expect(handle.waitForSettlement()).resolves.toEqual({
-      outcome: 'succeeded',
-      simulated: true,
-    });
+    await expect(handle.waitForSettlement()).resolves.toEqual({ outcome: 'succeeded' });
     expect(seen).toEqual([['answers q_0001']]);
     expect(host.observations[0]?.text).toBe('Answer in prose.');
   });

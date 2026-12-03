@@ -585,7 +585,12 @@ async function startHeadless(values: { demo?: boolean }, workspace: string) {
     startCorralServer({
       workspace,
       port: 0,
-      agents: new ScriptedAgentAdapter({ turns: 2, reply: simulatedReply, appendNotes: false }),
+      agents: new ScriptedAgentAdapter({
+        turns: 2,
+        simulated: true,
+        reply: simulatedReply,
+        appendNotes: false,
+      }),
       localIntelligence: defaultLocalIntelligence(),
       ...(values.demo ? {} : { live: createLiveModels() }),
     }),
@@ -640,7 +645,12 @@ async function startServer(
       allowSharedDevelopment,
       localIntelligence: defaultLocalIntelligence(),
       fff: loadFff,
-      agents: new ScriptedAgentAdapter({ turns: 2, reply: simulatedReply, appendNotes: false }),
+      agents: new ScriptedAgentAdapter({
+        turns: 2,
+        simulated: true,
+        reply: simulatedReply,
+        appendNotes: false,
+      }),
       ...(values.demo ? {} : { live: createLiveModels() }),
     }),
   );

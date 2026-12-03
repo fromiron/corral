@@ -55,6 +55,7 @@ const server = await startCorralServer({
   port,
   agents: new ScriptedAgentAdapter({
     turns: 2,
+    simulated: true,
     reply: simulatedReply,
     appendNotes: false,
     beforeReply: () => new Promise((done) => setTimeout(done, delayMs)),

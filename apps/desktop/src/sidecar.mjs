@@ -33,6 +33,7 @@ const options = {
   port: Number(port),
   agents: new ScriptedAgentAdapter({
     turns: 2,
+    simulated: true,
     reply: simulatedReply,
     appendNotes: false,
     // Desktop smoke runs need a live request while they open the run controls.
