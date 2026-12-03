@@ -85,6 +85,31 @@ describe('shortcut table', () => {
     }
   });
 
+  it('hears the app keys that edit no text in the composer, and only there', () => {
+    const composer = document.createElement('textarea');
+    composer.setAttribute('data-composer-input', '');
+    const field = document.createElement('textarea');
+    document.body.append(composer, field);
+    try {
+      for (const id of [
+        'view.sidebar',
+        'session.new',
+        'session.jump',
+        'settings',
+        'nav.back',
+        'nav.forward',
+      ] as const) {
+        expect(passesTyping(id, composer)).toBe(true);
+        expect(passesTyping(id, field)).toBe(false);
+      }
+      for (const id of ['view.panel', 'view.dock', 'reply.quote', 'browser.annotate'] as const)
+        expect(passesTyping(id, composer)).toBe(false);
+    } finally {
+      composer.remove();
+      field.remove();
+    }
+  });
+
   it('gives every shortcut a distinct chord', () => {
     const chords = SHORTCUTS.map((s) => JSON.stringify(s.chord));
     expect(new Set(chords).size).toBe(chords.length);
