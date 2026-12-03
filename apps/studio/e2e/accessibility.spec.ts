@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { dispatchInPage } from './workbench.ts';
 
 // Focus is reached with Tab, never click/focus(), so missing keyboard paths fail the journey.
 async function tabTo(page: Page, target: Locator) {
@@ -114,18 +115,17 @@ for (const instruction of ['일차 자료만 사용하고 확인하지 못한 �
     await expect(page.getByTestId('run-status')).toContainText('Paused', { timeout: 10_000 });
     const input = page.getByLabel('Instruction', { exact: true });
     await input.fill(instruction);
-    await input.dispatchEvent('compositionstart', { data: '' });
-    await input.dispatchEvent('compositionupdate', { data: instruction });
-    await input.dispatchEvent('keydown', {
+    await dispatchInPage(input, 'compositionstart', { data: '' });
+    await dispatchInPage(input, 'compositionupdate', { data: instruction });
+    await dispatchInPage(input, 'keydown', {
       key: 'Enter',
       code: 'Enter',
       isComposing: true,
       keyCode: 229,
-      bubbles: true,
     });
     await expect(input).toHaveValue(instruction);
     await expect(page.getByRole('listitem').filter({ hasText: instruction })).toHaveCount(0);
-    await input.dispatchEvent('compositionend', { data: instruction });
+    await dispatchInPage(input, 'compositionend', { data: instruction });
     await input.press('Enter');
     await expect(page.getByRole('listitem').filter({ hasText: instruction })).toHaveCount(1);
     await page.getByRole('button', { name: 'Resume run', exact: true }).click();
