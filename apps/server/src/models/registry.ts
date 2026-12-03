@@ -86,6 +86,7 @@ type TeamModelResult<T> =
       message: string;
     };
 
+const waitsForSlotUnderCallersOwnLimit = { after: () => () => {} };
 export type TeamOperationResult = TeamModelResult<TeamAssistantResponse>;
 
 export interface ProfileConfig extends ProfileContextOverrides {
@@ -368,6 +369,7 @@ export class ModelRegistry implements ModelResolver {
           model,
           signal: options?.signal ?? new AbortController().signal,
           open,
+          timers: waitsForSlotUnderCallersOwnLimit,
         });
   }
 

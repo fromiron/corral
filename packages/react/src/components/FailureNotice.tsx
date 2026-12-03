@@ -24,7 +24,7 @@ export function FailureNotice({
     code ?? (message === 'TARGET_TERMINAL: scope cancelled' ? 'TARGET_TERMINAL' : null);
   const provider =
     !cancelled &&
-    /^the model request failed: (?:HTTP [1-5]\d{2} \()?((?:AUTH|QUOTA|RATE_LIMIT|CONTEXT_OVERFLOW|SERVER|TRANSPORT|CANCELLED))(?:\))?$/.exec(
+    /^the model request failed: (?:HTTP [1-5]\d{2} \()?((?:AUTH|QUOTA|RATE_LIMIT|CONTEXT_OVERFLOW|SERVER|TRANSPORT|CANCELLED|CONNECTION_LOST|NO_ANSWER|NO_RESPONSE))(?:\))?$/.exec(
       message,
     )?.[1];
   // A failure of unknown cause adds no sentence: its Diagnostics hold the recorded reason.

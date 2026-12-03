@@ -744,11 +744,13 @@ class WorkerExecution {
       case 'settled': {
         const failure = frame.failure ?? providerFailure(frame.error);
         const cause =
-          failure.status !== null
-            ? `HTTP ${failure.status} (${failure.code})`
-            : failure.code !== 'UNKNOWN'
-              ? failure.code
-              : null;
+          failure.code === 'UNKNOWN' && 'cause' in failure && failure.cause
+            ? failure.cause.toUpperCase()
+            : failure.status !== null
+              ? `HTTP ${failure.status} (${failure.code})`
+              : failure.code !== 'UNKNOWN'
+                ? failure.code
+                : null;
         this.pendingSettlement = {
           outcome: frame.outcome,
           ...(frame.finalTextModelCallId
