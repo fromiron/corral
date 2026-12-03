@@ -645,6 +645,82 @@ describe('Add connection', () => {
     expect(alertText()).toBe('');
   });
 
+  it.each([['Close'], ['Back']])(
+    'removes a new address that never connected when the person leaves with %s',
+    async (leave) => {
+      const added = {
+        id: 'local-server',
+        name: 'Local server',
+        baseUrl: 'http://127.0.0.1:9/v1',
+        access: 'none' as const,
+        models: [],
+      };
+      const saved: ModelConfig = { ...config, revision: 'r2', modelProviders: [added] };
+      fixture.models = {
+        saveConfig: vi
+          .fn()
+          .mockResolvedValueOnce(saved)
+          .mockResolvedValue({ ...config, revision: 'r3' }),
+        config: vi.fn(async () => saved),
+        logout: vi.fn(async () => []),
+        refreshEndpointModels: vi.fn(async () => ({
+          kind: 'connection' as const,
+          status: null,
+          fetchedAt: '2026-11-11T00:00:00Z',
+          modelCount: 0,
+        })),
+      };
+      currentStart = { face: 'address' };
+      await show(currentStart);
+      await type(field('Name'), 'Local server');
+      await type(field('Address'), 'http://127.0.0.1:9/v1');
+      await click(control('No key'));
+      await click(control('Connect'));
+      expect(alertText()).toContain('Couldn’t reach the address');
+      await click(control(leave));
+      await settle();
+      expect(fixture.models.saveConfig).toHaveBeenLastCalledWith({
+        revision: 'r2',
+        modelProfiles: [],
+        modelProviders: [],
+      });
+    },
+  );
+
+  it('keeps an address that has connected once when the dialog closes', async () => {
+    fixture.models = {
+      saveConfig: vi.fn(async () => ({
+        ...config,
+        revision: 'r2',
+        modelProviders: [
+          {
+            id: 'local',
+            name: 'Local',
+            baseUrl: 'http://127.0.0.1:9/v1',
+            access: 'none' as const,
+            models: [],
+          },
+        ],
+      })),
+      refreshEndpointModels: vi.fn(async () => ({
+        kind: 'connected' as const,
+        status: 200,
+        fetchedAt: '2026-11-11T00:00:00Z',
+        modelCount: 1,
+      })),
+    };
+    currentStart = { face: 'address' };
+    await show(currentStart);
+    await type(field('Name'), 'Local');
+    await type(field('Address'), 'http://127.0.0.1:9/v1');
+    await click(control('No key'));
+    await click(control('Connect'));
+    await faceSettles();
+    await click(control('Close'));
+    await settle();
+    expect(fixture.models.saveConfig).toHaveBeenCalledTimes(1);
+  });
+
   it('clears a typed key when an address is switched to no key', async () => {
     currentStart = { face: 'address' };
     await show(currentStart);

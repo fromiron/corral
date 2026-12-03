@@ -182,15 +182,34 @@ export function AddConnectionDialog({
     },
     [models],
   );
+  const unconnected = useRef<string | null>(null);
+  const discardUnconnected = () => {
+    const id = unconnected.current;
+    unconnected.current = null;
+    if (!id || !models) return;
+    void (async () => {
+      const now = await models.config();
+      if (now.modelProviders.some((entry) => entry.id === id))
+        await models.saveConfig({
+          revision: now.revision,
+          modelProfiles: now.modelProfiles,
+          modelProviders: now.modelProviders.filter((entry) => entry.id !== id),
+        });
+      await models.logout(id).catch(() => {});
+      await refresh();
+    })().catch(() => {});
+  };
   const go = (next: Face) => {
     if (face.face === 'connect' && (next.face !== 'found' || next.providerId !== face.providerId))
       cancelLogin();
+    if (face.face === 'address' && next.face !== 'found') discardUnconnected();
     setTyped(false);
     setFace(next);
   };
   const close = async () => {
     if ((typed || kept) && !(await confirmLeave())) return;
     if (face.face !== 'found') cancelLogin();
+    discardUnconnected();
     setDrafts({});
     onOpenChange(false);
   };
@@ -366,7 +385,11 @@ export function AddConnectionDialog({
           ...(config?.modelProviders.map((entry) => entry.id) ?? []),
         ]}
         onTyped={setTyped}
+        onSavedNew={(id) => {
+          unconnected.current = id;
+        }}
         onDone={(id) => {
+          unconnected.current = null;
           setDrafts(({ [`address:${endpoint?.id ?? ''}`]: _done, ...rest }) => rest);
           go({ face: 'found', providerId: id });
         }}
@@ -822,6 +845,7 @@ function AddressFace({
   providers,
   takenIds,
   onTyped,
+  onSavedNew,
   onDone,
   back,
 }: {
@@ -833,6 +857,7 @@ function AddressFace({
   providers: ProviderAuthView[];
   takenIds: string[];
   onTyped: (typed: boolean) => void;
+  onSavedNew: (id: string) => void;
   onDone: (id: string) => void;
   back: ReactNode;
 }) {
@@ -903,6 +928,7 @@ function AddressFace({
       });
       revision = result.revision;
       saved.current = { endpoint: next, revision };
+      if (!endpoint) onSavedNew(next.id);
     }
     const typedKey = key.trim();
     if (access === 'api_key' && typedKey) {
