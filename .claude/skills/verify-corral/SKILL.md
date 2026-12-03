@@ -151,7 +151,7 @@ try {
 Rules, from the [testing guide](../../../docs/guides/testing.md) ("추가·수정 기준"):
 
 - Locate by role and accessible name, scoped to a region when a name repeats. A test id only where the feature file names one.
-- Act on the real handle: no `force`, no dispatched events, no `waitForTimeout`, no raised timeouts to get past a covered target.
+- Act on the real handle: no `force`, no dispatched events, no `waitForTimeout` to get past a covered target.
 - After each action wait for one exact state: a role and name appearing, `aria-selected` or `aria-expanded` changing, an attribute such as `data-run`, an address pattern.
 - Say something "is shown" only after `await locator.evaluate(shown)` is true. `isVisible()` and `checkVisibility()` are also true for screen-reader-only text.
 - Compute expected dates and numbers in the page (`page.evaluate`), not in Node; their ICU data differ.

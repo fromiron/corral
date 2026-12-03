@@ -90,6 +90,9 @@ export const GATES = [
   'performance',
   'inventory',
 ] as const;
+export type Gate = (typeof GATES)[number];
+const BROWSER_SUITES: readonly Gate[] = ['e2e', 'demo-production', 'performance'];
+export const CORE_GATES: readonly Gate[] = GATES.filter((gate) => !BROWSER_SUITES.includes(gate));
 export interface ReleaseEvidence {
   candidate: string;
   gates: Record<string, { status: string; completedAt: string }>;
@@ -185,14 +188,18 @@ export function assertSpdxDocument(document: unknown) {
     );
 }
 
-export function verifyEvidence(evidence: ReleaseEvidence, candidate: string, requireLive = true) {
+export function verifyGates(evidence: ReleaseEvidence, candidate: string, gates: readonly Gate[]) {
   if (evidence.candidate !== candidate)
     throw new Error('Evidence candidate does not match current source');
-  for (const gate of GATES) {
+  for (const gate of gates) {
     const result = evidence.gates[gate];
     if (result?.status !== 'passed' || !Number.isFinite(Date.parse(result.completedAt)))
       throw new Error(`Missing or failed gate: ${gate}`);
   }
+}
+
+export function verifyEvidence(evidence: ReleaseEvidence, candidate: string, requireLive = true) {
+  verifyGates(evidence, candidate, GATES);
   if (
     requireLive &&
     (evidence.live?.passed !== true ||

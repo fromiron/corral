@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Transform, type TransformCallback } from 'node:stream';
 import { pathToFileURL } from 'node:url';
+import { linuxBootId } from '@corral/adapter-pi/processes';
 import type { Clock, Scheduler } from '@corral/contracts';
 import { type ToolCancellation, ToolRefusal, ToolTerminationUnconfirmed } from '@corral/core';
 import {
@@ -40,9 +41,10 @@ import {
   spawnOwnedProcess,
 } from '../processes/owned-process.ts';
 import {
-  capturePtySession,
   cleanupPtySession,
+  observePtyLaunch,
   type PtySessionIdentity,
+  waitForPtySession,
 } from '../processes/pty-session.ts';
 import { killProcessGroup, processGroupGone } from './process-group.ts';
 
@@ -295,8 +297,13 @@ export class LanguageConnection {
     child.stderr?.on('data', () => {});
     child.stdin?.on('error', () => this.fail(failure('language server input closed')));
     if (!child.pid) throw failure('language server process identity is unavailable');
-    this.identity = capturePtySession(child.pid, this.options.owner);
-    this.options.onSpawn(this.identity);
+    const identity = await waitForPtySession(
+      observePtyLaunch(child.pid, this.options.owner, linuxBootId() ?? ''),
+      this.options.timers,
+    );
+    this.assertOpen();
+    this.identity = identity;
+    this.options.onSpawn(identity);
     if (!child.stdout || !child.stdin) throw failure('language server pipes unavailable');
     this.frames.on('error', () =>
       this.fail(failure('language server framing limit or protocol error')),
