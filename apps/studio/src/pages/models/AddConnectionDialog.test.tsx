@@ -561,6 +561,84 @@ describe('Add connection', () => {
     expect(alertText()).toBe('needs an account id');
   });
 
+  it('asks for the key a new address needs instead of sending nothing', async () => {
+    fixture.models = {
+      saveConfig: vi.fn(async () => config),
+      refreshEndpointModels: vi.fn(),
+    };
+    currentStart = { face: 'address' };
+    await show(currentStart);
+    expect(field('API key')?.placeholder).toBe('');
+    await type(field('Address'), 'http://127.0.0.1:11434/v1');
+    await click(control('Connect'));
+    expect(fixture.models.saveConfig).not.toHaveBeenCalled();
+    expect(fixture.models.refreshEndpointModels).not.toHaveBeenCalled();
+    expect(field('API key')?.getAttribute('aria-invalid')).toBe('true');
+    expect(document.body.textContent).toContain(messages.AddConnection.keyRequired);
+    expect(document.body.textContent).not.toContain('refused the key');
+  });
+
+  it('keeps a saved key when its field is left blank', async () => {
+    const local = {
+      id: 'local',
+      name: 'Local',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      access: 'api_key' as const,
+      models: [],
+    };
+    state.config = { ...config, modelProviders: [local] };
+    state.providers = [
+      provider({
+        providerId: 'local',
+        endpoint: '127.0.0.1:11434',
+        methods: { oauth: false, apiKey: true },
+        signedIn: true,
+        method: 'api_key',
+        source: 'corral',
+      }),
+    ];
+    fixture.models = {
+      refreshEndpointModels: vi.fn(async () => ({
+        kind: 'connected' as const,
+        status: 200,
+        fetchedAt: '2026-11-11T00:00:00Z',
+        modelCount: 1,
+      })),
+    };
+    currentStart = { face: 'address', providerId: 'local' };
+    await show(currentStart);
+    expect(field('API key')?.placeholder).toBe(messages.AddConnection.keepKey);
+    await click(control('Save'));
+    expect(fixture.models.refreshEndpointModels).toHaveBeenCalledWith('local', 'r1');
+  });
+
+  it('says a keyless address needs a key, and drops that once the access changes', async () => {
+    const saved: ModelConfig = {
+      ...config,
+      revision: 'r2',
+      modelProviders: [
+        { id: '127-0-0-1-8080', name: '127.0.0.1:8080', baseUrl: 'http://127.0.0.1:8080/v1', access: 'none', models: [] },
+      ],
+    };
+    fixture.models = {
+      saveConfig: vi.fn(async () => saved),
+      refreshEndpointModels: vi.fn(async () => ({
+        kind: 'authentication' as const,
+        status: 401,
+        fetchedAt: '2026-11-11T00:00:00Z',
+        modelCount: 0,
+      })),
+    };
+    currentStart = { face: 'address' };
+    await show(currentStart);
+    await type(field('Address'), 'http://127.0.0.1:8080/v1');
+    await click(control('No key'));
+    await click(control('Connect'));
+    expect(alertText()).toBe(messages.AddConnection.fetch.needsKey);
+    await click(control('API key'));
+    expect(alertText()).toBe('');
+  });
+
   it('clears a typed key when an address is switched to no key', async () => {
     currentStart = { face: 'address' };
     await show(currentStart);

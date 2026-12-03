@@ -6875,6 +6875,7 @@
       "signInFailed": "로그인을 마치지 못함",
       "addressChanged": "주소가 바뀜",
       "permissions": "로그인 파일 권한 확인 필요",
+      "needsKey": "키 필요",
       "fetch": {
         "authentication": "키가 거절됨",
         "rateLimit": "요청 제한됨",
@@ -6974,6 +6975,7 @@
     "accessKey": "API 키",
     "accessNone": "키 없음",
     "keepKey": "비워 두면 저장한 키를 그대로 씁니다",
+    "keyRequired": "키를 넣거나 키 없음을 고르세요.",
     "reading": "모델 목록을 읽는 중",
     "foundBefore": "모델 ",
     "foundAfter": "{count, plural, other {개를 쓸 수 있습니다}}",
@@ -6988,7 +6990,8 @@
       "server": "서버에 오류가 났습니다. 나중에 다시 시도하세요.",
       "redirect": "주소가 요청을 다른 곳으로 보냈습니다. 주소를 확인하세요.",
       "unsupported": "이 주소에서 모델 목록을 찾지 못했습니다. API 기본 경로(보통 /v1)까지 적었는지 확인하세요.",
-      "connection": "주소에 닿지 않습니다. 주소와 서버가 켜져 있는지 확인하세요."
+      "connection": "주소에 닿지 않습니다. 주소와 서버가 켜져 있는지 확인하세요.",
+      "needsKey": "이 서버는 키가 필요합니다. API 키를 고르세요."
     },
     "listFailed": "모델 목록을 읽지 못했습니다.",
     "listFailedBecause": "모델 목록을 읽지 못했습니다: {message}"

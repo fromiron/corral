@@ -360,6 +360,7 @@ export function AddConnectionDialog({
         onDraft={keep(`address:${endpoint?.id ?? ''}`)}
         editing={face.editing}
         config={config}
+        providers={providers}
         takenIds={[
           ...catalog.map((entry) => entry.providerId),
           ...providers.map((entry) => entry.providerId),
@@ -819,6 +820,7 @@ function AddressFace({
   onDraft,
   editing,
   config,
+  providers,
   takenIds,
   onTyped,
   onDone,
@@ -829,6 +831,7 @@ function AddressFace({
   onDraft: (change: Draft) => void;
   editing: boolean;
   config: ModelConfig | null;
+  providers: ProviderAuthView[];
   takenIds: string[];
   onTyped: (typed: boolean) => void;
   onDone: (id: string) => void;
@@ -848,12 +851,17 @@ function AddressFace({
   const setAccess = (value: EndpointConfig['access']) => onDraft({ access: value });
   const setKey = (value: string) => onDraft({ key: value });
   const [invalid, setInvalid] = useState(false);
+  const [keyMissing, setKeyMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The endpoint this face saved, before the parent's config has caught up with it.
   const saved = useRef<{ endpoint: EndpointConfig; revision: string } | null>(null);
   // Typed input is whatever differs from the endpoint as saved, and a typed key.
   const kept = saved.current?.endpoint ?? endpoint;
+  const stored = providers.find((entry) => entry.providerId === kept?.id);
+  const keySaved = Boolean(
+    stored?.signedIn && stored.method === 'api_key' && !stored.endpointChanged,
+  );
   const typed =
     name !== (kept?.name ?? '') ||
     address !== (kept?.baseUrl ?? '') ||
@@ -905,6 +913,7 @@ function AddressFace({
     const fetched = await models.refreshEndpointModels(next.id, revision);
     await refresh().catch(() => {});
     if (fetched.kind === 'connected') onDone(next.id);
+    else if (fetched.kind === 'authentication' && access === 'none') setError(t('fetch.needsKey'));
     else setError(t(`fetch.${fetched.kind}`));
   };
 
@@ -913,6 +922,10 @@ function AddressFace({
     if (!models || !config || busy) return;
     if (addressProblem(address)) {
       setInvalid(true);
+      return;
+    }
+    if (access === 'api_key' && !key.trim() && !keySaved) {
+      setKeyMissing(true);
       return;
     }
     setBusy(true);
@@ -969,6 +982,8 @@ function AddressFace({
         value={access}
         onValueChange={(value) => {
           setAccess(value as EndpointConfig['access']);
+          setError(null);
+          setKeyMissing(false);
           // No key: a key typed for it does not stay behind.
           if (value === 'none') setKey('');
         }}
@@ -984,8 +999,12 @@ function AddressFace({
           kitLabel
           value={key}
           disabled={busy}
-          {...(endpoint || saved.current ? { placeholder: t('keepKey') } : {})}
-          onChange={setKey}
+          {...(keySaved ? { placeholder: t('keepKey') } : {})}
+          {...(keyMissing ? { error: t('keyRequired') } : {})}
+          onChange={(value) => {
+            setKey(value);
+            setKeyMissing(false);
+          }}
         />
       ) : null}
       {error ? (
