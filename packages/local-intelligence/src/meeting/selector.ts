@@ -36,15 +36,20 @@ export function meetingTexts(input: MeetingSelectionInput) {
 
 /**
  * Each participant's score from role and history similarity. Someone without turns has
- * `history: null` and stands on their role, or whoever spoke first would keep every turn. Who
- * answers is the meeting policy's call, not this one's.
+ * `history: null` and stands on their role, or whoever spoke first would keep every turn; someone
+ * without a role has `role: null` and stands on their turns. Who answers is the policy's call.
  */
 export function blendedScores(
-  scores: { participantId: string; role: number; history: number | null }[],
+  scores: { participantId: string; role: number | null; history: number | null }[],
 ): MeetingSelectorResult['scores'] {
   return scores.map(({ participantId, role, history }) => ({
     participantId,
-    score: history === null ? role : ROLE_WEIGHT * role + (1 - ROLE_WEIGHT) * history,
+    score:
+      role === null
+        ? (history ?? 0)
+        : history === null
+          ? role
+          : ROLE_WEIGHT * role + (1 - ROLE_WEIGHT) * history,
   }));
 }
 
@@ -109,13 +114,13 @@ export class LocalMeetingSelector {
   async select(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null> {
     if (this.engine.available() !== true || input.participants.length < 2) return null;
     const { message, participants } = meetingTexts(input);
-    const described = (person: { prompt: string; role?: string }) =>
-      Boolean(person.prompt.trim() || person.role?.trim());
-    // Names and aliases alone do not say what someone can answer.
+    const described = input.participants.map((person) =>
+      Boolean(person.prompt.trim() || person.role?.trim()),
+    );
+    // Without any role only turns tell people apart, and someone yet to speak has none to compare.
     if (
       !message ||
-      (!input.participants.some((person) => described(person)) &&
-        !participants.some((person) => person.turns.length))
+      (!described.some(Boolean) && participants.some((person) => !person.turns.length))
     )
       return null;
     const abort = new AbortController();
@@ -134,13 +139,13 @@ export class LocalMeetingSelector {
       const similarity = async (text: string) => dot(query, await this.vector(text, cancellation));
       const scores = [];
       for (const [index, { participantId, role, turns }] of participants.entries()) {
-        const roleScore = role ? await similarity(role) : 0;
+        // A name or alias alone says nothing about what someone can answer.
+        const roleScore = described[index] ? await similarity(role) : null;
         const turnScores = [];
         for (const turn of turns) turnScores.push(await similarity(turn));
         scores.push({
           participantId,
-          // A name or alias alone says nothing about what someone can answer.
-          role: turns.length || described(input.participants[index]!) ? roleScore : 0,
+          role: roleScore,
           history: turnScores.length ? Math.max(...turnScores) : null,
         });
       }

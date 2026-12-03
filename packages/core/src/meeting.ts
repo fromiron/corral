@@ -21,8 +21,10 @@ import {
 } from '@corral/contracts';
 import { validTextAttachments } from './attachments.ts';
 import { readMeetingAddress } from './meeting-address.ts';
+import { type ModelNames, meetingCallings, SECRETARY_CALLINGS } from './meeting-callings.ts';
 import { recordMeetingMinutes, SECRETARY_MINUTES_INSTRUCTIONS } from './meeting-decisions.ts';
 import { formatMeetingEvidence } from './meeting-evidence.ts';
+import { followsUp } from './meeting-follow-up.ts';
 import {
   DEFAULT_MEETING_POLICY,
   fallbackSpeaker,
@@ -46,6 +48,7 @@ export interface MeetingServiceDeps {
   selectParticipants?(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null>;
   /** The selection policy's values; the default when absent. */
   meetingPolicy?: MeetingPolicy;
+  modelNames?: ModelNames;
   continuation?(
     runId: string,
     sessionId: string,
@@ -63,9 +66,14 @@ export type MeetingResult =
       message: string;
     };
 
-const SECRETARY_NAMES = new Set([SECRETARY_ID, '비서']);
 /** Mention rounds that may follow one another before the person is asked whether to continue. */
 const CHAIN_LIMIT = 8;
+const TOOK_TURN = new Set<MeetingAnswerView['status']>([
+  'answered',
+  'failed',
+  'refused',
+  'interrupted',
+]);
 const PARTICIPANT_RULES =
   'You are a participant in a group chat with a person and other AI models. Respond naturally to the latest message in its language, using the conversation so far. For a simple everyday question, offer your own answer briefly, usually in one to three sentences, and leave room for follow-up. Follow-up questions such as "why?" refer to the earlier conversation; explain or revise your opinion as the person adds preferences. Read the messages already posted before yours and respond to them where relevant instead of repeating the same answer. Speak only for yourself. Do not predict or invent another participant’s future words, intentions, reactions or personality; refer to what they have actually said. Role guidance below is optional and applies only when relevant to the current topic: an everyday question does not become a software task or a risk audit. Use detailed analysis, checklists or implementation plans only when the person requests them or the topic calls for that detail. Ask a short clarifying question when needed instead of forcing a finished proposal. You cannot change project files or execute commands. When addressing another participant, use @ followed by their exact display name and a space or punctuation. An explicit @mention asks that participant to reply next, even if they already spoke. Use mentions only when you want a response, not for every reference or courtesy acknowledgement; do not echo a tag automatically. Do not mention yourself. Only the person can request secretary minutes. Conversation does not adopt a decision or start implementation.';
 const SECRETARY_RULES =
@@ -74,20 +82,23 @@ const SECRETARY_RULES =
 const err = (error: Extract<MeetingResult, { ok: false }>['error'], message: string) =>
   ({ ok: false, error, message }) as const;
 
-/** Mentions written as `@name` (a display name, alias, participant ID, or the secretary). */
-function mentionsIn(text: string, config: MeetingConfig, strict = true): string[] | null {
+/** Mentions written as `@name`: a display name, alias, participant ID, model calling or the secretary. */
+function mentionsIn(
+  text: string,
+  config: MeetingConfig,
+  strict = true,
+  modelNames?: ModelNames,
+): string[] | null {
   const found = new Set<string>();
   const names = [
-    ...[...SECRETARY_NAMES].map((name) => ({ name, participantId: SECRETARY_ID })),
-    ...config.participants.flatMap((participant) =>
-      [participant.name, ...(participant.aliases ?? []), participant.participantId].map((name) => ({
-        name: name.toLowerCase(),
-        participantId: participant.participantId,
-      })),
+    ...SECRETARY_CALLINGS.map((name) => ({ name, participantId: SECRETARY_ID })),
+    ...meetingCallings(config.participants, { ids: true, modelNames }).map(
+      ({ participantId, calling }) => ({ name: calling, participantId }),
     ),
   ].sort((a, b) => b.name.length - a.name.length);
-  for (const match of text.matchAll(/(?<![\p{L}\p{N}_])@/gu)) {
-    const rest = text.slice(match.index + 1).toLowerCase();
+  const written = text.normalize('NFC');
+  for (const match of written.matchAll(/(?<![\p{L}\p{N}_])@/gu)) {
+    const rest = written.slice(match.index + 1).toLowerCase();
     const participant = names.find(
       ({ name }) =>
         rest.startsWith(name) &&
@@ -102,8 +113,13 @@ function mentionsIn(text: string, config: MeetingConfig, strict = true): string[
   return [...found];
 }
 
-function messageMentions(text: string, selected: string[], config: MeetingConfig): string[] | null {
-  const typed = mentionsIn(text, config);
+function messageMentions(
+  text: string,
+  selected: string[],
+  config: MeetingConfig,
+  modelNames?: ModelNames,
+): string[] | null {
+  const typed = mentionsIn(text, config, true, modelNames);
   if (!typed) return null;
   const all = new Set([...selected, ...typed]);
   const known = [...config.participants.map((p) => p.participantId), SECRETARY_ID];
@@ -282,7 +298,12 @@ export class MeetingService {
       const meeting = session.meeting;
       const previous = meeting.rounds.find((round) => round.commandId === request.commandId);
       if (request.kind === 'message') {
-        const mentions = messageMentions(request.text, request.mentions ?? [], meeting.config);
+        const mentions = messageMentions(
+          request.text,
+          request.mentions ?? [],
+          meeting.config,
+          this.deps.modelNames,
+        );
         if (!mentions)
           return err('invalid', 'Mention meeting participants, or call the secretary on its own.');
         const nobody = request.recipients === 'none';
@@ -449,7 +470,12 @@ export class MeetingService {
       if (session.meeting.queued?.commandId !== parsed.data.commandId)
         return err('conflict', 'The waiting message has already changed or started.');
       const text = parsed.data.text.trim();
-      const mentions = messageMentions(text, parsed.data.mentions, session.meeting.config);
+      const mentions = messageMentions(
+        text,
+        parsed.data.mentions,
+        session.meeting.config,
+        this.deps.modelNames,
+      );
       if (!mentions)
         return err('invalid', 'Mention meeting participants, or call the secretary on its own.');
       return this.save(
@@ -685,7 +711,9 @@ export class MeetingService {
         ? { strategy: 'fallback', reason: 'analysis_off' }
         : { strategy: 'mention', reason: spec.replyTo ? 'participant_mention' : 'mention' });
     const message = spec.kind === 'all' && !nobody ? spec.message : null;
-    const address = message ? readMeetingAddress(message, meeting.config.participants) : null;
+    const address = message
+      ? readMeetingAddress(message, meeting.config.participants, this.deps.modelNames)
+      : null;
     if (address) participantIds = participantIds.filter((id) => !address.excluded.includes(id));
     if (address?.participantIds.length) {
       participantIds = address.participantIds;
@@ -693,6 +721,7 @@ export class MeetingService {
     } else if (message && this.deps.selectParticipants) {
       const history: { id: string; order: number; participantId: string | null; text: string }[] =
         [];
+      const hadTurn = new Set<string>();
       for (const past of meeting.rounds.slice(-6)) {
         const index = meeting.rounds.indexOf(past);
         if (past.message)
@@ -704,6 +733,7 @@ export class MeetingService {
           });
         const view = await this.roundView(session.sessionId, past);
         for (const [n, answer] of view.answers.entries()) {
+          if (TOOK_TURN.has(answer.status)) hadTurn.add(answer.participantId);
           if (answer.status === 'answered' && answer.text)
             history.push({
               id: `answer:${answer.runId}`,
@@ -744,6 +774,8 @@ export class MeetingService {
           fallback: fallbackSpeaker(participantIds, {
             replyTo: spec.replyTo?.participantId,
             recent,
+            followUp: followsUp(message),
+            hadTurn: [...hadTurn],
             turn: meeting.rounds.filter((past) => past.kind === 'all').length,
           }),
         },
@@ -995,9 +1027,9 @@ export class MeetingService {
     const answer = await this.answerView(sessionId, source, speaker.answer);
     if (answer.status !== 'answered' || !answer.text) return { ok: true, outcome: 'updated' };
     const text = answer.text.replace(/```[\s\S]*?```|`[^`]*`|^\s*>.*$/gmu, '');
-    const participantIds = (mentionsIn(text, meeting.config, false) ?? []).filter(
-      (id) => id !== speaker.answer.participantId && id !== SECRETARY_ID,
-    );
+    const participantIds = (
+      mentionsIn(text, meeting.config, false, this.deps.modelNames) ?? []
+    ).filter((id) => id !== speaker.answer.participantId && id !== SECRETARY_ID);
     if (!participantIds.length) return { ok: true, outcome: 'updated' };
     // The first hold stays: `after` shows where the chain stopped, and continue reads the chain.
     if (!continued && chainLength(meeting) >= CHAIN_LIMIT)

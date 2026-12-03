@@ -130,7 +130,7 @@
     "packages/core/src/interactions.ts": 1,
     "packages/core/src/limits.ts": 4,
     "packages/core/src/markdown-agent-import.ts": 32,
-    "packages/core/src/meeting-address.ts": 6,
+    "packages/core/src/meeting-address.ts": 5,
     "packages/core/src/meeting-decisions.ts": 2,
     "packages/core/src/meeting-evidence.ts": 1,
     "packages/core/src/meeting-policy.ts": 12,

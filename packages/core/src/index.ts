@@ -86,6 +86,7 @@ export {
   type SpeakerChoice,
   selectSpeakers,
 } from './meeting-policy.ts';
+export * from './model-label.ts';
 export type { PartialOutput, RuntimeSnapshot } from './partial-output.ts';
 export * from './profile-context.ts';
 export * from './projection.ts';

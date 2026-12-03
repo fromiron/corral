@@ -72,6 +72,7 @@ async function fixture(
     /** A selector's raw scores, for tests about the policy itself. */
     scoreParticipants?: (input: MeetingSelectionInput) => Promise<MeetingSelectorResult | null>;
     meetingPolicy?: { needsReplyThreshold: number };
+    modelNames?: (profileId: string) => readonly string[];
   } = {},
 ) {
   const { selectParticipants: chosen } = options;
@@ -169,6 +170,7 @@ async function fixture(
       random: options.random ?? (() => 0.999),
       ...(scoreParticipants ? { selectParticipants: scoreParticipants } : {}),
       ...(options.meetingPolicy ? { meetingPolicy: options.meetingPolicy } : {}),
+      ...(options.modelNames ? { modelNames: options.modelNames } : {}),
       ...(options.persistent
         ? {
             continuation: (
@@ -826,6 +828,147 @@ describe('meeting address rules', () => {
     await f.meetings.idle(f.sessionId);
     expect(f.seen).toHaveLength(1);
     expect(f.seen[0]!.role.name).not.toBe('Secretary');
+  });
+});
+
+describe('meeting callings by model', () => {
+  const rounds = async (f: Awaited<ReturnType<typeof fixture>>) =>
+    (await viewOf(f)).rounds.map(({ kind, participantIds }) => ({ kind, participantIds }));
+
+  it('takes a model only one participant uses as an @mention, not counting the secretary', async () => {
+    const f = await fixture();
+    expect(await f.send('unique', '@model-b 어떻게 생각해?')).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect(await rounds(f)).toEqual([{ kind: 'mention', participantIds: ['builder'] }]);
+  });
+
+  it('refuses an @mention of a model two participants share', async () => {
+    const f = await fixture();
+    expect(await f.send('shared', '@model-a 어떻게 생각해?')).toMatchObject({
+      ok: false,
+      error: 'invalid',
+    });
+  });
+
+  it('takes the model names the host shows, whole, in an @mention and in the message', async () => {
+    const f = await fixture({
+      modelNames: (profileId) =>
+        profileId === 'model-b' ? ['Fixture · GPT-6 Luna', 'gpt-6-luna', 'GPT-6 Luna'] : [],
+    });
+    expect(await f.send('id', '@GPT-6-Luna 어떻게 생각해?')).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect(await f.send('name', 'GPT-6 Luna, 어떻게 생각해?')).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect(await f.send('part', '@GPT-6 어떻게 생각해?')).toMatchObject({
+      ok: false,
+      error: 'invalid',
+    });
+    expect(await rounds(f)).toEqual([
+      { kind: 'mention', participantIds: ['builder'] },
+      { kind: 'all', participantIds: ['builder'] },
+    ]);
+    expect((await viewOf(f)).rounds[1]!.selection).toEqual({
+      strategy: 'address',
+      reason: 'addressed',
+    });
+  });
+
+  it('lets an alias win over the same text as another participant’s model', async () => {
+    const f = await fixture({
+      config: {
+        ...CONFIG,
+        participants: CONFIG.participants.map((person) =>
+          person.participantId === 'tester' ? { ...person, aliases: ['model-b'] } : person,
+        ),
+      },
+    });
+    await f.send('alias', '@model-b 확인해 줘');
+    await f.meetings.idle(f.sessionId);
+    await f.send('called', 'model-b, 어떻게 생각해?');
+    await f.meetings.idle(f.sessionId);
+    expect(await rounds(f)).toEqual([
+      { kind: 'mention', participantIds: ['tester'] },
+      { kind: 'all', participantIds: ['tester'] },
+    ]);
+  });
+
+  it('ignores a participant’s @mention of a shared model and follows a unique one', async () => {
+    const f = await fixture({
+      reply: (input) =>
+        input.role.name === 'Architect' ? '@model-a and @model-b, please look.' : 'Looking.',
+    });
+    await f.send('c1', 'Review this', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Builder']);
+  });
+});
+
+describe('meeting fallback turns', () => {
+  const duo: MeetingConfig = {
+    version: 1,
+    participants: [
+      { participantId: 'sol', name: '솔', prompt: '', modelProfile: 'model-a' },
+      { participantId: 'luna', name: '루나', aliases: ['달'], prompt: '', modelProfile: 'model-b' },
+    ],
+    secretary: { modelProfile: 'model-b' },
+  };
+  const said = (f: Awaited<ReturnType<typeof fixture>>) => f.seen.map((input) => input.role.name);
+  const reasons = async (f: Awaited<ReturnType<typeof fixture>>) =>
+    (await viewOf(f)).rounds.map((round) => round.selection?.reason);
+
+  it('gives a new question to whoever has not spoken, and a follow-up to the last speaker', async () => {
+    const f = await fixture({ config: duo, selectParticipants: async () => null });
+    for (const [command, text] of [
+      ['dinner', '저녁 메뉴는 뭐가 좋을까?'],
+      ['other', '다른 메뉴는?'],
+      ['why', '왜?'],
+      ['called', '루나 어떻게 생각해?'],
+      ['moon', '달 생각은 어때?'],
+    ])
+      await f.send(command!, text!).then(() => f.meetings.idle(f.sessionId));
+    expect(said(f)).toEqual(['솔', '루나', '루나', '루나', '루나']);
+    expect(await reasons(f)).toEqual([
+      'rotation',
+      'rotation',
+      'recent_speaker',
+      'addressed',
+      'addressed',
+    ]);
+  });
+
+  it('skips who already spoke when the rotation reaches them', async () => {
+    const f = await fixture({ selectParticipants: async () => null });
+    for (const [command, text, to] of [
+      ['first', 'First topic?'],
+      ['second', 'Your view?', 'builder'],
+      ['third', 'Another topic?'],
+      ['fourth', 'Why?'],
+    ])
+      await f.send(command!, text!, to ? [to] : undefined).then(() => f.meetings.idle(f.sessionId));
+    expect(said(f)).toEqual(['Architect', 'Builder', 'Tester', 'Tester']);
+    expect(await reasons(f)).toEqual([
+      'rotation',
+      'composer_recipients',
+      'rotation',
+      'recent_speaker',
+    ]);
+  });
+
+  it('counts a failed answer as a turn so a failing participant does not take every question', async () => {
+    const f = await fixture({
+      selectParticipants: async () => null,
+      onStart: (input) => {
+        if (input.role.name === 'Tester') throw new Error('offline');
+      },
+    });
+    await f.send('first', 'First topic?');
+    await f.meetings.idle(f.sessionId);
+    await f.send('second', 'Tester, what do you think?');
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).rounds[1]!.answers[0]!.status).toBe('failed');
+    await f.send('third', 'Next topic?');
+    await f.meetings.idle(f.sessionId);
+    expect(said(f)).toEqual(['Architect', 'Tester', 'Builder']);
   });
 });
 
