@@ -23,6 +23,7 @@ import {
 import { OVERLAY_SCHEME } from './annotate-overlay.ts';
 import { annotateHandlers, browserHandlers } from './browser-ipc.ts';
 import { BrowserTabs } from './browser-tabs.ts';
+import { commandLineReply } from './command-line.ts';
 import { type DesktopRun, RunSleepBlocker, runRoute, trayRunState } from './lifecycle.ts';
 import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.ts';
 import { installStudioMicrophone } from './microphone.ts';
@@ -43,6 +44,11 @@ import {
 import { hasWindowUnsavedEdits } from './unsaved.ts';
 import { DesktopUpdater } from './updater.ts';
 
+const reply = commandLineReply(process.argv, app.getVersion());
+if (reply !== null) {
+  process.stdout.write(reply);
+  process.exit(0);
+}
 app.setName('Corral');
 withoutPageAddresses(process);
 const dataArg = process.argv.find((arg) => arg.startsWith('--data-dir='))?.slice(11);
