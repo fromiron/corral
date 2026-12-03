@@ -1,5 +1,5 @@
-import type { AutoModelChoice } from '@corral/contracts';
-import type { SessionIntent } from '@corral/core';
+import { type AutoModelChoice, STEER_TEXT_MAX } from '@corral/contracts';
+import { REQUEST_TEXT_MAX, type SessionIntent } from '@corral/core';
 import { autoNotReady, autoReasoningUnsupported } from '../../autoChoice.ts';
 import type { Blocked } from '../../composerIntent.ts';
 import type { ProfileInfo, RoleModel } from '../../useModels.ts';
@@ -27,6 +27,13 @@ export function startItemsOver(
     0,
     draft.references.length + draft.attachments.length + draft.images.length - START_ITEMS_MAX,
   );
+}
+
+/** The text's length against its limit from 90% of it on (features/composer-flow.md); else null. */
+export function requestTextCount(intent: SessionIntent, text: string) {
+  const max = intent === 'steer' ? STEER_TEXT_MAX : REQUEST_TEXT_MAX;
+  if (text.length < max * 0.9) return null;
+  return { length: text.length, max, over: Math.max(0, text.length - max) };
 }
 
 export function composerAvailability({
@@ -59,6 +66,7 @@ export function composerAvailability({
     references: readonly unknown[];
     chips: readonly unknown[];
     missingChips: readonly unknown[];
+    text: string;
   };
   blocked: Blocked;
   steerTarget: string;
@@ -104,6 +112,7 @@ export function composerAvailability({
     blocked !== null ||
     missingChipCount > 0 ||
     startItemsOver(intent, draft) > 0 ||
+    (requestTextCount(intent, draft.text)?.over ?? 0) > 0 ||
     (missingTeam && intent === 'next') ||
     (intent === 'steer' && !steerTarget);
   // Items this intent does not carry share one notice and one wording (#89). Text attachments
