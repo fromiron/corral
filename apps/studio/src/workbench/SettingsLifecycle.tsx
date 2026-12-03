@@ -136,10 +136,12 @@ export function useSettingsTask(target: string) {
   return async <T,>(action: () => Promise<T>, part?: string): Promise<T> => {
     if (!context) return action();
     const name = part ? `${target}:${part}` : target;
-    const value = await context.tasks.run(name, href, action);
-    // The mounted form already shows its result. Retain a receipt only for detached work.
-    if (active.current) context.tasks.dismiss(name);
-    return value;
+    try {
+      return await context.tasks.run(name, href, action);
+    } finally {
+      // The mounted form already shows its result. Retain a receipt only for detached work.
+      if (active.current) context.tasks.dismiss(name);
+    }
   };
 }
 

@@ -860,12 +860,20 @@ export class WorkspaceService implements FileTools {
   async bind(projectId: string, path: string): Promise<BindingView> {
     if (this.binding(projectId))
       throw new WorkspaceError('REVISION_CONFLICT', 'this project already has a folder');
+    if (!isAbsolute(path))
+      throw new WorkspaceError('SCHEMA_INVALID', 'the folder path must be absolute');
     let root: string;
     try {
-      root = await realpath(resolve(path));
-      if (!(await stat(root)).isDirectory()) throw new Error('not a folder');
+      root = await realpath(path);
     } catch {
       throw new WorkspaceError('TARGET_NOT_FOUND', 'that folder does not exist');
+    }
+    if (!(await stat(root)).isDirectory())
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'that path is not a folder');
+    try {
+      await (await opendir(root)).close();
+    } catch {
+      throw new WorkspaceError('CAPABILITY_DENIED', 'Corral cannot read that folder');
     }
     if (root === sep || root === resolve(process.env.HOME ?? '/nonexistent'))
       throw new WorkspaceError(
