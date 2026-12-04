@@ -10,12 +10,12 @@ import type { Palette, SyntaxColor } from './palette.ts';
 
 /** The CSS tokens the editor resolves (theme-colors.ts) for its own colors. */
 export const EDITOR_COLOR_TOKENS = [
-  'surface',
-  'text',
+  'background',
+  'foreground',
   'muted-foreground',
   'primary',
-  'raised',
-  'line',
+  'card',
+  'border',
   'danger',
   'warning',
   'focus-ring',
@@ -99,13 +99,13 @@ export function editorThemeData(
     inherit: true,
     rules: [],
     colors: {
-      'editor.background': colors.surface,
-      'editor.foreground': colors.text,
+      'editor.background': colors.background,
+      'editor.foreground': colors.foreground,
       'editorLineNumber.foreground': colors['muted-foreground'],
-      'editorLineNumber.activeForeground': colors.text,
+      'editorLineNumber.activeForeground': colors.foreground,
       'editorCursor.foreground': colors.primary,
-      'editorWidget.background': colors.raised,
-      'editorWidget.border': colors.line,
+      'editorWidget.background': colors.card,
+      'editorWidget.border': colors.border,
       'editorError.foreground': colors.danger,
       'editorWarning.foreground': colors.warning,
       focusBorder: colors['focus-ring'],
@@ -124,7 +124,7 @@ export function editorThemeData(
 }
 
 /** The CSS tokens the terminal resolves for its own four colors. */
-export const TERMINAL_COLOR_TOKENS = ['surface', 'text', 'primary'] as const;
+export const TERMINAL_COLOR_TOKENS = ['background', 'foreground', 'primary'] as const;
 export type TerminalColors = Record<(typeof TERMINAL_COLOR_TOKENS)[number], string>;
 
 const ANSI = [
@@ -149,10 +149,10 @@ const ANSI = [
 /** Without a named theme xterm keeps its own sixteen colors. */
 export function terminalTheme(colors: TerminalColors, palette: Palette | null): ITheme {
   const theme: ITheme = {
-    background: colors.surface,
-    foreground: colors.text,
+    background: colors.background,
+    foreground: colors.foreground,
     cursor: colors.primary,
-    cursorAccent: colors.surface,
+    cursorAccent: colors.background,
   };
   if (!palette) return theme;
   return {
