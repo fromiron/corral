@@ -1,5 +1,5 @@
 {
-  "piVersion": "1.6.0",
+  "piVersion": "1.8.0",
   "source": "Public Pi tool definition factories; verified by static-tools.test.ts",
   "tools": {
     "read": {

@@ -151,7 +151,7 @@ it('the actual Pi serializer agrees on off, provider default and non-reasoning m
   }
 });
 
-it('a ChatGPT-account GPT-6.2 request carries its level in the configuration update, and a changed one is refused', async () => {
+it('a ChatGPT-account GPT-6.2 request carries its level as the request effort, and a changed one is refused', async () => {
   const token = `test.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'test-account' } })).toString('base64')}.test`;
   for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra']) {
     const sol = builtinModels().getModel('openai-codex', id)!;
@@ -172,14 +172,15 @@ it('a ChatGPT-account GPT-6.2 request carries its level in the configuration upd
       },
     ).result();
     expect(result.errorMessage).toContain('serializer-only');
+    expect(
+      (payload!.input as { type?: string }[]).some((item) => item.type === 'configuration_update'),
+    ).toBe(false);
     expect(verifyReasoningWire(sol, payload, resolution, 4096, 'oauth')).toEqual({
       kind: 'effort',
       value: 'high',
     });
     const changed = structuredClone(payload!);
-    (changed.input as { type: string; reasoning?: { effort: string } }[]).findLast(
-      (item) => item.type === 'configuration_update',
-    )!.reasoning!.effort = 'low';
+    changed.reasoning = { ...(changed.reasoning as object), effort: 'low' };
     expect(() => verifyReasoningWire(sol, changed, resolution, 4096, 'oauth')).toThrow('differs');
     const raised = structuredClone(payload!);
     raised.reasoning = { effort: 'max' };
@@ -217,7 +218,7 @@ it('after a turn at one level, a ChatGPT-account request at another level or at 
     [fallback, { kind: 'omitted', value: null }],
   ] as const) {
     const request = reasoningRequest(sol, {}, resolution);
-    let payload: { input?: { type?: string; reasoning?: { effort?: string } }[] } | undefined;
+    let payload: CodexPayload | undefined;
     const result = await codexStream({ ...request.model, api: 'openai-codex-responses' }, context, {
       ...request.options,
       apiKey: token,
@@ -227,11 +228,61 @@ it('after a turn at one level, a ChatGPT-account request at another level or at 
       },
     }).result();
     expect(result.errorMessage).toContain('serializer-only');
-    const updates = payload!.input!.filter((item) => item.type === 'configuration_update');
-    // The earlier turn's level is replayed only while this request sends one of its own.
-    expect(updates.map((item) => item.reasoning?.effort)).toEqual(
-      resolution.resolved === null ? [] : ['high', 'low'],
-    );
+    // The earlier turn's level stays the request effort; the new level comes as an update.
+    expect(updateEfforts(payload!)).toEqual(resolution.resolved === null ? [] : ['low']);
     expect(verifyReasoningWire(sol, payload, resolution)).toEqual(wire);
+    if (resolution.resolved === null) continue;
+    expect(payload!.reasoning?.effort).toBe('high');
+    const changed = structuredClone(payload!);
+    changed.input!.findLast((item) => item.type === 'configuration_update')!.reasoning!.effort =
+      'high';
+    expect(() => verifyReasoningWire(sol, changed, resolution)).toThrow('differs');
   }
 });
+
+it('a ChatGPT-account request that returns to the first level agrees with its permit', async () => {
+  const token = `test.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'test-account' } })).toString('base64')}.test`;
+  const sol = builtinModels().getModel('openai-codex', 'gpt-6.2-sol')!;
+  const reply = (text: string, level: string) => ({
+    ...fauxAssistantMessage(text),
+    api: sol.api,
+    provider: sol.provider,
+    model: sol.id,
+    providerThinkingLevel: level,
+  });
+  const context = normalizeContext({
+    messages: [
+      { role: 'user', content: 'first', timestamp: 0 },
+      reply('answered first', 'high'),
+      { role: 'user', content: 'second', timestamp: 1 },
+      reply('answered second', 'low'),
+      { role: 'user', content: 'third', timestamp: 2 },
+    ],
+  });
+  const resolution = fixed('high');
+  const request = reasoningRequest(sol, {}, resolution);
+  let payload: CodexPayload | undefined;
+  const result = await codexStream({ ...request.model, api: 'openai-codex-responses' }, context, {
+    ...request.options,
+    apiKey: token,
+    onPayload: (value: unknown) => {
+      payload = value as CodexPayload;
+      throw new Error('serializer-only: do not send');
+    },
+  }).result();
+  expect(result.errorMessage).toContain('serializer-only');
+  expect(payload!.reasoning?.effort).toBe('high');
+  expect(updateEfforts(payload!)).toEqual(['low', 'high']);
+  expect(verifyReasoningWire(sol, payload, resolution)).toEqual({ kind: 'effort', value: 'high' });
+});
+
+type CodexPayload = {
+  reasoning?: { effort?: string };
+  input?: { type?: string; reasoning?: { effort?: string } }[];
+};
+
+function updateEfforts(payload: CodexPayload) {
+  return payload
+    .input!.filter((item) => item.type === 'configuration_update')
+    .map((item) => item.reasoning?.effort);
+}
