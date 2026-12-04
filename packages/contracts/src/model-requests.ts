@@ -97,6 +97,7 @@ export const ModelAttempt = z.strictObject({
       retryAfterMs: count,
       requestId: z.string().nullable(),
       resetAt: z.iso.datetime().optional(),
+      cause: z.enum(['connection_lost', 'no_answer', 'no_response']).optional(),
     })
     .nullable(),
   usage: UsageRecordV2,
