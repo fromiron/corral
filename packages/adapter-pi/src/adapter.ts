@@ -175,6 +175,7 @@ class WorkerExecution {
     } catch (error) {
       throw new Error(
         `the model worker could not start: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
       );
     }
     this.channel.onFrame((raw) => {
