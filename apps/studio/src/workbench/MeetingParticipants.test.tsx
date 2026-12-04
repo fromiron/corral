@@ -12,6 +12,13 @@ vi.mock('./useModels.ts', () => ({
   useModelProfiles: () => [
     { profileId: 'model-a', label: 'OpenAI · Test A' },
     { profileId: 'model-b', label: 'OpenAI · Test B' },
+    {
+      profileId: 'luna',
+      label: 'OpenAI · GPT-6 Luna',
+      modelId: 'gpt-6-luna',
+      modelName: 'GPT-6 Luna',
+    },
+    { profileId: 'flash', label: 'Hive · deepseek-ai/flash', modelId: 'deepseek-ai/flash' },
   ],
 }));
 vi.mock('@corral/react/components', () => ({
@@ -103,4 +110,27 @@ it('shows a participant named after its model once, and a renamed one with its m
   expect(first?.match(/OpenAI · Test A/g)).toHaveLength(1);
   expect(second).toContain('Reviewer');
   expect(second).toContain('OpenAI · Test B');
+});
+
+it('shows a participant that kept its default name once, and a numbered one with its model', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  const named = {
+    ...view,
+    config: {
+      participants: [
+        { participantId: 'p1', name: 'GPT-6 Luna', modelProfile: 'luna' },
+        { participantId: 'p2', name: 'flash', modelProfile: 'flash' },
+        { participantId: 'p3', name: 'GPT-6 Luna (2)', modelProfile: 'luna' },
+      ],
+      secretary: { modelProfile: 'luna' },
+    },
+  } as unknown as MeetingView;
+  act(() => root?.render(<MeetingParticipants view={named} />));
+  expect([...host.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+    'GPT-6 Luna',
+    'flash',
+    'GPT-6 Luna (2)OpenAI · GPT-6 Luna',
+    'secretaryOpenAI · GPT-6 Luna',
+  ]);
 });

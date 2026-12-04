@@ -386,7 +386,7 @@ it('names a participant after its model alone, without the provider', async () =
   const meeting = await submit(f);
   expect(meeting?.participants.map((item) => item.name)).toEqual([
     'GPT-6 Luna',
-    'deepseek-ai/deepseek-v4.1-flash',
+    'deepseek-v4.1-flash',
     'GPT-6 Luna (2)',
   ]);
 });

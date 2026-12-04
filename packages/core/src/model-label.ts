@@ -12,3 +12,8 @@ export const modelShownNames = (model: ShownModel) => [
   model.modelId,
   ...(model.modelName ? [model.modelName] : []),
 ];
+
+export const modelNameAlone = (model: {
+  modelId?: string | undefined;
+  modelName?: string | null | undefined;
+}) => model.modelName ?? model.modelId?.split('/').at(-1);

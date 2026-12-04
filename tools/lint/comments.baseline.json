@@ -710,7 +710,7 @@
     "apps/studio/src/workbench/MeetingDecisions.tsx": 16,
     "apps/studio/src/workbench/MeetingEvidence.tsx": 1,
     "apps/studio/src/workbench/MeetingHandoff.tsx": 13,
-    "apps/studio/src/workbench/MeetingParticipants.tsx": 6,
+    "apps/studio/src/workbench/MeetingParticipants.tsx": 5,
     "apps/studio/src/workbench/MeetingRecords.tsx": 7,
     "apps/studio/src/workbench/MeetingRoundStatus.tsx": 14,
     "apps/studio/src/workbench/MessageBranch.tsx": 1,

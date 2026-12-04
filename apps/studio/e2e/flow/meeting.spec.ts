@@ -174,7 +174,7 @@ test.describe('a meeting in the conversation frame', () => {
     let done = await watch(page, 'meeting-auto');
     await box.press('Enter');
     await expect(box).toHaveValue('');
-    const answer = timeline.getByRole('article', { name: picked.name });
+    const answer = timeline.getByRole('article', { name: picked.name }).last();
     await expect(answer).toContainText('Launch on Tuesday', { timeout: 30_000 });
     await expect
       .poll(async () => (await meeting(page, id)).rounds[1]?.answers[0]?.status, {
@@ -994,7 +994,7 @@ test.describe('V2 a meeting', () => {
       await measureScene(page, SCENE, 'auto-answer', async () => {
         await page.keyboard.press('Enter');
         await expect(box).toHaveValue('');
-        const answer = timeline.getByRole('article', { name: picked.name });
+        const answer = timeline.getByRole('article', { name: picked.name }).last();
         await expect(answer).toContainText('That is my pick.', { timeout: 60_000 });
         await expect
           .poll(async () => (await meeting(page, id)).rounds[1]?.answers[0]?.status, {

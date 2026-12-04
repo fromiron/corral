@@ -1,4 +1,5 @@
 import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
+import { modelNameAlone } from '@corral/core';
 import {
   AgentAvatar,
   Button,
@@ -20,20 +21,23 @@ import { useModelProfiles } from './useModels.ts';
 export function MeetingParticipants({ view }: { view: MeetingView }) {
   const t = useTranslations('Meetings');
   const profiles = useModelProfiles();
-  const label = (profile: string) =>
-    profiles?.find((item) => item.profileId === profile)?.label ?? profile;
+  const model = (profileId: string, name: string) => {
+    const profile = profiles?.find((item) => item.profileId === profileId);
+    const label = profile?.label ?? profileId;
+    return name === label || (profile && name === modelNameAlone(profile)) ? null : label;
+  };
   const people = [
     ...view.config.participants.map((participant) => ({
       id: participant.participantId,
       name: participant.name,
       role: participant.role,
-      model: label(participant.modelProfile),
+      model: model(participant.modelProfile, participant.name),
     })),
     {
       id: SECRETARY_ID,
       name: t('secretary'),
       role: undefined,
-      model: label(view.config.secretary.modelProfile),
+      model: model(view.config.secretary.modelProfile, t('secretary')),
     },
   ];
   return (
@@ -66,12 +70,11 @@ export function MeetingParticipants({ view }: { view: MeetingView }) {
                   <span className="shrink-0 text-caption text-muted-foreground">{person.role}</span>
                 ) : null}
               </span>
-              {/* A participant still named after its model shows that name once. */}
-              {person.model === person.name ? null : (
+              {person.model ? (
                 <span className="col-start-2 wrap-anywhere text-caption text-muted-foreground">
                   {person.model}
                 </span>
-              )}
+              ) : null}
             </li>
           ))}
         </ul>
