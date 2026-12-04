@@ -243,6 +243,19 @@ describe('design guard (Workbench polish P0)', () => {
     expect(local).toEqual([]);
   });
 
+  it("gives a menu row's icon to the kit's icon column, never as the first child of its label", () => {
+    const found = [...text].flatMap(([path, body]) =>
+      kitPath(where(path))
+        ? []
+        : [
+            ...body.matchAll(
+              /<Menu(?:Item|CheckboxItem|RadioItem|SubTrigger)\b(?:[^>{]|\{[^}]*\})*>\s*<([A-Z][A-Za-z0-9]*)\b[^<>]*\/>/g,
+            ),
+          ].map((m) => `${where(path)}: <${m[1]} />`),
+    );
+    expect(found).toEqual([]);
+  });
+
   it('shows status messages with the kit Banner, never a hand-tinted warning box', () => {
     const found = [...text].flatMap(([path, body]) =>
       kitPath(where(path))
@@ -256,6 +269,20 @@ describe('design guard (Workbench polish P0)', () => {
   it('merges the extra type steps as font sizes, not colors', () => {
     expect(cn('text-ui text-muted')).toBe('text-ui text-muted');
     expect(cn('text-xs text-ui')).toBe('text-ui');
+    expect(cn('text-xs text-chat')).toBe('text-chat');
+  });
+
+  it("sets running text in a named reading role, never a heading step's size or leading", () => {
+    const found = [...text]
+      .filter(([path]) => !kitPath(where(path)))
+      .flatMap(([path, body]) =>
+        [
+          ...body.matchAll(
+            /\[--typeset-body(?:-leading)?:(?!var\(--text-(?:reader|chat)(?:--line-height)?\)\])[^\]]*\]/g,
+          ),
+        ].map((match) => `${where(path)}: ${match[0]}`),
+      );
+    expect(found).toEqual([]);
   });
 
   it('hangs every bulleted list: a wrapped item continues under its text, not its bullet', () => {

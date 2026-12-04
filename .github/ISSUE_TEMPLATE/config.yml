@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Quickstart
+    url: https://github.com/fromiron/corral/blob/main/docs/guides/quickstart.md
+    about: From a fresh install to a team run that changes files in a Paddock.
+  - name: Model connections
+    url: https://github.com/fromiron/corral/blob/main/docs/guides/models.md
+    about: Sign in with a subscription, add an API key or use an OpenAI-compatible endpoint.

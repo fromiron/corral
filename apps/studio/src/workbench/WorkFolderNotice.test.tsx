@@ -137,6 +137,30 @@ it('an unlinked folder is an icon button that says the agent cannot read or chan
   }
 });
 
+// workbench.md: while a run's state change has the folder read again, the mark stays where it
+// is, so a pointer resting on it, keyboard focus and an open tooltip are not lost.
+it('keeps the same mark in place while a run state change reads the folder again', async () => {
+  fixture.binding.mockResolvedValue(null);
+  fixture.worktree.mockResolvedValue(null);
+  const { container, render, dispose } = await mount();
+  try {
+    await render('one', 'project', '');
+    const chip = container.querySelector('button');
+    expect(chip?.getAttribute('aria-label')).toBe('agentNoFiles makeCopyThere.');
+    let answer: (value: null) => void = () => {};
+    fixture.binding.mockReturnValue(new Promise<null>((resolve) => (answer = resolve)));
+    await render('one', 'project', 'run_1:running');
+    expect(container.querySelector('button')).toBe(chip);
+    await act(async () => answer(null));
+    expect(container.querySelector('button')).toBe(chip);
+    fixture.binding.mockReturnValue(new Promise<null>(() => {}));
+    await render('two', 'project', 'run_1:running');
+    expect(container.querySelector('button')).toBeNull();
+  } finally {
+    await dispose();
+  }
+});
+
 it('an untrusted folder offers the Paddock setup too, and a trusted folder without a copy offers nothing', async () => {
   fixture.binding.mockResolvedValue({ trusted: false, missing: false });
   fixture.worktree.mockResolvedValue(null);

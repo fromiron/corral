@@ -63,6 +63,8 @@ chmod +x Corral-*-x86_64.AppImage
 
 AppImages need FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it, run the file with `--appimage-extract-and-run`.
 
+Without a desktop session bus, in a container or under `xvfb-run` for example, the app prints repeated `Failed to connect to the bus` lines. They are harmless: Corral works, and only the parts that need the bus, such as the launcher badge, are missing.
+
 ## First steps
 
 1. Open Corral. It starts its own local server, so Node.js is not needed.

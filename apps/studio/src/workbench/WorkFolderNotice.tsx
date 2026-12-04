@@ -14,14 +14,14 @@ export function useFolderAccess(
   revision: string,
 ): FolderAccess {
   const { workspaces, mode, workspaceId } = useServices();
-  const [access, setAccess] = useState<FolderAccess>('unknown');
+  const of = `${mode}\n${workspaceId}\n${projectId}\n${sessionId}`;
+  const [read, setRead] = useState<{ of: string; access: FolderAccess } | null>(null);
   useEffect(() => {
     void revision;
-    void workspaceId;
     let current = true;
     let request = 0;
-    setAccess('unknown');
     if (mode !== 'server' || !workspaces) return;
+    const settle = (access: FolderAccess) => setRead({ of, access });
     const refresh = async () => {
       const version = ++request;
       try {
@@ -31,13 +31,13 @@ export function useFolderAccess(
         ]);
         if (!current || request !== version) return;
         const usable = Boolean(copy && !copy.missing && !copy.removedAt);
-        if (usable) setAccess('copy');
-        else if (!binding) setAccess('unlinked');
-        else if (binding.missing) setAccess('missing');
-        else if (!binding.trusted) setAccess('untrusted');
-        else setAccess('direct');
+        if (usable) settle('copy');
+        else if (!binding) settle('unlinked');
+        else if (binding.missing) settle('missing');
+        else if (!binding.trusted) settle('untrusted');
+        else settle('direct');
       } catch {
-        if (current && request === version) setAccess('unknown');
+        if (current && request === version) settle('unknown');
       }
     };
     void refresh();
@@ -46,8 +46,8 @@ export function useFolderAccess(
       current = false;
       window.removeEventListener(WORKSPACE_CHANGED, refresh);
     };
-  }, [workspaces, mode, workspaceId, sessionId, projectId, revision]);
-  return access;
+  }, [workspaces, mode, of, sessionId, projectId, revision]);
+  return read?.of === of ? read.access : 'unknown';
 }
 
 /**

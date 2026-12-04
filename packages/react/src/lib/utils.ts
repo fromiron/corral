@@ -12,6 +12,7 @@ const twMerge = extendTailwindMerge({
         'text-2xs',
         'text-ui',
         'text-reader',
+        'text-chat',
         'text-display',
         'text-title',
         'text-subtitle',

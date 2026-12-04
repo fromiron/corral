@@ -178,7 +178,7 @@ export function MarkdownAgentImport({
             <p className="text-caption text-muted-foreground">
               {text(
                 'Review the prompt, model and tool translations. Import adds a callable node and a delegation link to this Corral. Save the Corral to use it on the next run.',
-                '프롬프트·모델·도구 변환을 검토하세요. 현재 Corral에 호출형 노드와 위임 연결을 추가합니다. Corral을 저장하면 다음 실행에 적용됩니다.',
+                '프롬프트·모델·도구 변환을 검토하세요. 현재 코랄에 호출형 노드와 위임 연결을 추가합니다. 코랄을 저장하면 다음 실행에 적용됩니다.',
               )}
             </p>
             <label className="flex flex-col gap-1 text-body">
@@ -271,7 +271,7 @@ export function MarkdownAgentImport({
             ) : null}
             {role?.harness ? (
               <p className="text-caption text-muted-foreground">
-                {text('Inherited Harness', '상속할 Harness')}: {role.harness.profileId} · r
+                {text('Inherited Harness', '상속할 하네스')}: {role.harness.profileId} · r
                 {role.harness.revision}
                 {currentHarness?.snapshot
                   ? ` · ${currentHarness.snapshot.policy}`
@@ -281,7 +281,7 @@ export function MarkdownAgentImport({
               <p className="text-caption text-muted-foreground">
                 {text(
                   'No explicit parent Harness. Shell tools require a verified trusted-native Harness selected on the parent.',
-                  '부모에 명시적으로 선택된 Harness가 없습니다. 셸 도구는 부모에게 선택된 trusted-native Harness의 검증이 필요합니다.',
+                  '부모에 명시적으로 선택된 하네스가 없습니다. 셸 도구는 부모에게 선택된 trusted-native 하네스의 검증이 필요합니다.',
                 )}
               </p>
             )}
@@ -442,7 +442,7 @@ export function MarkdownAgentImport({
                 updateSource('');
               }}
             >
-              {text('Add to Corral', 'Corral에 추가')}
+              {text('Add to Corral', '코랄에 추가')}
             </Button>
           </div>
         </DialogContent>

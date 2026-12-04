@@ -1,17 +1,31 @@
-## 변경 요약
+<!--
+Open this pull request against `develop`, not `main`.
+Text inside comment markers like these is hidden once you submit. Delete a section that does not apply.
+-->
 
-관련 명세(`docs/specs/…`):
+## Why
 
-## 테스트 증거
+<!-- The problem this solves and the reasoning the diff cannot show. Link the related issue, e.g. #123. -->
 
-- Red: 실제로 실패한 테스트와 이유
-- Green: 통과시킨 최소 구현
-- 실행하지 못한 테스트와 정확한 이유
+## What changed
 
-## 계약 점검
+<!--
+The behavior after this change, and where a reviewer should start reading.
+Name the spec you changed under docs/specs/, or say that behavior does not change.
+If it touches commands, runs or cancellation, say how it handles a resent command, a cancellation and a late result.
+-->
 
-명령 재전송 / 취소 fence / 늦은 결과 / artifact version / 키·로그 / UI a11y / IME / state subscription.
+## Verification
 
-## 변경 영향
+<!--
+The commands you ran and what they showed, including the test that failed before the change.
+For a visible UI change: before and after screenshots, and keyboard and IME input if you changed text entry.
+What you did not run or could not verify, and why.
+-->
 
-schema migration, API compat, dependency lock, source license, screenshot/trace(필요한 경우).
+## Checklist
+
+- [ ] Behavior changes are written in the spec under `docs/specs/`, or nothing changes behavior.
+- [ ] Changes to stored data, the API or the contracts are described above, with what happens to existing data.
+- [ ] Code copied from another project keeps its license notice.
+- [ ] No API keys, tokens, local paths or conversation text in the code, logs, screenshots or this description.

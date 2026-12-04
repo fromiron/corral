@@ -580,7 +580,7 @@ describe('team editor', () => {
       </IntlProvider>,
     );
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '공통 Outrider 추가' }));
+    await user.click(screen.getByRole('button', { name: '공통 아웃라이더 추가' }));
     expect(screen.getByRole('radio', { name: '팀 전체' })).toHaveAttribute('aria-checked', 'true');
     await waitFor(() => expect(screen.getByText('팀의 질문 한도가 0입니다.')).toBeVisible());
     await user.click(screen.getByRole('radio', { name: '직접 선택' }));

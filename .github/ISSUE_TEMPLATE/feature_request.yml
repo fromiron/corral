@@ -1,0 +1,22 @@
+name: Feature request
+description: Describe a problem in your work that Corral could solve.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way? Describe the situation before any solution.
+      placeholder: When a run fails halfway through a long team, I have to …
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: How Corral could solve it, if you have an idea. A rough sketch is enough.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do now
+      description: The workaround you use today, or other approaches you considered.

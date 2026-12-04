@@ -625,7 +625,7 @@ it.each(['en', 'ko'] as const)(
         </IntlProvider>,
       ),
     );
-    expect(container.textContent).toContain('Outrider');
+    expect(container.textContent).toContain(locale === 'ko' ? '아웃라이더' : 'Outrider');
     expect(container.textContent).not.toContain('Advisor');
   },
 );
