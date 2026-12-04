@@ -295,6 +295,9 @@
       "includes": ["**/test/**", "**/*.test.ts", "**/*.test.tsx"],
       "linter": {
         "rules": {
+          "correctness": {
+            "noComponentHookFactories": "off"
+          },
           "suspicious": {
             "noExplicitAny": "off"
           }
@@ -302,6 +305,11 @@
       }
     }
   ],
+  "markdown": {
+    "formatter": {
+      "enabled": false
+    }
+  },
   "css": {
     "parser": {
       "tailwindDirectives": true

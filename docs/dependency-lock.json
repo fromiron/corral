@@ -1,17 +1,17 @@
 {
-  "generatedAt": "2026-12-04T06:43:13.124Z",
-  "node": "v26.13.1",
+  "generatedAt": "2026-12-04T07:05:07.460Z",
+  "node": "v26.14.0",
   "packageManager": "pnpm@10.34.9",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
   "dependencies": [
     {
       "name": "@axe-core/playwright",
-      "version": "4.14.0",
+      "version": "4.14.1",
       "license": "MPL-2.0",
-      "integrity": "sha512-SGUhG5PIHd2eMdpgBF2PyQLOhX+qyDR2PT4cmoS4Qk2ak+jX/rrSvst9l0PGv5WTHolKpUMvVmoHpr4cZgf1RQ==",
-      "published": "2026-10-15T13:33:17.706Z",
+      "integrity": "sha512-cSN1ijrWLnlOof22sPN4RtWGSoPpt7GzOVyOKomyhnPsy1fPNoRdBiJAUziuCRs8KoK50kKufiMUFt7itAuwOg==",
+      "published": "2026-11-24T15:59:38.852Z",
       "repository": "git+https://github.com/dequelabs/axe-core-npm.git",
-      "gitHead": "2375f7f5523a2accaeef91a3cb12e30a46e7fbea",
+      "gitHead": "722c21c130c574ad0aa52b27dc8eef12f03c89cd",
       "engines": {
         "node": ">=22.12.0"
       },
@@ -48,12 +48,12 @@
     },
     {
       "name": "@biomejs/biome",
-      "version": "2.5.15",
+      "version": "2.6.10",
       "license": "MIT OR Apache-2.0",
-      "integrity": "sha512-WZTW4slm/pdkh92K6t/3aEN++44JD1PQ7squ7RCMLI1flHGl43DVOIGXvCjHiZgBMO1V4uYxoFNtqrIA4qGuIQ==",
-      "published": "2026-09-30T15:23:18.673Z",
+      "integrity": "sha512-cpdkEmVimYKUOu9GtaDQs7HEPLknqyfBzlBONfkI05VGR7WkL0kTdQ9Fy/dl7S7Do8KDE3dxO7BJx4teWQRwoQ==",
+      "published": "2026-12-03T09:22:10.052Z",
       "repository": "git+https://github.com/biomejs/biome.git",
-      "gitHead": "0b4c11f553a7e702f9851af139662e1de45dc131",
+      "gitHead": "2bd04a2562b4930613dfdf6e394454fb67619f7a",
       "engines": {
         "node": ">=14.21.3"
       },
@@ -216,10 +216,10 @@
     },
     {
       "name": "@langchain/core",
-      "version": "1.4.1",
+      "version": "1.5.2",
       "license": "MIT",
-      "integrity": "sha512-dHY2boSPhbOrguEcFxhR+uPjI21pKiuLO19Q4Wa5wbAPPa9pGr6vaSXM9iDyRbZfI+coadeH6fMWTMdplgszJg==",
-      "published": "2026-11-13T18:28:47.082Z",
+      "integrity": "sha512-qWVSMSnLu/7VQP0vqGCO+rj62LYONOZw1Yhy7pfN7WTOhyx827FSANvexFYQs64Cq8j2dQg8GiGHcBKpnrrB2w==",
+      "published": "2026-12-03T18:51:25.152Z",
       "repository": "git+ssh://git@github.com/langchain-ai/langchainjs.git",
       "gitHead": null,
       "engines": {
@@ -234,10 +234,10 @@
     },
     {
       "name": "@langchain/langgraph",
-      "version": "1.7.5",
+      "version": "1.7.7",
       "license": "MIT",
-      "integrity": "sha512-HeT0O1aOrOIUXLEER5uEvb4HjuYhYOfLKr2vid2HR+NjRVsHnhTfF+wZdzARTBYvWmP83xJx6ItQOPFN3KcfuQ==",
-      "published": "2026-11-17T00:24:56.010Z",
+      "integrity": "sha512-Ld4LddzssjOSQ5YCccRpToj220fY5OftDa/NRTgZpcJD+8OC5KN3hcy1E5/oZgO9CemH6SHB1Ni5HQGIeX2m1Q==",
+      "published": "2026-12-03T03:52:13.431Z",
       "repository": "git+ssh://git@github.com/langchain-ai/langgraphjs.git",
       "gitHead": null,
       "engines": {
@@ -272,10 +272,10 @@
     },
     {
       "name": "@pierre/diffs",
-      "version": "1.6.4",
+      "version": "1.7.2",
       "license": "apache-2.0",
-      "integrity": "sha512-RsKoruCOp50qaDM3a7BQan5K77xMkGWT1NF01fiYP1PfT3v4CvIjwytNk5WjZG0BesBkMOP2UbrBIDigB1k0ug==",
-      "published": "2026-11-04T00:39:01.020Z",
+      "integrity": "sha512-zMYTBWK4srIYKoKMTSwCVWxbgpJT8UXJ2v5ONTXBbzDSDYpOCpgqfoyQexDWo6FH9RDicZvkeZwIbiTrBBSJ2Q==",
+      "published": "2026-11-26T02:17:46.345Z",
       "repository": "https://github.com/pierrecomputer/pierre",
       "gitHead": null,
       "engines": null,
@@ -307,12 +307,12 @@
     },
     {
       "name": "@playwright/test",
-      "version": "1.65.1",
+      "version": "1.65.2",
       "license": "Apache-2.0",
-      "integrity": "sha512-y+NCIRm2LvY4slUVWvGh1nujJ8RF/hEisIsq2mtUPgdQC4L701bq5hZGMhrpeXjACvwvO9tj5dJqhvM6TP9lbw==",
-      "published": "2026-11-13T21:12:37.610Z",
+      "integrity": "sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg==",
+      "published": "2026-12-01T17:55:19.157Z",
       "repository": "git+https://github.com/microsoft/playwright.git",
-      "gitHead": "bbd948344ea9a60bf1e6f125c02ca99b2b51593b",
+      "gitHead": "be480cb5adbb37990e8c7042025ae2dedfdc330a",
       "engines": {
         "node": ">=20"
       },
@@ -438,10 +438,10 @@
     },
     {
       "name": "@tanstack/react-virtual",
-      "version": "3.14.26",
+      "version": "3.14.32",
       "license": "MIT",
-      "integrity": "sha512-HUDlfsrYH6ko5xH56L62Mcl/uzT+AGVNMHFuDNqDJMdZWc1AQa2oeVKNUvZ/RWBZQ4TYtyQerFrNvLnp39h65A==",
-      "published": "2026-11-03T15:39:43.463Z",
+      "integrity": "sha512-ptjGbGvyEm8zhdO8gdqLIz7QsS6cbWy5TRd6mhmir+U64Ka8NHa1qb6s6DSe97y/2eaU7WOxTA64DiooomXDbw==",
+      "published": "2026-12-03T14:03:06.919Z",
       "repository": "git+https://github.com/TanStack/virtual.git",
       "gitHead": null,
       "engines": null,
@@ -502,12 +502,12 @@
     },
     {
       "name": "@testing-library/user-event",
-      "version": "14.6.12",
+      "version": "14.6.14",
       "license": "MIT",
-      "integrity": "sha512-8yQV8v+eToBhsUO4oYrZY7fzhpTEMZx4IDx0/iuER/x0Xuy0NdqQOhsaaUNlvXE03N7vQ+4RCXUieKC0NJty9w==",
-      "published": "2026-11-16T02:31:48.155Z",
+      "integrity": "sha512-N2IuJHrFLa4uEpVzOqMjwoFJ26PLjbEZnX+8ogaDKRcKyKGb5WviZW4IZ1zOQZJzIZGpB0ESkG4QTjJ4ViiYtA==",
+      "published": "2026-12-02T03:04:57.204Z",
       "repository": "git+https://github.com/testing-library/user-event.git",
-      "gitHead": "930fb1ee1a6ccb2a492bfd3f790b60619af9d872",
+      "gitHead": "b2f19676c975a0dfcbad3b6a12dc7bc5cfaa5d41",
       "engines": {
         "npm": ">=6",
         "node": ">=12"
@@ -537,10 +537,10 @@
     },
     {
       "name": "@types/node",
-      "version": "26.6.6",
+      "version": "26.6.11",
       "license": "MIT",
-      "integrity": "sha512-MzQj+8Kx3XI40OmUAE6Qoh58ZMNstNNMwn2nfd3qWsfe7nDNSqJNzes4njhz6AHwrSHOffSLwXU6yb474Q4aog==",
-      "published": "2026-10-28T18:36:36.455Z",
+      "integrity": "sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==",
+      "published": "2026-11-26T00:49:59.710Z",
       "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped.git",
       "gitHead": null,
       "engines": null,
@@ -575,10 +575,10 @@
     },
     {
       "name": "@types/react",
-      "version": "19.3.0",
+      "version": "19.3.3",
       "license": "MIT",
-      "integrity": "sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==",
-      "published": "2026-09-09T18:08:49.750Z",
+      "integrity": "sha512-K8uWpJc4teiuOPdiP1umjeA9rGMgVPiXuoL66fcS1QlwBT1WMqY8PORmub9FadopIs+RCW6siYEs7Lpq+vDlog==",
+      "published": "2026-11-25T14:37:51.670Z",
       "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped.git",
       "gitHead": null,
       "engines": null,
@@ -639,12 +639,12 @@
     },
     {
       "name": "@vitejs/plugin-react",
-      "version": "6.3.0",
+      "version": "6.3.1",
       "license": "MIT",
-      "integrity": "sha512-H9E955aVvD2F4zNHCw4eIZbIfF6xKldlh7MNu+hSU7xwQzh65lI/N+CJWqmfhi0PEjDXIt/H7T7J/4wU63KJiw==",
-      "published": "2026-11-09T06:12:31.033Z",
+      "integrity": "sha512-kYc/mQZ8hnpFXNJXdrbm6kUbLya+V+Q5o3V2j06tR+4lVSyY9Pgx0eBw+eYTVseNUiMY2hr/3PM/EHVOYNKuHw==",
+      "published": "2026-12-02T07:43:16.887Z",
       "repository": "git+https://github.com/vitejs/vite-plugin-react.git",
-      "gitHead": "0e95069a8f90489da74371c9ad35dfc619c1b72e",
+      "gitHead": "03aa88262b1f54e180b08880221e61fd2c8b2a82",
       "engines": {
         "node": "^20.19.0 || >=22.12.0"
       },
@@ -662,15 +662,15 @@
     },
     {
       "name": "@vitest/browser",
-      "version": "5.1.1",
+      "version": "5.1.2",
       "license": "MIT",
-      "integrity": "sha512-xxWAtzfr7tuRXtKLdyCY1hWEP74oLeb7hrGMFcoFBOTsvJnl5bmeQ9W2Wzzh8IJN1gHYp1eIRaduP/WHn+jUcA==",
-      "published": "2026-11-18T07:35:46.107Z",
+      "integrity": "sha512-UvTlIB4osaz0vknd6wLEs8EOC2HVQ2XdzN8FFzXQTHfOpzEjWYMHtSYQpLstJkipMrr+XoqJyys44J9TgFNiXA==",
+      "published": "2026-11-25T11:50:56.523Z",
       "repository": "git+https://github.com/vitest-dev/vitest.git",
       "gitHead": null,
       "engines": null,
       "peerDependencies": {
-        "vitest": "5.1.1"
+        "vitest": "5.1.2"
       },
       "scope": "development",
       "usedBy": [
@@ -680,15 +680,15 @@
     },
     {
       "name": "@vitest/browser-playwright",
-      "version": "5.1.1",
+      "version": "5.1.2",
       "license": "MIT",
-      "integrity": "sha512-GYitBgjG7/+TkhkFXiPEYvEV1DtvwIVuFi5Jg0QUC6RK7Dt9pCMlI0W5WmKs8FFU7TBq3mc7VIg4oq6cDyzzgA==",
-      "published": "2026-11-18T07:35:39.300Z",
+      "integrity": "sha512-fwkxsv+FGONg0liOTRJ0zEvxf0phquLCshOM3Ufg3o/zAvb/5bN3GPT0Y/pcx6V3+skbDF7FZu++yaOChFQIjA==",
+      "published": "2026-11-25T11:50:56.170Z",
       "repository": "git+https://github.com/vitest-dev/vitest.git",
       "gitHead": null,
       "engines": null,
       "peerDependencies": {
-        "vitest": "5.1.1",
+        "vitest": "5.1.2",
         "playwright": "*"
       },
       "scope": "development",
@@ -861,10 +861,10 @@
     },
     {
       "name": "fast-check",
-      "version": "4.10.2",
+      "version": "4.11.0",
       "license": "MIT",
-      "integrity": "sha512-iK2f+YrcmoeGqk6fA0ea2bptcu/itMIm4NfEozq6N25+aG6h7s5HZbB/k1aV7b5w5sFLMCbbtRUsTVR+BgC3xw==",
-      "published": "2026-09-19T19:34:54.991Z",
+      "integrity": "sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA==",
+      "published": "2026-11-21T22:44:30.307Z",
       "repository": "git+https://github.com/dubzzz/fast-check.git",
       "gitHead": null,
       "engines": {
@@ -994,12 +994,12 @@
     },
     {
       "name": "playwright",
-      "version": "1.65.1",
+      "version": "1.65.2",
       "license": "Apache-2.0",
-      "integrity": "sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==",
-      "published": "2026-11-13T21:15:10.738Z",
+      "integrity": "sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==",
+      "published": "2026-12-01T17:53:45.463Z",
       "repository": "git+https://github.com/microsoft/playwright.git",
-      "gitHead": "bbd948344ea9a60bf1e6f125c02ca99b2b51593b",
+      "gitHead": "be480cb5adbb37990e8c7042025ae2dedfdc330a",
       "engines": {
         "node": ">=20"
       },
@@ -1012,12 +1012,12 @@
     },
     {
       "name": "playwright-core",
-      "version": "1.65.1",
+      "version": "1.65.2",
       "license": "Apache-2.0",
-      "integrity": "sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==",
-      "published": "2026-11-13T21:36:08.743Z",
+      "integrity": "sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==",
+      "published": "2026-12-01T18:46:17.480Z",
       "repository": "git+https://github.com/microsoft/playwright.git",
-      "gitHead": "bbd948344ea9a60bf1e6f125c02ca99b2b51593b",
+      "gitHead": "be480cb5adbb37990e8c7042025ae2dedfdc330a",
       "engines": {
         "node": ">=20"
       },
@@ -1166,10 +1166,10 @@
     },
     {
       "name": "tailwind-merge",
-      "version": "3.7.0",
+      "version": "3.7.3",
       "license": "MIT",
-      "integrity": "sha512-XPPUyAc+cvspz3lHTcR/QgPfW2A0lv/xQNIjX3HGhLR+Nq2lHaLq5MtTesHn8GUr3W3DguT2KT5x3NVgRtYwmA==",
-      "published": "2026-09-12T20:10:15.257Z",
+      "integrity": "sha512-mso1nJGehpi+6B8vjy21KqSBRiH07O2gTohSaf7TjbNTYRtT8CHqKJ+6IykDEhfE8e1UpKX7Cx5WjL3QI7jbrQ==",
+      "published": "2026-12-01T22:37:40.578Z",
       "repository": "https://github.com/dcastil/tailwind-merge.git",
       "gitHead": null,
       "engines": null,
@@ -1250,10 +1250,10 @@
     },
     {
       "name": "vite",
-      "version": "8.3.8",
+      "version": "8.4.1",
       "license": "MIT",
-      "integrity": "sha512-LzOn3h9rG/0vhLdXrV4yJ4QFA9eEoqCl+Yx+kGJd7aB9w6nfNgVHKSYwLPZUHrz4ZGa+t+kXjV9itvcHDLQouA==",
-      "published": "2026-11-11T02:49:46.387Z",
+      "integrity": "sha512-2bl8n3+GkKBKQQR8CZC+t+3NvjWCBNh9S0Dbfu7hr7+Jjeg71jcZk7uKF6mo8GZXjIws+Nl6jhvAfHUO320VuQ==",
+      "published": "2026-12-02T03:26:07.850Z",
       "repository": "git+https://github.com/vitejs/vite.git",
       "gitHead": null,
       "engines": {
@@ -1281,10 +1281,10 @@
     },
     {
       "name": "vitest",
-      "version": "5.1.1",
+      "version": "5.1.2",
       "license": "MIT",
-      "integrity": "sha512-trVmzUFOSraCZcI3uZIMD5FqBh4atFkC/XuJP/IU7qtyQay0FCs3Ia+0QiQ2JJwGyWG/xrcBoJNel2+O7kEZ0g==",
-      "published": "2026-11-18T07:35:25.218Z",
+      "integrity": "sha512-VIa2wXV208WraXUbzH+dQUrGcFpPuaiRA8HlhXS8R6/sy9cynw6OMqGj8fmAlH1hot7huTCtWUE14+FdXU3eLw==",
+      "published": "2026-11-25T11:52:10.118Z",
       "repository": "git+https://github.com/vitest-dev/vitest.git",
       "gitHead": null,
       "engines": {
@@ -1294,14 +1294,14 @@
         "vite": "^6.4.0 || ^7.0.0 || ^8.0.0",
         "jsdom": "*",
         "happy-dom": "*",
-        "@vitest/ui": "5.1.1",
+        "@vitest/ui": "5.1.2",
         "@types/node": "^22.0.0 || >=24.0.0",
         "@edge-runtime/vm": "*",
         "@opentelemetry/api": "^1.9.0",
-        "@vitest/coverage-v8": "5.1.1",
-        "@vitest/browser-preview": "5.1.1",
-        "@vitest/coverage-istanbul": "5.1.1",
-        "@vitest/browser-playwright": "5.1.1",
+        "@vitest/coverage-v8": "5.1.2",
+        "@vitest/browser-preview": "5.1.2",
+        "@vitest/coverage-istanbul": "5.1.2",
+        "@vitest/browser-playwright": "5.1.2",
         "@vitest/browser-webdriverio": "^5.0.0-beta.5 || >=5.0.0"
       },
       "scope": "development",
@@ -1313,10 +1313,10 @@
     },
     {
       "name": "vscode-languageserver-protocol",
-      "version": "3.18.5",
+      "version": "3.18.7",
       "license": "MIT",
-      "integrity": "sha512-FW4fBMzZ99N8xeob4py0l050wgCoRgTpEq5Xcsb9lM1bc29UKGR/wSV+4knaqFxssFHajy7OzNiKP/m3U1ZEuA==",
-      "published": "2026-10-22T07:46:17.015Z",
+      "integrity": "sha512-5oItSZDTTehe0zXzwJCFUMso6RfUb2FWVTFfQxAesV3nTbkY1hjW3O6q8872M9TACEXFcALaU5xU37sGudYI8g==",
+      "published": "2026-11-26T15:06:56.851Z",
       "repository": "git+https://github.com/Microsoft/vscode-languageserver-node.git",
       "gitHead": null,
       "engines": null,
@@ -1328,12 +1328,12 @@
     },
     {
       "name": "ws",
-      "version": "8.23.0",
+      "version": "8.23.1",
       "license": "MIT",
-      "integrity": "sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==",
-      "published": "2026-11-12T21:39:13.861Z",
+      "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==",
+      "published": "2026-11-27T18:19:04.388Z",
       "repository": "git+https://github.com/websockets/ws.git",
-      "gitHead": "d3872194f8f82e30732e6fbd89ea8cd4014b3474",
+      "gitHead": "321d47c8ff234a400b55ec606b8aed589328e24b",
       "engines": {
         "node": ">=10.0.0"
       },
@@ -1395,9 +1395,9 @@
   "reviewedSources": [
     {
       "name": "@pierre/diffs",
-      "version": "1.6.4",
+      "version": "1.7.2",
       "repository": "https://github.com/pierrecomputer/pierre",
-      "source": "https://github.com/pierrecomputer/pierre/releases/tag/diffs-v1.6.4 — official release and repository; npm package omits repository metadata."
+      "source": "https://github.com/pierrecomputer/pierre/releases/tag/diffs-v1.7.2 — official release and repository; npm package omits repository metadata."
     }
   ],
   "reviewedPrereleases": [

@@ -14,12 +14,12 @@
   },
   "devDependencies": {
     "@corral/server": "workspace:*",
-    "@playwright/test": "1.65.1",
-    "@types/node": "26.6.6",
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
     "electron": "44.12.1",
     "electron-builder": "26.18.0",
     "typescript": "6.0.3",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   },
   "build": {
     "appId": "app.corral.desktop",

@@ -88,7 +88,7 @@ The [quickstart](docs/guides/quickstart.md) walks through each step.
 
 You need:
 
-- **Node 26.13.1 or a later 26.x.** CI uses the version in [`.node-version`](.node-version). With [fnm](https://github.com/Schniz/fnm), run `fnm install` and then `fnm use` in the repository; both read that file. With [nvm](https://github.com/nvm-sh/nvm), run `nvm install 26.13.1`.
+- **Node 26.14.0 or a later 26.x.** CI uses the version in [`.node-version`](.node-version). With [fnm](https://github.com/Schniz/fnm), run `fnm install` and then `fnm use` in the repository; both read that file. With [nvm](https://github.com/nvm-sh/nvm), run `nvm install 26.14.0`.
 - **pnpm 10.34.9.** Node 26 does not include Corepack, so install it with `npm install -g pnpm@10.34.9`.
 - **On Linux, Python 3, `make` and a C++ compiler** such as `g++`. The terminal package `node-pty` has no prebuilt Linux binary, so `pnpm install` compiles it with node-gyp. Windows and macOS use its prebuilt binaries. If `pnpm install` stops at `node-pty`, install these tools and run it again; until it finishes, `pnpm dev` fails with `vite: not found`.
 - **A Rust toolchain (`cargo`)** for the desktop package only.
