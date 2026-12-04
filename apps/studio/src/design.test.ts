@@ -243,6 +243,17 @@ describe('design guard (Workbench polish P0)', () => {
     expect(local).toEqual([]);
   });
 
+  it("gives a menu row's icon to the kit's icon column, never as the first child of its label", () => {
+    const found = [...text].flatMap(([path, body]) =>
+      kitPath(where(path))
+        ? []
+        : [...body.matchAll(/<MenuItem\b(?:[^>{]|\{[^}]*\})*>\s*<([A-Z][A-Za-z]*)\s*\/>/g)].map(
+            (m) => `${where(path)}: <${m[1]} />`,
+          ),
+    );
+    expect(found).toEqual([]);
+  });
+
   it('shows status messages with the kit Banner, never a hand-tinted warning box', () => {
     const found = [...text].flatMap(([path, body]) =>
       kitPath(where(path))
