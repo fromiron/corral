@@ -56,7 +56,9 @@ describe('the execution tree that picks whom to instruct', () => {
       const status = advisor.querySelector('[data-presence-label="execution:advisor_1"]');
       expect(status?.textContent).toBeTruthy();
       expect(
-        screen.getByRole('treeitem', { name: `Outrider: ${status?.textContent}` }),
+        screen.getByRole('treeitem', {
+          name: `${locale === 'en' ? 'Outrider' : '아웃라이더'}: ${status?.textContent}`,
+        }),
       ).toContainElement(advisor);
       const worker = screen.getByTestId('execution-impl_1');
       const pick = within(worker).getAllByRole('button')[0];

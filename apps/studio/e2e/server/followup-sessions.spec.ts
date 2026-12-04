@@ -187,7 +187,7 @@ for (const locale of ['en', 'ko'] as const) {
           files.getByText(
             locale === 'en'
               ? 'Read-only: this conversation has no Paddock.'
-              : 'Paddock이 없어 읽기 전용입니다.',
+              : '패독이 없어 읽기 전용입니다.',
           ),
         ).toBeVisible();
         // A source-folder file opens read-only as its own 문서 tab.

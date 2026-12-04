@@ -14,7 +14,7 @@ import {
   WIDE,
 } from './sessionShell.fixture.tsx';
 
-// The 팀 그래프 tab (features/session-panel.md 탭, 여는 길, 주소와 기억): "Corral 설계 열기" opens the
+// The 팀 그래프 tab (features/session-panel.md 탭, 여는 길, 주소와 기억): "코랄 설계 열기" opens the
 // team's graph in the panel, one tab per team named by the team; `panel=graph&corral=…` names it;
 // a restored one whose team the project no longer has is dropped. The route and dock open
 // the same team's editor, including its last-used view.
@@ -113,7 +113,7 @@ async function editTeam() {
   await press(row());
 }
 
-it('패널이 닫힘이다 → 더 보기 메뉴의 "Corral 설계 열기" → 패널이 열리고 팀 이름의 팀 그래프 탭이 선택되며 주소는 panel=graph&corral=…이다; 다시 열면 새 탭 없이 그 탭을 고른다', async () => {
+it('패널이 닫힘이다 → 더 보기 메뉴의 "코랄 설계 열기" → 패널이 열리고 팀 이름의 팀 그래프 탭이 선택되며 주소는 panel=graph&corral=…이다; 다시 열면 새 탭 없이 그 탭을 고른다', async () => {
   const world = await serverWorld();
   const shell = await open(world, `/sessions/${world.sessionId}`);
   await settle(20);

@@ -56,7 +56,9 @@ it.each(['en', 'ko'] as const)(
     const node = screen.getByRole('combobox', { name: text.SettingsPatch.node });
     const options = [...node.querySelectorAll('option')];
     const outrider = options.find((option) => option.value === advisorNodeId({ session: true }));
-    expect(outrider?.textContent).toBe(`Outrider · ${advisorNodeId({ session: true })}`);
+    expect(outrider?.textContent).toBe(
+      `${text.Advice.advisor} · ${advisorNodeId({ session: true })}`,
+    );
     expect(options.map((option) => option.textContent).join('\n')).not.toContain('Advisor');
   },
 );

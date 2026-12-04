@@ -204,7 +204,7 @@ it('names the advisor a conversation adds by the one word, once, in its step', a
   const f = await show(start(true), { session: true, locale: 'ko' });
   await openLog(f.container);
   const step = f.container.querySelector('[data-advice-line]')?.closest('.turn-process-row');
-  expect(step?.textContent?.split('Outrider')).toHaveLength(2);
+  expect(step?.textContent?.split('아웃라이더')).toHaveLength(2);
   expect(step?.textContent).not.toContain('session_advisor');
 });
 

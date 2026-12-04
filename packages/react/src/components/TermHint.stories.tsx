@@ -106,7 +106,7 @@ export const OpenKorean: Story = {
     </IntlProvider>
   ),
   play: async ({ canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Corral 설명' }));
+    await userEvent.click(within(canvasElement).getByRole('button', { name: '코랄 설명' }));
     await waitFor(() =>
       expect(document.querySelector('[data-term-popup] [data-term-meaning]')).toHaveTextContent(
         koMessages.Terms.corral.meaning,
