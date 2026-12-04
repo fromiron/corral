@@ -992,8 +992,8 @@ describe('session row presence', () => {
 
 // jsdom has no layout. Until the last row is mounted the guide is the submenu's
 // left border: its length is the ul height, clipped by the wrapper's animated
-// height. Once that row is mounted, the border stops and a stem of the same
-// colour ends at the guide line's middle, with one elbow into that row only.
+// height. Once that row is mounted, the border stops and one stroke of the same
+// colour runs down to the guide line's middle and rounds into that row only.
 // A row's box is the absolute top/height the virtual list writes. Guide-line
 // offsets are that row's own layout (title padding and leading, or the centered
 // empty line), which the test supplies through offset* and the guide must read.
@@ -1123,10 +1123,9 @@ function readGuide(row: HTMLElement) {
   const submenu = row.querySelector<HTMLElement>('[data-sidebar="menu-sub"]');
   if (!button || !submenu) throw new Error('Missing project guide');
   const origin = px(row.style.top) + button.offsetHeight;
-  const stem = submenu.querySelector<HTMLElement>('[data-sidebar="menu-guide-stem"]');
-  const elbow = submenu.querySelector<HTMLElement>('[data-sidebar="menu-guide-elbow"]');
+  const turn = submenu.querySelector<HTMLElement>('[data-sidebar="menu-guide"]');
   const ulHeight = px(submenu.style.height);
-  const drawn = stem ? px(stem.style.top) + px(stem.style.height) : ulHeight;
+  const drawn = turn ? px(turn.style.height) : ulHeight;
   const clip = submenu.parentElement?.style.height ?? '';
   const wrapperHeight = clip.endsWith('px') ? px(clip) : drawn;
   const rows = submenuRows(submenu);
@@ -1137,8 +1136,7 @@ function readGuide(row: HTMLElement) {
   return {
     origin,
     submenu,
-    stem,
-    elbow,
+    turn,
     rows,
     last: rows.at(-1) ?? null,
     drawn,
@@ -1153,37 +1151,44 @@ function expectElbow(row: HTMLElement, compact: boolean, kind: 'session' | 'empt
   const guide = readGuide(row);
   const layout = guideLayout(compact);
   const last = guide.last;
-  if (!last || !guide.elbow || !guide.stem) throw new Error(`Missing ${kind} guide elbow`);
+  if (!last || !guide.turn) throw new Error(`Missing ${kind} guide turn`);
   const middleInRow = kind === 'session' ? layout.sessionMiddle : px(last.style.height) / 2;
   const titleMiddle = guide.origin + px(last.style.top) + middleInRow;
-  // The stem's own length, not the submenu box: the line stops at the title
-  // middle even while a collapse tween is still clipping it.
-  expect(guide.origin + guide.drawn).toBe(titleMiddle);
+  // The stroke's own length, not the submenu box: the line stops at the title
+  // middle even while a collapse tween is still clipping it. Its last pixel row
+  // is a whole one, so it lies within half a pixel of that middle.
+  const strokeMiddle = guide.origin + guide.drawn - 0.5;
+  expect(Number.isInteger(guide.drawn)).toBe(true);
+  expect(Math.abs(strokeMiddle - titleMiddle)).toBeLessThanOrEqual(0.5);
   expect(titleMiddle).not.toBe(guide.lastBottom);
   if (kind === 'session') {
     expect(titleMiddle).not.toBe(guide.origin + px(last.style.top) + px(last.style.height) / 2);
   }
   expect(guide.submenu.className).toContain('border-transparent');
   expect(guide.submenu.className).not.toContain('border-border');
-  expect(guide.stem.className).toContain('bg-border');
-  expect(guide.stem.style.width).toBe('1px');
-  expect(guide.elbow.className).toContain('bg-border');
-  expect(guide.elbow.style.height).toBe('1px');
-  expect(guide.elbow.style.transform).toContain('translateY(-50%)');
-  expect(guide.origin + px(guide.elbow.style.top)).toBe(titleMiddle);
-  // The stroke meets the stem and stops at the row edge, short of the icon
-  // or the empty line (another 0.5rem of padding inside the row). The active
-  // and hover fills are the button box, which starts at that edge.
-  const elbowEnd = px(guide.elbow.style.left) + px(guide.elbow.style.width);
-  expect(elbowEnd).toBe(last.offsetLeft);
-  expect(px(guide.elbow.style.width)).toBeGreaterThan(1);
-  expect(elbowEnd).toBeLessThan(last.offsetLeft + 8);
+  // One box draws the line and its turn: its left and bottom edges, joined by
+  // the control radius, with no second piece to leave a seam.
+  const strokes = guide.turn.className.split(' ');
+  expect(strokes).toEqual(expect.arrayContaining(['border-l', 'border-b', 'border-border']));
+  expect(strokes).toContain('rounded-bl-lg');
+  expect(guide.turn.children).toHaveLength(0);
+  expect(guide.turn.style.transform).toBe('');
+  expect(px(guide.turn.style.top)).toBe(0);
+  // The stroke starts on the submenu's own border and stops at the row edge,
+  // short of the icon or the empty line (another 0.5rem of padding inside the
+  // row). The active and hover fills are the button box, which starts at that
+  // edge.
+  expect(px(guide.turn.style.left)).toBe(-1);
+  const turnEnd = px(guide.turn.style.left) + px(guide.turn.style.width);
+  expect(turnEnd).toBe(last.offsetLeft);
+  expect(px(guide.turn.style.width)).toBeGreaterThan(1);
+  expect(turnEnd).toBeLessThan(last.offsetLeft + 8);
   const content = last.querySelector<HTMLElement>('[data-sidebar="menu-sub-button"]') ?? last;
   expect(content.className).toContain(content === last ? 'px-2' : 'pl-2');
   expect(guide.rows.filter((item) => item.hasAttribute('data-sidebar-guide-end'))).toEqual([last]);
-  expect(guide.submenu.querySelectorAll('[data-sidebar="menu-guide-elbow"]')).toHaveLength(1);
+  expect(guide.submenu.querySelectorAll('[data-sidebar="menu-guide"]')).toHaveLength(1);
   for (const earlier of guide.rows.slice(0, -1)) {
-    expect(earlier.querySelector('[data-sidebar="menu-guide-elbow"]')).toBeNull();
+    expect(earlier.querySelector('[data-sidebar="menu-guide"]')).toBeNull();
     expect(earlier.hasAttribute('data-sidebar-guide-end')).toBe(false);
     const earlierMiddle =
       guide.origin +
@@ -1191,11 +1196,11 @@ function expectElbow(row: HTMLElement, compact: boolean, kind: 'session' | 'empt
       (earlier.querySelector('[data-sidebar="menu-sub-button"]')
         ? layout.sessionMiddle
         : px(earlier.style.height) / 2);
-    expect(guide.origin + px(guide.elbow.style.top)).not.toBe(earlierMiddle);
+    expect(Math.abs(strokeMiddle - earlierMiddle)).toBeGreaterThan(0.5);
   }
   const clip = guide.submenu.parentElement?.style.height ?? '';
   if (clip.endsWith('px') && Math.abs(px(clip) - guide.ulHeight) < 0.01) {
-    expect(guide.guideBottom).toBe(titleMiddle);
+    expect(Math.abs(guide.guideBottom - 0.5 - titleMiddle)).toBeLessThanOrEqual(0.5);
   }
   if (kind === 'empty') expect(last.textContent).toContain('No conversations yet.');
 }
@@ -1230,9 +1235,9 @@ it.each(['default', 'compact'] as const)(
       expect(conversationLinks(container).length).toBeLessThan(sessionCount);
       expect(container.querySelector('a[href="/sessions/guide_11"]')).toBeNull();
       // The end row is not mounted, so the border still runs the submenu and
-      // no elbow is drawn on a row that only happens to be last on screen.
+      // no turn is drawn on a row that only happens to be last on screen.
       const early = readGuide(projectRow(container, 'alpha'));
-      expect(early.elbow).toBeNull();
+      expect(early.turn).toBeNull();
       expect(early.submenu.className).toContain('border-border');
       expect(early.submenu.className).not.toContain('border-transparent');
 
@@ -1250,7 +1255,7 @@ it.each(['default', 'compact'] as const)(
         const nextTop = px(projectRow(container, 'beta').style.top);
         expectElbow(projectRow(container, 'alpha'), compact, 'session');
         expect(alpha.origin + alpha.drawn).toBeLessThanOrEqual(nextTop);
-        // Beta has no sessions: the elbow meets the centered empty line.
+        // Beta has no sessions: the turn meets the centered empty line.
         expectElbow(projectRow(container, 'beta'), compact, 'empty');
       };
       // Opening the group tweens the wrapper for 160ms, and that height clips the
