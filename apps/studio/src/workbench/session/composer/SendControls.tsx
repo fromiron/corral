@@ -1,6 +1,6 @@
 import {
-  Badge,
   Button,
+  cn,
   Kbd,
   Menu,
   MenuCheckboxItem,
@@ -212,7 +212,7 @@ export function TargetChip({
   );
   if (!choosable)
     return (
-      <span data-slot="composer-target" className="flex shrink-0">
+      <span data-slot="composer-target" className={cn(TARGET_CHIP, 'shrink-0')}>
         {badge}
       </span>
     );
@@ -222,7 +222,7 @@ export function TargetChip({
         data-slot="composer-target"
         disabled={disabled}
         aria-label={tc('targetLabel', { name })}
-        className={BADGE_TRIGGER}
+        render={<Button variant="ghost" size="compact" className={TARGET_TRIGGER} />}
       >
         {badge}
       </MenuTrigger>
@@ -252,10 +252,12 @@ export function noTargetReason(input: {
   return input.situation === 'noTarget' || !input.target;
 }
 
-/** The badge's trigger, where the badge opens a menu. */
-const BADGE_TRIGGER = 'flex shrink-0 rounded-full';
+const TARGET_CHIP =
+  'inline-flex h-7 min-w-0 items-center rounded-lg px-2 text-[length:var(--fs-body-compact,12px)] leading-[var(--lh-body-compact,18px)]';
+/** The chip's trigger, where the target opens a menu. */
+const TARGET_TRIGGER = 'min-w-0 max-w-full shrink-0 px-2 text-foreground';
 
-/** Where a send goes, as a badge: an arrow, the name, and the menu's mark when there is a choice. */
+/** Where a send goes: an arrow, the name, and the menu's mark when there is a choice. */
 function TargetBadge({
   label,
   choosable,
@@ -266,13 +268,21 @@ function TargetBadge({
   warning?: boolean;
 }) {
   return (
-    <Badge color={warning ? 'amber' : 'gray'}>
-      <span className="inline-flex max-w-56 items-center gap-1.5">
-        <ArrowRight aria-hidden="true" className="size-3 shrink-0" />
-        <span className="min-w-0 truncate">{label}</span>
-        {choosable ? <ChevronDown aria-hidden="true" className="size-3 shrink-0" /> : null}
-      </span>
-    </Badge>
+    <span
+      className={cn(
+        'inline-flex min-w-0 max-w-56 items-center gap-1',
+        warning ? 'text-warning' : 'text-foreground',
+      )}
+    >
+      <ArrowRight
+        aria-hidden="true"
+        className={cn('size-3.5 shrink-0', warning ? 'text-current' : 'text-muted-foreground')}
+      />
+      <span className="min-w-0 truncate">{label}</span>
+      {choosable ? (
+        <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      ) : null}
+    </span>
   );
 }
 
@@ -343,7 +353,7 @@ export function RecipientChip({
       data-slot="composer-target"
       disabled={disabled}
       aria-label={label}
-      className={BADGE_TRIGGER}
+      render={<Button variant="ghost" size="compact" className={TARGET_TRIGGER} />}
     >
       <TargetBadge label={shown} choosable />
     </MenuTrigger>
@@ -352,7 +362,7 @@ export function RecipientChip({
     <Menu onOpenChange={menuOpenChange(onClose)}>
       {/* Narrow, the badge sits in a place of one width, whatever it says. */}
       {compact ? (
-        <span data-slot="composer-target-place" className="inline-flex w-28 shrink-0">
+        <span data-slot="composer-target-place" className="inline-flex w-28 shrink-0 *:min-w-0">
           {trigger}
         </span>
       ) : (

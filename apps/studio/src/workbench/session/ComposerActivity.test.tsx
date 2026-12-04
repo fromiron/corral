@@ -945,10 +945,11 @@ it('shows no occupancy percentage for messages-only context or cumulative usage'
   }
 });
 
-it('keeps its one line with no run, saying nothing', async () => {
+it('draws no line with no run, leaving only the card edge', async () => {
   const view = await mount(model({ runId: null } as Partial<ChatWidgetModel>));
   expect(view.bar()?.dataset.line).toBe('none');
-  expect(view.line()?.classList.contains('h-8')).toBe(true);
+  expect(view.line()?.classList.contains('h-8')).toBe(false);
+  expect(view.line()?.classList.contains('h-2')).toBe(true);
   expect(visibleText(view.line())).toBe('');
   expect(view.toggle()).toBeNull();
   expect(view.line()?.textContent).not.toContain('Overview');

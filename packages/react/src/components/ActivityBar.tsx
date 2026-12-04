@@ -403,7 +403,10 @@ export function ActivityBar({
           frame. */}
       <div
         ref={row}
-        className="group/activity relative flex h-8 min-w-0 items-center gap-2 px-3 transition-none"
+        className={cn(
+          'group/activity relative flex min-w-0 items-center gap-2 px-3 transition-none',
+          line ? 'h-8' : 'h-2',
+        )}
       >
         {line ? (
           <>

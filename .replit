@@ -33,4 +33,14 @@ outputType = "webview"
 
 [[ports]]
 localPort = 5000
+externalPort = 5000
+
+[[ports]]
+localPort = 5173
 externalPort = 80
+exposeLocalhost = true
+
+[[ports]]
+localPort = 23315
+externalPort = 3000
+exposeLocalhost = true

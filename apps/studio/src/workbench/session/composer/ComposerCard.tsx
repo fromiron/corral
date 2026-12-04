@@ -195,7 +195,8 @@ export function ComposerCard({
       )}
       leftSlot={
         <>
-          {attach} {beforeTarget}
+          {attach}
+          {beforeTarget}
           {target.badge}
           {afterTarget}
           {/* The request's settings, then the keys, right before Send. */}
