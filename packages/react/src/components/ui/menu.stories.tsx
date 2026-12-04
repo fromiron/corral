@@ -1,7 +1,15 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Bug, File, GitCompare, Plus, Terminal } from 'lucide-react';
 import { expect, fn, waitFor, within } from 'storybook/test';
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from './menu.tsx';
+import {
+  ContextMenu,
+  ContextMenuPopup,
+  ContextMenuTrigger,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuTrigger,
+} from './menu.tsx';
 
 const reason = '실행 중인 터미널이 있어요';
 
@@ -138,5 +146,47 @@ export const RowBesideHostRow: Story = {
     await expect(args.onPick).toHaveBeenCalledTimes(2);
     await expect(args.onPick).toHaveBeenLastCalledWith('터미널');
     await waitFor(() => expect(page.queryByRole('menu')).toBeNull());
+  },
+};
+
+function Row({ onPick }: { onPick?: (name: string) => void }) {
+  const items = (
+    <>
+      <MenuItem onClick={() => onPick?.('이름 변경')}>이름 변경</MenuItem>
+      <MenuItem onClick={() => onPick?.('보관')}>보관</MenuItem>
+    </>
+  );
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger className="flex w-64 items-center justify-between rounded-lg px-2 py-1 hover:bg-hover">
+        <span>회의록 정리</span>
+        <Menu>
+          <MenuTrigger
+            aria-label="회의록 정리 작업"
+            className="inline-flex size-6 items-center justify-center rounded-lg hover:bg-active"
+          >
+            ⋯
+          </MenuTrigger>
+          <MenuPopup align="start">{items}</MenuPopup>
+        </Menu>
+      </ContextMenuTrigger>
+      <ContextMenuPopup>{items}</ContextMenuPopup>
+    </ContextMenu>
+  );
+}
+
+export const RightClick: Story = {
+  render: (args) => <Row {...args} />,
+  play: async ({ canvasElement, userEvent, args }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.pointer({
+      keys: '[MouseRight]',
+      target: within(canvasElement).getByText('회의록 정리'),
+    });
+    await waitFor(() => expect(page.getByRole('menuitem', { name: '이름 변경' })).toBeVisible());
+    await expect(page.getAllByRole('menu')).toHaveLength(1);
+    await userEvent.click(page.getByRole('menuitem', { name: '보관' }));
+    await expect(args.onPick).toHaveBeenCalledWith('보관');
+    await waitFor(() => expect(page.queryByRole('menu')).not.toBeInTheDocument());
   },
 };

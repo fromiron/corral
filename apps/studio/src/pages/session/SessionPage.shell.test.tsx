@@ -1094,6 +1094,56 @@ it('하단 도크에서 터미널이 돌고 있고 빠른 열기로 연 문서 �
   expect(server.terminals.getState().terminals[server.terminalId]?.terminal.state).toBe('running');
 });
 
+it('파일 탭과 저장하지 않은 문서 탭, 변경 탭이 열려 있고 문서 탭이 선택돼 있다 → 변경 탭의 오른쪽 버튼 메뉴에서 "다른 탭 닫기" → 파일 탭은 닫히고, 문서 탭은 그 내용과 함께 열린 채 확인 대화상자는 뜨지 않으며, 변경 탭이 선택되고 포커스는 그 탭에 있다', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const server = world.server as NonNullable<ShellWorld['server']>;
+  const name = server.path.split('/').at(-1) as string;
+  remember(world.sessionId, [{ kind: 'files' }, { kind: 'changes' }], 'files');
+  await open(world, `/sessions/${world.sessionId}`);
+  await until(() => selectedName() === W.files);
+  await act(async () => {
+    window.dispatchEvent(new Event('corral:quick-open'));
+  });
+  await settle();
+  const option = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) =>
+      row.textContent?.includes(server.path),
+    );
+  await until(() => Boolean(option()));
+  await press(option());
+  await until(() => selectedName() === name);
+  const docKey = Object.keys(server.documents.getState().documents)[0] as string;
+  await until(() => Boolean(server.documents.getState().documents[docKey]?.model));
+  await act(async () => {
+    server.documents.getState().documents[docKey]?.model?.setValue('first line\nedited\n');
+  });
+  await until(() => server.documents.getState().documents[docKey]?.dirty === true);
+  expect(tabNames().sort()).toEqual([W.files, W.changes, name].sort());
+
+  await act(async () => {
+    tabNamed(W.changes)?.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 8, clientY: 8 }),
+    );
+  });
+  const others = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (row) => spoken(row).trim() === messages.SessionPanel.closeOthers,
+    );
+  await until(() => Boolean(others()));
+  await press(others());
+  await until(() => !tabNames().includes(W.files));
+  await settle(20);
+
+  expect(tabNames().sort()).toEqual([W.changes, name].sort());
+  expect(document.querySelector('[role="alertdialog"], [data-slot="dialog-popup"]')).toBeNull();
+  expect(server.saves).toEqual([]);
+  const buffer = server.documents.getState().documents[docKey];
+  expect(buffer?.dirty).toBe(true);
+  expect(buffer?.model?.getValue()).toBe('first line\nedited\n');
+  expect(selectedName()).toBe(W.changes);
+  expect(document.activeElement).toBe(tabNamed(W.changes));
+});
+
 /** A conversation that remembers a document tab of its Paddock, with the panel closed. */
 async function rememberedDocument() {
   const world = await createShellWorld({ server: true, folder: true });
