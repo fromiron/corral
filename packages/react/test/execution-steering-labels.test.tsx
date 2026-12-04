@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { emptyProjection } from '@corral/core';
 import { render } from '@testing-library/react';
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';

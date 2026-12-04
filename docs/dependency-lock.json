@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T07:51:08.418Z",
+  "generatedAt": "2026-12-04T07:59:42.178Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@10.34.9",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -641,6 +641,23 @@
       ]
     },
     {
+      "name": "@typescript/typescript6",
+      "version": "6.0.2",
+      "license": "Apache-2.0",
+      "integrity": "sha512-mbCddXd+jm7hfx7w2YU64/Av4/NqqeG3GoRZgxPcgoTxYjhrcfJRw9ULch71SS4G+Q3bOXFhRvPqjguN0Hyp5w==",
+      "published": "2026-07-06T18:06:47.459Z",
+      "repository": "git+https://github.com/microsoft/TypeScript.git",
+      "gitHead": null,
+      "engines": null,
+      "peerDependencies": null,
+      "scope": "development",
+      "usedBy": [
+        "@corral/desktop",
+        "@corral/react",
+        "corral"
+      ]
+    },
+    {
       "name": "@vitejs/plugin-react",
       "version": "6.3.1",
       "license": "MIT",
@@ -1216,14 +1233,14 @@
     },
     {
       "name": "typescript",
-      "version": "6.0.3",
+      "version": "7.0.2",
       "license": "Apache-2.0",
-      "integrity": "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==",
-      "published": "2026-04-16T23:38:27.905Z",
+      "integrity": "sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==",
+      "published": "2026-07-08T15:55:18.431Z",
       "repository": "git+https://github.com/microsoft/TypeScript.git",
-      "gitHead": "050880ce59e30b356b686bd3144efe24f875ebc8",
+      "gitHead": "2bd066d87f5bafd315be9f40889d0a60b9e58e0b",
       "engines": {
-        "node": ">=14.17"
+        "node": ">=16.20.0"
       },
       "peerDependencies": null,
       "scope": "development",
