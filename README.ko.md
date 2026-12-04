@@ -63,6 +63,8 @@ chmod +x Corral-*-x86_64.AppImage
 
 AppImage는 FUSE 2(`libfuse2`, Ubuntu 24.04는 `libfuse2t64`)가 필요하다. 없으면 `--appimage-extract-and-run`을 붙여 실행한다.
 
+데스크톱 세션 D-Bus가 없는 곳(컨테이너나 `xvfb-run` 등)에서 띄우면 `Failed to connect to the bus` 줄이 반복해서 찍힌다. 무해하다. Corral은 그대로 동작하고, 런처 배지처럼 버스가 필요한 부분만 빠진다.
+
 ## 처음 쓸 때
 
 1. Corral을 연다. 앱이 자체 로컬 서버를 띄우므로 Node.js는 필요 없다.
