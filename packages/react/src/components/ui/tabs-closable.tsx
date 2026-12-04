@@ -1269,7 +1269,17 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                 })}
               </div>
             </ContextMenuTrigger>
-            <ContextMenuPopup>{menuTab && tabMenu ? tabMenu(menuTab) : null}</ContextMenuPopup>
+            <ContextMenuPopup
+              finalFocus={() => {
+                const active = document.activeElement;
+                const moved =
+                  active && active !== document.body && !active.closest('[data-slot="menu-popup"]');
+                if (moved || !menuTab) return false;
+                return document.getElementById(tabsClosableIds(idPrefix, menuTab.id).tab) ?? false;
+              }}
+            >
+              {menuTab && tabMenu ? tabMenu(menuTab) : null}
+            </ContextMenuPopup>
           </ContextMenu>
 
           {/* Each name's natural width, for the stage. Clipped to nothing, so it adds no overflow. */}

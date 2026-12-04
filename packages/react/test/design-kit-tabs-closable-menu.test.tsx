@@ -81,3 +81,14 @@ it('keeps the system menu on a tab when the host gives no list', () => {
   expect(rightClick(screen.getByRole('tab', { name: '변경' }))).toBe(true);
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });
+
+it('gives the focus to the tab the list was opened on when the list closes with nothing chosen', async () => {
+  render(<Strip />);
+  const user = userEvent.setup();
+  screen.getByRole('button', { name: '더하기' }).focus();
+  rightClick(screen.getByRole('tab', { name: '변경' }));
+  await waitFor(() => expect(screen.getByRole('menu')).toBeInTheDocument());
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole('tab', { name: '변경' })).toHaveFocus());
+});

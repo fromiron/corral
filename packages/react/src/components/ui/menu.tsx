@@ -55,7 +55,7 @@ function ContextMenuTrigger({ onContextMenu, ...props }: ContextMenuPrimitive.Tr
         onContextMenu?.(event);
         const target = event.target as Element;
         const inside = event.currentTarget.contains(target);
-        if (inside && !target.closest(editable)) return;
+        if (inside && !event.baseUIHandlerPrevented && !target.closest(editable)) return;
         event.preventBaseUIHandler();
         if (inside) event.stopPropagation();
       }}

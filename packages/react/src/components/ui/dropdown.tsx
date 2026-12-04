@@ -397,6 +397,7 @@ interface DropdownContentProps {
   sideOffset?: number;
   /** Shift along the trigger edge, in px. */
   alignOffset?: number;
+  finalFocus?: ComponentProps<typeof Menu.Popup>['finalFocus'];
 }
 
 const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
@@ -410,6 +411,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
       align = 'start',
       sideOffset = 6,
       alignOffset = 0,
+      finalFocus,
     },
     ref,
   ) => {
@@ -600,6 +602,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
               <DropdownSearchHostContext.Provider value={searchHost}>
                 <Menu.Popup
                   data-slot="menu-popup"
+                  finalFocus={finalFocus}
                   render={<Elevated offset={2} shadowLevel={3} ref={ref} />}
                   // Skip events from an open submenu: they bubble here through
                   // the React portal, and its row focus would light the parent

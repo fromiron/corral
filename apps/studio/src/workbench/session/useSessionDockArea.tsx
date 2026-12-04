@@ -449,9 +449,11 @@ export function useSessionDockArea(input: DockAreaInput) {
   const close = (key: DockKey, quiet = false) => {
     if (held()) return;
     pending.current = null;
-    if (key.startsWith('terminal:'))
-      void closeTerminal(key.slice('terminal:'.length), (focused) => dropTab(key, focused), quiet);
-    else dropTab(key);
+    const focusStaysOnTheListsTab = quiet;
+    const drop = (focused: Element | null) =>
+      dropTab(key, focusStaysOnTheListsTab ? null : focused);
+    if (key.startsWith('terminal:')) void closeTerminal(key.slice('terminal:'.length), drop, quiet);
+    else drop(document.activeElement);
   };
   const closeMany = (keys: DockKey[], from: DockKey) => {
     if (held()) return;

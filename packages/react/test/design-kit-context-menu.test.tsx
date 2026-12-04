@@ -94,3 +94,24 @@ it('closes on Escape', async () => {
   await userEvent.setup().keyboard('{Escape}');
   await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 });
+
+it('leaves the system menu where the host says the place is not a target', () => {
+  render(
+    <ContextMenu>
+      <ContextMenuTrigger
+        onContextMenu={(event) => {
+          if (!(event.target as Element).closest('[data-row]')) event.preventBaseUIHandler();
+        }}
+      >
+        <span data-row="">회의록 정리</span>
+        <span>빈 줄</span>
+      </ContextMenuTrigger>
+      <ContextMenuPopup>
+        <MenuItem>보관</MenuItem>
+      </ContextMenuPopup>
+    </ContextMenu>,
+  );
+  expect(rightClick(screen.getByText('빈 줄'))).toBe(true);
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(rightClick(screen.getByText('회의록 정리'))).toBe(false);
+});
