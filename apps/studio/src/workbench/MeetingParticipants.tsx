@@ -44,8 +44,14 @@ export function MeetingParticipants({ view }: { view: MeetingView }) {
     <Popover>
       <Tooltip content={t('participants')}>
         <PopoverTrigger
-          aria-label={t('participants')}
-          render={<Button variant="ghost" size="icon-compact" className="shrink-0" />}
+          render={
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              aria-label={t('participants')}
+              className="shrink-0"
+            />
+          }
         >
           <Users />
         </PopoverTrigger>
