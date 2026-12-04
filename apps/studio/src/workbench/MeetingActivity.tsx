@@ -1,7 +1,8 @@
 import type { MeetingView } from '@corral/contracts';
 import { ActivityBar, type ActivityBarLine, type ActivityBarRole } from '@corral/react/components';
-import { useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { CenteredEmptyContext } from './centeredEmpty.ts';
 import { answerLabel, meetingLine, meetingRows } from './meetingActivity.ts';
 import { useVisibleLabels } from './session/useActivity.ts';
 
@@ -54,6 +55,7 @@ export function MeetingActivity({
     stopping ? tp('state.stopping') : t('status.running');
   const anchor = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const centeredEmpty = useContext(CenteredEmptyContext);
   const visible = useVisibleLabels(anchor);
   // When this page first saw each answer running: its clock (the meeting keeps no start time).
   const seen = useRef(new Map<string, number>());
@@ -149,6 +151,7 @@ export function MeetingActivity({
     <div ref={anchor} data-testid="activity-bar" data-line={line?.kind ?? 'none'}>
       <ActivityBar
         line={said}
+        keepLine={!centeredEmpty}
         roles={roles}
         controls={
           onStop ? { paused: false, stopDisabled: stopping, disabled: stopping, onStop } : undefined

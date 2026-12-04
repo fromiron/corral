@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, useEffect } from 'react';
+import { act, useContext, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { ChatView, followChatEnd, type PlacedRow, placeChatRow } from './ChatView.tsx';
+import { CenteredEmptyContext } from './centeredEmpty.ts';
 import { SessionConnectionContext } from './session/SessionConnection.tsx';
 
 const resizeCallbacks = new Set<(entries?: unknown) => void>();
@@ -1963,10 +1964,12 @@ it('moving from the empty session to the conversation keeps the same composer, d
   });
   // The composer's own state (its attachments, say) lives as long as it stays mounted.
   let mounts = 0;
+  const centered: boolean[] = [];
   function Composer() {
     useEffect(() => {
       mounts += 1;
     }, []);
+    centered.push(useContext(CenteredEmptyContext));
     return <textarea aria-label="request" defaultValue="" />;
   }
   const draw = (items: { id: string; content: React.ReactNode }[]) =>
@@ -1983,12 +1986,16 @@ it('moving from the empty session to the conversation keeps the same composer, d
   if (!face || !input) throw new Error('Composer missing');
   expect(face.getAttribute('data-composer-surface')).toBe('inline');
   expect(face.querySelector('[data-composer-fade]')).toBeNull();
+  // The composer is told what the view's own mark says: nothing was sent yet.
+  expect(container.querySelector('[data-empty-centered]')).not.toBeNull();
+  expect(centered.at(-1)).toBe(true);
   input.value = 'A draft with a selection';
   input.focus();
   input.setSelectionRange(2, 7);
   await draw([{ id: 'first', content: <p>First request</p> }]);
   expect(container.querySelector('[data-testid="chat-composer"]')).toBe(face);
   expect(face.getAttribute('data-composer-surface')).toBe('floating');
+  expect(centered.at(-1)).toBe(false);
   expect(container.querySelector('textarea')).toBe(input);
   expect(input.value).toBe('A draft with a selection');
   expect(document.activeElement).toBe(input);

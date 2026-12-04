@@ -8,6 +8,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
+import { CenteredEmptyContext } from '../centeredEmpty.ts';
 import { type ContextCall, presentContext } from '../widgets/selectors.ts';
 import type { ChatWidgetModel } from '../widgets/useChatWidgets.tsx';
 import { ChangesTabShownContext, ComposerActivity } from './ComposerActivity.tsx';
@@ -202,7 +203,10 @@ async function mount(
     targets = [],
     floating = false,
     changesShown = false,
+    centeredEmpty = false,
   }: {
+    /** Nothing was sent: the composer stands under the centered title. */
+    centeredEmpty?: boolean;
     /** The composer floats over the timeline's bottom edge. */
     floating?: boolean;
     /** The session panel shows its changes tab (features/composer-flow.md 활동 바, rule 4). */
@@ -241,43 +245,45 @@ async function mount(
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <SessionConnectionContext.Provider value={{ lost: connectionLost, retry }}>
-            <PendingTrayContext.Provider value={{ store: tray, respond }}>
-              <div data-chat-view>
-                <div data-testid="chat-timeline">
-                  {/* The run row's head, when the conversation shows it. */}
-                  {rowShown ? (
-                    <div data-chat-item>
-                      <span data-chat-part="head">
-                        <span data-presence-label={`run:${initial.runId}`}>run row</span>
-                      </span>
+            <CenteredEmptyContext.Provider value={centeredEmpty}>
+              <PendingTrayContext.Provider value={{ store: tray, respond }}>
+                <div data-chat-view>
+                  <div data-testid="chat-timeline">
+                    {/* The run row's head, when the conversation shows it. */}
+                    {rowShown ? (
+                      <div data-chat-item>
+                        <span data-chat-part="head">
+                          <span data-presence-label={`run:${initial.runId}`}>run row</span>
+                        </span>
+                      </div>
+                    ) : null}
+                    {conversation}
+                  </div>
+                  <div
+                    data-testid="chat-composer"
+                    {...(floating ? { 'data-composer-surface': 'floating' } : {})}
+                  >
+                    <ChangesTabShownContext.Provider value={changesShown}>
+                      <ComposerActivity
+                        sessionId="session_plan"
+                        ownActive={active}
+                        target={target}
+                        targets={targets as never}
+                        onJoin={onJoin}
+                        onStop={onStop}
+                        onPause={onPause}
+                        onResume={onResume}
+                        {...(onViewRun ? { onViewRun } : {})}
+                        {...(revealRun ? { revealRun } : {})}
+                      />
+                    </ChangesTabShownContext.Provider>
+                    <div data-testid="input-surface">
+                      <textarea aria-label="Request" />
                     </div>
-                  ) : null}
-                  {conversation}
-                </div>
-                <div
-                  data-testid="chat-composer"
-                  {...(floating ? { 'data-composer-surface': 'floating' } : {})}
-                >
-                  <ChangesTabShownContext.Provider value={changesShown}>
-                    <ComposerActivity
-                      sessionId="session_plan"
-                      ownActive={active}
-                      target={target}
-                      targets={targets as never}
-                      onJoin={onJoin}
-                      onStop={onStop}
-                      onPause={onPause}
-                      onResume={onResume}
-                      {...(onViewRun ? { onViewRun } : {})}
-                      {...(revealRun ? { revealRun } : {})}
-                    />
-                  </ChangesTabShownContext.Provider>
-                  <div data-testid="input-surface">
-                    <textarea aria-label="Request" />
                   </div>
                 </div>
-              </div>
-            </PendingTrayContext.Provider>
+              </PendingTrayContext.Provider>
+            </CenteredEmptyContext.Provider>
           </SessionConnectionContext.Provider>
         </IntlProvider>,
       ),
@@ -952,6 +958,25 @@ it('keeps its one line with no run, saying nothing', async () => {
   expect(visibleText(view.line())).toBe('');
   expect(view.toggle()).toBeNull();
   expect(view.line()?.textContent).not.toContain('Overview');
+});
+
+it('takes no line under the centered title while it says nothing, and stands when it speaks', async () => {
+  const quiet = await mount(model({ runId: null } as Partial<ChatWidgetModel>), {
+    centeredEmpty: true,
+  });
+  expect(quiet.bar()?.dataset.line).toBe('none');
+  expect(quiet.line()?.classList.contains('h-8')).toBe(false);
+  expect(quiet.line()?.classList.contains('h-2')).toBe(true);
+  // The handles a walk waits on stay.
+  expect(quiet.bar()?.dataset.run).toBe('none');
+  expect(quiet.container.querySelector('[data-activity-bar]')).not.toBeNull();
+  const lost = await mount(model({ runId: null } as Partial<ChatWidgetModel>), {
+    centeredEmpty: true,
+    lost: true,
+  });
+  expect(lost.bar()?.dataset.line).toBe('disconnected');
+  expect(lost.line()?.classList.contains('h-8')).toBe(true);
+  expect(visibleText(lost.line())).toContain(messages.Activity.connectionLost);
 });
 
 /** A running run whose executions are given by id: node and status, in run order. */
