@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in Corral does not work the way it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Before you submit, remove API keys, tokens, local paths and any conversation text you do not want to share.
+
+        For a security vulnerability, do not open an issue: [report it privately](https://github.com/fromiron/corral/security/advisories/new).
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: What you saw, with the exact error text if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from a screen anyone can reach, such as a new conversation. Say whether it happens every time or only sometimes.
+      placeholder: |
+        1. Start a new conversation from the Feature template
+        2. Send "…"
+        3. Stop the run while the first step is working
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Corral version
+      description: The desktop app shows it in Settings → About. From source, give the commit (`git rev-parse --short HEAD`).
+      placeholder: Corral 0.0.1-alpha.1 · linux · Node 26.13.1
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: How you run Corral
+      options:
+        - Windows installer (setup.exe)
+        - Windows portable (portable.exe)
+        - Linux AppImage
+        - From source (pnpm dev, pnpm dev --live or pnpm serve)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Windows 11 24H2, Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model connection
+      description: If the bug happens during a run, the provider and how it is connected (subscription sign-in, API key or OpenAI-compatible endpoint). Never paste the key.
+      placeholder: Claude subscription sign-in
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs and screenshots
+      description: Paste error output or drop screenshots here. Check them for keys, paths and conversation text first.
