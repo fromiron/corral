@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T07:05:07.460Z",
+  "generatedAt": "2026-12-04T07:17:35.015Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@10.34.9",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -812,10 +812,10 @@
     },
     {
       "name": "electron",
-      "version": "44.12.1",
+      "version": "45.6.1",
       "license": "MIT",
-      "integrity": "sha512-27svWq8o0RcqbF/QcAQNmSTB6DCUJJJ7Im889F1DpHQlENaV2lbQMXcn2KTS+YbY5L2pzx5pTkq5HxrqAlLFrQ==",
-      "published": "2026-12-03T14:52:27.084Z",
+      "integrity": "sha512-HgOQLBBGC7adDbgrU/d75XczdR/MFledQootE+nLeXieizOCKaY32LmSb5yzz8MD7R4ILv8FF4ygkl8YmXk8Lw==",
+      "published": "2026-12-03T14:57:50.066Z",
       "repository": "git+https://github.com/electron/electron.git",
       "gitHead": null,
       "engines": {

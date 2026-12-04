@@ -7,8 +7,8 @@ Node를 최신 26 LTS로 올리고, 성능에 이점이 있는 메이저 업그�
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | 1 | Node 26.14.0, patch·minor 묶음 | 완료 |
-| 2 | Electron 45 | 진행 중 |
-| 3 | 테스트·개발 도구 메이저: jsdom 31, jest-dom 8, Storybook 11 | 대기 |
+| 2 | Electron 45 | 완료 |
+| 3 | 테스트·개발 도구 메이저: jsdom 31, jest-dom 8, Storybook 11 | 진행 중 |
 | 4 | 런타임 라이브러리: lucide-react 1.x, @fastify/static 11, monaco 0.58 | 대기 |
 | 5 | TypeScript 7: 타입 검사는 네이티브 `tsc`, compiler API를 쓰는 도구는 `@typescript/typescript6` | 대기 |
 | 6 | pnpm 12 | 대기 |
