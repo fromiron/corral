@@ -256,6 +256,18 @@ describe('design guard (Workbench polish P0)', () => {
   it('merges the extra type steps as font sizes, not colors', () => {
     expect(cn('text-ui text-muted')).toBe('text-ui text-muted');
     expect(cn('text-xs text-ui')).toBe('text-ui');
+    expect(cn('text-xs text-chat')).toBe('text-chat');
+  });
+
+  it("sets running text in a named reading role, never a heading step's size or leading", () => {
+    const found = [...text]
+      .filter(([path]) => !kitPath(where(path)))
+      .flatMap(([path, body]) =>
+        [...body.matchAll(/\[--typeset-body(?:-leading)?:var\(--(?:fs|lh)-[\w-]+\)\]/g)].map(
+          (match) => `${where(path)}: ${match[0]}`,
+        ),
+      );
+    expect(found).toEqual([]);
   });
 
   it('hangs every bulleted list: a wrapped item continues under its text, not its bullet', () => {

@@ -80,7 +80,7 @@ export function SafeMarkdown({
   }
   return (
     <div
-      className={`corral-markdown typeset min-w-0 max-w-full wrap-anywhere ${reader ? '[--typeset-body:var(--text-reader)] [--typeset-body-leading:var(--text-reader--line-height)]' : size === 'chat' ? 'text-foreground [--typeset-body:var(--fs-subtitle)] [--typeset-body-leading:var(--lh-title)]' : 'typeset-compact'}`}
+      className={`corral-markdown typeset min-w-0 max-w-full wrap-anywhere ${reader ? '[--typeset-body:var(--text-reader)] [--typeset-body-leading:var(--text-reader--line-height)]' : size === 'chat' ? 'text-foreground [--typeset-body:var(--text-chat)] [--typeset-body-leading:var(--text-chat--line-height)]' : 'typeset-compact'}`}
     >
       <Markdown skipHtml remarkPlugins={[remarkGfm]} urlTransform={safeUrl} components={components}>
         {text}
