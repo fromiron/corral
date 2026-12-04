@@ -283,7 +283,7 @@ describe('composer picker groups', () => {
       within(groups[0] as HTMLElement)
         .getAllByRole('option')
         .map((o) => o.textContent),
-    ).toEqual(['GPT-6 Lunamodel-a', 'GPT-6 Sol']);
+    ).toEqual(['GPT-6 Luna model-a', 'GPT-6 Sol']);
     expect(
       within(groups[2]!)
         .getAllByRole('option')

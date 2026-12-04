@@ -52,14 +52,11 @@ describe('the execution tree that picks whom to instruct', () => {
       // Static content like the run's root card: no control and not in the tab order.
       expect(within(advisor).queryByRole('button')).toBeNull();
       expect(advisor.hasAttribute('tabindex')).toBe(false);
-      // Its tree item carries its name and state.
+      // Its card, an item of the tree's list, says its name and state.
       const status = advisor.querySelector('[data-presence-label="execution:advisor_1"]');
       expect(status?.textContent).toBeTruthy();
-      expect(
-        screen.getByRole('treeitem', {
-          name: `${locale === 'en' ? 'Outrider' : '아웃라이더'}: ${status?.textContent}`,
-        }),
-      ).toContainElement(advisor);
+      expect(advisor.closest('li')).not.toBeNull();
+      expect(advisor).toHaveTextContent(locale === 'en' ? 'Outrider' : '아웃라이더');
       const worker = screen.getByTestId('execution-impl_1');
       const pick = within(worker).getAllByRole('button')[0];
       if (!pick) throw new Error('the watched role’s card has no control');

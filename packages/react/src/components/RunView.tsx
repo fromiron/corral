@@ -470,7 +470,7 @@ export function ExecutionTree({
       needsYouList: tree('needsYouList'),
       failedList: tree('failedList'),
       showBranch: (count, name) => tree('showBranch', { count, name }),
-      foldBranch: (name) => tree('foldBranch', { name }),
+      foldBranch: (count, name) => tree('foldBranch', { count, name }),
       duration: formatClock,
     }),
     [tree, titled],
@@ -717,7 +717,6 @@ export function ExecutionTree({
         id: `execution-${id}`,
         'data-testid': `execution-${id}`,
         'data-execution-id': id,
-        'aria-current': id === selectedExecutionId ? 'true' : undefined,
       },
       ...(children.length ? { children } : {}),
     };
