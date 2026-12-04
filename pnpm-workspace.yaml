@@ -12,6 +12,14 @@ allowBuilds:
   node-pty@1.1.0: true
   protobufjs: false
 
+permissions:
+  '@tanstack/react-router':
+    skills:
+      - react-router
+
+skills:
+  dirs:
+    - .claude/skills
 
 minimumReleaseAgeExclude:
   - '@biomejs/biome@2.6.10'
