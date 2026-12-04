@@ -13,6 +13,26 @@ export const SERVER_ORIGIN = `http://127.0.0.1:${SERVER_PORT}`;
 export const STUDIO_ORIGIN = `http://localhost:${STUDIO_PORT}`;
 export const ROOT = join(import.meta.dirname, '..');
 
+export interface LiveRuntime {
+  studioPort: number;
+  studioOrigin: string;
+  sessionOrigin: string;
+  replit: boolean;
+}
+
+export function liveRuntime(env: NodeJS.ProcessEnv = process.env): LiveRuntime {
+  const replit = env.CORRAL_REPLIT_LIVE === '1';
+  const studioPort = replit ? 5000 : STUDIO_PORT;
+  const studioOrigin = `http://localhost:${studioPort}`;
+  return {
+    studioPort,
+    studioOrigin,
+    sessionOrigin:
+      replit && env.REPLIT_DEV_DOMAIN ? `https://${env.REPLIT_DEV_DOMAIN}` : studioOrigin,
+    replit,
+  };
+}
+
 export const usage = `Usage: pnpm dev [--live] [-- <vite args>]
 
   pnpm dev         in-browser simulated agents, with hot reload
@@ -47,7 +67,7 @@ export function demoArgs(studioArgs: readonly string[]): string[] {
 }
 
 /** Live models stay on (no `--no-live`) and Studio is not built or served by this process. */
-export function liveServerArgs(workspace: string): string[] {
+export function liveServerArgs(workspace: string, studioOrigin = STUDIO_ORIGIN): string[] {
   return [
     'apps/server/src/main.ts',
     '--workspace',
@@ -55,7 +75,7 @@ export function liveServerArgs(workspace: string): string[] {
     '--port',
     String(SERVER_PORT),
     '--allow-origin',
-    STUDIO_ORIGIN,
+    studioOrigin,
     '--mock-delay',
     '0',
   ];
@@ -68,19 +88,23 @@ export function demoEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return next;
 }
 
-export function liveStudioEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...env, CORRAL_SERVER: SERVER_ORIGIN };
+export function liveStudioEnv(
+  env: NodeJS.ProcessEnv,
+  studioOrigin = STUDIO_ORIGIN,
+): NodeJS.ProcessEnv {
+  return { ...env, CORRAL_SERVER: SERVER_ORIGIN, CORRAL_STUDIO_ORIGIN: studioOrigin };
 }
 
-export function liveStudioArgs(): string[] {
+export function liveStudioArgs(runtime: LiveRuntime = liveRuntime()): string[] {
   return [
     '--filter',
     '@corral/studio',
     'exec',
     'vite',
     '--port',
-    String(STUDIO_PORT),
+    String(runtime.studioPort),
     '--strictPort',
+    ...(runtime.replit ? ['--host', '0.0.0.0'] : []),
   ];
 }
 
@@ -91,8 +115,9 @@ export function bootstrapToken(line: string): string | null {
   return BOOTSTRAP.exec(line)?.[1] ?? null;
 }
 
-export function viteIsReady(line: string): boolean {
-  return line.includes(`${STUDIO_ORIGIN}/`) || line.includes(`http://127.0.0.1:${STUDIO_PORT}/`);
+export function viteIsReady(line: string, studioOrigin = STUDIO_ORIGIN): boolean {
+  const port = new URL(studioOrigin).port;
+  return line.includes(`${studioOrigin}/`) || line.includes(`http://127.0.0.1:${port}/`);
 }
 
 export interface LiveLogState {
@@ -103,10 +128,10 @@ export interface LiveLogState {
 
 export const initialLiveLog: LiveLogState = { token: null, studioReady: false, announced: false };
 
-export function studioSessionLines(token: string): string[] {
+export function studioSessionLines(token: string, sessionOrigin = STUDIO_ORIGIN): string[] {
   return [
     'Corral is running. Open this link to start a session (reusable until this server stops):',
-    `  ${STUDIO_ORIGIN}/#bootstrap=${token}`,
+    `  ${sessionOrigin}/#bootstrap=${token}`,
   ];
 }
 
@@ -115,11 +140,13 @@ export function reduceLiveLog(
   state: LiveLogState,
   source: 'server' | 'studio',
   line: string,
+  runtime: LiveRuntime = liveRuntime(),
 ): { state: LiveLogState; lines: string[] } {
   const found = source === 'server' ? bootstrapToken(line) : null;
   const next: LiveLogState = {
     token: found ?? state.token,
-    studioReady: state.studioReady || (source === 'studio' && viteIsReady(line)),
+    studioReady:
+      state.studioReady || (source === 'studio' && viteIsReady(line, runtime.studioOrigin)),
     announced: state.announced,
   };
   const lines: string[] = [];
@@ -127,7 +154,7 @@ export function reduceLiveLog(
   if (!serverLink) lines.push(line);
   if (next.token && next.studioReady && !next.announced) {
     next.announced = true;
-    lines.push(...studioSessionLines(next.token));
+    lines.push(...studioSessionLines(next.token, runtime.sessionOrigin));
   }
   return { state: next, lines };
 }
@@ -203,10 +230,15 @@ async function supervise(children: ChildProcess[]): Promise<number> {
   return code;
 }
 
-function follow(child: ChildProcess, source: 'server' | 'studio', logs: { current: LiveLogState }) {
+function follow(
+  child: ChildProcess,
+  source: 'server' | 'studio',
+  logs: { current: LiveLogState },
+  runtime: LiveRuntime,
+) {
   let pending = '';
   const write = (line: string) => {
-    const next = reduceLiveLog(logs.current, source, line);
+    const next = reduceLiveLog(logs.current, source, line, runtime);
     logs.current = next.state;
     for (const out of next.lines) process.stdout.write(`${out}\n`);
   };
@@ -252,11 +284,22 @@ export async function main(argv: string[]): Promise<number> {
       spawnGroup('pnpm', demoArgs(command.studioArgs), demoEnv(process.env), false),
     ]);
   }
-  const server = spawnGroup(process.execPath, liveServerArgs(ROOT), process.env, true);
-  const studio = spawnGroup('pnpm', liveStudioArgs(), liveStudioEnv(process.env), true);
+  const runtime = liveRuntime();
+  const server = spawnGroup(
+    process.execPath,
+    liveServerArgs(ROOT, runtime.studioOrigin),
+    process.env,
+    true,
+  );
+  const studio = spawnGroup(
+    'pnpm',
+    liveStudioArgs(runtime),
+    liveStudioEnv(process.env, runtime.studioOrigin),
+    true,
+  );
   const logs = { current: initialLiveLog };
-  follow(server, 'server', logs);
-  follow(studio, 'studio', logs);
+  follow(server, 'server', logs, runtime);
+  follow(studio, 'studio', logs, runtime);
   return supervise([server, studio]);
 }
 

@@ -33,4 +33,18 @@ command and local desktop setup are unchanged.
 
 For other project commands, first export the PATH shown above. See README.md
 for the full command list. Live model connections and desktop capabilities
-require separate setup; this configuration only runs the simulated demo.
+require separate setup.
+
+## Live server preview
+
+The Run button remains on the browser-only simulated demo. To opt in to the local
+server and model sign-in flow, choose the **Start live AI** workflow. It serves
+Studio through the Replit preview on port 5000 and proxies `/api` requests to
+the loopback server. The server prints a one-time-per-process bootstrap link
+using the Replit preview domain; open it to create a browser session.
+
+Live mode does not make a model request on startup. Runs remain simulated until
+you select live mode in the app, and any provider sign-in or credentials stay
+inside the app's server-side credential boundary. The live launcher keeps the
+server's user credential directory outside the project even when Replit sets
+`XDG_CONFIG_HOME` to a folder inside it.

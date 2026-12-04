@@ -14,3 +14,9 @@ When passing Vite flags on pnpm 12, use the Replit start command rather than for
 **Why:** The original launcher inserted an extra `--`, causing Vite to ignore host and port flags and bind its default localhost port instead.
 
 **How to apply:** Keep the original local-development launcher unchanged unless explicitly asked to fix it; validate both the actual bound port and the external preview mapping.
+
+Replit may set `XDG_CONFIG_HOME` to a directory inside the workspace, but Corral must keep provider credentials outside the workspace.
+
+**Why:** Live-server startup rejects a credential directory inside the workspace so sign-ins cannot be copied, archived, or committed with project files.
+
+**How to apply:** For the opt-in live launcher only, redirect an in-workspace `XDG_CONFIG_HOME` to `$HOME/.config`; preserve an explicit external `CORRAL_CONFIG_DIR`.

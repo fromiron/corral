@@ -5,6 +5,7 @@ import {
   demoArgs,
   demoEnv,
   initialLiveLog,
+  liveRuntime,
   liveServerArgs,
   liveStudioArgs,
   liveStudioEnv,
@@ -13,6 +14,7 @@ import {
   reduceLiveLog,
   SERVER_ORIGIN,
   STUDIO_ORIGIN,
+  viteIsReady,
 } from './dev.ts';
 
 const token = 'abc_DEF-123';
@@ -65,6 +67,46 @@ test('the demo command forwards vite arguments and the live command does not bui
     '5173',
     '--strictPort',
   ]);
+});
+
+test('Replit live mode uses the preview port and prints a proxied bootstrap link', () => {
+  const runtime = liveRuntime({
+    CORRAL_REPLIT_LIVE: '1',
+    REPLIT_DEV_DOMAIN: 'corral-example.replit.dev',
+  });
+  assert.deepEqual(runtime, {
+    studioPort: 5000,
+    studioOrigin: 'http://localhost:5000',
+    sessionOrigin: 'https://corral-example.replit.dev',
+    replit: true,
+  });
+  assert.deepEqual(liveServerArgs('/work/corral', runtime.studioOrigin), [
+    'apps/server/src/main.ts',
+    '--workspace',
+    '/work/corral',
+    '--port',
+    '4317',
+    '--allow-origin',
+    runtime.studioOrigin,
+    '--mock-delay',
+    '0',
+  ]);
+  assert.deepEqual(liveStudioArgs(runtime), [
+    '--filter',
+    '@corral/studio',
+    'exec',
+    'vite',
+    '--port',
+    '5000',
+    '--strictPort',
+    '--host',
+    '0.0.0.0',
+  ]);
+  assert.equal(viteIsReady('Local: http://localhost:5000/', runtime.studioOrigin), true);
+  let state = initialLiveLog;
+  state = reduceLiveLog(state, 'studio', 'Local: http://localhost:5000/', runtime).state;
+  const linked = reduceLiveLog(state, 'server', serverLink, runtime);
+  assert.equal(linked.lines.at(-1), `  https://corral-example.replit.dev/#bootstrap=${token}`);
 });
 
 test('the session link opens Vite, which is the origin the server allows', () => {
