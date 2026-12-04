@@ -152,10 +152,12 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
   ]);
   const participants = draftParticipants.map((item, index) => {
     const modelProfile = item.modelProfile || pick(index);
-    const label = profiles?.find((profile) => profile.profileId === modelProfile)?.label;
-    const base = (
-      label && label !== modelProfile ? label : t('participantDefault', { number: index + 1 })
-    ).trim();
+    const profile = profiles?.find((item) => item.profileId === modelProfile);
+    const model =
+      profile?.modelName ??
+      profile?.modelId ??
+      (profile && profile.label !== modelProfile ? profile.label : undefined);
+    const base = (model || t('participantDefault', { number: index + 1 })).trim();
     let name = item.name ?? base.slice(0, 40);
     if (item.name === null) {
       for (let duplicate = 2; usedNames.has(name.toLowerCase()); duplicate++) {
