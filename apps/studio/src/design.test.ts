@@ -247,9 +247,11 @@ describe('design guard (Workbench polish P0)', () => {
     const found = [...text].flatMap(([path, body]) =>
       kitPath(where(path))
         ? []
-        : [...body.matchAll(/<MenuItem\b(?:[^>{]|\{[^}]*\})*>\s*<([A-Z][A-Za-z]*)\s*\/>/g)].map(
-            (m) => `${where(path)}: <${m[1]} />`,
-          ),
+        : [
+            ...body.matchAll(
+              /<Menu(?:Item|CheckboxItem|RadioItem|SubTrigger)\b(?:[^>{]|\{[^}]*\})*>\s*<([A-Z][A-Za-z0-9]*)\b[^<>]*\/>/g,
+            ),
+          ].map((m) => `${where(path)}: <${m[1]} />`),
     );
     expect(found).toEqual([]);
   });
@@ -274,9 +276,11 @@ describe('design guard (Workbench polish P0)', () => {
     const found = [...text]
       .filter(([path]) => !kitPath(where(path)))
       .flatMap(([path, body]) =>
-        [...body.matchAll(/\[--typeset-body(?:-leading)?:var\(--(?:fs|lh)-[\w-]+\)\]/g)].map(
-          (match) => `${where(path)}: ${match[0]}`,
-        ),
+        [
+          ...body.matchAll(
+            /\[--typeset-body(?:-leading)?:(?!var\(--text-(?:reader|chat)(?:--line-height)?\)\])[^\]]*\]/g,
+          ),
+        ].map((match) => `${where(path)}: ${match[0]}`),
       );
     expect(found).toEqual([]);
   });
