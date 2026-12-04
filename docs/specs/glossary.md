@@ -91,7 +91,7 @@ Corral coins five names: Corral, Harness, Reins, Paddock and Outrider. All come 
 
 - A coined name goes only on something the product made new. What every tool has (conversation, run, file, result) is called by its ordinary word.
 - English writes the names in Latin letters as they are, with a capital first letter. The English plurals are Corrals, Harnesses, Paddocks and Outriders; Reins does not change form.
-- Korean writes the names in the common loanword spelling: 코랄, 하네스, 패독, 레인즈 and 아웃라이더. Korean has no plural form for them.
+- Korean writes the names in the common loanword spelling: 코랄, 하네스, 패독, 레인즈 and 아웃라이더. Korean has no plural form for them. This holds for Korean screens and Korean user documents (README.ko.md, the Korean guides); Korean specs name the concepts in Latin letters and quote a Korean screen label as the screen shows it.
 - The product name Corral is written in Latin letters in both languages. In Korean, "Corral" is always the product and "코랄" is always the saved composition of roles.
 - Korean particles follow the final sound of the name. 코랄 ends in ㄹ ("코랄이", "코랄은", "코랄을", "코랄로") and so does the product name Corral ("Corral이", "Corral은"); 패독 ends in ㄱ ("패독을", "패독으로"); 하네스, 레인즈 and 아웃라이더 end in a vowel ("하네스가", "레인즈를", "아웃라이더는").
 - One concept uses only this one name. Even inside a sentence, do not call it by a paraphrase (작업 방식, 작업 사본, 감독).
