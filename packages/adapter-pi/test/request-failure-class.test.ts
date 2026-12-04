@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { ModelAttempt } from '@corral/contracts';
 import {
   type AssistantMessageEventStream,
   createAssistantMessageEventStream,
@@ -253,5 +254,20 @@ it('cuts a real request whose server never sends headers, once, as no response',
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+it('records every named cause in the host attempt ledger, so the class survives the store', () => {
+  // The host saves each attempt's failure before passing the event on; a rejected save once
+  // replaced the class with an unknown one before it reached the worker (#310).
+  const ok = { status: 200, headers: new Headers() };
+  for (const [text, response] of [
+    ['Connection error.: other side closed (UND_ERR_SOCKET)', undefined],
+    ['Stream ended without finish_reason', ok],
+    ['Request timed out.', undefined],
+  ] as const) {
+    const failure = providerFailure(text, response);
+    expect(failure).toHaveProperty('cause');
+    expect(ModelAttempt.shape.failure.parse(failure)).toEqual(failure);
   }
 });

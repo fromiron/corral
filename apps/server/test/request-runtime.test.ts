@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import type { ModelAttempt } from '@corral/contracts';
+import { ModelAttempt } from '@corral/contracts';
 import {
   Coordinator,
   InProcessTransport,
@@ -414,7 +414,8 @@ it.each([
   const records = new Map<string, ModelAttempt>();
   const runtime = new ModelRequestRuntime({
     store: {
-      put: (a) => records.set(a.attemptId, structuredClone(a)),
+      // Checked as the SQLite store checks it: a record it refuses must not lose the cause.
+      put: (a) => records.set(a.attemptId, ModelAttempt.parse(structuredClone(a))),
       get: (id) => records.get(id) ?? null,
       list: () => [...records.values()],
     },
