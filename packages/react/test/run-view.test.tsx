@@ -127,7 +127,7 @@ describe('RunView execution tree', () => {
     for (const link of links) {
       const target = document.getElementById(link.getAttribute('href')?.slice(1) ?? '');
       expect(target).not.toBeNull();
-      expect(parent.closest('[role="treeitem"]')?.contains(target)).toBe(true);
+      expect(parent.closest('li')?.contains(target)).toBe(true);
     }
   });
 
@@ -178,7 +178,7 @@ describe('RunView execution tree', () => {
     const said = container.querySelectorAll('[data-presence-label="run:run_view"]');
     expect(said).toHaveLength(1);
     expect(screen.getByTestId('run-status').contains(said[0] as Node)).toBe(true);
-    const rootCard = container.querySelector('[role="treeitem"] [data-depth="0"]');
+    const rootCard = container.querySelector('li [data-depth="0"]');
     expect(rootCard).not.toBeNull();
     expect(rootCard?.textContent).not.toContain(messages.Presence.state.working);
     for (const row of container.querySelectorAll('[data-execution-id]')) {

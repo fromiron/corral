@@ -475,7 +475,7 @@
       "needsYouList": "확인이 필요한 실행 단위",
       "failedList": "실패한 실행 단위",
       "showBranch": "{name} 아래 실행 단위 {count}개 펼치기",
-      "foldBranch": "{name} 아래 실행 단위 접기",
+      "foldBranch": "{name} 아래 실행 단위 {count}개 접기",
       "question": "질문",
       "sent": "보낸 것",
       "questionStatus": {

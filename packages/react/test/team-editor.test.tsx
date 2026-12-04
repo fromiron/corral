@@ -891,8 +891,12 @@ describe('team editor: advisors', () => {
     // No control ports, and the run order is what it was.
     expect(document.querySelector(`[data-port^="${advisor.id}:"]`)).toBeNull();
     expect(editor.getState().draft.definition.controlEdges).toEqual(draft.definition.controlEdges);
-    const top = (id: string) =>
-      Number(/translate\([^,]+,\s*(-?[\d.]+)px\)/.exec(canvasNode(id).style.transform)?.[1]);
+    const top = (id: string) => {
+      const match = /translate\(-?[\d.]+px(?:,\s*(-?[\d.]+)px)?\)/.exec(
+        canvasNode(id).style.transform,
+      );
+      return match ? Number(match[1] ?? 0) : Number.NaN;
+    };
     expect(top(advisor.id)).toBeLessThan(top('agent_1'));
     await choose(messages.Inspector.addWatched, 'Agent 2');
     expect(watchedBy(editor.getState().draft, advisor.id)).toEqual(['agent_1', 'agent_2']);

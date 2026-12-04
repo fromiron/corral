@@ -1,7 +1,7 @@
 // No new effect hooks: every file's count of useEffect, useLayoutEffect and useInsertionEffect
 // calls is held in effects.baseline.json, and the ratchet fails when one rises.
 
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import type { Rule } from './ratchet.ts';
 
 const HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);

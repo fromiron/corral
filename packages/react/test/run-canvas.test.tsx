@@ -598,11 +598,11 @@ describe('RunCanvas', () => {
         `path[data-relation][data-source="${source}"][data-target="${target}"]`,
       );
     const center = (id: string) => {
-      const match = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(
+      const match = /translate\((-?[\d.]+)px(?:, (-?[\d.]+)px)?\)/.exec(
         document.querySelector<HTMLElement>(`[data-agent-id="${id}"]`)?.style.transform ?? '',
       );
       if (!match) throw new Error(`Missing ${id} position`);
-      return { x: Number(match[1]), y: Number(match[2]) };
+      return { x: Number(match[1]), y: Number(match[2] ?? 0) };
     };
     // Edges leave the lead vertically and turn with a rounded corner.
     for (const target of ['helper', 'write']) {
@@ -643,10 +643,10 @@ describe('RunCanvas', () => {
       loop?.parentElement?.querySelector('[data-direction-marker]')?.getAttribute('transform') ??
         '',
     );
-    const centre = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(
+    const centre = /translate\((-?[\d.]+)px(?:, (-?[\d.]+)px)?\)/.exec(
       document.querySelector<HTMLElement>('[data-agent-id="write"]')?.style.transform ?? '',
     );
-    const turn = { x: Number(centre?.[1]) + 46, y: Number(centre?.[2]) - 58 };
+    const turn = { x: Number(centre?.[1]) + 46, y: Number(centre?.[2] ?? 0) - 58 };
     expect(Math.hypot(Number(at?.[1]) - turn.x, Number(at?.[2]) - turn.y)).toBeLessThan(6);
   });
 
