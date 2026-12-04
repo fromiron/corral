@@ -78,7 +78,7 @@ interface AgentTreeNode {
   statusLabelProps?: HTMLAttributes<HTMLSpanElement> & Record<`data-${string}`, string | undefined>;
   /**
    * `'mark'` shows the status glyph without its word, for a card whose state another part of the
-   * screen already says. The treeitem's name still carries the word. Default `'word'`.
+   * screen already says in words. Default `'word'`.
    */
   statusShown?: 'word' | 'mark';
   /** A short mark after the name, such as what kind of agent this is. */
@@ -105,7 +105,7 @@ interface AgentTreeLabels {
   needsYouList: string;
   failedList: string;
   showBranch: (count: number, name: string) => string;
-  foldBranch: (name: string) => string;
+  foldBranch: (count: number, name: string) => string;
   branchCost: string;
   approve: string;
   reject: string;
@@ -123,7 +123,7 @@ const defaultLabels: AgentTreeLabels = {
   needsYouList: 'Agents that need you',
   failedList: 'Agents that failed',
   showBranch: (n, name) => `Show ${n} sub-agents of ${name}`,
-  foldBranch: (name) => `Fold the sub-agents of ${name}`,
+  foldBranch: (n, name) => `Fold the ${formatCount(n)} sub-agent${n === 1 ? '' : 's'} of ${name}`,
   branchCost: 'This branch, with its sub-agents',
   approve: 'Approve',
   reject: 'Reject',
@@ -151,7 +151,7 @@ interface AgentTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title' | 
   onCollapsedChange?: (ids: string[]) => void;
   /** Called from the needs-you / failed list. Omitted, the lists show no action buttons. */
   onResolve?: (agent: AgentTreeNode, action: AgentTreeAction) => void;
-  /** The selected card's id; its treeitem is `aria-selected`. */
+  /** The selected card's id; its list item is `aria-current`. */
   selectedId?: string | null;
   /** Makes each selectable card a button that reports its node. */
   onSelect?: (agent: AgentTreeNode) => void;
@@ -292,7 +292,7 @@ const AgentTree = forwardRef<HTMLDivElement, AgentTreeProps>(
 
     // ─── width → layout ──────────────────────────────────────────────────────
     const treeRef = useRef<HTMLDivElement>(null);
-    const levelRef = useRef<HTMLDivElement>(null);
+    const levelRef = useRef<HTMLUListElement>(null);
     const [width, setWidth] = useState(0);
     const kids = root.children ?? [];
     const needed = Math.max(
@@ -459,15 +459,7 @@ const AgentTree = forwardRef<HTMLDivElement, AgentTreeProps>(
               titleAction={titleAction}
               onResolve={onResolve}
             />
-            <div
-              ref={treeRef}
-              role="tree"
-              aria-label={title}
-              className={cn(
-                'relative grid',
-                wide ? 'justify-items-center' : 'justify-items-stretch',
-              )}
-            >
+            <div ref={treeRef} className="relative">
               <svg
                 className="pointer-events-none absolute top-0 left-0 overflow-visible"
                 width={geo.w}
@@ -488,41 +480,42 @@ const AgentTree = forwardRef<HTMLDivElement, AgentTreeProps>(
                   />
                 ))}
               </svg>
-              {/* biome-ignore lint/a11y/useFocusableInteractive: the card's own button takes focus; the treeitem gives structure and selection. */}
-              <div
-                role="treeitem"
-                aria-label={`${root.name}: ${root.statusLabel ?? agentStatusLabels[root.status]}`}
-                aria-expanded={kids.length ? rootOpen : undefined}
-                aria-selected={selectedId === root.id}
-                className="relative z-[1]"
-                style={wide && rootOpen ? { marginRight: indent } : undefined}
-              >
-                <NodeCard node={root} depth={0} />
-              </div>
-              <AnimatePresence initial={false}>
-                {rootOpen && (
-                  <motion.div
-                    key="level"
-                    ref={levelRef}
-                    role="group"
-                    className={cn(
-                      'relative z-[1] w-full',
-                      wide ? 'mt-10 flex items-start justify-center gap-2' : 'mt-3 grid gap-3',
-                    )}
-                    style={wide ? undefined : { paddingLeft: step }}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0, transition: spring.moderate.exit }}
-                    transition={spring.moderate}
+              <ul aria-label={title}>
+                <li
+                  aria-current={selectedId === root.id || undefined}
+                  className={cn('grid', wide ? 'justify-items-center' : 'justify-items-stretch')}
+                >
+                  <div
+                    className="relative z-[1]"
+                    style={wide && rootOpen ? { marginRight: indent } : undefined}
                   >
-                    <AnimatePresence initial={false}>
-                      {kids.map((k) => (
-                        <Hang key={k.id} node={k} depth={1} />
-                      ))}
-                    </AnimatePresence>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                    <NodeCard node={root} depth={0} />
+                  </div>
+                  <AnimatePresence initial={false}>
+                    {rootOpen && (
+                      <motion.ul
+                        key="level"
+                        ref={levelRef}
+                        className={cn(
+                          'relative z-[1] w-full',
+                          wide ? 'mt-10 flex items-start justify-center gap-2' : 'mt-3 grid gap-3',
+                        )}
+                        style={wide ? undefined : { paddingLeft: step }}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0, transition: spring.moderate.exit }}
+                        transition={spring.moderate}
+                      >
+                        <AnimatePresence initial={false}>
+                          {kids.map((k) => (
+                            <Hang key={k.id} node={k} depth={1} />
+                          ))}
+                        </AnimatePresence>
+                      </motion.ul>
+                    )}
+                  </AnimatePresence>
+                </li>
+              </ul>
               <svg
                 className="pointer-events-none absolute top-0 left-0 z-[2] overflow-visible"
                 width={geo.w}
@@ -557,11 +550,8 @@ function Hang({ node, depth }: { node: AgentTreeNode; depth: number }) {
   const kids = node.children ?? [];
   const open = kids.length > 0 && !ctx.collapsed.has(node.id);
   return (
-    <motion.div
-      role="treeitem"
-      aria-label={`${node.name}: ${node.statusLabel ?? agentStatusLabels[node.status]}`}
-      aria-expanded={kids.length ? open : undefined}
-      aria-selected={ctx.selectedId === node.id}
+    <motion.li
+      aria-current={ctx.selectedId === node.id || undefined}
       className="grid content-start gap-3"
       style={
         depth === 1 && ctx.wide
@@ -576,9 +566,8 @@ function Hang({ node, depth }: { node: AgentTreeNode; depth: number }) {
       <NodeCard node={node} depth={depth} />
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div
+          <motion.ul
             key="below"
-            role="group"
             className="grid gap-3"
             style={{ paddingLeft: ctx.wide ? ctx.indent : ctx.step }}
             initial={{ opacity: 0 }}
@@ -591,10 +580,10 @@ function Hang({ node, depth }: { node: AgentTreeNode; depth: number }) {
                 <Hang key={k.id} node={k} depth={depth + 1} />
               ))}
             </AnimatePresence>
-          </motion.div>
+          </motion.ul>
         )}
       </AnimatePresence>
-    </motion.div>
+    </motion.li>
   );
 }
 
@@ -748,7 +737,9 @@ function NodeCard({ node, depth }: { node: AgentTreeNode; depth: number }) {
             onClick={() => ctx.toggle(node.id)}
             aria-expanded={!folded}
             aria-label={
-              folded ? ctx.labels.showBranch(total, node.name) : ctx.labels.foldBranch(node.name)
+              folded
+                ? ctx.labels.showBranch(total, node.name)
+                : ctx.labels.foldBranch(kids.length, node.name)
             }
             className={cn(
               size.type.caption,

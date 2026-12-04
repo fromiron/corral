@@ -97,27 +97,29 @@ function renderTree(
   return onSteer;
 }
 
+/** The list item of an execution's card: the card, and the cards under it. */
+function itemOf(executionId: string): HTMLElement {
+  const item = screen.getByTestId(`execution-${executionId}`).closest('li');
+  if (!(item instanceof HTMLElement)) throw new Error(`no list item holds ${executionId}`);
+  return item;
+}
+
 describe('execution card tree', () => {
   it('roots the tree at the run and keeps each attempt as its own card under its parent', () => {
     renderTree();
-    const tree = screen.getByRole('tree');
-    const lead = within(tree)
-      .getAllByRole('treeitem')
-      .find((item) => item.getAttribute('aria-label')?.startsWith('research'));
-    expect(lead).toBeDefined();
+    const tree = screen.getByRole('list', { name: 'Executions' });
+    const lead = itemOf('exec_lead');
+    expect(tree).toContainElement(lead);
     for (const id of ['exec_first', 'exec_retry', 'exec_other'])
-      expect(within(lead as HTMLElement).getByTestId(`execution-${id}`)).toBeInTheDocument();
+      expect(within(lead).getByTestId(`execution-${id}`)).toBeInTheDocument();
     expect(screen.getByTestId('execution-exec_first')).toHaveAttribute('data-status', 'failed');
     expect(screen.getByTestId('execution-exec_retry')).toHaveAttribute('data-status', 'done');
   });
 
   it('selecting a card chooses that execution and marks it selected', () => {
     const onSteer = renderTree('exec_retry');
-    expect(
-      screen
-        .getAllByRole('treeitem')
-        .filter((item) => item.getAttribute('aria-selected') === 'true'),
-    ).toHaveLength(1);
+    expect(document.querySelectorAll('[aria-current="true"]')).toHaveLength(1);
+    expect(itemOf('exec_retry')).toHaveAttribute('aria-current', 'true');
     fireEvent.click(screen.getByRole('button', { name: /^writer · exec_first/ }));
     expect(onSteer).toHaveBeenCalledWith('exec_first');
   });
@@ -306,7 +308,7 @@ describe('execution card tree', () => {
     // The bar's spark mark and title are its first two parts; the counts follow and stay.
     expect(header?.parentElement?.className).toContain('[&>header>span:nth-child(-n+2)]:hidden');
     expect(header?.textContent).toContain('4 executions');
-    expect(screen.getByRole('tree', { name: 'Executions' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Executions' })).toBeInTheDocument();
   });
 
   it('shows no estimated cost in the tree', () => {
@@ -381,7 +383,9 @@ describe('bounded loop execution tree', () => {
     expect(screen.getByTestId('execution-exec_write_100')).toBeInTheDocument();
     expect(screen.queryByTestId('execution-exec_write_1')).toBeNull();
     expect(container.querySelectorAll('[data-execution-id]')).toHaveLength(4);
-    expect(screen.getAllByRole('treeitem')).toHaveLength(6);
+    expect(
+      within(screen.getByRole('list', { name: 'Executions' })).getAllByRole('listitem'),
+    ).toHaveLength(6);
     expect(screen.getByText('4 executions', { exact: true })).toBeInTheDocument();
     expect(
       screen.getByText(messages.Run.tree.running.replace('{count}', '1'), { exact: true }),
@@ -391,18 +395,16 @@ describe('bounded loop execution tree', () => {
 
   it('preserves non-loop siblings and exact parent relationships inside the selected round', () => {
     renderLoopTree();
-    const parent = screen.getByTestId('execution-exec_lead').closest('[role="treeitem"]');
-    if (!(parent instanceof HTMLElement)) throw new Error('lead treeitem');
+    const parent = itemOf('exec_lead');
     expect(within(parent).getByTestId('loop-group-review_loop')).toBeInTheDocument();
     expect(within(parent).getByTestId('execution-exec_outside')).toBeInTheDocument();
-    const writer = screen.getByTestId('execution-exec_write_100').closest('[role="treeitem"]');
-    if (!(writer instanceof HTMLElement)) throw new Error('writer treeitem');
+    const writer = itemOf('exec_write_100');
     expect(within(writer).getByTestId('execution-exec_review_100')).toBeInTheDocument();
   });
 
   it('reveals an explicitly selected older execution without changing current loop status', () => {
     const { onSteer } = renderLoopTree('exec_review_2');
-    expect(screen.getByTestId('execution-exec_review_2')).toHaveAttribute('aria-current', 'true');
+    expect(itemOf('exec_review_2')).toHaveAttribute('aria-current', 'true');
     expect(screen.queryByTestId('execution-exec_review_100')).toBeNull();
     expect(screen.getByTestId('loop-group-review_loop')).toHaveTextContent('Current: round 100');
     fireEvent.click(screen.getByRole('button', { name: /^reviewer · exec_review_2/ }));
@@ -492,10 +494,8 @@ describe('bounded loop execution tree', () => {
       </IntlProvider>,
     );
     expect(screen.getByTestId('execution-exec_write_99')).toBeInTheDocument();
-    expect(await screen.findByTestId('execution-second_exec_1')).toHaveAttribute(
-      'aria-current',
-      'true',
-    );
+    await screen.findByTestId('execution-second_exec_1');
+    expect(itemOf('second_exec_1')).toHaveAttribute('aria-current', 'true');
     expect(onSteer).not.toHaveBeenCalled();
   });
 
@@ -556,7 +556,7 @@ describe('bounded loop execution tree', () => {
         <ExecutionTree session={session} onSteer={vi.fn()} selectedExecutionId="helper_old" />
       </IntlProvider>,
     );
-    expect(screen.getByTestId('execution-helper_old')).toHaveAttribute('aria-current', 'true');
+    expect(itemOf('helper_old')).toHaveAttribute('aria-current', 'true');
     expect(screen.getByText('Recorded prior error')).toBeInTheDocument();
     expect(screen.queryByText('Cached prior writer body')).toBeNull();
     expect(screen.queryByText('Cached prior helper body')).toBeNull();

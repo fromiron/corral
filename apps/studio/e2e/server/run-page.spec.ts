@@ -331,7 +331,7 @@ test('switching workspace views and reading a result preserves selection, scroll
   const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
   await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
   const flow = monitor.locator('[data-run-workspace-view="flow"]');
-  await expect(flow.getByRole('tree')).toBeVisible();
+  await expect(flow.getByRole('list', { name: 'Executions', exact: true })).toBeVisible();
   const side = page.getByTestId('run-side');
   await flow
     .getByRole('button', { name: / · exec_/ })
@@ -397,7 +397,7 @@ test('switching workspace views and reading a result preserves selection, scroll
   await expect.poll(() => flow.evaluate((element) => element.scrollTop)).toBe(flowTop);
   await expect(
     flow
-      .getByRole('treeitem', { selected: true })
+      .locator('li[aria-current="true"]')
       .locator(`[data-execution-id="${selectedExecution}"]`)
       .first(),
   ).toBeVisible();
@@ -552,7 +552,7 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   await expect(
     page
       .getByTestId('run-work-flow')
-      .getByRole('treeitem', { selected: true })
+      .locator('li[aria-current="true"]')
       .locator(`[data-execution-id="${executionId}"]`)
       .first(),
   ).toBeVisible();

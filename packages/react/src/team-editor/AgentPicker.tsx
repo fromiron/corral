@@ -262,14 +262,15 @@ export function AgentPicker({
                     );
                     const id = `${rowPrefix}-${key}`;
                     return (
-                      <li key={key}>
+                      <li key={key} className="relative">
                         <Button
                           variant="ghost"
                           aria-label={source.role.name}
                           aria-describedby={`${id}-detail`}
                           onClick={() => (preview ? setFace(source) : onChoose(source))}
-                          className="h-auto w-full min-w-0 justify-start whitespace-normal px-2 py-2 text-left"
-                        >
+                          className="absolute inset-0 h-auto w-auto"
+                        />
+                        <span className="pointer-events-none relative z-[1] block min-w-0 px-2 py-2 text-left">
                           <span className="grid min-w-0 gap-1">
                             <span
                               className="break-words text-body text-foreground"
@@ -293,7 +294,7 @@ export function AgentPicker({
                               )}
                             </span>
                           </span>
-                        </Button>
+                        </span>
                       </li>
                     );
                   })}

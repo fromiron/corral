@@ -120,7 +120,7 @@ export const SelectAndFold: Story = {
     await expect(args.onSteer).toHaveBeenLastCalledWith('exec_failed');
 
     await userEvent.click(
-      canvas.getByRole('button', { name: 'Fold the executions under research' }),
+      canvas.getByRole('button', { name: 'Fold the 3 executions under research' }),
     );
     await waitFor(() => expect(canvas.queryByTestId('execution-exec_retry')).toBeNull());
     await userEvent.click(canvas.getByRole('button', { name: 'Show 3 executions under research' }));
@@ -137,7 +137,7 @@ export const SelectAndFold: Story = {
 export const Narrow: Story = {
   decorators: [(Story) => <div className="w-72 max-w-full p-3">{Story()}</div>],
   play: async ({ canvasElement }) => {
-    const tree = within(canvasElement).getByRole('tree');
+    const tree = within(canvasElement).getByRole('list', { name: 'Executions' });
     await waitFor(() => expect(tree.scrollWidth).toBeLessThanOrEqual(tree.clientWidth));
     await expectReadableNames(canvasElement);
     await expect(
@@ -220,7 +220,7 @@ export const LoopRounds: Story = {
     );
     await expect(canvas.getByTestId('loop-group-revision')).toHaveTextContent('Current: round 3');
     await expect(args.onSteer).not.toHaveBeenCalled();
-    const tree = canvas.getByRole('tree');
+    const tree = canvas.getByRole('list', { name: 'Executions' });
     await waitFor(() => expect(tree.scrollWidth).toBeLessThanOrEqual(tree.clientWidth));
   },
 };

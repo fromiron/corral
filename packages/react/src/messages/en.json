@@ -475,7 +475,7 @@
       "needsYouList": "Executions that need you",
       "failedList": "Failed executions",
       "showBranch": "Show {count, plural, one {# execution} other {# executions}} under {name}",
-      "foldBranch": "Fold the executions under {name}",
+      "foldBranch": "Fold the {count, plural, one {# execution} other {# executions}} under {name}",
       "question": "Question",
       "sent": "Sent",
       "questionStatus": {
