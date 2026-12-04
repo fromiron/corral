@@ -1,0 +1,1 @@
+- [Replit runtime setup](replit-runtime.md) — preserve pinned toolchain; avoid the demo launcher's extra argument separator on pnpm 12.

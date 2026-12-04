@@ -19,6 +19,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), ...(server ? [serverRuntime] : [])],
   server: {
     port: 5173,
+    allowedHosts: process.env.REPLIT_DEV_DOMAIN ? true : undefined,
     ...(server ? { proxy: { '/api': { target: server, changeOrigin: true } } } : {}),
   },
   // Opening the lazy file viewer must not restart the in-memory demo runtime.
