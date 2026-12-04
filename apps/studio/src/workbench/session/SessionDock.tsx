@@ -25,6 +25,7 @@ import { useTranslations } from 'use-intl';
 import { usePageHoldSwitch } from '../browser/usePageStill.ts';
 import { type DockKey, type DockState, type DockTab, dockKey } from '../panel/dock.ts';
 import type { CreationBlock } from '../terminals/creation.ts';
+import { tabCloseItems } from './tabCloseItems.tsx';
 
 export const DOCK_ID_PREFIX = 'session-dock';
 /** The panel's strip and the dock's share it: terminal tabs cross between them by drag. */
@@ -202,6 +203,7 @@ export function SessionDock({
   line,
   onSelect,
   onClose,
+  onCloseMany,
   onReorder,
   onMoveOut,
   onMoveIn,
@@ -222,6 +224,7 @@ export function SessionDock({
   line: ReactNode;
   onSelect: (key: DockKey) => void;
   onClose: (key: DockKey) => void;
+  onCloseMany: (keys: DockKey[], from: DockKey) => void;
   /** A tab dragged, or moved by Mod+Shift+←/→, to `toIndex` in the strip. */
   onReorder: (key: DockKey, toIndex: number) => void;
   /** A terminal's tab dragged out into the panel: it leaves as a close, ending nothing. */
@@ -320,6 +323,16 @@ export function SessionDock({
           onSelect={(id) => onSelect(id as DockKey)}
           onClose={(id) => onClose(id as DockKey)}
           closeLabel={(tab) => t('close', { name: tab.label })}
+          tabMenu={(tab) =>
+            tabCloseItems({
+              t,
+              idPrefix: DOCK_ID_PREFIX,
+              id: tab.id as DockKey,
+              stripOrder: tabs.map((item) => item.id as DockKey),
+              onClose,
+              onCloseMany,
+            })
+          }
           trailing={plusMenu}
           onReorder={(id, toIndex) => onReorder(id as DockKey, toIndex)}
           onTabDragChange={tabDrag}

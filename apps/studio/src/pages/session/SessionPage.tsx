@@ -694,14 +694,16 @@ function WorkSessionPage() {
     dockAreaRef.current?.cancelPending();
     frame.dispatch({ type: 'select', key }, frame.tabSearch(key) ?? {});
   };
-  const close = (key: TabKey) => {
+  const close = (key: TabKey, quiet = false) => {
     if (heldByConfirmation()) return;
     dockAreaRef.current?.cancelPending();
     // Closing a terminal's tab ends its terminal, as its state says (features/session-panel.md
     // 터미널 탭); the tab goes once that is decided.
     if (key.startsWith('terminal:')) {
-      void dockAreaRef.current?.closeTerminal(key.slice('terminal:'.length), (focused) =>
-        closeTab(key, focused),
+      void dockAreaRef.current?.closeTerminal(
+        key.slice('terminal:'.length),
+        (focused) => closeTab(key, focused),
+        quiet,
       );
       return;
     }
@@ -715,13 +717,18 @@ function WorkSessionPage() {
         void documents.closeView(buffer, documentViewId(from, path)).then((result) => {
           if (sessionNow.current !== from) return;
           if (result === 'closed') closeTab(key, tabElement(key));
-          else if (result === 'confirm')
+          else if (result === 'confirm' && !quiet)
             setClosing({ sessionId: from, key, buffer, path, busy: false, failed: false });
         });
         return;
       }
     }
     closeTab(key);
+  };
+  const closeMany = (keys: TabKey[], from: TabKey) => {
+    if (heldByConfirmation()) return;
+    if (state.selected && keys.includes(state.selected)) select(from);
+    for (const key of keys) close(key, true);
   };
   const tabElement = (key: TabKey) =>
     document.getElementById(tabsClosableIds(PANEL_ID_PREFIX, key).tab);
@@ -1462,6 +1469,7 @@ function WorkSessionPage() {
                             strip={strip}
                             onSelect={select}
                             onClose={close}
+                            onCloseMany={closeMany}
                             onReorder={(key, toIndex) => {
                               if (!heldByConfirmation())
                                 frame.dispatch({ type: 'reorder', key, toIndex });

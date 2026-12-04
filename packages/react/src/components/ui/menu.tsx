@@ -1,5 +1,6 @@
 'use client';
 
+import type { ContextMenu as ContextMenuPrimitive } from '@base-ui/react/context-menu';
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import {
   Children,
@@ -17,6 +18,8 @@ import type { IconComponent } from '../../lib/icon-context.tsx';
 import { cn } from '../../lib/utils.ts';
 import {
   DropdownContent,
+  DropdownContextMenu,
+  DropdownContextTrigger,
   DropdownLabel,
   DropdownSeparator,
   DropdownSub,
@@ -37,6 +40,31 @@ const MenuSub = DropdownSub;
 
 function MenuTrigger(props: MenuPrimitive.Trigger.Props) {
   return <DropdownTrigger data-slot="menu-trigger" {...props} />;
+}
+
+const ContextMenu = DropdownContextMenu;
+
+const editable = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+
+function ContextMenuTrigger({ onContextMenu, ...props }: ContextMenuPrimitive.Trigger.Props) {
+  return (
+    <DropdownContextTrigger
+      data-slot="context-menu-trigger"
+      {...props}
+      onContextMenu={(event) => {
+        onContextMenu?.(event);
+        const target = event.target as Element;
+        const inside = event.currentTarget.contains(target);
+        if (inside && !target.closest(editable)) return;
+        event.preventBaseUIHandler();
+        if (inside) event.stopPropagation();
+      }}
+    />
+  );
+}
+
+function ContextMenuPopup({ sideOffset = 2, alignOffset = 2, ...props }: MenuPopupProps) {
+  return <MenuPopup sideOffset={sideOffset} alignOffset={alignOffset} {...props} />;
 }
 
 function labelText(children: ReactNode): string {
@@ -377,6 +405,9 @@ function MenuSubTrigger({
 }
 
 export {
+  ContextMenu,
+  ContextMenuPopup,
+  ContextMenuTrigger,
   Menu,
   MenuCheckboxItem,
   MenuGroup,

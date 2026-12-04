@@ -30,6 +30,7 @@ import { spring, tween } from '../../lib/springs.ts';
 import { dropSlot, reorderIndex } from '../../lib/tab-drag.ts';
 import { cn } from '../../lib/utils.ts';
 import { useIsMac } from './command-menu.tsx';
+import { ContextMenu, ContextMenuPopup, ContextMenuTrigger } from './menu.tsx';
 import { Tooltip } from './tooltip.tsx';
 
 // -----------------------------------------------------------------------------
@@ -97,6 +98,7 @@ export interface TabsClosableProps
   onClose: (id: string) => void;
   /** The close control's accessible name (and tooltip), which carries the tab's name. */
   closeLabel: (tab: TabsClosableTab) => string;
+  tabMenu?: (tab: TabsClosableTab) => ReactNode;
   /** The tablist's accessible name. */
   'aria-label': string;
   /** Prefix of the tab and panel ids; see `tabsClosableIds`. */
@@ -228,6 +230,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
       onSelect,
       onClose,
       closeLabel,
+      tabMenu,
       'aria-label': ariaLabel,
       idPrefix,
       trailing,
@@ -243,6 +246,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
     },
     ref,
   ) => {
+    const [menuTab, setMenuTab] = useState<TabsClosableTab | null>(null);
     const rootRef = useRef<HTMLDivElement>(null);
     const scrollerRef = useRef<HTMLDivElement>(null);
     const trailingRef = useRef<HTMLDivElement>(null);
@@ -782,475 +786,491 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
             'scroll-fade-x scrollbar-hide relative -mx-1 -my-1 min-w-0 flex-initial overflow-x-auto overflow-y-hidden px-1 py-1 [--scroll-fade-size:24px]',
           )}
         >
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: Pointer tracking for the hover layer only; the tabs and close buttons own every action. */}
-          <div
-            ref={containerRef}
-            className="relative flex"
-            // As wide as the tabs, so the pointer beyond the last one hovers nothing.
-            style={compact ? { width: 'max-content' } : { width: 'max-content', maxWidth: '100%' }}
-            onMouseMove={(event) => {
-              isMouseInside.current = true;
-              setMouseInside(true);
-              // The hover pill stays still while a tab is dragged.
-              if (drag.current?.started) return;
-              handlers.onMouseMove(event);
-            }}
-            onMouseLeave={() => {
-              isMouseInside.current = false;
-              setMouseInside(false);
-              handlers.onMouseLeave();
-            }}
-          >
-            <Tabs.Root
-              value={selectedId}
-              onValueChange={(value) => {
-                if (typeof value !== 'string' || value === selectedId) return;
-                if (tabsRef.current.some((tab) => tab.id === value)) onSelect(value);
+          <ContextMenu disabled={!tabMenu}>
+            <ContextMenuTrigger
+              ref={containerRef}
+              onContextMenu={(event) => {
+                const id = (event.target as Element)
+                  .closest('[data-tab-id]')
+                  ?.getAttribute('data-tab-id');
+                const tab = tabs.find((item) => item.id === id);
+                if (tab && tabMenu) setMenuTab(tab);
+                else event.preventBaseUIHandler();
               }}
-              render={
-                <Tabs.List
-                  activateOnFocus={false}
-                  aria-label={ariaLabel}
-                  className="flex min-w-0 flex-1 items-center"
-                  onKeyDownCapture={() => {
-                    scrollBeforeKey.current = scrollerRef.current?.scrollLeft ?? null;
-                    // Only for a focus this key moves; a key that moves none leaves nothing behind.
-                    setTimeout(() => {
+              className="relative flex"
+              // As wide as the tabs, so the pointer beyond the last one hovers nothing.
+              style={
+                compact ? { width: 'max-content' } : { width: 'max-content', maxWidth: '100%' }
+              }
+              onMouseMove={(event) => {
+                isMouseInside.current = true;
+                setMouseInside(true);
+                // The hover pill stays still while a tab is dragged.
+                if (drag.current?.started) return;
+                handlers.onMouseMove(event);
+              }}
+              onMouseLeave={() => {
+                isMouseInside.current = false;
+                setMouseInside(false);
+                handlers.onMouseLeave();
+              }}
+            >
+              <Tabs.Root
+                value={selectedId}
+                onValueChange={(value) => {
+                  if (typeof value !== 'string' || value === selectedId) return;
+                  if (tabsRef.current.some((tab) => tab.id === value)) onSelect(value);
+                }}
+                render={
+                  <Tabs.List
+                    activateOnFocus={false}
+                    aria-label={ariaLabel}
+                    className="flex min-w-0 flex-1 items-center"
+                    onKeyDownCapture={() => {
+                      scrollBeforeKey.current = scrollerRef.current?.scrollLeft ?? null;
+                      // Only for a focus this key moves; a key that moves none leaves nothing behind.
+                      setTimeout(() => {
+                        scrollBeforeKey.current = null;
+                      }, 0);
+                    }}
+                    onFocus={(event: React.FocusEvent<HTMLDivElement>) => {
+                      if (resyncEvents.has(event.nativeEvent)) return;
+                      const index = indexOf(event.target);
+                      if (index === null) return;
+                      const tab = event.target as HTMLElement;
+                      const visible = tab.matches(':focus-visible');
+                      setFocusedIndex(index);
+                      // A tab focused from the keyboard looks hovered, as in TabsSubtle.
+                      if (visible) setHoveredIndex(index);
+                      setFocusVisible(visible);
+                      const scroller = scrollerRef.current;
+                      const before = scrollBeforeKey.current;
                       scrollBeforeKey.current = null;
-                    }, 0);
-                  }}
-                  onFocus={(event: React.FocusEvent<HTMLDivElement>) => {
-                    if (resyncEvents.has(event.nativeEvent)) return;
-                    const index = indexOf(event.target);
-                    if (index === null) return;
-                    const tab = event.target as HTMLElement;
-                    const visible = tab.matches(':focus-visible');
-                    setFocusedIndex(index);
-                    // A tab focused from the keyboard looks hovered, as in TabsSubtle.
-                    if (visible) setHoveredIndex(index);
-                    setFocusVisible(visible);
-                    const scroller = scrollerRef.current;
-                    const before = scrollBeforeKey.current;
-                    scrollBeforeKey.current = null;
-                    if (scroller && before !== null) scroller.scrollLeft = before;
-                    reveal(tab);
-                  }}
-                  onBlur={(event: React.FocusEvent<HTMLDivElement>) => {
-                    if (event.currentTarget.contains(event.relatedTarget as Node)) return;
-                    setFocusedIndex(null);
-                    setFocusVisible(false);
-                    if (!isMouseInside.current) setHoveredIndex(null);
-                  }}
-                >
-                  {/* Selected pill */}
-                  {selectedRect ? (
-                    <motion.div
-                      ref={pillRef}
-                      style={pillBox}
-                      aria-hidden="true"
-                      className={cn('pointer-events-none absolute bg-active', shape.bg)}
-                      initial={false}
-                      animate={{
-                        left: selectedRect.left,
-                        width: selectedRect.width,
-                        top: selectedRect.top,
-                        height: selectedRect.height,
-                        opacity: isHovering ? 0.8 : 1,
-                      }}
-                      transition={{ ...travel, opacity: tween.fast }}
-                    />
-                  ) : null}
-
-                  {/* Hover pill */}
-                  <AnimatePresence>
-                    {hoverRect && !isHoveringSelected ? (
+                      if (scroller && before !== null) scroller.scrollLeft = before;
+                      reveal(tab);
+                    }}
+                    onBlur={(event: React.FocusEvent<HTMLDivElement>) => {
+                      if (event.currentTarget.contains(event.relatedTarget as Node)) return;
+                      setFocusedIndex(null);
+                      setFocusVisible(false);
+                      if (!isMouseInside.current) setHoveredIndex(null);
+                    }}
+                  >
+                    {/* Selected pill */}
+                    {selectedRect ? (
                       <motion.div
+                        ref={pillRef}
+                        style={pillBox}
                         aria-hidden="true"
                         className={cn('pointer-events-none absolute bg-active', shape.bg)}
-                        initial={{
-                          ...(selectedRect ?? hoverRect),
-                          opacity: 0,
-                        }}
-                        animate={{ ...hoverRect, opacity: 0.4 }}
-                        exit={
-                          !mouseInside && selectedRect
-                            ? {
-                                ...selectedRect,
-                                opacity: 0,
-                                transition: {
-                                  ...(reduce ? instant : spring.moderate),
-                                  opacity: tween.fast.exit,
-                                },
-                              }
-                            : { opacity: 0, transition: spring.fast.exit }
-                        }
-                        transition={{ ...hoverTravel, opacity: tween.fast }}
-                      />
-                    ) : null}
-                  </AnimatePresence>
-
-                  {/* Focus ring */}
-                  <AnimatePresence>
-                    {focusRect ? (
-                      <motion.div
-                        aria-hidden="true"
-                        data-slot="tabs-closable-focus-ring"
-                        className={cn(
-                          'pointer-events-none absolute z-20 border-2 border-[color:var(--focus-ring)]',
-                          shape.focusRing,
-                        )}
                         initial={false}
                         animate={{
-                          left: focusRect.left - 2,
-                          top: focusRect.top - 2,
-                          width: focusRect.width + 4,
-                          height: focusRect.height + 4,
+                          left: selectedRect.left,
+                          width: selectedRect.width,
+                          top: selectedRect.top,
+                          height: selectedRect.height,
+                          opacity: isHovering ? 0.8 : 1,
                         }}
-                        exit={{ opacity: 0, transition: spring.fast.exit }}
-                        transition={{ ...focusTravel, opacity: tween.fast }}
+                        transition={{ ...travel, opacity: tween.fast }}
                       />
                     ) : null}
-                  </AnimatePresence>
 
-                  {tabs.map((tab, index) => {
-                    const selected = tab.id === selectedId;
-                    const active = selected || hoveredIndex === index;
-                    const iconOnly = compact && !selected;
-                    const showsText = !iconOnly || !!tab.shortLabel;
-                    const closeInIconSlot =
-                      !selected &&
-                      showsText &&
-                      (hoveredIndex === index || (focusedIndex === index && focusVisible));
-                    const ids = tabsClosableIds(idPrefix, tab.id);
-                    const label = labelWidths[tab.id] ?? 0;
-                    const Icon = tab.icon;
-                    const marked =
-                      tab.mark !== undefined && tab.mark !== null && tab.mark !== false;
-                    return (
-                      // A name not on screen (icon only, or cut short) shows in the kit's
-                      // tooltip on hover and keyboard focus. The tree stays the same at every
-                      // stage, so a change of stage never remounts a focused tab.
-                      <Tooltip
-                        key={tab.id}
-                        content={tab.label}
-                        side="bottom"
-                        escapeThrough
-                        refuseOpen={refuseOpen}
-                        forceOpen={
-                          draggingId === null && (iconOnly || tipTab === tab.id) ? undefined : false
-                        }
-                      >
-                        <ClosableTab
-                          index={index}
-                          registerItem={registerItem}
-                          value={tab.id}
-                          id={ids.tab}
-                          aria-controls={ids.panel}
-                          aria-keyshortcuts={keyShortcuts}
-                          aria-description={tab.description || undefined}
-                          // The name from content is exactly the label (all else is hidden), so
-                          // this extends it exactly; a hidden child would leave the separator to
-                          // layout.
-                          aria-label={
-                            tab.nameSuffix ? `${tab.label}, ${tab.nameSuffix}` : undefined
+                    {/* Hover pill */}
+                    <AnimatePresence>
+                      {hoverRect && !isHoveringSelected ? (
+                        <motion.div
+                          aria-hidden="true"
+                          className={cn('pointer-events-none absolute bg-active', shape.bg)}
+                          initial={{
+                            ...(selectedRect ?? hoverRect),
+                            opacity: 0,
+                          }}
+                          animate={{ ...hoverRect, opacity: 0.4 }}
+                          exit={
+                            !mouseInside && selectedRect
+                              ? {
+                                  ...selectedRect,
+                                  opacity: 0,
+                                  transition: {
+                                    ...(reduce ? instant : spring.moderate),
+                                    opacity: tween.fast.exit,
+                                  },
+                                }
+                              : { opacity: 0, transition: spring.fast.exit }
                           }
-                          data-fluid-hover-index={index}
-                          data-selected={selected ? '' : undefined}
-                          data-dragging={draggingId === tab.id ? '' : undefined}
-                          // Never an HTML5 drag: other drop targets (the team editor's canvas)
-                          // listen for those.
-                          onDragStart={(event: React.DragEvent<HTMLElement>) =>
-                            event.preventDefault()
+                          transition={{ ...hoverTravel, opacity: tween.fast }}
+                        />
+                      ) : null}
+                    </AnimatePresence>
+
+                    {/* Focus ring */}
+                    <AnimatePresence>
+                      {focusRect ? (
+                        <motion.div
+                          aria-hidden="true"
+                          data-slot="tabs-closable-focus-ring"
+                          className={cn(
+                            'pointer-events-none absolute z-20 border-2 border-[color:var(--focus-ring)]',
+                            shape.focusRing,
+                          )}
+                          initial={false}
+                          animate={{
+                            left: focusRect.left - 2,
+                            top: focusRect.top - 2,
+                            width: focusRect.width + 4,
+                            height: focusRect.height + 4,
+                          }}
+                          exit={{ opacity: 0, transition: spring.fast.exit }}
+                          transition={{ ...focusTravel, opacity: tween.fast }}
+                        />
+                      ) : null}
+                    </AnimatePresence>
+
+                    {tabs.map((tab, index) => {
+                      const selected = tab.id === selectedId;
+                      const active = selected || hoveredIndex === index;
+                      const iconOnly = compact && !selected;
+                      const showsText = !iconOnly || !!tab.shortLabel;
+                      const closeInIconSlot =
+                        !selected &&
+                        showsText &&
+                        (hoveredIndex === index || (focusedIndex === index && focusVisible));
+                      const ids = tabsClosableIds(idPrefix, tab.id);
+                      const label = labelWidths[tab.id] ?? 0;
+                      const Icon = tab.icon;
+                      const marked =
+                        tab.mark !== undefined && tab.mark !== null && tab.mark !== false;
+                      return (
+                        // A name not on screen (icon only, or cut short) shows in the kit's
+                        // tooltip on hover and keyboard focus. The tree stays the same at every
+                        // stage, so a change of stage never remounts a focused tab.
+                        <Tooltip
+                          key={tab.id}
+                          content={tab.label}
+                          side="bottom"
+                          escapeThrough
+                          refuseOpen={refuseOpen}
+                          forceOpen={
+                            draggingId === null && (iconOnly || tipTab === tab.id)
+                              ? undefined
+                              : false
                           }
-                          onPointerDown={(event: React.PointerEvent<HTMLElement>) => {
-                            swallowClick.current = false;
-                            pendingMove.current = null;
-                            const group = moveGroup && tab.movable && onMoveOut ? moveGroup : null;
-                            // A touch scrolls the strip.
-                            if (!onReorder && !group) return;
-                            if (event.button !== 0 || event.pointerType === 'touch') return;
-                            drag.current = {
-                              id: tab.id,
-                              pointerId: event.pointerId,
-                              startX: event.clientX,
-                              startY: event.clientY,
-                              element: event.currentTarget,
-                              started: false,
-                              slot: null,
-                              group,
-                              target: null,
-                              targetSlot: 0,
-                            };
-                            try {
-                              event.currentTarget.setPointerCapture(event.pointerId);
-                            } catch {
-                              // A pointer that is no longer active (a synthetic one) cannot be captured.
+                        >
+                          <ClosableTab
+                            index={index}
+                            registerItem={registerItem}
+                            value={tab.id}
+                            id={ids.tab}
+                            aria-controls={ids.panel}
+                            aria-keyshortcuts={keyShortcuts}
+                            aria-description={tab.description || undefined}
+                            // The name from content is exactly the label (all else is hidden), so
+                            // this extends it exactly; a hidden child would leave the separator to
+                            // layout.
+                            aria-label={
+                              tab.nameSuffix ? `${tab.label}, ${tab.nameSuffix}` : undefined
                             }
-                          }}
-                          onPointerMove={(event: React.PointerEvent<HTMLElement>) => {
-                            const session = drag.current;
-                            if (!session || session.pointerId !== event.pointerId) return;
-                            // The release went somewhere this never heard of.
-                            if (event.buttons === 0) {
-                              endDrag(false);
-                              return;
+                            data-fluid-hover-index={index}
+                            data-tab-id={tab.id}
+                            data-selected={selected ? '' : undefined}
+                            data-dragging={draggingId === tab.id ? '' : undefined}
+                            // Never an HTML5 drag: other drop targets (the team editor's canvas)
+                            // listen for those.
+                            onDragStart={(event: React.DragEvent<HTMLElement>) =>
+                              event.preventDefault()
                             }
-                            if (!session.started) {
-                              const moved = Math.max(
-                                Math.abs(event.clientX - session.startX),
-                                Math.abs(event.clientY - session.startY),
-                              );
-                              if (moved < DRAG_THRESHOLD) return;
-                              startDrag(session);
-                            }
-                            followDrag(session, event.clientX, event.clientY);
-                          }}
-                          onPointerUp={(event: React.PointerEvent<HTMLElement>) => {
-                            if (drag.current?.pointerId === event.pointerId) endDrag(true);
-                          }}
-                          onPointerCancel={(event: React.PointerEvent<HTMLElement>) => {
-                            if (drag.current?.pointerId === event.pointerId) endDrag(false);
-                          }}
-                          onLostPointerCapture={(event: React.PointerEvent<HTMLElement>) => {
-                            if (drag.current?.pointerId === event.pointerId) endDrag(false);
-                          }}
-                          onClickCapture={(event: React.MouseEvent<HTMLElement>) => {
-                            // Only a pointer's click: Enter and Space click with no detail, and a
-                            // pointer's click on a tab follows a press on it, which clears this.
-                            if (!swallowClick.current || event.detail === 0) return;
-                            swallowClick.current = false;
-                            event.preventDefault();
-                            event.stopPropagation();
-                          }}
-                          onPointerEnter={(event: React.PointerEvent<HTMLElement>) =>
-                            noteCut(tab.id, event.currentTarget)
-                          }
-                          onFocus={(event: React.FocusEvent<HTMLElement>) => {
-                            if (resyncEvents.has(event.nativeEvent)) return;
-                            noteCut(tab.id, event.currentTarget);
-                          }}
-                          onKeyDown={(event: React.KeyboardEvent<HTMLElement>) => {
-                            if (event.defaultPrevented) return;
-                            if (onReorder && isMoveChord(event, isMac)) {
-                              // The arrows' own focus move is not this chord's.
+                            onPointerDown={(event: React.PointerEvent<HTMLElement>) => {
+                              swallowClick.current = false;
+                              pendingMove.current = null;
+                              const group =
+                                moveGroup && tab.movable && onMoveOut ? moveGroup : null;
+                              // A touch scrolls the strip.
+                              if (!onReorder && !group) return;
+                              if (event.button !== 0 || event.pointerType === 'touch') return;
+                              drag.current = {
+                                id: tab.id,
+                                pointerId: event.pointerId,
+                                startX: event.clientX,
+                                startY: event.clientY,
+                                element: event.currentTarget,
+                                started: false,
+                                slot: null,
+                                group,
+                                target: null,
+                                targetSlot: 0,
+                              };
+                              try {
+                                event.currentTarget.setPointerCapture(event.pointerId);
+                              } catch {
+                                // A pointer that is no longer active (a synthetic one) cannot be captured.
+                              }
+                            }}
+                            onPointerMove={(event: React.PointerEvent<HTMLElement>) => {
+                              const session = drag.current;
+                              if (!session || session.pointerId !== event.pointerId) return;
+                              // The release went somewhere this never heard of.
+                              if (event.buttons === 0) {
+                                endDrag(false);
+                                return;
+                              }
+                              if (!session.started) {
+                                const moved = Math.max(
+                                  Math.abs(event.clientX - session.startX),
+                                  Math.abs(event.clientY - session.startY),
+                                );
+                                if (moved < DRAG_THRESHOLD) return;
+                                startDrag(session);
+                              }
+                              followDrag(session, event.clientX, event.clientY);
+                            }}
+                            onPointerUp={(event: React.PointerEvent<HTMLElement>) => {
+                              if (drag.current?.pointerId === event.pointerId) endDrag(true);
+                            }}
+                            onPointerCancel={(event: React.PointerEvent<HTMLElement>) => {
+                              if (drag.current?.pointerId === event.pointerId) endDrag(false);
+                            }}
+                            onLostPointerCapture={(event: React.PointerEvent<HTMLElement>) => {
+                              if (drag.current?.pointerId === event.pointerId) endDrag(false);
+                            }}
+                            onClickCapture={(event: React.MouseEvent<HTMLElement>) => {
+                              // Only a pointer's click: Enter and Space click with no detail, and a
+                              // pointer's click on a tab follows a press on it, which clears this.
+                              if (!swallowClick.current || event.detail === 0) return;
+                              swallowClick.current = false;
                               event.preventDefault();
                               event.stopPropagation();
-                              const to = index + (event.key === 'ArrowRight' ? 1 : -1);
-                              if (to < 0 || to >= tabs.length) return;
-                              pendingMove.current = { id: tab.id, to };
-                              onReorder(tab.id, to);
-                              return;
+                            }}
+                            onPointerEnter={(event: React.PointerEvent<HTMLElement>) =>
+                              noteCut(tab.id, event.currentTarget)
                             }
-                            if (event.key !== 'Delete') return;
-                            // A held key closes one tab, and a chord is someone else's.
-                            if (event.repeat) return;
-                            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-                              return;
-                            event.preventDefault();
-                            onClose(tab.id);
-                          }}
-                          onMouseDown={(event: React.MouseEvent<HTMLElement>) => {
-                            // A middle press would start the browser's autoscroll.
-                            if (event.button === 1) event.preventDefault();
-                          }}
-                          onAuxClick={(event: React.MouseEvent<HTMLElement>) => {
-                            if (event.button !== 1) return;
-                            event.preventDefault();
-                            onClose(tab.id);
-                          }}
-                          className={cn(
-                            'relative z-10 flex h-7 min-w-0 cursor-pointer items-center border-none bg-transparent outline-none',
-                            // Dragged, it stays dimmed in its place until the drop.
-                            'data-[dragging]:cursor-grabbing data-[dragging]:opacity-40',
-                            shape.bg,
-                            size.text,
-                          )}
-                          style={{
-                            paddingLeft: PAD,
-                            paddingRight: selected ? SELECTED_END : PAD,
-                            ...(compact
-                              ? {
-                                  flex: 'none',
-                                  maxWidth: selected ? 'var(--tabs-available)' : undefined,
-                                }
-                              : selected
-                                ? { flex: 'none', maxWidth: '100%' }
-                                : {
-                                    flex: '0 1 auto',
-                                    minWidth: CHROME + Math.min(label, MIN_LABEL),
-                                  }),
-                          }}
-                        >
-                          {/* The icon, or the mark in its box; either gives way to the close control. */}
-                          <span
-                            aria-hidden="true"
-                            data-slot="tabs-closable-icon"
-                            className="relative flex shrink-0 items-center justify-center"
-                            style={{ width: ICON, height: ICON }}
-                          >
-                            {marked ? (
-                              <span
-                                data-slot="tabs-closable-mark"
-                                className={cn(
-                                  'absolute inset-0 flex items-center justify-center transition-opacity duration-80',
-                                  closeInIconSlot && 'opacity-0',
-                                )}
-                              >
-                                {tab.mark}
-                              </span>
-                            ) : (
-                              <Icon
-                                size={ICON}
-                                strokeWidth={active ? 2 : 1.5}
-                                className={cn(
-                                  'shrink-0 transition-[color,stroke-width,opacity] duration-80',
-                                  active ? 'text-foreground' : 'text-muted-foreground',
-                                  closeInIconSlot && 'opacity-0',
-                                )}
-                              />
+                            onFocus={(event: React.FocusEvent<HTMLElement>) => {
+                              if (resyncEvents.has(event.nativeEvent)) return;
+                              noteCut(tab.id, event.currentTarget);
+                            }}
+                            onKeyDown={(event: React.KeyboardEvent<HTMLElement>) => {
+                              if (event.defaultPrevented) return;
+                              if (onReorder && isMoveChord(event, isMac)) {
+                                // The arrows' own focus move is not this chord's.
+                                event.preventDefault();
+                                event.stopPropagation();
+                                const to = index + (event.key === 'ArrowRight' ? 1 : -1);
+                                if (to < 0 || to >= tabs.length) return;
+                                pendingMove.current = { id: tab.id, to };
+                                onReorder(tab.id, to);
+                                return;
+                              }
+                              if (event.key !== 'Delete') return;
+                              // A held key closes one tab, and a chord is someone else's.
+                              if (event.repeat) return;
+                              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+                                return;
+                              event.preventDefault();
+                              onClose(tab.id);
+                            }}
+                            onMouseDown={(event: React.MouseEvent<HTMLElement>) => {
+                              // A middle press would start the browser's autoscroll.
+                              if (event.button === 1) event.preventDefault();
+                            }}
+                            onAuxClick={(event: React.MouseEvent<HTMLElement>) => {
+                              if (event.button !== 1) return;
+                              event.preventDefault();
+                              onClose(tab.id);
+                            }}
+                            className={cn(
+                              'relative z-10 flex h-7 min-w-0 cursor-pointer items-center border-none bg-transparent outline-none',
+                              // Dragged, it stays dimmed in its place until the drop.
+                              'data-[dragging]:cursor-grabbing data-[dragging]:opacity-40',
+                              shape.bg,
+                              size.text,
                             )}
-                          </span>
-                          {/* Stacked: the invisible semibold copy keeps the width when the
+                            style={{
+                              paddingLeft: PAD,
+                              paddingRight: selected ? SELECTED_END : PAD,
+                              ...(compact
+                                ? {
+                                    flex: 'none',
+                                    maxWidth: selected ? 'var(--tabs-available)' : undefined,
+                                  }
+                                : selected
+                                  ? { flex: 'none', maxWidth: '100%' }
+                                  : {
+                                      flex: '0 1 auto',
+                                      minWidth: CHROME + Math.min(label, MIN_LABEL),
+                                    }),
+                            }}
+                          >
+                            {/* The icon, or the mark in its box; either gives way to the close control. */}
+                            <span
+                              aria-hidden="true"
+                              data-slot="tabs-closable-icon"
+                              className="relative flex shrink-0 items-center justify-center"
+                              style={{ width: ICON, height: ICON }}
+                            >
+                              {marked ? (
+                                <span
+                                  data-slot="tabs-closable-mark"
+                                  className={cn(
+                                    'absolute inset-0 flex items-center justify-center transition-opacity duration-80',
+                                    closeInIconSlot && 'opacity-0',
+                                  )}
+                                >
+                                  {tab.mark}
+                                </span>
+                              ) : (
+                                <Icon
+                                  size={ICON}
+                                  strokeWidth={active ? 2 : 1.5}
+                                  className={cn(
+                                    'shrink-0 transition-[color,stroke-width,opacity] duration-80',
+                                    active ? 'text-foreground' : 'text-muted-foreground',
+                                    closeInIconSlot && 'opacity-0',
+                                  )}
+                                />
+                              )}
+                            </span>
+                            {/* Stacked: the invisible semibold copy keeps the width when the
                               selection changes the weight. In the compact stage the name stays
                               for assistive technology only. */}
-                          <span
-                            data-slot="tabs-closable-name"
-                            className={cn('grid min-w-0', iconOnly && 'sr-only')}
-                            style={{ marginLeft: GAP }}
-                          >
                             <span
-                              aria-hidden="true"
-                              className="invisible col-start-1 row-start-1 truncate whitespace-nowrap"
-                              style={semibold}
-                            >
-                              {tab.label}
-                            </span>
-                            <span
-                              data-slot="tabs-closable-label"
-                              className={cn(
-                                'col-start-1 row-start-1 truncate whitespace-nowrap transition-[color,font-variation-settings] duration-80',
-                                active ? 'text-foreground' : 'text-muted-foreground',
-                              )}
-                              style={{
-                                fontVariationSettings: selected
-                                  ? fontWeights.semibold
-                                  : fontWeights.normal,
-                              }}
-                            >
-                              {tab.label}
-                            </span>
-                          </span>
-                          {iconOnly && tab.shortLabel ? (
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                'whitespace-nowrap tabular-nums transition-colors duration-80',
-                                active ? 'text-foreground' : 'text-muted-foreground',
-                              )}
+                              data-slot="tabs-closable-name"
+                              className={cn('grid min-w-0', iconOnly && 'sr-only')}
                               style={{ marginLeft: GAP }}
                             >
-                              {tab.shortLabel}
+                              <span
+                                aria-hidden="true"
+                                className="invisible col-start-1 row-start-1 truncate whitespace-nowrap"
+                                style={semibold}
+                              >
+                                {tab.label}
+                              </span>
+                              <span
+                                data-slot="tabs-closable-label"
+                                className={cn(
+                                  'col-start-1 row-start-1 truncate whitespace-nowrap transition-[color,font-variation-settings] duration-80',
+                                  active ? 'text-foreground' : 'text-muted-foreground',
+                                )}
+                                style={{
+                                  fontVariationSettings: selected
+                                    ? fontWeights.semibold
+                                    : fontWeights.normal,
+                                }}
+                              >
+                                {tab.label}
+                              </span>
                             </span>
-                          ) : null}
-                          {/* The selected tab keeps room for its close control after the name. */}
-                          {selected ? (
-                            <span
-                              aria-hidden="true"
-                              className="shrink-0"
-                              style={{ width: CLOSE_GAP + CLOSE }}
-                            />
-                          ) : null}
-                        </ClosableTab>
-                      </Tooltip>
-                    );
-                  })}
-                </Tabs.List>
-              }
-            />
-
-            {/* Where a dragged tab would land: a still line between tabs. */}
-            {dropLine ? (
-              <div
-                aria-hidden="true"
-                data-slot="tabs-closable-drop-line"
-                data-at={dropLine.slot}
-                className="pointer-events-none absolute inset-y-1 z-40 w-0.5 rounded-full bg-emphasis"
-                style={{ left: dropLine.x - 1 }}
+                            {iconOnly && tab.shortLabel ? (
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  'whitespace-nowrap tabular-nums transition-colors duration-80',
+                                  active ? 'text-foreground' : 'text-muted-foreground',
+                                )}
+                                style={{ marginLeft: GAP }}
+                              >
+                                {tab.shortLabel}
+                              </span>
+                            ) : null}
+                            {/* The selected tab keeps room for its close control after the name. */}
+                            {selected ? (
+                              <span
+                                aria-hidden="true"
+                                className="shrink-0"
+                                style={{ width: CLOSE_GAP + CLOSE }}
+                              />
+                            ) : null}
+                          </ClosableTab>
+                        </Tooltip>
+                      );
+                    })}
+                  </Tabs.List>
+                }
               />
-            ) : null}
 
-            {/* Close controls: beside the tablist, never inside a tab, out of the tab order. On
+              {/* Where a dragged tab would land: a still line between tabs. */}
+              {dropLine ? (
+                <div
+                  aria-hidden="true"
+                  data-slot="tabs-closable-drop-line"
+                  data-at={dropLine.slot}
+                  className="pointer-events-none absolute inset-y-1 z-40 w-0.5 rounded-full bg-emphasis"
+                  style={{ left: dropLine.x - 1 }}
+                />
+              ) : null}
+
+              {/* Close controls: beside the tablist, never inside a tab, out of the tab order. On
                 the selected tab after its name; on an unselected tab that shows text, in its
                 icon's place while hovered or focused. A tab shrunk to its icon shows none. */}
-            <div className="pointer-events-none absolute inset-0 z-30">
-              {tabs.map((tab, index) => {
-                const selected = tab.id === selectedId;
-                const showsText = !(compact && !selected) || !!tab.shortLabel;
-                const rect = itemRects[index];
-                const shown =
-                  !!rect &&
-                  (selected ||
-                    (showsText &&
-                      (hoveredIndex === index || (focusedIndex === index && focusVisible))));
-                const left = rect
-                  ? selected
-                    ? rect.left + rect.width - SELECTED_END - CLOSE
-                    : rect.left + PAD + ICON / 2 - CLOSE / 2
-                  : 0;
-                const button = (
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={closeLabel(tab)}
-                    data-slot="tabs-closable-close"
-                    // Which tab it closes, for a host that asks where focus stood.
-                    data-tab-id={tab.id}
-                    data-place={selected ? 'end' : 'icon'}
-                    data-shown={shown ? '' : undefined}
-                    // Keeps the focus where it is (the host moves it after the close), and keeps
-                    // a middle press from starting the browser's autoscroll.
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => onClose(tab.id)}
-                    onAuxClick={(event) => {
-                      if (event.button !== 1) return;
-                      event.preventDefault();
-                      onClose(tab.id);
-                    }}
-                    className={cn(
-                      'absolute flex cursor-pointer items-center justify-center text-muted-foreground',
-                      // Focus moved here by assistive technology still shows.
-                      focusRingInset,
-                      'focus-visible:pointer-events-auto focus-visible:opacity-100',
-                      'transition-[color,background-color,opacity] duration-80 hover:bg-active hover:text-foreground',
-                      shape.chip,
-                      shown ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
-                    )}
-                    style={{
-                      width: CLOSE,
-                      height: CLOSE,
-                      left,
-                      top: rect ? rect.top + (rect.height - CLOSE) / 2 : 0,
-                    }}
-                  >
-                    <CloseIcon size={CLOSE_GLYPH} strokeWidth={2} />
-                  </button>
-                );
-                // Named by its own label, which carries the tab's name. Only a shown control
-                // opens its tooltip; the tree stays the same, so showing it never remounts it.
-                return (
-                  <Tooltip
-                    key={tab.id}
-                    content={closeLabel(tab)}
-                    side="bottom"
-                    escapeThrough
-                    forceOpen={shown ? undefined : false}
-                  >
-                    {button}
-                  </Tooltip>
-                );
-              })}
-            </div>
-          </div>
+              <div className="pointer-events-none absolute inset-0 z-30">
+                {tabs.map((tab, index) => {
+                  const selected = tab.id === selectedId;
+                  const showsText = !(compact && !selected) || !!tab.shortLabel;
+                  const rect = itemRects[index];
+                  const shown =
+                    !!rect &&
+                    (selected ||
+                      (showsText &&
+                        (hoveredIndex === index || (focusedIndex === index && focusVisible))));
+                  const left = rect
+                    ? selected
+                      ? rect.left + rect.width - SELECTED_END - CLOSE
+                      : rect.left + PAD + ICON / 2 - CLOSE / 2
+                    : 0;
+                  const button = (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={closeLabel(tab)}
+                      data-slot="tabs-closable-close"
+                      // Which tab it closes, for a host that asks where focus stood.
+                      data-tab-id={tab.id}
+                      data-place={selected ? 'end' : 'icon'}
+                      data-shown={shown ? '' : undefined}
+                      // Keeps the focus where it is (the host moves it after the close), and keeps
+                      // a middle press from starting the browser's autoscroll.
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => onClose(tab.id)}
+                      onAuxClick={(event) => {
+                        if (event.button !== 1) return;
+                        event.preventDefault();
+                        onClose(tab.id);
+                      }}
+                      className={cn(
+                        'absolute flex cursor-pointer items-center justify-center text-muted-foreground',
+                        // Focus moved here by assistive technology still shows.
+                        focusRingInset,
+                        'focus-visible:pointer-events-auto focus-visible:opacity-100',
+                        'transition-[color,background-color,opacity] duration-80 hover:bg-active hover:text-foreground',
+                        shape.chip,
+                        shown ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
+                      )}
+                      style={{
+                        width: CLOSE,
+                        height: CLOSE,
+                        left,
+                        top: rect ? rect.top + (rect.height - CLOSE) / 2 : 0,
+                      }}
+                    >
+                      <CloseIcon size={CLOSE_GLYPH} strokeWidth={2} />
+                    </button>
+                  );
+                  // Named by its own label, which carries the tab's name. Only a shown control
+                  // opens its tooltip; the tree stays the same, so showing it never remounts it.
+                  return (
+                    <Tooltip
+                      key={tab.id}
+                      content={closeLabel(tab)}
+                      side="bottom"
+                      escapeThrough
+                      forceOpen={shown ? undefined : false}
+                    >
+                      {button}
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            </ContextMenuTrigger>
+            <ContextMenuPopup>{menuTab && tabMenu ? tabMenu(menuTab) : null}</ContextMenuPopup>
+          </ContextMenu>
 
           {/* Each name's natural width, for the stage. Clipped to nothing, so it adds no overflow. */}
           <div

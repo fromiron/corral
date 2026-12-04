@@ -1,5 +1,6 @@
 'use client';
 
+import { ContextMenu } from '@base-ui/react/context-menu';
 import { useDirection } from '@base-ui/react/direction-provider';
 import type { MenuTriggerProps } from '@base-ui/react/menu';
 import { Menu } from '@base-ui/react/menu';
@@ -272,9 +273,9 @@ function usePopupExit(open: boolean, setOpen: (open: boolean) => void) {
     if (actionsRef.current) actionsRef.current.close();
     else setRootOpen(false);
   }, [open, rootOpen]);
-  const onOpenChange = (next: boolean, details: { preventUnmountOnClose: () => void }) => {
+  const onOpenChange = (next: boolean, details: { preventUnmountOnClose?: () => void }) => {
     if (!next) {
-      details.preventUnmountOnClose();
+      details.preventUnmountOnClose?.();
       setRootOpen(false);
     }
     // A replayed close finds `open` already false: nothing to report.
@@ -309,40 +310,53 @@ interface DropdownMenuProps {
   size?: SizeVariant;
 }
 
-function DropdownMenu({
+function MenuRootFrame({
+  root: Root,
   children,
   open: openProp,
   defaultOpen = false,
   onOpenChange,
   disabled = false,
   size,
-}: DropdownMenuProps) {
+}: DropdownMenuProps & { root: typeof Menu.Root | typeof ContextMenu.Root }) {
   const [open, setOpen] = useControllableOpen(openProp, defaultOpen, onOpenChange);
   const { actionsRef, rootOpen, onOpenChange: handleOpenChange } = usePopupExit(open, setOpen);
 
   const ctx = useMemo(() => ({ open, actionsRef, sub: false }), [open, actionsRef]);
 
   // React context crosses portals, so a size prop also reaches the popup.
-  const root = (
+  const frame = (
     <DropdownMenuContext.Provider value={ctx}>
-      <Menu.Root
+      <Root
         open={rootOpen}
         onOpenChange={handleOpenChange}
         actionsRef={actionsRef}
         disabled={disabled}
-        // Non-modal: the page keeps scrolling and the Positioner tracks the
-        // anchor, so the popup follows its trigger instead of detaching.
-        modal={false}
+        // Non-modal on a trigger: the page keeps scrolling and the Positioner
+        // tracks the anchor. At the pointer Base UI holds the page itself.
+        {...(Root === Menu.Root ? { modal: false } : null)}
       >
         {children}
-      </Menu.Root>
+      </Root>
     </DropdownMenuContext.Provider>
   );
 
-  return size ? <SizeProvider size={size}>{root}</SizeProvider> : root;
+  return size ? <SizeProvider size={size}>{frame}</SizeProvider> : frame;
+}
+
+function DropdownMenu(props: DropdownMenuProps) {
+  return <MenuRootFrame root={Menu.Root} {...props} />;
 }
 
 DropdownMenu.displayName = 'DropdownMenu';
+
+function DropdownContextMenu(props: DropdownMenuProps) {
+  return <MenuRootFrame root={ContextMenu.Root} {...props} />;
+}
+
+DropdownContextMenu.displayName = 'DropdownContextMenu';
+
+const DropdownContextTrigger = ContextMenu.Trigger;
 
 // -----------------------------------------------------------------------------
 // DropdownTrigger
@@ -855,6 +869,8 @@ export type {
 export {
   Dropdown,
   DropdownContent,
+  DropdownContextMenu,
+  DropdownContextTrigger,
   DropdownEmpty,
   DropdownLabel,
   DropdownMenu,

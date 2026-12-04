@@ -343,7 +343,7 @@ export function useSessionDockArea(input: DockAreaInput) {
    * `remove` takes the tab out of its strip; it is handed where the focus was when the close
    * began, since a dialog that asks holds the focus meanwhile, and says where the focus goes.
    */
-  const closeTerminal = async (terminalId: string, remove: TabRemoval) => {
+  const closeTerminal = async (terminalId: string, remove: TabRemoval, quiet = false) => {
     const focused = document.activeElement;
     if (!store) {
       remove(focused);
@@ -361,7 +361,7 @@ export function useSessionDockArea(input: DockAreaInput) {
     const action = await closingTerminal(state, () => store.readForeground(terminalId));
     if (latest.current.sessionId !== from) return;
     if (action === 'ask') {
-      setAsking({ sessionId: from, terminalId, remove, focused });
+      if (!quiet) setAsking({ sessionId: from, terminalId, remove, focused });
       return;
     }
     remove(focused);
@@ -446,12 +446,17 @@ export function useSessionDockArea(input: DockAreaInput) {
     dispatch({ type: 'close', key });
     return target;
   };
-  const close = (key: DockKey) => {
+  const close = (key: DockKey, quiet = false) => {
     if (held()) return;
     pending.current = null;
     if (key.startsWith('terminal:'))
-      void closeTerminal(key.slice('terminal:'.length), (focused) => dropTab(key, focused));
+      void closeTerminal(key.slice('terminal:'.length), (focused) => dropTab(key, focused), quiet);
     else dropTab(key);
+  };
+  const closeMany = (keys: DockKey[], from: DockKey) => {
+    if (held()) return;
+    if (dock.selected && keys.includes(dock.selected)) dispatch({ type: 'select', key: from });
+    for (const key of keys) close(key, true);
   };
   /** The ⋯ move: the panel's tab of the terminal goes to the dock's right end, selected. */
   const moveToDock = (terminalId: string) => {
@@ -617,6 +622,7 @@ export function useSessionDockArea(input: DockAreaInput) {
               line={line}
               onSelect={select}
               onClose={close}
+              onCloseMany={closeMany}
               onReorder={(key, toIndex) => {
                 if (!held()) dispatch({ type: 'reorder', key, toIndex });
               }}
