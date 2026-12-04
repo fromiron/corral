@@ -15,6 +15,7 @@ import { defaultRangeExtractor, observeElementRect, useVirtualizer } from '@tans
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { CenteredEmptyContext } from './centeredEmpty.ts';
 import { READING_TOP_PAD, readingLanding } from './ported/readingLanding.ts';
 import { changePreferences, preferences } from './preferences.ts';
 
@@ -932,7 +933,11 @@ export function ChatView({
           </div>
         ) : null}
         <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1">
-          <div className="mx-auto w-full max-w-(--chat-composer-width)">{composer}</div>
+          <div className="mx-auto w-full max-w-(--chat-composer-width)">
+            <CenteredEmptyContext.Provider value={centered}>
+              {composer}
+            </CenteredEmptyContext.Provider>
+          </div>
         </div>
       </div>
       {aside === undefined ? null : (

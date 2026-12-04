@@ -267,7 +267,7 @@ function TargetBadge({
 }) {
   return (
     <Badge color={warning ? 'amber' : 'gray'}>
-      <span className="inline-flex max-w-56 items-center gap-1.5">
+      <span className="flex max-w-56 items-center gap-1.5">
         <ArrowRight aria-hidden="true" className="size-3 shrink-0" />
         <span className="min-w-0 truncate">{label}</span>
         {choosable ? <ChevronDown aria-hidden="true" className="size-3 shrink-0" /> : null}
