@@ -4,7 +4,7 @@
 // in feature-folders.baseline.json, and the ratchet fails when one rises.
 
 import { posix } from 'node:path';
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import type { Rule } from './ratchet.ts';
 
 const PAGES = 'apps/studio/src/pages/';

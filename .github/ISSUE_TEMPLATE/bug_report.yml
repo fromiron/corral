@@ -37,7 +37,7 @@ body:
     attributes:
       label: Corral version
       description: The desktop app shows it in Settings → About. From source, give the commit (`git rev-parse --short HEAD`).
-      placeholder: Corral 0.0.1-alpha.1 · linux · Node 26.13.1
+      placeholder: Corral 0.0.1-alpha.1 · linux · Node 26.14.0
     validations:
       required: true
   - type: dropdown

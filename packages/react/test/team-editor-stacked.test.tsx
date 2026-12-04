@@ -111,11 +111,13 @@ function drag(
 /** Where a point of the canvas stage is on screen; jsdom puts the pane at 0, 0. */
 function onScreen(element: HTMLElement) {
   const stage = document.querySelector('[data-graph-stage]') as HTMLElement;
-  const [, x, y, k] =
-    /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\((-?[\d.]+)\)/.exec(stage.style.transform) ?? [];
-  const translated = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(element.style.transform);
+  const [, x, y = '0', k] =
+    /translate\((-?[\d.]+)px(?:, (-?[\d.]+)px)?\) scale\((-?[\d.]+)\)/.exec(
+      stage.style.transform,
+    ) ?? [];
+  const translated = /translate\((-?[\d.]+)px(?:, (-?[\d.]+)px)?\)/.exec(element.style.transform);
   const left = translated ? Number(translated[1]) : Number.parseFloat(element.style.left);
-  const top = translated ? Number(translated[2]) : Number.parseFloat(element.style.top);
+  const top = translated ? Number(translated[2] ?? 0) : Number.parseFloat(element.style.top);
   return { x: Number(x) + left * Number(k), y: Number(y) + top * Number(k) };
 }
 
