@@ -2,7 +2,7 @@
 // rises. Tool directives and licence headers are never counted. Any other comment counts every
 // line it touches, so a line of code with a trailing comment is a comment line.
 
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import type { Group, Rule } from './ratchet.ts';
 
 export interface CommentLines {

@@ -188,7 +188,7 @@ it('opens the passing second round and the exact V2 submitted by the writer', ()
   const { session } = reviewRun();
   const open = show(session);
   const round = record().getByRole('button', { name: /final.*passed in round 2/i });
-  const fold = screen.getAllByRole('button', { name: /Fold the executions under/i })[0];
+  const fold = screen.getAllByRole('button', { name: /Fold the \d+ executions? under/i })[0];
   assert(fold);
   fireEvent.click(fold);
   fireEvent.click(round);

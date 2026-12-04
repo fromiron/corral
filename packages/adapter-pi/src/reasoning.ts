@@ -174,8 +174,8 @@ export function verifyReasoningWire(
     max_completion_tokens?: unknown;
   };
   let actual = model.api === 'openai-completions' ? body.reasoning_effort : body.reasoning?.effort;
-  // Pi carries the level of these models in the last configuration_update item, on the
-  // Responses API and the ChatGPT-account (Codex) one alike, and keeps the top-level effort fixed.
+  // Pi carries the level of these models in the last configuration_update item; the top-level
+  // effort stays medium on the Responses API and keeps the first level on the ChatGPT-account one.
   if (
     (hasApi(model, 'openai-responses') || hasApi(model, 'openai-codex-responses')) &&
     model.compat?.supportsMidConvoEffort === true &&
@@ -183,7 +183,10 @@ export function verifyReasoningWire(
   ) {
     const update = body.input.findLast((item) => item?.type === 'configuration_update');
     if (update) {
-      if (body.reasoning?.effort !== 'medium' || typeof update.reasoning?.effort !== 'string')
+      const topLevel = hasApi(model, 'openai-codex-responses')
+        ? typeof body.reasoning?.effort === 'string'
+        : body.reasoning?.effort === 'medium';
+      if (!topLevel || typeof update.reasoning?.effort !== 'string')
         throw new Error('provider reasoning differs from the Coordinator permit');
       actual = update.reasoning.effort;
     }

@@ -16,7 +16,7 @@ mkdirSync(output, { recursive: true });
 if (!process.env.npm_execpath) throw new Error('Run inventory with pnpm release:inventory');
 const pnpm = packageManagerCommand(process.env.npm_execpath, process.execPath);
 const licenses = JSON.parse(
-  execFileSync(pnpm.executable, [...pnpm.args, 'licenses', 'list', '--json'], {
+  execFileSync(pnpm.executable, [...pnpm.args, 'licenses', 'list', '--json', '--recursive'], {
     cwd: ROOT,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,

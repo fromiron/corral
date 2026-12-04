@@ -106,18 +106,19 @@ test('the worker preserves receipts, replay ordering and cancellation boundaries
 const step = (page: Page, id: string) =>
   page.getByRole('region', { name: 'Demo guide' }).locator(`[data-step="${id}"]`);
 
-/** The run's execution tree in the test-run panel. */
-const executions = (page: Page) => page.getByRole('tree', { name: 'Executions', exact: true });
+/** The run's execution tree in the test-run panel, a list of cards with the cards under each. */
+const executions = (page: Page) => page.getByRole('list', { name: 'Executions', exact: true });
 /** Execution cards of the step `name`; a card's button names the step, its id and status. */
 const cardsOf = (page: Page, name: string) =>
   executions(page)
     .locator('[data-execution-id]')
     .filter({ has: page.getByRole('button', { name: new RegExp(`^${name} · `) }) });
-/** The executions of `child` that sit under an execution of `parent`. */
+/** The cards of `child` that sit under a card of `parent` (in the list item that holds it). */
 const under = (page: Page, parent: string, child: string) =>
-  executions(page)
-    .getByRole('treeitem', { name: new RegExp(`^${parent}:`) })
-    .getByRole('treeitem', { name: new RegExp(`^${child}:`) });
+  cardsOf(page, parent)
+    .locator('xpath=..')
+    .locator('[data-execution-id]')
+    .filter({ has: page.getByRole('button', { name: new RegExp(`^${child} · `) }) });
 
 test('the default demo team delegates, asks, revises once and finishes offline without asking for an approval', async ({
   page,

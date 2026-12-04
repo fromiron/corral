@@ -209,9 +209,10 @@ function Glyph({ model, small }: { model: ModelOption; small?: boolean }) {
       {Mark ? (
         <Mark className={small ? 'size-2.5' : 'size-3'} strokeWidth={1.5} />
       ) : (
-        <span className={cn(typeClass('micro'), 'leading-none')}>
-          {(model.markText ?? model.name).charAt(0)}
-        </span>
+        <span
+          data-initial={(model.markText ?? model.name).charAt(0)}
+          className={cn(typeClass('micro'), 'leading-none before:content-[attr(data-initial)]')}
+        />
       )}
     </span>
   );
@@ -312,7 +313,7 @@ function HintMeter({ value, lit, column }: { value: number; lit: boolean; column
 }
 
 function optionLabel(m: ModelOption) {
-  if (m.auto) return `${m.name}, ${m.description}`;
+  if (m.auto) return [m.name, m.description, 'Varies'].filter(Boolean).join(', ');
   return `${m.name}, ${m.description}. Speed ${m.speed ?? 0}, quality ${m.quality ?? 0}, cost ${m.cost ?? 0} of 5`;
 }
 
@@ -508,13 +509,14 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
         ? thinking
         : Boolean(reasoning?.effort && reasoning.effort.value !== 'off');
     const optionId = (index: number) => `${id}-opt-${index}`;
-    // A current model that cannot be chosen says why (not connected, unavailable) in the trigger's
-    // description too, as a field already says it in its text.
+    // A field shows the model's description beside its name, so the trigger's name says it too.
+    // A chip shows only the name; a model it cannot choose says why in the trigger's description.
+    const fieldDescription = triggerKind === 'field' ? current?.description : undefined;
+    const triggerLabel = labels.trigger(
+      [triggerName, fieldDescription].filter(Boolean).join(' · '),
+    );
     const triggerNote =
-      [
-        triggerDescription,
-        current && (triggerKind === 'field' || current.disabled) ? current.description : '',
-      ]
+      [triggerDescription, current?.disabled && !fieldDescription ? current.description : '']
         .filter(Boolean)
         .join(' · ') || undefined;
 
@@ -729,9 +731,12 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
               {isSel && <Check className="size-3.5 shrink-0" strokeWidth={2} aria-hidden />}
             </span>
             {m.description ? (
-              <span className={cn('truncate text-muted-foreground', size.type.caption)}>
-                {m.description}
-              </span>
+              <>
+                {' '}
+                <span className={cn('truncate text-muted-foreground', size.type.caption)}>
+                  {m.description}
+                </span>
+              </>
             ) : null}
           </span>
           {m.imageInput ? (
@@ -745,14 +750,17 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
           ) : null}
           {showHints &&
             (m.auto ? (
-              <span
-                className={cn(
-                  'w-[136px] shrink-0 text-center text-muted-foreground',
-                  size.type.caption,
-                )}
-              >
-                Varies
-              </span>
+              <>
+                {' '}
+                <span
+                  className={cn(
+                    'w-[136px] shrink-0 text-center text-muted-foreground',
+                    size.type.caption,
+                  )}
+                >
+                  Varies
+                </span>
+              </>
             ) : (
               <span className="grid shrink-0 grid-cols-[repeat(3,40px)] gap-2">
                 <HintMeter value={m.speed ?? 0} lit={isActive && showHighlight} column={0} />
@@ -802,7 +810,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
             aria-haspopup="dialog"
             aria-expanded={open}
             aria-controls={`${id}-menu`}
-            aria-label={labels.trigger(triggerName)}
+            aria-label={triggerLabel}
             aria-description={triggerNote}
             disabled={disabled}
             data-slot="model-picker-trigger"
@@ -844,9 +852,12 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
               </AnimatePresence>
             </span>
             {field && current?.description ? (
-              <span className="min-w-0 max-w-[45%] shrink truncate text-muted-foreground">
-                {current.description}
-              </span>
+              <>
+                {' '}
+                <span className="min-w-0 max-w-[45%] shrink truncate text-muted-foreground">
+                  {current.description}
+                </span>
+              </>
             ) : null}
             <AnimatePresence initial={false}>
               {thinkingShown && (

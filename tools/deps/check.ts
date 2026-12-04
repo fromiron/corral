@@ -146,7 +146,7 @@ export function checkDependencies(
 if (import.meta.main) {
   try {
     const licenses = JSON.parse(
-      execFileSync('pnpm', ['licenses', 'list', '--json'], {
+      execFileSync('pnpm', ['licenses', 'list', '--json', '--recursive'], {
         cwd: ROOT,
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,

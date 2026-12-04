@@ -120,7 +120,8 @@ describe('the limit of a Loop', () => {
     await act(async () => fireEvent.click(tab(text.policy.upper_model)));
     expect(loop().limitPolicy).toEqual({ kind: 'upper_model', modelProfile: 'fast' });
     const picker = document.querySelector<HTMLElement>('[data-slot="model-picker-trigger"]');
-    expect(picker).toHaveAttribute('aria-label', `${text.model}: Fast`);
+    expect(picker).toHaveAttribute('aria-label', `${text.model}: Fast · fast`);
+    expect(picker).toHaveTextContent('Fast fast');
     await user.click(picker as HTMLElement);
     await user.click(await screen.findByRole('option', { name: /Upper/ }));
     expect(loop().limitPolicy).toEqual({ kind: 'upper_model', modelProfile: 'upper' });

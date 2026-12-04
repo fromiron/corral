@@ -103,7 +103,7 @@ test('the Run page shows the graph with execution counts, and a node leads to it
   const activity = page.getByTestId('run-work-flow');
   await expect(
     activity
-      .getByRole('treeitem', { selected: true })
+      .locator('li[aria-current="true"]')
       .locator(`[data-execution-id="${executionId}"]`)
       .first(),
   ).toBeVisible();

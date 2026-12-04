@@ -5,17 +5,17 @@
   "type": "module",
   "description": "technical spikes. Not part of the product build.",
   "dependencies": {
-    "@earendil-works/pi-agent-core": "1.6.0",
-    "@earendil-works/pi-ai": "1.6.0",
-    "@langchain/core": "1.4.1",
-    "@langchain/langgraph": "1.7.5",
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@langchain/core": "1.5.2",
+    "@langchain/langgraph": "1.7.7",
     "better-sqlite3": "13.2.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@vitest/browser": "5.1.1",
-    "@vitest/browser-playwright": "5.1.1",
-    "playwright": "1.65.1",
-    "vitest": "5.1.1"
+    "@vitest/browser": "5.1.2",
+    "@vitest/browser-playwright": "5.1.2",
+    "playwright": "1.65.2",
+    "vitest": "5.1.2"
   }
 }

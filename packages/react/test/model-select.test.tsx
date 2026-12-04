@@ -25,14 +25,17 @@ describe('model field', () => {
         options={[{ id: 'gpt-6', name: 'GPT-6', description: '', group: 'OpenAI' }]}
       />,
     );
-    expect(trigger()).toHaveAttribute('aria-label', 'Model of writer: old-profile');
-    expect(trigger()?.getAttribute('aria-description')).toContain('Unavailable profile');
+    expect(trigger()).toHaveAttribute(
+      'aria-label',
+      'Model of writer: old-profile · Unavailable profile',
+    );
+    expect(trigger()).not.toHaveAttribute('aria-description');
     const missing = await screen.findByRole('option', { name: /old-profile/ });
     expect(missing).toHaveAttribute('aria-disabled', 'true');
     expect(missing).toHaveAttribute('aria-label', 'old-profile, Unavailable profile');
   });
 
-  it('says an unavailable current value in the trigger’s description, not only in its text', () => {
+  it('says why the current value is unavailable in the trigger’s name, as its text does', () => {
     render(
       <Field
         value="openai:gpt-6"
@@ -47,8 +50,9 @@ describe('model field', () => {
         ]}
       />,
     );
-    expect(trigger()).toHaveAttribute('aria-label', 'Model of writer: GPT-6');
-    expect(trigger()?.getAttribute('aria-description')).toContain('Not connected');
+    expect(trigger()).toHaveAttribute('aria-label', 'Model of writer: GPT-6 · Not connected');
+    expect(trigger()).toHaveTextContent('GPT-6 Not connected');
+    expect(trigger()).not.toHaveAttribute('aria-description');
   });
 
   it('marks a model confirmed to take images, with a name and no words on the row', async () => {

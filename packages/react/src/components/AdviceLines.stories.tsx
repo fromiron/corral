@@ -66,7 +66,7 @@ function Work({ projection }: { projection: RunProjection }) {
         open={open}
         onOpenChange={setOpen}
         role={answering}
-        status="Running"
+        status="Waiting for you"
       />
     </div>
   );

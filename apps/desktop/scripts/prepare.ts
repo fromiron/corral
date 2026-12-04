@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import { helperFileName } from '../../../packages/local-intelligence/src/engine/helper.ts';
 import { candidateFiles, candidateHash } from '../../../tools/release/candidate.ts';
 import {
@@ -71,6 +71,7 @@ execFileSync(
     '--config.node-linker=hoisted',
     '--config.prefer-symlinked-executables=false',
     '--config.inject-workspace-packages=true',
+    '--config.minimum-release-age=0',
     '--offline',
     'deploy',
     '--prod',
