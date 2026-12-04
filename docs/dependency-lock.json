@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T07:40:31.180Z",
+  "generatedAt": "2026-12-04T07:51:08.418Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@10.34.9",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -139,12 +139,12 @@
     },
     {
       "name": "@fastify/static",
-      "version": "10.1.11",
+      "version": "11.0.0",
       "license": "MIT",
-      "integrity": "sha512-WjEpDqkzOziIipghh4ki3ZNfLCmI1kRWlYKar3+9FiuY2LzoeogKiDqxIH68r6vYUSxvUzyEiV1BOP0yfW+glQ==",
-      "published": "2026-11-13T12:20:25.256Z",
+      "integrity": "sha512-QCa8K1wesN35bBXnI0zmXJWjUoisrTtiaXJpbGBUjWH6vATzQ9B0Z4GVjmoF08N7CtLHAOvUWzpUqxrFIJBuMQ==",
+      "published": "2026-11-26T11:08:40.864Z",
       "repository": "git+https://github.com/fastify/fastify-static.git",
-      "gitHead": "ce8a807466dca06d232ec93be085cf080a6792dc",
+      "gitHead": "defe12f27be7ce350afc2f8346283979b400148f",
       "engines": null,
       "peerDependencies": null,
       "scope": "runtime",
@@ -916,15 +916,16 @@
     },
     {
       "name": "lucide-react",
-      "version": "0.577.0",
+      "version": "1.87.0",
       "license": "ISC",
-      "integrity": "sha512-4LjoFv2eEPwYDPg/CUdBJQSDfPyzXCRrVW1X7jrx/trgxnxkHFjnVZINbzvzxjN70dxychOfg+FTYwBiS3pQ5A==",
-      "published": "2026-03-04T09:27:02.253Z",
-      "repository": "git+https://github.com/lucide-icons/lucide.git",
+      "integrity": "sha512-SknCZh7z3kMrElgPqccejETuS8GQwm69UoISu9XyeyXZIXdVUmrBukvbfAsy81JwrrojoiyZmnYRo/uzABIpFw==",
+      "published": "2026-12-03T06:14:59.971Z",
+      "repository": "https://github.com/lucide-icons/lucide.git",
       "gitHead": null,
       "engines": null,
       "peerDependencies": {
-        "react": "^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0"
+        "react": "^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+        "@types/react": "*"
       },
       "scope": "runtime",
       "usedBy": [
@@ -933,10 +934,10 @@
     },
     {
       "name": "monaco-editor",
-      "version": "0.57.0",
+      "version": "0.58.0",
       "license": "MIT",
-      "integrity": "sha512-5BkI9KGoqrNvBGUe15/QlZq3OooZ8WLg1AxTpaqHRCP3HNpzPPZKE2EDz8M7c+VRmCeUw1Brp4cx/PWm3kI/5A==",
-      "published": "2026-09-24T21:33:55.189Z",
+      "integrity": "sha512-Lj5hlfT4zdM5GSG9VxTHslWnwibGBvO6d9Mq/+9zmb1CkTZnib4+uAZUKl1zg+tMHRgY2OGax6hHKZNBtldR1g==",
+      "published": "2026-11-23T15:05:54.363Z",
       "repository": "git+https://github.com/microsoft/monaco-editor.git",
       "gitHead": null,
       "engines": null,
@@ -1480,6 +1481,20 @@
       "scope": "runtime",
       "reviewedAt": "2026-10-19",
       "review": "Exact transitive runtime selected by official @playwright/mcp 0.0.83, Apache-2.0 with TypeScript types and Node compatibility checked on Node 24.19.0. No API override or unpinned npx install. Tested owned anonymous loopback navigation, explicit snapshot/readiness/assertions, failed assertion and process cleanup with Chromium. External production environments remain unavailable until M3 OS isolation. pnpm audit --prod found zero advisories on review date."
+    },
+    {
+      "name": "@vscode/diff",
+      "version": "0.0.2-145",
+      "license": "MIT",
+      "integrity": "sha512-atPcmNrAU4B8OsbrmqYlHbZREt//m8z52o400YA8uuvq3Be5wnmIhLoLqhMum7Jv7kRC0FE+m3WAUbaZF681wg==",
+      "published": "2026-11-16T09:28:02.979Z",
+      "repository": "git+https://github.com/microsoft/vscode-packages.git",
+      "gitHead": "32c1f87f4ef00dcc91709dae142941ea85bc75f8",
+      "engines": null,
+      "peerDependencies": null,
+      "scope": "runtime",
+      "reviewedAt": "2026-12-04",
+      "review": "Exact dependency declared by monaco-editor 0.58.0 for its editor worker diff backend. Installed MIT LICENSE (Microsoft) and microsoft/vscode-packages source at the recorded commit; ESM, no dependencies, no Node engine or peers. Monaco imports its own vendored copy under esm/external/@vscode/diff, so Studio does not load this installed package. Keep only this pinned version; no known advisories in pnpm audit on review date."
     }
   ]
 }

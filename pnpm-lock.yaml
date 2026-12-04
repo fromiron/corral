@@ -6,7 +6,7 @@ settings:
 
 overrides:
   '@storybook/addon-a11y>axe-core': 4.13.0
-  monaco-editor@0.57.0>dompurify: 3.5.1
+  monaco-editor@0.58.0>dompurify: 3.5.1
 
 patchedDependencies:
   '@earendil-works/pi-ai@1.8.0':
@@ -15,9 +15,9 @@ patchedDependencies:
   '@earendil-works/pi-coding-agent@1.8.0':
     hash: 8e764eab60114b6bc7527938d699fd4763f7d3c4a12eb31c4314e6abe258c1d2
     path: patches/@earendil-works__pi-coding-agent@1.8.0.patch
-  monaco-editor@0.57.0:
-    hash: c2e00821f0aae2830675deca6211e2c83c3a86331cad0681073836f20b3f2a46
-    path: patches/monaco-editor@0.57.0.patch
+  monaco-editor@0.58.0:
+    hash: e28ab4de856de20cdb7a36b7838b857c5a3a4fbf3b0fe6d815cd00eb3e2fbf51
+    path: patches/monaco-editor@0.58.0.patch
 
 importers:
 
@@ -106,8 +106,8 @@ importers:
         specifier: 1.8.0
         version: 1.8.0
       '@fastify/static':
-        specifier: 10.1.11
-        version: 10.1.11
+        specifier: 11.0.0
+        version: 11.0.0
       '@ff-labs/fff-node':
         specifier: 0.11.0
         version: 0.11.0
@@ -185,8 +185,8 @@ importers:
         specifier: 6.0.0
         version: 6.0.0
       monaco-editor:
-        specifier: 0.57.0
-        version: 0.57.0(patch_hash=c2e00821f0aae2830675deca6211e2c83c3a86331cad0681073836f20b3f2a46)
+        specifier: 0.58.0
+        version: 0.58.0(patch_hash=e28ab4de856de20cdb7a36b7838b857c5a3a4fbf3b0fe6d815cd00eb3e2fbf51)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -389,8 +389,8 @@ importers:
         specifier: 2.1.1
         version: 2.1.1
       lucide-react:
-        specifier: 0.577.0
-        version: 0.577.0(react@19.3.1)
+        specifier: 1.87.0
+        version: 1.87.0(@types/react@19.3.3)(react@19.3.1)
       motion:
         specifier: 14.14.0
         version: 14.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1149,8 +1149,8 @@ packages:
   '@fastify/send@4.2.1':
     resolution: {integrity: sha512-zOB8L9z444PnGbd1Nd7gNXPz/7bnDR8Z4KNTNSwLVQuE3cTGsU9qUj1N4SjXKK0Tq4cauZYTwB+tqvlqosuKsw==}
 
-  '@fastify/static@10.1.11':
-    resolution: {integrity: sha512-WjEpDqkzOziIipghh4ki3ZNfLCmI1kRWlYKar3+9FiuY2LzoeogKiDqxIH68r6vYUSxvUzyEiV1BOP0yfW+glQ==}
+  '@fastify/static@11.0.0':
+    resolution: {integrity: sha512-QCa8K1wesN35bBXnI0zmXJWjUoisrTtiaXJpbGBUjWH6vATzQ9B0Z4GVjmoF08N7CtLHAOvUWzpUqxrFIJBuMQ==}
 
   '@ff-labs/fff-bin-android-arm64@0.11.0':
     resolution: {integrity: sha512-7CmURAtJg1xCETKE8d46CUpeql9tpdsdbyoNCrNRkH+t608jMy+mLQxmyw7cBDOI0ljg5BaffxGZfOS2E6kasA==}
@@ -2255,6 +2255,9 @@ packages:
 
   '@vitest/utils@5.1.2':
     resolution: {integrity: sha512-SledZ6XVTrtJlEs3ecDbuFWddjmc4QFCs1biOOaLjZGn6EHRwZuTJxgRN8KjHEb6a79XRIEdH9BtbFFXVelQKQ==}
+
+  '@vscode/diff@0.0.2-145':
+    resolution: {integrity: sha512-atPcmNrAU4B8OsbrmqYlHbZREt//m8z52o400YA8uuvq3Be5wnmIhLoLqhMum7Jv7kRC0FE+m3WAUbaZF681wg==}
 
   '@xmldom/xmldom@0.8.15':
     resolution: {integrity: sha512-/5NV/vDALVFDXgLmfsy9TRCBlKwO2LNBFzpzvb9iIj+jR+eSc6DLYYvVOdivT/jm7MtU6TebYuRmzEOI7w40UA==}
@@ -3434,10 +3437,14 @@ packages:
   lru_map@0.4.1:
     resolution: {integrity: sha512-I+lBvqMMFfqaV8CJCISjI3wbjmwVu/VyOoU7+qtu9d7ioW5klMgsTTiUOUp+DJvfTTzKXoPbyC6YfgkNcyPSOg==}
 
-  lucide-react@0.577.0:
-    resolution: {integrity: sha512-4LjoFv2eEPwYDPg/CUdBJQSDfPyzXCRrVW1X7jrx/trgxnxkHFjnVZINbzvzxjN70dxychOfg+FTYwBiS3pQ5A==}
+  lucide-react@1.87.0:
+    resolution: {integrity: sha512-SknCZh7z3kMrElgPqccejETuS8GQwm69UoISu9XyeyXZIXdVUmrBukvbfAsy81JwrrojoiyZmnYRo/uzABIpFw==}
     peerDependencies:
+      '@types/react': '*'
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
 
   lz-string@1.5.0:
     resolution: {integrity: sha512-h5bgJWpxJNswbU7qCrV0tIKQCaS3blPDrqKWx+QxzuzL1zGUzij9XCWLrSLsJPu5t+eWA/ycetzYAO5IOMcWAQ==}
@@ -3672,8 +3679,8 @@ packages:
     resolution: {integrity: sha512-FP+p8RB8OWpF3YZBCrP5gtADmtXApB5AMLn+vdyA+PyxCjrCs00mjyUozssO33cwDeT3wNGdLxJ5M//YqtHAJw==}
     hasBin: true
 
-  monaco-editor@0.57.0:
-    resolution: {integrity: sha512-5BkI9KGoqrNvBGUe15/QlZq3OooZ8WLg1AxTpaqHRCP3HNpzPPZKE2EDz8M7c+VRmCeUw1Brp4cx/PWm3kI/5A==}
+  monaco-editor@0.58.0:
+    resolution: {integrity: sha512-Lj5hlfT4zdM5GSG9VxTHslWnwibGBvO6d9Mq/+9zmb1CkTZnib4+uAZUKl1zg+tMHRgY2OGax6hHKZNBtldR1g==}
 
   motion-dom@14.14.0:
     resolution: {integrity: sha512-IAxcKhYkuQA2W0Tlx1AvVgImfqEoF3/t3IovbPQJlYkefmGsmrXjn967lMII5VmFmLpQEab4+ZkHo/ijJ4Esig==}
@@ -5473,7 +5480,7 @@ snapshots:
       http-errors: 2.0.1
       mime: 3.0.0
 
-  '@fastify/static@10.1.11':
+  '@fastify/static@11.0.0':
     dependencies:
       '@fastify/accept-negotiator': 2.1.1
       '@fastify/error': 4.2.1
@@ -6420,6 +6427,8 @@ snapshots:
       '@vitest/pretty-format': 5.1.2
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
+
+  '@vscode/diff@0.0.2-145': {}
 
   '@xmldom/xmldom@0.8.15': {}
 
@@ -7688,9 +7697,11 @@ snapshots:
 
   lru_map@0.4.1: {}
 
-  lucide-react@0.577.0(react@19.3.1):
+  lucide-react@1.87.0(@types/react@19.3.3)(react@19.3.1):
     dependencies:
       react: 19.3.1
+    optionalDependencies:
+      '@types/react': 19.3.3
 
   lz-string@1.5.0: {}
 
@@ -8120,8 +8131,9 @@ snapshots:
     dependencies:
       minimist: 1.2.8
 
-  monaco-editor@0.57.0(patch_hash=c2e00821f0aae2830675deca6211e2c83c3a86331cad0681073836f20b3f2a46):
+  monaco-editor@0.58.0(patch_hash=e28ab4de856de20cdb7a36b7838b857c5a3a4fbf3b0fe6d815cd00eb3e2fbf51):
     dependencies:
+      '@vscode/diff': 0.0.2-145
       dompurify: 3.5.1
       marked: 14.0.0
 

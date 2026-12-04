@@ -15,9 +15,9 @@ onlyBuiltDependencies:
 
 overrides:
   '@storybook/addon-a11y>axe-core': 4.13.0
-  monaco-editor@0.57.0>dompurify: 3.5.1
+  monaco-editor@0.58.0>dompurify: 3.5.1
 
 patchedDependencies:
   '@earendil-works/pi-ai@1.8.0': patches/@earendil-works__pi-ai@1.8.0.patch
   '@earendil-works/pi-coding-agent@1.8.0': patches/@earendil-works__pi-coding-agent@1.8.0.patch
-  monaco-editor@0.57.0: patches/monaco-editor@0.57.0.patch
+  monaco-editor@0.58.0: patches/monaco-editor@0.58.0.patch
