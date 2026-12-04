@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-04T07:59:42.178Z",
+  "generatedAt": "2026-12-04T08:08:39.364Z",
   "node": "v26.14.0",
-  "packageManager": "pnpm@10.34.9",
+  "packageManager": "pnpm@12.26.0",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
   "dependencies": [
     {

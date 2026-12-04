@@ -71,6 +71,7 @@ execFileSync(
     '--config.node-linker=hoisted',
     '--config.prefer-symlinked-executables=false',
     '--config.inject-workspace-packages=true',
+    '--config.minimum-release-age=0',
     '--offline',
     'deploy',
     '--prod',
