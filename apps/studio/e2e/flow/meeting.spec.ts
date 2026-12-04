@@ -15,10 +15,9 @@ import {
 
 // Scene ⑦ (features/composer-flow.md "화면 틀", the send
 // table's meeting row; workbench.md "회의"): a meeting is read in the conversation's frame with
-// the conversation's composer. A person's message goes to whoever the meeting picks, the
-// picked participant's answer streams in, and a message for no one is posted with nobody
-// asked to reply. Sending, the answer streaming and the round ending move nothing already on
-// screen, and the input line never moves.
+// the conversation's composer. A person's message goes to whoever the meeting picks and the
+// picked participant's answer streams in. Sending, the answer streaming and the round ending
+// move nothing already on screen, and the input line never moves.
 
 const probeOptions = {
   itemSelector: '[data-chat-item]',
@@ -129,15 +128,18 @@ test.describe('a meeting in the conversation frame', () => {
     meetingScores: [0.1, 0.9, 0.1],
   });
 
-  test('a message the meeting answers, then a message for no one', async ({ page, corral }) => {
+  test('a message the meeting answers, how it picked, and another sent with Alt+Enter', async ({
+    page,
+    corral,
+  }) => {
     test.setTimeout(180_000);
     let requests = 0;
-    corral.fake?.setResponses([
-      () => {
+    corral.fake?.setResponses(
+      Array.from({ length: 3 }, () => () => {
         requests += 1;
-        return fauxAssistantMessage(ANSWER);
-      },
-    ]);
+        return fauxAssistantMessage(requests === 2 ? ANSWER : 'Noted.');
+      }),
+    );
     await corral.open('/projects/default');
     await page.getByRole('button', { name: 'New meeting', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Create a meeting' });
@@ -151,33 +153,20 @@ test.describe('a meeting in the conversation frame', () => {
 
     const composer = page.getByTestId('chat-composer');
     const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
-    // The conversation's composer: the recipients sit where a conversation's target does.
+    // The conversation's composer, with the recipients as a row of chips above its card.
     await expect(composer.locator('[data-slot="composer-shell"]')).toBeVisible();
-    const recipients = composer.locator('[data-slot="composer-target"]');
+    const recipients = composer.locator('[data-slot="recipient-chips"]');
     await expect(recipients).toHaveAccessibleName('Recipients: Auto');
     await expect(composer.locator('[data-slot="composer-key"]')).toHaveCount(1);
     const timeline = page.getByTestId('chat-timeline');
-    const forNoOne = async (text: string, key: string) => {
-      await recipients.click();
-      await page.getByRole('menuitemradio', { name: 'No one', exact: true }).click();
-      await expect(recipients).toHaveAccessibleName('Recipients: No one');
-      await box.fill(text);
-      await waitForStill(page);
-      await box.press(key);
-      await expect(box).toHaveValue('');
-      await expect(timeline.getByText(text, { exact: true })).toBeVisible();
-      // A sent message's recipients go with it.
-      await expect(recipients).toHaveAccessibleName('Recipients: Auto');
-    };
-
-    // No one: posted, and nobody is asked to reply. The first message also takes the empty
-    // room's centred composer to the bottom, as in an empty conversation; that is not measured.
-    await forNoOne('The launch is next week', 'Enter');
-    const posted = must((await meeting(page, id)).rounds[0], 'the posted round');
-    expect(posted.participantIds).toEqual([]);
-    expect(posted.answers).toEqual([]);
-    expect(posted.selection).toMatchObject({ strategy: 'none', reason: 'no_recipients' });
-    expect(requests).toBe(0);
+    // The row offers the meeting's pick, each participant and the secretary: no chip posts a
+    // message nobody is to answer.
+    await expect(recipients.locator('button[data-recipient]')).toHaveCount(
+      config.participants.length + 2,
+    );
+    await expect(recipients.locator('[data-recipient="none"]')).toHaveCount(0);
+    await openTheRoom(page, id);
+    expect(requests).toBe(1);
 
     // A message for whoever the meeting picks: the pick answers as it streams, and only the pick.
     await box.fill('Which day should we launch?');
@@ -199,15 +188,14 @@ test.describe('a meeting in the conversation frame', () => {
     expect(asked.participantIds).toEqual([picked.participantId]);
     expect(asked.selection).toMatchObject({ strategy: 'selector', reason: 'top_score' });
     expect(asked.answers.map((item) => item.participantId)).toEqual([picked.participantId]);
-    expect(requests).toBe(1);
+    expect(requests).toBe(2);
 
     // How the meeting picked: Auto, on the message's meta line, opens the reason and the scores,
     // the pick first; opening and closing it moves nothing.
-    const auto = timeline.getByRole('button', {
-      name: 'Auto: how the recipients were chosen',
-      exact: true,
-    });
-    await expect(auto).toHaveCount(1);
+    const auto = timeline
+      .getByRole('button', { name: 'Auto: how the recipients were chosen', exact: true })
+      .last();
+    await expect(auto).toBeVisible();
     await waitForStill(page);
     done = await watch(page, 'meeting-how-chosen');
     await auto.click();
@@ -224,15 +212,22 @@ test.describe('a meeting in the conversation frame', () => {
     await waitForStill(page);
     await done();
 
-    // No one again, after the answer, with Alt+Enter: every key sends to the meeting.
-    done = await watch(page, 'meeting-none');
-    await forNoOne('Noting the launch date for the release notes', 'Alt+Enter');
+    // Alt+Enter sends to the meeting too: every key does, and the recipients are Auto again.
+    await box.fill('And which hour?');
+    await waitForStill(page);
+    done = await watch(page, 'meeting-alt-enter');
+    await box.press('Alt+Enter');
+    await expect(box).toHaveValue('');
+    await expect(timeline.getByText('And which hour?', { exact: true })).toBeVisible();
+    await expect
+      .poll(async () => (await meeting(page, id)).rounds[2]?.answers[0]?.status, {
+        timeout: 60_000,
+      })
+      .toBe('answered');
     await waitForStill(page);
     await done();
-    const noted = must((await meeting(page, id)).rounds[2], 'the second posted round');
-    expect(noted.participantIds).toEqual([]);
-    expect(noted.answers).toEqual([]);
-    expect(requests).toBe(1);
+    await expect(recipients).toHaveAccessibleName('Recipients: Auto');
+    expect(requests).toBe(3);
     expect(corral.errors).toEqual([]);
   });
 
@@ -249,10 +244,13 @@ test.describe('a meeting in the conversation frame', () => {
       open = resolve;
     });
     let gated = false;
-    // Every answer mentions everyone until the meeting holds; then the next answer waits, so it
-    // is still running beside the card, and after Continue nobody mentions anyone.
+    let opening = true;
+    // The first message gets a plain answer. Then every answer mentions everyone until the
+    // meeting holds; then the next answer waits, so it is still running beside the card, and
+    // after Continue nobody mentions anyone.
     corral.fake?.setResponses(
       Array.from({ length: 120 }, () => async () => {
+        if (opening) return fauxAssistantMessage('Noted.');
         if (continued) return fauxAssistantMessage('Agreed, Tuesday it is.');
         if ((await meeting(page, id)).hold) {
           gated = true;
@@ -273,17 +271,11 @@ test.describe('a meeting in the conversation frame', () => {
     mention = config.participants.map((person) => `@${person.participantId}`).join(' ');
     const composer = page.getByTestId('chat-composer');
     const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
-    const recipients = composer.locator('[data-slot="composer-target"]');
     const timeline = page.getByTestId('chat-timeline');
     const tray = page.locator('[data-pending-tray]');
 
-    // The first message takes the empty room's centred composer to the bottom; not measured.
-    await recipients.click();
-    await page.getByRole('menuitemradio', { name: 'No one', exact: true }).click();
-    await box.fill('The launch is next week');
-    await box.press('Enter');
-    await expect(timeline.getByText('The launch is next week', { exact: true })).toBeVisible();
-    await waitForStill(page);
+    await openTheRoom(page, id);
+    opening = false;
 
     // The chain runs and is held; the card arrives at the end, and nothing on screen moves.
     await box.fill('Which day should we launch?');
@@ -578,15 +570,19 @@ test.describe('a meeting in the conversation frame', () => {
     await expect(box).toBeFocused();
   });
 
-  // Under 640px the kit's tool line wraps; what the meeting puts on it keeps one width whatever
-  // the recipients are and whether someone answers, so the line, and the input above it, stay.
+  // Under 640px the kit's tool line wraps and the recipients row takes more than one line. A
+  // chip keeps its width pressed or not and the tool line's tools keep theirs whether someone
+  // answers, so the row, the line, and the input between them, stay.
   for (const width of [480, 390]) {
     test(`at ${width}px the input holds still while the recipients change and an answer runs`, async ({
       page,
       corral,
     }) => {
       test.setTimeout(180_000);
-      corral.fake?.setResponses([() => fauxAssistantMessage(ANSWER)]);
+      corral.fake?.setResponses([
+        fauxAssistantMessage('Noted.'),
+        () => fauxAssistantMessage(ANSWER),
+      ]);
       await page.setViewportSize({ width, height: 800 });
       await corral.open('/projects/default');
       await page.getByRole('button', { name: 'New meeting', exact: true }).click();
@@ -599,37 +595,23 @@ test.describe('a meeting in the conversation frame', () => {
       const [first, second] = config.participants;
       const composer = page.getByTestId('chat-composer');
       const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
-      const recipients = composer.locator('[data-slot="composer-target"]');
+      const recipients = composer.locator('[data-slot="recipient-chips"]');
       const timeline = page.getByTestId('chat-timeline');
-      const choose = (role: 'menuitemradio' | 'menuitemcheckbox', name: string) =>
-        page.getByRole(role, { name, exact: true }).click();
+      const press = (name: string) => recipients.getByRole('button', { name, exact: true }).click();
 
-      // The first message takes the empty room's centred composer to the bottom; not measured.
-      await recipients.click();
-      await choose('menuitemradio', 'No one');
-      await box.fill('The launch is next week');
-      await box.press('Enter');
-      await expect(timeline.getByText('The launch is next week', { exact: true })).toBeVisible();
-      await waitForStill(page);
+      await openTheRoom(page, id);
 
-      // Auto → one name → two names → no one, and back to Auto.
+      // Auto → one name → two names, and back to Auto.
       let stop = await trackInputEdges(page);
-      await recipients.click();
       const firstName = must(first, 'the first participant').name;
       const secondName = must(second, 'the second participant').name;
-      await choose('menuitemcheckbox', firstName);
-      // Narrow, the chosen read as a count: the badge keeps its width; its name says who.
-      await expect(recipients).toHaveAccessibleName(`Recipients (1 person): ${firstName}`);
-      await choose('menuitemcheckbox', secondName);
-      await expect(recipients).toHaveAccessibleName(
-        `Recipients (2 people): ${firstName}, ${secondName}`,
-      );
-      await choose('menuitemradio', 'No one');
-      await expect(recipients).toHaveAccessibleName('Recipients: No one');
-      // A menu used gives the focus back to the box.
+      await press(firstName);
+      await expect(recipients).toHaveAccessibleName(`Recipients: ${firstName}`);
+      await press(secondName);
+      await expect(recipients).toHaveAccessibleName(`Recipients: ${firstName}, ${secondName}`);
+      // A chip pressed by the pointer gives the focus to the box.
       await expect(box).toBeFocused();
-      await recipients.click();
-      await choose('menuitemradio', 'Auto');
+      await press('Auto');
       await expect(recipients).toHaveAccessibleName('Recipients: Auto');
       await expect(box).toBeFocused();
       await waitForStill(page);
@@ -670,6 +652,36 @@ test.describe('a meeting in the conversation frame', () => {
 });
 
 /** A new meeting, opened; its id. */
+/**
+ * The first message takes the empty room's centred composer to the bottom, as in an empty
+ * conversation, and the meeting's pick answers it; not measured.
+ */
+async function openTheRoom(page: Page, id: string) {
+  const box = page
+    .getByTestId('chat-composer')
+    .getByRole('textbox', { name: 'Meeting message', exact: true });
+  await box.fill('The launch is next week');
+  await box.press('Enter');
+  await expect(
+    page.getByTestId('chat-timeline').getByText('The launch is next week', { exact: true }),
+  ).toBeVisible();
+  await expect
+    .poll(
+      async () => {
+        const first = (await meeting(page, id)).rounds[0];
+        return Boolean(
+          first &&
+            !first.active &&
+            first.answers.length > 0 &&
+            first.answers.every((answer) => answer.status === 'answered'),
+        );
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  await waitForStill(page);
+}
+
 async function newMeeting(page: Page) {
   await page.getByRole('button', { name: 'New meeting', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Create a meeting' });
@@ -736,27 +748,20 @@ test.describe('a meeting stopped', () => {
       const opened = new Promise<void>((resolve) => {
         open = resolve;
       });
-      corral.fake?.setResponses(
-        Array.from({ length: 4 }, () => async () => {
+      corral.fake?.setResponses([
+        fauxAssistantMessage('Noted.'),
+        ...Array.from({ length: 4 }, () => async () => {
           await opened;
           return fauxAssistantMessage('Tuesday.');
         }),
-      );
+      ]);
       await corral.open('/projects/default');
-      await newMeeting(page);
+      const id = await newMeeting(page);
       const composer = page.getByTestId('chat-composer');
       const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
       const stops = stopRequests(page);
       try {
-        // The empty room's centred composer goes to the bottom with the first message.
-        await composer.locator('[data-slot="composer-target"]').click();
-        await page.getByRole('menuitemradio', { name: 'No one', exact: true }).click();
-        await box.fill('The launch is next week');
-        await box.press('Enter');
-        await expect(
-          page.getByTestId('chat-timeline').getByText('The launch is next week'),
-        ).toBeVisible();
-        await waitForStill(page);
+        await openTheRoom(page, id);
         await box.fill('Which day should we launch?');
         await waitForStill(page);
         const send = composer.getByRole('button', { name: 'Send', exact: true });
@@ -816,77 +821,6 @@ test.describe('a meeting stopped', () => {
         open();
       }
     });
-
-  test('a note posted while a mention chain answers, then a stop: one line, after the note', async ({
-    page,
-    corral,
-  }) => {
-    test.setTimeout(180_000);
-    let id = '';
-    let mention = '';
-    let requests = 0;
-    let open!: () => void;
-    const opened = new Promise<void>((resolve) => {
-      open = resolve;
-    });
-    // The pick mentions the other two; the first of them answers and does not finish.
-    corral.fake?.setResponses(
-      Array.from({ length: 6 }, () => async () => {
-        requests += 1;
-        if (requests === 1) return fauxAssistantMessage(`${mention} what do you think?`);
-        await opened;
-        return fauxAssistantMessage('Agreed.');
-      }),
-    );
-    await corral.open('/projects/default');
-    id = await newMeeting(page);
-    const { config } = await meeting(page, id);
-    const [first, picked, third] = config.participants;
-    if (!first || !picked || !third) throw new Error('three participants');
-    mention = `@${first.participantId} @${third.participantId}`;
-    const composer = page.getByTestId('chat-composer');
-    const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
-    const recipients = composer.locator('[data-slot="composer-target"]');
-    const timeline = page.getByTestId('chat-timeline');
-    try {
-      await box.fill('Which day should we launch?');
-      await box.press('Enter');
-      // One answers in the chain, the other waits.
-      await expect
-        .poll(
-          async () =>
-            (await meeting(page, id)).rounds
-              .flatMap((round) => round.answers)
-              .map((item) => item.status)
-              .sort()
-              .join(','),
-          { timeout: 60_000 },
-        )
-        .toBe('answered,running,waiting');
-      await recipients.click();
-      await page.getByRole('menuitemradio', { name: 'No one', exact: true }).click();
-      await box.fill('Noting this for the release notes');
-      await box.press('Enter');
-      await expect(timeline.getByText('Noting this for the release notes')).toBeVisible();
-      await waitForStill(page, { stillMs: 600 });
-      const done = await watch(page, 'meeting-stop-after-note');
-      await page.getByTestId('composer-stop').click();
-      const line = timeline.getByText(/^You stopped the replies\./);
-      await expect(line).toHaveCount(1, { timeout: 30_000 });
-      await waitForStill(page);
-      await done();
-      // The line is the last item; the one who never started has no row.
-      const last = await page.evaluate(
-        () => [...document.querySelectorAll('[data-chat-item]')].at(-1)?.textContent ?? '',
-      );
-      expect(last).toContain('You stopped the replies.');
-      await expectRowsOfStartedOnly(page, id);
-      await expect(page.getByTestId('chat-composer').getByRole('textbox')).toBeFocused();
-      expect(corral.errors).toEqual([]);
-    } finally {
-      open();
-    }
-  });
 
   test('a question, a follow-up while it is answered, then a stop: one line, after the follow-up', async ({
     page,
@@ -964,7 +898,7 @@ test.describe('a meeting stopped', () => {
 
 // The meeting scene (docs/guides/testing.md "흐름 장면"): the final scene with every pass mark
 // of that section (scene.ts), by the keyboard. Three participants; a person's message goes to whoever
-// the meeting picks and the pick answers; a message for no one is posted with nobody asked; then
+// the meeting picks and the pick answers; then
 // participants who keep mentioning each other are held after eight mention rounds on a continue
 // card at the end, and Continue lets them go on. The meeting is read in the conversation's frame
 // with the conversation's composer. Recorded in test-results/flow/report.json.
@@ -978,10 +912,7 @@ test.describe('V2 a meeting', () => {
   });
   const SCENE = 'meeting';
 
-  test('a picked answer, a message for no one, and a mention chain held on a continue card', async ({
-    page,
-    corral,
-  }) => {
+  test('a picked answer and a mention chain held on a continue card', async ({ page, corral }) => {
     test.setTimeout(300_000);
     let id = '';
     let mention = '';
@@ -1018,10 +949,10 @@ test.describe('V2 a meeting', () => {
 
       const composer = page.getByTestId('chat-composer');
       const box = composer.getByRole('textbox', { name: msg('Meetings.message'), exact: true });
-      const recipients = composer.locator('[data-slot="composer-target"]');
+      const recipients = composer.locator('[data-slot="recipient-chips"]');
       const timeline = page.getByTestId('chat-timeline');
       const tray = page.locator('[data-pending-tray]');
-      // The conversation's composer: its shell, its activity bar, the recipients as the target.
+      // The conversation's composer: its shell, its activity bar, the recipients above the card.
       await expect(composer.locator('[data-slot="composer-shell"]')).toBeVisible();
       await expect
         .soft(composer.getByTestId('activity-bar'), `${SCENE}: activity bar`)
@@ -1029,31 +960,32 @@ test.describe('V2 a meeting', () => {
       await expect(recipients).toHaveAccessibleName(
         msg('Meetings.recipients.label', { name: msg('Meetings.recipients.auto') }),
       );
-      /** Chooses No one from the recipients menu by the keyboard. */
-      const forNoOne = async () => {
-        await recipients.focus();
-        await page.keyboard.press('Enter');
-        const none = page.getByRole('menuitemradio', {
-          name: msg('Meetings.recipients.none'),
-          exact: true,
-        });
-        await expect(none).toBeVisible();
-        await none.focus();
-        await page.keyboard.press('Enter');
-        await expect(recipients).toHaveAccessibleName(
-          msg('Meetings.recipients.label', { name: msg('Meetings.recipients.none') }),
-        );
-        await expect(box).toBeFocused();
-      };
+      // A chip pressed by the keyboard keeps the focus; released, the meeting picks again.
+      const chip = recipients.getByRole('button', { name: picked.name, exact: true });
+      await chip.focus();
+      await page.keyboard.press('Enter');
+      await expect(recipients).toHaveAccessibleName(
+        msg('Meetings.recipients.label', { name: picked.name }),
+      );
+      await expect(chip).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(recipients).toHaveAccessibleName(
+        msg('Meetings.recipients.label', { name: msg('Meetings.recipients.auto') }),
+      );
 
       // The first message takes the empty room's centred composer to the bottom (workbench.md
-      // "새 대화"): posted for no one, and not measured.
-      await forNoOne();
+      // "새 대화"), and the pick answers it; not measured.
+      await box.focus();
       await page.keyboard.type('The launch is next week');
       await page.keyboard.press('Enter');
       await expect(timeline.getByText('The launch is next week', { exact: true })).toBeVisible();
+      await expect
+        .poll(async () => (await meeting(page, id)).rounds[0]?.answers[0]?.status, {
+          timeout: 60_000,
+        })
+        .toBe('answered');
       await waitForStill(page);
-      await checkLabels(page, SCENE, 'posted');
+      await checkLabels(page, SCENE, 'opened');
 
       // A message for whoever the meeting picks: the pick answers as it streams, and only it.
       await box.focus();
@@ -1076,24 +1008,6 @@ test.describe('V2 a meeting', () => {
       await checkLabels(page, SCENE, 'answered');
       await checkChrome(page, SCENE, 'after the answer');
 
-      // A message for no one: posted, and nobody is asked to reply.
-      await forNoOne();
-      await page.keyboard.type('Noting the launch date for the release notes');
-      await waitForStill(page);
-      await measureScene(page, SCENE, 'for-no-one', async () => {
-        await page.keyboard.press('Enter');
-        await expect(box).toHaveValue('');
-        await expect(
-          timeline.getByText('Noting the launch date for the release notes', { exact: true }),
-        ).toBeVisible();
-        await expect(recipients).toHaveAccessibleName(
-          msg('Meetings.recipients.label', { name: msg('Meetings.recipients.auto') }),
-        );
-      });
-      const noted = must((await meeting(page, id)).rounds[2], 'the posted round');
-      expect(noted.participantIds).toEqual([]);
-      expect(noted.answers).toEqual([]);
-
       // A mention chain: held after eight mention rounds, on a continue card at the end, while
       // an answer still runs beside it.
       phase = 'chain';
@@ -1109,7 +1023,7 @@ test.describe('V2 a meeting', () => {
       });
       const held = await meeting(page, id);
       expect(held.hold).toMatchObject({ kind: 'chain' });
-      const after = held.rounds.slice(3);
+      const after = held.rounds.slice(2);
       note(SCENE, 'chain', {
         rounds: after.length,
         mentionRounds: after.filter((round) => round.selection?.strategy !== 'selector').length,

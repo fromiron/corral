@@ -5939,13 +5939,9 @@
     "expandRecords": "기록 넓게 보기",
     "compactRecords": "기록 좁게 보기",
     "closeRecords": "기록 닫기",
-    "mentionParticipant": "메시지에 @{name} 넣기",
     "recipients": {
       "auto": "자동",
-      "none": "없음",
-      "count": "{count}명",
-      "label": "받는 사람: {name}",
-      "labelNamed": "받는 사람({shown}): {names}"
+      "label": "받는 사람: {name}"
     },
     "meta": {
       "auto": "자동",

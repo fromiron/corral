@@ -5939,13 +5939,9 @@
     "expandRecords": "Expand records",
     "compactRecords": "Compact records",
     "closeRecords": "Close records",
-    "mentionParticipant": "Add @{name} to the message",
     "recipients": {
       "auto": "Auto",
-      "none": "No one",
-      "count": "{count, plural, one {# person} other {# people}}",
-      "label": "Recipients: {name}",
-      "labelNamed": "Recipients ({shown}): {names}"
+      "label": "Recipients: {name}"
     },
     "meta": {
       "auto": "Auto",

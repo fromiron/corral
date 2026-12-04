@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { MeetingView } from '@corral/contracts';
-import { act } from 'react';
+import { act, cloneElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -22,7 +22,11 @@ vi.mock('@corral/react/components', () => ({
     <button {...props}>{children}</button>
   ),
   Tooltip: ({ children }: any) => children,
+  Popover: ({ children }: any) => children,
+  PopoverTrigger: ({ render, children, ...props }: any) => cloneElement(render, props, children),
+  PopoverPopup: ({ children }: any) => <div data-popup="">{children}</div>,
 }));
+vi.mock('@corral/react/icons', () => ({ Users: () => null }));
 
 import { MeetingParticipants } from './MeetingParticipants.tsx';
 
@@ -45,7 +49,7 @@ const view = {
   rounds: [],
 } as unknown as MeetingView;
 
-it('names each participant with a short role, and says nothing of answering, waiting or failing', () => {
+it('lists each participant with a short role behind one button, and says nothing of answering, waiting or failing', () => {
   const host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
   const withRole = {
@@ -71,7 +75,12 @@ it('names each participant with a short role, and says nothing of answering, wai
       },
     ],
   } as unknown as MeetingView;
-  act(() => root?.render(<MeetingParticipants view={withRole} onMention={() => {}} />));
+  act(() => root?.render(<MeetingParticipants view={withRole} />));
+  // One button named for what it lists; nobody in the list is a button.
+  expect([...host.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual([
+    'participants',
+  ]);
+  expect(host.querySelector('[data-popup] ul')?.getAttribute('aria-label')).toBe('participants');
   const [first, second] = [...host.querySelectorAll('li')].map((item) => item.textContent);
   expect(first).toContain('설계');
   expect(first?.match(/OpenAI · Test A/g)).toHaveLength(1);
@@ -89,7 +98,7 @@ it('names each participant with a short role, and says nothing of answering, wai
 it('shows a participant named after its model once, and a renamed one with its model', () => {
   const host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
-  act(() => root?.render(<MeetingParticipants view={view} onMention={() => {}} />));
+  act(() => root?.render(<MeetingParticipants view={view} />));
   const [first, second] = [...host.querySelectorAll('li')].map((item) => item.textContent);
   expect(first?.match(/OpenAI · Test A/g)).toHaveLength(1);
   expect(second).toContain('Reviewer');
