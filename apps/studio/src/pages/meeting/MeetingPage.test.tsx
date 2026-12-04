@@ -115,10 +115,6 @@ function view(change: Partial<MeetingView> = {}): MeetingView {
 /** The minutes, decisions and handoff: the side panel, or the drawer on a narrow screen. */
 const records = () => document.body.querySelector<HTMLElement>('[data-meeting-records]');
 const timeline = () => document.body.querySelector<HTMLElement>('[data-testid="chat-timeline"]');
-const participant = (id: string) =>
-  document.body.querySelector<HTMLElement>(
-    `[aria-label="participants"] [data-participant="${id}"]`,
-  );
 function must<T>(value: T | null | undefined, what: string): T {
   if (value === null || value === undefined) throw new Error(`Missing ${what}`);
   return value;
@@ -265,38 +261,25 @@ async function mount(
       setter.call(box, text);
       box.dispatchEvent(new Event('input', { bubbles: true }));
     });
-  /** The tool line's target badge, which in a meeting chooses the recipients. */
+  /** The row above the card: its pressed chips are whom the next message is for. */
   const recipients = (scope: ParentNode = container) =>
-    scope.querySelector<HTMLElement>('[data-slot="composer-target"]');
-  const recipientItem = (label: string) =>
-    [
-      ...document.body.querySelectorAll<HTMLElement>(
-        '[role="menuitemradio"], [role="menuitemcheckbox"]',
-      ),
-    ].find((entry) => entry.getAttribute('aria-label') === label);
-  /** Picks a recipient in the badge's menu, opening it first if it is closed. */
-  const chooseRecipient = async (label: string, scope: ParentNode = container) => {
-    if (!document.body.querySelector('[role="menu"]'))
-      await act(async () => recipients(scope)?.click());
-    let item: HTMLElement | undefined;
-    await vi.waitFor(() => {
-      item = recipientItem(label);
-      expect(item).toBeDefined();
-    });
-    const closes = item?.getAttribute('role') === 'menuitemradio';
-    await act(async () => item?.click());
-    // Auto and No one close the menu: it has left before the next pick opens it again.
-    if (closes)
-      await vi.waitFor(() => expect(document.body.querySelector('[role="menu"]')).toBeNull());
-  };
-  const closeMenu = async () => {
-    const menu = document.body.querySelector('[role="menu"]');
-    if (!menu) return;
-    await act(async () => {
-      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    await vi.waitFor(() => expect(document.body.querySelector('[role="menu"]')).toBeNull());
-  };
+    scope.querySelector<HTMLElement>('[data-slot="recipient-chips"]');
+  const chips = (scope: ParentNode) => [
+    ...(recipients(scope)?.querySelectorAll<HTMLButtonElement>('button[data-recipient]') ?? []),
+  ];
+  const nameOn = (chip: Element) =>
+    chip.querySelector('[data-slot="recipient-name"]')?.textContent ?? '';
+  const recipientItem = (label: string, scope: ParentNode = container) =>
+    chips(scope).find((chip) => nameOn(chip) === label);
+  /** The pressed chips' names, in the row's order. */
+  const chosen = (scope: ParentNode = container) =>
+    chips(scope)
+      .filter((chip) => chip.getAttribute('aria-pressed') === 'true')
+      .map(nameOn)
+      .join(', ');
+  /** Presses a chip as the keyboard does; the focus stays where it was. */
+  const chooseRecipient = async (label: string, scope: ParentNode = container) =>
+    act(async () => must(recipientItem(label, scope), `the ${label} chip`).click());
   /** Presses a key in the box; whether the page took it. */
   const press = async (init: KeyboardEventInit) => {
     const event = new KeyboardEvent('keydown', {
@@ -331,7 +314,7 @@ async function mount(
     recipients,
     recipientItem,
     chooseRecipient,
-    closeMenu,
+    chosen,
     press,
     openEvidence,
     resize: (next: { narrow: boolean }) =>
@@ -359,13 +342,12 @@ it('shows each answer in participant order and sends a conversational follow-up 
   expect(f.container.textContent).toContain('provider unavailable');
   expect(f.container.textContent).not.toContain('usageUnknown');
   await f.chooseRecipient('Builder');
-  expect(f.recipientItem('Builder')?.getAttribute('aria-checked')).toBe('true');
+  expect(f.recipientItem('Builder')?.getAttribute('aria-pressed')).toBe('true');
   // The secretary is called on its own.
   await f.chooseRecipient('secretary');
-  expect(f.recipientItem('Builder')?.getAttribute('aria-checked')).toBe('false');
+  expect(f.recipientItem('Builder')?.getAttribute('aria-pressed')).toBe('false');
   await f.chooseRecipient('Builder');
-  expect(f.recipientItem('secretary')?.getAttribute('aria-checked')).toBe('false');
-  await f.closeMenu();
+  expect(f.recipientItem('secretary')?.getAttribute('aria-pressed')).toBe('false');
   await f.type('What would it cost?');
   await act(async () => f.button('send')?.click());
   expect(f.meetings.send).toHaveBeenCalledExactlyOnceWith(
@@ -584,12 +566,11 @@ it('active replies and a legacy draft never block new messages; editing preserve
   const queuedBox = f.container.querySelector<HTMLTextAreaElement>(
     'textarea[aria-label="queued"]',
   )!;
-  // The waiting message chooses its recipients with the same badge as the composer.
+  // The waiting message chooses its recipients with the same row as the composer.
   const queuedEditor = queuedBox.closest('[data-slot="textarea-control"]')!.parentElement!;
-  expect(f.recipients(queuedEditor)?.textContent).toContain('Architect');
+  expect(f.chosen(queuedEditor)).toBe('Architect');
   await f.chooseRecipient('Architect', queuedEditor);
   await f.chooseRecipient('Builder', queuedEditor);
-  await f.closeMenu();
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
       queuedBox,
@@ -879,7 +860,6 @@ it('keeps the meeting draft across navigation and remounts, isolated from other 
   const f = await mount(view());
   await f.type('Keep this exact meeting draft.');
   await f.chooseRecipient('Builder');
-  await f.closeMenu();
   await f.openEvidence();
   await act(async () => f.button('attachEvidence')?.click());
   await f.hide();
@@ -889,7 +869,7 @@ it('keeps the meeting draft across navigation and remounts, isolated from other 
   await other.hide();
   await f.show();
   expect(f.container.querySelector('textarea')?.value).toBe('Keep this exact meeting draft.');
-  expect(f.recipients()?.textContent).toBe('Builder');
+  expect(f.chosen()).toBe('Builder');
   expect(f.container.querySelector('[aria-label="evidenceSelected"]')?.textContent).toContain(
     'brief.txt',
   );
@@ -900,18 +880,13 @@ it('keeps the meeting draft across navigation and remounts, isolated from other 
   await f.chooseRecipient('recipients.auto');
   await act(async () => f.button('removeEvidence')?.click());
   expect(f.container.querySelector('textarea')?.value).toBe('');
-  expect(f.recipients()?.textContent).toBe('recipients.auto');
+  expect(f.chosen()).toBe('recipients.auto');
   expect(f.container.querySelector('[aria-label="evidenceSelected"]')).toBeNull();
   await f.hide();
   await f.show();
   expect(f.container.querySelector('textarea')?.value).toBe('');
-  expect(f.recipients()?.textContent).toBe('recipients.auto');
+  expect(f.chosen()).toBe('recipients.auto');
   expect(f.container.querySelector('[aria-label="evidenceSelected"]')).toBeNull();
-  // No one is a choice kept with the draft, like the names.
-  await f.chooseRecipient('recipients.none');
-  await f.hide();
-  await f.show();
-  expect(f.recipients()?.textContent).toBe('recipients.none');
 });
 
 it('clears only a successfully sent draft and preserves edits made while sending', async () => {
@@ -1072,7 +1047,7 @@ it('every send key sends to the meeting, Alt+Enter too, and an IME composition n
   expect(f.box.hasAttribute('aria-autocomplete')).toBe(false);
 });
 
-it('the recipients badge sends to whoever the meeting picks, the chosen, or no one', async () => {
+it('the recipients row sends to whoever the meeting picks or to the chosen, and offers no way to send to no one', async () => {
   const three = {
     ...config,
     participants: [
@@ -1087,43 +1062,31 @@ it('the recipients badge sends to whoever the meeting picks, the chosen, or no o
     await act(async () => f.button('send')?.click());
   };
   // Auto: no recipients in the request; the meeting picks who answers.
-  expect(f.recipients()?.textContent).toBe('recipients.auto');
+  expect(f.chosen()).toBe('recipients.auto');
   await sendNow('Who should answer?');
   expect(last()).not.toHaveProperty('mentions');
   expect(last()).not.toHaveProperty('recipients');
-  // One participant, read on the badge by name.
+  // One participant: its chip is the pressed one.
   await f.chooseRecipient('Builder');
-  await f.closeMenu();
-  expect(f.recipients()?.textContent).toBe('Builder');
+  expect(f.chosen()).toBe('Builder');
   await sendNow('Builder only');
   expect(last()).toMatchObject({ mentions: ['p2'] });
   expect(last()).not.toHaveProperty('recipients');
   // A sent message's recipients go with it: the next one is the meeting's pick again.
-  expect(f.recipients()?.textContent).toBe('recipients.auto');
-  // Several: the names, and the count once they no longer read at a glance.
+  expect(f.chosen()).toBe('recipients.auto');
+  // Several: each is pressed where it stands, and the request keeps the order they were pressed in.
   await f.chooseRecipient('Builder');
   await f.chooseRecipient('Architect');
-  await f.closeMenu();
-  expect(f.recipients()?.textContent).toBe('Builder, Architect');
+  expect(f.chosen()).toBe('Architect, Builder');
   await f.chooseRecipient('Critic');
-  await f.closeMenu();
-  expect(f.recipients()?.textContent).toBe('recipients.count');
+  expect(f.chosen()).toBe('Architect, Builder, Critic');
   await sendNow('All three of you');
   expect(last()).toMatchObject({ mentions: ['p2', 'p1', 'p3'] });
-  // No one: the message is posted and nobody is asked to reply.
-  await f.chooseRecipient('recipients.none');
-  // Picked at once: the menu closes.
-  await vi.waitFor(() => expect(document.body.querySelector('[role="menu"]')).toBeNull());
-  expect(f.recipients()?.textContent).toBe('recipients.none');
-  await sendNow('Just noting this');
-  expect(last()).toMatchObject({ kind: 'message', text: 'Just noting this', recipients: 'none' });
-  expect(last()).not.toHaveProperty('mentions');
-  // Choosing someone leaves No one, and Auto clears the names.
-  await f.chooseRecipient('recipients.none');
+  // Auto clears the names. Nothing in the row sends a message nobody is to answer.
+  expect(f.recipients()?.querySelector('[data-recipient="none"]')).toBeNull();
   await f.chooseRecipient('Critic');
-  expect(f.recipientItem('recipients.none')?.getAttribute('aria-checked')).toBe('false');
   await f.chooseRecipient('recipients.auto');
-  expect(f.recipients()?.textContent).toBe('recipients.auto');
+  expect(f.chosen()).toBe('recipients.auto');
   await sendNow('Back to auto');
   expect(last()).not.toHaveProperty('mentions');
   expect(last()).not.toHaveProperty('recipients');
@@ -1206,7 +1169,6 @@ it('the records panel opens and closes from the toolbar, keeping the draft, and 
   const f = await mount(view({ minutes: [minutesWithCandidate] }));
   await f.type('Unsent while reading');
   await f.chooseRecipient('Builder');
-  await f.closeMenu();
   const toggle = must(f.button('records'), 'the records toggle');
   expect(toggle.closest('[data-testid="chat-composer"]')).toBeNull();
   expect(toggle.getAttribute('aria-pressed')).toBe('false');
@@ -1219,7 +1181,7 @@ it('the records panel opens and closes from the toolbar, keeping the draft, and 
   expect(timeline()?.hidden).toBe(false);
   expect(f.box.isConnected).toBe(true);
   expect(f.box.value).toBe('Unsent while reading');
-  expect(f.recipients()?.textContent).toBe('Builder');
+  expect(f.chosen()).toBe('Builder');
   // Its open state belongs to this meeting.
   await f.hide();
   await f.show();
@@ -1344,29 +1306,33 @@ it('a decision being edited survives the window crossing 1024px both ways', asyn
   expect(decisionGoal()).toBeNull();
 });
 
-it('clicking a participant puts an @mention at the caret without sending', async () => {
+it('a chip chooses whom the message is for and writes nothing into the box', async () => {
   const f = await mount(view());
   await f.type('Ask now');
-  f.box.setSelectionRange(4, 4);
-  const builder = participant('p2')?.querySelector('button');
-  expect(builder).toBeTruthy();
-  await act(async () => builder?.click());
-  expect(f.box.value).toBe('Ask @Builder now');
-  expect(document.activeElement).toBe(f.box);
-  expect(f.box.selectionStart).toBe('Ask @Builder '.length);
+  await f.chooseRecipient('Builder');
+  expect(f.box.value).toBe('Ask now');
+  expect(f.chosen()).toBe('Builder');
   expect(f.meetings.send).not.toHaveBeenCalled();
-  // A word right before the caret keeps its own space.
-  f.box.setSelectionRange(f.box.value.length, f.box.value.length);
-  await act(async () => participant('p1')?.querySelector('button')?.click());
-  expect(f.box.value).toBe('Ask @Builder now @Architect ');
-  expect(f.meetings.send).not.toHaveBeenCalled();
+  // No row of participants stands above the conversation, and none is listed until asked for.
+  expect(document.body.querySelector('ul[aria-label="participants"]')).toBeNull();
+  const everyone = must(f.button('participants'), 'the participants button');
+  expect(f.recipients()?.contains(everyone)).toBe(true);
+  await act(async () => everyone.click());
+  await vi.waitFor(() =>
+    expect(
+      [...document.body.querySelectorAll('ul[aria-label="participants"] [data-participant]')].map(
+        (item) => item.getAttribute('data-participant'),
+      ),
+    ).toEqual(['p1', 'p2', 'secretary']),
+  );
+  expect(f.box.value).toBe('Ask now');
 });
 
-it('the participant row names everyone and says nothing of answering, waiting or failing', async () => {
+it('the chips stand as Auto, everyone and the secretary, and say nothing of answering, waiting or failing', async () => {
   const idle = await mount(view());
-  expect(participant('p2')?.textContent).not.toContain('status.failed');
+  expect(idle.recipientItem('Builder')?.textContent).not.toContain('status.failed');
   await idle.hide();
-  await mount(
+  const f = await mount(
     view({
       rounds: [
         {
@@ -1380,9 +1346,16 @@ it('the participant row names everyone and says nothing of answering, waiting or
       ],
     }),
   );
-  for (const id of ['p1', 'p2', 'secretary']) {
-    expect(participant(id)?.textContent, id).not.toMatch(/status\./);
-    expect(participant(id)?.hasAttribute('data-state'), id).toBe(false);
+  const row = [...must(f.recipients(), 'the row').querySelectorAll('button[data-recipient]')];
+  expect(row.map((chip) => chip.getAttribute('data-recipient'))).toEqual([
+    'auto',
+    'p1',
+    'p2',
+    'secretary',
+  ]);
+  for (const chip of row) {
+    expect(chip.textContent).not.toMatch(/status\./);
+    expect(chip.hasAttribute('data-state')).toBe(false);
   }
 });
 
@@ -1557,51 +1530,24 @@ it('uses the shared recovery explanation for recorded provider failures', async 
   );
 });
 
-it('a recipients menu gives the focus back to the box, picked by pointer or closed by Escape', async () => {
+it('a chip pressed by the pointer gives the focus to the box; pressed by the keyboard, the chip keeps it', async () => {
   const f = await mount(view());
-  const frame = () =>
-    act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  // The box has the focus, and keeps it once the menu has played its exit and gone.
-  const focusedBox = async (when: string) => {
-    await vi.waitFor(() => expect(document.body.querySelector('[role="menu"]')).toBeNull());
-    await vi.waitFor(() => expect(document.activeElement === f.box, when).toBe(true), {
-      timeout: 1000,
-    });
-    for (let frames = 0; frames < 5; frames++) await frame();
-    expect(document.activeElement === f.box, `${when}, after the menu left`).toBe(true);
-  };
-  for (const label of ['recipients.none', 'recipients.auto']) {
-    f.recipients()?.focus();
-    await f.chooseRecipient(label);
-    await focusedBox(label);
-  }
-  f.recipients()?.focus();
-  await act(async () => f.recipients()?.click());
-  await vi.waitFor(() => expect(f.recipientItem('recipients.auto')).toBeDefined());
-  await f.closeMenu();
-  await focusedBox('Escape');
+  const chip = must(f.recipientItem('Builder'), 'the Builder chip');
+  await act(async () => {
+    chip.focus();
+    chip.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+  });
+  expect(f.chosen()).toBe('Builder');
+  expect(document.activeElement).toBe(f.box);
+  await act(async () => {
+    chip.focus();
+    chip.click();
+  });
+  expect(f.chosen()).toBe('recipients.auto');
+  expect(document.activeElement).toBe(chip);
 });
 
-it('calling on a participant from the row takes a message for no one back to Auto', async () => {
-  const f = await mount(view());
-  await f.chooseRecipient('recipients.none');
-  await f.type('A note');
-  await act(async () => participant('p2')?.querySelector('button')?.click());
-  expect(f.box.value).toBe('A note @Builder ');
-  expect(f.recipients()?.textContent).toContain('recipients.auto');
-  await act(async () => f.button('send')?.click());
-  const request = f.meetings.send.mock.calls.at(-1)?.[1];
-  expect(request).not.toHaveProperty('recipients');
-  expect(request).toMatchObject({ text: 'A note @Builder' });
-  // With names chosen, calling on someone leaves them as they are.
-  await f.chooseRecipient('Architect');
-  await f.closeMenu();
-  await act(async () => participant('p2')?.querySelector('button')?.click());
-  expect(f.recipients()?.textContent).toContain('Architect');
-  expect(f.recipients()?.textContent).not.toContain('recipients.auto');
-});
-
-it('a waiting message is edited for Auto or names, never for no one', async () => {
+it('a waiting message is edited for Auto or names, with the composer’s row of chips', async () => {
   const f = await mount(
     view({
       rounds: [{ ...firstRound(), active: true }],
@@ -1616,10 +1562,10 @@ it('a waiting message is edited for Auto or names, never for no one', async () =
       ?.closest('[data-slot="textarea-control"]')?.parentElement,
     'the waiting message editor',
   );
-  await act(async () => f.recipients(editor)?.click());
-  await vi.waitFor(() => expect(f.recipientItem('recipients.auto')).toBeDefined());
-  expect(f.recipientItem('recipients.none')).toBeUndefined();
-  await f.closeMenu();
+  expect(f.chosen(editor)).toBe('Architect');
+  expect(f.recipientItem('recipients.auto', editor)).toBeDefined();
+  // The list of who is in the meeting is the composer's, not the editor's.
+  expect(editor.querySelector('button[aria-label="participants"]')).toBeNull();
 });
 
 it('a kept draft forgets recipients the meeting no longer has', async () => {
@@ -1633,15 +1579,14 @@ it('a kept draft forgets recipients the meeting no longer has', async () => {
   });
   writeComposerDraft('session_1', kept('Still for Builder', ['gone', 'p2']));
   const f = await mount(view());
-  expect(f.recipients()?.textContent).toContain('Builder');
-  expect(f.recipients()?.textContent).not.toContain('recipients.count');
+  expect(f.chosen()).toBe('Builder');
   await act(async () => f.button('send')?.click());
   expect(f.meetings.send.mock.calls.at(-1)?.[1]).toMatchObject({ mentions: ['p2'] });
   await f.hide();
   writeComposerDraft('session_2', kept('For no one left', ['gone']));
   const other = await mount(view({ sessionId: 'session_2' }));
   expect(other.box.value).toBe('For no one left');
-  expect(other.recipients()?.textContent).toContain('recipients.auto');
+  expect(other.chosen()).toContain('recipients.auto');
   await act(async () => other.button('send')?.click());
   expect(other.meetings.send.mock.calls.at(-1)?.[1]).not.toHaveProperty('mentions');
 });
@@ -1651,6 +1596,7 @@ it('the box is described by its recipients, holds 20,000 characters, and opens n
   const described = f.box.getAttribute('aria-describedby');
   expect(described).toBeTruthy();
   expect(document.getElementById(described ?? '')).toBe(f.recipients());
+  expect(f.recipients()?.getAttribute('aria-label')).toBe('recipients.label');
   expect(f.box.maxLength).toBe(20000);
   // `/` and `@` are text here: typed in the focused box, they open no command or reference list.
   await act(async () => f.box.focus());
@@ -1675,44 +1621,32 @@ it('Send waits for text; the recipients hold still while a send is in flight', a
       }),
   );
   await act(async () => f.button('send')?.click());
-  const held = () => {
-    const badge = f.recipients();
-    return Boolean(
-      badge?.hasAttribute('disabled') ||
-        badge?.getAttribute('aria-disabled') === 'true' ||
-        badge?.hasAttribute('data-disabled'),
-    );
-  };
+  const held = () =>
+    ['recipients.auto', 'Architect', 'Builder', 'secretary'].every((label) => {
+      const chip = f.recipientItem(label);
+      return Boolean(
+        chip?.hasAttribute('disabled') || chip?.getAttribute('aria-disabled') === 'true',
+      );
+    });
   expect(held()).toBe(true);
-  await act(async () => f.recipients()?.click());
-  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  await f.chooseRecipient('Builder');
+  expect(f.chosen()).toBe('recipients.auto');
   await act(async () => finish({ ok: true, outcome: 'started' }));
   expect(held()).toBe(false);
 });
 
-it('the recipients menu: Auto closes it, its radios say which is chosen, and unticking the last name is Auto', async () => {
+it('the recipients row: Auto is pressed alone, and releasing the last name is Auto', async () => {
   const f = await mount(view());
-  await act(async () => f.recipients()?.click());
-  await vi.waitFor(() => expect(f.recipientItem('recipients.auto')).toBeDefined());
-  expect(f.recipientItem('recipients.auto')?.getAttribute('aria-checked')).toBe('true');
-  expect(f.recipientItem('recipients.none')?.getAttribute('aria-checked')).toBe('false');
-  await f.chooseRecipient('recipients.none');
-  await vi.waitFor(() => expect(document.body.querySelector('[role="menu"]')).toBeNull());
-  await act(async () => f.recipients()?.click());
-  await vi.waitFor(() => expect(f.recipientItem('recipients.none')).toBeDefined());
-  expect(f.recipientItem('recipients.none')?.getAttribute('aria-checked')).toBe('true');
-  expect(f.recipientItem('recipients.auto')?.getAttribute('aria-checked')).toBe('false');
-  // Auto, picked, closes the menu at once.
+  const pressed = (label: string) => f.recipientItem(label)?.getAttribute('aria-pressed');
+  expect(pressed('recipients.auto')).toBe('true');
+  // Auto pressed while it is pressed stays.
   await f.chooseRecipient('recipients.auto');
-  await vi.waitFor(() => expect(document.body.querySelector('[role="menu"]')).toBeNull());
-  expect(f.recipients()?.textContent).toContain('recipients.auto');
-  // A name ticked and unticked again leaves the meeting's pick, not an empty list.
+  expect(f.chosen()).toBe('recipients.auto');
+  // A name pressed and released again leaves the meeting's pick, not an empty list.
   await f.chooseRecipient('Builder');
-  expect(f.recipientItem('recipients.auto')?.getAttribute('aria-checked')).toBe('false');
+  expect(pressed('recipients.auto')).toBe('false');
   await f.chooseRecipient('Builder');
-  expect(f.recipientItem('recipients.auto')?.getAttribute('aria-checked')).toBe('true');
-  await f.closeMenu();
-  expect(f.recipients()?.textContent).toContain('recipients.auto');
+  expect(f.chosen()).toBe('recipients.auto');
   await f.type('Whoever fits');
   await act(async () => f.button('send')?.click());
   expect(f.meetings.send.mock.calls.at(-1)?.[1]).not.toHaveProperty('mentions');
@@ -1736,14 +1670,8 @@ it('on a narrow tool line the tools keep one width whatever the meeting is doing
   expect(idle.button('stopRound')).toBeUndefined();
   const plan = must(idle.button('summarise'), 'the plan request');
   expect(plan.textContent?.trim()).toBe('');
-  // A chosen name reads as a count there, so the badge does not grow with names.
-  await idle.chooseRecipient('Builder');
-  await idle.closeMenu();
-  expect(idle.recipients()?.textContent).toContain('recipients.count');
-  expect(idle.recipients()?.textContent).not.toContain('Builder');
-  // Its name says whom, not only how many.
-  expect(idle.recipients()?.getAttribute('aria-label')).toBe('recipients.labelNamed');
-  expect(idle.recipients()?.closest('[data-slot="composer-target-place"]')).not.toBeNull();
+  // The recipients are not on the tool line, so no choice of them moves its wrapping.
+  expect(idle.container.querySelector('[data-slot="composer-target"]')).toBeNull();
   await idle.hide();
   const answering = await mount(
     view({ rounds: [{ ...firstRound(), active: true, answers: [answer('p1', 'running')] }] }),
@@ -1757,40 +1685,15 @@ it('on a narrow tool line the tools keep one width whatever the meeting is doing
   expect(answering.meetings.stop).toHaveBeenCalledWith('session_1', 'round_1');
 });
 
-it('a recipients menu opened again before the focus comes back stays open, and the box does not take the focus', async () => {
+it('pressing chips leaves every chip’s own classes as they were, so the row holds still', async () => {
   const f = await mount(view());
-  // Closed by a pick, and opened again before the next frame.
-  // Frames are held from the close until the menu is open again: the frame the close planned
-  // comes after the reopening, as on a loaded machine.
-  await act(async () => f.recipients()?.click());
-  await vi.waitFor(() => expect(f.recipientItem('recipients.none')).toBeDefined());
-  const held: FrameRequestCallback[] = [];
-  const realFrame = window.requestAnimationFrame;
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    held.push(callback);
-    return 0;
-  });
-  await act(async () => f.recipientItem('recipients.none')?.click());
-  expect(f.recipients()?.textContent).toContain('recipients.none');
-  await act(async () => f.recipients()?.click());
-  await vi.waitFor(() => expect(f.recipients()?.getAttribute('aria-expanded')).toBe('true'));
-  vi.stubGlobal('requestAnimationFrame', realFrame);
-  expect(held.length).toBeGreaterThan(0);
-  // The box never takes the focus from the open menu, not even for a moment.
-  let taken = false;
-  f.box.addEventListener('focus', () => {
-    taken = true;
-  });
-  await act(async () => {
-    for (const callback of held.splice(0)) callback(performance.now());
-  });
-  for (let frames = 0; frames < 5; frames++)
-    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
-  expect(f.recipients()?.getAttribute('aria-expanded')).toBe('true');
-  expect(taken).toBe(false);
-  expect(document.activeElement).not.toBe(f.box);
-  await f.closeMenu();
+  const sized = () =>
+    [...must(f.recipients(), 'the row').querySelectorAll('button')].map((chip) => chip.className);
+  const before = sized();
+  for (const label of ['Builder', 'Architect', 'secretary', 'recipients.auto']) {
+    await f.chooseRecipient(label);
+    expect(sized(), label).toEqual(before);
+  }
 });
 
 it('an earlier version’s waiting message stands in the conversation’s queue line, sent now only when idle', async () => {

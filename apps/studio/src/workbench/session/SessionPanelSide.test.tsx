@@ -85,6 +85,7 @@ async function show({
           strip={{ current: null }}
           onSelect={() => {}}
           onClose={() => {}}
+          onCloseMany={() => {}}
           onReorder={() => {}}
           onMoveOut={() => {}}
           onMoveIn={() => {}}

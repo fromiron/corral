@@ -120,8 +120,9 @@ export interface ActivityBarControls {
 }
 
 export interface ActivityBarProps {
-  /** Null while the session has no run: the bar keeps its height and says nothing. */
+  /** Null while the session has no run: the bar says nothing, at its one height if `keepLine`. */
   line: ActivityBarLine | null;
+  keepLine?: boolean;
   /** The right end: the context pill and the Overview opener. */
   end?: ReactNode;
   roles?: ActivityBarRole[];
@@ -272,6 +273,7 @@ function StateWords({ state, said = true }: { state: ActivityState; said?: boole
 
 export function ActivityBar({
   line,
+  keepLine = true,
   end,
   roles = [],
   plan,
@@ -403,7 +405,10 @@ export function ActivityBar({
           frame. */}
       <div
         ref={row}
-        className="group/activity relative flex h-8 min-w-0 items-center gap-2 px-3 transition-none"
+        className={cn(
+          'group/activity relative flex min-w-0 items-center gap-2 px-3 transition-none',
+          keepLine || line || end ? 'h-8' : 'h-2',
+        )}
       >
         {line ? (
           <>

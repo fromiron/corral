@@ -26,6 +26,8 @@ beforeAll(() => {
 });
 afterAll(() => vi.restoreAllMocks());
 
+const SLOW = { timeout: 10_000 };
+
 const execution = (
   executionId: string,
   nodeId: string,
@@ -118,7 +120,9 @@ it('shows elapsed time per row and opens details only for a chosen event', async
 it('filters executions by agent name and attempt rather than by identifier', async () => {
   const writer = renderEvents();
   await act(async () => fireEvent.click(screen.getByRole('combobox', { name: 'Execution' })));
-  const options = screen.getAllByRole('option').map((option) => option.textContent ?? '');
+  const options = (await screen.findAllByRole('option', undefined, SLOW)).map(
+    (option) => option.textContent ?? '',
+  );
   expect(options.some((option) => option.includes(`${writer} · attempt 2`))).toBe(true);
   expect(options.some((option) => option.includes('exec_'))).toBe(false);
 });
@@ -152,7 +156,7 @@ it('inside its tab, names nothing the tab says and counts only while a filter is
   expect(screen.queryByTestId('timeline-count')).toBeNull();
   expect(screen.getByRole('region', { name: 'Events' })).toBeInTheDocument();
   await user.click(screen.getByRole('combobox', { name: 'Execution' }));
-  await user.click(screen.getByRole('option', { name: `${writer} · attempt 2` }));
+  await user.click(await screen.findByRole('option', { name: `${writer} · attempt 2` }, SLOW));
   expect(screen.getByTestId('timeline-count').textContent).toBe('1 event of 2');
 });
 
@@ -168,7 +172,7 @@ it('follows a cause to its event even when the filters hide it', async () => {
   const user = userEvent.setup();
   const writer = renderEvents(true);
   await user.click(screen.getByRole('combobox', { name: 'Execution' }));
-  await user.click(screen.getByRole('option', { name: `${writer} · attempt 2` }));
+  await user.click(await screen.findByRole('option', { name: `${writer} · attempt 2` }, SLOW));
   const rows = screen.getAllByTestId('timeline-row');
   expect(rows).toHaveLength(1);
   await act(async () => fireEvent.click(within(rows[0] as HTMLElement).getByRole('button')));

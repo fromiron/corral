@@ -91,6 +91,7 @@ const panels: Record<string, string[]> = {
   meeting: [
     'apps/studio/src/pages/meeting/MeetingPage.tsx',
     'apps/studio/src/workbench/session/composer/meeting.tsx',
+    'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
     'apps/studio/src/workbench/MeetingRecords.tsx',
     'apps/studio/src/workbench/MeetingEvidence.tsx',
     'apps/studio/src/workbench/MeetingDecisions.tsx',
@@ -182,6 +183,13 @@ const keptSmall: { file: string; near: RegExp }[] = [
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
     near: /size="compact"\s+variant="ghost"/,
   },
+  // The recipients row above the composer card: its chips and the participants button at its
+  // end are the composer's chips.
+  {
+    file: 'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
+    near: /data-recipient=\{recipient\}/,
+  },
+  { file: 'apps/studio/src/workbench/MeetingParticipants.tsx', near: /'participants'/ },
   // Narrow, the plan request is the kit composer's icon slot control.
   {
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',

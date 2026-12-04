@@ -214,18 +214,14 @@ function nextOrder(meeting: MeetingState) {
   );
 }
 
-/** A person's message that asks for replies; a message posted without recipients does not. */
-const asksForReplies = (round: MeetingRound) =>
-  round.message !== null && round.selection?.strategy !== 'none';
-
 /**
- * Where the current mention chain is counted from: the person's latest message that asks for
- * replies, or their latest choice to continue. 0 when neither exists.
+ * Where the current mention chain is counted from: the person's latest message, or their latest
+ * choice to continue. 0 when neither exists.
  */
 function chainStart(meeting: MeetingState) {
   return Math.max(
     0,
-    meeting.rounds.findLastIndex((round) => asksForReplies(round) || Boolean(round.continued)),
+    meeting.rounds.findLastIndex((round) => round.message !== null || Boolean(round.continued)),
   );
 }
 
@@ -306,9 +302,6 @@ export class MeetingService {
         );
         if (!mentions)
           return err('invalid', 'Mention meeting participants, or call the secretary on its own.');
-        const nobody = request.recipients === 'none';
-        if (nobody && mentions.length)
-          return err('invalid', 'A message with no recipients cannot also name one.');
         const participantIds = mentions.length
           ? mentions
           : meeting.config.participants.map((p) => p.participantId);
@@ -317,7 +310,7 @@ export class MeetingService {
             (previous.mode === undefined || previous.mode === request.mode) &&
             (mentions.length
               ? previous.kind !== 'all' && sameParticipants(previous.participantIds, participantIds)
-              : previous.kind === 'all' && (previous.selection?.strategy === 'none') === nobody) &&
+              : previous.kind === 'all') &&
             canonicalJson(previous.attachments ?? []) === canonicalJson(request.attachments ?? [])
             ? { ok: true, outcome: 'started', roundId: previous.roundId }
             : err('conflict', 'This command was already sent with different arguments.');
@@ -334,15 +327,13 @@ export class MeetingService {
           mode: request.mode,
           kind: mentions.includes(SECRETARY_ID) ? 'secretary' : mentions.length ? 'mention' : 'all',
           message: request.text,
-          participantIds: nobody ? [] : participantIds,
+          participantIds,
           ...(request.attachments ? { attachments: request.attachments } : {}),
           basedOnRoundId: null,
           rebuttalNo: null,
-          ...(nobody
-            ? { selection: { strategy: 'none', reason: 'no_recipients' } }
-            : request.mentions?.length
-              ? { selection: { strategy: 'explicit', reason: 'composer_recipients' } }
-              : {}),
+          ...(request.mentions?.length
+            ? { selection: { strategy: 'explicit', reason: 'composer_recipients' } }
+            : {}),
         });
       }
       if (previous) {
@@ -704,13 +695,12 @@ export class MeetingService {
   ): Promise<MeetingResult> {
     const meeting = session.meeting!;
     let participantIds = [...spec.participantIds];
-    const nobody = spec.selection?.strategy === 'none';
     let selection: MeetingSelection =
       spec.selection ??
       (spec.kind === 'all'
         ? { strategy: 'fallback', reason: 'analysis_off' }
         : { strategy: 'mention', reason: spec.replyTo ? 'participant_mention' : 'mention' });
-    const message = spec.kind === 'all' && !nobody ? spec.message : null;
+    const message = spec.kind === 'all' ? spec.message : null;
     const address = message
       ? readMeetingAddress(message, meeting.config.participants, this.deps.modelNames)
       : null;
@@ -806,20 +796,18 @@ export class MeetingService {
         detail: null,
       })),
     };
-    // A person's message, or their choice to continue, ends a held chain and restarts its count;
-    // a message posted without recipients leaves both alone.
+    // A person's message, or their choice to continue, ends a held chain and restarts its count.
     const { hold: _hold, ...released } = meeting;
     const recorded = await this.save(
       session,
       {
-        ...((spec.message !== null && !nobody) || spec.continued ? released : meeting),
+        ...(spec.message !== null || spec.continued ? released : meeting),
         rounds: [
           ...meeting.rounds.map((past) => ({
             ...past,
-            // New human input supersedes unstarted replies; a tag moves its recipients next,
-            // and a message posted without recipients leaves them waiting.
+            // New human input supersedes unstarted replies; a tag moves its recipients next.
             answers: past.answers.filter(
-              (answer) => answer.state !== 'queued' || Boolean(spec.replyTo) || nobody,
+              (answer) => answer.state !== 'queued' || Boolean(spec.replyTo),
             ),
           })),
           round,
@@ -1015,8 +1003,7 @@ export class MeetingService {
       source.stoppedAt ||
       !source.mode ||
       source.kind === 'secretary' ||
-      // A message posted without recipients does not interrupt the conversation it joins.
-      meeting.rounds.slice(index + 1).some(asksForReplies) ||
+      meeting.rounds.slice(index + 1).some((item) => item.message !== null) ||
       meeting.rounds.some(
         (item) =>
           item.replyTo?.roundId === source.roundId &&
