@@ -7,6 +7,7 @@ import {
   checkChrome,
   checkLabels,
   hold,
+  MARKS,
   measure as measureScene,
   msg,
   note,
@@ -1006,7 +1007,7 @@ test.describe('V2 a meeting', () => {
       expect(asked.participantIds).toEqual([picked.participantId]);
       expect(asked.selection).toMatchObject({ strategy: 'selector', reason: 'top_score' });
       await checkLabels(page, SCENE, 'answered');
-      await checkChrome(page, SCENE, 'after the answer');
+      await checkChrome(page, SCENE, 'after the answer', MARKS.meetingChromePx);
 
       // A mention chain: held after eight mention rounds, on a continue card at the end, while
       // an answer still runs beside it.
@@ -1059,7 +1060,7 @@ test.describe('V2 a meeting', () => {
       expect((await meeting(page, id)).hold).toBeUndefined();
       await waitForStill(page);
       await checkLabels(page, SCENE, 'end');
-      await checkChrome(page, SCENE, 'end');
+      await checkChrome(page, SCENE, 'end', MARKS.meetingChromePx);
       await shot(page, SCENE, 'end');
       expect(corral.errors).toEqual([]);
     } finally {

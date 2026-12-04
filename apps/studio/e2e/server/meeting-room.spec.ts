@@ -152,8 +152,10 @@ test('role and secretary selection survive reopening without more calls', async 
   await expect(conversation.getByRole('article').last()).toHaveAttribute('aria-label', 'Builder');
   await page.screenshot({ path: test.info().outputPath('meeting-room-narrow.png') });
   // The recipients are a row of chips above the card; the keyboard alone presses the secretary's.
-  const recipients = page.getByRole('group', { name: 'Recipients: Auto', exact: true });
-  const secretary = recipients.getByRole('button', { name: 'Secretary', exact: true });
+  await expect(page.getByRole('group', { name: 'Recipients: Auto', exact: true })).toBeVisible();
+  const secretary = page
+    .getByRole('group', { name: /^Recipients: / })
+    .getByRole('button', { name: 'Secretary', exact: true });
   await secretary.focus();
   await page.keyboard.press('Space');
   await expect(secretary).toHaveAttribute('aria-pressed', 'true');

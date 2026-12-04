@@ -123,7 +123,7 @@ pnpm --filter @corral/studio exec playwright test --config playwright.flow.confi
 | 위로 올려 읽는 중: 항목의 화면 기준 위치 변화 | 1px 이하 |
 | 입력 상자 아래 가장자리의 화면 위치 변화 | 0px (빈 대화의 첫 전송은 제외) |
 | 화면에 보이는 `[data-presence-label]` 가운데 같은 대상(`run:<id>`, `execution:<id>`)의 수 | 하나. 사이드바의 대화 행에는 이 속성이 없다 |
-| 1280×800에서 상단 줄과 쉬는 컴포저 높이의 합 | 200px 이하 |
+| 1280×800에서 상단 줄과 쉬는 컴포저 높이의 합 | 200px 이하. 회의는 컴포저 위에 받는 사람 줄이 있어 220px 이하 |
 | 본문 열 너비 | 720–760px |
 
 | 장면 | 재는 전이 | 추가 확인 |
