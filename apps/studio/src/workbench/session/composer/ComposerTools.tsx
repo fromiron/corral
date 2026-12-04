@@ -105,8 +105,7 @@ export function AttachMenu({
         </MenuTrigger>
       </Tooltip>
       <MenuPopup align="start">
-        <MenuItem onClick={onAddReference}>
-          <AtSign />
+        <MenuItem icon={AtSign} onClick={onAddReference}>
           {tc('addReference')}
         </MenuItem>
         <MenuSeparator />

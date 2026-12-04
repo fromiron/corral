@@ -6293,6 +6293,10 @@
       "NO_RESPONSE": "The model server did not respond.",
       "CANCELLED": "The model request was cancelled."
     },
+    "worker": {
+      "STOPPED": "The process running this step stopped before it finished.",
+      "UNSTARTED": "The process for this step could not start."
+    },
     "recovery": {
       "AUTH": "Open Settings → Models to reconnect or replace the API key, then retry.",
       "QUOTA": "Check the account’s quota or choose another configured model, then retry.",
@@ -6303,6 +6307,8 @@
       "CONNECTION_LOST": "Check that the model server is still running, then retry.",
       "NO_ANSWER": "Check the endpoint address and model in Settings → Models, then retry.",
       "NO_RESPONSE": "Check that the model server is running and not stuck, then retry.",
+      "WORKER_STOPPED": "Retry. If it stops again, restart Corral.",
+      "WORKER_UNSTARTED": "Resolve the cause shown under Diagnostics, then retry.",
       "CANCELLED": "Send the message again when you are ready."
     }
   },

@@ -680,6 +680,18 @@ describe('worker lifecycle and protocol checks', () => {
     expect(JSON.stringify(result)).not.toMatch(/opaque-provider-secret|private-user-text|\/home\//);
   });
 
+  it('names a worker that cannot start as a worker failure, keeping the reason it was given', async () => {
+    const adapter = new PiAgentAdapter({
+      spawn: () => {
+        throw new Error('Linux worker isolation requires bubblewrap; no fallback was started');
+      },
+      credentials: async () => null,
+    });
+    await expect(adapter.start(startInput(), recordingHost().host)).rejects.toThrow(
+      'the model worker could not start: Linux worker isolation requires bubblewrap; no fallback was started',
+    );
+  });
+
   it('a settled frame does not confirm worker termination before exit', async () => {
     let receive!: (frame: unknown) => void;
     let exit!: (code: number | null) => void;

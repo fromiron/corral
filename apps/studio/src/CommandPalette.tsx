@@ -478,6 +478,7 @@ export function Palette({
               id: `corral:${c.corralId}`,
               title: t('openCorral', { name: c.name }),
               group: t('groups.corrals'),
+              keywords: ['corral', '코랄'],
               run: () =>
                 navigate({ to: '/corrals/$corralId/edit', params: { corralId: c.corralId } }),
             }),

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 
-// glossary.md, "Coined names": Harness, Paddock and Outrider are Corral's own names, the same Latin
-// word in both languages, and the screen calls each concept by that one name.
+// glossary.md, "Coined names": Corral, Harness, Reins, Paddock and Outrider are Corral's own names.
+// English writes them in Latin letters; Korean writes 코랄, 하네스, 레인즈, 패독 and 아웃라이더, and keeps
+// the Latin "Corral" for the product alone. The screen calls each concept by that one name.
 
 type Tree = { [key: string]: string | Tree };
 
@@ -20,29 +21,49 @@ function leaves(tree: Tree, prefix = ''): Map<string, string> {
 describe('the hints of the coined names', () => {
   it.each([
     [
+      'corral',
+      'Corral',
+      '코랄',
+      'A saved team you can reuse: its roles and the order work passes between them.',
+      '저장해 두고 다시 쓰는 팀입니다. 역할과 일이 넘어가는 순서를 담습니다.',
+    ],
+    [
       'harness',
       'Harness',
+      '하네스',
       'The tack a role works in: the skills, extensions and tools it may use, saved as one set.',
       '역할에 채우는 마구입니다. 그 역할이 쓰는 스킬·확장·도구를 한 묶음으로 저장한 것입니다.',
     ],
     [
       'outrider',
       'Outrider',
+      '아웃라이더',
       "A role that rides alongside: it watches another role's work and advises it. It does not do the work itself.",
       '곁에서 함께 달리는 역할입니다. 다른 역할의 일을 지켜보다가 조언하고, 일을 직접 하지는 않습니다.',
     ],
     [
       'paddock',
       'Paddock',
+      '패독',
       'A copy of the project kept for one conversation, fenced off so its runs can work without touching the source folder.',
       '프로젝트 원본 폴더를 건드리지 않고 실행이 일하도록 대화마다 따로 두는, 울타리 안의 사본입니다.',
     ],
-  ])('%s has its name and meaning in both languages', (id, name, enMeaning, koMeaning) => {
-    const enTerms = en.Terms as unknown as Record<string, { name: string; meaning: string }>;
-    const koTerms = ko.Terms as unknown as Record<string, { name: string; meaning: string }>;
-    expect(enTerms[id]).toEqual({ name, meaning: enMeaning });
-    expect(koTerms[id]).toEqual({ name, meaning: koMeaning });
-  });
+    [
+      'reins',
+      'Reins',
+      '레인즈',
+      'The reins of a run in motion: turn it mid-course, pause it, set it going again or stop it.',
+      '달리는 실행을 다루는 고삐입니다. 도중에 방향을 바꾸고, 멈추고, 다시 달리게 합니다.',
+    ],
+  ])(
+    '%s has its name and meaning in both languages',
+    (id, enName, koName, enMeaning, koMeaning) => {
+      const enTerms = en.Terms as unknown as Record<string, { name: string; meaning: string }>;
+      const koTerms = ko.Terms as unknown as Record<string, { name: string; meaning: string }>;
+      expect(enTerms[id]).toEqual({ name: enName, meaning: enMeaning });
+      expect(koTerms[id]).toEqual({ name: koName, meaning: koMeaning });
+    },
+  );
 
   it('keeps no hint under the retired ids', () => {
     for (const terms of [en.Terms, ko.Terms]) {
@@ -124,6 +145,24 @@ function screenText(message: string): string {
   }
   return out;
 }
+
+describe('the Korean spelling of the coined names', () => {
+  it('writes Harness, Reins, Paddock and Outrider in Korean on Korean screens', () => {
+    const found: string[] = [];
+    for (const [key, value] of leaves(ko as unknown as Tree)) {
+      if (MODEL_FACING.has(key)) continue;
+      if (/Harness|Reins|Paddock|Outrider/.test(screenText(value))) found.push(`${key}: ${value}`);
+    }
+    expect(found).toEqual([]);
+  });
+
+  it('keeps the Latin Corral for the product and writes the saved team as 코랄', () => {
+    expect(ko.Inbox.empty).toBe('Corral이 조용합니다');
+    expect(ko.LiveVoice.description).toContain('Corral은 녹음을 저장하지 않습니다');
+    expect(ko.Workspace.empty).toBe('코랄이 아직 없습니다');
+    expect(ko.Composer.teamLabel).toBe('코랄');
+  });
+});
 
 describe('the retired screen names', () => {
   it('reads the words of every select and plural branch, but no argument name', () => {

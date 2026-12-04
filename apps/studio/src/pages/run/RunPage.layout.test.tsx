@@ -2908,7 +2908,7 @@ describe.each(['en', 'ko'] as const)('a conversation’s Outrider on the run pag
     const line = [...view.container.querySelectorAll('span')].find((span) =>
       span.textContent?.startsWith(prefix),
     );
-    expect(line?.textContent).toContain('Outrider');
+    expect(line?.textContent).toContain(text.Advice.advisor);
     expect(pageText(view.container)).not.toContain('Advisor');
   });
 
@@ -2927,7 +2927,7 @@ describe.each(['en', 'ko'] as const)('a conversation’s Outrider on the run pag
     await act(async () =>
       view.container.querySelector<HTMLButtonElement>(`[data-testid="select-${nodeId}"]`)?.click(),
     );
-    const listName = text.RunPage.nodeExecutions.replace('{label}', 'Outrider');
+    const listName = text.RunPage.nodeExecutions.replace('{label}', text.Advice.advisor);
     const preview = view.container.querySelector('[data-testid="node-preview"]');
     expect(preview?.querySelector(`section[aria-label="${listName}"]`)).not.toBeNull();
     const showAll = [...(preview?.querySelectorAll('button') ?? [])].find((button) =>
@@ -2939,7 +2939,7 @@ describe.each(['en', 'ko'] as const)('a conversation’s Outrider on the run pag
     expect(view.container.querySelector(`section[aria-label="${listName}"]`)).not.toBeNull();
     expect(
       [...view.container.querySelectorAll('h2')].some(
-        (heading) => heading.textContent?.trim() === 'Outrider',
+        (heading) => heading.textContent?.trim() === text.Advice.advisor,
       ),
     ).toBe(true);
     expect(pageText(view.container)).not.toContain('Advisor');

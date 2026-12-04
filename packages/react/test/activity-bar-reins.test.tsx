@@ -34,13 +34,14 @@ it.each(['en', 'ko'] as const)(
       },
       locale,
     );
-    const row = screen.getByRole('region', { name: 'Reins' });
-    expect(row).toHaveAccessibleName(messages.Terms.reins.name);
+    const name = messages.Terms.reins.name;
+    const row = screen.getByRole('region', { name });
+    expect(row).toHaveAccessibleName(name);
     expect(row).not.toHaveAttribute('aria-label');
     // The name is on screen once, in the row.
-    expect(screen.getAllByText('Reins', { exact: true })).toHaveLength(1);
+    expect(screen.getAllByText(name, { exact: true })).toHaveLength(1);
     const icon = within(row).getByRole('button', {
-      name: messages.Terms.about.replace('{term}', 'Reins'),
+      name: messages.Terms.about.replace('{term}', name),
     });
     expect(icon).toHaveAccessibleDescription(messages.Terms.reins.meaning);
     expect(icon).toHaveAttribute('data-term-hint', 'reins');

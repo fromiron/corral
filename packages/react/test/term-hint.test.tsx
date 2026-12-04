@@ -77,7 +77,7 @@ it('opens when the pointer rests on the icon', async () => {
 it('says the name and meaning in the screen language', async () => {
   const user = userEvent.setup();
   show(<TermHint term="outrider" />, 'ko');
-  const icon = screen.getByRole('button', { name: 'Outrider 설명' });
+  const icon = screen.getByRole('button', { name: '아웃라이더 설명' });
   expect(icon).toHaveAccessibleDescription(ko.Terms.outrider.meaning);
   await user.click(icon);
   await waitFor(() =>
@@ -85,7 +85,7 @@ it('says the name and meaning in the screen language', async () => {
       screen.getByText(ko.Terms.outrider.meaning, { selector: '[data-term-meaning]' }),
     ).toBeVisible(),
   );
-  expect(screen.getByText('Outrider', { selector: '[data-term-name]' })).toBeVisible();
+  expect(screen.getByText('아웃라이더', { selector: '[data-term-name]' })).toBeVisible();
 });
 
 it('in a control’s tooltip, keeps the control’s name, adds the meaning as its description and no icon', async () => {

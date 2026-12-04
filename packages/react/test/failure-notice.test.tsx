@@ -100,3 +100,46 @@ it.each(['CONNECTION_LOST', 'NO_ANSWER', 'NO_RESPONSE'] as const)(
     expect(screen.getByText(ko.Failure.recovery[cause])).toBeVisible();
   },
 );
+
+it.each([
+  ['en', 'the model worker stopped unexpectedly (exit 1)', 'STOPPED'],
+  ['ko', 'the model worker stopped unexpectedly (killed)', 'STOPPED'],
+  [
+    'en',
+    'Error: the model worker could not start: Linux worker isolation requires bubblewrap; no fallback was started',
+    'UNSTARTED',
+  ],
+  ['ko', 'Error: the model worker could not start: sandbox mount is too broad', 'UNSTARTED'],
+] as const)(
+  'tells a worker failure apart from a model request failure (%s: %s)',
+  (locale, message, kind) => {
+    const messages = locale === 'en' ? en : ko;
+    for (const open of [false, true]) {
+      const { container, unmount } = render(
+        <IntlProvider locale={locale} messages={messages}>
+          <FailureNotice message={message} open={open} />
+        </IntlProvider>,
+      );
+      expect(screen.getByText(messages.Failure.worker[kind])).toBeVisible();
+      expect(screen.getByText(messages.Failure.recovery[`WORKER_${kind}`])).toBeVisible();
+      expect(container.querySelector('details code')).toHaveTextContent(message);
+      expect(container.querySelector('details')?.hasAttribute('open')).toBe(open);
+      unmount();
+    }
+  },
+);
+
+it('does not take text that only mentions a worker failure as one', () => {
+  for (const message of [
+    'Error: the provider said the model worker could not start',
+    'the model worker stopped unexpectedly (because the provider said so)',
+  ]) {
+    const { container, unmount } = render(
+      <IntlProvider locale="en" messages={en}>
+        <FailureNotice message={message} />
+      </IntlProvider>,
+    );
+    expect(container.querySelector('p')).toBeNull();
+    unmount();
+  }
+});

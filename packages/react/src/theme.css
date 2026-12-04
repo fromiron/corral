@@ -84,6 +84,8 @@
   --text-ui--line-height: var(--lh-body);
   --text-reader: 15px;
   --text-reader--line-height: 28px;
+  --text-chat: 14px;
+  --text-chat--line-height: 22px;
   --shadow-sm: var(--shadow-2);
   --shadow-md: var(--shadow-3);
   --shadow-lg: var(--shadow-4);

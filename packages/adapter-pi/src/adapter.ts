@@ -170,7 +170,14 @@ class WorkerExecution {
     this.settlement = new Promise((resolve) => {
       this.resolve = resolve;
     });
-    this.channel = resources ? options.spawnSdk!(input, resources) : options.spawn(input);
+    try {
+      this.channel = resources ? options.spawnSdk!(input, resources) : options.spawn(input);
+    } catch (error) {
+      throw new Error(
+        `the model worker could not start: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
     this.channel.onFrame((raw) => {
       this.queue = this.queue.then(() => this.receive(raw)).catch(() => this.violation());
     });
