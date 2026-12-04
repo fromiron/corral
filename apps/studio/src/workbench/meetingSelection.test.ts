@@ -78,16 +78,13 @@ describe('what a person’s message says about who receives it', () => {
     },
   );
 
-  it('nobody answers: No reply, explained only when the meeting picked nobody', () => {
-    expect(
-      roundMeta(round({ selection: { strategy: 'none', reason: 'no_recipients' } }), nameOf),
-    ).toEqual({ kind: 'noReply', explained: false });
+  it('nobody answers: No reply, which the meeting chose', () => {
     expect(
       roundMeta(round({ selection: { strategy: 'selector', reason: 'no_reply_needed' } }), nameOf),
-    ).toEqual({ kind: 'noReply', explained: true });
+    ).toEqual({ kind: 'noReply' });
     expect(
       roundMeta(round({ selection: { strategy: 'fallback', reason: 'nobody_available' } }), nameOf),
-    ).toEqual({ kind: 'noReply', explained: true });
+    ).toEqual({ kind: 'noReply' });
   });
 
   it.each([

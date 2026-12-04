@@ -57,7 +57,6 @@ export const MEETING_SELECTION_REASONS = {
   address: ['addressed'],
   selector: ['top_score', 'continuity', 'no_reply_needed'],
   fallback: ['reply_target', 'recent_speaker', 'rotation', 'nobody_available', 'analysis_off'],
-  none: ['no_recipients'],
 } as const;
 type SelectionStrategy = keyof typeof MEETING_SELECTION_REASONS;
 export type MeetingSelectionReason<S extends SelectionStrategy = SelectionStrategy> =
@@ -67,8 +66,8 @@ export type MeetingSelectionReason<S extends SelectionStrategy = SelectionStrate
 export const MeetingSelection = z
   .strictObject({
     /** explicit: chosen in the composer; mention: @mention; address: the message's address rules;
-     * selector: selector scores and the policy; fallback: the fallback rule; none: no recipients. */
-    strategy: z.enum(['explicit', 'mention', 'address', 'selector', 'fallback', 'none']),
+     * selector: selector scores and the policy; fallback: the fallback rule. */
+    strategy: z.enum(['explicit', 'mention', 'address', 'selector', 'fallback']),
     /** The selector's usable scores, when it was consulted. */
     scores: z.array(MeetingSelectionScore).max(6).optional(),
     reason: z.enum(
@@ -311,8 +310,6 @@ export const MeetingRoundRequest = z.discriminatedUnion('kind', [
     attachments: TextAttachments.optional(),
     /** Participant IDs or the secretary chosen in the composer, besides `@name` in the text. */
     mentions: z.array(Identifier).max(7).optional(),
-    /** `none` posts the message without asking anyone to reply. */
-    recipients: z.literal('none').optional(),
   }),
   z.strictObject({
     kind: z.literal('rebuttal'),
