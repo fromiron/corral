@@ -6,6 +6,8 @@ body:
     attributes:
       value: |
         Issues are public. Before you submit, remove API keys, tokens, local paths and any conversation text you do not want to share.
+
+        For a security vulnerability, do not open an issue: [report it privately](https://github.com/fromiron/corral/security/advisories/new).
   - type: textarea
     id: actual
     attributes:

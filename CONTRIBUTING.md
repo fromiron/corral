@@ -14,6 +14,10 @@ Search the [open issues](https://github.com/fromiron/corral/issues) first: a com
 
 Open an issue before a pull request that changes how the product behaves, so the behavior is agreed before the spec and the code change. Typos, broken links and small bug fixes can go straight to a pull request.
 
+## Report a security vulnerability
+
+Do not open a public issue for a vulnerability. Report it privately through [GitHub's vulnerability reporting](https://github.com/fromiron/corral/security/advisories/new) (**Security → Report a vulnerability**), where only you and the maintainers see it. Include the version, how you run Corral and the steps that show the problem.
+
 ## Set up
 
 1. Install the tools in [Build from source](README.md#build-from-source): Node from `.node-version`, pnpm, and on Linux the build tools `node-pty` needs.
