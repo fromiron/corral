@@ -376,16 +376,14 @@ describe('the auto chooser at the provider boundary', () => {
       };
       await registry.routeAuto('A short question.', choice);
       expect(payload).toBeDefined();
-      // Pi keeps the top-level effort of these models fixed and carries the level of this
-      // request in the last configuration update.
+      // A ChatGPT-account conversation's first level goes out as the request effort, with no
+      // configuration update.
       const body = payload as {
         reasoning?: { effort?: string };
         input?: { type?: string; reasoning?: { effort?: string } }[];
       };
-      expect(body.reasoning?.effort).toBe('medium');
-      expect(
-        body.input?.findLast((item) => item.type === 'configuration_update')?.reasoning?.effort,
-      ).toBe('none');
+      expect(body.reasoning?.effort).toBe('none');
+      expect(body.input?.some((item) => item.type === 'configuration_update')).toBe(false);
       expect(models.getModel('openai-codex', 'gpt-6-luna')?.thinkingLevelMap?.off).toBe('none');
     },
   );

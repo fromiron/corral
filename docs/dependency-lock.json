@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-28T17:39:55.427Z",
+  "generatedAt": "2026-12-04T06:43:13.124Z",
   "node": "v26.13.1",
   "packageManager": "pnpm@10.34.9",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -65,10 +65,10 @@
     },
     {
       "name": "@earendil-works/pi-agent-core",
-      "version": "1.6.0",
+      "version": "1.8.0",
       "license": "MIT",
-      "integrity": "sha512-IU/x+2XtE4KIdIkEndZssdLPbIUR38Btj+Q7vjIIXIK7GSamLtDH5jOw/dzBWAvWFAgZ2dslF5sPc6GcGOnS+w==",
-      "published": "2026-11-20T11:03:02.118Z",
+      "integrity": "sha512-IPhSF+FRO3aM8A2ClvPeCI69Ysdws9LjZGPSlE6ynn4wFpuovaxT2ANZtELUffpAUn6eOrBT9YOioLiW73I0OQ==",
+      "published": "2026-12-03T12:36:23.610Z",
       "repository": "git+https://github.com/earendil-works/pi.git",
       "gitHead": null,
       "engines": {
@@ -83,10 +83,10 @@
     },
     {
       "name": "@earendil-works/pi-ai",
-      "version": "1.6.0",
+      "version": "1.8.0",
       "license": "MIT",
-      "integrity": "sha512-9hL+eygFDEiFp//cydeUfmFsKmEqpmvsNPb10Y1W8+m5K9O+sx1hMStfu6nukrBD5sl6mP4RykCYBBNEgsVLfw==",
-      "published": "2026-11-20T11:05:00.915Z",
+      "integrity": "sha512-piJgd8RcoF4AmGB2wHXdefCa7ERua9bgnTZTTJNaEfgiTt8Q3mAcvVWSavEk43/S9WG58lK8O36RTJty6EFUDw==",
+      "published": "2026-12-03T12:35:28.955Z",
       "repository": "git+https://github.com/earendil-works/pi.git",
       "gitHead": null,
       "engines": {
@@ -104,10 +104,10 @@
     },
     {
       "name": "@earendil-works/pi-coding-agent",
-      "version": "1.6.0",
+      "version": "1.8.0",
       "license": "MIT",
-      "integrity": "sha512-zX1BVEsshx7A2MRuQ6jfr3RJGWw4Wn+vLq5ZfmlvS1RskhRmByaSZVXH/zcwRrWHO7qPgs98pNCbPOEti/t0fQ==",
-      "published": "2026-11-20T11:09:15.529Z",
+      "integrity": "sha512-0ZsEDc+/Gl/ag6TNpPGecIWfC0DGsaVJonAT/8erGfBbSBwd8y/MQHZ+27uKT6SdWRsNjORQgcOz+dBILLep5g==",
+      "published": "2026-12-03T12:40:45.354Z",
       "repository": "git+https://github.com/earendil-works/pi.git",
       "gitHead": null,
       "engines": {
@@ -121,10 +121,10 @@
     },
     {
       "name": "@earendil-works/pi-mcp",
-      "version": "1.6.0",
+      "version": "1.8.0",
       "license": "MIT",
-      "integrity": "sha512-dhqAR6MP8Fp3b8LEcBFOyxMZpGSozUAdzF0Dbl7OvojsjZrQsDV3ZKn85WRbwjHb4WjQUCVBsIZXwoyQxXeunw==",
-      "published": "2026-11-20T11:03:55.945Z",
+      "integrity": "sha512-s3vK0TvxuKoK5oWuQhui7XDjn9KA6CYJ1UVZXHMFrj6wISRZAJFnLfHMt7nVZIHbMeflspSOii/sbI2pa1M1yA==",
+      "published": "2026-12-03T12:35:28.319Z",
       "repository": "git+https://github.com/earendil-works/pi.git",
       "gitHead": null,
       "engines": {
@@ -812,10 +812,10 @@
     },
     {
       "name": "electron",
-      "version": "44.11.4",
+      "version": "44.12.1",
       "license": "MIT",
-      "integrity": "sha512-AJRr0b0F+Kt+iqmdFGLNUhluVHhcNUfFCm6AFXY/l9TmUr+fE6hW4HWVaaJGdhKkZiiVJ7ZgbAo2vQqWJ1C4jQ==",
-      "published": "2026-11-18T00:41:15.966Z",
+      "integrity": "sha512-27svWq8o0RcqbF/QcAQNmSTB6DCUJJJ7Im889F1DpHQlENaV2lbQMXcn2KTS+YbY5L2pzx5pTkq5HxrqAlLFrQ==",
+      "published": "2026-12-03T14:52:27.084Z",
       "repository": "git+https://github.com/electron/electron.git",
       "gitHead": null,
       "engines": {
