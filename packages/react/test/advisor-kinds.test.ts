@@ -25,7 +25,7 @@ describe('advisor names', () => {
 
   it.each([
     ['en', en, 'Outrider', 'advises'],
-    ['ko', ko, 'Outrider', '조언'],
+    ['ko', ko, '아웃라이더', '조언'],
   ] as const)('names the advisor and the advise link in %s', (_lang, messages, kind, link) => {
     expect(messages.TeamEditor.kinds.observer).toBe(kind);
     expect(messages.TeamEditor.links.advise).toBe(link);

@@ -358,7 +358,7 @@ describe('the advisor a conversation adds', () => {
   it('is called “advisor” once in the tree, in the reader’s language, with no badge over it', () => {
     for (const [locale, word] of [
       ['en', 'Outrider'],
-      ['ko', 'Outrider'],
+      ['ko', '아웃라이더'],
     ] as const) {
       const { unmount } = render(
         wrap(<ExecutionTree session={session()} onSteer={() => {}} />, locale),
@@ -374,7 +374,7 @@ describe('the advisor a conversation adds', () => {
     const restore = sized();
     try {
       const { unmount } = render(wrap(<Timeline session={session()} />, 'ko'));
-      const line = 'Outrider의 조언(우려) → Implementer · 다음 요청으로 전달';
+      const line = '아웃라이더의 조언(우려) → Implementer · 다음 요청으로 전달';
       // The names sit in their own isolates, so the line is matched whole.
       expect(document.body.textContent).toContain(line);
       unmount();
@@ -392,7 +392,9 @@ describe('the advisor a conversation adds', () => {
         'ko',
       ),
     );
-    expect(document.querySelector('[data-directive-advice]')?.textContent).toBe('Outrider · 우려');
+    expect(document.querySelector('[data-directive-advice]')?.textContent).toBe(
+      '아웃라이더 · 우려',
+    );
   });
 
   it.each(['en', 'ko'] as const)(
@@ -402,8 +404,9 @@ describe('the advisor a conversation adds', () => {
       const row = container.querySelector(
         `[data-usage-agent="${advisorNodeId({ session: true })}"]`,
       );
-      expect(row?.textContent).toContain('Outrider');
-      expect(container.textContent).toContain('Outrider');
+      const word = locale === 'en' ? 'Outrider' : '아웃라이더';
+      expect(row?.textContent).toContain(word);
+      expect(container.textContent).toContain(word);
       expect(container.textContent).not.toContain('Advisor');
     },
   );
@@ -438,7 +441,7 @@ describe('the advisor a conversation adds', () => {
     const { container } = render(
       wrap(<TaskBoard session={board} onOpenArtifact={() => {}} />, 'ko'),
     );
-    expect(container.textContent).toContain('Outrider');
+    expect(container.textContent).toContain('아웃라이더');
     expect(container.textContent).not.toContain('Advisor');
   });
 
@@ -455,7 +458,7 @@ describe('the advisor a conversation adds', () => {
         'ko',
       ),
     );
-    expect(container.textContent).toContain('Outrider');
+    expect(container.textContent).toContain('아웃라이더');
     expect(container.textContent).not.toContain('Advisor');
   });
 });
