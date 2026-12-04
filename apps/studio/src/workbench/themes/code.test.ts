@@ -14,6 +14,26 @@ import {
 } from './code.ts';
 import type { Palette } from './palette.ts';
 
+const declared = new Set(
+  ['tokens.css', 'theme.css'].flatMap((file) =>
+    [
+      ...readFileSync(
+        join(import.meta.dirname, '../../../../../packages/react/src', file),
+        'utf8',
+      ).matchAll(/(--[a-z0-9-]+)\s*:/g),
+    ].map((match) => match[1] as string),
+  ),
+);
+
+describe('the tokens code surfaces resolve', () => {
+  it.each([
+    ['editor', EDITOR_COLOR_TOKENS],
+    ['terminal', TERMINAL_COLOR_TOKENS],
+  ] as const)('are all declared for the %s, or it paints an unset color', (_, tokens) => {
+    expect(tokens.filter((token) => !declared.has(`--${token}`))).toEqual([]);
+  });
+});
+
 const monokai = BUILTIN_THEMES.find((theme) => theme.id === 'monokai')?.palette as Palette;
 const resolved = <K extends string>(names: readonly K[]) =>
   Object.fromEntries(
@@ -39,13 +59,13 @@ describe('editor (Monaco) theme', () => {
         inherit: true,
         rules: [],
         colors: {
-          'editor.background': editorColors.surface,
-          'editor.foreground': editorColors.text,
+          'editor.background': editorColors.background,
+          'editor.foreground': editorColors.foreground,
           'editorLineNumber.foreground': editorColors['muted-foreground'],
-          'editorLineNumber.activeForeground': editorColors.text,
+          'editorLineNumber.activeForeground': editorColors.foreground,
           'editorCursor.foreground': editorColors.primary,
-          'editorWidget.background': editorColors.raised,
-          'editorWidget.border': editorColors.line,
+          'editorWidget.background': editorColors.card,
+          'editorWidget.border': editorColors.border,
           'editorError.foreground': editorColors.danger,
           'editorWarning.foreground': editorColors.warning,
           focusBorder: editorColors['focus-ring'],
@@ -87,10 +107,10 @@ describe('terminal (xterm) theme', () => {
 
   it('keeps today’s four colors and xterm’s own sixteen under system, light and dark', () => {
     expect(terminalTheme(colors, null)).toEqual({
-      background: colors.surface,
-      foreground: colors.text,
+      background: colors.background,
+      foreground: colors.foreground,
       cursor: colors.primary,
-      cursorAccent: colors.surface,
+      cursorAccent: colors.background,
     });
   });
 
@@ -115,8 +135,8 @@ describe('terminal (xterm) theme', () => {
       theme.brightWhite,
     ]).toEqual(monokai.terminal);
     expect(theme.selectionBackground).toBe(monokai.ui.selection);
-    expect(theme.background).toBe(colors.surface);
-    expect(theme.foreground).toBe(colors.text);
+    expect(theme.background).toBe(colors.background);
+    expect(theme.foreground).toBe(colors.foreground);
     expect(theme.cursor).toBe(colors.primary);
   });
 });
