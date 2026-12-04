@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PREFERENCES_KEY } from './workbench/preferences.ts';
+import { PREFERENCES_KEY, parsePreferences } from './workbench/preferences.ts';
 
 // workbench.md: the static loading state is drawn in the app's background and muted text colors
 // and follows the saved light or dark choice (else the system's) from the first frame.
@@ -32,11 +32,21 @@ describe('the loading placeholder', () => {
       readFileSync(join(react, 'theme.css'), 'utf8'),
       'muted-foreground',
     );
-    const light = `color-scheme:light;background:${lightBackground};color:${lightText}`;
-    const dark = `color-scheme:dark;background:${darkBackground};color:${darkText}`;
-    expect(style).toContain(`html{${light}`);
-    expect(style).toContain(`html.dark{${dark}}`);
-    expect(style).toContain(`@media (prefers-color-scheme:dark){html:not(.light){${dark}}}`);
+    const dark = `{background:${darkBackground};color:${darkText}}`;
+    expect(style).toContain(
+      `html{color-scheme:light}body{background:${lightBackground};color:${lightText};`,
+    );
+    expect(style).toContain(`html.dark{color-scheme:dark}html.dark body${dark}`);
+    expect(style).toContain(
+      `@media (prefers-color-scheme:dark){html:not(.light){color-scheme:dark}html:not(.light) body${dark}}`,
+    );
+  });
+
+  it("yields to the app's own styles once they load: a layer declared before any of theirs", () => {
+    const style = /<style>([^<]*)<\/style>/.exec(html)?.[1] ?? '';
+    expect(style.startsWith('@layer corral-loading{')).toBe(true);
+    expect(style.endsWith('}}}')).toBe(true);
+    expect(html.indexOf('<style>')).toBeLessThan(html.indexOf('<script type="module"'));
   });
 
   it('loads the saved theme as a classic script in the head, ahead of the app', () => {
@@ -48,17 +58,20 @@ describe('the loading placeholder', () => {
     ['dark', 'dark'],
     ['light', 'light'],
     ['system', ''],
-  ])('marks the page with a saved %s theme', (theme, mark) => {
-    localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ theme }));
+  ])('marks the page with a saved %s theme, as the app will read it', (theme, mark) => {
+    const saved = JSON.stringify({ version: 1, theme });
+    localStorage.setItem(PREFERENCES_KEY, saved);
     new Function(early)();
     expect(document.documentElement.className).toBe(mark);
+    expect(parsePreferences(saved).theme).toBe(theme);
   });
 
-  it('leaves the system scheme when nothing or something unreadable is saved', () => {
-    new Function(early)();
-    expect(document.documentElement.className).toBe('');
-    localStorage.setItem(PREFERENCES_KEY, '{not json');
-    new Function(early)();
-    expect(document.documentElement.className).toBe('');
+  it('leaves the system scheme for whatever the app would not read either', () => {
+    for (const saved of [null, '{not json', JSON.stringify({ theme: 'dark' })]) {
+      if (saved !== null) localStorage.setItem(PREFERENCES_KEY, saved);
+      new Function(early)();
+      expect(document.documentElement.className).toBe('');
+      expect(parsePreferences(saved).theme).toBe('system');
+    }
   });
 });
