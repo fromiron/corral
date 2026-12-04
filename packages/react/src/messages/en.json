@@ -6308,7 +6308,7 @@
       "NO_ANSWER": "Check the endpoint address and model in Settings → Models, then retry.",
       "NO_RESPONSE": "Check that the model server is running and not stuck, then retry.",
       "WORKER_STOPPED": "Retry. If it stops again, restart Corral.",
-      "WORKER_UNSTARTED": "Fix the reason under Diagnostics, then retry.",
+      "WORKER_UNSTARTED": "Resolve the cause shown under Diagnostics, then retry.",
       "CANCELLED": "Send the message again when you are ready."
     }
   },
