@@ -27,22 +27,13 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import { FileText, ListChecks, Plus, X } from '@corral/react/icons';
-import {
-  type Ref,
-  useEffect,
-  useId,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import { newCommandId } from '../../../sessionActions.ts';
 import { ComposerSurface } from '../../ComposerSurface.tsx';
 import { MeetingActivity } from '../../MeetingActivity.tsx';
 import { MeetingEvidencePicker } from '../../MeetingEvidence.tsx';
+import { MeetingParticipants } from '../../MeetingParticipants.tsx';
 import { usePreferences } from '../../preferences.ts';
 import {
   COMPOSER_DRAFT_SENT,
@@ -60,12 +51,11 @@ import {
   stopsSendPlace,
 } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
-import { RecipientChip, type Recipients } from './SendControls.tsx';
+import { RecipientChips, type Recipients } from './RecipientChips.tsx';
 
 // A meeting's send target (features/composer-flow.md, the send table's meeting row): every key
-// sends to the meeting, and the badge in the target's place chooses the recipients — whoever
-// the meeting picks, the chosen participants, or no one (posted, nobody asked to reply;
-// workbench.md "회의"). Of the conversation's tools a meeting keeps what it supports: evidence
+// sends to the meeting, and the row of chips above the card chooses the recipients — whoever
+// the meeting picks, or the chosen participants (workbench.md "회의"). Of the conversation's tools a meeting keeps what it supports: evidence
 // from the add menu, the waiting message, Stop in Send's place and the activity bar, and the
 // secretary's plan beside Send. `/` and
 // `@` are text here; `@name` in the text is a mention the meeting reads.
@@ -78,14 +68,7 @@ export const nameOf = (config: MeetingConfig, id: string, secretary: string) =>
     ? secretary
     : (config.participants.find((p) => p.participantId === id)?.name ?? id);
 
-/** What the participant row asks of the composer. */
-export interface MeetingComposerHandle {
-  /** Puts `@name ` at the caret and focuses the input, without sending. */
-  mention(name: string): void;
-}
-
 export interface MeetingComposerProps {
-  handle: Ref<MeetingComposerHandle>;
   projectId: string;
   view: MeetingView;
   mode: 'mock' | 'live';
@@ -116,7 +99,6 @@ function restoredRecipients(
   draft: ReturnType<typeof readComposerDraft>,
   config: MeetingConfig,
 ): Recipients {
-  if (draft.meetingRecipients === 'none') return 'none';
   const known = new Set(recipientsOf(config, '').map((person) => person.id));
   const kept = (draft.meetingMentions ?? []).filter((id) => known.has(id));
   return kept.length ? kept : 'auto';
@@ -136,7 +118,6 @@ function onCompactChange(change: () => void) {
 
 /** A meeting's composer: the conversation's card with the recipients as its send target. */
 export function MeetingSend({
-  handle,
   projectId,
   view,
   mode,
@@ -151,7 +132,7 @@ export function MeetingSend({
   const t = useTranslations('Meetings');
   const { sendKey } = usePreferences();
   const compact = useSyncExternalStore(onCompactChange, compactNow, () => false);
-  const badgeId = useId();
+  const recipientsId = useId();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
   const [text, setText] = useState(restored.text);
   const [recipients, setRecipients] = useState<Recipients>(() =>
@@ -161,8 +142,7 @@ export function MeetingSend({
   const draft = useMemo(
     () => ({
       text,
-      meetingMentions: typeof recipients === 'string' ? [] : [...recipients],
-      ...(recipients === 'none' ? { meetingRecipients: 'none' as const } : {}),
+      meetingMentions: recipients === 'auto' ? [] : [...recipients],
       attachments,
       intent: null,
       target: null,
@@ -217,37 +197,12 @@ export function MeetingSend({
     const result = await dispatch({
       kind: 'message',
       text: trimmed,
-      ...(typeof recipients === 'string' ? {} : { mentions: [...recipients] }),
-      ...(recipients === 'none' ? { recipients: 'none' as const } : {}),
+      ...(recipients === 'auto' ? {} : { mentions: [...recipients] }),
       ...(attachments.length ? { attachments } : {}),
     });
     if (result?.ok) clearSentComposerDraft(view.sessionId, submittedRevision);
   };
   const input = useRef<HTMLTextAreaElement>(null);
-  // Where the caret goes once an inserted mention is in the field (a new object each time).
-  const [mentionCaret, setMentionCaret] = useState<{ at: number } | null>(null);
-  useImperativeHandle(
-    handle,
-    () => ({
-      mention(name) {
-        const box = input.current;
-        const start = box?.selectionStart ?? text.length;
-        const end = box?.selectionEnd ?? start;
-        const before = text.slice(0, start);
-        const token = `${before && !/\s$/.test(before) ? ' ' : ''}@${name} `;
-        setText(`${before}${token}${text.slice(end)}`);
-        setMentionCaret({ at: start + token.length });
-        // Calling on someone is speaking to them: a message for no one goes back to Auto.
-        if (recipients === 'none') setRecipients('auto');
-      },
-    }),
-    [text, recipients],
-  );
-  useLayoutEffect(() => {
-    if (!mentionCaret || !input.current) return;
-    input.current.focus();
-    input.current.setSelectionRange(mentionCaret.at, mentionCaret.at);
-  }, [mentionCaret]);
   const latestMinutes = view.minutes?.at(-1);
   const latestSecretary = view.rounds
     .findLast((round) => round.kind === 'secretary')
@@ -291,18 +246,7 @@ export function MeetingSend({
     : null;
   const toInput = () => backToInput(input);
   const meeting: SendTarget = {
-    badge: (
-      <RecipientChip
-        id={badgeId}
-        value={recipients}
-        people={recipientsOf(view.config, t('secretary'))}
-        alone={SECRETARY_ID}
-        compact={compact}
-        disabled={sending}
-        onChange={setRecipients}
-        onClose={toInput}
-      />
-    ),
+    badge: null,
     row: 'meeting',
     keys: { send: 'meeting', interrupt: 'meeting', queue: 'meeting' },
     // Send sends to the meeting and says nothing more than its name.
@@ -317,11 +261,23 @@ export function MeetingSend({
   };
   return (
     <ComposerSurface.Shell>
+      <div className="pb-1.5">
+        <RecipientChips
+          id={recipientsId}
+          value={recipients}
+          people={recipientsOf(view.config, t('secretary'))}
+          alone={SECRETARY_ID}
+          disabled={sending}
+          onChange={setRecipients}
+          onPointerPress={() => input.current?.focus()}
+          trailing={<MeetingParticipants view={view} />}
+        />
+      </div>
       <ComposerCard
         label={t('message')}
         placeholder={t('placeholder')}
         // The box is described by whom it goes to, as a conversation's is by its target.
-        describedBy={badgeId}
+        describedBy={recipientsId}
         maxLength={20000}
         inputRef={input}
         text={text}
@@ -591,17 +547,14 @@ function QueuedMessageEditor({
   const [saving, setSaving] = useState(false);
   return (
     <div className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) flex-col gap-2 rounded-lg fill-control p-2">
-      {/* The same recipients as the composer's; a waiting message has no No one. */}
-      <div className="flex">
-        <RecipientChip
-          value={mentions.length ? mentions : 'auto'}
-          people={recipientsOf(config, t('secretary'))}
-          alone={SECRETARY_ID}
-          none={false}
-          disabled={saving}
-          onChange={(next) => setMentions(typeof next === 'string' ? [] : [...next])}
-        />
-      </div>
+      {/* The same recipients as the composer's. */}
+      <RecipientChips
+        value={mentions.length ? mentions : 'auto'}
+        people={recipientsOf(config, t('secretary'))}
+        alone={SECRETARY_ID}
+        disabled={saving}
+        onChange={(next) => setMentions(next === 'auto' ? [] : [...next])}
+      />
       <Textarea
         aria-label={t('queued')}
         value={text}

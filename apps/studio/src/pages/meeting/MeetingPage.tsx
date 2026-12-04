@@ -34,7 +34,6 @@ import { MeetingContinue } from '../../workbench/MeetingContinue.tsx';
 import { MeetingDecisions } from '../../workbench/MeetingDecisions.tsx';
 import { MeetingDiagnostics } from '../../workbench/MeetingDiagnostics.tsx';
 import { MeetingHandoffLinks } from '../../workbench/MeetingHandoff.tsx';
-import { MeetingParticipants } from '../../workbench/MeetingParticipants.tsx';
 import {
   MeetingRecordsDrawer,
   MeetingRecordsPanel,
@@ -54,11 +53,7 @@ import { RenameSessionDialog } from '../../workbench/RenameSessionDialog.tsx';
 import { TurnActions } from '../../workbench/RunMessage.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { Composer } from '../../workbench/session/Composer.tsx';
-import {
-  FAILED_ANSWER,
-  type MeetingComposerHandle,
-  nameOf,
-} from '../../workbench/session/composer/meeting.tsx';
+import { FAILED_ANSWER, nameOf } from '../../workbench/session/composer/meeting.tsx';
 import { TextAttachmentList } from '../../workbench/TextAttachments.tsx';
 import { TopbarActions } from '../../workbench/TopbarSlot.tsx';
 import { useCorralRun } from '../../workbench/useCorralChat.ts';
@@ -72,7 +67,7 @@ const lastContinue = (view: MeetingView) =>
   view.rounds.findLast((round) => round.continued)?.commandId;
 
 /**
- * The meeting room: participants on top, the conversation, then the composer. The minutes,
+ * The meeting room: the conversation, then the composer under its recipients. The minutes,
  * decisions and handoff open beside it on a wide screen and over it on a narrow one.
  * Stored response groups retain their command identities; the conversation shows messages.
  */
@@ -85,7 +80,6 @@ export function MeetingPage({ session }: { session: WorkSession }) {
   const [loadError, setLoadError] = useState('');
   const refreshId = useRef(0);
   const sessionId = session.sessionId;
-  const composer = useRef<MeetingComposerHandle>(null);
   const [sent, setSent] = useState(0);
   const narrow = useNarrowScreen();
   // The side panel's open state is this meeting's; the drawer opens only when asked.
@@ -205,15 +199,7 @@ export function MeetingPage({ session }: { session: WorkSession }) {
             expandedHeader={recordsWide}
             sessionId={sessionId}
             sent={sent}
-            header={
-              <>
-                <MeetingParticipants
-                  view={view}
-                  onMention={(name) => composer.current?.mention(name)}
-                />
-                <ArchivedSessionNotice session={session} />
-              </>
-            }
+            header={<ArchivedSessionNotice session={session} />}
             items={[
               ...view.rounds.flatMap((round, index) => [
                 ...(round.continued
@@ -300,7 +286,6 @@ export function MeetingPage({ session }: { session: WorkSession }) {
               <Composer
                 key={sessionId}
                 meeting={{
-                  handle: composer,
                   projectId: session.projectId,
                   view,
                   mode,

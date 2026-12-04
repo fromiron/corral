@@ -223,7 +223,7 @@
     "apps/studio/src/workbench/session/SessionPanels.tsx": 3,
     "apps/studio/src/workbench/session/WorkTab.tsx": 2,
     "apps/studio/src/workbench/session/composer/AdvisorControl.tsx": 1,
-    "apps/studio/src/workbench/session/composer/meeting.tsx": 3,
+    "apps/studio/src/workbench/session/composer/meeting.tsx": 2,
     "apps/studio/src/workbench/session/composer/queue.ts": 1,
     "apps/studio/src/workbench/session/composer/useComposerDraft.ts": 8,
     "apps/studio/src/workbench/session/composer/useRunState.ts": 1,

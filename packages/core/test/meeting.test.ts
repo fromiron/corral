@@ -465,7 +465,7 @@ describe('local meeting participant selection', () => {
   });
 });
 
-describe('meeting selection record and no recipients', () => {
+describe('meeting selection record', () => {
   const named = {
     ...CONFIG,
     participants: CONFIG.participants.map((person) =>
@@ -475,76 +475,21 @@ describe('meeting selection record and no recipients', () => {
   const selectionOf = async (f: Awaited<ReturnType<typeof fixture>>, n: number) =>
     (await f.meetings.view(f.sessionId))!.rounds[n]!.selection;
 
-  it('posts a message with no recipients: no answer, no model call, no selector, same on replay', async () => {
+  it('refuses a message that asks for no recipients: nothing is posted and no one is asked', async () => {
     const select = vi.fn(async () => ['tester']);
     const f = await fixture({ selectParticipants: select });
-    const none = {
-      kind: 'message' as const,
-      commandId: 'nobody',
-      mode: 'mock' as const,
-      text: 'Just noting this.',
-      recipients: 'none' as const,
-    };
-    const first = await f.meetings.send(f.sessionId, none);
-    expect(first).toMatchObject({ ok: true, outcome: 'started' });
-    await f.meetings.idle(f.sessionId);
-    const view = (await f.meetings.view(f.sessionId))!;
-    expect(MeetingView.safeParse(view).success).toBe(true);
-    expect(view.rounds).toHaveLength(1);
-    expect(view.rounds[0]).toMatchObject({
-      kind: 'all',
-      message: 'Just noting this.',
-      participantIds: [],
-      answers: [],
-      active: false,
-      selection: { strategy: 'none', reason: 'no_recipients' },
-    });
-    expect(view.rounds[0]!.selection!.scores).toBeUndefined();
-    expect(f.seen).toHaveLength(0);
-    expect(f.coordinator.listRuns()).toHaveLength(0);
-    expect(select).not.toHaveBeenCalled();
-    expect(await f.meetings.send(f.sessionId, none)).toEqual(first);
-    expect((await f.meetings.view(f.sessionId))!.rounds).toHaveLength(1);
-    // The same command without "none" is a different request.
-    expect(await f.send('nobody', 'Just noting this.')).toMatchObject({
-      ok: false,
-      error: 'conflict',
-    });
-    expect(f.seen).toHaveLength(0);
-  });
-
-  it('refuses no recipients together with a recipient', async () => {
-    const f = await fixture();
-    for (const request of [
-      { text: 'Noted.', mentions: ['builder'] },
-      { text: '@Builder noted.' },
-      { text: 'Noted.', mentions: [SECRETARY_ID] },
-    ])
-      expect(
-        await f.meetings.send(f.sessionId, {
-          kind: 'message',
-          commandId: 'both',
-          mode: 'mock',
-          recipients: 'none',
-          ...request,
-        }),
-      ).toMatchObject({ ok: false, error: 'invalid' });
+    expect(
+      await f.meetings.send(f.sessionId, {
+        kind: 'message',
+        commandId: 'nobody',
+        mode: 'mock',
+        text: 'Just noting this.',
+        recipients: 'none',
+      } as never),
+    ).toMatchObject({ ok: false, error: 'invalid' });
     expect((await f.meetings.view(f.sessionId))!.rounds).toHaveLength(0);
-  });
-
-  it('a later message after no recipients still gets an answer', async () => {
-    const f = await fixture({ selectParticipants: async () => ['tester'] });
-    await f.meetings.send(f.sessionId, {
-      kind: 'message',
-      commandId: 'nobody',
-      mode: 'mock',
-      text: 'Noted.',
-      recipients: 'none',
-    });
-    await f.meetings.idle(f.sessionId);
-    await f.send('next', 'Now what?');
-    await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Tester']);
+    expect(f.seen).toHaveLength(0);
+    expect(select).not.toHaveBeenCalled();
   });
 
   it('records a composer choice as explicit and a typed mention as mention', async () => {
@@ -718,8 +663,7 @@ describe('meeting selection record and no recipients', () => {
     };
     const valid = (selection: unknown) => MeetingRound.safeParse({ ...round, selection }).success;
     expect(valid({ strategy: 'selector', reason: 'top_score' })).toBe(true);
-    expect(valid({ strategy: 'none', reason: 'no_recipients' })).toBe(true);
-    expect(valid({ strategy: 'none', reason: 'top_score' })).toBe(false);
+    expect(valid({ strategy: 'none', reason: 'no_recipients' })).toBe(false);
     expect(valid({ strategy: 'explicit', reason: 'mention' })).toBe(false);
     expect(valid({ strategy: 'fallback', reason: 'addressed' })).toBe(false);
     expect(valid({ strategy: 'mention', reason: 'rotation' })).toBe(false);
@@ -1890,24 +1834,13 @@ describe('meeting mention chain hold', () => {
             : 'Done.',
     });
   };
-  /** Mention rounds after the person's last message that asked for replies. */
+  /** Mention rounds after the person's last message. */
   const chainAfterLastMessage = (view: MeetingView) => {
-    const last = view.rounds.findLastIndex(
-      (round) => round.message !== null && round.selection?.strategy !== 'none',
-    );
+    const last = view.rounds.findLastIndex((round) => round.message !== null);
     return view.rounds
       .slice(last + 1)
       .filter((round) => round.kind === 'mention' && round.message === null).length;
   };
-  const postOnly = (f: Awaited<ReturnType<typeof fixture>>, commandId: string, text: string) =>
-    f.meetings.send(f.sessionId, {
-      kind: 'message',
-      commandId,
-      mode: 'mock',
-      text,
-      recipients: 'none',
-    });
-
   it('stops before the ninth mention response and keeps the hold after a restart', async () => {
     const f = await pingPong(100);
     await f.send('c1', 'Go', ['architect']);
@@ -1952,45 +1885,6 @@ describe('meeting mention chain hold', () => {
     expect(chainAfterLastMessage(view)).toBe(8);
     expect(view.hold).toEqual({ kind: 'chain', after: view.rounds.at(-1)?.roundId });
     expect(view.hold).not.toEqual(first);
-  });
-
-  it('a message without recipients leaves the hold, and continue still resumes it', async () => {
-    const f = await pingPong(10);
-    await f.send('c1', 'Go', ['architect']);
-    await f.meetings.idle(f.sessionId);
-    const held = (await viewOf(f)).hold;
-    expect(held).toBeDefined();
-    expect(await postOnly(f, 'note', 'Posted while held.')).toMatchObject({ ok: true });
-    await f.meetings.idle(f.sessionId);
-    expect((await viewOf(f)).hold).toEqual(held);
-    expect(f.seen).toHaveLength(9);
-    expect(await f.meetings.continueChain(f.sessionId, { commandId: 'k1' })).toMatchObject({
-      ok: true,
-      outcome: 'started',
-    });
-    await f.meetings.idle(f.sessionId);
-    expect(f.seen).toHaveLength(11);
-    expect(f.seen[9]?.role.name).toBe('Builder');
-    expect(brief(f.seen[9])).toContain('Posted while held.');
-    expect((await viewOf(f)).hold).toBeUndefined();
-  });
-
-  it('a message without recipients posted mid-chain neither breaks nor restarts the count', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let starts = 0;
-    const f = await pingPong(100, { onStart: () => (++starts === 5 ? held : undefined) });
-    await f.send('c1', 'Go', ['architect']);
-    await vi.waitFor(() => expect(f.seen).toHaveLength(5));
-    await postOnly(f, 'note', 'Posting a note only.');
-    release();
-    await f.meetings.idle(f.sessionId);
-    expect(f.seen).toHaveLength(9);
-    const view = await viewOf(f);
-    expect(chainAfterLastMessage(view)).toBe(8);
-    expect(view.hold).toEqual({ kind: 'chain', after: view.rounds.at(-1)?.roundId });
   });
 
   it('continue follows every mention left unfollowed in the chain, and only the first round carries the command', async () => {
@@ -2176,63 +2070,5 @@ describe('meeting mention chain hold', () => {
     });
     await f.meetings.idle(f.sessionId);
     expect(f.seen).toHaveLength(9);
-  });
-});
-
-describe('a message without recipients keeps replies going', () => {
-  const post = (f: Awaited<ReturnType<typeof fixture>>, text: string) =>
-    f.meetings.send(f.sessionId, {
-      kind: 'message',
-      commandId: 'note',
-      mode: 'mock',
-      text,
-      recipients: 'none',
-    });
-
-  it('a waiting reply still answers and reads the posted message', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const f = await fixture({
-      onStart: (input) => (input.role.name === 'Builder' ? held : undefined),
-      reply: (input) =>
-        input.role.name === 'Architect' ? '@Builder @Tester what do you think?' : 'Fine.',
-    });
-    await f.send('c1', 'Pick one', ['architect']);
-    await vi.waitFor(() => expect(f.seen.map((input) => input.role.name)).toContain('Builder'));
-    expect(await post(f, 'Just so you know: budget is small.')).toMatchObject({ ok: true });
-    release();
-    await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Builder', 'Tester']);
-    expect(brief(f.seen[2])).toContain('Just so you know: budget is small.');
-    const view = await viewOf(f);
-    expect(view.rounds[1]?.answers.map((answer) => answer.status)).toEqual([
-      'answered',
-      'answered',
-    ]);
-  });
-
-  it('a running reply’s mention is still followed', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const f = await fixture({
-      onStart: (input) => (input.role.name === 'Architect' ? held : undefined),
-      reply: (input) => (input.role.name === 'Architect' ? '@Tester your view?' : 'Mine.'),
-    });
-    await f.send('c1', 'Pick one', ['architect']);
-    await vi.waitFor(() => expect(f.seen).toHaveLength(1));
-    expect(await post(f, 'A side note.')).toMatchObject({ ok: true });
-    release();
-    await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Tester']);
-    expect(brief(f.seen[1])).toContain('A side note.');
-    const view = await viewOf(f);
-    expect(view.rounds.at(-1)).toMatchObject({
-      kind: 'mention',
-      replyTo: { roundId: view.rounds[0]?.roundId, participantId: 'architect' },
-    });
   });
 });

@@ -13,8 +13,8 @@ export type RoundMeta =
   | { kind: 'names'; names: string[] }
   /** The meeting picked who answers; the answers name them. */
   | { kind: 'auto' }
-  /** Nobody was to answer; `explained` when the meeting, not the person, picked nobody. */
-  | { kind: 'noReply'; explained: boolean }
+  /** The meeting picked nobody to answer. */
+  | { kind: 'noReply' }
   /**
    * It had receivers, but no answer ever started: a later message was taken first, or the replies
    * were stopped before.
@@ -44,9 +44,7 @@ export function roundMeta(
       ? { kind: 'names', names: names() }
       : null;
   if (round.answers.length === 0)
-    return round.participantIds.length
-      ? { kind: 'skipped' }
-      : { kind: 'noReply', explained: AUTOMATIC.has(selection.strategy) };
+    return round.participantIds.length ? { kind: 'skipped' } : { kind: 'noReply' };
   // Nothing started and nothing waits any more: however they were chosen, none will answer.
   if (
     round.participantIds.length &&

@@ -20,7 +20,7 @@ type Selection = NonNullable<RoundView['selection']>;
  * The always-shown end of a person's message's meta line in a meeting: who receives it, said
  * once (workbench.md, the meeting's timeline). The chosen and the @mentioned by name; the
  * meeting's own pick as "Auto", and nobody as "No reply"; a message whose answers a later one
- * took the place of, "Skipped". Auto, and a No reply the meeting chose, open how it was chosen.
+ * took the place of, "Skipped". Auto and No reply open how the meeting chose.
  */
 export function MeetingRoundStatus({ round, config }: { round: RoundView; config: MeetingConfig }) {
   const t = useTranslations('Meetings');
@@ -37,14 +37,12 @@ export function MeetingRoundStatus({ round, config }: { round: RoundView; config
           <Words>{t('to', { names: meta.names.join(', ') })}</Words>
         ) : meta.kind === 'skipped' ? (
           <Words>{t('meta.skipped')}</Words>
-        ) : meta.kind === 'auto' || meta.explained ? (
+        ) : (
           <HowChosen
             label={meta.kind === 'auto' ? t('meta.auto') : t('meta.noReply')}
             round={round}
             nameIn={nameIn}
           />
-        ) : (
-          <Words>{t('meta.noReply')}</Words>
         )}
       </span>
     </SizeScope>

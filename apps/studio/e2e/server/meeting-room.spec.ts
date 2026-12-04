@@ -151,20 +151,19 @@ test('role and secretary selection survive reopening without more calls', async 
   await expect(conversation.getByRole('article')).toHaveCount(3);
   await expect(conversation.getByRole('article').last()).toHaveAttribute('aria-label', 'Builder');
   await page.screenshot({ path: test.info().outputPath('meeting-room-narrow.png') });
-  // The recipients are the tool line's badge; the keyboard alone opens it and ticks the secretary.
-  await page.getByRole('button', { name: 'Recipients: Auto', exact: true }).focus();
-  await page.keyboard.press('Enter');
-  const secretary = page.getByRole('menuitemcheckbox', { name: 'Secretary', exact: true });
+  // The recipients are a row of chips above the card; the keyboard alone presses the secretary's.
+  await expect(page.getByRole('group', { name: 'Recipients: Auto', exact: true })).toBeVisible();
+  const secretary = page
+    .getByRole('group', { name: /^Recipients: / })
+    .getByRole('button', { name: 'Secretary', exact: true });
   await secretary.focus();
   await page.keyboard.press('Space');
-  await expect(secretary).toHaveAttribute('aria-checked', 'true');
-  await page.keyboard.press('Escape');
-  // Narrow, the chosen read as a count, so the badge keeps its width; its name says who.
+  await expect(secretary).toHaveAttribute('aria-pressed', 'true');
   await expect(
-    page.getByRole('button', { name: 'Recipients (1 person): Secretary', exact: true }),
+    page.getByRole('group', { name: 'Recipients: Secretary', exact: true }),
   ).toBeVisible();
-  // Escape gave the focus back to the box.
-  await expect(page.getByRole('textbox', { name: 'Meeting message', exact: true })).toBeFocused();
+  // A chip pressed by the keyboard keeps the focus.
+  await expect(secretary).toBeFocused();
   await send(page, 'Record the remaining disagreement');
   await finishReplies(page, id, 2);
   await expect(conversation.getByRole('article').last()).toHaveAttribute('aria-label', 'Secretary');
@@ -521,9 +520,10 @@ test('unsent meeting drafts survive navigation, reload and closing their tab', a
   const meetingUrl = page.url();
   const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
   await box.fill('Meeting draft with exact punctuation!');
-  await page.getByRole('button', { name: 'Recipients: Auto', exact: true }).click();
-  await page.getByRole('menuitemcheckbox', { name: 'Participant 2', exact: true }).click();
-  await page.keyboard.press('Escape');
+  await page
+    .getByRole('group', { name: 'Recipients: Auto', exact: true })
+    .getByRole('button', { name: 'Participant 2', exact: true })
+    .click();
   await page.goto(workUrl);
   await expect(requestBox(page)).toHaveValue('Keep the work draft too');
   await page.goto(meetingUrl);
@@ -531,7 +531,7 @@ test('unsent meeting drafts survive navigation, reload and closing their tab', a
   await page.reload();
   await expect(box).toHaveValue('Meeting draft with exact punctuation!');
   await expect(
-    page.getByRole('button', { name: 'Recipients: Participant 2', exact: true }),
+    page.getByRole('group', { name: 'Recipients: Participant 2', exact: true }),
   ).toBeVisible();
   const second = await page.context().newPage();
   await second.goto(meetingUrl);
@@ -544,11 +544,13 @@ test('unsent meeting drafts survive navigation, reload and closing their tab', a
   // The draft is cleared where each part is: the text in the box, the recipients by Auto.
   await expect(page.getByRole('button', { name: 'Clear draft', exact: true })).toHaveCount(0);
   await box.fill('');
-  await page.getByRole('button', { name: 'Recipients: Participant 2', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Auto', exact: true }).click();
+  await page
+    .getByRole('group', { name: 'Recipients: Participant 2', exact: true })
+    .getByRole('button', { name: 'Auto', exact: true })
+    .click();
   await page.reload();
   await expect(box).toHaveValue('');
-  await expect(page.getByRole('button', { name: 'Recipients: Auto', exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Recipients: Auto', exact: true })).toBeVisible();
   expect((await meeting(page, id)).rounds).toHaveLength(0);
   expect(corral.errors).toEqual([]);
 });

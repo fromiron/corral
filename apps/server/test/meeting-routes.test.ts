@@ -81,18 +81,17 @@ it('uses the shared local selector through HTTP and preserves its choice on repl
     });
     expect(select).toHaveBeenCalledOnce();
     expect(server.coordinator.listRuns()).toHaveLength(1);
-    const nobody = { ...request, commandId: 'no_recipients', recipients: 'none' };
-    const silent = await post(path, nobody);
-    const posted = silent.view.rounds.find(
-      (round: { roundId: string }) => round.roundId === silent.roundId,
-    );
-    expect(posted).toMatchObject({
-      message: 'Explain that idea.',
-      participantIds: [],
-      answers: [],
-      selection: { strategy: 'none' },
+    // A person cannot post a message for no one: the request is refused and nothing is kept.
+    const refused = await fetch(`${server.url}/api/v1${path}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ ...request, commandId: 'no_recipients', recipients: 'none' }),
     });
-    expect((await post(path, nobody)).roundId).toBe(silent.roundId);
+    expect(refused.ok).toBe(false);
+    const after = await fetch(`${server.url}/api/v1/sessions/${session.sessionId}/meeting`, {
+      headers,
+    });
+    expect((await after.json()).rounds).toHaveLength(1);
     expect(select).toHaveBeenCalledOnce();
     expect(server.coordinator.listRuns()).toHaveLength(1);
   } finally {
