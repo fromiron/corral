@@ -151,12 +151,11 @@ export class WorkbenchOperations {
             throw new ToolRefusal('REVISION_CONFLICT', 'operation request changed');
           return { admitted: false, receipt: prior };
         }
-        // A language server only reads the copy; every other person effect may write it.
         this.access.acquire(
           { kind: 'user', id: request.operationId },
           request.target.sessionId,
           path,
-          request.kind !== 'language',
+          true,
           request.target.copyGeneration,
         );
         const now = this.clock.nowIso();

@@ -865,6 +865,10 @@ DELETE FROM workbench_operations WHERE kind='debug';`,
 ) STRICT;
 CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id);`,
   },
+  {
+    name: '0055_schedules_removed',
+    sql: 'DROP TABLE scheduled_occurrences; DROP TABLE schedules;',
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

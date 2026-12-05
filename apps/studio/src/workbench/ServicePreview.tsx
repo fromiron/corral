@@ -1,12 +1,10 @@
 import type { UserTaskView, WorkspacePreview } from '@corral/client';
 import { Button, fontWeights, Input, Select } from '@corral/react/components';
-import { Link, useRouterState } from '@tanstack/react-router';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { previewDesktop as desktop } from '../desktop.tsx';
 import { useServices } from '../services.tsx';
 import { usePreviewTabs } from './browser/previewTabs.tsx';
-import { workHref } from './navigation.ts';
 import { PreviewFeedback } from './PreviewFeedback.tsx';
 import { type PreviewOutput, PreviewView } from './PreviewView.tsx';
 
@@ -107,7 +105,7 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
     },
     [opened, context],
   );
-  if (mode !== 'server') return <BrowserQaPreviewLink />;
+  if (mode !== 'server') return null;
   // The Preview tab is this pane's own view, so an idle one says why it is empty.
   if (!commands.length)
     return (
@@ -124,7 +122,6 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
             </Button>
           </div>
         )}
-        <BrowserQaPreviewLink />
       </>
     );
   const selected = commands.find((item) => item.id === operationId)?.id ?? commands[0]?.id ?? '';
@@ -237,31 +234,6 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
           {error}
         </p>
       ) : null}
-      <BrowserQaPreviewLink />
     </section>
-  );
-}
-
-/**
- * The browser QA feature preview, which returns here. Only a link: this pane never shows the
- * preview's sample page, snapshot or screenshot (docs/specs/features/feature-preview.md).
- */
-function BrowserQaPreviewLink() {
-  const t = useTranslations('Preview');
-  const returnTo = workHref(useRouterState({ select: (state) => state.location.href }));
-  return (
-    <Button
-      variant="ghost"
-      className="self-start"
-      render={
-        <Link
-          to="/preview/$feature"
-          params={{ feature: 'browser-qa' }}
-          search={returnTo ? { returnTo } : {}}
-        />
-      }
-    >
-      {t('browserQaPreview')}
-    </Button>
   );
 }

@@ -15,9 +15,6 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { type PreviewTabs, PreviewTabsContext } from './browser/previewTabs.tsx';
 import { ServicePreview } from './ServicePreview.tsx';
 
-// The session preview pane links to the browser QA feature preview and draws no sample content
-// itself (docs/specs/features/feature-preview.md).
-
 const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
   tabs: null as PreviewTabs | null,
@@ -104,36 +101,6 @@ async function flush() {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 }
-
-function qaLink(container: HTMLElement) {
-  const link = [...container.querySelectorAll<HTMLAnchorElement>('a')].find(
-    (anchor) => anchor.textContent?.trim() === 'Browser QA preview',
-  );
-  if (!link) throw new Error('no Browser QA preview link');
-  return new URL(link.getAttribute('href') ?? '', 'http://corral.local');
-}
-
-it.each([
-  ['an idle server pane', 'server', []],
-  [
-    'a pane with a running command',
-    'server',
-    [{ id: 'cmd_1', state: 'running', command: 'pnpm dev', shellId: 'sh', cwd: '.' }],
-  ],
-  ['the browser runtime', 'browser', []],
-] as const)(
-  'links %s to the browser QA preview and back to this screen',
-  async (_name, mode, commands) => {
-    fixture.workspaces.commands.mockResolvedValue([...commands]);
-    fixture.services = { mode, workspaceId: 'local', workspaces: fixture.workspaces };
-    const { container } = await render('/sessions/session_a?panel=files');
-    const href = qaLink(container);
-    expect(href.pathname).toBe('/preview/browser-qa');
-    expect(href.searchParams.get('returnTo')).toBe('/sessions/session_a?panel=files');
-    // A link only: the real pane shows no sample page, snapshot or screenshot.
-    expect(container.textContent).not.toMatch(/sample data|Simulated|example-shop/i);
-  },
-);
 
 // Where the desktop's browser tab is (features/browser-tab.md 여는 곳, 닫기와 떠나기).
 const SERVICE = {

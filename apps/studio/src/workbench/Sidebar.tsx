@@ -37,13 +37,11 @@ import {
   SidebarSearchField,
   SidebarWorkspaceHeader,
   Tooltip,
-  usePresenceWord,
   useSize,
 } from '@corral/react/components';
 import {
   BookOpen,
   ChevronDown,
-  Clock3,
   Ellipsis,
   Folder,
   Inbox,
@@ -51,7 +49,6 @@ import {
   PanelLeft,
   Pin,
   Settings,
-  Sparkles,
   SquarePen,
   Users,
 } from '@corral/react/icons';
@@ -95,11 +92,6 @@ import { RenameSessionDialog } from './RenameSessionDialog.tsx';
 import { watchRunList } from './runList.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
 import {
-  completedScheduleRuns,
-  type ScheduledRunOutcome,
-  scheduledRunOutcomes,
-} from './scheduledRuns.ts';
-import {
   needsYouCount,
   sessionLiveStates,
   sessionRunOpen,
@@ -116,8 +108,6 @@ const COUNTS_ONLY = new Set<InboxItemView['kind']>(['unreviewed', 'lsp_proposal'
 export function useCorralSidebar() {
   const { repository, transport, workspaces, terminals } = useServices();
   const td = useTranslations('Desktop');
-  const scheduledText = useTranslations('Schedules');
-  const statusText = usePresenceWord();
   const navigate = useNavigate();
   const href = useRouterState({ select: (s) => workHref(s.location.href) ?? s.location.href });
   const version = useProjectsVersion();
@@ -134,18 +124,11 @@ export function useCorralSidebar() {
     setTerminalAttention([]);
   }, [terminals]);
   const [error, setError] = useState<string | null>(null);
-  const [scheduledResults, setScheduledResults] = useState<ScheduledRunOutcome[]>([]);
-  const scheduledSeen = useRef<{
-    transport: typeof transport;
-    runs: RunSummary[];
-  } | null>(null);
   useEffect(() => {
     void href;
     void version;
-    if (scheduledSeen.current?.transport !== transport) setScheduledResults([]);
     let seen: NotificationTarget[] | null = null;
     let runKey: string | null = null;
-    let latestSessions: WorkSession[] = [];
     const watcher = watchRunList(transport, async (result, currentRead, force) => {
       try {
         if ('error' in result) throw result.error;
@@ -166,7 +149,7 @@ export function useCorralSidebar() {
             activeProjects.map((project) => repository.listSessions(project.projectId)),
           );
           if (!currentRead()) return;
-          latestSessions = lists.flat().filter((session) => !session.archivedAt);
+          const latestSessions = lists.flat().filter((session) => !session.archivedAt);
           setProjects(activeProjects);
           setCorrals(teams);
           setSessions(latestSessions);
@@ -176,26 +159,6 @@ export function useCorralSidebar() {
         if (terminalItems) setTerminalAttention(terminalItems);
         setRuns(latestRuns);
         setError(null);
-        const outcomes = scheduledRunOutcomes(latestSessions, latestRuns);
-        const completed = completedScheduleRuns(
-          outcomes,
-          scheduledSeen.current?.transport === transport ? scheduledSeen.current.runs : null,
-        );
-        scheduledSeen.current = { transport, runs: latestRuns };
-        if (completed.length) {
-          setScheduledResults((previous) => [
-            ...completed,
-            ...previous.filter((run) => !completed.some((next) => next.runId === run.runId)),
-          ]);
-          if (preferences.getState().notify && !document.hasFocus())
-            for (const run of completed)
-              void desktop
-                ?.notify(
-                  scheduledText('resultTitle'),
-                  scheduledText('result', { status: statusText(run.status) }),
-                )
-                .catch(() => {});
-        }
         if (items) {
           setInbox(items.length);
           setWaiting([
@@ -216,18 +179,7 @@ export function useCorralSidebar() {
       }
     });
     return watcher.dispose;
-  }, [
-    repository,
-    transport,
-    workspaces,
-    terminals,
-    current,
-    href,
-    version,
-    td,
-    scheduledText,
-    statusText,
-  ]);
+  }, [repository, transport, workspaces, terminals, current, href, version, td]);
   useEffect(() => {
     if (!desktop?.onNotification || !workspaces) return;
     let version = 0;
@@ -262,9 +214,6 @@ export function useCorralSidebar() {
     terminalAttention,
     error,
     current,
-    scheduledResults,
-    dismissScheduled: (runId: string) =>
-      setScheduledResults((results) => results.filter((run) => run.runId !== runId)),
   };
 }
 
@@ -319,14 +268,6 @@ export const Sidebar = memo(function Sidebar({
   const router = useRouter();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const previewReturn = useRouterState({
-    select: (s) =>
-      workHref(
-        s.location.pathname.startsWith('/preview')
-          ? (s.location.search as Record<string, unknown>).returnTo
-          : s.location.href,
-      ),
-  });
   const settingsNavigation = useSettingsNavigation();
   const [editing, setEditing] = useState<WorkSession | null>(null);
   const [deleting, setDeleting] = useState<WorkSession | null>(null);
@@ -760,15 +701,6 @@ export const Sidebar = memo(function Sidebar({
                   {shell('library')}
                 </SidebarMenuButton>
               </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  icon={Clock3}
-                  isActive={path === '/schedules'}
-                  render={<Link to="/schedules" />}
-                >
-                  {shell('automation')}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroup>
           <SidebarGroup>
@@ -1105,17 +1037,6 @@ export const Sidebar = memo(function Sidebar({
       ) : null}
       <SidebarFooter>
         <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              icon={Sparkles}
-              isActive={path === '/preview' || path.startsWith('/preview/')}
-              render={
-                <Link to="/preview" search={previewReturn ? { returnTo: previewReturn } : {}} />
-              }
-            >
-              {shell('featurePreviews')}
-            </SidebarMenuButton>
-          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton
               icon={Settings}

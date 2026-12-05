@@ -1,4 +1,4 @@
-import type { LanguageRefactor, TextRange } from '@corral/contracts';
+import type { TextRange } from '@corral/contracts';
 import { cn } from '@corral/react/components';
 import type { editor } from 'monaco-editor/editor';
 import { useEffect, useRef } from 'react';
@@ -8,10 +8,6 @@ import { appliedAppearance } from '../themes/appearance.ts';
 import { EDITOR_COLOR_TOKENS, editorThemeData } from '../themes/code.ts';
 import { loadMonaco, type Monaco, onMonacoWorkerError } from './monaco.ts';
 
-export type LanguageSelection = {
-  position: Extract<LanguageRefactor, { kind: 'rename' }>['position'];
-  range: Extract<LanguageRefactor, { kind: 'code_actions' }>['range'];
-};
 export interface CodeEditorViewProps {
   model: editor.ITextModel;
   viewId: string;
@@ -19,14 +15,12 @@ export interface CodeEditorViewProps {
   ariaLabel: string;
   saveLabel: string;
   onSave: () => unknown;
-  onLanguageSelection?: (selection: LanguageSelection) => void;
   onSelection?: (startLine: number, endLine: number, selection: TextRange | null) => void;
   revealRange?: { startLine: number; endLine: number };
   revealSelection?: TextRange;
   /** A new number switches whether Tab moves focus, as the editor's own Ctrl+M does. */
   tabFocusRequest?: number;
   onError?: () => void;
-  onOpenResource?: (resource: string, range: TextRange) => Promise<boolean>;
   className?: string;
 }
 
@@ -109,16 +103,6 @@ export function CodeEditorView(props: CodeEditorViewProps) {
         if (saved) instance.restoreViewState(saved);
         const select = (selection: ReturnType<typeof instance.getSelection>) => {
           if (!selection) return;
-          callbacks.current.onLanguageSelection?.({
-            position: {
-              line: selection.positionLineNumber - 1,
-              character: selection.positionColumn - 1,
-            },
-            range: {
-              start: { line: selection.startLineNumber - 1, character: selection.startColumn - 1 },
-              end: { line: selection.endLineNumber - 1, character: selection.endColumn - 1 },
-            },
-          });
           callbacks.current.onSelection?.(
             selection.startLineNumber,
             selection.endLineNumber,
@@ -142,27 +126,6 @@ export function CodeEditorView(props: CodeEditorViewProps) {
             if (!instance.inComposition) await callbacks.current.onSave();
           },
         });
-        const opener = monaco.editor.registerEditorOpener({
-          openCodeEditor(source, resource, selection) {
-            if (source !== instance || !selection || !callbacks.current.onOpenResource)
-              return false;
-            const range =
-              'startLineNumber' in selection
-                ? {
-                    startLine: selection.startLineNumber,
-                    startColumn: selection.startColumn,
-                    endLine: selection.endLineNumber,
-                    endColumn: selection.endColumn,
-                  }
-                : {
-                    startLine: selection.lineNumber,
-                    startColumn: selection.column,
-                    endLine: selection.lineNumber,
-                    endColumn: selection.column,
-                  };
-            return callbacks.current.onOpenResource(resource.toString(), range);
-          },
-        });
         const stopWorkerErrors = onMonacoWorkerError(() => callbacks.current.onError?.());
         // Every color the editor takes from a theme is also a root token, so the root's class and
         // style change on every apply that matters, a draft's syntax colors included. Re-theming
@@ -180,7 +143,6 @@ export function CodeEditorView(props: CodeEditorViewProps) {
             states.set(viewId, state);
             viewStates.set(model, states);
           }
-          opener.dispose();
           selected.dispose();
           save.dispose();
           stopWorkerErrors();

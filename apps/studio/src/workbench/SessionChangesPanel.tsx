@@ -2,7 +2,6 @@ import type { PaddockSetup, ParentMerge } from '@corral/client';
 import type { PullRequestView, TextAttachment } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import {
-  Badge,
   Button,
   Menu,
   MenuItem,
@@ -15,7 +14,7 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import { Ellipsis, GitBranch } from '@corral/react/icons';
-import { Link, useRouterState } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { Checks, ReviewContent } from '../pages/changes/ReviewPage.tsx';
@@ -197,7 +196,7 @@ function ChecksView({
 
 /**
  * The Changes tab. One header row: the sub-views, the review's compare range, the copy's branch
- * and a menu with the PR review preview and "mark all read". It opens on Review (files, changes
+ * and a menu with "mark all read". It opens on Review (files, changes
  * and the decision area); Git, Checkpoints and Checks are the other sub-views. Each stays
  * mounted once opened, so moving between them keeps drafts, selections and reads. A session
  * without a working copy shows the copy's setup once, above whichever sub-view is open.
@@ -237,7 +236,6 @@ export function SessionChangesPanel({
   const tk = useTranslations('Checks');
   const tf = useTranslations('Files');
   const { workspaces } = useServices();
-  const href = useRouterState({ select: (state) => state.location.href });
   const copy = useCopy(session.sessionId, session.parentSessionId ?? null, copyChanged, visible);
   const reviewing = reviewSearch !== undefined;
   const [remembered, setRemembered] = useState<ReviewSearch | undefined>(reviewSearch);
@@ -323,21 +321,6 @@ export function SessionChangesPanel({
               </MenuTrigger>
             </Tooltip>
             <MenuPopup align="end" className="min-w-56">
-              <MenuItem
-                label={tr('prPreview')}
-                render={
-                  <Link
-                    to="/preview/$feature"
-                    params={{ feature: 'pr-review' }}
-                    search={{ returnTo: href }}
-                  />
-                }
-              >
-                <span className="flex w-full items-center justify-between gap-3">
-                  {tr('prPreview')}
-                  <Badge size="compact">{tr('previewBadge')}</Badge>
-                </span>
-              </MenuItem>
               {/* The baseline always covers the whole current copy (#78 IA-07); the item names
                   it, and the longer note is its tooltip. */}
               <MenuItem

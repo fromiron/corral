@@ -71,6 +71,39 @@ async function browser(server: CorralServer) {
   return { call, cookie, login };
 }
 
+it.skipIf(process.platform !== 'linux')(
+  'releases a retired editor session from a previous boot and preserves its receipt',
+  async () => {
+    const workspace = tempWorkspace();
+    await mkdir(join(workspace, '.corral'));
+    const db = openDatabase(join(workspace, '.corral/corral.db'));
+    try {
+      const owner = 'legacy_editor';
+      const result = {
+        kind: 'language',
+        identity: { owner, pid: 99, sessionId: 99, startTicks: '1', bootId: 'prior-boot' },
+      };
+      db.prepare(`INSERT INTO workbench_operations
+      (operation_id,request_hash,target_json,kind,state,result_json,created_at,updated_at)
+      VALUES (?,'hash','{}','language','running',?,'x','x')`).run(owner, JSON.stringify(result));
+      db.prepare(`INSERT INTO workspace_access
+      (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state)
+      VALUES ('user',?,'session','/copy',1,0,'active')`).run(owner);
+      await start({ workspace });
+      expect(db.prepare('SELECT state FROM workspace_access WHERE owner_id=?').get(owner)).toEqual({
+        state: 'released',
+      });
+      expect(
+        db
+          .prepare('SELECT state, result_json FROM workbench_operations WHERE operation_id=?')
+          .get(owner),
+      ).toEqual({ state: 'cancelled', result_json: JSON.stringify(result) });
+    } finally {
+      db.close();
+    }
+  },
+);
+
 /** A request with headers fetch() would not send as given (Host). */
 function rawStatus(
   base: string,

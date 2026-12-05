@@ -1,4 +1,4 @@
-import { type FileEditProposal, type TextAttachment, TextRange } from '@corral/contracts';
+import { type TextAttachment, TextRange } from '@corral/contracts';
 import {
   Banner,
   BannerActions,
@@ -17,41 +17,25 @@ import {
   MenuSubPopup,
   MenuSubTrigger,
   MenuTrigger,
-  Popover,
-  PopoverPopup,
   Textarea,
   Tooltip,
 } from '@corral/react/components';
 import { Check, Ellipsis, FileDiff } from '@corral/react/icons';
-import {
-  lazy,
-  type ReactNode,
-  Suspense,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { type AttachmentCapture, beginAttachmentCapture } from './context/bridge.ts';
 import { captureDocumentAttachment } from './context/documents.ts';
-import { SourceNavigationContext } from './context/SourceAttachments.tsx';
 import { DocumentHeader, UnsavedMark } from './DocumentHeader.tsx';
-import type { LanguageSelection } from './documents/CodeEditorView.tsx';
 import type { DocumentStore } from './documents/store.ts';
 import { WriterHeld } from './documents/WriterHeld.tsx';
 import { EditProposals, type FileEditClient, usePendingProposals } from './EditProposalReview.tsx';
 import type { FileReference } from './FilePanel.tsx';
-import { LanguageSupport } from './LanguageSupport.tsx';
 import { LineRangePopover } from './LineRangePopover.tsx';
-import { type LanguageStore, languageCopyKey } from './language/store.ts';
 
 const CodeEditorView = lazy(() =>
   import('./documents/CodeEditorView.tsx').then((module) => ({ default: module.CodeEditorView })),
 );
-const unsubscribed = () => () => {};
 // Monaco's own chord for switching what Tab does.
 const tabFocusChord = () =>
   /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? '⌃⇧M' : 'Ctrl+M';
@@ -71,13 +55,11 @@ export function DocumentPanel({
   referencePending = false,
   onAttach,
   revealSelection,
-  language,
   edits,
   headExtra,
   children,
 }: {
   owner: DocumentStore;
-  language?: LanguageStore;
   documentKey: string;
   viewId: string;
   onReference?: (reference: FileReference) => void;
@@ -95,20 +77,14 @@ export function DocumentPanel({
   children?: ReactNode;
 }) {
   const entry = useStore(owner, (state) => state.documents[documentKey]);
-  const languageCopy = useSyncExternalStore(language?.subscribe ?? unsubscribed, () =>
-    entry && language ? (language.getState().copies[languageCopyKey(entry.target)] ?? null) : null,
-  );
-  const navigation = useContext(SourceNavigationContext);
   const t = useTranslations('Documents');
   const td = useTranslations('Desktop');
-  const tl = useTranslations('Language');
   const tp = useTranslations('EditProposals');
   const [range, setRange] = useState({ start: 1, end: 1 });
   const [revealRange, setRevealRange] = useState<{ startLine: number; endLine: number }>();
   const [editorFailed, setEditorFailed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [selection, setSelection] = useState<TextRange | null>(null);
-  const [languageSelection, setLanguageSelection] = useState<LanguageSelection | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [captured, setCaptured] = useState<{
     attachment: TextAttachment;
@@ -116,8 +92,6 @@ export function DocumentPanel({
   } | null>(null);
   const [captureError, setCaptureError] = useState(false);
   const [lines, setLines] = useState<'go' | 'reference' | null>(null);
-  const [languageOpen, setLanguageOpen] = useState(false);
-  const [review, setReview] = useState<FileEditProposal | null>(null);
   const [historyRequest, setHistoryRequest] = useState(0);
   const [proposalRevision, setProposalRevision] = useState(0);
   const [tabFocusRequest, setTabFocusRequest] = useState(0);
@@ -243,7 +217,6 @@ export function DocumentPanel({
   const saveState = entry.saving ? 'saving' : pending ? 'pending' : entry.dirty ? 'dirty' : 'saved';
   // An editable document with nothing to save says so in Save's place (workbench.md 파일과 문서 탭).
   const savedInPlace = !readOnlyTarget && entry.file.writable && !entry.conflict;
-  const languageSession = languageCopy?.state?.session;
   const referenceNote = !onReference
     ? t('otherSessionReference')
     : entry.dirty || pending
@@ -383,23 +356,6 @@ export function DocumentPanel({
                 </MenuItem>
               </MenuSubPopup>
             </MenuSub>
-          ) : null}
-          {language && !readOnlyTarget ? (
-            <>
-              <MenuSeparator />
-              <MenuItem
-                label={
-                  languageSession
-                    ? `${tl('label')}, ${tl(languageSession.state)}`
-                    : `${tl('label')}…`
-                }
-                onClick={() => afterMenu(() => setLanguageOpen(true))}
-              >
-                <MenuRow trailing={languageSession ? tl(languageSession.state) : null}>
-                  {`${tl('label')}…`}
-                </MenuRow>
-              </MenuItem>
-            </>
           ) : null}
           {entry.model && !editorFailed ? (
             <>
@@ -575,18 +531,6 @@ export function DocumentPanel({
                 fallback={<p className="p-3 text-caption text-muted-foreground">{t('loading')}</p>}
               >
                 <CodeEditorView
-                  onLanguageSelection={setLanguageSelection}
-                  onOpenResource={
-                    language && navigation
-                      ? (resource, range) =>
-                          language.openLocation(
-                            documentKey,
-                            resource,
-                            range,
-                            navigation.openDocument,
-                          )
-                      : undefined
-                  }
                   model={entry.model}
                   viewId={viewId}
                   readOnly={readOnlyTarget || !entry.file.writable}
@@ -630,39 +574,14 @@ export function DocumentPanel({
           setLines(null);
         }}
       />
-      {language && !readOnlyTarget ? (
-        // Kept mounted so a language preview or rename in progress survives closing it.
-        <Popover open={languageOpen} onOpenChange={setLanguageOpen}>
-          <PopoverPopup
-            anchor={more}
-            align="end"
-            width="lg"
-            keepMounted
-            finalFocus={more}
-            aria-label={tl('label')}
-          >
-            <LanguageSupport
-              owner={owner}
-              documentKey={documentKey}
-              selection={languageSelection}
-              onReview={(proposal) => {
-                setLanguageOpen(false);
-                setReview(proposal);
-              }}
-            />
-          </PopoverPopup>
-        </Popover>
-      ) : null}
       {edits ? (
         <EditProposals
           api={edits}
           owner={owner}
           target={entry.target}
-          proposal={review}
           historyRequest={historyRequest}
           trigger={false}
           onConsumed={() => {
-            setReview(null);
             setProposalRevision((value) => value + 1);
           }}
         />

@@ -126,7 +126,7 @@ Background download, install-on-quit, downgrades and web installers are disabled
 updater verifies download hashes and configured publisher signatures. Portable EXEs do not
 offer NSIS updates. Before restarting, native windows stop accepting input, existing
 before-unload handlers reject unsaved edits, and the server atomically refuses shutdown if
-Run/Auto/scheduled work or a mutation request is in flight. No release feed/account was
+Run/Auto work or a mutation request is in flight. No release feed/account was
 supplied for live download/signature/install verification.
 
 After the server has stopped accepting new work, it saves an online SQLite backup and

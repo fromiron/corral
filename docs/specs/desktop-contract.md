@@ -13,7 +13,6 @@
 | ABS-05 | 모델 카탈로그·설정 가져오기·사고 강도 | ModelRegistry, credentials, reasoning | 카탈로그 cache, import preview/commit, capability 대조 |
 | ABS-06 | 동시 세션·Run | Coordinator live Map, Run별 events/사용량 | 다중 실행 admission, host 용량, 사본 경합, UI 구독 |
 | ABS-07 | Windows/macOS 패키지·트레이·업데이트·절전 방지·단축키 | Electron shell, Linux 패키지, commandRegistry | OS별 runtime packaging, update lifecycle, 사용자 바인딩 |
-| ABS-08 | 예약 실행 | 세션 요청, Coordinator, 승인·알림 | 영속 일정·발화 claim·중복/놓친 실행 정책 |
 | ABS-09 | 프로젝트 열기·복제·지침·메모리 | 프로젝트/폴더 연결, 참조, 입력 snapshot | clone 작업, 문서 관리와 명시 참조 |
 | ABS-10 | 이미지 생성 | 모델 credential store, effect/사용량, Artifacts | 생성 provider operation, 바이너리 버전 |
 | ABS-11 | Markdown 위임 정의 가져오기 | callable Agent, capability link, spawn_subagents | parser, 권한/모델 매핑 preview |
@@ -26,7 +25,6 @@
 ```mermaid
 flowchart LR
   UI["Studio / Desktop / CLI"] --> API["typed command / receipt"]
-  SCH["예약 dispatcher"] --> API
   API --> CO["Coordinator: admission · intent · usage · state"]
   PI["Pi worker: 도구 제안"] --> CO
   CO --> BR["Server broker: 파일 · 명령 · preview · provider"]
@@ -134,7 +132,7 @@ flowchart LR
 - writer 판정은 최종 허용 도구·native extension·shell/service capability로 한다. 자연어 요청이나 셸 명령 추측으로 read-only를 선언하지 않는다.
 - 서로 다른 worktree의 writer는 병행할 수 있다. 공유를 허용하지 않는 서버에서는 같은 worktree에 writer owner가 하나이고, 로컬 host는 [공유 개발 모드](workbench.md#공유-개발-모드)로 사본을 사람의 작업과 나눠 쓰되 writer Run은 그곳에서도 하나다. 같은 원본에 대한 merge/review apply에는 별도 원본 저장소 잠금을 적용한다.
 - 읽기 Run의 사후 writer 승격은 하지 않는다. 수정 요청은 명시한 새 writer Run으로 시작한다. 이렇게 해야 이미 부여한 읽기/권한을 소급 변경하지 않는다.
-- 시작 검사는 `startRunWithRecovery`, `startRefusal`, auto team, explain, queue, CLI, 예약의 모든 입구에서 같은 admission을 쓴다. 사본 잠금 획득과 실행 예약 사이의 경합을 막는다.
+- 시작 검사는 `startRunWithRecovery`, `startRefusal`, auto team, explain, queue, CLI의 모든 입구에서 같은 admission을 쓴다. 사본 잠금 획득과 실행 예약 사이의 경합을 막는다.
 - host 전체의 모델 요청·resident worker·process 수 상한과 Run별 상한을 함께 적용한다. 현재 Run별 `acquireSlot`만 두면 Run 수만큼 총량이 늘어난다. 공정한 대기와 취소 시 슬롯 반환을 검증한다.
 - `RunSessionStore`를 `(hostId, runId)` 단위로 소유·해제한다. 세션은 여러 진행 Run을 표시할 수 있고 UI의 선택 Run은 별도다. 세션 전환이 다른 Run의 pause/approval/steer 대상을 바꾸지 않는다.
 - busy, queue 자동 시작, sidebar 배지, root active-run 링크, widget plan/context, toast/notification, SSE 재접속과 cursor를 모두 대상별로 바꾼다. 단일 전역 SSE/store에 모든 Run의 projection을 덮어쓰지 않는다.
@@ -159,18 +157,6 @@ flowchart LR
 - 단축키는 `commandRegistry`의 command ID에 사용자 binding을 얹는다. 충돌·예약 OS 키·IME·입력란 동작·기본값 복원을 검증한다.
 
 **완료:** 개발 서버가 없는 사용자 환경에서 설치→프로젝트→명령→취소→종료→재실행이 된다. 빌드 성공만으로 Windows/macOS 지원을 선언하지 않는다.
-
-### ABS-08 — 예약 실행
-
-- 서버에 `Schedule`과 `ScheduledOccurrence`를 저장한다. 일정에는 timezone, 규칙, 활성 여부, 대상 host/project/session, prompt/ref와 실행 설정 revision, 권한을 둔다.
-- 앱 서버가 살아 있을 때 실행한다. 화면의 타이머나 Electron renderer가 유일한 scheduler가 되어서는 안 된다.
-- 발화 key는 schedule ID + revision + 예정 UTC 시각이다. SQLite unique claim과 안정된 commandId로 중복 poll/창/응답 유실을 흡수한다.
-- 일반 요청의 auto-team·권한·Coordinator 시작 경로를 사용한다. private 메서드를 직접 호출하거나 일정 전용 모델 루프를 만들지 않는다.
-- 기본 제안: 같은 일정 실행 중이면 overlap을 건너뛰고 기록, 앱이 꺼져 있던 구간은 자동 소급 실행하지 않고 놓침으로 표시. 사용자는 “지금 실행”할 수 있다. DST 중복/없는 시각 정책을 UI와 함께 확정한다.
-- 사람 승인은 알림과 기존 response host로 연결하고 기다린다. unattended라는 이유로 승인하거나 예상 비용을 숨기지 않는다.
-- 삭제/비활성화는 미래 발화를 멈추며 진행 Run 취소는 별도 동작이다. restart 때 이미 시작한 occurrence를 재실행하지 않는다.
-- 새 예약은 비활성으로 시작하며, 활성 여부는 목록 행의 상태와 상세의 스위치가 보인다. 기록은 발화 결과와 Coordinator의 현재/최종 실행 상태를 구분한다. 실행을 조회할 수 없으면 완료로 추정하지 않는다.
-- 대화에서 서버가 발급한 예약 command identity를 예약 요청으로 표시한다. 열린 앱은 처음 읽은 과거 완료를 알리지 않고 새로 관측한 예약 실행 완료·실패를 실행 링크와 함께 알린다. 자동화 화면에서는 알림을 띄우지 않는다. 그 화면이 읽어 온 이력에 최종 상태로 보인 실행만 읽은 것으로 하고, 이력에 보이지 않은 실행(예약이 지워졌거나 읽기에 실패한 경우)의 알림은 다음 화면에서 보인다. 같은 최종 상태를 반복 조회해도 중복 알리지 않으며 알림은 실행·승인 권한을 부여하지 않는다.
 
 ### ABS-09 — 프로젝트 열기·복제·지침·메모리
 
@@ -214,7 +200,6 @@ flowchart LR
 | 동시 실행 | 기존 단일 Run row는 그대로 유효 | durable admission/lease와 복구. 종료 확인 안 된 사본은 writer 재할당 금지 |
 | catalog/import | profile ID/endpoint credential binding 보존 | 저장 revision 충돌 시 preview 재확인. 새 카탈로그가 과거 모델 snapshot을 수정하지 않음 |
 | binary artifact | text artifact/내용 주소/검토 이력 유지 | 타입 구분, byte cap, 불변 저장, partial/orphan 복구 |
-| schedules | 구자료는 기능 미설정 | schema version, backup. 다운그레이드 불가 schema는 구버전 시작 전 안내 |
 
 각 migration은 빈 DB뿐 아니라 기존 DB 복사본·부분 적용·중단 직후 재시작에서 검증한다. rollback은 새 기능 비활성화와 백업 복원 절차로 정의하고, 새 자료를 구버전이 안전하게 읽는다고 가정하지 않는다.
 
@@ -231,7 +216,6 @@ flowchart LR
 | ABS-05 | 네 소스 import→프로필 선택→payload 확인 | credential 노출/실행 참조 실행, 충돌 overwrite, metadata를 capability로 오인 |
 | ABS-06 | reader+writer+다른 사본 writer 병행 | 로컬 host에서 같은 사본의 두 번째 writer Run, 공유를 허용하지 않는 서버에서 같은 사본 동시 writer, 총 permit 초과, 세션 간 취소/승인/plan 누출 |
 | ABS-07 | OS별 설치→작업→tray/awake→종료/업데이트 | 개발 경로 의존, 활성 작업 중 강제 설치, orphan server, 키보드/IME 회귀 |
-| ABS-08 | 일정 발화 1회→Run→승인→재열람 | 중복 tick/reconnect, DST 중복, 숨은 catch-up, 비활성화 후 늦은 시작 |
 | ABS-09 | clone→연결→명시 자료 참조 | 기존 폴더 덮기, 자동 신뢰/commit, 지침 자동 권한 상승, 과거 context 변경 |
 | ABS-10 | 이미지 생성→버전/검토/export | review-only 생성, 미지원 provider 대체, bytes 없는 성공, 늦은 결과의 사용량 이중 기록 |
 | ABS-11 | 정의 import→callable→spawn | 알 수 없는 도구 조용한 허용, 부모보다 넓은 권한, depth/spawn 우회 |
@@ -256,7 +240,7 @@ flowchart LR
 |---|---|---|
 | 컴포저 | 권한 모드·모델/추론 | 다음 요청/현재 Run 적용을 구분, 좁은 화면 메뉴화, draft/IME 보존 |
 | 작업 패널 | 프로세스/preview/생성 이미지 | 현재 run/session을 명시, 탭 전환이 취소나 실행 전환을 일으키지 않음 |
-| 사이드바 | 복수 활성 세션·예약 진입 | 탐색과 실행 선택을 구분, 알림은 정확한 승인 대상으로 이동 |
+| 사이드바 | 복수 활성 세션 | 탐색과 실행 선택을 구분, 알림은 정확한 승인 대상으로 이동 |
 | 설정 | catalog/import·package·키 바인딩 | 저장 범위/미저장 diff/오류/미지원 이유 표시 |
 | Native 메뉴·대화상자 | 앱에서 고른 언어를 따름(선택 전에는 OS 언어) | 일반 설정은 Native 전용 옵션의 메뉴 위치만 안내 |
 | 프로젝트 | open/clone·지침/메모리 | 연결·신뢰·사본 생성·원본 반영은 서로 다른 단계 |

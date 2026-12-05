@@ -291,20 +291,9 @@ const openMore = async (view: { container: HTMLElement }) => {
   await act(async () => more.click());
 };
 
-it('heads the view with the copy branch, and keeps the PR review preview link in the more menu', async () => {
+it('heads the view with the copy branch', async () => {
   const view = await mount({ review: {} });
   expect(view.container.textContent).toContain('corral/session-notes');
-  // Not a header link: it is in the menu.
-  expect(view.container.querySelector('a')).toBeNull();
-  await openMore(view);
-  const link = [...document.querySelectorAll('a')].find((item) =>
-    item.textContent?.startsWith('Review.prPreview'),
-  );
-  expect(link).toBeDefined();
-  expect(link?.textContent).toContain('Review.previewBadge');
-  const url = new URL(link?.getAttribute('href') ?? '', 'http://corral.local');
-  expect(url.pathname).toBe('/preview/pr-review');
-  expect(url.searchParams.get('returnTo')).toBe(fixture.href);
 });
 
 it('marks the whole copy read from the more menu and tells the open views', async () => {

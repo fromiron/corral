@@ -27,7 +27,7 @@ import { useTopbarLayout } from './TopbarSlot.tsx';
 // would take at full length (topbarTier.ts).
 
 type OutsidePage =
-  | ['Shell', 'needsYou' | 'library' | 'automation' | 'featurePreviews' | 'allProjects']
+  | ['Shell', 'needsYou' | 'library' | 'allProjects']
   | ['Navigation', 'compare' | 'demo'];
 
 /** The name a screen outside any project starts its path with, or undefined inside one. */
@@ -35,8 +35,6 @@ export function outsidePage(pathname: string): OutsidePage | undefined {
   const under = (base: string) => pathname === base || pathname.startsWith(`${base}/`);
   if (pathname === '/inbox') return ['Shell', 'needsYou'];
   if (under('/library')) return ['Shell', 'library'];
-  if (pathname === '/schedules') return ['Shell', 'automation'];
-  if (under('/preview')) return ['Shell', 'featurePreviews'];
   if (pathname === '/projects') return ['Shell', 'allProjects'];
   if (pathname === '/compare') return ['Navigation', 'compare'];
   if (pathname === '/demo') return ['Navigation', 'demo'];

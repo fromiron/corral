@@ -38,8 +38,6 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/QuickOpen.tsx',
     'apps/studio/src/workbench/ContentSearch.tsx',
     'apps/studio/src/workbench/documents/WriterHeld.tsx',
-    'apps/studio/src/workbench/language/RefactorActions.tsx',
-    'apps/studio/src/workbench/LanguageSupport.tsx',
     'apps/studio/src/workbench/session/DocumentTab.tsx',
     'apps/studio/src/workbench/session/OriginalDocumentTab.tsx',
   ],
@@ -140,8 +138,6 @@ const panels: Record<string, string[]> = {
  * against the control's own JSX element.
  */
 const keptSmall: { file: string; near: RegExp }[] = [
-  // A badge inside a menu row, as the kit puts badges inside buttons.
-  { file: 'apps/studio/src/workbench/SessionChangesPanel.tsx', near: /<Badge size="compact"/ },
   // A file row's provenance badge: the kit DiffReview's file rows carry compact badges.
   { file: 'apps/studio/src/pages/changes/ReviewPage.tsx', near: /provenance\./ },
   // The target chip in the quick open field: the kit CommandMenu keeps its field chips compact.

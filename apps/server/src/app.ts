@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +19,6 @@ import {
   DocumentCommand,
   type ErrorCode,
   GitDiffRequest,
-  GitOid,
   GitWriteCommand,
   HarnessBindingRef,
   HunkPlanRequest,
@@ -30,11 +29,6 @@ import {
   ImageAttachment,
   ImageAttachments,
   ImageInput,
-  LanguageDocumentChange,
-  LanguageInspect,
-  LanguageQuery,
-  LanguageScope,
-  LanguageStart,
   MeetingAdoptDecisionRequest,
   MeetingConfig,
   MeetingContinueRequest,
@@ -48,7 +42,6 @@ import {
   PullRequestDraftRequest,
   QueuedMeetingMessage,
   type Receipt,
-  ResourcePath,
   RestoreCheckpoint,
   ResumeRuntimeRequest,
   type RunEvent,
@@ -164,9 +157,6 @@ import { drainRejectedBody } from './rejected-body.ts';
 import { onceResourceCleanup } from './resource-cleanup.ts';
 import { RandomIdFactory, systemClock, systemTimers } from './runtime.ts';
 import { InputError } from './safe-http.ts';
-import { registerScheduleRoutes } from './schedules/routes.ts';
-import { ScheduleService } from './schedules/service.ts';
-import { ScheduleStore } from './schedules/store.ts';
 import {
   assertLoopback,
   boundaryFor,
@@ -562,6 +552,7 @@ async function createCorralServer(
   // without unresolved file, command, or checkpoint effects may now be released.
   files.confirmWorkerRecovery();
   resources.defer(() => files.dispose());
+  await files.recoverRetiredLanguageProcesses();
 
   const previews: PreviewService = new PreviewService({
     readSnapshot: (_sessionId, runId, path) => files.readPreviewSnapshot(runId, path),
@@ -2006,31 +1997,6 @@ async function createCorralServer(
   resources.defer(() => {
     for (const controller of handoffStarts.values()) controller.abort();
   });
-  const schedules = new ScheduleService(new ScheduleStore(db), {
-    now: () => clock.nowIso(),
-    id: () => `schedule_${crypto.randomUUID().replaceAll('-', '')}`,
-    repository: corrals,
-    // a scheduled request is admitted like a typed one: with the session's current criteria.
-    // It runs without the session's advisor (features/advisor.md, 두는 곳 › 대화).
-    start: async (request, signal) => {
-      const sessionCriteria = request.sessionId
-        ? (await corrals.getSession(request.sessionId))?.criteria
-        : undefined;
-      return autoStarter.start(request, {
-        fileTools: false,
-        signal,
-        ...(sessionCriteria?.length ? { sessionCriteria } : {}),
-      });
-    },
-    previous: recordedAuto,
-    isRunActive: (id) => {
-      const run = coordinator.listRuns().find((item) => item.runId === id);
-      return Boolean(run && !TERMINAL_RUN_STATUSES.has(run.status));
-    },
-  });
-  registerScheduleRoutes(app, schedules);
-  app.addHook('onReady', () => schedules.start());
-  resources.defer(() => schedules.stop());
   type AutoRunBody = z.infer<typeof AutoRunRequest>;
   /**
    * Admits one auto request the way `POST /runs/auto` does; the server queue calls it too.
@@ -2756,93 +2722,6 @@ async function createCorralServer(
     },
   );
   app.get<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language',
-    async (request, reply) => {
-      try {
-        return await files.languageState(request.params.sessionId);
-      } catch (error) {
-        return documentFail(reply, error);
-      }
-    },
-  );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language/inspect',
-    async (request, reply) => {
-      const input = parse(LanguageInspect, request, reply);
-      if (!input) return reply;
-      try {
-        return await files.inspectLanguage(request.params.sessionId, input);
-      } catch (error) {
-        return documentFail(reply, error);
-      }
-    },
-  );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language/start',
-    async (request, reply) => {
-      const input = parse(LanguageStart, request, reply);
-      if (!input) return reply;
-      try {
-        return await files.startLanguage(request.params.sessionId, input);
-      } catch (error) {
-        return documentFail(reply, error);
-      }
-    },
-  );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language/document',
-    { bodyLimit: 7 * 1024 * 1024 },
-    async (request, reply) => {
-      const input = parse(LanguageDocumentChange, request, reply);
-      if (!input) return reply;
-      try {
-        return await files.syncLanguage(request.params.sessionId, input);
-      } catch (error) {
-        return documentFail(reply, error);
-      }
-    },
-  );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language/query',
-    async (request, reply) => {
-      const input = parse(LanguageQuery, request, reply);
-      if (!input) return reply;
-      const dropped = new AbortController();
-      const onClose = () => {
-        if (!reply.raw.writableEnded) dropped.abort();
-      };
-      reply.raw.once('close', onClose);
-      if (reply.raw.destroyed || request.raw.aborted) dropped.abort();
-      try {
-        return await files.queryLanguage(request.params.sessionId, input, {
-          get aborted() {
-            return dropped.signal.aborted;
-          },
-          onCancel(listener) {
-            dropped.signal.addEventListener('abort', listener, { once: true });
-            return () => dropped.signal.removeEventListener('abort', listener);
-          },
-        });
-      } catch (error) {
-        return documentFail(reply, error);
-      } finally {
-        reply.raw.off('close', onClose);
-      }
-    },
-  );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language/stop',
-    async (request, reply) => {
-      const input = parse(LanguageScope, request, reply);
-      if (!input) return reply;
-      try {
-        return await files.stopLanguage(request.params.sessionId, input);
-      } catch (error) {
-        return documentFail(reply, error);
-      }
-    },
-  );
-  app.get<SessionParams>(
     '/api/v1/sessions/:sessionId/worktree/document',
     async (request, reply) => {
       const query = z.strictObject({ path: z.string().min(1).max(4096) }).safeParse(request.query);
@@ -3465,8 +3344,6 @@ async function createCorralServer(
         return workspaceFail(reply, error);
       }
     }
-    // A refused delete leaves the schedules' in-flight dispatches running.
-    const releaseDispatches = schedules.sessionDispatches(sessionId);
     const removed = deleteSessionRecords(db, sessionId, body.expectedRevision, worktreeRoot);
     if (!removed.ok) {
       if (removed.error === 'not_found') return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
@@ -3478,7 +3355,6 @@ async function createCorralServer(
         );
       return fail(reply, 'RUN_ALREADY_ACTIVE', 'a run in this session has not finished');
     }
-    releaseDispatches();
     return reply.code(204).send();
   });
   // ── Meetings ──────────────────────────────────────────────────────
@@ -4031,8 +3907,7 @@ async function createCorralServer(
         !coordinator.admitting ||
         files.hasPendingProcesses() ||
         hasOwnedProcessReservations() ||
-        coordinator.listRuns().some((run) => !TERMINAL_RUN_STATUSES.has(run.status)) ||
-        !schedules.pauseIfIdle()
+        coordinator.listRuns().some((run) => !TERMINAL_RUN_STATUSES.has(run.status))
       )
         return false;
       // No await may separate the idle checks and the admission gate.
@@ -4062,7 +3937,6 @@ async function createCorralServer(
           );
         } catch (error) {
           restartClosing = false;
-          schedules.resumeAfterIdle();
           throw error;
         }
       }

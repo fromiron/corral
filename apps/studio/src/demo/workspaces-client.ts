@@ -35,12 +35,6 @@ export function createDemoWorkspaces(
     throw new Error('Development tasks require the local server.');
   };
   return {
-    languageState: noTasks,
-    inspectLanguage: noTasks,
-    startLanguage: noTasks,
-    syncLanguage: noTasks,
-    queryLanguage: noTasks,
-    stopLanguage: noTasks,
     commands: async () => [],
     tasks: async () => ({ candidates: { packageManager: null, scripts: [] }, tasks: [] }),
     deployments: async () => ({ profiles: [], deployments: [] }),

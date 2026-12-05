@@ -3,11 +3,6 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { type RunStatus, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { Db } from './database.ts';
 
-export interface SessionDeletionSchedule {
-  id: string;
-  title: string;
-}
-
 export interface SessionDeletionHandoff {
   commandId: string;
   direction: 'outgoing' | 'incoming';
@@ -28,7 +23,6 @@ export interface SessionDeletionPreview {
   unfinishedRunIds: string[];
   generatedMedia: number;
   inputImages: number;
-  schedules: SessionDeletionSchedule[];
   handoffs: SessionDeletionHandoff[];
   /** Ready file checkpoints of the working copy. */
   checkpoints: number;
@@ -113,31 +107,6 @@ function messageCount(entriesJson: string, meetingJson: string | null) {
   return messages;
 }
 
-function schedulesTargeting(db: Db, sessionId: string, includeRemoved: boolean) {
-  const rows = db.prepare('SELECT id, schedule_json FROM schedules').all() as {
-    id: string;
-    schedule_json: string;
-  }[];
-  const found: { id: string; title: string; removed: boolean }[] = [];
-  for (const row of rows) {
-    let parsed: { sessionId?: unknown; title?: unknown; deletedAt?: unknown };
-    try {
-      parsed = JSON.parse(row.schedule_json) as typeof parsed;
-    } catch {
-      continue;
-    }
-    if (parsed.sessionId !== sessionId) continue;
-    const removed = parsed.deletedAt != null;
-    if (removed && !includeRemoved) continue;
-    found.push({
-      id: row.id,
-      title: typeof parsed.title === 'string' && parsed.title ? parsed.title : row.id,
-      removed,
-    });
-  }
-  return found;
-}
-
 function readPayload(json: string): { receipt: Record<string, unknown> } {
   try {
     const parsed = JSON.parse(json) as { receipt?: unknown };
@@ -220,7 +189,6 @@ export function previewSessionDeletion(db: Db, sessionId: string): SessionDeleti
       'SELECT COUNT(*) AS n FROM input_images WHERE session_id=?',
       sessionId,
     ),
-    schedules: schedulesTargeting(db, sessionId, false).map(({ id, title }) => ({ id, title })),
     handoffs: handoffSides(db, sessionId),
     checkpoints: countOf(
       db,
@@ -441,17 +409,6 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
        )`,
     ).run(encoded, encoded);
   }
-  const scheduleIds = schedulesTargeting(db, sessionId, true).map((item) => item.id);
-  deleteMatching(
-    db,
-    'DELETE FROM scheduled_occurrences WHERE schedule_id IN (SELECT value FROM json_each(?))',
-    scheduleIds,
-  );
-  deleteMatching(
-    db,
-    'DELETE FROM schedules WHERE id IN (SELECT value FROM json_each(?))',
-    scheduleIds,
-  );
   deleteMatching(db, 'DELETE FROM runs WHERE id IN (SELECT value FROM json_each(?))', runIds);
   db.prepare('DELETE FROM work_sessions WHERE id=?').run(sessionId);
   restoreDeletes(db);

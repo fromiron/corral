@@ -468,7 +468,7 @@ export function InboxPage() {
                         role="listitem"
                         data-inbox-row={entry.key}
                         // The kit card's selected fill is the sidebar's active row fill, the one
-                        // chosen-row treatment of Library, Automation and the settings lists.
+                        // chosen-row treatment of Library and the settings lists.
                         selected={selectedKey === entry.key}
                         label={joined(entry.item.sessionTitle, line, project)}
                         onClick={() => choose(entry)}

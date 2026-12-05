@@ -52,7 +52,6 @@ import {
 } from '../../workbench/navigation.ts';
 import { useRecordHistoryActions } from '../../workbench/panel/historyActions.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
-import { ScheduledRunNotifications } from '../../workbench/ScheduledRunNotifications.tsx';
 import { useSessionJump } from '../../workbench/SessionJump.tsx';
 import { SettingsDialog } from '../../workbench/SettingsDialog.tsx';
 import {
@@ -171,7 +170,7 @@ function RootFrame() {
     close: overlay ? closeSettings : undefined,
     item: overlay ? settingsItemOf(location.state) : undefined,
     link: (section: string, targetProject = entryProjectId, item?: string) => {
-      // A screen that cannot hold the dialog (such as Automation) takes the settings address,
+      // A screen that cannot hold the dialog takes the settings address,
       // which the router replaces with the dialog over Projects.
       if (!workHref(location.href))
         return standaloneSettingsLink(section, {
@@ -415,10 +414,6 @@ function RootFrame() {
                   </Tooltip>
                 </TopbarBar>
                 <SettingsOperationStatus />
-                <ScheduledRunNotifications
-                  results={sidebar.scheduledResults}
-                  dismiss={sidebar.dismissScheduled}
-                />
                 {sessionMissing ? (
                   <Banner status="warning" size="compact">
                     <BannerTitle>{t('sessionMissing')}</BannerTitle>

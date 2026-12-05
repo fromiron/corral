@@ -197,11 +197,10 @@ it('continues the same query into message and result search in server mode only'
   );
 });
 
-it('goes to Needs you, Library, Automation and feature previews, and starts a meeting here', async () => {
+it('goes to Needs you and Library, and starts a meeting here', async () => {
   const container = await mount();
   const titles = options(container);
-  for (const title of ['Needs you', 'Library', 'Automation', 'Feature previews'])
-    expect(titles).toContain(title);
+  for (const title of ['Needs you', 'Library']) expect(titles).toContain(title);
   expect(titles).toContain('New meeting in Alpha');
   const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');
   if (!input) throw new Error('Missing palette input');

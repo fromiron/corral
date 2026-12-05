@@ -260,30 +260,7 @@ async function seed() {
       '1',
     );
     db.prepare('INSERT INTO session_search_state_v1 VALUES (?, ?)').run(`run:${runId}`, '1');
-    db.prepare('INSERT INTO schedules VALUES (?, 1, ?)').run(
-      `sched_${mark}`,
-      JSON.stringify({
-        id: `sched_${mark}`,
-        title: `Schedule ${mark}`,
-        sessionId,
-        deletedAt: null,
-      }),
-    );
-    db.prepare(
-      `INSERT INTO scheduled_occurrences
-         (id, schedule_id, revision, occurrence_key, schedule_json, occurrence_json)
-       VALUES (?, ?, 1, 'once', '{}', '{}')`,
-    ).run(`occ_${mark}`, `sched_${mark}`);
   }
-  db.prepare('INSERT INTO schedules VALUES (?, 1, ?)').run(
-    'sched_alpha_gone',
-    JSON.stringify({
-      id: 'sched_alpha_gone',
-      title: 'Already removed',
-      sessionId: alpha.sessionId,
-      deletedAt: now,
-    }),
-  );
   db.prepare('INSERT INTO image_generation_profiles VALUES (?, ?)').run('img', '{}');
   db.prepare(
     `INSERT INTO meeting_handoffs
@@ -362,11 +339,6 @@ it('removes one session’s rows and leaves the other session, its runs and the 
   ).toBe(0);
   expect(
     count(db, 'SELECT COUNT(*) AS n FROM integration_files WHERE integration_id=?', 'integ_b'),
-  ).toBe(1);
-  expect(count(db, 'SELECT COUNT(*) AS n FROM schedules WHERE id LIKE ?', 'sched_a%')).toBe(0);
-  expect(count(db, "SELECT COUNT(*) AS n FROM schedules WHERE id='sched_b'")).toBe(1);
-  expect(
-    count(db, "SELECT COUNT(*) AS n FROM scheduled_occurrences WHERE schedule_id='sched_b'"),
   ).toBe(1);
   expect(
     count(db, 'SELECT COUNT(*) AS n FROM session_search_v1 WHERE session_id=?', alpha.sessionId),
@@ -469,9 +441,7 @@ it('removes that session’s generated media bytes and its file in a temp direct
     messages: 1,
     generatedMedia: 1,
     unfinishedRunIds: [],
-    schedules: [{ id: 'sched_a', title: 'Schedule a' }],
   });
-  expect(preview?.schedules.map((item) => item.id)).not.toContain('sched_alpha_gone');
   expect(deleteSessionRecords(db, alpha.sessionId, 1, dir)).toEqual({ ok: true });
   expect(existsSync(media.alpha)).toBe(false);
   expect(existsSync(media.beta)).toBe(true);

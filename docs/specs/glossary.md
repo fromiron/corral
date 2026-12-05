@@ -30,12 +30,10 @@ This is the standard that makes screen text, file names and panel names call one
 | The state of a run waiting for a person's answer | Waiting for you / 응답 대기 | run status `awaiting_user` | 결정 대기, Response needed / 응답 필요, Waiting for your answer / 답변을 기다리고 있습니다, 내 답변 대기, 답을 기다리는 중, 사용자를 기다리는 중 |
 | The action that goes to answer that state | Respond / 응답하기 | conversation notice, run record header, Needs you | Check now / 확인하기, Go to the request / 요청으로 이동 |
 | The collection of reusable teams, templates and resources | Library / 라이브러리 | `/library`, `features/library.md` | 자료실 |
-| The scheduled run screen | Automation / 자동화 | `/schedules`, `ScheduledPage` | 스케줄러 |
 | The state groups of a project's conversations tab | Needs attention / 확인 필요, Review / 검토, In progress / 진행 중, No run yet / 실행 전, Completed / 완료, Cancelled / 취소됨, Empty conversation / 빈 대화 | `sessionGroups` | Task status, To do, In review, Done |
 | The list of conditions under which a conversation's work counts as done | Completion criteria / 완료 기준 | `WorkSession.criteria`, run input `criteria` | Definition of done, 체크리스트, 기준 충족; Criteria / 기준 without a qualifier (as a field name in team settings) |
 | The default name of a new template's and a newly added output step | Final result / 최종 결과. From the second one on, a number is added (Final result 2). The step kind's name is Output, as in the palette | `TeamTemplates.labels.output`, `TeamDraft.wording.labels.output` | Output / 출력 as a default name |
 | The request text given to a team run | Request / 요청 | run input `brief`, `TeamEditor.fields.brief` | Brief, Run brief, 브리프, 지시문, 실행 지시문, 요청서 |
-| An unimplemented flow shown with sample data | Feature preview / 기능 미리보기 | `/preview`, `feature-preview` | 데모 (kept apart from simulated runs) |
 | The view of a project's source folder and Paddocks | Environment / 환경 | project tab `environment` | 작업 환경 설정 |
 | Finding and opening a file by path | Quick open / 빠른 열기 | `quickOpen` | 파일 검색 (kept apart from content search) |
 | A conversation's record of check commands | Checks / 검사 | `verifications` | 검증됨 (reads like a guarantee of passing) |
@@ -75,9 +73,9 @@ This is the standard that makes screen text, file names and panel names call one
 | Picking part of a reply and carrying it in a request | Quote / 인용 | attachment source `reply`, shortcut `reply.quote` | 발췌, 스니펫 |
 | The response in which a person decides whether to continue | Continue? / 계속 여부 | meeting `hold` | 한도 초과 (reads as if it ended) |
 
-The sentences on screen are in the message files of both languages. When the server or core refuses with a code, Studio says it in that code's sentence and never shows the English original as is. Examples: a Corral saved elsewhere, too many requests at once (HTTP 429, "Too many requests at once. Try again in a moment." / "요청이 한꺼번에 너무 많았습니다. 잠시 뒤 다시 시도하세요."), and refusals in the scheduling screen ([Workbench](workbench.md#전역-셸과-화면-틀)).
+The sentences on screen are in the message files of both languages. When the server or core refuses with a code, Studio says it in that code's sentence and never shows the English original as is. Examples: a Corral saved elsewhere, too many requests at once (HTTP 429, "Too many requests at once. Try again in a moment." / "요청이 한꺼번에 너무 많았습니다. 잠시 뒤 다시 시도하세요.").
 
-The display name of the default project uses the same localized value in the schedule picker and the project navigation. The return link of a run comparison points at the project home, the actual destination. A result that did not revert files changed outside after integration explains when they changed and why they were kept.
+The display name of the default project uses the same localized value in project navigation. The return link of a run comparison points at the project home, the actual destination. A result that did not revert files changed outside after integration explains when they changed and why they were kept.
 
 ## File names
 

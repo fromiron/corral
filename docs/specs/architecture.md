@@ -27,7 +27,7 @@ Studio의 화면은 `apps/studio/src/pages/<기능>/` 기능 폴더에 있고, �
 새 파일은 다음 자리에 둔다.
 
 - 한 기능 폴더만 쓰는 파일은 그 폴더에 둔다. 다른 기능이 쓸 것은 입구 파일에서 export한다.
-- 화면(라우트의 화면이거나, 다른 화면이 통째로 그리는 화면)은 자기 기능 폴더를 가지고, 그 `<이름>Page.tsx`가 입구다. 화면은 부품 폴더(`workbench/session/`, `workbench/harness/`, `feature-preview/`)에 두지 않는다.
+- 화면(라우트의 화면이거나, 다른 화면이 통째로 그리는 화면)은 자기 기능 폴더를 가지고, 그 `<이름>Page.tsx`가 입구다. 화면은 부품 폴더(`workbench/session/`, `workbench/harness/`)에 두지 않는다.
 - 두 기능 폴더 이상이 쓰는 파일은 그 부품이 속한 `workbench/`의 폴더에 두고, 맞는 폴더가 없으면 `pages/` 맨 위에 둔다.
 - 테스트는 검사하는 파일과 같은 폴더에 `<파일>.<관점>.test.tsx`로 두고, fixture는 그것을 쓰는 테스트의 폴더에 둔다.
 

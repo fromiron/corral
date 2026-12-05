@@ -591,20 +591,6 @@ export function Palette({
         run: () => navigate({ to: '/library/teams' }),
       },
       {
-        id: 'go:schedules',
-        title: t('automation'),
-        group: t('groups.go'),
-        keywords: ['schedules', 'scheduled', '예약'],
-        run: () => navigate({ to: '/schedules' }),
-      },
-      {
-        id: 'go:preview',
-        title: t('featurePreviews'),
-        group: t('groups.go'),
-        keywords: ['preview', 'sample', '미리보기'],
-        run: () => navigate({ to: '/preview' }),
-      },
-      {
         id: 'go:corrals',
         title: t('goCorrals'),
         group: t('groups.go'),

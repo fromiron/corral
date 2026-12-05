@@ -36,15 +36,6 @@ import type {
   GitSequenceState,
   GitStatus,
   GitWriteCommand,
-  LanguageDocumentChange,
-  LanguageInspect,
-  LanguageInspection,
-  LanguageQuery,
-  LanguageQueryResult,
-  LanguageScope,
-  LanguageSession,
-  LanguageStart,
-  LanguageState,
   MeetingAdoptDecisionRequest,
   MeetingContinueRequest,
   MeetingDecisionVersion,
@@ -135,18 +126,6 @@ export type {
   GitStatus,
   GitStatusEntry,
   GitWriteCommand,
-  LanguageDocumentChange,
-  LanguageInspect,
-  LanguageInspection,
-  LanguageQuery,
-  LanguageQueryResult,
-  LanguageRefactor,
-  LanguageRefactorResult,
-  LanguageRefactorSource,
-  LanguageScope,
-  LanguageSession,
-  LanguageStart,
-  LanguageState,
   ProposedTextFile,
   TaskCandidates,
   TaskStart,
@@ -159,7 +138,6 @@ export type {
   TerminalResize,
   TerminalStreamMessage,
   TerminalView,
-  UnsupportedFileEdit,
   UserGitTarget,
   UserTaskView,
   WorkspaceTarget,
@@ -2277,7 +2255,6 @@ export interface SessionDeletionSummary {
   unfinishedRunIds: string[];
   generatedMedia: number;
   inputImages: number;
-  schedules: { id: string; title: string }[];
   handoffs: {
     commandId: string;
     direction: 'outgoing' | 'incoming';
@@ -2602,44 +2579,6 @@ export class WorkspacesApi {
   reconcileFileEdits(sessionId: string, input: FileEditReconcile): Promise<FileEditOperation> {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/worktree/edit-operations/reconcile`,
-      'POST',
-      input,
-    );
-  }
-  languageState(sessionId: string): Promise<LanguageState> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree/language`);
-  }
-  inspectLanguage(sessionId: string, input: LanguageInspect): Promise<LanguageInspection> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/language/inspect`,
-      'POST',
-      input,
-    );
-  }
-  startLanguage(sessionId: string, input: LanguageStart): Promise<LanguageSession> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/language/start`,
-      'POST',
-      input,
-    );
-  }
-  syncLanguage(sessionId: string, input: LanguageDocumentChange): Promise<LanguageSession> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/language/document`,
-      'POST',
-      input,
-    );
-  }
-  queryLanguage(sessionId: string, input: LanguageQuery): Promise<LanguageQueryResult> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/language/query`,
-      'POST',
-      input,
-    );
-  }
-  stopLanguage(sessionId: string, input: LanguageScope): Promise<{ stopped: true }> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/language/stop`,
       'POST',
       input,
     );

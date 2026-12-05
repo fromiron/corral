@@ -190,7 +190,6 @@ async function render() {
       }),
       stub('/inbox'),
       stub('/library/teams'),
-      stub('/preview/$feature'),
       stub('/sessions/$sessionId'),
     ]),
     history: createMemoryHistory({ initialEntries: ['/projects/alpha'] }),
