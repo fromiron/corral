@@ -39,9 +39,9 @@
 
 ### 그때 파일로 포크
 
-- `POST /runs`의 `forkFrom: { runId, nodeId, files: 'step_start' }`. `sessionId`는 원래 Run의 세션이다. 응답은 새 Run과 함께 새로 연 가지 대화의 `sessionId`를 돌려준다.
+- `POST /runs`의 `forkFrom: { runId, nodeId, files: 'step_start', title }`. `sessionId`는 원래 Run의 세션이고 `title`은 새 가지 대화의 제목이다. 응답은 새 Run과 함께 새로 연 가지 대화의 `sessionId`를 돌려준다.
 - 원래 Run에서 그 단계의 첫 시도가 `start.files`를 갖고, 그 체크포인트의 ref가 기록한 tree로 풀려야 한다. 아니면 `TARGET_NOT_FOUND`로 거절하고 아무것도 만들지 않는다. 그 밖의 조건(끝난 Run, 포크할 수 있는 단계, 팀 버전, 요청과 기준)은 지금 파일로 포크와 같다.
-- 서버는 원래 세션의 서브세션을 하나 열고, 그 Paddock을 기록한 `head`에서 가지를 내어 기록한 tree를 작업 상태로 놓는다. 가지 대화의 제목은 원래 Run의 번호와 단계 이름으로 짓는다. 그 다음 그 서브세션에서 Run을 시작한다. Coordinator는 서버가 확인한 이 묶음(원래 Run, 단계, 서브세션)일 때만 다른 세션의 Run에서 갈라지는 것을 받는다. 그 밖에는 같은 세션 규칙이 그대로다.
+- 서버는 원래 세션의 서브세션을 하나 열고, 그 Paddock을 기록한 `head`에서 가지를 내어 기록한 tree를 작업 상태로 놓는다. 가지 대화의 제목은 요청의 `title`이다(Studio는 원래 Run의 번호와 단계 이름으로 짓는다). 그 다음 그 서브세션에서 Run을 시작한다. Coordinator는 서버가 확인한 이 묶음(원래 Run, 단계, 서브세션)일 때만 다른 세션의 Run에서 갈라지는 것을 받는다. 그 밖에는 같은 세션 규칙이 그대로다.
 - 다시 돌지 않는 단계의 결과는 그 단계가 실제로 받은 것을 복사한다: 포크 단계가 `task_output`으로 읽는 노드는 `start.inputs`에 적힌 버전을 그대로, 포크 단계는 읽지 않고 뒤 단계만 읽는 노드는 지금 파일로 포크의 규칙(마지막 완료 제출)을 따른다. 적힌 버전의 본문이 해제되었고 바인딩이 optional이 아니면 `TARGET_NOT_FOUND`.
 - 같은 commandId와 본문의 재시도는 같은 가지 대화와 같은 Run을 돌려준다. 가지 대화를 연 뒤 Run을 시작하기 전에 끊겼으면 재시도가 그 가지 대화를 이어받아 Run 하나만 시작한다.
 - `run.started`의 `forkedFrom`은 `files: { checkpointId, tree }`를 더 갖는다.
