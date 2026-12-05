@@ -89,7 +89,6 @@ const browserDemo = {
   live: false,
   models: null,
   harnesses: null,
-  vault: null,
   workspaces: null,
   repository: { listProjects: async () => [project] },
   serverVersion: null,
@@ -106,7 +105,6 @@ const LABELS: Partial<Record<SettingsSection, string>> = {
   skills: messages.Resources.skills,
   hooks: messages.Resources.hooks,
   mcp: messages.Resources.mcp,
-  vault: messages.Vault.heading,
 };
 
 it.each(Object.entries(LABELS))(

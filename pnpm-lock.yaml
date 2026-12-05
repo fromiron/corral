@@ -293,9 +293,6 @@ importers:
       '@ff-labs/fff-node':
         specifier: 0.11.0
         version: 0.11.0
-      '@smithy/signature-v4':
-        specifier: 5.7.5
-        version: 5.7.5
       fastify:
         specifier: 5.12.8
         version: 5.12.8

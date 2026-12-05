@@ -23,7 +23,6 @@ import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
 import { RunPage } from './pages/run/RunPage.tsx';
 import { ScheduledPage } from './pages/schedules/ScheduledPage.tsx';
 import { SessionPage } from './pages/session/SessionPage.tsx';
-import { VaultSettingsPage } from './pages/settings/VaultSettingsPage.tsx';
 import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
 import { currentProject, projectOfRun } from './projects.ts';
 import type { StudioServices } from './services.tsx';
@@ -467,16 +466,6 @@ export const mcpSettingsRoute = createRoute({
   component: McpSettingsPage,
 });
 
-export const vaultSettingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings/vault',
-  validateSearch: validateSettingsSearch,
-  beforeLoad: ({ search }) => {
-    throw settingsDialog('vault', search);
-  },
-  component: VaultSettingsPage,
-});
-
 export const modelSettingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings/models',
@@ -536,7 +525,6 @@ export function createStudioRouter(
       editorsRoute.addChildren([newEditorRoute, editorRoute]),
       runRoute,
       modelSettingsRoute,
-      vaultSettingsRoute,
       harnessSettingsRoute,
       personalDefaultsRoute,
       projectDefaultsRoute,

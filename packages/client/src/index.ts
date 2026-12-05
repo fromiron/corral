@@ -100,7 +100,6 @@ import type {
 } from '@corral/contracts';
 import { canonicalJson } from '@corral/core';
 import type { CommandRecovery, StartRecovery } from './recovery.ts';
-import { VaultClient } from './vault-api.ts';
 
 export type {
   ContentSearch,
@@ -197,8 +196,6 @@ export type {
 } from './models-import.ts';
 export type { StartPreviewInput, WorkspacePreview } from './preview.ts';
 export { type CommandRecovery, createStartRecovery, type StartRecovery } from './recovery.ts';
-export type * from './vault.ts';
-export { VaultClient } from './vault-api.ts';
 export type {
   VoiceCall,
   VoiceClient,
@@ -608,12 +605,6 @@ export class RunModesApi {
   }
   async set(key: string, mode: 'mock' | 'live'): Promise<void> {
     await this.http.json('/run-modes', { method: 'PUT', body: JSON.stringify({ key, mode }) });
-  }
-}
-
-export class VaultApi extends VaultClient {
-  constructor(options: HttpOptions) {
-    super(new Http(options));
   }
 }
 

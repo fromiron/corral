@@ -8,7 +8,7 @@ export type Theme = 'system' | 'light' | 'dark';
 export type InterfaceDensity = 'default' | 'compact';
 export interface Preferences {
   version: 1;
-  /** Light or dark; under a named theme, that theme's base (the vault carries only this). */
+  /** Light or dark; under a named theme, that theme's base. */
   theme: Theme;
   /** A named theme (themes/appearance.ts), or null for the kit's own palette. */
   palette: PaletteId | null;

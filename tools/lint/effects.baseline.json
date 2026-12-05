@@ -114,7 +114,6 @@
     "apps/studio/src/pages/settings/DiagnosticsSettingsPage.tsx": 2,
     "apps/studio/src/pages/settings/ProjectToolSettings.tsx": 1,
     "apps/studio/src/pages/settings/ThemeEditor.tsx": 3,
-    "apps/studio/src/pages/settings/VaultSettingsPage.tsx": 2,
     "apps/studio/src/pages/shell/RootLayout.tsx": 8,
     "apps/studio/src/prices.ts": 1,
     "apps/studio/src/workbench/ChatView.tsx": 8,

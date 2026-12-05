@@ -5,7 +5,6 @@ import { HookSettingsPage, SkillSettingsPage } from '../pages/harness/ResourceSe
 import { ModelSettingsPage } from '../pages/models/ModelSettingsPage.tsx';
 import { DiagnosticsSettingsPage } from '../pages/settings/DiagnosticsSettingsPage.tsx';
 import { SettingsPage } from '../pages/settings/SettingsPage.tsx';
-import { VaultSettingsPage } from '../pages/settings/VaultSettingsPage.tsx';
 
 /** The standalone routes and the workbench dialog use the same forms. */
 export function SettingsContent({ section }: { section: string }) {
@@ -24,8 +23,6 @@ export function SettingsContent({ section }: { section: string }) {
       return <HookSettingsPage />;
     case 'mcp':
       return <McpSettingsPage />;
-    case 'vault':
-      return <VaultSettingsPage />;
     case 'diagnostics':
       return <DiagnosticsSettingsPage />;
     case 'workspace':

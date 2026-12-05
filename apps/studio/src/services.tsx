@@ -19,7 +19,6 @@ import {
   type SessionDeletionRequest,
   type SessionDeletionSummary,
   TerminalsApi,
-  VaultApi,
   VoiceApi,
   WorkspacesApi,
 } from '@corral/client';
@@ -115,7 +114,6 @@ export interface StudioServices {
    * window and in a shell without it.
    */
   browser?: import('../../desktop/src/browser-bridge.ts').BrowserBridge | null;
-  vault?: import('@corral/client').VaultClient | null;
 }
 
 const systemClock: Clock = {
@@ -232,7 +230,6 @@ export async function createStudioServices(): Promise<StudioServices> {
       meetingHandoffs: new MeetingHandoffsApi(http),
       terminals: new TerminalsApi(http),
       voice: new VoiceApi(http),
-      vault: new VaultApi(http),
       // A remote host's window keeps its separate preview window and has no browser tab.
       browser: window.corralRemote ? null : (window.corralDesktop?.browser ?? null),
     };

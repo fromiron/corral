@@ -824,6 +824,10 @@ CREATE TABLE IF NOT EXISTS pull_request_watches (
         );
     },
   },
+  {
+    name: '0051_vault_operations_removed',
+    sql: 'DROP TABLE IF EXISTS corral_operations;\nDROP TABLE IF EXISTS schedule_import_operations;',
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

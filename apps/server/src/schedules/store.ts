@@ -10,20 +10,6 @@ export class ScheduleStore {
   atomic<T>(work: () => T): T {
     return this.db.transaction(work).immediate();
   }
-  importOperation(id: string): { hash: string; revision: string } | null {
-    return (
-      (this.db
-        .prepare(
-          'SELECT payload_hash AS hash, revision FROM schedule_import_operations WHERE operation_id=?',
-        )
-        .get(id) as { hash: string; revision: string } | undefined) ?? null
-    );
-  }
-  saveImportOperation(id: string, hash: string, revision: string) {
-    this.db
-      .prepare('INSERT INTO schedule_import_operations VALUES (?, ?, ?)')
-      .run(id, hash, revision);
-  }
   list(): Schedule[] {
     return (
       this.db.prepare('SELECT schedule_json FROM schedules').all() as { schedule_json: string }[]

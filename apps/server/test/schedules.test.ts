@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScheduleService } from '../src/schedules/service.ts';
 import { ScheduleStore } from '../src/schedules/store.ts';
 import { nextScheduleTime } from '../src/schedules/time.ts';
-import { scheduleVaultAdapter } from '../src/schedules/vault.ts';
 
 const roots: string[] = [];
 const closers: (() => void)[] = [];
@@ -226,62 +225,5 @@ describe('schedules', () => {
         '2026-10-20T00:00:00.000Z',
       ),
     ).toBe('2026-10-26T03:15:00.000Z');
-  });
-  it('vault import needs explicit bindings, stays disabled and guards duplicate operations and rollback', async () => {
-    const f = setup();
-    const schedule = await f.service.create(draft);
-    const vault = scheduleVaultAdapter(f.service);
-    const original = await vault.capture();
-    await expect(vault.preview(original.value, {})).rejects.toThrow('explicit local');
-    const preview = await vault.preview(original.value, {
-      [`${schedule.id}:projectId`]: 'default',
-      [`${schedule.id}:sessionId`]: 'session_test',
-    });
-    const first = await vault.apply(preview.value, original.revision, 'vault_one');
-    expect(f.store.get(schedule.id)).toMatchObject({ enabled: false, revision: 2 });
-    expect(await vault.apply(preview.value, original.revision, 'vault_one')).toEqual(first);
-    expect(f.store.get(schedule.id)?.revision).toBe(2);
-    await expect(vault.apply(preview.value, original.revision, 'vault_two')).rejects.toThrow(
-      'changed since',
-    );
-    await vault.restore(original, first.revision, 'restore_one');
-    expect(f.store.get(schedule.id)).toMatchObject({ enabled: true, revision: 3 });
-    expect(f.start).not.toHaveBeenCalled();
-  });
-  it('fresh owner recovers committed import and rollback receipts before the vault journal was updated', async () => {
-    const f = setup();
-    const schedule = await f.service.create(draft);
-    const adapter = scheduleVaultAdapter(f.service);
-    const before = await adapter.capture();
-    const preview = await adapter.preview(before.value, {
-      [`${schedule.id}:projectId`]: 'default',
-      [`${schedule.id}:sessionId`]: 'session_test',
-    });
-    // Commit the domain, then lose the process before any vault journal acknowledgement.
-    const applied = await adapter.apply(preview.value, before.revision, 'gap_apply');
-    f.db.close();
-    const reopened = openDatabase(f.dbPath);
-    closers.push(() => {
-      if (reopened.open) reopened.close();
-    });
-    const fresh = scheduleVaultAdapter(new ScheduleService(new ScheduleStore(reopened), f.deps));
-    expect(await fresh.receipt?.('gap_apply')).toEqual(applied);
-    expect(await fresh.receipt?.('not_committed')).toBeNull();
-    const receipt = await fresh.receipt?.('gap_apply');
-    if (!receipt) throw new Error('Committed owner receipt is required for recovery.');
-    const restored = await fresh.restore(before, receipt.revision, 'gap_restore');
-    reopened.close();
-    const afterRollback = openDatabase(f.dbPath);
-    closers.push(() => afterRollback.close());
-    const final = scheduleVaultAdapter(
-      new ScheduleService(new ScheduleStore(afterRollback), f.deps),
-    );
-    expect(await final.receipt?.('gap_restore')).toEqual(restored);
-    expect(await final.restore(before, receipt.revision, 'gap_restore')).toEqual(restored);
-    expect(new ScheduleStore(afterRollback).get(schedule.id)).toMatchObject({
-      enabled: true,
-      revision: 3,
-    });
-    expect(f.start).not.toHaveBeenCalled();
   });
 });

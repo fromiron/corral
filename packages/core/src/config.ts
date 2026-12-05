@@ -137,17 +137,6 @@ export const WorkspaceConfig = z.strictObject({
       });
     })
     .optional(),
-  /** Internal settings-owner checkpoint; never included in portable model configuration. */
-  modelSettingsOperation: z
-    .strictObject({
-      id: z.string().min(1).max(200),
-      requestHash: z.string().regex(/^[a-f0-9]{64}$/),
-      modelHash: z.string().regex(/^[a-f0-9]{64}$/),
-      beforeHash: z.string().regex(/^[a-f0-9]{64}$/),
-      afterHash: z.string().regex(/^[a-f0-9]{64}$/),
-      resultRevision: z.string().regex(/^[a-f0-9]{64}$/),
-    })
-    .optional(),
   /** Effort routing for automatic reasoning (features/effort-routing.md); absent means Off. */
   decisions: z.strictObject({ effort_routing: EffortRoutingSettings }).optional(),
 });

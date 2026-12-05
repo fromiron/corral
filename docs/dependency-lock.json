@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T08:08:39.364Z",
+  "generatedAt": "2026-12-05T02:09:59.778Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@12.26.0",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -321,23 +321,6 @@
       "usedBy": [
         "@corral/desktop",
         "@corral/studio"
-      ]
-    },
-    {
-      "name": "@smithy/signature-v4",
-      "version": "5.7.5",
-      "license": "Apache-2.0",
-      "integrity": "sha512-WPjdr5oWOk1LArpI4pavu+fSo+/evi0Re1olxGvqwuZopd4gYR1UGCi+Soyn/IjmafqbWs+ZC+3AKxJS3ZpwUg==",
-      "published": "2026-10-29T15:49:12.834Z",
-      "repository": "https://github.com/smithy-lang/smithy-typescript.git",
-      "gitHead": "69fc1e90b9be602b601eccf78d5155e05039a6ed",
-      "engines": {
-        "node": ">=18.0.0"
-      },
-      "peerDependencies": null,
-      "scope": "runtime",
-      "usedBy": [
-        "@corral/server"
       ]
     },
     {
