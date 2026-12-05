@@ -6,12 +6,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { OwnedBrowserLaunch } from './browser-policy.ts';
 
-// Network interception is not an OS sandbox. Targets come only from the host owner.
 const launch = OwnedBrowserLaunch.parse(JSON.parse(readFileSync(process.argv[2]!, 'utf8')));
 const fixture = launch.kind === 'fixture' ? launch.server : undefined;
 if (
   (fixture && (fixture.transport !== 'stdio' || !fixture.browser)) ||
-  (process.platform !== 'linux' && process.platform !== 'win32')
+  !['linux', 'darwin', 'win32'].includes(process.platform)
 )
   throw new Error('local browser backend unavailable');
 const server = fixture?.transport === 'stdio' && fixture.browser ? fixture : undefined;
@@ -68,7 +67,6 @@ try {
           redirect: 'error',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(500)]),
         });
-        // A concrete readiness response, not networkidle or a successful process launch.
         const body = response.body?.getReader();
         let text = '',
           size = 0;
@@ -87,9 +85,7 @@ try {
           ready = true;
           break;
         }
-      } catch {
-        /* Still starting; the deadline and owner cancellation remain authoritative. */
-      }
+      } catch {}
       await delay(50, undefined, { signal: controller.signal });
     }
     if (!ready || controller.signal.aborted) throw new Error('fixture readiness failed');

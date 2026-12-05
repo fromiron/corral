@@ -67,7 +67,7 @@ export function createCorralMcpTransport(
     let command = server.argv[0]!,
       args = server.argv.slice(1);
     if (browser) {
-      if ((process.platform !== 'linux' && process.platform !== 'win32') || !cwd)
+      if (!['linux', 'darwin', 'win32'].includes(process.platform) || !cwd)
         throw new Error('owned browser requires a supported local working copy');
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       if (!lstatSync(directory).isDirectory() || lstatSync(directory).isSymbolicLink())
@@ -113,7 +113,6 @@ export function createCorralMcpTransport(
     if (process.platform === 'win32')
       for (const child of ['appdata', 'localappdata', 'tmp'])
         mkdirSync(join(directory, child), { recursive: true, mode: 0o700 });
-    // Every stdio MCP group is owned, including wrappers and their descendants.
     const nativeOwner =
       process.platform === 'win32'
         ? prepareOwnedWindowsProcess(command, args, { cwd, env: environment })
@@ -203,8 +202,11 @@ export function createCorralMcpTransport(
           }
         } finally {
           await close();
-          // A signaled process can still hold its cwd/stdio handles until the close event.
           await streamsClosed;
+          if (process.platform === 'darwin' && spawnedPid) {
+            await confirmDarwinGroupShutdown(spawnedPid);
+            nativeConfirmed = true;
+          }
           await lease?.reap();
           if (nativeOwner && !ownedPid) await nativeOwner.dispose();
           if (!spawnedPid || nativeConfirmed || (process.platform === 'linux' && lease))
@@ -261,4 +263,21 @@ export function createCorralMcpTransport(
       },
     },
   });
+}
+
+export async function confirmDarwinGroupShutdown(
+  pid: number,
+  signalGroup: (pid: number, signal: 0 | 'SIGKILL') => boolean = process.kill,
+) {
+  try {
+    signalGroup(-pid, 0);
+    signalGroup(-pid, 'SIGKILL');
+    for (let attempt = 0; attempt < 100; attempt++) {
+      signalGroup(-pid, 0);
+      await delay(20);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+  }
+  throw new Error('MCP process cleanup is unconfirmed');
 }
