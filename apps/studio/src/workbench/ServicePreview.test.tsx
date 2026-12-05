@@ -191,7 +191,7 @@ it('미리보기 탭이 열리지 않았다(false) → 시작한 lease를 멈춘
   expect(fixture.workspaces.stopPreview).toHaveBeenCalledWith('session_a', 'lease_svc');
 });
 
-it('브라우저 탭이 없는 데스크톱(원격 호스트의 창)에서는 따로 뜨는 창으로 열고, 이 칸이 사라지면 지금처럼 멈춘다 (반례)', async () => {
+it('브라우저 탭이 없는 데스크톱에서는 따로 뜨는 창으로 열고, 이 칸이 사라지면 지금처럼 멈춘다 (반례)', async () => {
   withCommand();
   fixture.desktop = { openPreview: vi.fn(async () => {}) };
   const { container } = await render('/sessions/session_a?panel=preview');

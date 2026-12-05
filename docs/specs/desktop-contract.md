@@ -18,7 +18,6 @@
 | ABS-10 | 이미지 생성 | 모델 credential store, effect/사용량, Artifacts | 생성 provider operation, 바이너리 버전 |
 | ABS-11 | Markdown 위임 정의 가져오기 | callable Agent, capability link, spawn_subagents | parser, 권한/모델 매핑 preview |
 | ABS-12 | 확장 패키지 | harness package import, 스킬·MCP·신뢰한 확장 | 통합 manifest/review/업데이트·비활성화 |
-| ABS-14 | 원격 Corral 호스트 | 같은 typed API/SSE, 원격 Coordinator | 호스트 등록/인증/transport/namespace |
 
 기존 세션·worktree·검토함·대기열/editQueued·`/`·`@`·명령 팔레트·MCP·내장 스킬·로그인·한국어·체크포인트·ask_user·update_plan은 대체하지 않는다.
 
@@ -164,7 +163,7 @@ flowchart LR
 ### ABS-08 — 예약 실행
 
 - 서버에 `Schedule`과 `ScheduledOccurrence`를 저장한다. 일정에는 timezone, 규칙, 활성 여부, 대상 host/project/session, prompt/ref와 실행 설정 revision, 권한을 둔다.
-- 앱/선택 호스트 서버가 살아 있을 때 실행한다. 화면의 타이머나 Electron renderer가 유일한 scheduler가 되어서는 안 된다.
+- 앱 서버가 살아 있을 때 실행한다. 화면의 타이머나 Electron renderer가 유일한 scheduler가 되어서는 안 된다.
 - 발화 key는 schedule ID + revision + 예정 UTC 시각이다. SQLite unique claim과 안정된 commandId로 중복 poll/창/응답 유실을 흡수한다.
 - 일반 요청의 auto-team·권한·Coordinator 시작 경로를 사용한다. private 메서드를 직접 호출하거나 일정 전용 모델 루프를 만들지 않는다.
 - 기본 제안: 같은 일정 실행 중이면 overlap을 건너뛰고 기록, 앱이 꺼져 있던 구간은 자동 소급 실행하지 않고 놓침으로 표시. 사용자는 “지금 실행”할 수 있다. DST 중복/없는 시각 정책을 UI와 함께 확정한다.
@@ -206,17 +205,6 @@ flowchart LR
 - managed extension 효과는 Coordinator broker 경로만 쓴다. Node 네이티브 코드를 실행시키면서 “직접 fs/net/process를 모두 통제한다”고 주장하지 않는다. 기존 trusted-native는 별도 비격리 신뢰 경계로 표시하고 strict와 섞지 않는다.
 - UI slot은 declarative/격리된 기여부터 시작한다. DB·filesystem 직접 접근을 제공하지 않는다. 임의 renderer JavaScript 실행은 이 계약의 기본 계약이 아니다.
 
-### ABS-14 — 원격 Corral 호스트
-
-목표는 다른 머신의 Corral 서버를 등록하고 같은 API/SSE로 조작하는 것이다. **원격 호스트가 자기 세션·Run·파일·자격 증명의 원본**이다. 로컬은 표시·선택·재연결 상태를 가지며 원격 DB를 로컬 DB와 이중 기록하지 않는다.
-
-- `hostId`를 URL만 아닌 안정된 identity로 둔다. route/cache/command/SSE cursor/preview/알림 키에 포함한다.
-- 첫 transport 제안은 SSH tunnel로 원격 loopback Corral에 연결하는 방식이다. tunnel 생명주기와 bootstrap/auth 교환은 Desktop host manager가 소유한다. 현재 Host/Origin·CSRF 경계를 유지한 채 transport별 endpoint를 검증한다.
-- HTTPS 직접 연결은 인증·TLS·기기 등록/revoke·Origin/CSRF 정책을 갖춘 별도 transport로 설계한다. SSH는 최종 host abstraction의 구현 하나이며, 나중에 호스트 identity/데이터 소유권을 뒤집는 임시 우회가 아니다.
-- 재연결 시 commandId로 receipt를 조회한 뒤 중복 실행을 막고, SSE cursor로 필요한 구간을 복구한다. 연결 끊김이 원격 실행 종료를 뜻하지 않는다.
-- 원격 자격 증명은 해당 호스트에 남긴다. clone/worktree/preview의 “로컬 경로”도 원격 root 기준이다. 로컬 command나 파일로 조용히 fallback하지 않는다.
-- 미지원 서버 버전/capability는 UI에서 이유를 표시한다. 호스트 삭제는 연결 해제와 등록 해제이며 원격 데이터 삭제가 아니다.
-
 ## 7. 호환성과 데이터 migration
 
 | 변경 | 기존 자료 처리 | 새 자료/실패 처리 |
@@ -226,7 +214,6 @@ flowchart LR
 | 동시 실행 | 기존 단일 Run row는 그대로 유효 | durable admission/lease와 복구. 종료 확인 안 된 사본은 writer 재할당 금지 |
 | catalog/import | profile ID/endpoint credential binding 보존 | 저장 revision 충돌 시 preview 재확인. 새 카탈로그가 과거 모델 snapshot을 수정하지 않음 |
 | binary artifact | text artifact/내용 주소/검토 이력 유지 | 타입 구분, byte cap, 불변 저장, partial/orphan 복구 |
-| host | 기존 자료는 명시 local host로 해석 | host별 namespace·credential·cache, 원격 데이터 자동 복제 없음 |
 | schedules | 구자료는 기능 미설정 | schema version, backup. 다운그레이드 불가 schema는 구버전 시작 전 안내 |
 
 각 migration은 빈 DB뿐 아니라 기존 DB 복사본·부분 적용·중단 직후 재시작에서 검증한다. rollback은 새 기능 비활성화와 백업 복원 절차로 정의하고, 새 자료를 구버전이 안전하게 읽는다고 가정하지 않는다.
@@ -249,7 +236,6 @@ flowchart LR
 | ABS-10 | 이미지 생성→버전/검토/export | review-only 생성, 미지원 provider 대체, bytes 없는 성공, 늦은 결과의 사용량 이중 기록 |
 | ABS-11 | 정의 import→callable→spawn | 알 수 없는 도구 조용한 허용, 부모보다 넓은 권한, depth/spawn 우회 |
 | ABS-12 | package review→managed tool→upgrade | 설치만으로 실행, trust 자동 확대, 활성 버전 삭제, 임의 renderer DB 접근 |
-| ABS-14 | 원격 실행→재접속→receipt 복구 | 다른 host command/cursor, localhost fallback, origin/인증 우회 |
 
 검증 단계:
 
@@ -258,7 +244,7 @@ flowchart LR
 3. **Studio E2E:** 기존 `server/files`, `harness-checks`, `harness-resources`, `models`, `reasoning-scope`, `chat-widgets`, `conversation-length` 및 desktop-workbench 흐름을 확장한다. 새 테스트 전용 입구를 만들지 않는다.
 4. **실제 화면:** 인앱 브라우저에서 시작→승인→실행→결과, 좁은 폭, 키보드/IME, 긴 출력과 오류를 확인한다. 같은 사용자 과제, viewport, state로 확인한다.
 5. **OS 앱:** Windows 설치 산출물에서 subprocess tree·파일 잠금·PowerShell 인코딩·tray·업데이트를 확인한다. Linux CI 통과는 Windows/macOS 증거가 아니다.
-6. **외부 capability:** 이미지/remote는 승인된 계정·대상·호출 상한이 있는 opt-in 검증을 따로 한다. 가짜 provider 통과만으로 외부 기능 완료나 품질 향상을 주장하지 않는다.
+6. **외부 capability:** 이미지 생성은 승인된 계정·대상·호출 상한이 있는 opt-in 검증을 따로 한다. 가짜 provider 통과만으로 외부 기능 완료나 품질 향상을 주장하지 않는다.
 
 공통 체크는 변경 범위에 맞는 `pnpm contracts:check`, `pnpm lint`, `pnpm typecheck`, Vitest, Studio Playwright, build다. 새로운 native dependency는 버전·라이선스·공식 지원 플랫폼·Node/Electron ABI·배포 자산을 기록한다.
 
@@ -269,10 +255,10 @@ flowchart LR
 | 위치 | 새 동작 | 지켜야 할 동작 |
 |---|---|---|
 | 컴포저 | 권한 모드·모델/추론 | 다음 요청/현재 Run 적용을 구분, 좁은 화면 메뉴화, draft/IME 보존 |
-| 작업 패널 | 프로세스/preview/생성 이미지 | 현재 run/session/host를 명시, 탭 전환이 취소나 실행 전환을 일으키지 않음 |
-| 사이드바 | 복수 활성 세션·예약/원격 진입 | 탐색과 실행 선택을 구분, 알림은 정확한 승인 대상으로 이동 |
-| 설정 | catalog/import·package·host·키 바인딩 | 저장 범위/미저장 diff/오류/미지원 이유 표시 |
-| Native 메뉴·대화상자 | 앱에서 고른 언어를 따름(선택 전에는 OS 언어), 원격 호스트 창 포함 | 일반 설정은 Native 전용 옵션의 메뉴 위치만 안내하고 원격 화면에 로컬 권한을 노출하지 않음 |
+| 작업 패널 | 프로세스/preview/생성 이미지 | 현재 run/session을 명시, 탭 전환이 취소나 실행 전환을 일으키지 않음 |
+| 사이드바 | 복수 활성 세션·예약 진입 | 탐색과 실행 선택을 구분, 알림은 정확한 승인 대상으로 이동 |
+| 설정 | catalog/import·package·키 바인딩 | 저장 범위/미저장 diff/오류/미지원 이유 표시 |
+| Native 메뉴·대화상자 | 앱에서 고른 언어를 따름(선택 전에는 OS 언어) | 일반 설정은 Native 전용 옵션의 메뉴 위치만 안내 |
 | 프로젝트 | open/clone·지침/메모리 | 연결·신뢰·사본 생성·원본 반영은 서로 다른 단계 |
 
 시스템 알림은 본문·제목·경로 대신 inbox의 종류·세션·Run 식별자만 대상으로 전달한다. 터미널 항목은 터미널 식별자를, 조언 항목은 실행 단위 식별자를 더한다. 발행 당시 창·workspace·origin·sidecar generation이 유지되고 현재 inbox에도 같은 대상이 있을 때만 기존 화면으로 이동한다. 승인/질문은 정확한 Run의 기존 대응 영역, 검토 항목은 해당 세션 검토(조언은 그 Run 기록의 실행 행), 대기열은 세션으로 연결한다. 이동은 SPA 경로를 사용해 문서 store와 미저장 내용을 보존한다. 최초 조회와 같은 대상의 반복 알림을 억제하고, 개수가 같아도 새 대상은 감지한다. 이전 두 인자 알림 호출은 창만 앞으로 가져오는 동작을 유지한다. 알림 클릭은 승인을 대신하지 않는다.

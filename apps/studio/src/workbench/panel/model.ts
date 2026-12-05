@@ -470,7 +470,7 @@ function maximized(state: PanelState, ctx: PanelContext): PanelState {
 
 function entered(event: PanelEvent & { type: 'enter' }, ctx: PanelContext): PanelState {
   const memory = event.memory;
-  // No browser tab where the desktop browser is not (web mode, a remote host's window).
+  // No browser tab where the desktop browser is not (web mode).
   const kept = (memory?.tabs ?? []).filter((tab) => ctx.browser || tab.kind !== 'browser');
   const tabs: OpenTab[] = kept.map((tab, i) => ({
     ...tabOf(tab),

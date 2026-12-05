@@ -1108,11 +1108,7 @@ function Operations({ sessionId }: { sessionId: string }) {
   );
 }
 
-const pendingReviewCommands = createPendingSessionCommands(
-  typeof window !== 'undefined' && window.corralRemote ? window.localStorage : undefined,
-  typeof window !== 'undefined' ? window.corralRemote?.hostId : undefined,
-  'review',
-);
+const pendingReviewCommands = createPendingSessionCommands();
 
 /** At most this many files are read to compare sent comments with the current comparison. */
 const MOVED_RANGE_FILES = 20;

@@ -28,10 +28,7 @@ import type { Delivery } from '../../composerIntent.ts';
 export const newCommandId = () => `cmd_${globalThis.crypto.randomUUID()}`;
 
 // Keep uncertain requests across SPA navigation, never request controllers.
-export const pendingSessionCommands = createPendingSessionCommands(
-  typeof window !== 'undefined' && window.corralRemote ? window.localStorage : undefined,
-  typeof window !== 'undefined' ? window.corralRemote?.hostId : undefined,
-);
+export const pendingSessionCommands = createPendingSessionCommands();
 export type PendingSessionCommands = typeof pendingSessionCommands;
 export type PendingCommand = NonNullable<ReturnType<PendingSessionCommands['get']>>;
 

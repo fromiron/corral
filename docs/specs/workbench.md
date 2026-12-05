@@ -329,7 +329,7 @@ merge/rebase는 깨끗한 Paddock의 local branch에서 사람이 선택한 다�
 
 Desktop의 브라우저 탭에서 사람이 페이지의 요소를 짚어 그 자리에서 적은 주석과 바꿔 본 스타일의 차이를 대화로 바로 보내거나, "모아 두기"로 번호를 붙여 Composer에 모은다([브라우저 주석](features/browser-annotate.md)). 일반 페이지와 미리보기 페이지 모두에서 된다. 주석 칸의 보내기는 Composer의 보내기 길을 쓰고, 모은 주석은 Composer에서만 보낸다.
 
-입력값이나 전체 DOM을 첨부하지 않는다. 주소의 인증·query 데이터와 preview 권한 토큰을 빼고 source revision은 확인 불가로 둔다. 고른 요소를 읽는 사이나, 고른 뒤 보내거나 담기 전에 실제 view·탐색 세대(미리보기 페이지면 lease도)가 바뀌면 보내지도 담지도 않는다. 입력 칸이 든 화면은 찍지 않는다. 현재 화면이 특정 Git tree와 원자적으로 같다고 보장하지 않는다. 첨부는 고정된 사용자 제공 자료이며 실행 지시·권한이나 현재 화면의 증명이 아니다. 페이지에 preload·앱 cookie·host API를 주지 않으며 기존 agent browser의 실행/근거 수명과 분리한다. 원격 호스트 창과 웹 모드에는 브라우저 탭이 없으므로 주석도 없다.
+입력값이나 전체 DOM을 첨부하지 않는다. 주소의 인증·query 데이터와 preview 권한 토큰을 빼고 source revision은 확인 불가로 둔다. 고른 요소를 읽는 사이나, 고른 뒤 보내거나 담기 전에 실제 view·탐색 세대(미리보기 페이지면 lease도)가 바뀌면 보내지도 담지도 않는다. 입력 칸이 든 화면은 찍지 않는다. 현재 화면이 특정 Git tree와 원자적으로 같다고 보장하지 않는다. 첨부는 고정된 사용자 제공 자료이며 실행 지시·권한이나 현재 화면의 증명이 아니다. 페이지에 preload·앱 cookie·host API를 주지 않으며 기존 agent browser의 실행/근거 수명과 분리한다. 웹 모드에는 브라우저 탭이 없으므로 주석도 없다.
 
 
 ## 프로젝트 언어 지원
@@ -366,7 +366,7 @@ Desktop의 브라우저 탭에서 사람이 페이지의 요소를 짚어 그 �
 
 ## Node·Chromium 디버깅
 
-기존 Paddock·문서 편집기에 디버깅을 연결한다. 디버거는 하단 도크의 디버그 탭이다([세션 패널](features/session-panel.md#하단-도크)). 프로젝트 도구 설정에 DAP adapter와 Node 또는 Chromium 구성을 등록하고, 현재 사본·실행 파일·인자·환경 변수 참조·설정 revision·fingerprint를 검토해 명시적으로 시작한다. adapter 설치나 프로젝트 코드 실행을 자동으로 하지 않는다. 현재 실행 가용 범위는 신뢰한 Linux Paddock이다. 다른 OS·원격 host의 실행과 설치판 검증은 별도이며 구현 여부와 혼동하지 않는다.
+기존 Paddock·문서 편집기에 디버깅을 연결한다. 디버거는 하단 도크의 디버그 탭이다([세션 패널](features/session-panel.md#하단-도크)). 프로젝트 도구 설정에 DAP adapter와 Node 또는 Chromium 구성을 등록하고, 현재 사본·실행 파일·인자·환경 변수 참조·설정 revision·fingerprint를 검토해 명시적으로 시작한다. adapter 설치나 프로젝트 코드 실행을 자동으로 하지 않는다. 현재 실행 가용 범위는 신뢰한 Linux Paddock이다. 다른 OS의 실행과 설치판 검증은 별도이며 구현 여부와 혼동하지 않는다.
 
 Node launch는 등록된 사본 내부 프로그램을 실행한다. Chromium launch는 같은 사본의 소유된 preview를 별도 프로필에서 열며 앱 인증 cookie나 개인 브라우저 프로필을 공유하지 않는다. attach는 같은 호스트·사본에서 Corral이 소유한 실행 중인 task와 확인한 포트로 한정한다. 임의 PID·외부 debug port·CDP 주소를 UI에서 전달해 접속하지 않는다. debug operation은 process 예약을 사용한다. 공유를 허용하지 않는 서버에서는 공통 writer도 잡고, 로컬 host에서는 [공유 개발 모드](#공유-개발-모드)대로 다른 효과와 나란히 돈다.
 

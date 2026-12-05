@@ -139,7 +139,6 @@ async function nativeMenu(label: string, checked?: boolean) {
         'Close window to tray': '창을 닫으면 트레이로 숨기기',
         'Also keep awake while paused or awaiting input': '일시정지·응답 대기 중에도 절전 방지',
         Quit: '종료',
-        'Remote hosts…': '원격 호스트…',
       };
       const find = (items: Electron.MenuItem[]): Electron.MenuItem | undefined =>
         items.find(
@@ -351,22 +350,7 @@ try {
   await page.keyboard.press('Control+Shift+k');
   await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
   await closePalette(page);
-  const managerOpened = application.waitForEvent('window');
-  await nativeMenu('Remote hosts…');
-  const manager = await managerOpened;
-  await manager.waitForURL('corral://hosts/');
-  await expect(manager.locator('input[name="sshAlias"]')).toBeVisible();
-  await expect(manager.locator('input[name="bootstrapUrl"]')).toHaveAttribute('type', 'password');
-  mkdirSync(join(desktop, 'release'), { recursive: true });
-  await manager.screenshot({ path: join(desktop, 'release/native-remote-hosts.png') });
-  assert.equal(
-    await manager.evaluate(
-      () => typeof (window as unknown as { corralDesktop?: unknown }).corralDesktop,
-    ),
-    'undefined',
-  );
-  await manager.close();
-  console.log('Native shortcut remap and isolated remote-host manager passed.');
+  console.log('Native shortcut remap passed.');
   await nativeMenu('Close window to tray', true);
   await nativeMenu('Also keep awake while paused or awaiting input', true);
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
@@ -430,7 +414,7 @@ try {
   await waitForQuit(done);
   application = null;
   console.log(
-    'PASS: packaged window, UI request, isolated interactive preview, shortcut remap, remote-host form, persisted history/draft, tray, second-instance restore, restart; no host Node/pnpm.',
+    'PASS: packaged window, UI request, isolated interactive preview, shortcut remap, persisted history/draft, tray, second-instance restore, restart; no host Node/pnpm.',
   );
 } catch (error) {
   failedFlow = true;

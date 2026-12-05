@@ -160,23 +160,3 @@ a fresh in-memory partition under the same lease rules as the preview above. Per
 are Corral's own per-project file in `userData/browser`; a removed project's partition folder is
 deleted at the next start.
 
-**File → Remote hosts…** registers an existing OpenSSH config alias and remote Corral port.
-The same port must be free locally to preserve the server's Host/Origin checks. Supply the
-remote server's bootstrap link for first authentication; it is redeemed in the isolated
-network session and is not saved in the host registry or navigation history. Each registered
-host opens in its own storage partition and has no local desktop preload. Removing it clears
-that local partition, without deleting anything on the remote host.
-
-Only direct key-authenticated SSH hosts with an already verified host key are supported.
-ProxyCommand, ProxyJump, agent forwarding and extra forwarding rules are refused. Disconnecting
-does not cancel remote work. No external host was contacted for implementation verification.
-Remote previews use short-lived server-issued delegation tokens and forward only the owned
-lease's exact loopback port. Tokens renew while the preview is open; expiry, revocation and
-disconnect close the preview. The interactive view uses the same isolated browser policy as
-local previews.
-
-Pending request/command IDs and validated SSE events/cursors are journaled per host and run.
-Reopening a host queries its authoritative receipt before offering an explicit retry; an
-unconfirmed mutation is never automatically resubmitted. Real HTTP response-loss/recreation
-tests cover this path. A successful connection and preview on an actual remote SSH host remain
-unverified because no target host was supplied.
