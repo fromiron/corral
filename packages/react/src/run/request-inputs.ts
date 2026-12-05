@@ -38,10 +38,17 @@ export interface RequestInputs {
   };
   skills: RequestSkill[];
   otherSkills: { count: number; indexBytes: number | null };
-  material: { versions: string[]; otherRefs: number; conversationTurns: number | null };
+  material: {
+    versions: string[];
+    toolResults: { toolCallId: string; name: string }[];
+    texts: number;
+    otherRefs: number;
+    conversationTurns: number | null;
+  };
   corral: { name: string; bytes: number }[];
   size: {
     usage: Pick<ContextUsageSnapshot, 'coverage' | 'completeness' | 'usedTokens' | 'parts'> | null;
+    stage: 'payload' | 'assembled' | null;
     assembledBytes: number | null;
     sentBytes: number | null;
     provider: NormalizedUsage | null;
@@ -58,18 +65,25 @@ const bytesOf = (text: string) => new TextEncoder().encode(text).length;
 
 const OWN_SECTIONS = new Set(['corral_identity', 'corral_step_instruction']);
 
-function usageOf(recorded: Recorded | undefined, payload: Payload | undefined) {
-  if (payload?.contextUsage) return payload.contextUsage;
-  const assembled = recorded?.contextUsage;
+export function requestUsage(
+  assembled: ContextUsageSnapshot | undefined,
+  sent: ContextUsageSnapshot | undefined,
+): { usage: ContextUsageSnapshot; stage: 'payload' | 'assembled' } | null {
+  if (sent) return { usage: sent, stage: 'payload' };
   if (!assembled) return null;
-  return assembled.completeness === 'complete'
-    ? { ...assembled, completeness: 'partial' as const }
-    : assembled;
+  return {
+    usage:
+      assembled.completeness === 'complete' ? { ...assembled, completeness: 'partial' } : assembled,
+    stage: 'assembled',
+  };
 }
 
-const messagesOf = (usage: ReturnType<typeof usageOf>) =>
-  usage?.coverage === 'request' && usage.completeness === 'complete'
-    ? (usage.parts.find((part) => part.category === 'messages')?.tokens ?? null)
+const usageOf = (recorded: Recorded | undefined, payload: Payload | undefined) =>
+  requestUsage(recorded?.contextUsage, payload?.contextUsage);
+
+const messagesOf = (measured: ReturnType<typeof usageOf>) =>
+  measured?.usage.coverage === 'request' && measured.usage.completeness === 'complete'
+    ? (measured.usage.parts.find((part) => part.category === 'messages')?.tokens ?? null)
     : null;
 
 /** docs/specs/features/request-inputs.md */
@@ -87,7 +101,7 @@ export function requestInputs(
   const recorded = new Map<string, Recorded>();
   const payloads = new Map<string, Payload>();
   const prepared: Prepared[] = [];
-  const reads: { name: string; resourceHash: string; after: number }[] = [];
+  const reads: { name: string; resourceHash: string; bodyHash: string; after: number }[] = [];
   for (const event of events) {
     switch (event.type) {
       case 'run.started':
@@ -124,6 +138,7 @@ export function requestInputs(
           reads.push({
             name: event.payload.skillName,
             resourceHash: event.payload.resourceHash,
+            bodyHash: event.payload.bodyHash,
             after: prepared.length,
           });
         break;
@@ -154,6 +169,11 @@ export function requestInputs(
   const skillRefs = ((roleId ? started?.harnesses?.[roleId]?.resources : undefined) ?? []).filter(
     (resource) => resource.kind === 'skill' && resource.skillName,
   );
+  const toolOf = new Map(
+    Object.values(projection?.toolCalls ?? {}).flatMap((tool) =>
+      tool.resultRef ? [[tool.resultRef, tool] as const] : [],
+    ),
+  );
   const firstAt = new Map<string, number>();
   const out: RequestInputs[] = [];
   let last: { record: Recorded; payload: Payload | undefined } | null = null;
@@ -162,23 +182,26 @@ export function requestInputs(
     const record = recorded.get(request.modelCallId);
     const payload = payloads.get(request.modelCallId);
     for (const id of request.directiveIds) if (!firstAt.has(id)) firstAt.set(id, no);
+    const reported = payload?.skills !== undefined;
     const sent = new Map((payload?.skills ?? []).map((skill) => [skill.name, skill]));
-    const read = new Set(
-      reads.filter((item) => item.after < no).map((item) => `${item.name}:${item.resourceHash}`),
+    const read = new Map(
+      reads
+        .filter((item) => item.after < no)
+        .map((item) => [`${item.name}:${item.resourceHash}`, item.bodyHash]),
     );
-    const stateOf = (name: string, hash: string, mode: string | undefined): SkillState =>
-      payload && sent.get(name)?.resourceHash === hash
-        ? 'sent'
-        : read.has(`${name}:${hash}`)
-          ? payload
-            ? 'read_absent'
-            : 'read'
-          : mode === 'explicit'
-            ? 'unlisted'
-            : 'listed';
     const rows = skillRefs.map((resource) => {
       const name = resource.skillName ?? '';
-      const state = stateOf(name, resource.hash, resource.skillMode);
+      const body = sent.get(name)?.resourceHash === resource.hash ? sent.get(name) : undefined;
+      const readHash = read.get(`${name}:${resource.hash}`);
+      const state: SkillState = body
+        ? 'sent'
+        : readHash !== undefined
+          ? reported
+            ? 'read_absent'
+            : 'read'
+          : resource.skillMode === 'explicit'
+            ? 'unlisted'
+            : 'listed';
       return {
         library: resource.library === true,
         skill: {
@@ -186,8 +209,8 @@ export function requestInputs(
           resourceHash: resource.hash,
           entry: resource.entry ?? null,
           state,
-          bytes: state === 'sent' ? (sent.get(name)?.bytes ?? null) : null,
-          bodyHash: state === 'sent' ? (sent.get(name)?.bodyHash ?? null) : null,
+          bytes: body?.bytes ?? null,
+          bodyHash: body?.bodyHash ?? readHash ?? null,
         } satisfies RequestSkill,
       };
     });
@@ -195,7 +218,10 @@ export function requestInputs(
       (row) => !row.library || (row.skill.state !== 'listed' && row.skill.state !== 'unlisted'),
     );
     const before = new Set((last?.payload?.skills ?? []).map((skill) => skill.name));
-    const usage = usageOf(record, payload);
+    const measured = usageOf(record, payload);
+    const usage = measured?.usage;
+    const refs = request.inputArtifactVersionIds;
+    const known = (id: string) => !!projection?.artifacts[id] || toolOf.has(id);
     const section = (name: string) => record?.sections.find((item) => item.name === name);
     const hashes = (value: Recorded) =>
       new Map(value.sections.map((item) => [item.name, item.hash]));
@@ -207,7 +233,7 @@ export function requestInputs(
         (name) => then.get(name) !== now.get(name),
       );
     };
-    const messages = messagesOf(usage);
+    const messages = messagesOf(measured);
     const earlier = last ? messagesOf(usageOf(last.record, last.payload)) : null;
     out.push({
       modelCallId: request.modelCallId,
@@ -248,9 +274,13 @@ export function requestInputs(
             ?.bytes ?? null,
       },
       material: {
-        versions: request.inputArtifactVersionIds.filter((id) => !!projection?.artifacts[id]),
-        otherRefs: request.inputArtifactVersionIds.filter((id) => !projection?.artifacts[id])
-          .length,
+        versions: refs.filter((id) => !!projection?.artifacts[id]),
+        toolResults: refs.flatMap((id) => {
+          const tool = toolOf.get(id);
+          return tool ? [{ toolCallId: tool.toolCallId, name: tool.name }] : [];
+        }),
+        texts: refs.filter((id) => !known(id) && id.startsWith('source_')).length,
+        otherRefs: refs.filter((id) => !known(id) && !id.startsWith('source_')).length,
         conversationTurns:
           readsBrief && started?.conversation ? started.conversation.turns.length : null,
       },
@@ -271,6 +301,7 @@ export function requestInputs(
               parts: usage.parts,
             }
           : null,
+        stage: measured?.stage ?? null,
         assembledBytes: record?.contextBytes ?? null,
         sentBytes: payload?.payloadBytes ?? null,
         provider: projection?.modelCalls[request.modelCallId]?.usage ?? null,

@@ -1,5 +1,6 @@
-import { ModelProfileSnapshot, type RunEvent } from '@corral/contracts';
+import { type ContextUsageSnapshot, ModelProfileSnapshot, type RunEvent } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
+import { requestUsage } from '@corral/react';
 import type { ContextCall, ExecutionFact } from './selectors.ts';
 
 export function contextCalls(
@@ -9,27 +10,10 @@ export function contextCalls(
   executions: ExecutionFact[],
 ): ContextCall[] {
   if (!modelCalls || !modelProfiles) return [];
-  const payloadSnapshot = new Map<
-    string,
-    {
-      coverage: 'messages' | 'request';
-      completeness: ContextCall['completeness'];
-      usedTokens: number | null;
-      parts: ContextCall['parts'];
-      method: string;
-    }
-  >();
-  for (const event of events) {
-    if (event.type !== 'model.payload_recorded' || !event.payload.contextUsage) continue;
-    const usage = event.payload.contextUsage;
-    payloadSnapshot.set(event.payload.modelCallId, {
-      coverage: usage.coverage,
-      completeness: usage.completeness,
-      usedTokens: usage.usedTokens ?? null,
-      parts: usage.parts,
-      method: usage.method,
-    });
-  }
+  const sentUsage = new Map<string, ContextUsageSnapshot>();
+  for (const event of events)
+    if (event.type === 'model.payload_recorded' && event.payload.contextUsage)
+      sentUsage.set(event.payload.modelCallId, event.payload.contextUsage);
   const calls: ContextCall[] = [];
   const nodeModels = new Map<string, ModelProfileSnapshot>();
   const patchModels = new Map<string, ModelProfileSnapshot>();
@@ -64,20 +48,11 @@ export function contextCalls(
     const activatedModel = executionModels.get(call.executionId);
     const model =
       activatedModel?.profile === call.profile ? activatedModel : modelProfiles[call.profile];
-    const recorded = event.payload.contextUsage;
-    const finalPayload = payloadSnapshot.get(event.payload.modelCallId);
-    const usage =
-      finalPayload ??
-      (recorded
-        ? {
-            coverage: recorded.coverage,
-            completeness:
-              recorded.completeness === 'complete' ? ('partial' as const) : recorded.completeness,
-            usedTokens: recorded.usedTokens ?? null,
-            parts: recorded.parts,
-            method: recorded.method,
-          }
-        : null);
+    const measured = requestUsage(
+      event.payload.contextUsage,
+      sentUsage.get(event.payload.modelCallId),
+    );
+    const usage = measured?.usage;
     calls.push({
       modelCallId: event.payload.modelCallId,
       executionId: call.executionId,
@@ -97,7 +72,7 @@ export function contextCalls(
       parts: usage?.parts ?? [],
       windowTokens: model?.contextPolicy?.contextWindow ?? model?.contextWindow ?? null,
       reserveTokens: model?.contextPolicy?.reserveTokens ?? null,
-      measurementStage: finalPayload ? 'payload' : recorded ? 'assembled' : 'legacy',
+      measurementStage: measured?.stage ?? 'legacy',
       providerInput: call.usage?.inputTokens ?? null,
       providerCacheRead: call.usage?.cachedInputTokens ?? null,
       providerOutput: call.usage?.outputTokens ?? null,

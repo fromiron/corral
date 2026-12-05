@@ -105,7 +105,7 @@ function request(
     refs?: string[];
     state?: string;
     messages?: number;
-    sent?: { name: string }[] | null;
+    sent?: { name: string }[] | null | 'unreported';
     record?: boolean;
   } = {},
 ) {
@@ -150,12 +150,16 @@ function request(
         payloadHash: h('e'),
         payloadBytes: 4100,
         contextUsage: usage(options.messages ?? 100),
-        skills: (options.sent ?? []).map(({ name }) => ({
-          name,
-          resourceHash: h(name.slice(-1)),
-          bodyHash: h('f'),
-          bytes: 512,
-        })),
+        ...(options.sent === 'unreported'
+          ? {}
+          : {
+              skills: (options.sent ?? []).map(({ name }) => ({
+                name,
+                resourceHash: h(name.slice(-1)),
+                bodyHash: h('f'),
+                bytes: 512,
+              })),
+            }),
       }),
     );
   return events;
@@ -163,6 +167,7 @@ function request(
 
 const projection = {
   artifacts: { artv_1: { artifactVersionId: 'artv_1', name: 'draft', version: 2 } },
+  toolCalls: { t9: { toolCallId: 't9', name: 'read_file', resultRef: 'result_tool_1' } },
   modelCalls: {},
 } as unknown as RunProjection;
 
@@ -257,8 +262,33 @@ describe('requestInputs', () => {
     const two = requestInputs(events, projection, definition, 'exec_1')[1];
     expect(two?.sent).toBe(false);
     expect(two?.skills.map((s) => s.state)).toEqual(['listed', 'read', 'listed']);
+    expect(two?.skills[1]?.bodyHash).toBe(h('f'));
     expect(two?.size.sentBytes).toBeNull();
-    expect(two?.size.usage?.completeness).toBe('partial');
+    expect(two?.size).toMatchObject({ stage: 'assembled', usage: { completeness: 'partial' } });
+    const silent = requestInputs(
+      [...events.slice(0, -2), ...request('call_2', { sent: 'unreported' })],
+      projection,
+      definition,
+      'exec_1',
+    )[1];
+    expect(silent?.sent).toBe(true);
+    expect(silent?.skills.map((s) => s.state)).toEqual(['listed', 'read', 'listed']);
+  });
+
+  it('keeps a skill that only a named call uses off the list until a request carries its body', () => {
+    const run = ev('run.started', {
+      criteriaVersionId: 'crit_1',
+      harnesses: { writer: { resources: [skill('skill-e', { skillMode: 'explicit' })] } },
+    });
+    const events = [
+      run,
+      created(),
+      ...request('call_1'),
+      ...request('call_2', { sent: [{ name: 'skill-e' }] }),
+    ];
+    const [one, two] = requestInputs(events, projection, definition, 'exec_1');
+    expect(one?.skills.map((s) => s.state)).toEqual(['unlisted']);
+    expect(two?.skills.map((s) => s.state)).toEqual(['sent']);
   });
 
   it('gives a request without a composition record nothing to open, and fills it from no other request', () => {
@@ -305,12 +335,18 @@ describe('requestInputs', () => {
     expect(one?.instructions.role).toEqual({ text: 'Write plainly.', bytes: 14 });
     expect(one?.instructions.step).toEqual({ text: 'Only the summary.', bytes: 17 });
     expect(one?.instructions.criteria).toEqual({ lines: ['Names its sources.'], changed: false });
-    expect(one?.material).toEqual({ versions: ['artv_1'], otherRefs: 2, conversationTurns: 1 });
+    expect(one?.material).toEqual({
+      versions: ['artv_1'],
+      toolResults: [{ toolCallId: 't9', name: 'read_file' }],
+      texts: 1,
+      otherRefs: 0,
+      conversationTurns: 1,
+    });
     expect(one?.corral).toEqual([
       { name: 'corral_safety', bytes: 300 },
       { name: 'corral_state', bytes: 900 },
     ]);
-    expect(one?.size).toMatchObject({ assembledBytes: 4000, sentBytes: 4100 });
+    expect(one?.size).toMatchObject({ stage: 'payload', assembledBytes: 4000, sentBytes: 4100 });
     expect(one?.size.usage).toMatchObject({
       coverage: 'request',
       completeness: 'complete',
