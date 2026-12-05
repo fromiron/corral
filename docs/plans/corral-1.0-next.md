@@ -27,10 +27,10 @@
 |---|---|---|---|
 | **Pre-Flight** | 기준 브랜치·오너 결정 확인 · 이전 계획 통합 | 기준선 멀티파일 PR 2건 실측 | 기준선 미측정 |
 | **Sprint 0** | 삭제 스윕 · 헌장/용어 1회 개정 · 4번째 `PermissionMode` · Auto-Paddock(접수 시점) · 브라우저 사전 진단 · ACP 읽기 스파이크 · macOS 서명 착수 | 삭제/개정 후 `release:gate` 통과 + ACP 읽기 스파이크 보고서 | 완료(2026-12-06, macOS 실기기 서명 트랙 제외) |
-| **Sprint 1A** | 8단계 공방 루프 완결 · 증거 계약 고정 · Proof Brief v1(`criteria_matrix`, `checks_compare`, `visual_compare`) · 임시 사본 Base/Head 페어 캡처 · PR 증빙 확장 | UI 1건 + 백엔드 1건 + 의도적 검사 실패 1건 = PR 3건 1분 판정 검증 | 진행 중(백엔드·계약·리팩터링 통합 완료) |
-| **Sprint 1B** | 챗뷰 & 브리프 시각화 확장(`Recharts` + `Mermaid` 호스트 검증 클릭) · 탑재 스킬 2종(`corral-visual-blocks`, `corral-review-brief`) | 챗뷰 탐색 차트 + 리팩터링 구조 도식 PR 실검증 | 진행 중 |
-| **Sprint 2** | Meeting Blind 동시 응답 + 코드 읽기 도구(출판 가드 해제 포함) · Typed 화이트보드 · `MeetingDecisionVersion` 하위 호환 확장 · 결정적 로컬 Plan 컴파일러 · Brief↔회의 카드 역링크 | 논쟁적 멀티파일 PR 2건을 `회의 → 보드 채택 → 실행 → Proof Brief`까지 재입력 없이 완주 + 구 SQLite 열기/재실행 호환 테스트 | 진행 중(백엔드·리팩터링 진행 중) |
-| **Sprint 3** | Tier 2 분리 오리진 격리 HTML 캔버스 · 외부 ACP 1종 통합(기본 읽기 전용 반증, 쓰기는 별도 스파이크 게이트) · 9단계 버전드 리플레이 내보내기 · 0-key 샘플 온보딩 | 패키징 앱 CSP/네비게이션/IPC 탈출 테스트 통과 + ACP 포함 PR 2건 + 외부인 리플레이 열람 | 시작 전 |
+| **Sprint 1A** | 8단계 공방 루프 완결 · 증거 계약 고정 · Proof Brief v1(`criteria_matrix`, `checks_compare`, `visual_compare`) · 임시 사본 Base/Head 페어 캡처 · PR 증빙 확장 | UI 1건 + 백엔드 1건 + 의도적 검사 실패 1건 = PR 3건 1분 판정 검증 | 진행 중(백엔드·8단계 UI 통합 완료, Brief UI 진행 중) |
+| **Sprint 1B** | 챗뷰 & 브리프 시각화 확장(`Recharts` + `Mermaid` 호스트 검증 클릭) · 탑재 스킬 2종(`corral-visual-blocks`, `corral-review-brief`) | 챗뷰 탐색 차트 + 리팩터링 구조 도식 PR 실검증 | 진행 중(컴포넌트·스킬 통합 완료, Studio 배선 대기) |
+| **Sprint 2** | Meeting Blind 동시 응답 + 코드 읽기 도구(출판 가드 해제 포함) · Typed 화이트보드 · `MeetingDecisionVersion` 하위 호환 확장 · 결정적 로컬 Plan 컴파일러 · Brief↔회의 카드 역링크 | 논쟁적 멀티파일 PR 2건을 `회의 → 보드 채택 → 실행 → Proof Brief`까지 재입력 없이 완주 + 구 SQLite 열기/재실행 호환 테스트 | 진행 중(백엔드 통합 완료, UI 진행 중) |
+| **Sprint 3** | Tier 2 분리 오리진 격리 HTML 캔버스 · 외부 ACP 1종 통합(기본 읽기 전용 반증, 쓰기는 별도 스파이크 게이트) · 9단계 버전드 리플레이 내보내기 · 0-key 샘플 온보딩 | 패키징 앱 CSP/네비게이션/IPC 탈출 테스트 통과 + ACP 포함 PR 2건 + 외부인 리플레이 열람 | 진행 중(백엔드·패키징 보안 11항목 검증 통합 완료, UI 배선 대기) |
 | **Sprint 4** | 내부 PR 누적 10건 완주(`lsp_query` Kill Test 판정) · macOS arm64 서명/자동업데이트 릴리스 · 외부 메인테이너 5명 파일럿 | 5명 중 ≥3명 2번째 PR 자발 재사용 · 범위 명확 PR 판정 중앙값 1분대 · 의도적 낡은/누락 증빙 100% 탐지 | 시작 전 |
 
 ---
