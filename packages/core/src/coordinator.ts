@@ -1,4 +1,4 @@
-import type { McpChallenge } from '@corral/contracts';
+import type { McpChallenge, StepStart } from '@corral/contracts';
 import {
   type AdvisorReviewRequest,
   type AgentAdapter,
@@ -336,6 +336,7 @@ export interface FileTools {
   runStartFiles?(runId: string): RuntimeFiles | null;
   /** null when the run works in a folder that file checkpoints do not cover. */
   captureRuntimeFiles?(runId: string, checkpointId: string): Promise<RuntimeFiles | null>;
+  captureStepStart?(runId: string, checkpointId: string): Promise<StepStart['files']>;
   verifyRuntimeFiles?(runId: string, reference: RuntimeFiles): Promise<boolean>;
   available(runId: string): boolean;
   pinCriteria?(runId: string, files: ReviewRecipeRevision['criteriaFiles']): Promise<void>;
@@ -873,6 +874,7 @@ interface ExecutionSpec {
   role?: import('@corral/contracts').AgentRole;
   /** The exact inputs of this attempt (a retry reuses its predecessor's); bindings are skipped. */
   inputs?: ResolvedInput[];
+  startFiles?: StepStart['files'];
 }
 
 interface PreparedExecution {
@@ -5860,6 +5862,13 @@ export class Coordinator {
     const node = run.snapshot.definition.nodes.find((n) => n.id === nodeId);
     const retries =
       node?.type === 'agent' && node.invocation !== 'observer' ? (node.retry?.maxAttempts ?? 0) : 0;
+    const records = this.recordsStart(run, nodeId, iterationId);
+    let startFiles: StepStart['files'] = null;
+    if (records && this.files?.captureStepStart && this.files.available(run.runId)) {
+      startFiles = await this.stepStartFiles(run);
+      await this.boundary(run);
+      if (request.dropped()) return stopped;
+    }
     let prepared = this.prepareExecution(run, {
       nodeId,
       iterationId,
@@ -5867,6 +5876,7 @@ export class Coordinator {
       depth: 0,
       assignment: { kind: 'scheduled' },
       given: this.stepErrorFor(run, nodeId, iterationId),
+      ...(records ? { startFiles } : {}),
     });
     for (;;) {
       this.commit(run, prepared.drafts);
@@ -5900,6 +5910,41 @@ export class Coordinator {
         ],
       });
     }
+  }
+
+  private recordsStart(run: LiveRun, nodeId: string, iterationId: string | null): boolean {
+    const node = run.snapshot.definition.nodes.find((n) => n.id === nodeId);
+    return (
+      iterationId === null &&
+      node?.type === 'agent' &&
+      node.invocation === 'scheduled' &&
+      run.plan.steps[nodeId]?.kind === 'agent' &&
+      !('error' in forkSteps(run.snapshot.definition, run.plan, nodeId))
+    );
+  }
+
+  private stepStartFiles(run: LiveRun): Promise<StepStart['files']> {
+    const capture = this.files?.captureStepStart;
+    const checkpointId = `step_${this.ids.next('context_snapshot')}`;
+    return new Promise((resolve) => {
+      let done = false;
+      const settle = (files: StepStart['files']) => {
+        if (done) return;
+        done = true;
+        stopTimer();
+        run.boundaryWaiters.delete(onCancel);
+        resolve(files);
+      };
+      const onCancel = () => {
+        if (run.stop.aborted) settle(null);
+        else if (!done) run.boundaryWaiters.add(onCancel);
+      };
+      const stopTimer = this.timers.after(5_000, () => settle(null));
+      run.boundaryWaiters.add(onCancel);
+      Promise.resolve()
+        .then(() => capture?.call(this.files, run.runId, checkpointId) ?? null)
+        .then(settle, () => settle(null));
+    });
   }
 
   /**
@@ -6219,6 +6264,9 @@ export class Coordinator {
           configRevision: patch?.revision ?? run.projection.controlRevision,
           criteriaVersionId: run.criteriaVersionId,
           ...(spec.assignment.kind === 'advisor' ? { advisor: true as const } : {}),
+          ...(spec.startFiles !== undefined
+            ? { start: { inputs: receivedInputs(bindings, input.inputs), files: spec.startFiles } }
+            : {}),
         },
       },
       {
@@ -12081,4 +12129,29 @@ function deepFreeze<T>(value: T): T {
 export function recordedIntent(proposal: ToolProposal, withheld: boolean): string | undefined {
   const text = withheld ? '' : proposal.intent?.replace(/\s+/g, ' ').trim();
   return text ? Array.from(text).slice(0, 200).join('') : undefined;
+}
+
+function receivedInputs(bindings: InputBinding[], inputs: ResolvedInput[]): StepStart['inputs'] {
+  return bindings.map((binding) => ({
+    name: binding.name,
+    kind: binding.kind,
+    ...(binding.sourceNodeId ? { sourceNodeId: binding.sourceNodeId } : {}),
+    artifactVersionIds:
+      binding.kind === 'run_input'
+        ? []
+        : inputs.flatMap((input) =>
+            input.name === binding.name && input.kind === binding.kind && input.artifactVersionId
+              ? [input.artifactVersionId]
+              : [],
+          ),
+  }));
+}
+
+export function stepStartOf(
+  projection: RunProjection,
+  nodeId: string | undefined,
+): StepStart | null {
+  const [first] = projection.nodeExecutions[nodeId ?? ''] ?? [];
+  const execution = first ? projection.executions[first] : undefined;
+  return execution?.attemptNo === 1 && execution.start ? execution.start : null;
 }

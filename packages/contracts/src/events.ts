@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { TextAttachments } from './attachments.ts';
 import { AutoRoute } from './auto-team.ts';
 import { AdviceSeverity, CancelScope, ForkFrom, StartFrom } from './commands.ts';
-import { ItemRef, OutputContract, RunLimits } from './definition.ts';
+import { InputBindingKind, ItemRef, OutputContract, RunLimits } from './definition.ts';
 import { ErrorCode } from './errors.ts';
 import {
   CompactionReport,
@@ -20,7 +20,7 @@ import { MeetingRunOrigin } from './meeting.ts';
 import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
-import { ResumedFrom, RuntimeCheckpointRecord } from './runtime-checkpoints.ts';
+import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-checkpoints.ts';
 import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
 import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
 
@@ -109,6 +109,7 @@ export const RunStarted = event(
     /** The finished run and step this run forked from, and the results copied from it. */
     forkedFrom: ForkFrom.extend({
       carried: z.array(z.strictObject({ nodeId: Identifier, artifactVersionIds: Ids })).max(200),
+      files: RuntimeFiles.pick({ checkpointId: true, tree: true }).optional(),
     }).optional(),
     /** The session turns this run carries as conversation. */
     conversation: ContinuedConversation.optional(),
@@ -131,6 +132,20 @@ export const RunInterrupted = event(
 );
 
 // ── executions and tasks ─────────────────────────────────────────────────────
+export const StepStart = z.strictObject({
+  inputs: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1),
+        kind: InputBindingKind,
+        sourceNodeId: Identifier.optional(),
+        artifactVersionIds: Ids,
+      }),
+    )
+    .max(200),
+  files: RuntimeFiles.extend({ head: z.string().regex(/^[a-f0-9]{40,64}$/) }).nullable(),
+});
+export type StepStart = z.infer<typeof StepStart>;
 export const ExecutionCreated = event(
   'execution.created',
   z.strictObject({
@@ -148,6 +163,7 @@ export const ExecutionCreated = event(
     criteriaVersionId: Identifier.optional(),
     /** An advisor's execution (features/advisor.md): it watches and does no work of the run. */
     advisor: z.literal(true).optional(),
+    start: StepStart.optional(),
   }),
 );
 export const ExecutionStateChanged = event(

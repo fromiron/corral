@@ -55,6 +55,7 @@ export const CheckpointManifest = z
       'before_restore',
       'hunk_proposal',
       'runtime',
+      'step_start',
     ]),
     label: z.string().max(120),
     tree: Tree,

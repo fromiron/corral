@@ -15,6 +15,7 @@ import type {
   RunEvent,
   RunLimits,
   RunStatus,
+  StepStart,
   TaskStatus,
   TextAttachment,
   WaitingOn,
@@ -48,6 +49,7 @@ export interface ExecutionView {
   modelCallIds: string[];
   error: string | null;
   usageLimit?: { resetAt: string; failedAt?: string };
+  start?: StepStart;
 }
 
 export interface TaskView {
@@ -1021,6 +1023,7 @@ function executionCreated(p: RunProjection, event: EventOf<'execution.created'>)
     previousExecutionId: event.payload.previousExecutionId ?? null,
     ...(event.payload.item ? { item: event.payload.item } : {}),
     ...(event.payload.advisor ? { advisor: true as const } : {}),
+    ...(event.payload.start ? { start: event.payload.start } : {}),
     depth,
     iterationId,
     modelProfile: event.payload.modelProfile,

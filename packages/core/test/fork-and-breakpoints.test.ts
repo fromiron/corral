@@ -6,6 +6,7 @@ import {
   CorralDefinition as Definition,
   type RunCommand,
   type RunEvent,
+  type StepStart,
 } from '@corral/contracts';
 import {
   collaborationCorral,
@@ -15,11 +16,12 @@ import {
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import {
   Coordinator,
   type DecisionPolicy,
+  type FileTools,
   InMemoryRunStore,
   InProcessTransport,
   type RunProjection,
@@ -40,7 +42,14 @@ const commandId = () => `cmd_fb_${++commandNo}`;
  * A runtime with saved teams by `corralId@revision`. Agents named in `held` wait at their gate;
  * every started execution is recorded with the inputs it received.
  */
-function runtime(options: { held?: Record<string, Gate>; decisions?: DecisionPolicy } = {}) {
+function runtime(
+  options: {
+    held?: Record<string, Gate>;
+    decisions?: DecisionPolicy;
+    files?: FileTools;
+    script?: ConstructorParameters<typeof ScriptedAgentAdapter>[0]['script'];
+  } = {},
+) {
   const saved = new Map<string, CorralDefinition>();
   const store = new InMemoryRunStore();
   const started: { runId: string; input: AgentStartInput }[] = [];
@@ -53,9 +62,11 @@ function runtime(options: { held?: Record<string, Gate>; decisions?: DecisionPol
     ids: new SequentialIdFactory(),
     corrals: { getDefinition: (id, revision) => saved.get(`${id}@${revision}`) ?? null },
     ...(options.decisions ? { decisions: options.decisions } : {}),
+    ...(options.files ? { files: options.files } : {}),
     agents: new ScriptedAgentAdapter({
       turns: 1,
       appendNotes: false,
+      ...(options.script ? { script: options.script } : {}),
       beforeReply: async (_turn, input) => {
         started.push({ runId: input.runId, input });
         for (const waiter of [...waiters])
@@ -109,6 +120,7 @@ function runtime(options: { held?: Record<string, Gate>; decisions?: DecisionPol
       ...command,
     } as RunCommand);
   return {
+    clock,
     coordinator,
     transport,
     store,
@@ -673,3 +685,158 @@ function looped(): CorralDefinition {
     ],
   );
 }
+
+// docs/specs/features/fork-and-breakpoints.md, 단계 시작 기록 and 그때 파일로 포크.
+const TREE = 'a'.repeat(40);
+const HEAD = 'b'.repeat(40);
+const MANIFEST = 'c'.repeat(64);
+
+/** A Paddock whose step-start capture is `capture`, by default an immediate record. */
+function paddock(
+  capture: (checkpointId: string) => Promise<StepStart['files']> = async (checkpointId) => ({
+    checkpointId,
+    manifestHash: MANIFEST,
+    tree: TREE,
+    head: HEAD,
+  }),
+) {
+  const captured: string[] = [];
+  const files: FileTools = {
+    available: () => true,
+    execute: async () => {
+      throw new Error('no file tools here');
+    },
+    captureStepStart: (_runId, checkpointId) => {
+      captured.push(checkpointId);
+      return capture(checkpointId);
+    },
+  };
+  return { files, captured };
+}
+
+const created = (events: RunEvent[]) =>
+  events.flatMap((e) => (e.type === 'execution.created' ? [e.payload] : []));
+
+describe('step start record', () => {
+  it('records on each top-level step the inputs it received and the files it started with', async () => {
+    const p = paddock();
+    const r = runtime({ files: p.files });
+    r.save('abc', 1, abc());
+    const runId = await r.run('abc', 1);
+    const done = await r.wait(runId, finished);
+    expect(done.status).toBe('succeeded');
+    const starts = Object.fromEntries(created(r.events(runId)).map((c) => [c.nodeId, c.start]));
+    expect(starts.a).toEqual({
+      inputs: [{ name: 'brief', kind: 'run_input', artifactVersionIds: [] }],
+      files: { checkpointId: p.captured[0], manifestHash: MANIFEST, tree: TREE, head: HEAD },
+    });
+    const received = r.inputOf(runId, 'b')?.inputs.find((i) => i.name === 'previous');
+    expect(received?.artifactVersionId).toBeTruthy();
+    expect(starts.b).toEqual({
+      inputs: [
+        {
+          name: 'previous',
+          kind: 'task_output',
+          sourceNodeId: 'a',
+          artifactVersionIds: [received?.artifactVersionId],
+        },
+      ],
+      files: { checkpointId: p.captured[1], manifestHash: MANIFEST, tree: TREE, head: HEAD },
+    });
+    expect(new Set(p.captured).size).toBe(3);
+    const [b] = done.nodeExecutions.b ?? [];
+    expect(done.executions[b ?? '']?.start).toEqual(starts.b);
+  });
+
+  it('a step without a Paddock still records its inputs, with files null', async () => {
+    const r = runtime();
+    r.save('abc', 1, abc());
+    const runId = await r.run('abc', 1);
+    expect((await r.wait(runId, finished)).status).toBe('succeeded');
+    const starts = created(r.events(runId)).map((c) => c.start?.files);
+    expect(starts).toEqual([null, null, null]);
+  });
+
+  it('gives no record to a retry, a Loop round, a parallel branch or a callable Agent', async () => {
+    const p = paddock();
+    const retried = linearCorral(['r'], 'retried');
+    const [first] = retried.nodes;
+    if (first?.type !== 'agent' || first.invocation === 'observer') throw new Error('no agent');
+    first.retry = { maxAttempts: 1 };
+    const r = runtime({
+      files: p.files,
+      decisions: { decide: async () => 'pass' },
+      script: async (input) =>
+        input.nodeId === 'r' && input.attemptNo === 1
+          ? { outcome: 'failed', error: 'Try again.' }
+          : null,
+    });
+    r.save('retried', 1, retried);
+    r.save('looped', 1, looped());
+    r.save('fan', 1, fanOut());
+    r.save('collab', 1, collaborationCorral('collab'));
+    const recorded = async (corralId: string) => {
+      const runId = await r.run(corralId, 1, { sessionId: `session_${corralId}` });
+      expect((await r.wait(runId, finished)).status).toBe('succeeded');
+      return created(r.events(runId)).map(
+        (c) => [c.nodeId, c.attemptNo, c.start !== undefined] as const,
+      );
+    };
+    expect(await recorded('retried')).toEqual([
+      ['r', 1, true],
+      ['r', 2, false],
+    ]);
+    const loop = await recorded('looped');
+    expect(loop.some(([node]) => node === 'w')).toBe(true);
+    expect(loop.filter(([, , has]) => has).map(([node]) => node)).toEqual(['start']);
+    const fan = await recorded('fan');
+    expect(fan.some(([node]) => node === 'x')).toBe(true);
+    expect(fan.filter(([, , has]) => has).map(([node]) => node)).toEqual(['p', 'm']);
+    const callables = collaborationCorral('collab').nodes.flatMap((n) =>
+      n.type === 'agent' && n.invocation === 'callable' ? [n.id] : [],
+    );
+    const collab = await recorded('collab');
+    expect(collab.some(([node]) => callables.includes(node))).toBe(true);
+    expect(collab.filter(([node, , has]) => has && callables.includes(node))).toEqual([]);
+  });
+
+  it('starts the step with files null when the capture fails', async () => {
+    const p = paddock(async () => {
+      throw new Error('disk full');
+    });
+    const r = runtime({ files: p.files });
+    r.save('abc', 1, abc());
+    const runId = await r.run('abc', 1);
+    expect((await r.wait(runId, finished)).status).toBe('succeeded');
+    expect(created(r.events(runId)).map((c) => c.start?.files)).toEqual([null, null, null]);
+  });
+
+  it('starts the step with files null when the capture takes longer than five seconds', async () => {
+    const p = paddock(() => new Promise(() => undefined));
+    const r = runtime({ files: p.files });
+    r.save('one', 1, linearCorral(['a'], 'one'));
+    const runId = await r.run('one', 1);
+    await vi.waitFor(() => expect(p.captured).toHaveLength(1), { timeout: 10_000 });
+    r.clock.advance(4_999);
+    await r.clock.turn();
+    expect(created(r.events(runId))).toEqual([]);
+    r.clock.advance(1);
+    const done = await r.wait(runId, finished);
+    expect(done.status).toBe('succeeded');
+    expect(created(r.events(runId))[0]?.start).toEqual({
+      inputs: [{ name: 'brief', kind: 'run_input', artifactVersionIds: [] }],
+      files: null,
+    });
+  });
+
+  it('a run cancelled while the files are captured ends cancelled and records nothing', async () => {
+    const p = paddock(() => new Promise(() => undefined));
+    const r = runtime({ files: p.files });
+    r.save('abc', 1, abc());
+    const runId = await r.run('abc', 1);
+    await vi.waitFor(() => expect(p.captured).toHaveLength(1), { timeout: 10_000 });
+    r.submit(runId, { type: 'cancel', payload: { scope: { kind: 'run' }, reason: 'test' } });
+    expect((await r.wait(runId, finished)).status).toBe('cancelled');
+    expect(created(r.events(runId))).toEqual([]);
+  });
+});
