@@ -91,7 +91,7 @@
 - **삭제 & 개정**: 위 3절의 4개 대상 제거 및 4절의 Sprint 0 명세 1회 개정.
 - **4번째 `PermissionMode` (`ask | accept_edits | accept_checks | auto`)**:
   - 화면 라벨: `Accept edits & checks` / `편집·검사 허용` (`verify_auto` 대신 `accept_checks` 확정 — `auto`·Auto 팀 및 금지어 "검증됨"과의 혼선 방지).
-  - 사전 탐색에서는 API로 시작한 DeepSeek 실행의 승인 요청 16건이 모두 5분 뒤 거절됐고, 반증 역할은 앱을 띄우지 못한 채 2회차에 실행이 취소됐다. 먼저 이 요청들을 도구·지문별로 분류해 실제 병목을 확인한다.
+  - 사전 탐색(`run_17c9fa49a0d24d90bdf7a25990bc44e4`)의 승인 타임아웃 16건 감사 완료: **16/16건 전부 `run_command`**(미등록 `node server.js` 서비스·`node --check` 등)였고 `run_check`·`preview_app` 타임아웃은 0건이었다. 따라서 `accept_checks`는 ① 파일 편집, ② 고정된 `trusted` 등록 `run_check`(호출 직전 트리 재검증), ③ 소유 워크트리의 `preview_app`/`preview_action`, ④ 접수 시점에 호스트가 확정한 등록 미리보기 서비스 전용 경로만 자동 허용하며, 임의 `run_command`에는 절대 열지 않는다. 자동 허용 근거를 별도 기록한다.
   - `accept_edits`(매 `run_check`·`preview_*`마다 승인 요청, [tool-policy.ts:69](../../packages/core/src/tool-policy.ts#L69))와 `auto`(임의 `run_command`까지 전부 통과) 사이에 명시적 모드를 둔다.
   - **안전 경계**:
     - 사람이 **모든 시작 입구**(대화 입력창, 팀 흐름, `MeetingHandoffRequest` 포함 — 현재 `permissionMode` 필드 부재 보완)에서 직접 고르며 실행에 고정한다. **모델이나 `PlanExecutionOptions`가 이 모드를 제안·상향할 수 없다.**
@@ -102,8 +102,8 @@
   - 직접 모드는 쓰기 도구가 없으므로 "편집 권한 추론"의 순환 정의를 피하고, 신뢰된 Git 프로젝트의 대화·계획 시작 시 명시적 작업 모드 토글(기본값: 격리 Worktree, 읽기 전용/비-Git 폴더는 직접 모드)로 **접수 직전**에 worktree를 생성한다.
   - 준비 명령(`setupCommand`) 실행 비용을 UI에 드러내고, 준비 실패 시 요청 초안을 보존하며 원인을 보인다. 이미 직접 모드로 시작한 실행을 실행 도중에 worktree로 몰래 전환하지 않는다.
 - **브라우저 사전 진단 ([apps/server/src/preview/tools.ts:330](../../apps/server/src/preview/tools.ts#L330))**:
-  - 기존 탐지 로직을 실행 시작 전 preflight로 앞당기고, macOS Chromium 경로를 추가하며, 선택된 브라우저가 실제로 기동되는지 검증한다.
-- **ACP 1일 읽기 전용 스파이크**: 이전 탐색에서는 모델을 부르지 않고 `agy acp`의 프로토콜 v1 핸드셰이크와 세션 생성·재개·분기 기능 광고만 확인했다. 승인된 저비용 모델로 고정 스냅샷 리뷰어 1건을 실행해 실제 권한 요청, 실행 중 지시, 취소 뒤 늦은 출력, usage 보고 여부를 확인한다. 모델 범위와 관찰 조건은 Pre-Flight에 따른다.
+  - Linux 기본 탐색에 `/usr/bin/google-chrome-stable`을 추가하고(이 머신에서 실제 기동·`browser_snapshot`·lease 정리 확인), macOS Chrome/Chromium 경로(`/Applications`, `~/Applications`)와 `browser-launcher.ts`·`mcp-transport.ts`의 Darwin 플랫폼 경로를 함께 정비한다(실제 Mac 기동은 미검증). 브라우저가 필요한 흐름은 접수 전 실행 가능 확인 + loopback 기동/스냅샷/종료 정리 사전 진단으로 실패 단계(`찾기`/`기동`/`테스트 페이지`/`종료 확인`)를 구체적으로 안내한다.
+- **ACP 1일 읽기 전용 스파이크 (완료)**: `@agentclientprotocol/codex-acp@2.13.0` + `gpt-6-luna`(`mode=read-only`, `reasoning_effort=low`)로 실측 완료. ACP v1 핸드셰이크, 고정 스냅샷 `package.json` 정확 읽기(내부 실행, `session/request_permission` 0건), 턴 합계 토큰 보고(28,871토큰; 비용·요청 본문 미제공), `session/cancel` 뒤 12ms 내 `stopReason=cancelled` 및 잔여 프로세스 0건 종료를 확인했다. Sprint 3 1차 대상은 **Codex ACP(읽기 전용 반증 역할)**로 확정하며, 워크스페이스 접근 전 스냅샷 밖 파일 읽기 차단을 별도 검증한다.
 - **macOS arm64 빌드·서명·`electron-updater` 피드**: 병렬 인프라 트랙으로 Sprint 0에서 착수한다.
 
 ### Sprint 1A: 8단계 완결 · 증거 계약 고정 · Visual Proof Brief v1
@@ -184,4 +184,4 @@
 
 1. **PR 본문의 스크린샷 호스팅**: 기기 로컬 캡처 이미지를 PR에 외부 호스팅/에셋으로 올릴지(opt-in), PR 본문에는 텍스트·Mermaid·체크 표만 싣고 스크린샷은 로컬 브리프·리플레이 파일에만 둘지는 Sprint 1A 끝에서 확정한다.
 2. **확정된 디자인 결정 (Design Leader 확정 반영)**: 4번째 권한 모드 `accept_checks`(`Accept edits & checks` / `편집·검사 허용`), 저장 팀 `Crew / 크루`, 격리 사본 `Worktree / 워크트리`, 그래프 이동 `Edit flow / 흐름 편집`, `criteria_matrix` 기준별 통과 칸 미표시, `theme.css`의 `--chart-1..5` 파생 토큰.
-3. **Sprint 3 첫 ACP 대상**: Sprint 0 읽기 스파이크(및 쓰기 스파이크 여부) 결과에 따라 권한·취소·세션 제어가 가장 정직하게 확인되는 1종(Claude Code 또는 Codex)을 고른다.
+3. **Sprint 3 첫 ACP 대상 (확정)**: Sprint 0 읽기 스파이크 실측 결과에 따라 **Codex ACP(`@agentclientprotocol/codex-acp`)**를 1차 대상(읽기 전용 반증 역할 기본)으로 확정했다. 쓰기 가능 확장은 별도 쓰기·취소 스파이크 통과 조건부로 유지한다.
