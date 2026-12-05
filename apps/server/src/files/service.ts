@@ -6569,7 +6569,13 @@ export class WorkspaceService implements FileTools {
     checkpointId: string,
   ): Promise<import('@corral/contracts').StepStart['files']> {
     const found = this.worktreeOfRun(runId);
-    if (!found) return null;
+    const access = this.runAccess.get(runId);
+    if (
+      !found ||
+      access?.session_id !== found.sessionId ||
+      access.copy_generation !== found.row.copy_generation
+    )
+      return null;
     const row = await this.checkpointTarget(found.sessionId, 'working_copy');
     return this.lease(row.worktree_path, async () => {
       const checkpoint = await this.checkpointAt(row, {

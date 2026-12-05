@@ -1708,6 +1708,15 @@ async function createCorralServer(
         }),
       });
     const startTree = await files.currentTree(sessionId);
+    if (!coordinator.hasStartCommand(body.commandId) && startTree !== checked.files.tree)
+      return reply.code(409).send({
+        runId: null,
+        sessionId,
+        receipt: refusedStart(body, {
+          code: 'REVISION_CONFLICT',
+          message: 'the files of the branch conversation changed after they were set from then',
+        }),
+      });
     const result = coordinator.startRun(body, undefined, {
       runId: fork.runId,
       nodeId: fork.nodeId,

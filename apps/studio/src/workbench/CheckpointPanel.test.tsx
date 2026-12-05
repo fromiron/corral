@@ -25,7 +25,23 @@ it('shows checkpoint timestamps and source requests without merging identical tr
   }));
   fixture.services = {
     mode: 'server',
-    workspaces: { checkpoints: async () => ({ checkpoints, restores: [] }) },
+    workspaces: {
+      // A step's start record serves "Run again from here", not a restore in place.
+      checkpoints: async () => ({
+        checkpoints: [
+          ...checkpoints,
+          {
+            ...checkpoints[1],
+            checkpointId: 'step_1',
+            kind: 'step_start',
+            label: 'Step start',
+            createdAt: '2026-10-27T03:00:00Z',
+            pinned: true,
+          },
+        ],
+        restores: [],
+      }),
+    },
     repository: {
       getSession: async () => ({
         entries: [

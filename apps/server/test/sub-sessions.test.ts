@@ -432,6 +432,31 @@ describe('fork with the files from then', () => {
     ).toHaveLength(1);
   });
 
+  it('starts no run when the branch copy no longer holds the files from then', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    s.stopWriting();
+    const lost = vi.spyOn(s.server.coordinator, 'startRun').mockImplementationOnce(() => {
+      throw new Error('the response was lost');
+    });
+    expect((await s.post(s.forkBody('fork_changed', origin.runId))).status).toBe(500);
+    lost.mockRestore();
+    const [child] = await s.children();
+    writeFileSync(join(s.copy(child?.sessionId ?? ''), 'notes.md'), 'a setup step rewrote it\n');
+
+    const retried = await s.post(s.forkBody('fork_changed', origin.runId));
+    expect(retried.status, JSON.stringify(retried.body)).toBe(409);
+    expect(retried.body).toMatchObject({
+      runId: null,
+      sessionId: child?.sessionId,
+      receipt: { error: { code: 'REVISION_CONFLICT' } },
+    });
+    expect(
+      s.server.coordinator.listRuns().filter((r) => r.sessionId === child?.sessionId),
+    ).toHaveLength(0);
+  });
+
   it('refuses a run without file records and a record whose ref no longer resolves, creating nothing', async () => {
     const s = await forkSetup();
     const bare = await s.runIn(s.parent, 'bare_run');

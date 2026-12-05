@@ -6380,7 +6380,12 @@ export class Coordinator {
           criteriaVersionId: run.criteriaVersionId,
           ...(spec.assignment.kind === 'advisor' ? { advisor: true as const } : {}),
           ...(spec.startFiles !== undefined
-            ? { start: { inputs: receivedInputs(bindings, input.inputs), files: spec.startFiles } }
+            ? {
+                start: {
+                  inputs: receivedInputs(bindings, input.inputs, run.projection),
+                  files: spec.startFiles,
+                },
+              }
             : {}),
         },
       },
@@ -12246,7 +12251,13 @@ export function recordedIntent(proposal: ToolProposal, withheld: boolean): strin
   return text ? Array.from(text).slice(0, 200).join('') : undefined;
 }
 
-function receivedInputs(bindings: InputBinding[], inputs: ResolvedInput[]): StepStart['inputs'] {
+function receivedInputs(
+  bindings: InputBinding[],
+  inputs: ResolvedInput[],
+  projection: RunProjection,
+): StepStart['inputs'] {
+  const author = (versionId: string) =>
+    projection.executions[projection.artifacts[versionId]?.authorExecutionId ?? '']?.nodeId;
   return bindings.map((binding) => ({
     name: binding.name,
     kind: binding.kind,
@@ -12255,7 +12266,11 @@ function receivedInputs(bindings: InputBinding[], inputs: ResolvedInput[]): Step
       binding.kind === 'run_input'
         ? []
         : inputs.flatMap((input) =>
-            input.name === binding.name && input.kind === binding.kind && input.artifactVersionId
+            input.name === binding.name &&
+            input.kind === binding.kind &&
+            input.artifactVersionId &&
+            (!binding.sourceNodeId ||
+              (author(input.artifactVersionId) ?? binding.sourceNodeId) === binding.sourceNodeId)
               ? [input.artifactVersionId]
               : [],
           ),

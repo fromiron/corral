@@ -507,6 +507,8 @@ describe('direct folder file access', () => {
       });
       expect(existsSync(join(copy, 'from-direct-run'))).toBe(false);
       expect(existsSync(join(root, 'from-direct-run'))).toBe(false);
+      // Nor does a step of that run record the copy's files as the ones it started with.
+      expect(await service.captureStepStart('run_1', 'step_direct')).toBeNull();
     } finally {
       await service.dispose();
       db.close();

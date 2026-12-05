@@ -762,6 +762,33 @@ describe('step start record', () => {
     expect(done.executions[b ?? '']?.start).toEqual(starts.b);
   });
 
+  it('keeps two inputs of the same name apart by the step each came from', async () => {
+    const r = runtime({ files: paddock().files });
+    const twice = abc();
+    const c = twice.nodes.find((node) => node.id === 'c');
+    if (!c || !('inputBindings' in c) || !c.inputBindings) throw new Error('no c');
+    c.inputBindings.push({ kind: 'task_output', name: 'previous', sourceNodeId: 'a' });
+    r.save('abc', 1, twice);
+    const runId = await r.run('abc', 1);
+    const done = await r.wait(runId, finished);
+    expect(done.status).toBe('succeeded');
+    const start = created(r.events(runId)).find((c) => c.nodeId === 'c')?.start;
+    expect(start?.inputs).toEqual([
+      {
+        name: 'previous',
+        kind: 'task_output',
+        sourceNodeId: 'b',
+        artifactVersionIds: submitted(done, 'b').slice(0, 1),
+      },
+      {
+        name: 'previous',
+        kind: 'task_output',
+        sourceNodeId: 'a',
+        artifactVersionIds: submitted(done, 'a').slice(0, 1),
+      },
+    ]);
+  });
+
   it('a step without a Paddock still records its inputs, with files null', async () => {
     const r = runtime();
     r.save('abc', 1, abc());
