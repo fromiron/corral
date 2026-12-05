@@ -8,7 +8,7 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import { activeMeetingDecision, type CorralSummary, type WorkSession } from '@corral/core';
-import { Button, fontWeights, Input, Select } from '@corral/react/components';
+import { Button, fontWeights, Input, Select, Switch } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -77,6 +77,7 @@ export function MeetingHandoff({
   onChange(): Promise<void>;
 }) {
   const t = useTranslations('MeetingsHandoff');
+  const tc = useTranslations('Composer');
   const services = useServices();
   const api = services.meetingHandoffs;
   const profiles = useModelProfiles();
@@ -104,6 +105,10 @@ export function MeetingHandoff({
   const choice = autoChoiceFor(savedChoice, profiles);
   const mode = sessionRunMode(services.mode, services.live);
   const [modelMenu, setModelMenu] = useState(false);
+  const [outrider, setOutrider] = useState<{ modelProfile: string } | null>(
+    pending?.execution.kind === 'auto' ? (pending.execution.advisor ?? null) : null,
+  );
+  const [outriderMenu, setOutriderMenu] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState<MeetingHandoffReceipt | null>(null);
@@ -137,7 +142,9 @@ export function MeetingHandoff({
   );
   const autoBlocked =
     execution === 'auto' &&
-    (autoNotReady(choice, profiles, mode) || autoReasoningUnsupported(choice, profiles, mode));
+    (autoNotReady(choice, profiles, mode) ||
+      autoReasoningUnsupported(choice, profiles, mode) ||
+      (outrider !== null && autoNotReady(outrider, profiles, mode)));
   useEffect(() => {
     if (!open || !api) return;
     let active = true;
@@ -189,7 +196,9 @@ export function MeetingHandoff({
           : { kind: 'existing', sessionId: target },
       action,
       execution:
-        execution === 'auto' ? { kind: 'auto', choice } : { kind: 'corral', corralId: execution },
+        execution === 'auto'
+          ? { kind: 'auto', choice, ...(outrider ? { advisor: outrider } : {}) }
+          : { kind: 'corral', corralId: execution },
       mode,
       targetHasDraft: target !== 'new' && hasUnsentInput(target),
     };
@@ -302,6 +311,33 @@ export function MeetingHandoff({
                 onOpenChange={setModelMenu}
                 onChange={setChoice}
               />
+            ) : null}
+            {execution === 'auto' ? (
+              <div
+                data-slot="handoff-outrider"
+                className="flex min-w-0 flex-wrap items-center gap-2"
+              >
+                <Switch
+                  label={tc('advisor.name')}
+                  checked={outrider !== null}
+                  disabled={busy || !!pending}
+                  onToggle={() =>
+                    setOutrider(outrider ? null : { modelProfile: choice.modelProfile })
+                  }
+                />
+                {outrider ? (
+                  <AutoModelMenu
+                    value={outrider}
+                    profiles={menuProfiles}
+                    showReasoning={false}
+                    missingName={tc('advisor.unavailable')}
+                    disabled={busy || !!pending}
+                    open={outriderMenu}
+                    onOpenChange={setOutriderMenu}
+                    onChange={(next) => setOutrider({ modelProfile: next.modelProfile })}
+                  />
+                ) : null}
+              </div>
             ) : null}
           </fieldset>
           <p className="text-muted-foreground">{t('draftHint')}</p>

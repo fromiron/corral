@@ -17,6 +17,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('@corral/react/components', () => ({
   fontWeights: { normal: '', semibold: '', bold: '' },
+  Switch: ({ label }: any) => <button type="button">{label}</button>,
   Input: (props: any) => <input {...props} />,
   Textarea: (props: any) => <textarea {...props} />,
   Button: ({ children, variant: _v, size: _s, ...props }: any) => (

@@ -85,6 +85,7 @@ import {
   type ProjectResult,
   parseWorkspaceConfig,
   planRun,
+  routeAdvisorOf,
   type SaveResult,
   SessionAdvisor,
   SessionEntryAuto,
@@ -93,6 +94,7 @@ import {
   ToolRefusal,
   unreadAdvice,
   type WorkSession,
+  withRouteAdvisor,
 } from '@corral/core';
 import {
   BundleBusyError,
@@ -1803,26 +1805,30 @@ async function createCorralServer(
       const workspace = request.sessionId
         ? files.sessionFiles(request.sessionId)
         : { mode: 'none' as const, reason: 'unlinked' as const };
+      const outrider = route ? routeAdvisorOf(request.definition) : null;
+      const rebuilt = route
+        ? autoDefinition({
+            id: request.definition.id,
+            template: route.template,
+            brief: request.definition.input.brief,
+            criteria: request.definition.input.criteria,
+            taskScope: request.definition.input.taskScope,
+            verificationScope: request.definition.input.verificationScope,
+            choice: {
+              modelProfile: route.modelProfile,
+              ...(route.reasoning ? { reasoning: route.reasoning } : {}),
+            },
+            fileTools: workspace.mode !== 'none',
+            workspace,
+            ...(route.harness ? { harness: route.harness, commandTools: true } : {}),
+            ...(route.reasoningChoice ? { routeLevel: route.reasoningChoice.level } : {}),
+          })
+        : null;
       const result = coordinator.startRun(
-        route
+        rebuilt
           ? {
               ...request,
-              definition: autoDefinition({
-                id: request.definition.id,
-                template: route.template,
-                brief: request.definition.input.brief,
-                criteria: request.definition.input.criteria,
-                taskScope: request.definition.input.taskScope,
-                verificationScope: request.definition.input.verificationScope,
-                choice: {
-                  modelProfile: route.modelProfile,
-                  ...(route.reasoning ? { reasoning: route.reasoning } : {}),
-                },
-                fileTools: workspace.mode !== 'none',
-                workspace,
-                ...(route.harness ? { harness: route.harness, commandTools: true } : {}),
-                ...(route.reasoningChoice ? { routeLevel: route.reasoningChoice.level } : {}),
-              }),
+              definition: outrider ? withRouteAdvisor(rebuilt, outrider) : rebuilt,
             }
           : request,
         models,
@@ -1907,7 +1913,11 @@ async function createCorralServer(
               mode: input.mode,
               choice: input.execution.choice,
             },
-            { fileTools: false, signal: controller.signal },
+            {
+              fileTools: false,
+              signal: controller.signal,
+              ...(input.execution.advisor ? { routeAdvisor: input.execution.advisor } : {}),
+            },
           );
         const startTree = await files.currentTree(input.sessionId);
         if (controller.signal.aborted)

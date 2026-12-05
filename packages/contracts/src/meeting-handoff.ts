@@ -5,7 +5,11 @@ import { SESSION_TITLE_MAX } from './session-continuity.ts';
 
 export const MeetingHandoffExecution = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('corral'), corralId: Identifier }),
-  z.strictObject({ kind: z.literal('auto'), choice: AutoModelChoice }),
+  z.strictObject({
+    kind: z.literal('auto'),
+    choice: AutoModelChoice,
+    advisor: z.strictObject({ modelProfile: Identifier }).optional(),
+  }),
 ]);
 export type MeetingHandoffExecution = z.infer<typeof MeetingHandoffExecution>;
 

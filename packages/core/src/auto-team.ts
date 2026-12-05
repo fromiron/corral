@@ -386,10 +386,12 @@ export interface SessionAdvisorChoice {
 export function withSessionAdvisor(
   definition: CorralDefinition,
   advisor: SessionAdvisorChoice,
+  watches: readonly string[] = [definition.entryNodeId],
 ): CorralDefinition {
-  const answering = definition.nodes.find(
-    (node) => node.type === 'agent' && node.id === definition.entryNodeId,
+  const watched = definition.nodes.filter(
+    (node) => node.type === 'agent' && watches.includes(node.id),
   );
+  const answering = watched[0];
   if (answering?.type !== 'agent') return definition;
   const lead = definition.roles.find((role) => role.id === answering.roleId);
   const taken = new Set([
@@ -406,7 +408,10 @@ export function withSessionAdvisor(
   );
   const reads = ADVISOR_WORK_TOOLS.filter((tool) => held.has(tool));
   let id = SESSION_ADVISOR_ID;
-  for (let n = 2; taken.has(id) || taken.has(`${id}_watch`); n++) id = `${SESSION_ADVISOR_ID}_${n}`;
+  const linkIds = (base: string) =>
+    watched.map((_, index) => (index ? `${base}_watch_${index + 1}` : `${base}_watch`));
+  for (let n = 2; taken.has(id) || linkIds(id).some((link) => taken.has(link)); n++)
+    id = `${SESSION_ADVISOR_ID}_${n}`;
   return {
     ...definition,
     roles: [
@@ -436,9 +441,38 @@ export function withSessionAdvisor(
     ],
     capabilityLinks: [
       ...definition.capabilityLinks,
-      { id: `${id}_watch`, kind: 'advise', sourceNodeId: id, targetNodeId: answering.id },
+      ...watched.map((node, index) => ({
+        id: linkIds(id)[index] as string,
+        kind: 'advise' as const,
+        sourceNodeId: id,
+        targetNodeId: node.id,
+      })),
     ],
   };
+}
+
+export function withRouteAdvisor(
+  definition: CorralDefinition,
+  advisor: SessionAdvisorChoice,
+): CorralDefinition {
+  const reviewers = new Set(
+    definition.roles.filter((role) => role.outputContract === 'review').map((role) => role.id),
+  );
+  return withSessionAdvisor(
+    definition,
+    advisor,
+    definition.nodes.flatMap((node) =>
+      node.type === 'agent' && node.invocation !== 'observer' && !reviewers.has(node.roleId)
+        ? [node.id]
+        : [],
+    ),
+  );
+}
+
+export function routeAdvisorOf(definition: CorralDefinition): SessionAdvisorChoice | null {
+  const node = definition.nodes.find((candidate) => isSessionAdvisor(definition, candidate.id));
+  const role = node && definition.roles.find((candidate) => candidate.id === node.id);
+  return role ? { modelProfile: role.modelProfile } : null;
 }
 
 function leadTeamDuty(seats: DelegateSeat[], guidance?: string): string {
@@ -646,6 +680,7 @@ export interface AutoStartContext<S extends AutoSignal = AutoSignal> {
    * it has the advisor in its definition; a resend keeps what its first admission used.
    */
   sessionAdvisor?: SessionAdvisorChoice | null;
+  routeAdvisor?: SessionAdvisorChoice | null;
 }
 
 export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
@@ -902,6 +937,26 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       );
       return { ...result, autoRoute: null };
     }
+    const outrider = context.routeAdvisor ?? null;
+    let routeModels = models;
+    if (outrider && models && !models[outrider.modelProfile]) {
+      const again = deps.prepareModels?.(request, [
+        request.choice.modelProfile,
+        outrider.modelProfile,
+      ]);
+      if (again && !again.ok)
+        return {
+          runId: null,
+          autoRoute: null,
+          receipt: {
+            ...conflict(request).receipt,
+            error: again.error.message.startsWith(`${outrider.modelProfile}: `)
+              ? { ...again.error, message: `Advisor model ${again.error.message}` }
+              : again.error,
+          },
+        };
+      routeModels = again?.models;
+    }
     const chosen = await choose(request, signal, models);
     if (signal?.aborted) throw cancelled();
     const autoRoute: AutoRoute = {
@@ -913,7 +968,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       inputHash: bytesToHex(sha256(utf8ToBytes(request.brief))),
       requestHash,
     };
-    const definition = autoDefinition({
+    const template = autoDefinition({
       id: `auto_${(request.sessionId ?? request.commandId).replace(/^session_/, '')}`,
       template: autoRoute.template,
       brief: request.brief,
@@ -926,6 +981,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       ...(request.harness ? { commandTools: true } : {}),
       ...(autoRoute.reasoningChoice ? { routeLevel: autoRoute.reasoningChoice.level } : {}),
     });
+    const definition = outrider ? withRouteAdvisor(template, outrider) : template;
     const result = await deps.startRun(
       {
         schemaVersion: '0.1',
@@ -940,7 +996,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
         autoRoute,
       },
       signal,
-      models,
+      routeModels,
     );
     return { ...result, autoRoute: result.runId ? autoRoute : null };
   };

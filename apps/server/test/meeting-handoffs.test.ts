@@ -320,6 +320,45 @@ it('explicitly launches a draft once using its pinned request and original entry
   expect(f.start).toHaveBeenCalledTimes(1);
 });
 
+it('carries the Outrider chosen for an auto handoff to its start, also from a draft, and takes none for a saved team', async () => {
+  const f = await setup();
+  const execution = {
+    kind: 'auto' as const,
+    choice: { modelProfile: 'model-a' },
+    advisor: { modelProfile: 'model-b' },
+  };
+  const drafted = await f.service.send(f.source.sessionId, {
+    ...f.request,
+    action: 'draft',
+    execution,
+  });
+  expect(drafted.execution).toEqual(execution);
+  await f.service.startDraft(f.source.sessionId, f.request.commandId, {
+    commandId: 'launch_1',
+    targetHasDraft: false,
+  });
+  expect(f.start).toHaveBeenCalledTimes(1);
+  expect(f.start.mock.calls[0]?.[0].execution).toEqual(execution);
+  await expect(
+    f.service.send(f.source.sessionId, {
+      ...f.request,
+      action: 'draft',
+      execution: { ...execution, advisor: { modelProfile: 'model-a' } },
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(
+    f.service.send(f.source.sessionId, {
+      ...f.request,
+      commandId: 'handoff_team',
+      execution: {
+        kind: 'corral',
+        corralId: 'team_1',
+        advisor: { modelProfile: 'model-b' },
+      } as never,
+    }),
+  ).rejects.toThrow('Invalid handoff fields.');
+});
+
 it('explicit draft launch still preserves active work and unsent inputs', async () => {
   const f = await setup();
   await f.service.send(f.source.sessionId, { ...f.request, action: 'draft' });

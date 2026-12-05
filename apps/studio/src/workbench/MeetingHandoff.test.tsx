@@ -19,9 +19,9 @@ vi.mock('use-intl', () => ({
 }));
 vi.mock('./useModels.ts', () => ({ useModelProfiles: () => null }));
 vi.mock('./AutoModelMenu.tsx', () => ({
-  AutoModelMenu: ({ onChange }: any) => (
+  AutoModelMenu: ({ onChange, missingName }: any) => (
     <button type="button" onClick={() => onChange({ modelProfile: 'model-b' })}>
-      switchPrimary
+      {missingName ? 'switchOutrider' : 'switchPrimary'}
     </button>
   ),
 }));
@@ -32,6 +32,17 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('@corral/react/components', () => ({
   fontWeights: { normal: '', semibold: '', bold: '' },
+  Switch: ({ label, checked, onToggle, disabled }: any) => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={onToggle}
+    >
+      {label}
+    </button>
+  ),
   Input: (props: any) => <input {...props} />,
   Textarea: (props: any) => <textarea {...props} />,
   Button: ({ children, variant: _v, size: _s, ...props }: any) => (
@@ -276,6 +287,21 @@ it('an auto handoff sends only the chosen model, never an Ultra choice', async (
       execution: { kind: 'auto', choice: { modelProfile: 'model-b' } },
     }),
   );
+});
+
+it('an auto handoff carries the Outrider only when it was turned on, with the model chosen for it', async () => {
+  const f = await mount();
+  await act(async () => f.button('open').click());
+  const outrider = () => f.container.querySelector<HTMLButtonElement>('[role="switch"]');
+  expect(outrider()?.getAttribute('aria-checked')).toBe('false');
+  expect(f.button('switchOutrider')).toBeUndefined();
+  await act(async () => outrider()?.click());
+  expect(outrider()?.getAttribute('aria-checked')).toBe('true');
+  await act(async () => f.button('switchOutrider').click());
+  await act(async () => f.button('start').click());
+  const sent = f.api.send.mock.calls[0]?.[1] as MeetingHandoffRequest;
+  expect(sent.execution).toMatchObject({ kind: 'auto', advisor: { modelProfile: 'model-b' } });
+  expect(MeetingHandoffRequest.safeParse(sent).success).toBe(true);
 });
 
 it('a failed result without an artifact can be explicitly discussed again', async () => {
