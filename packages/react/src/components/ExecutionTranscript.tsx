@@ -309,6 +309,7 @@ function Entry({
 }) {
   const t = useTranslations('Transcript');
   const projection = useRunDisplay(session, (s) => s.projection);
+  const live = useStore(session, (s) => s.projection);
   switch (entry.kind) {
     case 'started':
       return (
@@ -337,6 +338,7 @@ function Entry({
           entry={entry}
           inputs={requests.get(entry.modelCallId)}
           projection={projection}
+          live={live}
           onOpenArtifact={onOpenArtifact}
           readSkillBody={readSkillBody}
         />

@@ -21,7 +21,9 @@ const inputs = (bodyHash: string): RequestInputs => ({
   no: 2,
   recorded: true,
   sent: true,
+  purpose: 'turn',
   instructions: {
+    request: { text: 'Summarize', bytes: 9 },
     role: { text: 'Write plainly.', bytes: 14 },
     step: null,
     criteria: { lines: ['Names its sources.'], changed: false },

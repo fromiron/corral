@@ -332,6 +332,7 @@ describe('requestInputs', () => {
       ...request('call_1', { refs: ['source_1', 'artv_1', 'result_tool_1'], messages: 500 }),
     ];
     const [one] = requestInputs(events, projection, definition, 'exec_1');
+    expect(one?.instructions.request).toEqual({ text: 'Summarize', bytes: 9 });
     expect(one?.instructions.role).toEqual({ text: 'Write plainly.', bytes: 14 });
     expect(one?.instructions.step).toEqual({ text: 'Only the summary.', bytes: 17 });
     expect(one?.instructions.criteria).toEqual({ lines: ['Names its sources.'], changed: false });
@@ -361,8 +362,8 @@ describe('requestInputs', () => {
         patchId: 'patch_1',
         kind: 'node_future',
         scope: { nodeId: 'write' },
-        before: {},
-        after: { prompt: 'Write tersely.' },
+        before: { modelProfile: 'p', prompt: 'Write plainly.' },
+        after: { modelProfile: 'p', prompt: 'Write tersely.' },
         controlRevision: 2,
       }),
       created(),
@@ -372,5 +373,55 @@ describe('requestInputs', () => {
     expect(
       requestInputs(events, projection, definition, 'exec_1')[0]?.instructions.role?.text,
     ).toBe('Write tersely.');
+  });
+
+  it('claims only what the request records back: no role text without its section, no read from a side file, no result counted twice', () => {
+    const compaction = ev(
+      'model.request_recorded',
+      {
+        modelCallId: 'call_2',
+        purpose: 'compaction',
+        directiveIds: [],
+        contextHash: h('d'),
+        contextBytes: 900,
+        sections: [section('corral_state', 900, '4')],
+      },
+      'exec_1',
+    );
+    const prepared = ev('model.request_prepared', {
+      executionId: 'exec_1',
+      modelCallId: 'call_2',
+      contextSnapshotId: 'snap_2',
+      profile: 'p',
+      configRevision: 0,
+      directiveIds: [],
+      inputArtifactVersionIds: ['artv_1'],
+    });
+    const events = [
+      started(),
+      created(),
+      ...request('call_1'),
+      ev('skill.read', {
+        executionId: 'exec_1',
+        toolCallId: 't1',
+        skillName: 'skill-b',
+        resourceHash: h('b'),
+        path: 'skills/skill-b/references/notes.md',
+        bodyHash: h('f'),
+      }),
+      compaction,
+      prepared,
+    ];
+    const withRead = {
+      ...projection,
+      toolCalls: { t8: { toolCallId: 't8', name: 'read_artifact', resultRef: 'artv_1' } },
+    } as unknown as RunProjection;
+    const two = requestInputs(events, withRead, definition, 'exec_1')[1];
+    expect(two?.purpose).toBe('compaction');
+    expect(two?.instructions.request).toBeNull();
+    expect(two?.instructions.role).toBeNull();
+    expect(two?.instructions.criteria).not.toBeNull();
+    expect(two?.skills.map((s) => s.state)).toEqual(['listed', 'listed', 'listed']);
+    expect(two?.material).toMatchObject({ versions: ['artv_1'], toolResults: [] });
   });
 });

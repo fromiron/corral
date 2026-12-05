@@ -222,6 +222,7 @@ export function TurnProcess({
   projection,
   definition = null,
   readSkillBody,
+  onOpenArtifact,
   process: given,
   label,
   open,
@@ -239,6 +240,7 @@ export function TurnProcess({
   projection: RunProjection;
   definition?: CorralDefinition | null;
   readSkillBody?: ReadSkillBody | undefined;
+  onOpenArtifact?: ((artifactVersionId: string) => void) | undefined;
   /** The process the host already built from these events, so it is not built twice. */
   process?: TurnProcessModel;
   streams: RunSessionState['streams'];
@@ -492,6 +494,7 @@ export function TurnProcess({
                         open={row.open}
                         inputs={carried.get(row.id) as RequestInputs}
                         projection={projection}
+                        onOpenArtifact={onOpenArtifact}
                         readSkillBody={readSkillBody}
                       />
                     ) : row.call.reasoning ? (

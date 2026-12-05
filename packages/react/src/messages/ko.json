@@ -6916,7 +6916,7 @@
     "directive": {
       "first": "이 요청에 처음 실림",
       "carried": "요청 {no}부터 실려 있음",
-      "absent": "이 요청의 메시지에는 없음 · 요청 {no}에 실림"
+      "absent": "이 요청의 기록에는 없음 · 요청 {no}에 실림"
     },
     "skill": {
       "sent": "본문이 실림",
@@ -6958,7 +6958,6 @@
       "none": "기록으로는 요청 {no}와 달라진 것이 없습니다.",
       "directives": "새 지시 {count}건",
       "versions": "새 결과 {count}건",
-      "toolResults": "새 도구 결과 {count}건",
       "messages": "메시지 {delta} 토큰",
       "section": "{name} 바뀜"
     },
@@ -6968,6 +6967,13 @@
     },
     "assembled": "조립한 요청 {size}",
     "sent": "보낸 요청 {size}",
-    "provider": "공급자가 센 입력 {count} 토큰(캐시 {cached})"
+    "provider": "공급자가 센 입력 {count} 토큰(캐시 {cached})",
+    "request": "요청 글",
+    "materialNote": "기록은 이 참조들을 적습니다. 본문이 메시지에 다 남아 있는지는 적지 않습니다.",
+    "purpose": {
+      "compaction": "압축",
+      "retry": "재시도",
+      "extension": "확장의 요청"
+    }
   }
 }

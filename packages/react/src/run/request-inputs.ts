@@ -24,7 +24,9 @@ export interface RequestInputs {
   no: number;
   recorded: boolean;
   sent: boolean;
+  purpose: Recorded['purpose'] | null;
   instructions: {
+    request: { text: string; bytes: number } | null;
     role: { text: string; bytes: number } | null;
     step: { text: string | null; bytes: number } | null;
     criteria: { lines: string[]; changed: boolean } | null;
@@ -100,7 +102,13 @@ export function requestInputs(
   const recorded = new Map<string, Recorded>();
   const payloads = new Map<string, Payload>();
   const prepared: Prepared[] = [];
-  const reads: { name: string; resourceHash: string; bodyHash: string; after: number }[] = [];
+  const reads: {
+    name: string;
+    resourceHash: string;
+    path: string;
+    bodyHash: string;
+    after: number;
+  }[] = [];
   for (const event of events) {
     switch (event.type) {
       case 'run.started':
@@ -137,6 +145,7 @@ export function requestInputs(
           reads.push({
             name: event.payload.skillName,
             resourceHash: event.payload.resourceHash,
+            path: event.payload.path,
             bodyHash: event.payload.bodyHash,
             after: prepared.length,
           });
@@ -147,17 +156,12 @@ export function requestInputs(
   const node = definition?.nodes.find((item) => item.id === created?.nodeId);
   const roleId = node && 'roleId' in node ? node.roleId : null;
   const role = definition?.roles.find((item) => item.id === roleId);
-  const patched = (key: 'prompt' | 'stepInstruction') => {
-    for (const id of applied.toReversed()) {
-      const value = patches.get(id)?.after[key];
-      if (typeof value === 'string') return value;
-    }
-    return null;
-  };
-  const prompt = patched('prompt') ?? role?.prompt ?? null;
-  const stepText =
-    patched('stepInstruction') ??
-    (node && 'stepInstruction' in node ? (node.stepInstruction ?? null) : null);
+  const patchedPrompt = applied
+    .toReversed()
+    .map((id) => patches.get(id)?.after.prompt)
+    .find((value): value is string => typeof value === 'string');
+  const prompt = patchedPrompt ?? role?.prompt ?? null;
+  const stepText = node && 'stepInstruction' in node ? (node.stepInstruction ?? null) : null;
   const scheduled = !!node && 'invocation' in node && node.invocation === 'scheduled';
   const readsBrief =
     scheduled &&
@@ -168,11 +172,10 @@ export function requestInputs(
   const skillRefs = ((roleId ? started?.harnesses?.[roleId]?.resources : undefined) ?? []).filter(
     (resource) => resource.kind === 'skill' && resource.skillName,
   );
-  const toolOf = new Map(
-    Object.values(projection?.toolCalls ?? {}).flatMap((tool) =>
-      tool.resultRef ? [[tool.resultRef, tool] as const] : [],
-    ),
-  );
+  const toolOf = new Map<string, { toolCallId: string; name: string }>();
+  for (const tool of Object.values(projection?.toolCalls ?? {}))
+    if (tool.resultRef && !projection?.artifacts[tool.resultRef] && !toolOf.has(tool.resultRef))
+      toolOf.set(tool.resultRef, tool);
   const firstAt = new Map<string, number>();
   const out: RequestInputs[] = [];
   let last: { record: Recorded; payload: Payload | undefined; refs: Set<string> } | null = null;
@@ -186,12 +189,12 @@ export function requestInputs(
     const read = new Map(
       reads
         .filter((item) => item.after < no)
-        .map((item) => [`${item.name}:${item.resourceHash}`, item.bodyHash]),
+        .map((item) => [`${item.name}:${item.resourceHash}:${item.path}`, item.bodyHash]),
     );
     const rows = skillRefs.map((resource) => {
       const name = resource.skillName ?? '';
       const body = sent.get(name)?.resourceHash === resource.hash ? sent.get(name) : undefined;
-      const readHash = read.get(`${name}:${resource.hash}`);
+      const readHash = read.get(`${name}:${resource.hash}:${resource.entry}`);
       const state: SkillState = body
         ? 'sent'
         : readHash !== undefined
@@ -239,13 +242,21 @@ export function requestInputs(
       no,
       recorded: !!record,
       sent: !!payload,
+      purpose: record?.purpose ?? null,
       instructions: {
-        role: prompt === null ? null : { text: prompt, bytes: bytesOf(prompt) },
+        request:
+          readsBrief && definition && record?.purpose !== 'compaction'
+            ? { text: definition.input.brief, bytes: bytesOf(definition.input.brief) }
+            : null,
+        role:
+          prompt === null || !section('corral_identity')
+            ? null
+            : { text: prompt, bytes: bytesOf(prompt) },
         step: section('corral_step_instruction')
           ? { text: stepText, bytes: stepText === null ? 0 : bytesOf(stepText) }
           : null,
         criteria:
-          created?.criteriaVersionId && definition
+          created?.criteriaVersionId && definition && section('corral_state')
             ? created.criteriaVersionId === started?.criteriaVersionId
               ? { lines: definition.input.criteria, changed: false }
               : { lines: [], changed: true }

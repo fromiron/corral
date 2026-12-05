@@ -795,6 +795,7 @@ export function RunMessage({
             projection={projection}
             definition={state.definition}
             readSkillBody={readSkillBody}
+            onOpenArtifact={onOpenArtifact}
             process={process}
             streams={state.streams}
             label={label}
@@ -1061,7 +1062,12 @@ export function RunMessage({
                     >
                       {/* Loaded on first open and kept for the closing animation. */}
                       {key in openExecutions ? (
-                        <ExecutionTranscript session={store} executionId={id} compact />
+                        <ExecutionTranscript
+                          session={store}
+                          executionId={id}
+                          compact
+                          {...(readSkillBody ? { readSkillBody } : {})}
+                        />
                       ) : null}
                     </ThinkingStepDetails>
                   </ThinkingStep>

@@ -250,7 +250,9 @@ export function ExecutionContext({
     )
     .at(-1);
   const estimate =
-    request?.type === 'model.request_recorded' ? request.payload.contextEstimate : undefined;
+    request?.type === 'model.request_recorded' && !request.payload.contextUsage
+      ? request.payload.contextEstimate
+      : undefined;
   if (!estimate) return null;
   return (
     <section data-testid="execution-context" className="grid gap-1 text-caption">

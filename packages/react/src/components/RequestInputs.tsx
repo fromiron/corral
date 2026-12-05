@@ -52,12 +52,14 @@ export function RequestLine({
   entry,
   inputs,
   projection,
+  live,
   onOpenArtifact,
   readSkillBody,
 }: {
   entry: RequestEntry;
   inputs: RequestInputs | undefined;
   projection: RunProjection | null;
+  live?: RunProjection | null | undefined;
   onOpenArtifact?: ((artifactVersionId: string) => void) | undefined;
   readSkillBody?: ReadSkillBody | undefined;
 }) {
@@ -109,6 +111,9 @@ export function RequestLine({
         >
           {t('request', { no: entry.no })}
         </span>
+        {inputs.purpose && inputs.purpose !== 'turn' ? (
+          <span>{r(`purpose.${inputs.purpose}`)}</span>
+        ) : null}
         <ReasoningLevelLabel call={entry} open={entry.open} />
         {firsts}
         {inputs.fresh.skillBodies.length > 0 ? (
@@ -127,6 +132,7 @@ export function RequestLine({
               open={entry.open}
               inputs={inputs}
               projection={projection}
+              live={live}
               onOpenArtifact={onOpenArtifact}
               readSkillBody={readSkillBody}
             />
@@ -142,6 +148,7 @@ export function RequestCarried({
   open,
   inputs,
   projection,
+  live,
   onOpenArtifact,
   readSkillBody,
 }: {
@@ -149,13 +156,14 @@ export function RequestCarried({
   open: boolean;
   inputs: RequestInputs;
   projection: RunProjection | null;
+  live?: RunProjection | null | undefined;
   onOpenArtifact?: ((artifactVersionId: string) => void) | undefined;
   readSkillBody?: ReadSkillBody | undefined;
 }) {
   const t = useTranslations('RequestInputs');
   const tt = useTranslations('Transcript');
   const later = inputs.changed !== null;
-  const { role, step, criteria, directives } = inputs.instructions;
+  const { request, role, step, criteria, directives } = inputs.instructions;
   const { material } = inputs;
   const toolNames = [...new Set(material.toolResults.map((tool) => tool.name))];
   const hasMaterial =
@@ -168,7 +176,7 @@ export function RequestCarried({
   return (
     <div className="flex flex-col gap-3 text-caption">
       {inputs.changed ? <Changed inputs={inputs} t={t} /> : null}
-      {role || step || criteria || directives.length ? (
+      {request || role || step || criteria || directives.length ? (
         <Group label={t('group.instructions')}>
           {directives.map((directive) => (
             <Row
@@ -185,15 +193,17 @@ export function RequestCarried({
                 )
               }
               state={t(`directive.${directive.state}`, { no: directive.since })}
-              tone={
-                directive.state === 'first'
-                  ? 'fresh'
-                  : directive.state === 'absent'
-                    ? 'warning'
-                    : undefined
-              }
+              tone={directive.state === 'first' ? 'fresh' : undefined}
             />
           ))}
+          {request ? (
+            <Row
+              quiet={later}
+              name={t('request')}
+              state={bytes(request.bytes)}
+              body={request.text}
+            />
+          ) : null}
           {role ? (
             <Row quiet={later} name={t('role')} state={bytes(role.bytes)} body={role.text} />
           ) : null}
@@ -250,7 +260,7 @@ export function RequestCarried({
             const name = version
               ? t('version', { name: version.name, version: version.version })
               : versionId;
-            const readable = canReadArtifactBody(projection, versionId);
+            const readable = canReadArtifactBody(live ?? projection, versionId);
             return (
               <Row
                 key={versionId}
@@ -283,6 +293,9 @@ export function RequestCarried({
           ) : null}
           {material.conversationTurns ? (
             <Row quiet={later} name={t('conversation', { count: material.conversationTurns })} />
+          ) : null}
+          {material.versions.length + material.toolResults.length ? (
+            <li className="text-muted-foreground">{t('materialNote')}</li>
           ) : null}
         </Group>
       ) : null}
@@ -333,7 +346,6 @@ function Changed({ inputs, t }: { inputs: RequestInputs; t: Text }) {
     inputs.fresh.versions.length
       ? t('changed.versions', { count: inputs.fresh.versions.length })
       : null,
-    inputs.fresh.toolResults ? t('changed.toolResults', { count: inputs.fresh.toolResults }) : null,
     changed.messagesDelta ? t('changed.messages', { delta: signed(changed.messagesDelta) }) : null,
     ...changed.sections.map((name) =>
       t('changed.section', {

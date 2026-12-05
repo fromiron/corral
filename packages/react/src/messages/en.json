@@ -6916,7 +6916,7 @@
     "directive": {
       "first": "first carried in this request",
       "carried": "carried since request {no}",
-      "absent": "not in this request's messages · carried in request {no}"
+      "absent": "not listed in this request’s record · carried in request {no}"
     },
     "skill": {
       "sent": "body carried",
@@ -6958,7 +6958,6 @@
       "none": "Nothing recorded differs from request {no}.",
       "directives": "{count, plural, one {# new instruction} other {# new instructions}}",
       "versions": "{count, plural, one {# new result} other {# new results}}",
-      "toolResults": "{count, plural, one {# new tool result} other {# new tool results}}",
       "messages": "messages {delta} tokens",
       "section": "{name} changed"
     },
@@ -6968,6 +6967,13 @@
     },
     "assembled": "Assembled {size}",
     "sent": "Sent {size}",
-    "provider": "Provider counted {count} input tokens ({cached} from cache)"
+    "provider": "Provider counted {count} input tokens ({cached} from cache)",
+    "request": "Request text",
+    "materialNote": "The record lists these references; it does not say their full text is still in the messages.",
+    "purpose": {
+      "compaction": "Compaction",
+      "retry": "Retry",
+      "extension": "From an extension"
+    }
   }
 }
