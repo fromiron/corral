@@ -275,7 +275,7 @@ resident worker는 총 활성/대기 instance 12개로 제한한다. 동적 spaw
 
 | 도구 | 입력 요약 | 서버 측 효과 |
 |---|---|---|
-| `spawn_subagents` | targetNodeId + task brief 목록 | 허용 link·depth·총량 검사 후 child Task/Execution 생성 |
+| `spawn_subagents` | targetNodeId + title + task brief 목록 | 허용 link·depth·총량 검사 후 child Task/Execution 생성. `title`은 [작업 이름](features/delegation-view.md#계약)으로 남는다 |
 | `await_tasks` | 소유 child taskId 목록 | all 완료 또는 구조화된 실패/취소 결과 |
 | `ask` | 허용 targetNodeId, body, 관련 버전 | Question + response Task 생성 후 답변 대기 |
 | `reply` | questionId, body, evidence | 열린 질문/담당 검증 후 단회 응답 |

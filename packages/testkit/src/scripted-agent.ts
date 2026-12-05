@@ -181,6 +181,7 @@ export class ScriptedAgentAdapter implements AgentAdapter {
             args: {
               tasks: [1, 2].map((part) => ({
                 targetNodeId: delegateTo.nodeId,
+                title: `Sources for part ${part}`,
                 brief: `Find primary sources for part ${part}.`,
               })),
             },

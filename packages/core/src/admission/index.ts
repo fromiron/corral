@@ -576,10 +576,16 @@ const roleAllowlist: Gate<ToolGateView> = {
           if (input.item && tasks.length !== 1)
             return denied('item descendants must run one at a time');
         }
-        for (const task of tasks as { targetNodeId?: unknown; brief?: unknown }[]) {
+        for (const task of tasks as {
+          targetNodeId?: unknown;
+          brief?: unknown;
+          title?: unknown;
+        }[]) {
           if (typeof task?.brief !== 'string' || !task.brief.trim() || task.brief.length > 4000) {
             return refuse('SCHEMA_INVALID', 'each task needs a brief of 1 to 4000 characters');
           }
+          if (task.title !== undefined && typeof task.title !== 'string')
+            return refuse('SCHEMA_INVALID', 'a task title is text');
           if (
             typeof task.targetNodeId !== 'string' ||
             !callables.delegate.includes(task.targetNodeId)

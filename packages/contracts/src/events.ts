@@ -178,6 +178,7 @@ export const TaskCreated = event(
     roleId: Identifier,
     contract: OutputContract,
     dependsOnTaskIds: Ids,
+    label: z.string().min(1).max(80).optional(),
   }),
 );
 export const TaskAttemptAssigned = event(

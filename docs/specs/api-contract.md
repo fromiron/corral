@@ -300,7 +300,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `execution.created` | parentExecutionId,nodeId,taskId,attemptNo,depth,iterationId,advisor(Outrider 실행 단위일 때만 `true`) |
 | `execution.state_changed` | from,to,activity,waitingOn |
 | `execution.settled` | outcome,terminationMode,error |
-| `task.created` | role,node,contract,dependencies |
+| `task.created` | role,node,contract,dependencies,label([작업 이름](features/delegation-view.md#계약), 위임에만) |
 | `task.attempt_assigned` | executionId,attemptNo |
 | `task.submitted` | artifactVersionIds |
 | `task.completed` | completionEvidence |

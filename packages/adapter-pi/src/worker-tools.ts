@@ -147,7 +147,16 @@ export function parametersOf(
       return Type.Object({
         mode: Type.Optional(Type.Literal('items')),
         tasks: Type.Array(
-          Type.Object({ targetNodeId: node(start.delegateTo), brief: Type.String() }),
+          Type.Object({
+            targetNodeId: node(start.delegateTo),
+            title: Type.String({
+              minLength: 1,
+              maxLength: 80,
+              description:
+                'A few words naming this task. The person sees it in the conversation; leave out secrets and file paths.',
+            }),
+            brief: Type.String(),
+          }),
           { minItems: 1, maxItems: 4 },
         ),
       });

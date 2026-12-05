@@ -695,7 +695,7 @@ interface ItemBatch {
   batchId: string;
   ownerExecutionId: string;
   ownerAttemptNo: number;
-  tasks: { targetNodeId: string; brief: string }[];
+  tasks: { targetNodeId: string; brief: string; title?: string }[];
   taskIds: string[];
   next: number;
   currentTaskId?: string;
@@ -866,6 +866,7 @@ interface ExecutionSpec {
   parentExecutionId: string | null;
   depth: number;
   assignment: Assignment;
+  label?: string;
   /** Inputs given by the caller (task brief, question), before the node's own bindings. */
   given: ResolvedInput[];
   /** A step that is not an Agent (a router's chooser) runs with this role instead. */
@@ -6197,6 +6198,7 @@ export class Coordinator {
           roleId: role.id,
           contract: role.outputContract,
           dependsOnTaskIds: [],
+          ...(spec.label ? { label: spec.label } : {}),
         },
       },
       {
@@ -10651,7 +10653,7 @@ export class Coordinator {
     recheck: (proposal: ToolProposal, batchId?: string) => Refusal | null,
   ): Promise<ToolOutcome> {
     if (proposal.args.mode === 'items') return this.spawnItems(run, input, proposal, tool, recheck);
-    const tasks = proposal.args.tasks as { targetNodeId: string; brief: string }[];
+    const tasks = proposal.args.tasks as { targetNodeId: string; brief: string; title?: string }[];
     const children = tasks.map((task) =>
       this.prepareExecution(run, {
         nodeId: task.targetNodeId,
@@ -10659,6 +10661,7 @@ export class Coordinator {
         parentExecutionId: input.executionId,
         depth: input.depth + 1,
         assignment: { kind: 'delegated', brief: task.brief, parentExecutionId: input.executionId },
+        ...taskLabel(task.title),
         given: [{ name: 'task', kind: 'run_input', artifactVersionId: null, text: task.brief }],
       }),
     );
@@ -10831,6 +10834,7 @@ export class Coordinator {
               brief: task.brief,
               parentExecutionId: input.executionId,
             },
+            ...taskLabel(task.title),
             item: { batchId: batch.batchId, index: batch.next + 1, total: batch.tasks.length },
             given: [{ name: 'task', kind: 'run_input', artifactVersionId: null, text: task.brief }],
           });
@@ -11979,6 +11983,11 @@ function outputNameOf(definition: CorralDefinition, nodeId: string): string {
 }
 
 /** Tool arguments for the audit log; long strings become their size and hash. */
+function taskLabel(title: string | undefined): { label?: string } {
+  const label = [...(title ?? '').trim().replace(/\s+/g, ' ')].slice(0, 80).join('').trimEnd();
+  return label ? { label } : {};
+}
+
 function summarizeArgs(args: Record<string, unknown>): Record<string, unknown> {
   const summary: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {

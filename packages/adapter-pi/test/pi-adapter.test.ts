@@ -883,8 +883,8 @@ describe('collaboration tools through Pi', () => {
         if (!spawned) {
           return call('spawn_subagents', {
             tasks: [
-              { targetNodeId: 'helper', brief: 'Sources for option A.' },
-              { targetNodeId: 'helper', brief: 'Sources for option B.' },
+              { targetNodeId: 'helper', title: 'Option A', brief: 'Sources for option A.' },
+              { targetNodeId: 'helper', title: 'Option B', brief: 'Sources for option B.' },
             ],
           });
         }
