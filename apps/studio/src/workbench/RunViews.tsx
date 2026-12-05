@@ -28,12 +28,10 @@ export function RunViews({
   visible,
   reading,
   trailing,
-  below,
   view,
   onViewChange,
 }: {
   runId?: string;
-  below?: ReactNode;
   view?: string | undefined;
   onViewChange?: (id: string) => void;
   views: RunWorkspaceView[];
@@ -110,7 +108,6 @@ export function RunViews({
         </TabsList>
         {trailing ? <div className="ml-auto flex shrink-0 items-center">{trailing}</div> : null}
       </div>
-      {below}
       {views.map((view) => (
         <TabPanel
           key={view.id}

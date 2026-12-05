@@ -137,7 +137,13 @@ Read the supplied code and report the evidence.`);
       const spawned = results('spawn_subagents').at(-1);
       if (!spawned)
         return call('spawn_subagents', {
-          tasks: [{ targetNodeId: child.id, brief: 'Ask which scope to inspect, then report it.' }],
+          tasks: [
+            {
+              targetNodeId: child.id,
+              title: 'Ask the scope',
+              brief: 'Ask which scope to inspect, then report it.',
+            },
+          ],
         });
       const answered = new Set(results('reply').map((result) => result.questionId));
       const waited = results('await_tasks').at(-1);

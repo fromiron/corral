@@ -659,17 +659,17 @@ test('a long multiline request keeps graph, events and run information reachable
   expect(corral.errors).toEqual([]);
 });
 
-test('an old view-point link opens current state without selecting a missing execution', async ({
+test('a view-point link opens the run as it stood then, selects no missing execution, and goes back to live', async ({
   page,
   corral,
 }) => {
   const runPath = await finishedRun(page, corral);
   await corral.open(`${runPath}?execution=exec_9999&atSeq=1`);
-  await expect(page).not.toHaveURL(/[?&]atSeq=/);
+  const timePoint = page.getByTestId('run-time-point');
+  await expect(timePoint).toBeVisible();
+  await expect(page.getByTestId('run-time-point-at')).toContainText('Event 1 of');
+  await expect(page).toHaveURL(/[?&]atSeq=1/);
   await expect(page).toHaveURL(/execution=exec_9999/);
-  await expect(
-    page.getByTestId('run-monitor').getByRole('slider', { name: 'View point' }),
-  ).toHaveCount(0);
   // Over the conversation the record says its state: the current one, not the view point's.
   await maximizePanel(page);
   await expect(page.getByTestId('run-status')).toContainText('Completed');
@@ -681,6 +681,9 @@ test('an old view-point link opens current state without selecting a missing exe
   await expect(side.getByRole('button', { name: 'Reins', exact: true })).toHaveCount(0);
   await expect(side.getByRole('button', { name: 'Give instruction', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Instruction', { exact: true })).toHaveCount(0);
+  await timePoint.getByRole('button', { name: 'Back to live', exact: true }).click();
+  await expect(page).not.toHaveURL(/[?&]atSeq=/);
+  await expect(timePoint).toHaveCount(0);
 });
 
 test('the activity bar names an approval only once its card is off screen, and leaves a person’s decision to its card, even in a narrow window', async ({
@@ -884,7 +887,7 @@ test('ACTION-01 opens one scoped response host and keeps later typing focus', as
   expect(corral.errors).toEqual([]);
 });
 
-test('legacy history links resolve current state, Results Back returns to chat, and graph follows the app theme', async ({
+test('a view-point link in a conversation holds until its panel closes, Results Back returns to chat, and graph follows the app theme', async ({
   page,
   corral,
 }, testInfo) => {
@@ -893,11 +896,12 @@ test('legacy history links resolve current state, Results Back returns to chat, 
     .poll(() => corral.server.coordinator.getSnapshot(started.runId).projection.status)
     .toBe('succeeded');
   await corral.open(`/sessions/${started.sessionId}?panel=run&run=${started.runId}&atSeq=1`);
-  // Over the conversation the record says its state: the current one, not the old link's.
+  await expect(page.getByTestId('run-time-point')).toBeVisible();
+  // Over the conversation the record says its state: the current one, not the view point's.
   await maximizePanel(page);
   await expect(page.getByTestId('run-status')).toContainText('Completed');
   await restorePanel(page);
-  await expect(page).not.toHaveURL(/[?&]atSeq=/);
+  await expect(page).toHaveURL(/[?&]atSeq=1/);
   await expect(page.getByTestId('run-work-flow')).toBeVisible();
   await closePanel(page);
   await expect(page).not.toHaveURL(/atSeq=/);

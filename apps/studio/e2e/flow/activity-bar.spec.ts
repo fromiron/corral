@@ -85,11 +85,12 @@ async function noDuplicates(page: Page, where: string) {
   expect.soft(await duplicateLabels(page), `${where}: a state name on screen twice`).toEqual({});
 }
 
-/** How many times a word is written on screen whole: drawn, in view, not for AT alone. */
-function writtenOnScreen(page: Page, word: string) {
+/** How many times the activity bar writes a word whole: drawn, in view, not for AT alone. */
+function writtenInBar(page: Page, word: string) {
   return page.evaluate((word) => {
     let count = 0;
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const bar = document.querySelector('[data-testid="activity-bar"]') ?? document.body;
+    const walker = document.createTreeWalker(bar, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const parent = node.parentElement;
       if (node.textContent?.trim() !== word || !parent) continue;
@@ -220,9 +221,13 @@ test('① the bar keeps one height with and without a run, in both themes, and m
   const ended = await barHeights(page);
   await noDuplicates(page, 'ended');
   record('heights', { empty, idle, running, ended });
-  for (const [name, heights] of Object.entries({ idle, running, ended }))
-    expect.soft(heights, `${name}: bar height`).toEqual(empty);
-  expect(empty.light).toBeGreaterThan(0);
+  // Once the conversation has started the bar holds one height; before that it takes no line
+  // while it says nothing (composer-flow.md "화면 틀").
+  for (const [name, heights] of Object.entries({ running, ended }))
+    expect.soft(heights, `${name}: bar height`).toEqual(idle);
+  expect(idle.light).toBeGreaterThan(0);
+  for (const scheme of ['light', 'dark'] as const)
+    expect.soft(empty[scheme], `empty: no line (${scheme})`).toBeLessThan(idle[scheme] ?? 0);
   expect(corral.errors).toEqual([]);
 });
 
@@ -242,8 +247,12 @@ function teamResponses(children: Promise<void>) {
           [
             fauxToolCall('spawn_subagents', {
               tasks: [
-                { targetNodeId: 'team_researcher', brief: 'Read the session store.' },
-                { targetNodeId: 'team_writer', brief: 'Draft the fix.' },
+                {
+                  targetNodeId: 'team_researcher',
+                  title: 'Read the session store',
+                  brief: 'Read the session store.',
+                },
+                { targetNodeId: 'team_writer', title: 'Draft the fix', brief: 'Draft the fix.' },
               ],
             }),
           ],
@@ -401,13 +410,15 @@ test('② a team: the bar names no role whose row is on screen, and joins from i
     for (const [label, { count }] of Object.entries(open))
       expect.soft(count, `${label} on screen ${count} times`).toBe(1);
     await noDuplicates(page, 'panel open, rows away');
-    // A working role's spinner says it works: the word is written once, not once a row.
-    const working = await writtenOnScreen(page, 'Working');
+    // A working role's spinner says it works: the bar writes the word once, not once a row.
+    // (The run's work flow beside the conversation has a card for each role, with its own state.)
+    const working = await writtenInBar(page, 'Working');
     record('panel-open-working', { working });
-    expect.soft(working, '"Working" written on screen').toBe(1);
+    expect.soft(working, '"Working" written in the bar').toBe(1);
 
     // View brings the role's row back from outside the conversation's window, with the focus,
-    // and leaves the run record closed.
+    // and changes nothing of the panel beside it.
+    const panelBefore = new URL(page.url()).search;
     await activityBar(page)
       .getByRole('button', { name: `View ${other.name}`, exact: true })
       .click();
@@ -422,7 +433,7 @@ test('② a team: the bar names no role whose row is on screen, and joins from i
         }),
       )
       .toBe('row');
-    expect(new URL(page.url()).searchParams.get('panel')).not.toBe('run');
+    expect(new URL(page.url()).search).toBe(panelBefore);
     record('view-from-away', {
       focus: await page.evaluate(
         () =>

@@ -166,9 +166,15 @@ for (const { scene: SCENE, earlier, name } of VARIANTS)
     const ended = await barHeights(page);
     await checkLabels(page, SCENE, 'ended');
     note(SCENE, 'bar heights', { empty, idle, running, ended });
-    expect(empty.light).toBeGreaterThan(0);
-    for (const [name, heights] of Object.entries({ idle, running, ended }))
-      expect.soft(heights, `${SCENE} ${name}: activity bar height`).toEqual(empty);
+    // Once the conversation has started the bar holds one height; before that it takes no line
+    // while it says nothing (composer-flow.md "화면 틀").
+    expect(idle.light).toBeGreaterThan(0);
+    for (const [name, heights] of Object.entries({ running, ended }))
+      expect.soft(heights, `${SCENE} ${name}: activity bar height`).toEqual(idle);
+    for (const scheme of ['light', 'dark'] as const)
+      expect
+        .soft(empty[scheme], `${SCENE} empty: no line (${scheme})`)
+        .toBeLessThan(idle[scheme] ?? 0);
     await checkChrome(page, SCENE, 'end');
     await shot(page, SCENE, 'end');
     nothingWaiting(corral.server.coordinator, SCENE);

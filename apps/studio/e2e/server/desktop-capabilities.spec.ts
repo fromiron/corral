@@ -310,7 +310,15 @@ function leadThenWriter(writer: Reply, answer: string): Reply {
       return {
         toolCall: {
           name: 'spawn_subagents',
-          args: { tasks: [{ targetNodeId: target, brief: 'Do the requested work in the copy.' }] },
+          args: {
+            tasks: [
+              {
+                targetNodeId: target,
+                title: 'Work in the copy',
+                brief: 'Do the requested work in the copy.',
+              },
+            ],
+          },
         },
       };
     }

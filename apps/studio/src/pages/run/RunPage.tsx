@@ -672,6 +672,15 @@ function RunWorkspace({
         }}
         onOpenArtifact={(id) => openArtifact(id)}
       />
+      {past && search.atSeq !== undefined ? (
+        <RunTimePoint
+          session={session}
+          atSeq={search.atSeq}
+          history={past.history}
+          onMove={(atSeq) => setSearch({ atSeq }, { replace: true })}
+          onLive={() => setSearch({ atSeq: undefined })}
+        />
+      ) : null}
       <div ref={body} className="flex min-h-0 flex-1">
         <div
           data-testid="run-column"
@@ -688,17 +697,6 @@ function RunWorkspace({
                 {...(past ? {} : { runId })}
                 view={view}
                 onViewChange={setView}
-                below={
-                  past && search.atSeq !== undefined ? (
-                    <RunTimePoint
-                      session={session}
-                      atSeq={search.atSeq}
-                      history={past.history}
-                      onMove={(atSeq) => setSearch({ atSeq }, { replace: true })}
-                      onLive={() => setSearch({ atSeq: undefined })}
-                    />
-                  ) : null
-                }
                 visible={!documentOpen && !steeringOpen && (wide || !sideShown)}
                 trailing={runInfo}
                 // A result or a step result is read under the view row, Results shown as chosen;
