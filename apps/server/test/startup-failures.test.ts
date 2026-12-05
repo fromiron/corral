@@ -182,7 +182,6 @@ describe('damaged credentials.json', () => {
     expect(auth.find((provider) => provider.providerId === 'openai')?.signedIn).toBe(false);
     for (const [path, method, body] of [
       ['/model-auth/openai/api-key', 'PUT', { key: 'sk-test' }],
-      ['/decision-apis/jev/api-key', 'PUT', { key: 'sk-test' }],
       ['/model-auth/openai', 'DELETE', undefined],
     ] as const) {
       const response = await fetch(`${server.url}/api/v1${path}`, {

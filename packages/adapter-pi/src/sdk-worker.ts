@@ -49,7 +49,6 @@ import {
   type ToolDefinition,
   type WriteToolInput,
 } from '@earendil-works/pi-coding-agent';
-import { callSnapshotInput } from './call-snapshot.ts';
 import type { Channel } from './channel.ts';
 import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import { extensionUi } from './extension-ui.ts';
@@ -61,6 +60,7 @@ import {
   selectCompactableRange,
   summarizeRegion,
 } from './ported/dsh/context.ts';
+import { presentQuestionIds } from './present-questions.ts';
 import {
   PROTOCOL_VERSION,
   SdkHostFrame,
@@ -529,15 +529,10 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 type: 'prepare_request',
                 logicalRequestId,
                 retryIndex,
-                // An explicit transport retry names the call it repeats; nothing else reuses.
-                ...(retryIndex && attempts.modelCallId
-                  ? { retryOfModelCallId: attempts.modelCallId }
-                  : {}),
                 ...(requestPurpose === 'compaction'
                   ? {}
                   : {
-                      snapshot: callSnapshotInput(
-                        requestContext,
+                      presentQuestionIds: presentQuestionIds(
                         protectedSections.find((section) => section.name === 'corral_state')?.text,
                       ),
                     }),

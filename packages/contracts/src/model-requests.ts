@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Identifier } from './ids.ts';
 
 export const ModelRequestOwner = z.strictObject({
-  kind: z.enum(['execution', 'chooser', 'draft', 'voice', 'image', 'evaluation', 'judge']),
+  kind: z.enum(['execution', 'chooser', 'draft', 'voice', 'image', 'evaluation']),
   id: z.string().min(1).max(256),
   runId: Identifier.optional(),
   sessionId: Identifier.optional(),
@@ -22,11 +22,14 @@ export const ModelRequestIntent = z.strictObject({
     'draft',
     'voice',
     'image',
-    'reasoning_effort',
   ]),
   revision: z.int().nonnegative(),
 });
 export type ModelRequestIntent = z.infer<typeof ModelRequestIntent>;
+export const RequestPreparation = z.strictObject({
+  presentQuestionIds: z.array(Identifier).max(256).optional(),
+});
+export type RequestPreparation = z.infer<typeof RequestPreparation>;
 export const RequestPolicySnapshotV2 = z.strictObject({
   version: z.literal(2),
   provider: z.string(),

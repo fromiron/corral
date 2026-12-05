@@ -249,8 +249,8 @@ export async function openTextSearch(page: Page, query = '', m: SearchLabels = e
 export const openFolderSettings = (page: Page) => openSettings(page, 'Folders & tools');
 
 /**
- * In Settings › Models: shows one of its tabs (Connections, Profiles, Local AI & judgment,
- * Images, Usage) and returns its panel.
+ * In Settings › Models: shows one of its tabs (Connections, Profiles, Local AI, Images, Usage)
+ * and returns its panel.
  */
 export async function modelSettingsTab(page: Page, name: string) {
   const tab = page

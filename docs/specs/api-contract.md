@@ -225,21 +225,7 @@ P8 입력·기록 주소. 문서 도구에는 이 주소에서 받은 ID만 전�
 | PUT /local-ai/device | `{device}` `cpu`·`gpu`·`auto` | 회의 분석 엔진의 장치를 저장하고 실행 중인 헬퍼를 끝낸다. 다음 계산이 그 규칙으로 헬퍼를 시작한다. 계산 중에 다른 장치로 바꾸면 409 `RESOURCE_CAPACITY`이며 저장된 장치와 헬퍼는 그대로다([로컬 AI](features/local-intelligence.md)). 응답은 GET /local-ai와 같다. 다른 값은 400 `SCHEMA_INVALID`. 쓸 수 없는 환경과 로컬 AI가 없는 서버는 403 `CAPABILITY_DENIED` |
 | POST /local-ai/install | — | 202. 설치를 시작하고 상태를 돌려준다. 진행 중이면 같은 설치, 이미 설치됐으면 현재 상태. 쓸 수 없는 환경은 403 `CAPABILITY_DENIED` |
 | DELETE /local-ai/install | — | 진행 중인 설치를 취소하고, 부분 파일을 지운 뒤의 상태를 돌려준다. 설치된 번들은 지우지 않는다 |
-| DELETE /local-ai | — | 회의 분석 번들만 제거한다. 규칙은 [로컬 AI](features/local-intelligence.md). 이미 없으면 설치 안 됨. 설치 중·계산 중은 409 `RESOURCE_CAPACITY`이며 파일과 헬퍼는 그대로다. `local-ai/d1`은 지우지 않는다. 쓸 수 없는 환경과 로컬 AI가 없는 서버는 403 `CAPABILITY_DENIED`. 응답은 GET /local-ai와 같다 |
-
-추론 판정. 설정·엔진·설치 규칙은 [추론 판정](features/effort-routing.md), 판정 API의 키와 요청 형식은 [판정 API](features/decision-apis.md)가 정한다. 실제 모델이 없는 서버는 403 `CAPABILITY_DENIED`다.
-
-| Method/path | 요청 | 응답·효과 |
-|---|---|---|
-| GET /effort-routing | — | settings(`decisions.effort_routing`, 없으면 `{mode:'off'}`), revision, local(`{model, host, supported, reason, install, runtime, downloadBytes, installedBytes, progress, error, device:{requested, active}, devices, threads, defaultThreads}`: threads는 실행 중인 instance의 스레드 수, defaultThreads는 서버 CPU에서 정한 새 Local 설정의 기본값, install은 요청한 장치의 `absent`·`downloading`·`verifying`·`installed`·`install-error`, runtime은 `stopped`·`starting`·`ready`·`packing`·`inferring`·`draining`·`error`, device.requested는 `cpu`·`vulkan`·`cuda`, device.active는 준비된 instance의 실제 장치 또는 null, devices는 이 컴퓨터용 manifest에 있는 장치마다 `{kind, installed, downloadBytes, requirement}`, installedBytes는 설치된 모델과 런타임 archive의 합 또는 null, downloadBytes는 요청한 장치를 설치할 때 내려받을 크기, 쓸 수 없는 환경은 supported false와 이유), apis(판정 API마다 `{id, keyConfigured, noticeRevision, verified}`). 키·로컬 경로는 담지 않는다. devices의 GPU 항목을 검증됨으로 주지 않는다 |
-| PUT /effort-routing | `{settings, revision}` | 설정 저장. 형식 오류, 키가 없는 판정 API, 현재 고지와 다른 동의 revision, 이 컴퓨터에서 쓸 수 없는 Local은 400 `SCHEMA_INVALID`, revision이 다르면 409 `REVISION_CONFLICT`. 다운로드는 시작하지 않는다. 설치된 Local을 저장하면 준비를 시작하고, Off나 판정 API를 저장하면 Corral이 시작한 Local 프로세스를 끝낸다. 응답은 GET /effort-routing과 같다 |
-| POST /effort-routing/local/install | `{device?}` `cpu`·`vulkan`·`cuda`. 없으면 `cpu` | 202. 그 장치의 런타임만 설치한다. 모델이 없거나 다르면 모델도 받는다. 다른 장치의 archive는 받지 않는다. 진행 중이면 같은 설치, 그 장치가 이미 설치됐으면 그대로다. manifest에 없는 장치는 400 `SCHEMA_INVALID`. 설치가 끝나고 설정이 Manual + 그 Local 장치이면 준비를 시작한다. 쓸 수 없는 환경은 403 `CAPABILITY_DENIED`. 응답은 GET /effort-routing과 같다 |
-| DELETE /effort-routing/local/install | — | 진행 중인 설치를 취소하고 부분 파일을 지운다. 이미 설치된 버전은 그대로다. 응답은 GET /effort-routing과 같다 |
-| DELETE /effort-routing/local | — | 설치된 Local manifest 디렉터리만 제거한다. 규칙은 [추론 판정](features/effort-routing.md). 저장된 설정은 바꾸지 않고 설치 상태는 `absent`다. 설치 중·판정 중은 409 `RESOURCE_CAPACITY`이며 파일과 프로세스는 그대로다. 회의 분석 번들은 지우지 않는다. 이미 없으면 `absent`다. 실제 모델이 없거나 이 컴퓨터에서 쓸 수 없으면 403 `CAPABILITY_DENIED`. 응답은 GET /effort-routing과 같다 |
-| POST /effort-routing/local/start | — | 202. 설치된 Local을 다시 준비한다(오류 뒤 다시 준비). 설정이 Manual + Local이 아니거나 설치되지 않았으면 400 `SCHEMA_INVALID`. 응답은 GET /effort-routing과 같다 |
-| GET /decision-apis | — | [판정 API](features/decision-apis.md) 목록: `{id, provider, model, keyConfigured}`. 키 값은 담지 않는다 |
-| PUT /decision-apis/:id/api-key | `{key}` | 판정 API 키 저장. 응답은 GET /decision-apis와 같다. 모르는 id는 404, 실제 모델이 없는 서버는 403 `CAPABILITY_DENIED` |
-| DELETE /decision-apis/:id/api-key | — | 판정 API 키 삭제. 응답은 GET /decision-apis와 같다 |
+| DELETE /local-ai | — | 회의 분석 번들만 제거한다. 규칙은 [로컬 AI](features/local-intelligence.md). 이미 없으면 설치 안 됨. 설치 중·계산 중은 409 `RESOURCE_CAPACITY`이며 파일과 헬퍼는 그대로다. 쓸 수 없는 환경과 로컬 AI가 없는 서버는 403 `CAPABILITY_DENIED`. 응답은 GET /local-ai와 같다 |
 
 SSE는 영속 이벤트(`event: domain`, `id: runSeq`) 외에 모델 출력 조각을 `event: stream`으로 보낸다. 이 frame에는 id가 없어 재접속 cursor를 움직이지 않고, 저장하지 않으며, 나중에 연결한 구독자에게 다시 보내지 않는다. live 실행 전에 로그인이 없으면 `POST /runs`는 403 `CAPABILITY_DENIED`다.
 
@@ -279,7 +265,7 @@ steer receipt의 applied는 입력 dispatch 확인을 의미한다. 품질 준�
 | TARGET_TERMINAL | 409 | 종료된 실행에 지시 등 적용 불가 |
 | REVISION_CONFLICT | 409 | Corral 정의나 에이전트 원본 등 저장 대상의 기준 revision이 현재와 다르다. 변경을 적용하지 않는다. |
 | RUN_ALREADY_ACTIVE | 409 | workspace에 이미 활성 Run이 있음. 새 Run과 effect 없음 (구현 중 추가) |
-| RESOURCE_CAPACITY | 409 | 동적 자식/응답 worker 용량 예약 실패. 부모를 무기한 대기에 넣지 않음. 로컬 번들을 설치 중·판정 중·계산 중에 제거하려 할 때와 계산 중에 회의 분석 장치를 바꾸려 할 때도 이 코드다([추론 판정](features/effort-routing.md), [로컬 AI](features/local-intelligence.md)). 파일과 프로세스는 그대로다 |
+| RESOURCE_CAPACITY | 409 | 동적 자식/응답 worker 용량 예약 실패. 부모를 무기한 대기에 넣지 않음. 로컬 번들을 설치 중·계산 중에 제거하려 할 때와 계산 중에 회의 분석 장치를 바꾸려 할 때도 이 코드다([로컬 AI](features/local-intelligence.md)). 파일과 프로세스는 그대로다 |
 | CRITERIA_CHANGE_REQUIRES_NEW_RUN | 409 | Loop가 이미 종료되어 완료 기준 변경은 새 Run 필요 |
 | RESTART_NOT_ALLOWED | 409 | 부모가 더 이상 대기하지 않거나 downstream 진행 |
 | APPROVAL_STALE | 409 | 대상/기준 버전 변경 또는 이미 해결 |
@@ -357,7 +343,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `tool.authorized` | executionId,toolCallId,approvalId,fingerprint. fingerprint는 대조된 값이다. "이 실행 동안 허용"으로 다시 묻지 않고 넘어간 호출 |
 | `tool.started` | effectId,toolCallId |
 | `tool.finished` | resultRef,error |
-| `model.request_prepared` | modelCallId,contextSnapshotId,profile,configRevision,reasoning(선택: 그 요청의 추론 판정 기록. 필드와 규칙은 [추론 판정](features/effort-routing.md#기록)이 정한다) |
+| `model.request_prepared` | modelCallId,contextSnapshotId,profile,configRevision,reasoning(선택: 그 요청의 추론 기록. 요청한 선택(`requested`), 적용한 수준(`resolved`, provider default면 null), 출처(`fixed`·`provider-default`). 규칙은 [모델·추론](models-and-resources.md)이 정한다) |
 | `model.finished` | responseRef(완료된 확정 응답일 때만. 끼어들기로 끊겼거나 오류로 끝난 호출은 null이고 받은 글은 [부분 출력](#부분-모델-출력-읽기)으로만 읽는다),rawUsage,normalizedUsage,certainty,interrupted(끼어들기로 끊긴 호출일 때만 true) |
 | `model.usage_reconciled` | executionId,modelCallId,rawUsage,normalizedUsage,certainty. 종료 후 새로 확인된 사용량만 보충하며 응답 본문·실행 상태는 바꾸지 않음 |
 | `usage.recorded` | usageId,kind(`auto_route`·`image`),profileId,inputTokens,outputTokens,costMicros. Run의 모델 호출 밖에서 쓴 사용량(팀 선택 호출, 이미지 생성)을 호출마다 기록한다. 모르는 값은 null이며 0으로 두지 않는다. 나중에 확인된 값은 같은 usageId로 null이던 값만 채운다. 시작하지 않은 이미지 호출은 기록하지 않는다 |
@@ -366,10 +352,6 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `cancel.confirmed` | scope,settlementRefs |
 | `observation.late` | originalEvent,whyIgnored |
 | `output.finalized` | artifactVersionIds,approvalId |
-| `reasoning.settled` | routeId,basis(`native-response-complete`·`owned-child-exit`·`remote-transport-closed`),physicalOccupiedMs,lateResult,lateSelected(선택, 기록 전용). 판정의 물리 종료이며 이미 적용한 값을 바꾸지 않음 |
-| `reasoning.observed` | routeId,modelCallId,baseline,selected 또는 skipped,probabilities,probabilityMeaning,timing. Shadow 관찰 전용이며 요청에 적용되지 않음 |
-
-추론 판정 관련 기존 payload: `effect.admitted.kind`의 `decision`은 판정 API 호출에만 쓴다.
 
 구현에서 정한 검토·승인 규칙:
 

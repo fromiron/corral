@@ -5,7 +5,6 @@ export const ReasoningLevel = z.enum(['off', 'minimal', 'low', 'medium', 'high',
 export type ReasoningLevel = z.infer<typeof ReasoningLevel>;
 export const ReasoningPolicy = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('fixed'), level: ReasoningLevel }),
-  z.strictObject({ mode: z.literal('auto') }),
   z.strictObject({ mode: z.literal('provider_default') }),
 ]);
 export type ReasoningPolicy = z.infer<typeof ReasoningPolicy>;
@@ -35,6 +34,10 @@ export const ReasoningWire = z.strictObject({
 });
 export type ReasoningWire = z.infer<typeof ReasoningWire>;
 
-/** Decision-only APIs (features/decision-apis.md). */
-export const DecisionApiId = z.enum(['jev', 'openai-decisions']);
-export type DecisionApiId = z.infer<typeof DecisionApiId>;
+export const ReasoningResolution = z.strictObject({
+  preparationId: Identifier,
+  requested: ReasoningPolicy,
+  resolved: ReasoningLevel.nullable(),
+  source: z.enum(['fixed', 'provider-default']),
+});
+export type ReasoningResolution = z.infer<typeof ReasoningResolution>;

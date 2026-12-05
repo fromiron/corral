@@ -221,7 +221,6 @@ export {
   type RequestRun,
   RequestRunContext,
 } from './RequestCard.tsx';
-export { RoutingTally } from './RoutingTally.tsx';
 export { RunActions } from './RunActions.tsx';
 export { RunCanvas } from './RunCanvas.tsx';
 export { type ComparedRun, RunComparison } from './RunComparison.tsx';

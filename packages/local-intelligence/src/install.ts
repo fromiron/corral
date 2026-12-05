@@ -69,9 +69,8 @@ export function installState(
 }
 
 /**
- * Deletes this meeting release and any older one. `d1` is the judge model and is left alone,
- * as is anything that is not a meeting release folder. A filesystem error keeps its path out of
- * the message.
+ * Deletes this meeting release and any older one. Anything that is not a meeting release folder
+ * is left alone. A filesystem error keeps its path out of the message.
  */
 export function removeMeetingReleases(root: string, bundle: Bundle = bundledManifest()): void {
   try {
@@ -83,7 +82,7 @@ export function removeMeetingReleases(root: string, bundle: Bundle = bundledMani
       return;
     }
     for (const name of names) {
-      if (name === 'd1' || name === bundle.release) continue;
+      if (name === bundle.release) continue;
       const dir = join(root, name);
       const stamp = readStamp(dir);
       if (typeof stamp?.release === 'string') rmSync(dir, { recursive: true, force: true });

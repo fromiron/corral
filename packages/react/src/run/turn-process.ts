@@ -34,7 +34,7 @@ export type ProcessRow =
       state: string;
       /** The request can still record what it sent. */
       open: boolean;
-      call: Pick<ModelCallView, 'reasoning' | 'reasoningWire' | 'reasoningSettled'>;
+      call: Pick<ModelCallView, 'reasoning' | 'reasoningWire'>;
     })
   | (ProcessState &
       ToolEntry & {
@@ -200,7 +200,6 @@ export function buildTurnProcess(
           call: {
             ...(entry.reasoning ? { reasoning: entry.reasoning } : {}),
             ...(entry.reasoningWire ? { reasoningWire: entry.reasoningWire } : {}),
-            ...(entry.reasoningSettled ? { reasoningSettled: entry.reasoningSettled } : {}),
           },
           sources: sources(call?.inputArtifactVersionIds ?? []),
         });

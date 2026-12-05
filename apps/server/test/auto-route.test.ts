@@ -354,7 +354,6 @@ describe('the auto chooser at the provider boundary', () => {
     [{ mode: 'provider_default' }, undefined],
     [undefined, undefined],
     [{ mode: 'route' }, 'medium'],
-    [{ mode: 'auto' }, 'medium'],
   ] as const)(
     'uses minimum chooser reasoning independently of work policy %j',
     async (reasoning, _expected) => {

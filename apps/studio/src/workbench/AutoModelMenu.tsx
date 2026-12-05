@@ -71,13 +71,6 @@ export function AutoModelMenu({
     },
     ...levels,
     {
-      value: 'auto',
-      label: tq('auto'),
-      shortLabel: tc('modelPicker.policyAuto'),
-      // Automatic falls back to the provider default, so it needs a verified one.
-      disabled: !profile?.reasoningCapabilities?.providerDefault,
-    },
-    {
       value: 'route',
       label: t('reasoningRoute'),
       shortLabel: tc('modelPicker.policyRoute'),

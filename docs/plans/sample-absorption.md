@@ -27,7 +27,7 @@
 |---|---|---|
 | Q1 | 무진전(진전 없는 응답 6번)을 사람의 승인으로 둘지, 경고로 바꿀지 | **경고로 바꾼다**(2026-11-25). 11-13에 횟수로 묻는 승인을 없앤 것과 같은 이유다. [제품 계약 §9](../specs/product-contract.md#9-사용량과-자원-정책)는 그대로 두고, [LLM 런타임](../specs/llm-runtime.md)·[기술 설계](../specs/technical-design.md)·[용어집](../specs/glossary.md)·[표시 상태](../specs/features/presence.md)·[채팅 위젯 계약](../specs/chat-widgets-contract.md)과 코드를 고친다(S3) |
 | Q2 | 한도 뒤 다시 보내기의 기본값 | **켬**(2026-11-25). 대화에 시각과 취소가 늘 보이고, 자동 다시 보내기는 요청당 한 번이다 |
-| Q3 | M2 판정을 누가 하는지 | 남음. 대화에 쓴 모델에 한 번 더 묻기 / 따로 고른 작은 모델 / 판정 API 가운데 S0c를 본 뒤 정한다. 로컬 AI 엔진은 임베딩 전용이라 후보가 아니다([로컬 AI](../specs/features/local-intelligence.md)) |
+| Q3 | M2 판정을 누가 하는지 | 남음. 대화에 쓴 모델에 한 번 더 묻기 / 따로 고른 작은 모델 가운데 S0c를 본 뒤 정한다. 로컬 AI 엔진은 임베딩 전용이라 후보가 아니다([로컬 AI](../specs/features/local-intelligence.md)) |
 | Q4 | S0c에서 실제 응답 본문을 누가 읽는지 | **이 세션이 직접**(2026-11-25). 응답 끝부분(마지막 400자)만 읽고 새 공급자로 보내지 않는다 |
 | Q5 | 무진전이 경고가 된 뒤, 알림을 받고도 같은 호출을 계속하는 실행을 어떻게 할지 | **두 번째 알림 뒤 끝낸다**(2026-11-25). 같은 호출 6번째에 "상태를 말하고 끝내라" 알림을 보내고, 9번째는 거절한 뒤 그 실행 단위를 실패로 끝낸다. 무진전과 달리 같은 호출은 정확히 셀 수 있어서, 횟수로 끝내는 예외를 이 경우에만 둔다 |
 
@@ -141,7 +141,7 @@
   - Outrider와 런타임이 대신 부른 호출은 세지 않는다.
   - 같은 호출에는 한 번만 보낸다.
 - **worker:** 두 worker 모두 "Note from Corral, not from the person (…)" 머리말 아래에 줄마다 인용해 싣는다.
-- **화면과 검색:** 출처 `corral`은 사람의 지시로 보이지 않는다. 실행 기록에는 "Corral이 같은 도구 반복을 알림"으로, 이벤트 문구에는 전용 문장(en·ko)으로 보인다. 세션 검색에는 넣지 않고, 추론 판정 입력에서는 "Corral note"로 표시한다.
+- **화면과 검색:** 출처 `corral`은 사람의 지시로 보이지 않는다. 실행 기록에는 "Corral이 같은 도구 반복을 알림"으로, 이벤트 문구에는 전용 문장(en·ko)으로 보인다. 세션 검색에는 넣지 않는다.
 - **테스트**
   - 새로 쓴 것: `packages/core/test/no-progress-warning.test.ts`, `packages/adapter-pi/test/corral-directive.test.ts`, `packages/react/test/advisor-display.test.tsx`(Corral 알림 두 개)
   - 옛 승인 게이트를 쓰던 15개 테스트에만 같은 게이트를 설정으로 주입했다(`packages/core/test/no-progress-gate.ts`). 대부분 승인을 닫는 규칙, Reins 경계, 동시 대기를 검사한다. 기본 동작을 말하던 두 개("seventh request", "still bring the pause")는 주입한 게이트에 대한 테스트라고 이름을 고쳤다. 같은 파일의 나머지 106개는 기본 동작으로 돈다.

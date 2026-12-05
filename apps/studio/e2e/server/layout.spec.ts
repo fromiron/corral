@@ -204,7 +204,7 @@ test.describe('long settings pages', () => {
     const tabs = page
       .getByRole('tablist', { name: 'Model settings', exact: true })
       .getByRole('tab');
-    const names = ['Connections', 'Profiles', 'Local AI & judgment', 'Images', 'Usage'];
+    const names = ['Connections', 'Profiles', 'Local AI', 'Images', 'Usage'];
     await expect(tabs).toHaveCount(names.length);
     for (const [index, name] of names.entries())
       await expect(tabs.nth(index)).toHaveAccessibleName(name);

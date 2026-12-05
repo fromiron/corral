@@ -2,7 +2,7 @@
 
 실제 모델로 세션을 쓰면서 나온 16가지 문제를 고친다. 단계 A는 지금 명세 안에서 고치거나 요청받은 표시를 더하는 일이고, 단계 B는 명세의 경계나 비목표를 바꾸므로 방향이 정해진 뒤에 시작한다.
 
-명세: [Workbench](../specs/workbench.md), [채팅 위젯](../specs/chat-widgets-contract.md), [LLM 런타임](../specs/llm-runtime.md), [모델·추론·리소스](../specs/models-and-resources.md), [추론 판정](../specs/features/effort-routing.md), [로컬 AI](../specs/features/local-intelligence.md), [판정 API](../specs/features/decision-apis.md), [실행과 안전](../specs/execution-and-safety.md), [Desktop 계약](../specs/desktop-contract.md), [API 계약](../specs/api-contract.md), [모델 안내](../guides/models.md).
+명세: [Workbench](../specs/workbench.md), [채팅 위젯](../specs/chat-widgets-contract.md), [LLM 런타임](../specs/llm-runtime.md), [모델·추론·리소스](../specs/models-and-resources.md), [로컬 AI](../specs/features/local-intelligence.md), [실행과 안전](../specs/execution-and-safety.md), [Desktop 계약](../specs/desktop-contract.md), [API 계약](../specs/api-contract.md), [모델 안내](../guides/models.md).
 
 브랜치는 `develop`에서 분기하고, 단계마다 PR을 따로 낸다. 각 항목은 명세 → 실패하는 테스트 → 구현 순서로 하고, `pnpm lint`, `pnpm typecheck`, 관련 테스트를 돌린다. 계약 타입을 바꾸면 `pnpm contracts:check`도 돌린다.
 
@@ -12,18 +12,17 @@
 | A2 | 사이드바 가이드 선이 마지막 세션에 닿지 않음 | 다시 작업: 화면에서 원인 확인 |
 | A3 | 실행 중 수동 압축: `/compact`, 버튼, 일반 대화에서 막힌 버튼 | PR 리뷰 |
 | A4 | 컨텍스트 점유율을 입력창 한 줄 상태에 표시 | PR 리뷰(A3와 같은 PR) |
-| A5 | 적용된 추론 수준을 요청 줄에서 바로 확인 | PR 리뷰. "요청별" 판정은 이어서 |
-| A6 | 판정 모델 설치 안내와 크기, 로컬 모델 제거 | PR 리뷰 |
+| A5 | 적용된 추론 수준을 요청 줄에서 바로 확인 | PR 리뷰 |
+| A6 | 로컬 AI 설치 안내와 크기, 로컬 모델 제거 | PR 리뷰 |
 | A7 | 모델 요청 이력: 열 때 불러오기, 차트 | PR 리뷰 |
 | A8 | 이미지 프로필: ID 자동 생성, 역할에서 목록으로 선택 | PR 리뷰 |
 | A9 | 회의 참가자: 역할 라벨, `@호칭`, 선택기에 호칭 전달 | PR 리뷰 |
 | B1 | 연결 폴더에서 에이전트가 직접 읽는다. 쓰기는 아직 사본에서만 | PR 리뷰 |
 | B2 | 어떤 세션이든 삭제 | PR 리뷰 |
 | B3 | 세션 단위 압축 | A3 다음 |
-| B4 | 판정 모델 GPU(Vulkan, CUDA), 회의 분석 엔진 장치 선택 | A6 다음 |
-| B5 | 판정 API 종류 | 지금 둘로 유지 |
+| B4 | 회의 분석 엔진 장치 선택 | A6 다음 |
 
-A1–A9는 단계마다 별도 worktree에서 작업하고 단계마다 PR을 낸다. A5에는 "요청별을 요청마다 판정하도록 고친다"가 더해진다(아래 A5).
+A1–A9는 단계마다 별도 worktree에서 작업하고 단계마다 PR을 낸다.
 
 ## 단계 A
 
@@ -68,22 +67,16 @@ A1–A9는 단계마다 별도 worktree에서 작업하고 단계마다 PR을 �
 - 추론을 고르지 않은 요청에는 추론 설정이 실리지 않았다(공급자 기본값).
 - 높음으로 고정한 요청은 Hive DeepSeek과 gpt-6.1-terra 모두 실제 요청에 `high`가 실렸다.
 - 모델에게 주는 정보는 공급자와 모델 ID뿐이다(`packages/adapter-pi/src/worker-tools.ts` 193–194행). 모델에게 물어서는 추론 수준을 확인할 수 없다.
-- 일반 대화에서 "요청별"을 고르면 리드는 고정 medium이 된다(`packages/core/src/auto-team.ts` 121–125행). 이 동작은 명세에 없다.
+- 일반 대화에서 "요청별"을 고르면 리드는 고정 medium이 된다(`packages/core/src/auto-team.ts` 121–125행).
 
 할 일: 대화의 모델 요청 줄에 적용 수준과 요청 확인 값을 펼치지 않아도 보이게 한다(`apps/studio/src/workbench/TurnProcess.tsx`, `packages/react/src/components/ReasoningSummary.tsx`). 추론을 고르지 않은 요청은 "공급자 기본값"으로 읽히게 한다.
 
-결정: 일반 대화에서 "요청별"을 고르면 리드의 요청마다 판정한다. 고정 medium은 없앤다. 명세에 먼저 적는다.
 
-### A6. 판정 모델 설치 안내, 로컬 모델 제거
+### A6. 로컬 AI 설치 안내, 로컬 모델 제거
 
-- **지금 준비**는 이미 설치된 모델을 띄울 뿐 내려받지 않는다. 내려받는 버튼은 **설치**다(`apps/studio/src/pages/models/EffortRoutingSettings.tsx` 363–396행).
-- 크기는 "설치 안 됨" 상태 줄에만 나온다(매니페스트 합 약 1,123 MB). 설치 실패 뒤에는 크기 없이 **설치**가 바로 내려받는다. [추론 판정](../specs/features/effort-routing.md)은 설치 전에 전체 크기를 보이라고 한다.
-- [모델 안내](../guides/models.md)는 약 1.1 GB라고 적는다.
-- 두 번들(판정 모델, 회의 분석) 모두 제거 경로가 없다. 안내는 폴더를 손으로 지우라고 한다.
+할 일: 설치 버튼 옆에 내려받는 크기를 늘 보이고(실패 뒤 포함), 안내의 크기를 화면과 맞춘다. 회의 분석 번들에 **제거**를 더한다: 계산 중·설치 중이면 거절하고, Corral이 띄운 프로세스를 끝낸 뒤 그 번들의 폴더만 지운다. 명세와 API 계약에 먼저 적는다.
 
-할 일: 설치 버튼 옆에 내려받는 크기를 늘 보이고(실패 뒤 포함), 준비 버튼에는 내려받지 않는다는 설명을 붙인다. 안내의 크기를 화면과 맞춘다. 번들마다 **제거**를 더한다: 판정 중·설치 중이면 거절하고, Corral이 띄운 프로세스를 끝낸 뒤 그 번들의 폴더만 지운다. 두 번들의 제거는 서로 묶지 않는다. 명세와 API 계약에 먼저 적는다.
-
-완료 (`feat/session-usability-a6`). 명세·API 계약·모델 안내를 고친 뒤 구현했다. 설치 버튼 옆에 내려받는 크기를 보이고, 지금 준비는 내려받지 않는다고 적는다. 판정 모델과 회의 분석 모델은 각각 제거한다. 다음은 B4다.
+완료 (`feat/session-usability-a6`). 명세·API 계약·모델 안내를 고친 뒤 구현했다. 설치 버튼 옆에 내려받는 크기를 보이고, 회의 분석 모델을 제거할 수 있다. 다음은 B4다.
 
 ### A7. 모델 요청 이력
 
@@ -140,26 +133,18 @@ A1–A9는 단계마다 별도 worktree에서 작업하고 단계마다 PR을 �
 
 결정: 세션 단위 압축을 만든다. 실행이 없을 때 `/compact`는 다음 요청에 이어 붙을 이전 턴을 요약 하나로 바꾼다. 원래 기록은 지우지 않는다. OpenAI 서버 압축은 Pi가 지원할 때까지 하지 않는다. A3가 끝난 뒤 시작한다.
 
-### B4. 로컬 모델 GPU
-
-판정 모델은 CPU 전용 런타임만 내려받고 GPU를 끄는 인자로 띄운다(`packages/local-intelligence/src/d1/runtime.ts` 105–110행). [추론 판정](../specs/features/effort-routing.md)은 검증되지 않은 GPU 조합을 비목표로 둔다. 이 컴퓨터는 RTX 3070(8 GB)이고 Vulkan이 잡힌다.
+### B4. 회의 분석 엔진 장치 선택
 
 회의 분석 엔진은 GPU와 자동을 알지만 화면에 장치 선택이 없고 서버는 늘 CPU로 띄운다. [로컬 AI](../specs/features/local-intelligence.md)는 장치 선택과 실제 장치 표시를 요구한다. 명세와 코드가 다르다.
 
-결정: 판정 모델에 Vulkan과 CUDA 런타임을 더한다. 각 런타임의 출처·라이선스·크기·해시를 매니페스트에 고정하고, 이 컴퓨터에서 사람이 직접 돌려 확인하기 전에는 검증됨으로 표시하지 않는다. 회의 분석 엔진의 장치 선택도 명세대로 화면에 낸다. A6가 끝난 뒤 시작한다.
-
-### B5. 판정 API 종류
-
-등록할 수 있는 판정 API는 TypeSafe Jev와 OpenAI Decisions 둘로 고정이다(`packages/contracts/src/reasoning.ts` 39행). [판정 API](../specs/features/decision-apis.md)는 범용 판정 API와 모델 공급자 키로 판정하는 것을 비목표로 둔다.
-
-결정: 지금 둘로 유지한다.
+결정: 회의 분석 엔진의 장치 선택을 명세대로 화면에 낸다. A6가 끝난 뒤 시작한다.
 
 ## 다음
 
 A2를 뺀 단계는 PR로 리뷰 중이다. 다음은:
 
 - A2: 실제 화면에서 선이 끊기는 위치와 원인을 잰 뒤 고친다. 지금 브랜치는 프로젝트 버튼 높이만 다시 재고, 스크롤로 새로 보이는 프로젝트에는 적용되지 않는다.
-- "요청별" 판정(A5 결정), B3(A3 PR 다음), B4(A6 PR 다음).
+- B3(A3 PR 다음), B4(A6 PR 다음).
 - B1 직접 쓰기: 체크포인트가 작업 사본의 Git 트리라 연결 폴더의 쓰기를 되돌릴 수 없다. 연결 폴더용 체크포인트를 정한 뒤 시작한다.
 - A1과 A2는 머지 전에 실제 화면에서 확인한다.
 
@@ -172,4 +157,4 @@ A2를 뺀 단계는 PR로 리뷰 중이다. 다음은:
 - B1: 직접 모드 실행 중 사람이 작업 사본을 만들면 그 실행의 읽기와 명령이 사본으로 넘어간다.
 - B2: 일정 실행이나 회의 인계가 이미 시작하는 중이면, 지운 세션에 Run이 생길 수 있다. 막으려면 복잡도가 늘어 사용자에게 먼저 묻는다.
 - A1: 화면 안의 찾기가 포커스를 옮기지 않고 스크롤만 하면, 다음 출력이 끝으로 다시 끌어간다.
-- 실제 모델과 실제 GPU가 필요한 확인(긴 실행의 압축, Hive의 추론 값, GPU 판정)은 사람이 직접 시작해 지켜봐야 한다.
+- 실제 모델과 실제 GPU가 필요한 확인(긴 실행의 압축, Hive의 추론 값, GPU)은 사람이 직접 시작해 지켜봐야 한다.
