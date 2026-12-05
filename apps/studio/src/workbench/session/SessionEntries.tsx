@@ -365,6 +365,7 @@ export function RunCard({
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: ReactNode;
 }) {
+  const { harnesses } = useServices();
   const t = useTranslations('Sessions');
   const tf = useTranslations('Files');
   const checks = useContext(RunChecks);
@@ -387,6 +388,12 @@ export function RunCard({
         listedPresence={runPresence(run, [], [])}
         artifactMetadataVersion={artifactMetadataVersion}
         onOpenArtifact={(result) => onPanel('run', { run: run.runId, view: 'results', result })}
+        {...(harnesses
+          ? {
+              readSkillBody: (key) =>
+                harnesses.readEntry({ ...key, kind: 'skill' }).then((entry) => entry.content),
+            }
+          : {})}
         endActions={endActions}
         runLine={
           <>

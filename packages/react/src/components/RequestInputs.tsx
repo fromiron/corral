@@ -111,8 +111,8 @@ export function RequestLine({
         </span>
         <ReasoningLevelLabel call={entry} open={entry.open} />
         {firsts}
-        {inputs.fresh.skillBodies > 0 ? (
-          <Badge>{r('skillBodies', { count: inputs.fresh.skillBodies })}</Badge>
+        {inputs.fresh.skillBodies.length > 0 ? (
+          <Badge>{r('skillBodies', { count: inputs.fresh.skillBodies.length })}</Badge>
         ) : null}
         <span className="ml-auto flex items-center gap-1.5 tabular-nums">
           {tokens === undefined ? null : r('tokens', { count: kilo(tokens) })}
@@ -121,35 +121,38 @@ export function RequestLine({
       </button>
       <Collapse id={id} open={open} hideWhenClosed>
         {seen ? (
-          <RequestDetail
-            entry={entry}
-            inputs={inputs}
-            projection={projection}
-            onOpenArtifact={onOpenArtifact}
-            readSkillBody={readSkillBody}
-            t={r}
-          />
+          <div className="mt-1 mb-2 ml-1 border-l border-border pl-3">
+            <RequestCarried
+              call={entry}
+              open={entry.open}
+              inputs={inputs}
+              projection={projection}
+              onOpenArtifact={onOpenArtifact}
+              readSkillBody={readSkillBody}
+            />
+          </div>
         ) : null}
       </Collapse>
     </div>
   );
 }
 
-function RequestDetail({
-  entry,
+export function RequestCarried({
+  call,
+  open,
   inputs,
   projection,
   onOpenArtifact,
   readSkillBody,
-  t,
 }: {
-  entry: RequestEntry;
+  call: Pick<RequestEntry, 'reasoning' | 'reasoningWire'>;
+  open: boolean;
   inputs: RequestInputs;
   projection: RunProjection | null;
   onOpenArtifact?: ((artifactVersionId: string) => void) | undefined;
   readSkillBody?: ReadSkillBody | undefined;
-  t: Text;
 }) {
+  const t = useTranslations('RequestInputs');
   const tt = useTranslations('Transcript');
   const later = inputs.changed !== null;
   const { role, step, criteria, directives } = inputs.instructions;
@@ -163,7 +166,7 @@ function RequestDetail({
       (material.conversationTurns ?? 0) >
     0;
   return (
-    <div className="mt-1 mb-2 ml-1 flex flex-col gap-3 border-l border-border pl-3">
+    <div className="flex flex-col gap-3 text-caption">
       {inputs.changed ? <Changed inputs={inputs} t={t} /> : null}
       {role || step || criteria || directives.length ? (
         <Group label={t('group.instructions')}>
@@ -222,6 +225,7 @@ function RequestDetail({
               key={`${skill.name}:${skill.resourceHash}`}
               skill={skill}
               quiet={later && skill.state !== 'sent'}
+              fresh={later && inputs.fresh.skillBodies.includes(skill.name)}
               readSkillBody={readSkillBody}
               t={t}
             />
@@ -310,7 +314,7 @@ function RequestDetail({
       <Group label={t('group.size')}>
         <Size inputs={inputs} t={t} />
         <li>
-          <ReasoningSummary call={entry} open={entry.open} />
+          <ReasoningSummary call={call} open={open} />
         </li>
       </Group>
     </div>
@@ -323,7 +327,9 @@ function Changed({ inputs, t }: { inputs: RequestInputs; t: Text }) {
   const first = inputs.instructions.directives.filter((item) => item.state === 'first').length;
   const parts = [
     first ? t('changed.directives', { count: first }) : null,
-    inputs.fresh.skillBodies ? t('skillBodies', { count: inputs.fresh.skillBodies }) : null,
+    inputs.fresh.skillBodies.length
+      ? t('skillBodies', { count: inputs.fresh.skillBodies.length })
+      : null,
     inputs.fresh.versions.length
       ? t('changed.versions', { count: inputs.fresh.versions.length })
       : null,
@@ -369,7 +375,7 @@ function Row({
 }: {
   name: ReactNode;
   state?: ReactNode;
-  tone?: 'fresh' | 'warning' | undefined;
+  tone?: 'fresh' | 'present' | 'warning' | undefined;
   quiet?: boolean;
   body?: ReactNode;
   onOpen?: () => void;
@@ -389,7 +395,9 @@ function Row({
               ? 'text-success'
               : tone === 'warning'
                 ? 'text-warning'
-                : 'text-muted-foreground',
+                : tone === 'present'
+                  ? 'text-foreground'
+                  : 'text-muted-foreground',
           )}
         >
           {state}
@@ -434,11 +442,13 @@ function Row({
 function SkillRow({
   skill,
   quiet,
+  fresh,
   readSkillBody,
   t,
 }: {
   skill: RequestSkill;
   quiet: boolean;
+  fresh: boolean;
   readSkillBody?: ReadSkillBody | undefined;
   t: Text;
 }) {
@@ -455,7 +465,13 @@ function SkillRow({
       name={skill.name}
       state={state}
       tone={
-        skill.state === 'sent' ? 'fresh' : skill.state === 'read_absent' ? 'warning' : undefined
+        fresh
+          ? 'fresh'
+          : skill.state === 'sent'
+            ? 'present'
+            : skill.state === 'read_absent'
+              ? 'warning'
+              : undefined
       }
       {...(openable
         ? {

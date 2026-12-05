@@ -235,7 +235,7 @@ describe('requestInputs', () => {
       ['skill-x', 'sent'],
     ]);
     expect(two?.otherSkills.count).toBe(1);
-    expect(two?.fresh.skillBodies).toBe(2);
+    expect(two?.fresh.skillBodies).toEqual(['skill-a', 'skill-x']);
     expect(two?.skills[0]).toMatchObject({
       entry: 'skills/skill-a/SKILL.md',
       resourceHash: h('a'),

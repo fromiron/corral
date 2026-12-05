@@ -74,7 +74,7 @@ const inputs = (bodyHash: string): RequestInputs => ({
     sentBytes: 4100,
     provider: null,
   },
-  fresh: { skillBodies: 1, versions: [], toolResults: 0 },
+  fresh: { skillBodies: ['skill-a'], versions: [], toolResults: 0 },
   changed: { messagesDelta: 1200, sections: ['corral_state'] },
 });
 

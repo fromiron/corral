@@ -8,6 +8,7 @@ import {
   type Presence,
   type PresenceKind,
   projectionPresence,
+  type ReadSkillBody,
   type ResultItem,
   requestOpen,
   runResults,
@@ -151,6 +152,7 @@ export function RunMessage({
   runLine,
   endActions,
   listedPresence,
+  readSkillBody,
 }: {
   runId: string;
   sessionId: string | null;
@@ -166,6 +168,7 @@ export function RunMessage({
    * the record is read, as the head line says it once it is.
    */
   listedPresence?: Presence;
+  readSkillBody?: ReadSkillBody;
 }) {
   const t = useTranslations('Desktop');
   const trun = useTranslations('Run');
@@ -790,6 +793,8 @@ export function RunMessage({
           <TurnProcess
             events={state.events}
             projection={projection}
+            definition={state.definition}
+            readSkillBody={readSkillBody}
             process={process}
             streams={state.streams}
             label={label}

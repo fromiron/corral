@@ -1,4 +1,5 @@
 export { type DiffLine, diffLines } from './artifacts/diff.ts';
+export { type ReadSkillBody, RequestCarried } from './components/RequestInputs.tsx';
 export { StudioStoresProvider, useStudioStores } from './context.tsx';
 export * from './editor/model.ts';
 export {

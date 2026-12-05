@@ -1,4 +1,4 @@
-import { ExecutionStatus, type RunEvent } from '@corral/contracts';
+import { type CorralDefinition, ExecutionStatus, type RunEvent } from '@corral/contracts';
 import { pendingInteractions, type RunProjection } from '@corral/core';
 import {
   buildTurnProcess,
@@ -6,7 +6,11 @@ import {
   type Presence,
   type ProcessRow,
   projectionPresence,
+  type ReadSkillBody,
+  RequestCarried,
+  type RequestInputs,
   type RunSessionState,
+  requestInputs,
   statusPresence,
   type TurnProcess as TurnProcessModel,
   turnSummary,
@@ -216,6 +220,8 @@ function AdviceStep({
 export function TurnProcess({
   events,
   projection,
+  definition = null,
+  readSkillBody,
   process: given,
   label,
   open,
@@ -231,6 +237,8 @@ export function TurnProcess({
 }: {
   events: readonly RunEvent[];
   projection: RunProjection;
+  definition?: CorralDefinition | null;
+  readSkillBody?: ReadSkillBody | undefined;
   /** The process the host already built from these events, so it is not built twice. */
   process?: TurnProcessModel;
   streams: RunSessionState['streams'];
@@ -288,6 +296,16 @@ export function TurnProcess({
   // The lead's open ask waits on the person, not on the tool. The composer's notice and the top
   // bar's pill say so; its row names no tool state that would read as work going on.
   const lead = projection.executionOrder[0];
+  const carried = useMemo(
+    () =>
+      new Map(
+        (lead ? requestInputs(events, projection, definition, lead) : []).map((item) => [
+          item.modelCallId,
+          item,
+        ]),
+      ),
+    [events, projection, definition, lead],
+  );
   const asking = useMemo(
     () =>
       pendingInteractions(events, projection).some(
@@ -468,8 +486,15 @@ export function TurnProcess({
                 >
                   <ReasoningLevelLabel call={row.call} open={row.open} />
                   <StepDetails step={label} description={modelDescription(row)}>
-                    {/* With no reasoning record there is no rest to show; the row says so. */}
-                    {row.call.reasoning ? (
+                    {carried.get(row.id)?.recorded ? (
+                      <RequestCarried
+                        call={row.call}
+                        open={row.open}
+                        inputs={carried.get(row.id) as RequestInputs}
+                        projection={projection}
+                        readSkillBody={readSkillBody}
+                      />
+                    ) : row.call.reasoning ? (
                       <div className="-ml-3">
                         <ReasoningSummary call={row.call} open={row.open} />
                       </div>

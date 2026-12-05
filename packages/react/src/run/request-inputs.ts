@@ -53,7 +53,7 @@ export interface RequestInputs {
     sentBytes: number | null;
     provider: NormalizedUsage | null;
   };
-  fresh: { skillBodies: number; versions: string[]; toolResults: number };
+  fresh: { skillBodies: string[]; versions: string[]; toolResults: number };
   changed: { messagesDelta: number | null; sections: string[] } | null;
 }
 
@@ -306,7 +306,7 @@ export function requestInputs(
         provider: projection?.modelCalls[request.modelCallId]?.usage ?? null,
       },
       fresh: {
-        skillBodies: [...sent.keys()].filter((name) => !before.has(name)).length,
+        skillBodies: [...sent.keys()].filter((name) => !before.has(name)),
         versions: last
           ? refs.filter((id) => !!projection?.artifacts[id] && !last?.refs.has(id))
           : [],

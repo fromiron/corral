@@ -710,7 +710,7 @@
     "apps/studio/src/workbench/TextAttachments.tsx": 5,
     "apps/studio/src/workbench/TopbarPath.tsx": 12,
     "apps/studio/src/workbench/TopbarSlot.tsx": 18,
-    "apps/studio/src/workbench/TurnProcess.tsx": 46,
+    "apps/studio/src/workbench/TurnProcess.tsx": 45,
     "apps/studio/src/workbench/WorkFolderNotice.tsx": 12,
     "apps/studio/src/workbench/WorkbenchTasks.tsx": 5,
     "apps/studio/src/workbench/WorkbenchToolsPanel.tsx": 7,
