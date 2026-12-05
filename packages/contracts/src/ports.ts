@@ -167,7 +167,7 @@ export interface DeliveredDirective {
   /** Who made it; a worker wraps each origin in its own heading (features/reins.md). */
   origin: DirectiveOrigin;
   /** An `advice` directive's severity and the advisor role's name, shown to the model. */
-  advice?: { severity: AdviceSeverity; from: string };
+  advice?: { severity: AdviceSeverity; from: string; criterionId?: string };
 }
 
 /** Agent-originated questions; they never carry human directive or approval authority. */

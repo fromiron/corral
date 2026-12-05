@@ -854,6 +854,7 @@ export function RunMessage({
                   open={adviceOpen}
                   controls={adviceId}
                   onToggle={() => setAdviceOpen((value) => !value)}
+                  criteria={criteria}
                 />
               ) : null}
             </RunTail>
@@ -864,6 +865,7 @@ export function RunMessage({
                 open={adviceOpen}
                 items={unread}
                 nameOf={adviserOf}
+                criteria={criteria}
                 {...(adviceSeen ? { onSeen: (shown) => adviceSeen.seen(runId, shown) } : {})}
                 className="text-caption"
               />

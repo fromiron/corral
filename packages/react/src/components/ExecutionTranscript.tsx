@@ -8,6 +8,7 @@ import {
   unreadAdviceOf,
   useAgentName,
 } from '../run/advisor.ts';
+import { criteriaVersions } from '../run/criteria.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import { type RequestInputs, requestInputs } from '../run/request-inputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
@@ -72,6 +73,7 @@ export function ExecutionTranscript({
     [events, projection, definition, executionId],
   );
   const labelOf = useAgentName(definition);
+  const criteria = useMemo(() => criteriaVersions(events, definition), [events, definition]);
   const tm = useTranslations('Sessions.meta');
   const ta = useTranslations('Advice');
   // The advice this execution was given: delivered or on its way, by its directive, and what it
@@ -134,6 +136,7 @@ export function ExecutionTranscript({
               items={[delivered.get(entry.directiveId) as DeliveredAdvice]}
               name={adviserOf(delivered.get(entry.directiveId) as DeliveredAdvice)}
               nameOf={adviserOf}
+              criteria={criteria}
               status={tm((delivered.get(entry.directiveId) as DeliveredAdvice).state)}
             />
           ) : null
@@ -169,6 +172,7 @@ export function ExecutionTranscript({
               : adviserOf(unread[0] as AdviceEntry)
           }
           nameOf={adviserOf}
+          criteria={criteria}
           unread
         />
       ) : null}

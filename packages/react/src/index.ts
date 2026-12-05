@@ -43,6 +43,7 @@ export {
 } from './run/cost.ts';
 export {
   type CriteriaBoard as CriteriaBoardView,
+  type CriteriaVersion,
   criteriaBoard,
   criteriaVersions,
 } from './run/criteria.ts';

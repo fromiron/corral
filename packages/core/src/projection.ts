@@ -81,7 +81,12 @@ export interface DirectiveView {
   modelCallId: string | null;
   reason: string | null;
   /** An `advice` directive's advice: its severity and the advisor execution that gave it. */
-  advice?: { adviceId: string; severity: AdviceSeverity; observerExecutionId: string };
+  advice?: {
+    adviceId: string;
+    severity: AdviceSeverity;
+    observerExecutionId: string;
+    criterionId?: string;
+  };
 }
 
 export interface ModelCallView {
@@ -318,6 +323,7 @@ export interface AdviceView {
   directiveId: string | null;
   /** A preserved advice's text; a delivered one's is its directive's. */
   note: string | null;
+  criterion?: { criterionId: string; criteriaVersionId: string };
   acceptedSeq: number;
 }
 
@@ -980,7 +986,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'observation.late':
       return p;
     case 'advice.admitted': {
-      const { adviceId, observerExecutionId, targetExecutionId, severity, delivery } =
+      const { adviceId, observerExecutionId, targetExecutionId, severity, delivery, criterion } =
         event.payload;
       const directiveId = event.payload.delivery === 'preserve' ? null : event.payload.directiveId;
       const advice: AdviceView = {
@@ -991,12 +997,18 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         delivery,
         directiveId,
         note: event.payload.delivery === 'preserve' ? event.payload.note : null,
+        ...(criterion ? { criterion } : {}),
         acceptedSeq: event.runSeq,
       };
       const next = { ...p, advice: { ...p.advice, [adviceId]: advice } };
       return directiveId
         ? updateDirective(next, directiveId, {
-            advice: { adviceId, severity, observerExecutionId },
+            advice: {
+              adviceId,
+              severity,
+              observerExecutionId,
+              ...(criterion ? { criterionId: criterion.criterionId } : {}),
+            },
           })
         : next;
     }

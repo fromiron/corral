@@ -58,6 +58,7 @@ export interface ScriptedAgentOptions {
 export interface ScriptedAdvice {
   severity: 'nit' | 'concern' | 'blocker';
   note: string;
+  criterion?: string;
   targetExecutionId?: string;
   commandId?: string;
 }

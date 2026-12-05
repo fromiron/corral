@@ -1,6 +1,12 @@
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
-import type { CriteriaBoard as Board, BoardIssue, CriterionRef } from '../run/criteria.ts';
+import { firstLine, useSeverityName } from '../run/advisor.ts';
+import type {
+  CriteriaBoard as Board,
+  BoardAdvice,
+  BoardIssue,
+  CriterionRef,
+} from '../run/criteria.ts';
 import { cn, focusRing, fontWeights } from './index.ts';
 
 export function CriterionLabel({ criterion }: { criterion: CriterionRef }) {
@@ -18,12 +24,19 @@ export function CriterionLabel({ criterion }: { criterion: CriterionRef }) {
 
 function Issues({
   issues,
+  advice,
   onOpenReview,
+  adviser,
+  onOpenAdvice,
 }: {
   issues: BoardIssue[];
+  advice: BoardAdvice[];
   onOpenReview?: ((reviewVersionId: string) => void) | undefined;
+  adviser?: ((observerExecutionId: string) => string) | undefined;
+  onOpenAdvice?: ((targetExecutionId: string) => void) | undefined;
 }) {
   const t = useTranslations('Criteria');
+  const severityName = useSeverityName();
   return (
     <ul className="mt-1 grid gap-0.5 border-l border-border pl-3">
       {issues.map((issue) => {
@@ -54,6 +67,31 @@ function Issues({
           </li>
         );
       })}
+      {advice.map((item) => {
+        const text = [
+          ...(adviser ? [adviser(item.observerExecutionId)] : []),
+          severityName(item.severity),
+          firstLine(item.text),
+        ].join(' · ');
+        return (
+          <li key={item.adviceId} data-board-advice>
+            {onOpenAdvice ? (
+              <button
+                type="button"
+                onClick={() => onOpenAdvice(item.targetExecutionId)}
+                className={cn(
+                  'w-full rounded-sm text-left text-muted-foreground wrap-anywhere hover:underline',
+                  focusRing,
+                )}
+              >
+                <bdi>{text}</bdi>
+              </button>
+            ) : (
+              <bdi className="text-muted-foreground wrap-anywhere">{text}</bdi>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -62,9 +100,13 @@ export function CriteriaBoard({
   board,
   onOpenReview,
   decision,
+  adviser,
+  onOpenAdvice,
 }: {
   board: Board;
   onOpenReview?: ((reviewVersionId: string) => void) | undefined;
+  adviser?: ((observerExecutionId: string) => string) | undefined;
+  onOpenAdvice?: ((targetExecutionId: string) => void) | undefined;
   decision?: ((label: string) => ReactNode) | undefined;
 }) {
   const t = useTranslations('Criteria');
@@ -101,17 +143,29 @@ export function CriteriaBoard({
               >
                 {line.text}
               </p>
-              {line.issues.length ? (
-                <Issues issues={line.issues} onOpenReview={onOpenReview} />
+              {line.issues.length || line.advice.length ? (
+                <Issues
+                  issues={line.issues}
+                  advice={line.advice}
+                  onOpenReview={onOpenReview}
+                  adviser={adviser}
+                  onOpenAdvice={onOpenAdvice}
+                />
               ) : null}
             </div>
           </li>
         ))}
       </ol>
-      {board.outside.length ? (
+      {board.outside.length || board.outsideAdvice.length ? (
         <section aria-label={t('outside')} className="pl-6">
           <p className="text-muted-foreground">{t('outside')}</p>
-          <Issues issues={board.outside} onOpenReview={onOpenReview} />
+          <Issues
+            issues={board.outside}
+            advice={board.outsideAdvice}
+            onOpenReview={onOpenReview}
+            adviser={adviser}
+            onOpenAdvice={onOpenAdvice}
+          />
         </section>
       ) : null}
       <p className="text-muted-foreground">

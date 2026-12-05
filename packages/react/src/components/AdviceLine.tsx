@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useAdviceSeen } from '../run/adviceSeen.tsx';
 import { type AdviceEntry, firstLine, gravest, useSeverityName } from '../run/advisor.ts';
+import { type CriteriaVersion, type CriterionRef, criterionRef } from '../run/criteria.ts';
 import {
   Collapse,
   cn,
@@ -16,6 +17,13 @@ import {
 // 곳): the advisor's name · its severity · its first line, and on the target's work the state of
 // its delivery. The words are a model's: drawn as text, every piece it wrote isolated so a
 // direction mark in it cannot turn the line around it.
+
+type Criteria = ReadonlyMap<string, CriteriaVersion>;
+
+const criterionOf = (item: AdviceEntry, criteria: Criteria | undefined): CriterionRef | null =>
+  item.criterion && criteria
+    ? criterionRef(criteria, item.criterion.criteriaVersionId, item.criterion.criterionId)
+    : null;
 
 /** A severity named, never told by its colour alone. */
 const TONE: Record<string, string> = {
@@ -35,6 +43,7 @@ export function AdviceSummary({
   controls,
   onToggle,
   className,
+  criteria,
 }: {
   /**
    * The advisor's name, or what names several advisors; left out where the line's row already
@@ -42,6 +51,7 @@ export function AdviceSummary({
    */
   name?: string;
   items: readonly AdviceEntry[];
+  criteria?: Criteria | undefined;
   /** How its delivery stands, on the target's work. */
   status?: ReactNode;
   open: boolean;
@@ -50,9 +60,11 @@ export function AdviceSummary({
   className?: string;
 }) {
   const t = useTranslations('Advice');
+  const tc = useTranslations('Criteria');
   const severityName = useSeverityName();
   const severity = gravest(items);
   const sole = items.length === 1 ? items[0] : undefined;
+  const about = sole ? criterionOf(sole, criteria) : null;
   // Open, the words under the line begin with it: the line does not say it twice.
   const line = sole && !open ? firstLine(sole.text) : null;
   return (
@@ -81,6 +93,12 @@ export function AdviceSummary({
       ) : null}
       {severity ? (
         <span className={cn('shrink-0', TONE[severity])}>{severityName(severity)}</span>
+      ) : null}
+      {about?.kind === 'line' ? (
+        <>
+          <MetaDot />
+          <span className="shrink-0">{tc('line', { no: about.no })}</span>
+        </>
       ) : null}
       {sole ? (
         line ? (
@@ -117,16 +135,27 @@ export function AdviceText({
   nameOf,
   onSeen,
   className,
+  criteria,
 }: {
   id: string;
   open: boolean;
   items: readonly AdviceEntry[];
+  criteria?: Criteria | undefined;
   /** Each advice's advisor, named over its words when several are open together. */
   nameOf: (item: AdviceEntry) => string;
   onSeen?: (items: readonly AdviceEntry[]) => void;
   className?: string;
 }) {
   const severityName = useSeverityName();
+  const tc = useTranslations('Criteria');
+  const aboutText = (item: AdviceEntry) => {
+    const about = criterionOf(item, criteria);
+    return about?.kind === 'line'
+      ? `${tc('line', { no: about.no })} · ${about.text}`
+      : about?.kind === 'none'
+        ? tc('none', { id: about.id })
+        : null;
+  };
   const body = useRef<HTMLDivElement>(null);
   const [inView, setInView] = useState(false);
   useEffect(() => {
@@ -159,8 +188,13 @@ export function AdviceText({
       <div ref={body} data-advice-text className="flex flex-col gap-2 pt-1">
         {items.map((item) => (
           <div key={item.adviceId} className="flex min-w-0 flex-col gap-0.5">
+            {!several && aboutText(item) ? (
+              <p className="m-0 text-caption text-muted-foreground [overflow-wrap:anywhere]">
+                {aboutText(item)}
+              </p>
+            ) : null}
             {several ? (
-              <p className="m-0 flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+              <p className="m-0 flex min-w-0 flex-wrap items-center gap-1.5 text-caption text-muted-foreground">
                 {advisors ? (
                   <>
                     <bdi className="text-foreground">{nameOf(item)}</bdi>
@@ -168,6 +202,12 @@ export function AdviceText({
                   </>
                 ) : null}
                 <span className={TONE[item.severity]}>{severityName(item.severity)}</span>
+                {aboutText(item) ? (
+                  <>
+                    <MetaDot />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{aboutText(item)}</span>
+                  </>
+                ) : null}
               </p>
             ) : null}
             <p
@@ -195,9 +235,11 @@ export function AdviceBlock({
   status,
   initiallyOpen = false,
   unread = false,
+  criteria,
 }: {
   runId: string;
   items: readonly AdviceEntry[];
+  criteria?: Criteria | undefined;
   name: string;
   nameOf: (item: AdviceEntry) => string;
   status?: ReactNode;
@@ -219,6 +261,7 @@ export function AdviceBlock({
           open={open}
           controls={id}
           onToggle={() => setOpen((value) => !value)}
+          criteria={criteria}
         />
       </div>
       <AdviceText
@@ -226,6 +269,7 @@ export function AdviceBlock({
         open={open}
         items={items}
         nameOf={nameOf}
+        criteria={criteria}
         {...(unread && seen ? { onSeen: (shown) => seen.seen(runId, shown) } : {})}
         className="text-caption"
       />

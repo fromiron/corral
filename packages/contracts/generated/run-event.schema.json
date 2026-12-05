@@ -9137,6 +9137,24 @@
                     "blocker"
                   ]
                 },
+                "criterion": {
+                  "type": "object",
+                  "properties": {
+                    "criterionId": {
+                      "type": "string",
+                      "pattern": "^c[1-9]\\d?$"
+                    },
+                    "criteriaVersionId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    }
+                  },
+                  "required": [
+                    "criterionId",
+                    "criteriaVersionId"
+                  ],
+                  "additionalProperties": false
+                },
                 "delivery": {
                   "type": "string",
                   "enum": [
@@ -9181,6 +9199,24 @@
                     "concern",
                     "blocker"
                   ]
+                },
+                "criterion": {
+                  "type": "object",
+                  "properties": {
+                    "criterionId": {
+                      "type": "string",
+                      "pattern": "^c[1-9]\\d?$"
+                    },
+                    "criteriaVersionId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    }
+                  },
+                  "required": [
+                    "criterionId",
+                    "criteriaVersionId"
+                  ],
+                  "additionalProperties": false
                 },
                 "delivery": {
                   "type": "string",

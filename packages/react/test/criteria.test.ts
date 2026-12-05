@@ -142,11 +142,64 @@ describe('criteriaBoard', () => {
     expect(board?.earlier).toBe(0);
   });
 
+  it('puts an advice under the line it named and nowhere when it named none', () => {
+    const advice = (
+      adviceId: string,
+      criterion?: [string, string],
+      note: string | null = null,
+    ) => ({
+      adviceId,
+      observerExecutionId: 'exec_outrider',
+      targetExecutionId: 'exec_writer',
+      severity: 'concern',
+      delivery: note ? 'preserve' : 'next_request',
+      directiveId: note ? null : `dir_${adviceId}`,
+      note,
+      ...(criterion
+        ? { criterion: { criterionId: criterion[0], criteriaVersionId: criterion[1] } }
+        : {}),
+      acceptedSeq: Number(adviceId.at(-1)),
+    });
+    const board = criteriaBoard(
+      [started, patched],
+      {
+        ...projection([], 'crit_2'),
+        advice: {
+          adv_1: advice('adv_1', ['c2', 'crit_2']),
+          adv_2: advice('adv_2'),
+          adv_3: advice('adv_3', ['c9', 'crit_2'], 'Kept after the end.'),
+          adv_4: advice('adv_4', ['c1', 'crit_1']),
+          adv_5: advice('adv_5', ['c1', 'crit_2']),
+        },
+        directives: {
+          dir_adv_1: { text: 'No source for B2.', status: 'delivered' },
+          dir_adv_2: { text: 'Shorter.', status: 'delivered' },
+          dir_adv_4: { text: 'About the old first line.', status: 'delivered' },
+          dir_adv_5: { text: 'Refused.', status: 'rejected' },
+        },
+      } as unknown as RunProjection,
+      definition(['A', 'B']),
+      null,
+    );
+    expect(board?.lines.map((line) => line.advice.map((item) => item.text))).toEqual([
+      [],
+      ['No source for B2.'],
+      [],
+    ]);
+    expect(board?.lines[1]?.advice[0]).toMatchObject({
+      adviceId: 'adv_1',
+      severity: 'concern',
+      observerExecutionId: 'exec_outrider',
+      targetExecutionId: 'exec_writer',
+    });
+    expect(board?.outsideAdvice.map((item) => item.text)).toEqual(['Kept after the end.']);
+  });
+
   it('says nobody judges the criteria in a team without a review step', () => {
     const board = criteriaBoard([started], projection([]), definition(['A'], false), null);
     expect(board?.judged).toBe(false);
     expect(board?.last).toBeNull();
-    expect(board?.lines).toEqual([{ no: 1, text: 'A', issues: [] }]);
+    expect(board?.lines).toEqual([{ no: 1, text: 'A', issues: [], advice: [] }]);
   });
 
   it('shows the criteria in force and only counts reviews of an earlier version', () => {

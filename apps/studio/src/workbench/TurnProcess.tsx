@@ -2,6 +2,8 @@ import { type CorralDefinition, ExecutionStatus, type RunEvent } from '@corral/c
 import { pendingInteractions, type RunProjection } from '@corral/core';
 import {
   buildTurnProcess,
+  type CriteriaVersion,
+  criteriaVersions,
   executionViewPresence,
   type Presence,
   type ProcessRow,
@@ -182,10 +184,12 @@ function AdviceStep({
   row,
   name,
   isLast,
+  criteria,
 }: {
   row: Extract<ProcessRow, { kind: 'advice' }>;
   name: string;
   isLast: boolean;
+  criteria: ReadonlyMap<string, CriteriaVersion>;
 }) {
   const tm = useTranslations('Sessions.meta');
   const size = useSize();
@@ -207,8 +211,9 @@ function AdviceStep({
         controls={id}
         onToggle={() => setOpen((value) => !value)}
         className={size.type.body}
+        criteria={criteria}
       />
-      <AdviceText id={id} open={open} items={[row]} nameOf={() => name} />
+      <AdviceText id={id} open={open} items={[row]} nameOf={() => name} criteria={criteria} />
     </ThinkingStep>
   );
 }
@@ -295,6 +300,7 @@ export function TurnProcess({
     [given, events, projection, label],
   );
   const summary = events.length ? process : { ...process, ...turnSummary(projection) };
+  const criteria = useMemo(() => criteriaVersions(events, definition), [events, definition]);
   // The lead's open ask waits on the person, not on the tool. The composer's notice and the top
   // bar's pill say so; its row names no tool state that would read as work going on.
   const lead = projection.executionOrder[0];
@@ -471,6 +477,7 @@ export function TurnProcess({
                   row={row}
                   name={observer ? label(observer.nodeId) : row.observerExecutionId}
                   isLast={last}
+                  criteria={criteria}
                 />
               );
             }

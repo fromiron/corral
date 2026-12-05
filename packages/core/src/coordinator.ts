@@ -678,6 +678,7 @@ interface AdvisorState {
    * has none. Another advisor watching the same execution keeps its own.
    */
   cursors: Map<string, ReviewCursor>;
+  criteriaRead: Map<string, string>;
   /** The review the advisor is working on, with the model requests it made for it. */
   review: { request: AdvisorReviewRequest; requests: number; ended: boolean } | null;
   /** A review handed over before the advisor asked for it. */
@@ -757,6 +758,7 @@ const delivered = (
         advice: {
           severity: directive.advice.severity,
           from: advisorName(directive.advice.observerExecutionId),
+          ...(directive.advice.criterionId ? { criterionId: directive.advice.criterionId } : {}),
         },
       }
     : {}),
@@ -774,6 +776,7 @@ function advisorRuntime(plans: Readonly<Record<string, AdvisorPlan>>): AdvisorRu
           attemptNo: 0,
           guard: emptyGuard(),
           cursors: new Map(),
+          criteriaRead: new Map(),
           review: null,
           pending: null,
           waiter: null,
@@ -3830,12 +3833,14 @@ export class Coordinator {
     await this.boundary(run);
     if (advisors.schedule.advisors[nodeId]?.current !== targetExecutionId) return;
     const cursor = state.cursors.get(targetExecutionId) ?? null;
+    const criteria = cursor ? null : this.numberedCriteria(run);
+    const task = cursor ? null : this.reviewTaskInput(run, targetExecutionId);
     const built = buildReviewInput({
       run: run.projection,
       events: this.store.readEvents(run.runId, 0),
       executionId: targetExecutionId,
       cursor,
-      taskInput: cursor ? null : this.reviewTaskInput(run, targetExecutionId),
+      taskInput: criteria ? [criteria.text, ...(task ? [task] : [])].join('\n\n') : task,
       readResponse: (ref) => this.store.getArtifactText(run.runId, ref),
       partialOutputs: readPartialOutputs(this.store, run.runId, run.projection),
       // The longest root first, so a copy inside its project folder keeps its own name.
@@ -3844,6 +3849,8 @@ export class Coordinator {
       ),
     });
     if (built.cursor) state.cursors.set(targetExecutionId, built.cursor);
+    if (criteria && built.text.includes(criteria.text))
+      state.criteriaRead.set(targetExecutionId, criteria.criteriaVersionId);
     // Nothing new to read: no review, and the next one may start.
     if (!built.text) {
       this.stepAdvisors(run, onReviewEnded(advisors.schedule, nodeId));
@@ -3867,6 +3874,30 @@ export class Coordinator {
   }
 
   /** The task a watched execution was given, as its first review reads it. */
+  private numberedCriteria(run: LiveRun): { criteriaVersionId: string; text: string } | null {
+    const criteriaVersionId = run.criteriaVersionId;
+    const lines =
+      criteriaVersionId === run.snapshot.criteriaVersionId
+        ? run.snapshot.definition.input.criteria
+        : Object.values(run.projection.patches).find(
+            (patch) =>
+              patch.kind === 'criteria' && patch.after.criteriaVersionId === criteriaVersionId,
+          )?.after.criteria;
+    if (
+      !Array.isArray(lines) ||
+      !lines.every((line): line is string => typeof line === 'string' && !line.includes('\n'))
+    )
+      return null;
+    return {
+      criteriaVersionId,
+      text: [
+        '## criteria',
+        'Name one as c1, c2, … in advise when an advice is about it.',
+        ...lines.map((line, index) => `c${index + 1}. ${line}`),
+      ].join('\n'),
+    };
+  }
+
   private reviewTaskInput(run: LiveRun, executionId: string): string | null {
     const input = run.startInputs.get(executionId);
     if (!input) return null;
@@ -4115,6 +4146,7 @@ export class Coordinator {
         targetExecutionId: review?.request.targetExecutionId ?? input.executionId,
         severity: proposal.args.severity,
         note: proposal.args.note,
+        ...(proposal.args.criterion === undefined ? {} : { criterionId: proposal.args.criterion }),
       },
     });
     return command.success && command.data.type === 'submit_advice'
@@ -4180,6 +4212,11 @@ export class Coordinator {
         targetExecutionId: execution.executionId,
         severity: payload.severity,
       };
+      const read = state.criteriaRead.get(execution.executionId);
+      const criterion =
+        payload.criterionId && read
+          ? { criterion: { criterionId: payload.criterionId, criteriaVersionId: read } }
+          : {};
       const record = (
         drafts: EventDraft[],
         receipt: Omit<Receipt, 'acceptedSeq' | 'relatedEventIds'>,
@@ -4245,7 +4282,13 @@ export class Coordinator {
             {
               type: 'advice.admitted',
               executionId: observer.executionId,
-              payload: { ...base, adviceId, delivery: 'preserve', note: payload.note },
+              payload: {
+                ...base,
+                ...criterion,
+                adviceId,
+                delivery: 'preserve',
+                note: payload.note,
+              },
             },
           ],
           {
@@ -4275,7 +4318,7 @@ export class Coordinator {
           {
             type: 'advice.admitted',
             executionId: observer.executionId,
-            payload: { ...base, adviceId, delivery, directiveId },
+            payload: { ...base, ...criterion, adviceId, delivery, directiveId },
           },
         ],
         {
@@ -4292,7 +4335,11 @@ export class Coordinator {
         directiveId,
         text: payload.note,
         origin: 'advice',
-        advice: { severity: payload.severity, from: this.advisorName(run, observer.executionId) },
+        advice: {
+          severity: payload.severity,
+          from: this.advisorName(run, observer.executionId),
+          ...(criterion.criterion ? { criterionId: criterion.criterion.criterionId } : {}),
+        },
       };
       if (delivery === 'interrupt' && handle?.interrupt && execution.status === 'active')
         handle.interrupt(directive);

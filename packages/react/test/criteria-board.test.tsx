@@ -19,14 +19,16 @@ const issue = (reviewVersionId: string, round: number, reason: string, criterion
 
 const board = (more: Partial<Board> = {}): Board => ({
   lines: [
-    { no: 1, text: 'Names its sources.', issues: [] },
+    { no: 1, text: 'Names its sources.', issues: [], advice: [] },
     {
       no: 2,
       text: 'Fits one page.',
       issues: [issue('rev_2', 2, 'Still two pages.', 'c2'), issue('rev_1', 1, 'Two pages.', 'c2')],
+      advice: [],
     },
   ],
   outside: [issue('rev_2', 2, 'Typos.', 'general')],
+  outsideAdvice: [],
   last: { reviewVersionId: 'rev_2', verdict: 'revise', round: 2 },
   earlier: 0,
   changed: false,
@@ -68,9 +70,52 @@ describe('CriteriaBoard', () => {
     expect(open).toHaveBeenCalledWith('rev_1');
   });
 
+  it('lists an advice under the criterion it named, by its adviser and severity, and opens its target', async () => {
+    const openAdvice = vi.fn();
+    const base = board();
+    render(
+      <IntlProvider locale="en" messages={messages}>
+        <CriteriaBoard
+          board={{
+            ...base,
+            lines: base.lines.map((line) =>
+              line.no === 1
+                ? {
+                    ...line,
+                    advice: [
+                      {
+                        adviceId: 'adv_1',
+                        observerExecutionId: 'exec_outrider',
+                        targetExecutionId: 'exec_writer',
+                        severity: 'concern' as const,
+                        text: 'The second source is a blog.\nSee the list.',
+                        criterionId: 'c1',
+                      },
+                    ],
+                  }
+                : line,
+            ),
+          }}
+          adviser={() => 'Outrider'}
+          onOpenAdvice={openAdvice}
+        />
+      </IntlProvider>,
+    );
+    const first = within(document.querySelector('[data-criterion="1"]') as HTMLElement);
+    await userEvent.click(
+      first.getByRole('button', { name: 'Outrider · Concern · The second source is a blog.' }),
+    );
+    expect(openAdvice).toHaveBeenCalledWith('exec_writer');
+  });
+
   it('says that no review step judges the criteria instead of a verdict', () => {
     show(
-      board({ judged: false, last: null, outside: [], lines: [{ no: 1, text: 'A', issues: [] }] }),
+      board({
+        judged: false,
+        last: null,
+        outside: [],
+        lines: [{ no: 1, text: 'A', issues: [], advice: [] }],
+      }),
     );
     expect(screen.getByText('No review step in this team judges these criteria.')).toBeVisible();
   });

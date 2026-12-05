@@ -1055,6 +1055,7 @@ function RunWorkspace({
                           session={session}
                           sessionId={sessionId}
                           onOpenArtifact={openArtifact}
+                          onOpenExecution={(id) => chooseExecution(id)}
                         />
                         <AccordionItem value="tasks">
                           <AccordionTrigger>{t('tabs.tasks')}</AccordionTrigger>

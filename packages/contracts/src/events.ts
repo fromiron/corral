@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { TextAttachments } from './attachments.ts';
 import { AutoRoute } from './auto-team.ts';
-import { AdviceSeverity, CancelScope, ForkFrom, StartFrom } from './commands.ts';
+import { AdviceCriterionId, AdviceSeverity, CancelScope, ForkFrom, StartFrom } from './commands.ts';
 import { InputBindingKind, ItemRef, OutputContract, RunLimits } from './definition.ts';
 import { ErrorCode } from './errors.ts';
 import {
@@ -563,6 +563,9 @@ const AdmittedAdvice = {
   observerExecutionId: Identifier,
   targetExecutionId: Identifier,
   severity: AdviceSeverity,
+  criterion: z
+    .strictObject({ criterionId: AdviceCriterionId, criteriaVersionId: Identifier })
+    .optional(),
 };
 /**
  * A delivered advice's text is in its `advice` directive; a preserved one (its target had ended)
