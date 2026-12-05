@@ -184,7 +184,7 @@ test('live plans, context, manual collapse and an answer use the primary session
     // The run's record opens from its turn, not from the top bar.
     await page.getByTestId('turn-run').last().click();
     await expect(page).toHaveURL(new RegExp(`run=${current(corral).runId}`));
-    await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
+    await expect(page.getByTestId('run-work-flow')).toBeVisible();
     await closePanel(page);
     // A new plan is one line: its count and current step. The person expands it.
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');

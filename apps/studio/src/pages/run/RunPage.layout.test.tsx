@@ -223,6 +223,17 @@ afterEach(async () => {
   fixture.fitZoom = null;
 });
 
+/** The run screen opens on its work flow; these cases are about the graph. */
+async function mountGraph(...args: Parameters<typeof mount>) {
+  const mounted = await mount(...args);
+  const name = (args[8]?.locale === 'ko' ? ko : messages).RunMonitor.graph;
+  const tab = [
+    ...mounted.container.querySelectorAll<HTMLElement>('[data-run-view-row] [role="tab"]'),
+  ].find((element) => element.textContent?.startsWith(name));
+  if (tab?.getAttribute('aria-selected') !== 'true') await act(async () => tab?.click());
+  return mounted;
+}
+
 async function mount(
   corralId: string,
   record: CorralRecord | null,
@@ -399,19 +410,19 @@ it("puts the session's line above the header's own title row, inside the run hea
   ).toBeTruthy();
 });
 
-it('workspace opens the graph first and keeps the empty inspector closed even on wide screens', async () => {
+it('workspace opens the work flow first and keeps the empty inspector closed even on wide screens', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container } = await mount('inline_team', null, {});
   const selected = container.querySelector('[aria-label="Run views"] [aria-selected="true"]');
-  expect(selected?.textContent).toContain('Graph');
-  expect(container.querySelector('[data-testid="layout"]')?.closest('[hidden]')).toBeNull();
+  expect(selected?.textContent).toContain('Workflow');
+  expect(container.querySelector('[data-testid="run-work-flow"]')?.closest('[hidden]')).toBeNull();
   expect(container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(true);
   expect(container.querySelector('[data-testid="run-dock"]')).toBeNull();
 });
 
 it('opens a node quick view without opening the inspector or changing execution navigation', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mount('inline_team', null, {});
+  const { container, run, navigations } = await mountGraph('inline_team', null, {});
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
   expect(side?.hidden).toBe(true);
@@ -426,7 +437,7 @@ it('opens a node quick view without opening the inspector or changing execution 
 
 it('keeps Run info open while quickly checking an agent', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mount('inline_team', null, {});
+  const { container, run, navigations } = await mountGraph('inline_team', null, {});
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   const info = [...container.querySelectorAll('button')].find(
     (button) => button.textContent === 'Run info',
@@ -469,7 +480,7 @@ it.each(['Run info', 'Waiting for you'] as const)(
 
 it('does not replace an inspected execution when another agent is quickly checked', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mount(
+  const { container, run, navigations } = await mountGraph(
     'inline_team',
     null,
     { execution: 'exec_worker' },
@@ -498,7 +509,7 @@ it('does not replace an inspected execution when another agent is quickly checke
 
 it('opens an exact execution detail only after the quick view action and returns focus to its node', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mount('inline_team', null, {});
+  const { container, run, navigations } = await mountGraph('inline_team', null, {});
   await populateGraph(run, [
     { ...graphExecution('exec_worker', 'worker'), attemptNo: 2, iterationId: 'round_2' },
   ]);
@@ -558,7 +569,7 @@ it('opens an exact execution detail only after the quick view action and returns
 });
 
 it('limits quick executions to three, prioritizing active work and the latest other execution', async () => {
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mountGraph('inline_team', null, {});
   await populateGraph(run, [
     { ...graphExecution('old', 'worker'), status: 'succeeded', activity: null },
     graphExecution('active', 'worker'),
@@ -589,7 +600,7 @@ it('limits quick executions to three, prioritizing active work and the latest ot
 });
 
 it('describes each repeated quick action with its own execution identity', async () => {
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mountGraph('inline_team', null, {});
   await populateGraph(run, [graphExecution('first', 'worker'), graphExecution('second', 'worker')]);
   await act(async () =>
     container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
@@ -617,7 +628,7 @@ it('describes each repeated quick action with its own execution identity', async
 it.each(['run', 'execution'] as const)(
   'keeps details available but hides the quick instruction action when the %s is cancelling',
   async (scope) => {
-    const { container, run } = await mount('inline_team', null, {});
+    const { container, run } = await mountGraph('inline_team', null, {});
     await populateGraph(run, [
       {
         ...graphExecution('exec_worker', 'worker'),
@@ -651,7 +662,7 @@ it.each(['run', 'execution'] as const)(
 );
 
 it('shows a requested agent without inventing an execution or action', async () => {
-  const { container, run } = await mount('inline_team', null, {}, undefined, false, [
+  const { container, run } = await mountGraph('inline_team', null, {}, undefined, false, [
     'worker',
     'reviewer',
   ]);
@@ -695,7 +706,7 @@ it('shows a requested agent without inventing an execution or action', async () 
 
 it('opens the exact readable result in the centre and returns to the previously inspected execution', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mount(
+  const { container, run, navigations } = await mountGraph(
     'inline_team',
     null,
     { execution: 'exec_reviewer' },
@@ -788,7 +799,7 @@ it('opens the exact readable result in the centre and returns to the previously 
 
 it('opens the requested execution instruction directly and preserves another execution’s draft', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount(
+  const { container, run } = await mountGraph(
     'inline_team',
     null,
     { execution: 'exec_worker' },
@@ -846,7 +857,7 @@ it('closes an empty selection inspector when Back removes the execution from the
 });
 
 it('closes a quick-view execution on Back while keeping its agent selected', async () => {
-  const { container, run, navigate } = await mount('inline_team', null, {});
+  const { container, run, navigate } = await mountGraph('inline_team', null, {});
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   const node = container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]');
   const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
@@ -865,7 +876,7 @@ it('closes a quick-view execution on Back while keeping its agent selected', asy
 
 it('returns to the selected agent executions when Back leaves an execution', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigate } = await mount('inline_team', null, {});
+  const { container, run, navigate } = await mountGraph('inline_team', null, {});
   const projection = run.getState().projection;
   if (!projection) throw new Error('Missing projection');
   await act(async () =>
@@ -878,15 +889,14 @@ it('returns to the selected agent executions when Back leaves an execution', asy
           ['first', 'retry', 'third', 'fourth'].map((id, index) => [
             id,
             {
-              executionId: id,
-              nodeId: 'worker',
+              ...graphExecution(id, 'worker'),
               taskId: 'task',
               status: 'succeeded',
               attemptNo: index + 1,
               modelProfile: 'default',
             },
           ]),
-        ) as never,
+        ),
       },
     }),
   );
@@ -917,7 +927,7 @@ it('returns to the selected agent executions when Back leaves an execution', asy
 
 it('closes a listed execution and returns focus while URL navigation is pending', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigate } = await mount('inline_team', null, {}, undefined, true);
+  const { container, run, navigate } = await mountGraph('inline_team', null, {}, undefined, true);
   await populateGraph(
     run,
     ['first', 'second', 'third', 'fourth'].map((id) => graphExecution(id, 'worker')),
@@ -1041,7 +1051,7 @@ it.each([
 );
 
 it('workspace preserves the mounted graph and the selected view while opening and closing a result', async () => {
-  const { container, navigate } = await mount('inline_team', null, {});
+  const { container, navigate } = await mountGraph('inline_team', null, {});
   const graph = container.querySelector('[data-testid="layout"]');
   expect(graph).not.toBeNull();
   await navigate({ result: 'artv_result' });
@@ -1081,7 +1091,7 @@ it('reading a result keeps the view row with Results chosen and the reader benea
 });
 
 it('choosing another view while reading closes the reading and shows that view', async () => {
-  const { container, navigate, navigations } = await mount('inline_team', null, {});
+  const { container, navigate, navigations } = await mountGraph('inline_team', null, {});
   const graph = container.querySelector('[data-testid="layout"]');
   await navigate({ result: 'artv_result' });
   await act(async () => viewTab(container, 'Graph')?.click());
@@ -1132,7 +1142,7 @@ it('a step result a link opens over another view closes back to that view', asyn
 
 it('the reader’s own close returns to the graph and to the node that opened it', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, {}, undefined, false, [
+  const { container, run } = await mountGraph('inline_team', null, {}, undefined, false, [
     'worker',
     'reviewer',
   ]);
@@ -1557,7 +1567,7 @@ it('a run its review recipe stopped says why once, in the recipe panel with its 
 
 it('workspace changes inspected executions without silently retargeting an instruction draft', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigate } = await mount('inline_team', null, {
+  const { container, run, navigate } = await mountGraph('inline_team', null, {
     execution: 'exec_writer',
   });
   const projection = run.getState().projection;
@@ -1573,15 +1583,14 @@ it('workspace changes inspected executions without silently retargeting an instr
           ['exec_writer', 'exec_reviewer'].map((id) => [
             id,
             {
-              executionId: id,
-              nodeId: 'worker',
+              ...graphExecution(id, 'worker'),
               taskId: id,
               status: 'active',
               attemptNo: 1,
               modelProfile: 'default',
             },
           ]),
-        ) as never,
+        ),
       },
     }),
   );
@@ -1711,15 +1720,15 @@ it('heads the run with its team, start and id over the request, then numbers wit
   );
 });
 
-it('a completed run opens its central graph with the header outside the scrollable workspace', async () => {
+it('a completed run opens its central work flow with the header outside the scrollable workspace', async () => {
   const { container } = await mount('inline_team', null, {});
   const column = container.querySelector('[data-testid="run-column"]');
-  expect(column?.querySelector('[data-testid="layout"]')).not.toBeNull();
+  expect(column?.querySelector('[data-testid="run-work-flow"]')).not.toBeNull();
   expect(column?.querySelector('[data-testid="run-header"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-header"]')).not.toBeNull();
   expect(
     column?.querySelector('[aria-label="Run views"] [aria-selected="true"]')?.textContent,
-  ).toContain('Graph');
+  ).toContain('Workflow');
   expect(container.querySelector('[role="tree"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-side"]')?.hasAttribute('hidden')).toBe(true);
 });
@@ -1762,13 +1771,15 @@ it('primary views retain the graph when switching and keep the active view on a 
     await act(async () => button?.click());
   };
   expect(tabs().map((el) => el.textContent)).toEqual([
-    expect.stringContaining('Graph'),
     expect.stringContaining('Workflow'),
+    expect.stringContaining('Graph'),
     expect.stringContaining('Timeline'),
     expect.stringContaining('Events 0'),
     expect.stringContaining('Results'),
   ]);
+  await tab('Graph');
   const graph = container.querySelector('[data-testid="layout"]');
+  expect(graph).not.toBeNull();
   await tab('Workflow');
   expect(container.querySelector('[data-testid="run-work-flow"]')?.closest('[hidden]')).toBeNull();
   await tab('Graph');
@@ -2006,7 +2017,7 @@ it('starts a new run from a step of a finished run of a saved team', async () =>
     definition: linearCorral(['worker', 'reviewer'], 'saved_team'),
     definitionRevision: 3,
   } as CorralRecord;
-  const { container } = await mount('saved_team', record, {}, undefined, false, [
+  const { container } = await mountGraph('saved_team', record, {}, undefined, false, [
     'worker',
     'reviewer',
   ]);
@@ -2034,7 +2045,7 @@ it('starts a new run from a step of a finished run of a saved team', async () =>
 });
 
 it('offers no fork once a later run released the step results', async () => {
-  const { container, run } = await mount('saved_team', {} as CorralRecord);
+  const { container, run } = await mountGraph('saved_team', {} as CorralRecord);
   const projection = run.getState().projection;
   if (!projection) throw new Error('Missing projection');
   await act(async () =>
@@ -2066,7 +2077,7 @@ it('offers no fork once a later run released the step results', async () => {
 });
 
 it('sets a breakpoint on a step of a live run', async () => {
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mountGraph('inline_team', null, {});
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   const sendCommand = vi.fn(async () => ({}));
   await act(async () => run.setState({ sendCommand } as never));
@@ -2523,7 +2534,7 @@ const chooseDisplay = async (container: HTMLElement, name: string) => {
 };
 
 it('leaves the choice between the map and the list to the graph, with no row of its own above it', async () => {
-  const { container } = await mount('inline_team', null, {});
+  const { container } = await mountGraph('inline_team', null, {});
   const toggles = container.querySelectorAll('[aria-label="Graph display"]');
   expect(toggles).toHaveLength(1);
   const canvas = container.querySelector('[data-testid="run-canvas"]');
@@ -2535,7 +2546,7 @@ it('leaves the choice between the map and the list to the graph, with no row of 
 
 it('switches the graph between its map and list, keeping the choice across views and new events', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mountGraph('inline_team', null, {});
   const display = () => container.querySelector('[data-testid="graph-display"]')?.textContent;
   expect(display()).toBe('map');
   const list = await chooseDisplay(container, 'List');
@@ -2553,7 +2564,7 @@ it('switches the graph between its map and list, keeping the choice across views
 
 it('starts the graph as its list when fitting the map across a narrow stage would make the names unreadable', async () => {
   fixture.fitZoom = 0.43;
-  const { container } = await mount('inline_team', null, {});
+  const { container } = await mountGraph('inline_team', null, {});
   expect(container.querySelector('[data-testid="graph-display"]')?.textContent).toBe('list');
   const toggle = container.querySelector('[aria-label="Graph display"]');
   const pressed = toggle?.querySelector('[aria-pressed="true"]');
@@ -2562,7 +2573,7 @@ it('starts the graph as its list when fitting the map across a narrow stage woul
 
 it('keeps the map once the person picks it on a narrow stage, across new events and views', async () => {
   fixture.fitZoom = 0.43;
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mountGraph('inline_team', null, {});
   const display = () => container.querySelector('[data-testid="graph-display"]')?.textContent;
   expect(display()).toBe('list');
   await chooseDisplay(container, 'Map');
@@ -2577,7 +2588,7 @@ it('keeps the map once the person picks it on a narrow stage, across new events 
 
 it('starts with the map when fitting it across the stage keeps the names readable', async () => {
   fixture.fitZoom = 1;
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mountGraph('inline_team', null, {});
   const display = () => container.querySelector('[data-testid="graph-display"]')?.textContent;
   expect(display()).toBe('map');
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
@@ -2586,7 +2597,7 @@ it('starts with the map when fitting it across the stage keeps the names readabl
 
 it('choosing a list row is choosing its node and keeps the open right panel', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mount('inline_team', null, {});
+  const { container, run, navigations } = await mountGraph('inline_team', null, {});
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   await chooseDisplay(container, 'List');
   const info = [...container.querySelectorAll('button')].find(
@@ -2821,7 +2832,7 @@ it('reads run usage only in Run info › Usage, split by agent', async () => {
 
 // presence.md: each place that says a state in words carries the target it speaks of.
 it('labels the header’s state, the way to respond, and each execution by their targets', async () => {
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mountGraph('inline_team', null, {});
   const runId = run.getState().projection?.runId;
   expect(runId).toBeTruthy();
   const status = container.querySelector('[data-testid="run-status"] [data-presence-label]');
@@ -2913,7 +2924,7 @@ describe.each(['en', 'ko'] as const)('a conversation’s Outrider on the run pag
   });
 
   it('is named by the one word in its node’s executions and the details heading', async () => {
-    const view = await mount(
+    const view = await mountGraph(
       'inline_team',
       null,
       {},
@@ -2973,7 +2984,7 @@ async function watchedRun(search: RunDetailSearch, locale: 'en' | 'ko' = 'en') {
     status: 'running' as const,
     startedAt: '2026-10-26T09:05:00.000Z',
   };
-  const mounted = await mount(
+  const mounted = await mountGraph(
     'inline_team',
     null,
     search,

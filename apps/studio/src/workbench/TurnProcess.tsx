@@ -217,6 +217,7 @@ export function TurnProcess({
   failed = 0,
   toggle = true,
   returning = false,
+  delegations,
   children,
 }: {
   events: readonly RunEvent[];
@@ -242,6 +243,7 @@ export function TurnProcess({
    * steps are already there, so they do not grow in.
    */
   returning?: boolean;
+  delegations?: ReactNode;
   /** What the log holds after its steps: what went wrong in them, why the run stands still. */
   children?: ReactNode;
 }) {
@@ -426,6 +428,7 @@ export function TurnProcess({
           </span>
         )}
       </RunHead>
+      {delegations}
       {canOpen ? (
         <ThinkingStepsContent id={panel} settledOnMount={returning}>
           {process.rows.map((row, index) => {

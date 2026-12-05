@@ -63,6 +63,7 @@ import { useRemembered } from '../pages/Workbench.tsx';
 import { AdviceArrival, type AdviceArrivalValue, bringAdviceIntoView } from './adviceArrival.ts';
 import { agentSummary } from './agentSummary.ts';
 import { holdPointer } from './ChatView.tsx';
+import { DelegationLines } from './DelegationLines.tsx';
 import { type ChatDensity, preferences } from './preferences.ts';
 import { chooseProcess, keepRowHeight, processChoice, rowHeight } from './processChoices.ts';
 import { ReplyBody } from './ReplySelection.tsx';
@@ -532,7 +533,10 @@ export function RunMessage({
   // state. A model request's name says nothing to the person, so it waits with the mark alone.
   const activeStep = process.rows.filter((row) => row.active).at(-1);
   const pendingStep =
-    activeStep && activeStep.kind !== 'model' && activeStep.kind !== 'advice'
+    activeStep &&
+    activeStep.kind !== 'model' &&
+    activeStep.kind !== 'advice' &&
+    activeStep.kind !== 'agent'
       ? stepName(activeStep)
       : null;
   const pendingWord = tw(presence.kind === 'working' ? 'activityWorking' : 'activityStarting');
@@ -797,6 +801,14 @@ export function RunMessage({
             failed={failed}
             toggle={processShown}
             returning={returning}
+            delegations={
+              <DelegationLines
+                projection={projection}
+                runId={runId}
+                sessionId={sessionId}
+                label={label}
+              />
+            }
           >
             {log}
           </TurnProcess>

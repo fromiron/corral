@@ -742,6 +742,42 @@ function RunWorkspace({
               }}
               views={[
                 {
+                  id: 'flow',
+                  label: m('flow'),
+                  testId: 'run-flow-tab',
+                  render: () => (
+                    <div
+                      data-testid="run-work-flow"
+                      className="mx-auto grid w-full max-w-[1040px] gap-4 px-6 py-5"
+                    >
+                      {projection ? (
+                        <RunPlanStrip
+                          projection={projection}
+                          plan={plan}
+                          planCount={Object.keys(projection.workPlans ?? {}).length}
+                          allPlans={<WorkPlanPanel session={session} />}
+                        />
+                      ) : null}
+                      <ExecutionTree
+                        session={session}
+                        onSteer={chooseExecution}
+                        selectedExecutionId={execution ?? null}
+                        rounds={rounds}
+                        compact
+                        wideCards
+                        titled={false}
+                      />
+                      <RunFlowDecisions
+                        session={session}
+                        definition={definition}
+                        checks={checks}
+                        onOpenArtifact={openArtifact}
+                        selectedIterations={rounds.selected}
+                      />
+                    </div>
+                  ),
+                },
+                {
                   id: 'graph',
                   label: m('graph'),
                   render: () => (
@@ -801,42 +837,6 @@ function RunWorkspace({
                         ) : null
                       }
                     />
-                  ),
-                },
-                {
-                  id: 'flow',
-                  label: m('flow'),
-                  testId: 'run-flow-tab',
-                  render: () => (
-                    <div
-                      data-testid="run-work-flow"
-                      className="mx-auto grid w-full max-w-[1040px] gap-4 px-6 py-5"
-                    >
-                      {projection ? (
-                        <RunPlanStrip
-                          projection={projection}
-                          plan={plan}
-                          planCount={Object.keys(projection.workPlans ?? {}).length}
-                          allPlans={<WorkPlanPanel session={session} />}
-                        />
-                      ) : null}
-                      <ExecutionTree
-                        session={session}
-                        onSteer={chooseExecution}
-                        selectedExecutionId={execution ?? null}
-                        rounds={rounds}
-                        compact
-                        wideCards
-                        titled={false}
-                      />
-                      <RunFlowDecisions
-                        session={session}
-                        definition={definition}
-                        checks={checks}
-                        onOpenArtifact={openArtifact}
-                        selectedIterations={rounds.selected}
-                      />
-                    </div>
                   ),
                 },
                 {

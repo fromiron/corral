@@ -133,3 +133,40 @@ it('scrolls the view tabs in the list itself when they do not fit, under a fade 
   expect(tabs.every((tab) => tab.classList.contains('@max-[30rem]:px-2'))).toBe(true);
   expect(list?.classList.contains('scroll-px-4')).toBe(true);
 });
+
+it('opens on its first view, and shows the view of a document read from an address instead', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanup.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const views = ['Workflow', 'Graph', 'Results'].map((label) => ({
+    id: label.toLowerCase(),
+    label,
+    render: () => null,
+  }));
+  const chosen = () => container.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+  const draw = (reading?: { view: string | null; pane: null; onLeave: () => void }) =>
+    act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <RunViews visible views={views} {...(reading ? { reading } : {})} />
+        </IntlProvider>,
+      ),
+    );
+  await draw();
+  expect(chosen()).toMatch(/^Workflow/);
+  await draw({ view: 'results', pane: null, onLeave: () => {} });
+  expect(chosen()).toMatch(/^Results/);
+});

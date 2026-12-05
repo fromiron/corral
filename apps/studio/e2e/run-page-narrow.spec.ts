@@ -14,6 +14,14 @@ async function finishedRun(page: import('@playwright/test').Page) {
   await expect(page.getByTestId('run-status')).toContainText('Completed', { timeout: 20_000 });
   await page.getByRole('link', { name: 'Open run page' }).click();
   await expect(page).toHaveURL(/\/runs\//);
+  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+}
+
+async function showGraph(page: import('@playwright/test').Page) {
+  await page
+    .getByRole('tablist', { name: 'Run views' })
+    .getByRole('tab', { name: 'Graph', exact: true })
+    .click();
   await expect(graph(page)).toBeVisible();
 }
 
@@ -23,15 +31,19 @@ test('a narrow Run page shows one panel at a time and never scrolls sideways', a
   const views = monitor.getByRole('tablist', { name: 'Run views' });
   await expect(views).toBeVisible();
   const activity = monitor.getByTestId('run-work-flow');
-  await expect(activity).toHaveCount(0);
-  await expect(graph(page)).toBeVisible();
-  const side = monitor.getByRole('complementary', { name: 'Details', exact: true });
-  await expect(side).toBeHidden();
-  // The chosen workspace view replaces the graph; it is not a second dock below it.
-  await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
   const flow = monitor.getByRole('tabpanel', { name: 'Workflow', exact: true });
+  // The run opens on its work flow; the graph is drawn only once it is chosen.
   await expect(flow).toBeVisible();
   await expect(activity).toBeVisible();
+  await expect(graph(page)).toHaveCount(0);
+  const side = monitor.getByRole('complementary', { name: 'Details', exact: true });
+  await expect(side).toBeHidden();
+  // The chosen workspace view replaces the work flow; it is not a second dock below it.
+  await views.getByRole('tab', { name: 'Graph', exact: true }).click();
+  await expect(graph(page)).toBeVisible();
+  await expect(activity).toBeHidden();
+  await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await expect(flow).toBeVisible();
   await expect(graph(page)).toBeHidden();
   await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
   await expect(flow).toBeVisible();
@@ -60,6 +72,7 @@ test('the primary graph fits a short window and keeps its zoom across view and s
   page,
 }) => {
   await finishedRun(page);
+  await showGraph(page);
   const monitor = page.getByTestId('run-monitor');
   const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
   // First opening must fit the graph to a real canvas, not to a hidden zero-size panel.
@@ -124,7 +137,7 @@ test('the primary graph fits a short window and keeps its zoom across view and s
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(viewport).toHaveAttribute('style', preferred ?? '');
   await views.getByRole('tab', { name: 'Graph', exact: true }).focus();
-  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
   await expect(views.getByRole('tab', { name: 'Workflow', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -133,6 +146,7 @@ test('the primary graph fits a short window and keeps its zoom across view and s
 
 test('graph controls remain reachable after resizing to a short phone window', async ({ page }) => {
   await finishedRun(page);
+  await showGraph(page);
   const canvas = graph(page);
   await canvas.getByRole('button', { name: /^fit view$/i }).click();
   await page.setViewportSize({ width: 390, height: 420 });
@@ -155,6 +169,7 @@ test.describe('touch inspection', () => {
     page,
   }, testInfo) => {
     await finishedRun(page);
+    await showGraph(page);
     const monitor = page.getByTestId('run-monitor');
     const canvas = graph(page);
     const node = canvas.locator('[data-agent-id]').getByRole('button');

@@ -111,9 +111,18 @@ async function finishedRun(
   await expect(page).toHaveURL(new RegExp(`/sessions/${sessionId}\\?.*run=${runId}`));
   // Beside the conversation the record does not say the run's state; the conversation does.
   await expect(lastRunSucceeded(page)).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
+  // A run tab opens on the run's work flow.
+  await expect(page.getByTestId('run-work-flow')).toBeVisible();
   await expect(page.getByTestId('run-side')).toBeHidden();
   return `/runs/${runId}`;
+}
+
+async function showGraph(page: import('@playwright/test').Page) {
+  await page
+    .getByRole('tablist', { name: 'Run views', exact: true })
+    .getByRole('tab', { name: 'Graph', exact: true })
+    .click();
+  await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
 }
 
 test('a run completed behind conversation fits its graph when opened and then preserves the chosen zoom', async ({
@@ -129,8 +138,8 @@ test('a run completed behind conversation fits its graph when opened and then pr
   await corral.open(`/sessions/${started.sessionId}`);
   await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'false');
   await openPanelTab(page, 'Runs');
+  await showGraph(page);
   const graph = page.getByRole('group', { name: 'Run graph', exact: true });
-  await expect(graph).toBeVisible();
   await closePanel(page);
   const nextRunId = await startAnotherRun(page, started, 'run-page-hidden-graph-fit');
   await expect
@@ -143,7 +152,7 @@ test('a run completed behind conversation fits its graph when opened and then pr
   // The newest run's tab, chosen in the "+" list's run history, opens beside Run #1's.
   await openPanelTab(page, 'Runs', { run: 2 });
   await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'false');
-  await expect(graph).toBeVisible();
+  await showGraph(page);
   await expect
     .poll(() =>
       graph.evaluate((canvas) => {
@@ -424,6 +433,7 @@ test('a graph preview opens its exact readable result directly and returns to th
   if (!artifact || !execution) throw new Error('Output artifact and its author are required');
   // Maximized, the record has the room to keep Run info beside the graph.
   await maximizePanel(page);
+  await showGraph(page);
   const monitor = page.getByTestId('run-monitor');
   const side = monitor.getByTestId('run-side');
   await monitor.getByRole('button', { name: 'Run info', exact: true }).click();
@@ -485,6 +495,7 @@ test.describe('active graph preview', () => {
       const execution = executionId ? projection.executions[executionId] : undefined;
       if (!executionId || !execution) throw new Error('Active execution missing');
       await corral.open(`/runs/${runId}`);
+      await showGraph(page);
       const monitor = page.getByTestId('run-monitor');
       const node = monitor
         .getByRole('group', { name: 'Run graph', exact: true })
@@ -535,6 +546,7 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   await expect(page).toHaveURL(new RegExp(`execution=${executionId}`));
   // A reload brings the panel back beside the conversation: maximizing is not remembered.
   await maximizePanel(page);
+  await showGraph(page);
   await expect(
     page
       .getByRole('group', { name: 'Run graph', exact: true })
@@ -603,6 +615,7 @@ test('a long multiline request keeps graph, events and run information reachable
     // Where the strip is narrow its last view may be cut, but enough shows to read its name;
     // pressed, it comes clear of the cut.
     await expect(resultsTab).toBeInViewport({ ratio: 0.4 });
+    await graphTab.click();
     const graph = monitor.getByRole('group', { name: 'Run graph', exact: true });
     const display = graph.getByRole('group', { name: 'Graph display', exact: true });
     const asList = display.getByRole('button', { name: 'List', exact: true });
@@ -885,7 +898,7 @@ test('legacy history links resolve current state, Results Back returns to chat, 
   await expect(page.getByTestId('run-status')).toContainText('Completed');
   await restorePanel(page);
   await expect(page).not.toHaveURL(/[?&]atSeq=/);
-  await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
+  await expect(page.getByTestId('run-work-flow')).toBeVisible();
   await closePanel(page);
   await expect(page).not.toHaveURL(/atSeq=/);
   await page.getByRole('link', { name: 'Open in Results', exact: true }).first().click();
@@ -901,8 +914,8 @@ test('legacy history links resolve current state, Results Back returns to chat, 
   await page.emulateMedia({ colorScheme: 'light' });
   await page.reload();
   await openPanelTab(page, 'Runs');
+  await showGraph(page);
   const flow = page.getByRole('group', { name: 'Run graph', exact: true });
-  await expect(flow).toBeVisible();
   await expect(flow).toHaveCSS('color-scheme', 'dark');
   const node = flow.locator('[data-agent-id="research"]');
   const mark = node.locator('button > div').first();
@@ -927,6 +940,7 @@ test('legacy history links resolve current state, Results Back returns to chat, 
   );
   await page.reload();
   await openPanelTab(page, 'Runs');
+  await showGraph(page);
   await expect(flow).toHaveCSS('color-scheme', 'light');
   const lightSurface = await mark.evaluate((element) => getComputedStyle(element).backgroundColor);
   expect(lightSurface).not.toBe(darkSurface);

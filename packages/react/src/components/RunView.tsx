@@ -659,9 +659,13 @@ export function ExecutionTree({
     // reviews watching, not waiting for an answer (features/advisor.md).
     const watching = executionWatching(execution);
     const readOnly = steers && execution.advisor;
+    const taskName = execution.parentExecutionId
+      ? projection.tasks[execution.taskId]?.label
+      : undefined;
     return {
       id,
       name: labelOf(execution.nodeId),
+      ...(taskName ? { subtitle: taskName } : {}),
       // A team's advisor is its name and the badge; a conversation's advisor is called
       // "advisor" once, by its name alone (features/advisor.md, 보이는 곳).
       ...(execution.advisor

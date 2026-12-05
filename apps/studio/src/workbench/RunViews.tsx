@@ -41,7 +41,7 @@ export function RunViews({
   };
 }) {
   const t = useTranslations('RunMonitor');
-  const [selected, setSelected] = useState('graph');
+  const [selected, setSelected] = useState(() => views[0]?.id ?? '');
   const [visited, setVisited] = useState<Set<string>>(() => new Set());
   const viewport = useRef<HTMLDivElement>(null);
   const readingView = reading?.view ?? null;
