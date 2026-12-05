@@ -17,7 +17,7 @@
 ## 1. 착수 전 선행 조건 · 오너 결정 (Pre-Flight)
 
 - **브랜치와 진행 상태.** `feat/corral-1.0`은 `feat/glass-box`의 `5ec30b58`에서 갈라졌다. `4f133b22`에서 대화 입력창이 선택한 팀의 흐름으로 요청을 보내도록(`flow: true`) 했고, `5ec30b58`에서 이 선택이 쓰지 않는 모델·Outrider 컨트롤을 숨겼다. 세션 실행 정책과 최대 3회 공방 템플릿도 들어 있다. [대화 입력 흐름](../specs/features/composer-flow.md) · [런타임](../specs/llm-runtime.md) · [라이브러리](../specs/features/library.md)
-- **확정된 오너 결정.** 제품과 팀의 용어 정리, D&D 기본 보기를 팀 구성/Plan으로 전환, 오래된 루트 파일과 작업 계획 정리, 네 번째 권한 모드 `verify_auto` 도입을 승인했다. ACP 읽기 실험의 유료 호출 승인은 `claude-haiku-5-5`, `gpt-6-luna`, `gemini-3.8-flash`에 한정한다. 실험을 시작할 때 목적과 지켜볼 담당자를 정한다. [실행 지침](../../AGENTS.md#implementation-boundaries)
+- **확정된 오너 결정.** 제품과 팀의 용어 정리(`Crew / 크루`, `Worktree / 워크트리`), D&D 기본 보기를 팀 구성/Plan으로 전환(`Edit flow / 흐름 편집` 1클릭), 오래된 루트 파일과 작업 계획 정리, 네 번째 권한 모드 `accept_checks`(`Accept edits & checks` / `편집·검사 허용`; 작업명 `verify_auto`에서 Design Leader 권고에 따라 확정) 도입을 승인했다. ACP 읽기 실험의 유료 호출 승인은 `claude-haiku-5-5`, `gpt-6-luna`, `gemini-3.8-flash`에 한정한다. 실험을 시작할 때 목적과 지켜볼 담당자를 정한다. [실행 지침](../../AGENTS.md#implementation-boundaries)
 - **Sprint 0 코드 변경 전 남은 일.** 현재 런타임으로 Corral 저장소의 멀티파일 PR 2건(그중 1건은 논쟁적 설계 변경)을 사람이 진행해 기준 SHA, 승인 응답자, 반복 설명, 수동 개입, 능동적 리뷰 시간을 기록한다. Sprint 1A의 회차 작업은 한 담당자가 맡아 예약 실행 삭제와 공유하는 파일의 변경 순서를 맞춘다.
 - **배포 준비.** macOS 서명·공증에 쓸 Apple 계정과 실제 Mac의 준비 여부는 별도 확인이 필요하다.
 
@@ -49,7 +49,7 @@
 ### 유지 및 동결
 
 - **커스텀 테마 편집기**: 유지(기능 확장 동결). 보드·브리프·`Recharts`·`Mermaid`가 기존 테마 CSS 토큰을 그대로 사용한다.
-- **D&D 팀 그래프 편집기**: 삭제하지 않고 동결. 기본 보기를 **팀 구성 / Plan**으로 전환하고 그래프는 Plan에서 1클릭("워크플로 편집") 거리에 둔다.
+- **D&D 팀 그래프 편집기**: 삭제하지 않고 동결. 기본 보기를 **팀 구성 / Plan**으로 전환하고 그래프는 구성 요약 행에서 1클릭(`Edit flow` / `흐름 편집`) 거리에 둔다.
 - **에이전트용 `lsp_query` / `LspProposals`**: 동결 + **Kill Test**. Sprint 4까지 내부 PR 10건 동안 등록·사용되지 않으면 삭제한다.
 - **`packages/local-intelligence`**: 동결. Blind 동시 응답과 서기 모델 구조화로 우회하며, 임베딩 기반 카드 클러스터링은 추가하지 않는다.
 - **모델 연결·하네스 설정·라이브러리 UI**: 현 기능 동결.
@@ -75,8 +75,8 @@
 
 | 적용 시점 | 개정 대상 명세 | 변경 내용 |
 |---|---|---|
-| **Sprint 0** | [constitution.md](../specs/constitution.md), [glossary.md](../specs/glossary.md), [architecture.md](../specs/architecture.md), [technical-design.md](../specs/technical-design.md), `README.md`, `AGENTS.md` | `runner-langgraph` 제거, D&D 기본 보기 전환, 1회 용어 정리(`Corral` 제품/팀 분리, `Paddock → Worktree` — `Sandbox` 금지, `Outrider` 조언 성격 유지 — `Guard` 금지, 저장 식별자·URL 보존) |
-| **Sprint 0** | [harness-contract.md](../specs/harness-contract.md) (H5), [execution-and-safety.md](../specs/execution-and-safety.md) | 4번째 `PermissionMode`(등록 검사·소유 Paddock 미리보기 사전 허용)의 허용 경계, 실행 단위 고정(보고서는 트리 고정 유지), 허용 근거 기록 규칙 |
+| **Sprint 0** | [constitution.md](../specs/constitution.md), [glossary.md](../specs/glossary.md), [architecture.md](../specs/architecture.md), [technical-design.md](../specs/technical-design.md), `README.md`, `AGENTS.md` | `runner-langgraph` 제거, D&D 기본 보기(`팀 구성`) 전환 및 `Edit flow / 흐름 편집` 1클릭, 1회 용어 정리(`Corral` 제품/팀 분리: `Crew / 크루`, `Paddock → Worktree / 워크트리` — `Sandbox` 금지, `Outrider` 조언 성격 유지 — `Guard` 금지, 저장 식별자·URL 보존) |
+| **Sprint 0** | [harness-contract.md](../specs/harness-contract.md) (H5), [execution-and-safety.md](../specs/execution-and-safety.md) | 4번째 `PermissionMode` (`accept_checks`: `Accept edits & checks` / `편집·검사 허용`, 등록 검사·소유 워크트리 미리보기 사전 허용)의 허용 경계, 실행 단위 고정(보고서는 트리 고정 유지), 허용 근거 기록 규칙 |
 | **Sprint 1A** | [criteria-links.md](../specs/features/criteria-links.md) (:4, :19), [harness-contract.md](../specs/harness-contract.md) (:88), [execution-and-safety.md](../specs/execution-and-safety.md) (:25), [pull-requests.md](../specs/features/pull-requests.md) | `criteria_matrix`의 기준별 판정과 `VerificationReport` 구분(검사 ID만으로 기준 통과를 주장하지 않음), 임시 검증 사본에서의 Base/Head 미리보기 캡처 예외, PR head/base 트리 재대조 |
 | **Sprint 1B** | [chat-widgets-contract.md](../specs/chat-widgets-contract.md) (:58, :69) | 검증된 선언적 시각화 블록(`Recharts` · `Mermaid`)과 패키지 추가 허용 및 `Observed · <sha>` vs `Agent Summary` 구분 계약 |
 | **Sprint 2** | [criteria-links.md](../specs/features/criteria-links.md), [meeting 관련 명세/계약](../specs/README.md) | `MeetingDecisionVersion` 안정 `itemId` 보조 맵(구 `string[]` 하위 호환), 회의 참가자 읽기 도구 허용 후 최종 답변 출판 허용, 포크/재실행의 결정 출처 보존 |
@@ -89,7 +89,8 @@
 ### Sprint 0: 삭제 스윕 · 권한 경계 · Auto-Paddock · ACP 스파이크
 
 - **삭제 & 개정**: 위 3절의 4개 대상 제거 및 4절의 Sprint 0 명세 1회 개정.
-- **4번째 `PermissionMode` (`ask | accept_edits | verify_auto | auto`)**:
+- **4번째 `PermissionMode` (`ask | accept_edits | accept_checks | auto`)**:
+  - 화면 라벨: `Accept edits & checks` / `편집·검사 허용` (`verify_auto` 대신 `accept_checks` 확정 — `auto`·Auto 팀 및 금지어 "검증됨"과의 혼선 방지).
   - 사전 탐색에서는 API로 시작한 DeepSeek 실행의 승인 요청 16건이 모두 5분 뒤 거절됐고, 반증 역할은 앱을 띄우지 못한 채 2회차에 실행이 취소됐다. 먼저 이 요청들을 도구·지문별로 분류해 실제 병목을 확인한다.
   - `accept_edits`(매 `run_check`·`preview_*`마다 승인 요청, [tool-policy.ts:69](../../packages/core/src/tool-policy.ts#L69))와 `auto`(임의 `run_command`까지 전부 통과) 사이에 명시적 모드를 둔다.
   - **안전 경계**:
@@ -182,5 +183,5 @@
 ## 6. 의도적으로 열어 둔 결정
 
 1. **PR 본문의 스크린샷 호스팅**: 기기 로컬 캡처 이미지를 PR에 외부 호스팅/에셋으로 올릴지(opt-in), PR 본문에는 텍스트·Mermaid·체크 표만 싣고 스크린샷은 로컬 브리프·리플레이 파일에만 둘지는 Sprint 1A 끝에서 확정한다.
-2. **권한 모드의 화면 문구**는 Sprint 0에서 영어·한국어로 정한다. 코드 식별자는 `verify_auto`로 확정했다.
+2. **확정된 디자인 결정 (Design Leader 확정 반영)**: 4번째 권한 모드 `accept_checks`(`Accept edits & checks` / `편집·검사 허용`), 저장 팀 `Crew / 크루`, 격리 사본 `Worktree / 워크트리`, 그래프 이동 `Edit flow / 흐름 편집`, `criteria_matrix` 기준별 통과 칸 미표시, `theme.css`의 `--chart-1..5` 파생 토큰.
 3. **Sprint 3 첫 ACP 대상**: Sprint 0 읽기 스파이크(및 쓰기 스파이크 여부) 결과에 따라 권한·취소·세션 제어가 가장 정직하게 확인되는 1종(Claude Code 또는 Codex)을 고른다.
