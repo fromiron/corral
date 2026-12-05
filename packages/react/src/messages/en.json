@@ -344,7 +344,11 @@
       "level": "Level to raise to",
       "model": "Model to switch to",
       "recipeOnly": "A Loop with a review recipe ends at the recipe’s attempts."
-    }
+    },
+    "runBy": "Run by",
+    "runByReviewOnly": "Review roles only",
+    "runByUnavailable": "Unavailable: {cause}",
+    "externalLimits": "{agent} runs this role. The role's model, Harness and tools are not used."
   },
   "InteractiveCanvas": {
     "banner": "Generated interactive preview (not verification evidence)",
@@ -421,7 +425,10 @@
       "TEAM_REF_NOT_FOUND": "This Crew revision is missing or unfinished.",
       "UNKNOWN_MODEL_PROFILE": "A role uses a model profile that is not configured.",
       "UNKNOWN_REFERENCE": "Something refers to an item that does not exist.",
-      "UNREACHABLE": "The flow never reaches this node."
+      "UNREACHABLE": "The flow never reaches this node.",
+      "EXTERNAL_NEEDS_REVIEW": "An external agent can run a review role only. Set the result format to review, or choose Corral.",
+      "EXTERNAL_WRITE_DENIED": "{agent} cannot write here: it writes files without going through Corral. Remove the write tools, or choose Corral.",
+      "EXTERNAL_UNAVAILABLE": "{agent} is not available. Check it in Models, or choose Corral."
     },
     "giveCriteria": "Add a criteria input"
   },
@@ -5258,7 +5265,9 @@
     "stale": "Stale",
     "staleDetail": "Recorded on {old}; the target is now {new}",
     "agentSummary": "Agent summary",
-    "agentDetail": "Written by an agent, not observed"
+    "agentDetail": "Written by an agent, not observed",
+    "unobserved": "Unobserved",
+    "unobservedDetail": "{agent} did this turn. Corral did not see its model requests, cost or per-call permits."
   },
   "ProofBrief": {
     "tab": "Brief",
@@ -5364,7 +5373,14 @@
     "hero": {
       "open": "Open Brief",
       "newlyFailing": "{count, plural, one {# check newly failing} other {# checks newly failing}}"
-    }
+    },
+    "openConversation": "Open conversation",
+    "copyLink": "Copy link to Brief",
+    "readOnly": "Read only on this device. Decide on the computer running Corral.",
+    "staleEvidence": "Stale evidence. {detail}",
+    "noChanges": "No changes to judge yet.",
+    "noWorktree": "This conversation has no worktree, so there is no Brief.",
+    "region": "{name}, scrolls sideways"
   },
   "GitHunks": {
     "reviewBasis": "Review basis",
@@ -5496,7 +5512,10 @@
     "sources": {
       "replace": "Text replacement",
       "language": "Language refactor",
-      "inverse": "Restore proposal"
+      "inverse": "Restore proposal",
+      "intervention": "Run intervention",
+      "finding": "Review finding",
+      "fork": "Fork definition"
     },
     "pendingCount": "{count, plural, one {# edit proposal to review} other {# edit proposals to review}}"
   },
@@ -6676,7 +6695,10 @@
     "relationship": "Relationship",
     "cancelConnection": "Cancel connection",
     "availablePort": "Available",
-    "unavailablePort": "Unavailable"
+    "unavailablePort": "Unavailable",
+    "tags": {
+      "external": "External"
+    }
   },
   "GitClone": {
     "title": "Clone Git repository",
@@ -7015,7 +7037,8 @@
       "input": "Input",
       "output": "Output",
       "total": "Total",
-      "notReported": "Not reported"
+      "notReported": "Not reported",
+      "by": "{agent} · {access}"
     },
     "tokens": "~{count} tokens",
     "skillBodies": "{count, plural, one {# skill body} other {# skill bodies}}",
@@ -7119,5 +7142,135 @@
     "changed": "Changed during this run",
     "pending": "Changed criteria apply from the next round",
     "untitled": "an untitled meeting"
+  },
+  "SharedConfig": {
+    "title": "Shared config",
+    "state": {
+      "untrusted": "Not trusted · not loaded",
+      "trusted": "Trusted · <mono>{hash}</mono>",
+      "changed": "Changed on disk",
+      "unreadable": "Could not be read"
+    },
+    "changedDetail": "Runs keep using {old}. The folder now holds {new}.",
+    "review": "Review and trust",
+    "reviewChanges": "Review changes",
+    "readAgain": "Read again",
+    "checkAgain": "Check again",
+    "kinds": {
+      "crews": "Crews",
+      "skills": "Skills",
+      "checks": "Checks",
+      "scenarios": "Scenarios"
+    },
+    "count": "{count, plural, one {# item} other {# items}}",
+    "change": {
+      "added": "Added",
+      "changed": "Changed",
+      "removed": "Removed",
+      "invalid": "Not valid: {reason}"
+    },
+    "notLoaded": "Not loaded",
+    "dialog": {
+      "title": "Review shared config",
+      "titleChanged": "Review changes to shared config",
+      "version": "Version {hash}",
+      "was": "Trusted until now: {hash}",
+      "hint": "Trusting loads these Crews, skills, checks and scenarios into this project. It runs nothing. Each command stays untrusted until you trust its launch under Project tools.",
+      "commands": "Commands this version declares",
+      "noCommands": "This version declares no commands.",
+      "trust": "Trust this version",
+      "cancel": "Not now",
+      "moved": "The folder changed again while you were reading. Review the new version."
+    },
+    "loaded": "Loaded {hash}.",
+    "revoked": "Shared config is no longer loaded.",
+    "readFailed": "Shared config could not be read: {message}",
+    "source": "Shared config · {hash}"
+  },
+  "Proposals": {
+    "propose": "Propose update",
+    "proposeFrom": {
+      "instruction": "Propose an update from this instruction",
+      "finding": "Propose an update from these findings",
+      "definition": "Propose this change for {role}"
+    },
+    "saveEval": "Save as regression eval",
+    "title": "Update to {target}",
+    "note": {
+      "intervention": "Drafted from a run intervention · not applied",
+      "finding": "Drafted from review findings · not applied",
+      "fork": "Drafted from a fork's changed definition · not applied"
+    },
+    "source": "Run {number} · {role}",
+    "origin": {
+      "yours": "Your words"
+    },
+    "target": "Applies to",
+    "targets": {
+      "role": "{role} instructions in {crew} · library",
+      "skill": "Skill {skill} · library",
+      "worktree": "{path} · worktree"
+    },
+    "editDraft": "Edit draft",
+    "showDiff": "Show diff",
+    "untouched": "Past runs keep the version they ran with.",
+    "applyWorktree": "Apply to worktree",
+    "applyLibrary": "Apply to library",
+    "applied": {
+      "worktree": "Written to {path} in the worktree. Not committed.",
+      "skill": "Saved as a new version of {skill}. Roles keep the version they chose until you adopt it.",
+      "crew": "Saved as revision {revision} of {crew}. Runs already started keep their revision."
+    },
+    "openChanges": "Open in Changes",
+    "stale": "The target changed after this draft was made.",
+    "redraft": "Draft again from the current version",
+    "same": "This is already in {target}.",
+    "noWorktree": "No worktree in this conversation.",
+    "sharedTarget": "{target} comes from shared config and is read-only here. Apply to the worktree instead."
+  },
+  "Evals": {
+    "title": "Regression eval",
+    "name": "Name",
+    "from": "Starts from",
+    "fromRun": "Run {number} · {step}",
+    "noFiles": "No file record from then",
+    "wrong": "What went wrong",
+    "expect": "Passes when",
+    "note": "Saving records the case. It does not show that any update fixes it.",
+    "save": "Save to worktree",
+    "saved": "Saved to {path} in the worktree. Not run."
+  },
+  "ExternalAgents": {
+    "heading": "External agents",
+    "add": "Add external agent",
+    "empty": "No external agents yet.",
+    "custom": "Custom command",
+    "command": "Command, one argument per line",
+    "launchHint": "Corral runs this command on this computer with a read-only copy of the files, without your home folder.",
+    "check": "Check",
+    "checkAgain": "Check again",
+    "editCommand": "Edit command",
+    "summary": "{protocol} · {access}",
+    "cause": {
+      "notChecked": "Not checked yet",
+      "notFound": "Not found on this computer",
+      "handshake": "Did not answer as an ACP agent",
+      "version": "Unsupported ACP version",
+      "isolation": "Isolation unavailable here"
+    },
+    "access": {
+      "read": "Read-only review",
+      "write": "Writes through Corral",
+      "denied": "Write unavailable"
+    },
+    "accessDetail": {
+      "read": "Reads a fixed copy of the files. It cannot write.",
+      "write": "Every file write goes through Corral, which records it and can refuse it. Write check passed for {version} on {date}.",
+      "denied": "This agent writes files without going through Corral, so Corral does not let it write. It can still review.",
+      "unproven": "No write check has passed for {version}, so it stays read-only."
+    },
+    "unobserved": "Corral does not see this agent's model requests, provider cost or per-call permits.",
+    "usedBy": "Used by {roles}",
+    "uncertain": "The connection to {agent} dropped. Its last writes are not confirmed."
   }
 }

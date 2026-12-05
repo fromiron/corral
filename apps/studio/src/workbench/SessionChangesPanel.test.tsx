@@ -351,6 +351,21 @@ it('marks the whole copy read from the more menu and tells the open views', asyn
   expect(changed).toHaveBeenCalledTimes(1);
 });
 
+it('copies the address of the Brief reader from the more menu', async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  cleanups.push(async () => {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  });
+  const view = await mount({ review: {} });
+  await openMore(view);
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
+    row.textContent?.includes('ProofBrief.copyLink'),
+  );
+  await act(async () => item?.click());
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}/review/session`);
+});
+
 it('shows only the setup on Checkpoints while there is no worktree, and keeps the sub-views and the Git view', async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount();

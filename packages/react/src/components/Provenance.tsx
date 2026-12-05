@@ -1,7 +1,7 @@
 import type { ProofProvenance } from '@corral/contracts';
 import { type ReactNode, useMemo } from 'react';
 import { useTranslations } from 'use-intl';
-import { Bot, History, type LucideIcon, ScanEye } from '../icons.ts';
+import { Bot, EyeOff, History, type LucideIcon, ScanEye } from '../icons.ts';
 import { cn } from '../lib/utils.ts';
 import { Badge } from './ui/badge.tsx';
 import { Tooltip } from './ui/tooltip.tsx';
@@ -12,6 +12,11 @@ export interface ProvenanceLabels {
   staleDetail: (recorded: string, current: string) => string;
   agentSummary: string;
   agentDetail: string;
+}
+
+export interface UnobservedProvenance {
+  kind: 'unobserved';
+  agent?: string | undefined;
 }
 
 interface ProvenanceProps {
@@ -38,7 +43,10 @@ export function useProvenanceLabels(): ProvenanceLabels {
   );
 }
 
-function Mark({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+export const dashedOutline = 'border border-dashed border-muted-foreground/60';
+export const transparentFill = { backgroundColor: 'transparent' } as const;
+
+export function Mark({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
   return (
     <span className="inline-flex items-center gap-1">
       <Icon aria-hidden className="size-3 shrink-0" />
@@ -82,8 +90,8 @@ function ProvenanceMark({
         <Badge
           color="gray"
           data-provenance="agent_summary"
-          className={cn('border border-dashed border-muted-foreground/60', className)}
-          style={{ backgroundColor: 'transparent' }}
+          className={cn(dashedOutline, className)}
+          style={transparentFill}
         >
           <Mark icon={Bot}>
             <span aria-hidden>{labels.agentSummary}</span>
@@ -99,10 +107,48 @@ function TranslatedProvenance(props: ProvenanceProps) {
   return <ProvenanceMark {...props} labels={useProvenanceLabels()} />;
 }
 
-export function Provenance({ labels, ...props }: ProvenanceProps) {
+function UnobservedMark({
+  provenance,
+  className,
+}: {
+  provenance: UnobservedProvenance;
+  className?: string | undefined;
+}) {
+  const t = useTranslations('Provenance');
+  const external = useTranslations('ExternalAgents');
+  const label = t('unobserved');
+  const detail = provenance.agent
+    ? t('unobservedDetail', { agent: provenance.agent })
+    : external('unobserved');
+  return (
+    <Tooltip content={detail}>
+      <Badge
+        color="gray"
+        data-provenance="unobserved"
+        className={cn(dashedOutline, className)}
+        style={transparentFill}
+      >
+        <Mark icon={EyeOff}>
+          <span aria-hidden>{label}</span>
+          <span className="sr-only">{`${label}. ${detail}`}</span>
+        </Mark>
+      </Badge>
+    </Tooltip>
+  );
+}
+
+export function Provenance({
+  labels,
+  provenance,
+  className,
+}: Omit<ProvenanceProps, 'provenance'> & {
+  provenance: ProofProvenance | UnobservedProvenance;
+}) {
+  if (provenance.kind === 'unobserved')
+    return <UnobservedMark provenance={provenance} className={className} />;
   return labels ? (
-    <ProvenanceMark {...props} labels={labels} />
+    <ProvenanceMark provenance={provenance} className={className} labels={labels} />
   ) : (
-    <TranslatedProvenance {...props} />
+    <TranslatedProvenance provenance={provenance} className={className} />
   );
 }

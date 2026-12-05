@@ -24,6 +24,7 @@ This is the standard that makes screen text, file names and panel names call one
 | A shell command written in the project that runs once for each new worktree | Setup command / 준비 명령 | `setupCommand`, operation `setup`, environment variable `CORRAL_SOURCE_DIR`, [Setup command](features/paddock-setup.md) | 사본 준비 (making a sub-session's copy), 설치 명령, 초기화 스크립트, bootstrap, hook · 훅, 검사 |
 | The original folder that was linked | Project source folder / 프로젝트 원본 폴더. Inside a project's screens it is shortened to source folder / 원본 폴더 | `binding`, scope `project` | Linked folder / 연결된 폴더; folder / 폴더 and repository / 저장소 without a qualifier (when pointing at this folder) |
 | The project's instructions and memory records | Instructions & memory / 지침·메모리 | `materials`, `ProjectMaterials.tsx` | Project documents, 프로젝트 문서 |
+| A repository's `.corral/` folder of Crews, skills, checks and scenarios, loaded into a project only after a person trusts one version of it. Trusting loads and runs nothing; each command keeps its own launch trust | Shared config / 공유 구성 | `repo-config`, message `SharedConfig` | 저장소 설정, 레포 설정, 공유 설정, Repo config (on screen) |
 | The panel tab that opens one file | 문서 탭 | panel `document` | 파일 탭 (in this sense), 창 |
 | The panel tab that edits a Crew's graph | 팀 그래프 탭 (the tab's name is the Crew's name) | panel `graph` | 도킹 탭, 설계 창 |
 | The place beside a conversation that opens and closes tabs one at a time | Panel / 패널 | address `panel`, [Session panel](features/session-panel.md) | 창, 도구 패널 |
@@ -36,10 +37,11 @@ This is the standard that makes screen text, file names and panel names call one
 | The list of conditions under which a conversation's work counts as done | Completion criteria / 완료 기준 | `WorkSession.criteria`, run input `criteria` | Definition of done, 체크리스트, 기준 충족; Criteria / 기준 without a qualifier (as a field name in team settings) |
 | The default name of a new template's and a newly added output step | Final result / 최종 결과. From the second one on, a number is added (Final result 2). The step kind's name is Output, as in the palette | `TeamTemplates.labels.output`, `TeamDraft.wording.labels.output` | Output / 출력 as a default name |
 | The request text given to a team run | Request / 요청 | run input `brief`, `TeamEditor.fields.brief` | Brief · 브리프 in this sense (they name the proof view in the next row), Run brief, 지시문, 실행 지시문, 요청서 |
-| The view of a change's proof: completion criteria with their review findings, checks on base and head, before-and-after captures, each with its provenance | Brief / 브리프 (the Changes tab's view, its replay summary and the button that opens it) | `ProofBrief`, address `panel=changes` with `brief`, [Proof Brief](features/proof-brief.md) | Proof Brief as a screen name, 증명 브리프, 요약 |
+| The view of a change's proof: completion criteria with their review findings, checks on base and head, before-and-after captures, each with its provenance | Brief / 브리프 (the Changes tab's view, its replay summary and the button that opens it) | `ProofBrief`, address `panel=changes` with `brief`, reader address `/review/$sessionId`, [Proof Brief](features/proof-brief.md) | Proof Brief as a screen name, 증명 브리프, 요약 |
 | The view of a project's source folder and worktrees | Environment / 환경 | project tab `environment` | 작업 환경 설정 |
 | Finding and opening a file by path | Quick open / 빠른 열기 | `quickOpen` | 파일 검색 (kept apart from content search) |
 | A conversation's record of check commands | Checks / 검사 | `verifications` | 검증됨 (reads like a guarantee of passing) |
+| A saved case from a run's intervention or a review finding: where it started, what went wrong and when it passes. Saving it does not claim that any update fixes it | Regression eval / 회귀 평가 | message `Evals`, `harness-diff` | 테스트 케이스, 평가 세트, 회귀 테스트 |
 | A record of having seen content: the point up to which the whole worktree was read, and the mark on a file already seen in another comparison | Mark all read up to now / 지금까지 모두 읽음 (the action that records it), Since marked read / 읽음 기록 이후 (the comparison range after it), Unread file writes / 읽지 않은 파일 쓰기 (the Needs you item for writes after the read mark), Read in another comparison / 다른 비교에서 읽음 (the file's mark) | `POST /sessions/:id/reviewed`, `reviewedAt`, range `review`, inbox `unreviewed` | 검토함 · Reviewed, 확인함, 승인 (in this sense) |
 | This browser's mark that one file's change in one comparison was reviewed | Reviewed / 검토함, Mark reviewed / 검토함 표시 | `changeReviewKey` | 읽음, 승인 (in this sense) |
 | A person's judgment on the whole change | Approve these changes / 이 변경 승인, Mark as needing changes / 수정 필요로 표시 | the decision of `ReviewService` | 검토함, 읽음 (in this sense) |
@@ -73,6 +75,11 @@ This is the standard that makes screen text, file names and panel names call one
 | A role that watches another role and advises it | Outrider / 아웃라이더 | `invocation: observer`, `advisor` in messages and code | Advisor, Guard, 가드, 감독, 워치독, 리뷰어 (kept apart from a review Decision), 감시자 |
 | What an Outrider says to its target | Advice / 조언 | `advice`, instruction `origin: advice` | 경고, 피드백 |
 | The severity of advice | Note / 참고, Concern / 우려, Blocker / 중단 권고 | `nit`, `concern`, `blocker` | — |
+| An ACP agent outside Corral that Corral launches to run a role | External agent / 외부 에이전트 | `external_acp`, message `ExternalAgents`, [ACP adapter](features/acp-adapter.md) | 외부 모델, 서드파티 에이전트, 플러그인 |
+| Who runs a role: Corral or a registered external agent | Run by / 실행 주체 | `Inspector.runBy` | 실행자, 런타임, 엔진 |
+| An external agent's access when it reads a fixed copy of the files and cannot write | Read-only review / 읽기 전용 검토 | access `read_only` | 읽기 전용 (without 검토, as the name of this access) |
+| An external agent's access when every file write passes through Corral, which records it and can refuse it | Writes through Corral / Corral 경유 쓰기 | access `brokered_write` | Brokered write (verified), 검증됨, 검증된 쓰기 |
+| An external agent's access when it writes outside Corral, so writing is refused and only review is left | Write unavailable / 쓰기 불가 | access `write_denied` | `CAPABILITY_DENIED` as screen text, 권한 거부 |
 | Picking part of a reply and carrying it in a request | Quote / 인용 | attachment source `reply`, shortcut `reply.quote` | 발췌, 스니펫 |
 | The response in which a person decides whether to continue | Continue? / 계속 여부 | meeting `hold` | 한도 초과 (reads as if it ended) |
 

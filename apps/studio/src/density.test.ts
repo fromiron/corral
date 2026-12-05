@@ -36,6 +36,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/pages/changes/brief/CriteriaMatrix.tsx',
     'apps/studio/src/pages/changes/brief/ChecksCompare.tsx',
     'apps/studio/src/pages/changes/brief/VisualCompare.tsx',
+    'apps/studio/src/pages/review/BriefReviewPage.tsx',
   ],
   files: [
     'apps/studio/src/workbench/FilePanel.tsx',
@@ -187,6 +188,12 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // The meeting's top bar actions: the kit path bar keeps its actions compact.
   { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /ref=\{recordsToggle\}/ },
   { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /'sessionActions'/ },
+  // The Brief reader's way back to its conversation is a top bar action, compact as the kit
+  // path bar keeps its actions.
+  {
+    file: 'apps/studio/src/pages/review/BriefReviewPage.tsx',
+    near: /variant="ghost" size="compact" render=\{conversationLink\}/,
+  },
   // The meeting composer's action row: the kit composer's slot controls are compact.
   { file: 'apps/studio/src/workbench/session/composer/meeting.tsx', near: /'attachmentActions'/ },
   {

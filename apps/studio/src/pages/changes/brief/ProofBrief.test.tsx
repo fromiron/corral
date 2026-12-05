@@ -102,6 +102,30 @@ it('heads the brief with the compared trees, the latest verdict once and the ove
   expect(container.querySelector('header button[aria-label="Copy code"]')).not.toBeNull();
 });
 
+it('keeps the verdict first in a header that stays on top and says stale evidence in words', async () => {
+  const { container } = await render(
+    <ProofBrief brief={briefView({ overallProvenance: stale(OLDER, HEAD) })} imageUrl={imageUrl} />,
+  );
+  const header = container.querySelector('[data-testid="proof-brief"] > header');
+  expect(header?.className).toContain('sticky');
+  expect(header?.className).toContain('top-0');
+  const order = [...(header?.children ?? [])].map(
+    (item) =>
+      item.getAttribute('data-testid') ??
+      item.querySelector('[data-testid]')?.getAttribute('data-testid') ??
+      item.getAttribute('data-provenance'),
+  );
+  expect(order.slice(0, 3)).toEqual(['brief-verdict', 'brief-range', 'stale']);
+  expect(textOf(header?.querySelector('[data-testid="brief-stale-detail"]'))).toBe(
+    `Stale evidence. Recorded on ${short(OLDER)}; the target is now ${short(HEAD)}`,
+  );
+});
+
+it('gives no stale line to a brief whose evidence is current', async () => {
+  const { container } = await render(<ProofBrief brief={briefView()} imageUrl={imageUrl} />);
+  expect(container.querySelector('[data-testid="brief-stale-detail"]')).toBeNull();
+});
+
 type Extra = ProofBriefView['extraBlocks'][number];
 const chart: Extra = {
   kind: 'data_chart',
@@ -192,6 +216,16 @@ it('draws a chart and a diagram after the three blocks and opens a bound file at
   const extra = container.querySelector('[data-testid="brief-extra"]');
   expect(extra?.contains(await drawn(container, 'Build seconds'))).toBe(true);
   expect(extra?.contains(await drawn(container, 'Modules touched'))).toBe(true);
+  const regions = [...(extra?.children ?? [])];
+  expect(regions.map((region) => region.getAttribute('aria-label'))).toEqual([
+    'Build seconds, scrolls sideways',
+    'Modules touched, scrolls sideways',
+  ]);
+  for (const region of regions) {
+    expect(region.tagName).toBe('SECTION');
+    expect(region.getAttribute('tabindex')).toBe('0');
+    expect(region.className).toContain('overflow-x-auto');
+  }
   expect(textOf(extra)).toContain('Files in this diagram');
   await click(
     [...(extra?.querySelectorAll('button') ?? [])].find(

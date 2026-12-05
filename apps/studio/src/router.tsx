@@ -20,6 +20,7 @@ import { ModelSettingsPage } from './pages/models/ModelSettingsPage.tsx';
 import { ProjectsPage } from './pages/projects/ProjectsPage.tsx';
 import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
 import { ReplayPage } from './pages/replay/ReplayPage.tsx';
+import { BriefReviewPage, loadBriefReview } from './pages/review/BriefReviewPage.tsx';
 import { RunPage } from './pages/run/RunPage.tsx';
 import { SessionPage } from './pages/session/SessionPage.tsx';
 import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
@@ -224,6 +225,13 @@ export const reviewRoute = createRoute({
       replace: true,
     });
   },
+});
+
+export const briefReviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/review/$sessionId',
+  loader: ({ context, params }) => loadBriefReview(context.services, params.sessionId),
+  component: BriefReviewPage,
 });
 
 export const projectsRoute = createRoute({
@@ -505,6 +513,7 @@ export function createStudioRouter(
       workspaceRoute,
       sessionRoute,
       reviewRoute,
+      briefReviewRoute,
       demoRoute,
       editorsRoute.addChildren([newEditorRoute, editorRoute]),
       runRoute,

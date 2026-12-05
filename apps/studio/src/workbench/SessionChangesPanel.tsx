@@ -339,6 +339,21 @@ export function SessionChangesPanel({
               >
                 {tf('markReviewed')}
               </MenuItem>
+              <MenuItem
+                disabled={!ready}
+                onClick={() =>
+                  void navigator.clipboard
+                    ?.writeText(
+                      new URL(
+                        `/review/${encodeURIComponent(session.sessionId)}`,
+                        window.location.href,
+                      ).href,
+                    )
+                    .catch(() => {})
+                }
+              >
+                {tb('copyLink')}
+              </MenuItem>
             </MenuPopup>
           </Menu>
         </div>

@@ -22,6 +22,10 @@ import { integrationDisplayState } from '../../workbench/fileReviewPresentation.
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
+const pinnedActions =
+  'grid grid-cols-2 gap-2 @min-[40rem]/brief:ml-auto @min-[40rem]/brief:flex @min-[40rem]/brief:flex-wrap @min-[40rem]/brief:items-center';
+const pinnedAction =
+  'h-auto min-h-9 w-full whitespace-normal py-2 text-center @min-[40rem]/brief:h-9 @min-[40rem]/brief:w-auto @min-[40rem]/brief:whitespace-nowrap @min-[40rem]/brief:py-0';
 
 export function DecisionPanel({
   sessionId,
@@ -118,8 +122,15 @@ export function DecisionPanel({
   const earlier = latest !== null && (latest.stale || latest.from !== from || latest.to !== to);
   const approved = latest && latest.decision === 'approved' && latest.from === from ? latest : null;
   const settled = Boolean(approved && !earlier);
+  const focusNext = useRef(false);
+  const focusState = useCallback((node: HTMLElement | null) => {
+    if (!node || !focusNext.current) return;
+    focusNext.current = false;
+    node.focus();
+  }, []);
   const decide = async (decision: 'approved' | 'changes_requested') => {
     await workspaces?.decide(sessionId, { from, to, decision, note: '' });
+    focusNext.current = true;
     setPlan(null);
     await reload();
   };
@@ -132,12 +143,18 @@ export function DecisionPanel({
       data-testid="review-decision"
       className={
         pinned
-          ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2'
+          ? 'flex min-w-0 flex-1 flex-col gap-2 @min-[40rem]/brief:flex-row @min-[40rem]/brief:flex-wrap @min-[40rem]/brief:items-center @min-[40rem]/brief:gap-x-3'
           : 'sticky top-0 z-10 -mt-3 flex flex-col gap-2 border-b border-border bg-background pt-3 pb-3'
       }
     >
       {latest ? (
-        <p className="m-0 text-caption" data-testid="decision">
+        <p
+          key={latest.decisionId}
+          ref={focusState}
+          tabIndex={-1}
+          className="m-0 text-caption"
+          data-testid="decision"
+        >
           {t(`decisionState.${latest.decision}`)}
           {earlier ? <span className="text-warning"> · {t('staleDecision')}</span> : null}
         </p>
@@ -148,14 +165,20 @@ export function DecisionPanel({
         </p>
       ) : null}
       {readFailed}
+      {answered && pinned ? (
+        <p className="m-0 text-caption text-muted-foreground @min-[40rem]/brief:hidden">
+          {t('decisionScope')}
+        </p>
+      ) : null}
       {answered ? (
-        <div className={cn('flex flex-wrap items-center gap-2', pinned && 'ml-auto')}>
+        <div className={pinned ? pinnedActions : 'flex flex-wrap items-center gap-2'}>
           {settled ? null : (
             <Button
               variant={primary ? 'primary' : 'tertiary'}
               type="button"
               disabled={busy}
               onClick={() => void act(() => decide('approved'))}
+              className={pinned ? pinnedAction : undefined}
             >
               {t('approve')}
             </Button>
@@ -164,11 +187,17 @@ export function DecisionPanel({
             variant="tertiary"
             disabled={busy}
             onClick={() => void act(() => decide('changes_requested'))}
+            className={pinned ? pinnedAction : undefined}
           >
             {t('requestChanges')}
           </Button>
           <Tooltip content={t('decisionScope')}>
-            <Button variant="ghost" size="icon" aria-label={t('decisionScope')}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t('decisionScope')}
+              className={pinned ? 'hidden @min-[40rem]/brief:inline-flex' : undefined}
+            >
               <Info aria-hidden />
             </Button>
           </Tooltip>

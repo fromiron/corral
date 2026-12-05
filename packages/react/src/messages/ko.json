@@ -344,7 +344,11 @@
       "level": "올릴 추론 수준",
       "model": "바꿀 모델",
       "recipeOnly": "검토 레시피가 있는 Loop는 레시피의 시도 수에서 끝납니다."
-    }
+    },
+    "runBy": "실행 주체",
+    "runByReviewOnly": "검토 역할만",
+    "runByUnavailable": "사용 불가: {cause}",
+    "externalLimits": "이 역할은 {agent}이(가) 실행합니다. 역할의 모델·하네스·도구는 쓰지 않습니다."
   },
   "InteractiveCanvas": {
     "banner": "모델 생성 인터랙티브 미리보기 (실행 증빙 아님)",
@@ -421,7 +425,10 @@
       "TEAM_REF_NOT_FOUND": "참조한 크루 버전이 없거나 아직 작성 중입니다.",
       "UNKNOWN_MODEL_PROFILE": "설정되지 않은 모델 프로필을 쓰는 역할이 있습니다.",
       "UNKNOWN_REFERENCE": "없는 항목을 가리키는 곳이 있습니다.",
-      "UNREACHABLE": "흐름이 이 노드에 닿지 않습니다."
+      "UNREACHABLE": "흐름이 이 노드에 닿지 않습니다.",
+      "EXTERNAL_NEEDS_REVIEW": "외부 에이전트는 검토 역할만 실행할 수 있습니다. 결과 형식을 검토로 바꾸거나 Corral을 고르세요.",
+      "EXTERNAL_WRITE_DENIED": "{agent}은(는) 여기서 쓸 수 없습니다. Corral을 거치지 않고 파일을 쓰기 때문입니다. 쓰기 도구를 빼거나 Corral을 고르세요.",
+      "EXTERNAL_UNAVAILABLE": "{agent}을(를) 쓸 수 없습니다. 모델 설정에서 확인하거나 Corral을 고르세요."
     },
     "giveCriteria": "검토 기준 입력 추가"
   },
@@ -5258,7 +5265,9 @@
     "stale": "낡음",
     "staleDetail": "{old}에서 기록했습니다. 지금 대상은 {new}입니다.",
     "agentSummary": "에이전트 요약",
-    "agentDetail": "관측이 아니라 에이전트가 쓴 내용입니다"
+    "agentDetail": "관측이 아니라 에이전트가 쓴 내용입니다",
+    "unobserved": "관측하지 못함",
+    "unobservedDetail": "이 차례는 {agent}이(가) 했습니다. Corral은 그 모델 요청, 비용, 호출별 허가를 보지 못했습니다."
   },
   "ProofBrief": {
     "tab": "브리프",
@@ -5364,7 +5373,14 @@
     "hero": {
       "open": "브리프 열기",
       "newlyFailing": "새로 실패한 검사 {count, number}개"
-    }
+    },
+    "openConversation": "대화 열기",
+    "copyLink": "브리프 링크 복사",
+    "readOnly": "이 기기에서는 읽기 전용입니다. Corral을 실행 중인 컴퓨터에서 판단하세요.",
+    "staleEvidence": "낡은 근거입니다. {detail}",
+    "noChanges": "아직 판단할 변경이 없습니다.",
+    "noWorktree": "이 대화에는 워크트리가 없어 브리프가 없습니다.",
+    "region": "{name}, 가로로 스크롤"
   },
   "GitHunks": {
     "reviewBasis": "검토 기준",
@@ -5496,7 +5512,10 @@
     "sources": {
       "replace": "텍스트 교체",
       "language": "언어 리팩터링",
-      "inverse": "복구 제안"
+      "inverse": "복구 제안",
+      "intervention": "실행 중 개입",
+      "finding": "검토 지적",
+      "fork": "갈라 나온 정의"
     },
     "pendingCount": "검토할 변경 제안 {count, plural, other {#개}}"
   },
@@ -6676,7 +6695,10 @@
     "relationship": "관계",
     "cancelConnection": "연결 취소",
     "availablePort": "연결 가능",
-    "unavailablePort": "연결 불가"
+    "unavailablePort": "연결 불가",
+    "tags": {
+      "external": "외부"
+    }
   },
   "GitClone": {
     "title": "Git 저장소 복제",
@@ -7015,7 +7037,8 @@
       "input": "입력",
       "output": "출력",
       "total": "합계",
-      "notReported": "보고 안 됨"
+      "notReported": "보고 안 됨",
+      "by": "{agent} · {access}"
     },
     "tokens": "약 {count} 토큰",
     "skillBodies": "스킬 본문 {count}개",
@@ -7119,5 +7142,135 @@
     "changed": "실행 중에 바뀜",
     "pending": "바뀐 기준은 다음 회차부터 적용",
     "untitled": "제목 없는 회의"
+  },
+  "SharedConfig": {
+    "title": "공유 구성",
+    "state": {
+      "untrusted": "신뢰하지 않음 · 불러오지 않음",
+      "trusted": "신뢰함 · <mono>{hash}</mono>",
+      "changed": "디스크에서 바뀜",
+      "unreadable": "읽지 못함"
+    },
+    "changedDetail": "실행은 계속 {old}을(를) 씁니다. 지금 폴더에는 {new}이(가) 있습니다.",
+    "review": "검토 후 신뢰",
+    "reviewChanges": "변경 검토",
+    "readAgain": "다시 읽기",
+    "checkAgain": "다시 확인",
+    "kinds": {
+      "crews": "크루",
+      "skills": "스킬",
+      "checks": "검사",
+      "scenarios": "시나리오"
+    },
+    "count": "{count}개",
+    "change": {
+      "added": "추가됨",
+      "changed": "바뀜",
+      "removed": "삭제됨",
+      "invalid": "올바르지 않음: {reason}"
+    },
+    "notLoaded": "불러오지 않음",
+    "dialog": {
+      "title": "공유 구성 검토",
+      "titleChanged": "공유 구성 변경 검토",
+      "version": "버전 {hash}",
+      "was": "지금까지 신뢰한 버전: {hash}",
+      "hint": "신뢰하면 이 크루·스킬·검사·시나리오를 이 프로젝트에 불러옵니다. 아무것도 실행하지 않습니다. 명령은 프로젝트 도구에서 실행을 신뢰하기 전까지 신뢰하지 않은 상태로 남습니다.",
+      "commands": "이 버전이 선언한 명령",
+      "noCommands": "이 버전이 선언한 명령은 없습니다.",
+      "trust": "이 버전 신뢰",
+      "cancel": "나중에",
+      "moved": "읽는 동안 폴더가 다시 바뀌었습니다. 새 버전을 검토하세요."
+    },
+    "loaded": "{hash}을(를) 불러왔습니다.",
+    "revoked": "공유 구성을 더 이상 불러오지 않습니다.",
+    "readFailed": "공유 구성을 읽지 못했습니다: {message}",
+    "source": "공유 구성 · {hash}"
+  },
+  "Proposals": {
+    "propose": "업데이트 제안하기",
+    "proposeFrom": {
+      "instruction": "이 지시로 업데이트 제안하기",
+      "finding": "이 지적으로 업데이트 제안하기",
+      "definition": "{role}에 이 변경 제안하기"
+    },
+    "saveEval": "회귀 평가로 저장",
+    "title": "{target} 업데이트",
+    "note": {
+      "intervention": "실행 중 개입에서 만든 초안 · 적용 전",
+      "finding": "검토 지적에서 만든 초안 · 적용 전",
+      "fork": "갈라 나온 실행의 달라진 정의에서 만든 초안 · 적용 전"
+    },
+    "source": "실행 {number} · {role}",
+    "origin": {
+      "yours": "직접 쓴 글"
+    },
+    "target": "적용 대상",
+    "targets": {
+      "role": "{crew}의 {role} 지시 · 라이브러리",
+      "skill": "스킬 {skill} · 라이브러리",
+      "worktree": "{path} · 워크트리"
+    },
+    "editDraft": "초안 편집",
+    "showDiff": "차이 보기",
+    "untouched": "지난 실행은 실행한 때의 버전을 그대로 씁니다.",
+    "applyWorktree": "워크트리에 적용",
+    "applyLibrary": "라이브러리에 적용",
+    "applied": {
+      "worktree": "워크트리의 {path}에 썼습니다. 커밋하지 않았습니다.",
+      "skill": "{skill}의 새 버전으로 저장했습니다. 역할은 새 버전을 채택하기 전까지 고른 버전을 그대로 씁니다.",
+      "crew": "{crew}의 버전 {revision}(으)로 저장했습니다. 이미 시작한 실행은 시작할 때의 버전을 그대로 씁니다."
+    },
+    "openChanges": "변경에서 열기",
+    "stale": "이 초안을 만든 뒤 대상이 바뀌었습니다.",
+    "redraft": "지금 버전에서 다시 초안 만들기",
+    "same": "이미 {target}에 있는 내용입니다.",
+    "noWorktree": "이 대화에는 워크트리가 없습니다.",
+    "sharedTarget": "{target}은(는) 공유 구성에서 온 것이라 여기서 고칠 수 없습니다. 워크트리에 적용하세요."
+  },
+  "Evals": {
+    "title": "회귀 평가",
+    "name": "이름",
+    "from": "시작 지점",
+    "fromRun": "실행 {number} · {step}",
+    "noFiles": "그때의 파일 기록 없음",
+    "wrong": "무엇이 잘못됐는지",
+    "expect": "통과 조건",
+    "note": "저장은 사례를 기록할 뿐입니다. 어떤 업데이트가 이를 고쳤다는 뜻은 아닙니다.",
+    "save": "워크트리에 저장",
+    "saved": "워크트리의 {path}에 저장했습니다. 실행하지 않았습니다."
+  },
+  "ExternalAgents": {
+    "heading": "외부 에이전트",
+    "add": "외부 에이전트 추가",
+    "empty": "연결한 외부 에이전트가 없습니다.",
+    "custom": "직접 넣는 명령",
+    "command": "명령 (한 줄에 인자 하나)",
+    "launchHint": "Corral이 이 컴퓨터에서 이 명령을 실행합니다. 파일의 읽기 전용 사본만 주고 홈 폴더는 주지 않습니다.",
+    "check": "확인",
+    "checkAgain": "다시 확인",
+    "editCommand": "명령 고치기",
+    "summary": "{protocol} · {access}",
+    "cause": {
+      "notChecked": "아직 확인 안 함",
+      "notFound": "이 컴퓨터에서 찾지 못함",
+      "handshake": "ACP 에이전트로 응답하지 않음",
+      "version": "지원하지 않는 ACP 버전",
+      "isolation": "이 시스템에서 격리 실행 불가"
+    },
+    "access": {
+      "read": "읽기 전용 검토",
+      "write": "Corral 경유 쓰기",
+      "denied": "쓰기 불가"
+    },
+    "accessDetail": {
+      "read": "고정한 파일 사본을 읽습니다. 쓸 수 없습니다.",
+      "write": "모든 파일 쓰기가 Corral을 거치며, Corral이 기록하고 거절할 수 있습니다. {version}의 쓰기 확인을 {date}에 통과했습니다.",
+      "denied": "이 에이전트는 Corral을 거치지 않고 파일을 쓰므로 Corral이 쓰기를 허용하지 않습니다. 검토는 할 수 있습니다.",
+      "unproven": "{version}은(는) 통과한 쓰기 확인이 없어 읽기 전용으로 둡니다."
+    },
+    "unobserved": "Corral은 이 에이전트의 모델 요청, 공급자 비용, 호출별 허가를 보지 못합니다.",
+    "usedBy": "사용하는 역할: {roles}",
+    "uncertain": "{agent}과(와)의 연결이 끊겼습니다. 마지막 쓰기는 확인되지 않았습니다."
   }
 }

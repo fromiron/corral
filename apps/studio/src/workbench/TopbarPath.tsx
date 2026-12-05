@@ -28,7 +28,8 @@ import { useTopbarLayout } from './TopbarSlot.tsx';
 
 type OutsidePage =
   | ['Shell', 'needsYou' | 'library' | 'allProjects']
-  | ['Navigation', 'compare' | 'demo' | 'replay'];
+  | ['Navigation', 'compare' | 'demo' | 'replay']
+  | ['ProofBrief', 'tab'];
 
 /** The name a screen outside any project starts its path with, or undefined inside one. */
 export function outsidePage(pathname: string): OutsidePage | undefined {
@@ -39,6 +40,7 @@ export function outsidePage(pathname: string): OutsidePage | undefined {
   if (pathname === '/compare') return ['Navigation', 'compare'];
   if (pathname === '/demo') return ['Navigation', 'demo'];
   if (pathname === '/replay') return ['Navigation', 'replay'];
+  if (pathname.startsWith('/review/')) return ['ProofBrief', 'tab'];
   return undefined;
 }
 
@@ -70,6 +72,7 @@ export function TopbarPath({
 }) {
   const shell = useTranslations('Shell');
   const n = useTranslations('Navigation');
+  const brief = useTranslations('ProofBrief');
   const outside = outsidePage(pathname);
   const known = project ?? projects.find((item) => item.projectId === projectId);
   return (
@@ -79,7 +82,13 @@ export function TopbarPath({
       className="flex min-w-0 items-center gap-1.5 text-ui"
     >
       {outside ? (
-        <PathCrumb>{outside[0] === 'Shell' ? shell(outside[1]) : n(outside[1])}</PathCrumb>
+        <PathCrumb>
+          {outside[0] === 'Shell'
+            ? shell(outside[1])
+            : outside[0] === 'ProofBrief'
+              ? brief(outside[1])
+              : n(outside[1])}
+        </PathCrumb>
       ) : (
         <ProjectSwitcher projects={projects} projectId={projectId} />
       )}

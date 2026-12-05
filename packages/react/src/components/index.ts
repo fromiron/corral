@@ -191,6 +191,7 @@ export {
   ExecutionToolGroup,
   ExecutionTranscript,
 } from './ExecutionTranscript.tsx';
+export { ExternalAccess, type ExternalAccessLevel } from './ExternalAccess.tsx';
 export { FailureNotice } from './FailureNotice.tsx';
 export { HarnessDetails } from './HarnessDetails.tsx';
 export { answeredExtensionNotices, InteractionPanel } from './InteractionPanel.tsx';
@@ -216,6 +217,7 @@ export {
   Provenance,
   type ProvenanceLabels,
   shortTree,
+  type UnobservedProvenance,
   useProvenanceLabels,
 } from './Provenance.tsx';
 export { QuestionsPanel } from './QuestionsPanel.tsx';
@@ -266,6 +268,7 @@ export {
   TermTooltip,
 } from './TermHint.tsx';
 export { Timeline } from './Timeline.tsx';
+export { TrustMark, type TrustState } from './TrustMark.tsx';
 export { UsageInspector } from './UsageInspector.tsx';
 export {
   Accordion,

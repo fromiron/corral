@@ -97,13 +97,16 @@ export function VisualCompare({
     value: string | undefined,
   ) =>
     options.length > 1 && value ? (
-      <Select
-        variant="chip"
-        label={t(key)}
-        value={value}
-        onValueChange={(next) => setChosen((was) => ({ ...was, [key]: next }))}
-        options={options}
-      />
+      <div className="min-w-0 @max-[36rem]/block:basis-full">
+        <Select
+          variant="chip"
+          label={t(key)}
+          value={value}
+          onValueChange={(next) => setChosen((was) => ({ ...was, [key]: next }))}
+          options={options}
+          className="@max-[36rem]/block:w-full"
+        />
+      </div>
     ) : options[0] ? (
       <span className="text-caption text-muted-foreground">{options[0].label}</span>
     ) : null;
@@ -258,7 +261,11 @@ function SideBySide({ pair, imageUrl }: { pair: Pair; imageUrl: (captureId: stri
       {(['base', 'head'] as const).map((side) => (
         <figure key={side} className="m-0 flex min-w-0 flex-col gap-1">
           <div className="overflow-hidden rounded-lg bg-muted">
-            <img src={images[side].src} alt={images[side].alt} className="block h-auto w-full" />
+            <img
+              src={images[side].src}
+              alt={images[side].alt}
+              className="block h-auto w-full max-w-full"
+            />
           </div>
           <figcaption className="text-caption text-muted-foreground">
             {t(side)} ·{' '}
