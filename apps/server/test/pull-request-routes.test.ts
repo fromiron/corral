@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
@@ -34,11 +34,16 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   git(original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   git(original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   const created: string[][] = [];
+  let submittedBody = '';
+  let remoteHead: string | null = 'f'.repeat(40);
   let open: unknown[] = [];
   const gh = async (args: string[]): Promise<GhResult> => {
+    if (args[0] === 'api' && args.at(-1) === '.sha' && remoteHead)
+      return { code: 0, stdout: remoteHead };
     if (args[1] === 'list') return { code: 0, stdout: JSON.stringify(open) };
     if (args[1] === 'create') {
       created.push(args);
+      submittedBody = readFileSync(args[args.indexOf('--body-file') + 1] ?? '', 'utf8');
       open = [
         {
           number: 21,
@@ -118,10 +123,19 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     }),
   });
   expect(tools.status).toBe(200);
+  const brief = await workspaces.proofBrief(sessionId);
+  expect(brief.headTree).toBe(git(copy, 'rev-parse', 'HEAD^{tree}'));
+  expect(brief.baseTree).toBe(git(original, 'rev-parse', 'HEAD^{tree}'));
+  expect(brief.visualCompare.provenance).toEqual({
+    kind: 'unavailable',
+    reason: 'scenario_not_configured',
+  });
+  expect(await workspaces.captureProofBrief(sessionId, 'unknown')).toEqual(brief.visualCompare);
+  expect((await call(workspaces.proofCaptureImageUrl(sessionId, 'unknown'))).status).toBe(404);
   const draft = await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_1' });
   expect(draft).toMatchObject({
     title: 'Fix the login check',
-    body: '## Summary\n\n- Fix the login check\n\n## Testing\n\nRecorded by Corral for the contents of this commit:\n\n- Types: not run',
+    body: `## Summary\n\n- Fix the login check\n\n## Testing\n\nRecorded by Corral for the contents of this commit:\n\n- Types: not run\n\n## Proof Brief\n\nBase ${brief.baseTree} · Head ${brief.headTree}\n\nCriteria: 0, review findings: 0, counter-findings: 0 (Comparison unavailable: not_run)\n\n| Check | Base | Head | Change |\n| --- | --- | --- | --- |\n| Types | Not run | Not run | Not run |\n\nComparison unavailable: scenario_not_configured`,
     head: { branch, commit: head },
     source: 'commits',
   });
@@ -131,6 +145,11 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     body: draft.body,
     head: { branch, commit: head },
   };
+  await expect(workspaces.openPullRequest(sessionId, request)).rejects.toThrow(
+    /remote PR head moved/,
+  );
+  expect(created).toHaveLength(0);
+  remoteHead = null;
   expect(await workspaces.openPullRequest(sessionId, request)).toMatchObject({
     pr: { number: 21, state: 'open' },
   });
@@ -138,6 +157,8 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     pr: { number: 21 },
   });
   expect(created).toHaveLength(1);
+  expect(submittedBody).toContain('Stale');
+  expect(submittedBody).not.toContain('| Types |');
   expect(await workspaces.pullRequest(sessionId, false)).toMatchObject({
     kind: 'open',
     pr: { number: 21 },

@@ -1,0 +1,219 @@
+import { z } from 'zod';
+import { ResourcePath } from './harness.ts';
+import { Identifier } from './ids.ts';
+
+export const TreeHash = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+export type TreeHash = z.infer<typeof TreeHash>;
+const Source = {
+  sourceKind: z.enum([
+    'verification_report',
+    'checkpoint',
+    'capture',
+    'review_record',
+    'artifact_version',
+  ]),
+  sourceId: Identifier,
+  recordedAt: z.iso.datetime(),
+};
+export const ProofProvenance = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('observed'), tree: TreeHash, ...Source }),
+  z.strictObject({
+    kind: z.literal('stale'),
+    recordedTree: TreeHash,
+    currentTree: TreeHash,
+    ...Source,
+  }),
+  z.strictObject({
+    kind: z.literal('agent_summary'),
+    authorExecutionId: Identifier.optional(),
+    recordedAt: z.iso.datetime().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('unavailable'),
+    reason: z.enum([
+      'scenario_not_configured',
+      'browser_unavailable',
+      'build_failed',
+      'readiness_failed',
+      'fixture_mismatch',
+      'cleanup_unconfirmed',
+      'source_drift',
+      'not_run',
+    ]),
+    detail: z.string().max(512).optional(),
+  }),
+]);
+export type ProofProvenance = z.infer<typeof ProofProvenance>;
+const Viewport = z.strictObject({
+  width: z.int().min(1).max(3840),
+  height: z.int().min(1).max(2160),
+  label: z.string().trim().min(1).max(80),
+});
+const Theme = z.enum(['light', 'dark']);
+export const VisualScenarioConfig = z
+  .strictObject({
+    scenarioId: Identifier,
+    name: z.string().trim().min(1).max(120),
+    revision: z.int().positive(),
+    route: z
+      .string()
+      .max(2048)
+      .regex(/^\/(?!\/)[^\\\s]*$/),
+    serviceCommandId: Identifier,
+    viewports: z.array(Viewport).min(1).max(4),
+    themes: z.array(Theme).min(1).max(2),
+    readiness: z.strictObject({
+      kind: z.enum(['selector', 'text']),
+      value: z.string().trim().min(1).max(500),
+      timeoutMs: z.int().min(100).max(60000),
+    }),
+    fixtureNote: z.string().max(1000).optional(),
+  })
+  .refine(
+    (s) =>
+      new Set(s.themes).size === s.themes.length &&
+      new Set(s.viewports.map((v) => v.label)).size === s.viewports.length,
+    'duplicate capture variant',
+  );
+export type VisualScenarioConfig = z.infer<typeof VisualScenarioConfig>;
+const Image = z.strictObject({
+  captureId: Identifier,
+  width: z.int().positive(),
+  height: z.int().positive(),
+  provenance: ProofProvenance,
+});
+export const VisualCapturePair = z.strictObject({
+  baseTree: TreeHash,
+  headTree: TreeHash,
+  scenarioId: Identifier,
+  scenarioRevision: z.int().positive(),
+  viewport: Viewport,
+  theme: Theme,
+  base: Image,
+  head: Image,
+  pixelDiffRatio: z.number().min(0).max(1).optional(),
+  provenance: ProofProvenance,
+});
+export type VisualCapturePair = z.infer<typeof VisualCapturePair>;
+export const VisualCompareBlock = z.strictObject({
+  kind: z.literal('visual_compare'),
+  pairs: z.array(VisualCapturePair),
+  scenarioStatuses: z
+    .array(
+      z.strictObject({
+        scenarioId: Identifier,
+        scenarioRevision: z.int().positive(),
+        provenance: ProofProvenance,
+      }),
+    )
+    .optional(),
+  provenance: ProofProvenance,
+});
+export type VisualCompareBlock = z.infer<typeof VisualCompareBlock>;
+const Finding = {
+  runId: Identifier,
+  executionId: Identifier,
+  round: z.int().nonnegative().nullable(),
+  text: z.string(),
+};
+const Verdict = z.enum(['pass', 'revise', 'inconclusive']).nullable();
+const Check = z.strictObject({
+  commandId: Identifier,
+  name: z.string(),
+  verificationId: Identifier,
+  verdict: z.enum(['pass', 'fail', 'inconclusive']),
+  provenance: ProofProvenance,
+});
+export const CriteriaMatrixBlock = z.strictObject({
+  kind: z.literal('criteria_matrix'),
+  rows: z.array(
+    z.strictObject({
+      index: z.int().positive(),
+      text: z.string(),
+      meetingItemId: Identifier.optional(),
+      meetingDissentCardIds: z.array(Identifier).optional(),
+      reviewFindings: z.array(
+        z.strictObject({ ...Finding, severity: z.enum(['required', 'advisory']) }),
+      ),
+      counterFindings: z.array(z.strictObject(Finding)),
+      linkedChecks: z.array(Check),
+    }),
+  ),
+  unlinkedChecks: z.array(Check),
+  latestVerdict: Verdict,
+  provenance: ProofProvenance,
+});
+export type CriteriaMatrixBlock = z.infer<typeof CriteriaMatrixBlock>;
+const Side = z.strictObject({
+  verdict: z.enum(['pass', 'fail', 'inconclusive', 'not_run']),
+  provenance: ProofProvenance,
+});
+export const ChecksCompareBlock = z.strictObject({
+  kind: z.literal('checks_compare'),
+  rows: z.array(
+    z.strictObject({
+      commandId: Identifier,
+      name: z.string(),
+      base: Side,
+      head: Side,
+      change: z.enum(['newly_failing', 'fixed', 'unchanged', 'only_on_head', 'not_run']),
+    }),
+  ),
+  provenance: ProofProvenance,
+});
+export type ChecksCompareBlock = z.infer<typeof ChecksCompareBlock>;
+const Extra = { title: z.string().min(1), provenance: ProofProvenance };
+export const DataChartBlock = z.strictObject({
+  ...Extra,
+  kind: z.literal('data_chart'),
+  series: z.array(
+    z.strictObject({
+      name: z.string(),
+      points: z.array(z.strictObject({ label: z.string(), value: z.number() })),
+    }),
+  ),
+});
+export type DataChartBlock = z.infer<typeof DataChartBlock>;
+export const MetricCompareBlock = z.strictObject({
+  ...Extra,
+  kind: z.literal('metric_compare'),
+  metrics: z.array(
+    z.strictObject({
+      name: z.string(),
+      unit: z.string(),
+      base: z.number().nullable(),
+      head: z.number().nullable(),
+    }),
+  ),
+});
+export type MetricCompareBlock = z.infer<typeof MetricCompareBlock>;
+export const DiagramDiffBlock = z.strictObject({
+  ...Extra,
+  kind: z.literal('diagram_diff'),
+  nodes: z.array(
+    z.strictObject({
+      nodeId: Identifier,
+      label: z.string(),
+      change: z.enum(['added', 'removed', 'changed', 'unchanged']),
+    }),
+  ),
+  edges: z.array(z.strictObject({ from: Identifier, to: Identifier })),
+  fileBindings: z.array(
+    z.strictObject({ nodeId: Identifier, path: ResourcePath, line: z.int().positive().optional() }),
+  ),
+});
+export type DiagramDiffBlock = z.infer<typeof DiagramDiffBlock>;
+export const ProofBriefView = z.strictObject({
+  sessionId: Identifier,
+  baseTree: TreeHash,
+  headTree: TreeHash,
+  latestVerdict: Verdict,
+  overallProvenance: ProofProvenance,
+  criteriaMatrix: CriteriaMatrixBlock,
+  checksCompare: ChecksCompareBlock,
+  visualCompare: VisualCompareBlock,
+  extraBlocks: z.array(
+    z.discriminatedUnion('kind', [DataChartBlock, MetricCompareBlock, DiagramDiffBlock]),
+  ),
+});
+export type ProofBriefView = z.infer<typeof ProofBriefView>;

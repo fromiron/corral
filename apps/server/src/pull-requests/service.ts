@@ -12,6 +12,7 @@ import { git, gitText } from '../files/git.ts';
 import {
   decisionSection,
   type PullRequestEvidence,
+  proofSection,
   testingSection,
   withoutRecordedSections,
 } from './evidence.ts';
@@ -213,16 +214,6 @@ export class PullRequestService {
       }
       return out;
     };
-    const evidence = (await this.deps.evidence?.(sessionId)) ?? null;
-    const headTree = (await gitText(local.worktree, ['rev-parse', 'HEAD^{tree}'])).trim();
-    const withRecords = (summary: string) =>
-      relative(
-        [
-          summary,
-          ...(evidence?.decision ? [decisionSection(evidence.decision)] : []),
-          testingSection(evidence, headTree),
-        ].join('\n\n'),
-      );
     const written = await this.deps
       .draft(
         {
@@ -238,6 +229,23 @@ export class PullRequestService {
         { ...request, sessionId },
       )
       .catch(() => null);
+    const evidence = (await this.deps.evidence?.(sessionId)) ?? null;
+    const headTree = (await gitText(local.worktree, ['rev-parse', `${local.head}^{tree}`])).trim();
+    const mergeBase = local.baseRef
+      ? await gitText(local.worktree, ['merge-base', local.baseRef, local.head]).catch(() => null)
+      : null;
+    const baseTree = mergeBase
+      ? await gitText(local.worktree, ['rev-parse', mergeBase + '^{tree}']).catch(() => null)
+      : null;
+    const withRecords = (summary: string) =>
+      relative(
+        [
+          summary,
+          ...(evidence?.decision ? [decisionSection(evidence.decision)] : []),
+          testingSection(evidence, headTree),
+          ...(evidence?.proof ? [proofSection(evidence.proof, baseTree, headTree)] : []),
+        ].join('\n\n'),
+      );
     const title = written?.title.split('\n')[0]?.trim();
     if (written && title)
       return {
@@ -281,7 +289,47 @@ export class PullRequestService {
     if (already) return settle({ ok: true, pr: summarize(already) });
     await mkdir(this.deps.dataDir, { recursive: true, mode: 0o700 });
     const bodyFile = join(this.deps.dataDir, `pr-body-${randomUUID()}.md`);
-    await writeFile(bodyFile, request.body, { mode: 0o600 });
+    let body = request.body;
+    if (/^##\s+Proof Brief\s*$/im.test(body)) {
+      const evidence = await this.deps.evidence?.(sessionId);
+      const lookup = async (path: string, field: string) => {
+        const response = await this.deps.gh(['api', `repos/${local.repo}/${path}`, '--jq', field]);
+        const value = response.stdout.trim();
+        return response.code === 0 && /^[a-f0-9]{40,64}$/.test(value) ? value : null;
+      };
+      const remoteHead = await lookup('commits/' + encodeURIComponent(local.branch), '.sha');
+      if (remoteHead && remoteHead !== local.head)
+        return {
+          ok: false,
+          code: 'REVISION_CONFLICT',
+          message: 'the remote PR head moved since the dialog opened',
+        };
+      const headTree =
+        remoteHead === local.head
+          ? await gitText(local.worktree, ['rev-parse', local.head + '^{tree}'])
+          : '';
+      const baseTree = headTree
+        ? await lookup(
+            `compare/${encodeURIComponent(local.base)}...${local.head}`,
+            '.merge_base_commit.commit.tree.sha',
+          )
+        : null;
+      if (!headTree)
+        body = body.replace(
+          /^##[^\S\n]+Testing[^\S\n]*$[\s\S]*?(?=^##\s|(?![\s\S]))/gim,
+          '## Testing\n\nPR head could not be verified.\n\n',
+        );
+      const section = evidence?.proof
+        ? proofSection(evidence.proof, baseTree, headTree)
+        : '## Proof Brief\n\nComparison unavailable: source_drift';
+      body = body
+        .replace(
+          /^##[^\S\n]+Proof Brief[^\S\n]*$[\s\S]*?(?=^##\s|(?![\s\S]))/gim,
+          () => section + '\n\n',
+        )
+        .trimEnd();
+    }
+    await writeFile(bodyFile, body, { mode: 0o600 });
     let created: GhResult;
     try {
       created = await this.deps.gh([

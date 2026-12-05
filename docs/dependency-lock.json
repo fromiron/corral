@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T02:44:28.032Z",
+  "generatedAt": "2026-12-05T17:52:04.797Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@12.26.0",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -951,9 +951,10 @@
         "node": ">=20"
       },
       "peerDependencies": null,
-      "scope": "development",
+      "scope": "runtime",
       "usedBy": [
-        "@corral/react"
+        "@corral/react",
+        "@corral/server"
       ]
     },
     {

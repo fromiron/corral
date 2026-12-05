@@ -2396,6 +2396,20 @@ export class WorkspacesApi {
   constructor(options: HttpOptions) {
     this.http = new Http(options);
   }
+  proofBrief(sessionId: string): Promise<import('@corral/contracts').ProofBriefView> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief`);
+  }
+  captureProofBrief(
+    sessionId: string,
+    scenarioId: string,
+  ): Promise<import('@corral/contracts').VisualCompareBlock> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/capture`, 'POST', {
+      scenarioId,
+    });
+  }
+  proofCaptureImageUrl(sessionId: string, captureId: string): string {
+    return `${this.http.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/proof-brief/captures/${encodeURIComponent(captureId)}/image`;
+  }
   commands(sessionId: string): Promise<WorktreeCommandView[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/processes`);
   }

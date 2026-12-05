@@ -1,0 +1,170 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import type { ProofProvenance, VisualCompareBlock, VisualScenarioConfig } from '@corral/contracts';
+import { PNG } from 'pngjs';
+import { checkGitEnvironment, git } from '../files/git.ts';
+import { disposableTreeCommit } from '../files/verification.ts';
+
+type Reason = Extract<ProofProvenance, { kind: 'unavailable' }>['reason'];
+export class CaptureFailure extends Error {
+  readonly reason: Reason;
+  constructor(reason: Reason) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+export interface CaptureInput {
+  scenario: VisualScenarioConfig | undefined;
+  baseTree: string;
+  headTree: string;
+  sourceDirectory: string;
+  copyRoot: string;
+  now: () => string;
+  signal?: AbortSignal;
+  preflight: () => Promise<boolean>;
+  current: () => Promise<boolean>;
+  capture: (input: {
+    directory: string;
+    home: string;
+    port: number;
+    scenario: VisualScenarioConfig;
+  }) => Promise<Buffer[]>;
+}
+export function unavailable(reason: Reason): VisualCompareBlock {
+  return { kind: 'visual_compare', pairs: [], provenance: { kind: 'unavailable', reason } };
+}
+async function reservePort() {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new CaptureFailure('build_failed');
+  return {
+    port: address.port,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+async function captureSide(
+  input: CaptureInput,
+  scenario: VisualScenarioConfig,
+  tree: string,
+  port: number,
+) {
+  const env = await checkGitEnvironment(input.sourceDirectory);
+  const commit = await disposableTreeCommit(input.sourceDirectory, tree, input.now(), env);
+  const root = await mkdtemp(join(input.copyRoot, 'side-'));
+  const directory = join(root, 'copy'),
+    home = join(root, 'home');
+  let added = false,
+    processClean = true;
+  const removeCopy = async () => {
+    try {
+      if (added)
+        await git(input.sourceDirectory, ['worktree', 'remove', '--force', directory], { env });
+      await rm(root, { recursive: true, force: true });
+    } catch {
+      throw new CaptureFailure('cleanup_unconfirmed');
+    }
+  };
+  try {
+    await mkdir(home, { mode: 0o700 });
+    await git(input.sourceDirectory, ['worktree', 'add', '--detach', directory, commit], { env });
+    added = true;
+    if (input.signal?.aborted) throw new CaptureFailure('not_run');
+    if (!(await input.current())) throw new CaptureFailure('source_drift');
+    return await input.capture({ directory, home, port, scenario });
+  } catch (error) {
+    processClean = !(error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed');
+    throw error;
+  } finally {
+    if (processClean) {
+      await removeCopy();
+    }
+  }
+}
+export async function capturePair(
+  input: CaptureInput,
+): Promise<{ block: VisualCompareBlock; images: Map<string, Buffer> }> {
+  const scenario = input.scenario;
+  const images = new Map<string, Buffer>();
+  try {
+    if (!scenario) throw new CaptureFailure('scenario_not_configured');
+    const ready = await input.preflight().catch((error) => {
+      throw error instanceof CaptureFailure ? error : new CaptureFailure('browser_unavailable');
+    });
+    if (!ready) throw new CaptureFailure('browser_unavailable');
+    await mkdir(input.copyRoot, { recursive: true, mode: 0o700 });
+    const first = await reservePort();
+    let second: Awaited<ReturnType<typeof reservePort>> | undefined;
+    let base: Buffer[], head: Buffer[];
+    try {
+      second = await reservePort();
+      await first.close();
+      base = await captureSide(input, scenario, input.baseTree, first.port);
+      await second.close();
+      head = await captureSide(input, scenario, input.headTree, second.port);
+    } finally {
+      await first.close();
+      await second?.close();
+    }
+    if (input.signal?.aborted) throw new CaptureFailure('not_run');
+    if (!(await input.current())) throw new CaptureFailure('source_drift');
+    const pairs: VisualCompareBlock['pairs'] = [];
+    const recordedAt = input.now();
+    for (const viewport of scenario.viewports)
+      for (const theme of scenario.themes) {
+        const side = (bytes: Buffer | undefined, tree: string) => {
+          if (!bytes) throw new CaptureFailure('fixture_mismatch');
+          const decoded = PNG.sync.read(bytes);
+          if (decoded.width !== viewport.width || decoded.height !== viewport.height)
+            throw new CaptureFailure('fixture_mismatch');
+          const captureId = 'capture_' + randomUUID();
+          images.set(captureId, bytes);
+          return {
+            pixels: decoded.data,
+            image: {
+              captureId,
+              width: decoded.width,
+              height: decoded.height,
+              provenance: {
+                kind: 'observed' as const,
+                tree,
+                sourceKind: 'capture' as const,
+                sourceId: captureId,
+                recordedAt,
+              },
+            },
+          };
+        };
+        const left = side(base[pairs.length], input.baseTree),
+          right = side(head[pairs.length], input.headTree);
+        let changed = 0;
+        for (let i = 0; i < left.pixels.length; i += 4)
+          if (left.pixels.readUInt32BE(i) !== right.pixels.readUInt32BE(i)) changed++;
+        pairs.push({
+          baseTree: input.baseTree,
+          headTree: input.headTree,
+          scenarioId: scenario.scenarioId,
+          scenarioRevision: scenario.revision,
+          viewport,
+          theme,
+          base: left.image,
+          head: right.image,
+          pixelDiffRatio: changed / (viewport.width * viewport.height),
+          provenance: right.image.provenance,
+        });
+      }
+    const firstPair = pairs[0];
+    if (!firstPair) throw new CaptureFailure('fixture_mismatch');
+    return { block: { kind: 'visual_compare', pairs, provenance: firstPair.provenance }, images };
+  } catch (error) {
+    return {
+      block: unavailable(error instanceof CaptureFailure ? error.reason : 'build_failed'),
+      images: new Map(),
+    };
+  }
+}

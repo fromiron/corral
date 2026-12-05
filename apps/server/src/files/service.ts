@@ -867,6 +867,7 @@ export class WorkspaceService implements FileTools {
           checks: change.verifyCommands,
           lspServers: previous?.lspServers ?? [],
           ...(previous?.mcpServers ? { mcpServers: previous.mcpServers } : {}),
+          ...(previous?.visualScenarios ? { visualScenarios: previous.visualScenarios } : {}),
           ...(previous?.previewServices ? { previewServices: previous.previewServices } : {}),
           ...(previous?.deployments ? { deployments: previous.deployments } : {}),
         });
@@ -899,6 +900,26 @@ export class WorkspaceService implements FileTools {
     const prior = this.projectTools.latest(projectId);
     if ((prior?.revision ?? 0) !== expectedRevision)
       throw new WorkspaceError('REVISION_CONFLICT', 'project tool revision changed');
+    for (const scenario of config.visualScenarios ?? []) {
+      const previous = this.projectTools
+        .history(projectId)
+        .find((rev) => rev.visualScenarios?.some((s) => s.scenarioId === scenario.scenarioId));
+      const old = previous?.visualScenarios?.find((s) => s.scenarioId === scenario.scenarioId);
+      if (!old) continue;
+      const service = config.previewServices?.find((s) => s.id === scenario.serviceCommandId);
+      const oldService = previous?.previewServices?.find((s) => s.id === old.serviceCommandId);
+      if (
+        scenario.revision < old.revision ||
+        (scenario.revision === old.revision &&
+          (canonicalJson(old) !== canonicalJson(scenario) ||
+            canonicalJson(oldService) !== canonicalJson(service)))
+      ) {
+        throw new WorkspaceError(
+          'REVISION_CONFLICT',
+          'Update the visual scenario revision when changing its capture configuration',
+        );
+      }
+    }
     const removed = (prior?.mcpServers ?? []).filter(
       (server) => !config.mcpServers?.some((next) => next.id === server.id),
     );

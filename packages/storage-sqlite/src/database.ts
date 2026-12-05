@@ -869,6 +869,21 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     name: '0055_schedules_removed',
     sql: 'DROP TABLE scheduled_occurrences; DROP TABLE schedules;',
   },
+  {
+    name: '0056_proof_captures',
+    sql: `CREATE TABLE proof_captures (
+      id INTEGER PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      scenario_id TEXT NOT NULL,
+      scenario_revision INTEGER NOT NULL,
+      block_json TEXT NOT NULL CHECK(json_valid(block_json))
+    ) STRICT;
+    CREATE INDEX proof_captures_session ON proof_captures(session_id, id DESC);
+    CREATE TABLE proof_images (
+      id TEXT PRIMARY KEY,
+      capture INTEGER NOT NULL REFERENCES proof_captures(id) ON DELETE CASCADE
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

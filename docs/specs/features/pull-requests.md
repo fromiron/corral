@@ -68,6 +68,7 @@
   - 모델 입력은 base·head 브랜치, 커밋 목록(12,000자까지), diff 통계(12,000자까지), diff(40,000자까지)다. 넘는 부분은 잘리고 `[truncated]`가 붙는다. 시스템 지침은 `apps/server/src/pull-requests/prompt.ts`에 있다. 대화 기록은 넣지 않는다.
   - 모델 답은 `{ "title", "body" }` JSON이다. 제목은 첫 줄만 쓰고, 비거나 읽을 수 없으면 커밋 목록 초안으로 간다.
   - **증빙.** 본문의 "## Testing"과 "## Decision"은 서버가 기록에서 그대로 옮긴다. 모델 요청에는 넣지 않는다.
+    - [Proof Brief](proof-brief.md) 절에는 초안 head 커밋의 tree와 선택한 base와의 merge base tree를 사용한다. 두 tree와 각 관측의 출처가 맞아야 현재 증빙이다. 열기 요청에 이 절이 있으면 서버가 GitHub에서 원격 head와 비교 base를 확인하고 절을 다시 쓴다. 원격 head가 달라졌으면 REVISION_CONFLICT다. 확인되지 않은 비교에는 Stale을 표시하고, 원격 head를 확인하지 못하면 Testing 절에도 그 사실을 적는다.
     - 기준은 head 커밋의 tree다. 검사는 자기가 돈 tree를 기록하므로, 그 tree가 head 커밋의 tree와 같을 때만 이 커밋의 결과다. 기록 시각으로 견주지 않는다.
     - 줄은 검사마다 하나다. 지금 등록된 검사가 설정의 순서대로 먼저 오고, 등록에서 빠졌지만 기록이 있는 검사가 뒤에 온다. 이름은 등록된 이름, 빠진 검사는 돌 때 기록된 이름이다.
     - 끝난(`completed`) 기록 가운데 head 커밋의 tree에서 돈 가장 최근 것이 있으면 그 판정이다: `passed`, `failed`, `inconclusive`. 그 뒤에 다른 내용에서 돈 기록이 있어도 이 줄은 바뀌지 않는다.

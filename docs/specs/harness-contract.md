@@ -87,6 +87,7 @@
 ## H5 등록 검사
 
 - Paddock의 고정 tree를 별도 검증 사본에서 등록 argv로 실행한다. 일반 명령/service(ABS-01)와 같은 기능으로 합치지 않는다.
+- [Proof Brief](features/proof-brief.md)의 명시적 비교 요청은 등록한 preview를 두 일회용 사본과 분리된 포트에서 실행한다. readiness와 종료를 확인하며 Paddock 쓰기 권한을 얻지 않는다.
 - tree·명령·설정·실행 fingerprint에 승인과 보고서를 묶는다. 취소·stale·실패·unknown을 pass로 바꾸지 않는다. 출력 크기·시간·프로세스 소유권과 정리를 검증한다.
 - `accept_checks`에서 선택된 등록 검사는 고정 configRevision·실행 fingerprint에 대한 신뢰가 있을 때만 묻지 않는다. 신뢰가 없으면 정확한 검사 계획을 승인받는다. host는 실행 직전 등록 명령·revision·지문을 다시 확인하고 실행 효과를 runId·executionId·attemptNo에, 보고서를 실제 검사한 tree에 묶는다.
 - 보고서의 실행 상태와 품질 판정은 다르다. schema 통과만으로 실제 검사 성공을 인정하지 않는다.

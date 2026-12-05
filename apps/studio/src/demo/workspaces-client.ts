@@ -35,6 +35,13 @@ export function createDemoWorkspaces(
     throw new Error('Development tasks require the local server.');
   };
   return {
+    proofBrief: noGit,
+    captureProofBrief: async () => ({
+      kind: 'visual_compare',
+      pairs: [],
+      provenance: { kind: 'unavailable', reason: 'scenario_not_configured' },
+    }),
+    proofCaptureImageUrl: () => '',
     commands: async () => [],
     tasks: async () => ({ candidates: { packageManager: null, scripts: [] }, tasks: [] }),
     deployments: async () => ({ profiles: [], deployments: [] }),

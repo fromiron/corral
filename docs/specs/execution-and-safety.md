@@ -36,6 +36,8 @@ ABS-06은 고정 snapshot reader 병행과 Paddock별 단일 writer를 승인한
 
 일반 명령·service는 실제 Paddock, Coordinator 승인·effect, 소유 프로세스 lease를 사용한다. `run_check`의 등록 argv·고정 검증 사본과 혼동하지 않는다. Hashline은 버전 있는 명시 선택 방식이며 기존 Pi edit의 자동 대체가 아니다.
 
+[Proof Brief](features/proof-brief.md)의 비교는 고정된 두 tree의 별도 사본에서만 실행한다. 각 포트의 소유권, readiness, 종료와 사본 정리를 확인한다. 기존 Paddock의 단일 작성자 계약은 그대로 적용된다.
+
 산출물 HTML의 script 비활성 격리 preview와 관리 service의 browser preview는 다르다. 후자는 service·process·port/연결 소유권과 취소·폐기 계약을 따른다. 기능 이름이 같다는 이유로 전자의 CSP를 완화하지 않는다.
 
 ## 재접속·복구와 비밀

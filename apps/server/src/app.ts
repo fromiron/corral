@@ -148,6 +148,7 @@ import { PreviewToolsBroker } from './preview/tools.ts';
 import { PTY_INTERACTIVE_ROUTES, registerTerminalRoutes } from './processes/pty-routes.ts';
 import { registerAgentLibraryRoutes } from './projects/agent-library-routes.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
+import { ProofBriefService } from './proof-brief/service.ts';
 import { recordedRuns } from './pull-requests/evidence.ts';
 import { type GhRunner, ghRunner } from './pull-requests/gh.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
@@ -1419,6 +1420,14 @@ async function createCorralServer(
 
   // A team proposal's admission record and its single in-flight request, by operation id.
   const teamOperations = new Map<string, Promise<unknown>>();
+  const proofBriefs = new ProofBriefService({
+    db,
+    files,
+    store,
+    clock,
+    timers: options.timers ?? systemTimers,
+    directory: join(workspace.root, '.corral', 'proof-brief'),
+  });
   const pullRequestData = join(workspace.root, '.corral', 'pull-requests');
   mkdirSync(pullRequestData, { recursive: true, mode: 0o700 });
   let pullRequestWatch: PullRequestWatcher | null = null;
@@ -1442,6 +1451,7 @@ async function createCorralServer(
           ? (files.projectTools.latest(session.projectId)?.checks ?? [])
           : []
         ).map((check) => ({ id: check.id, name: check.name })),
+        proof: session ? await proofBriefs.view(sessionId, session.projectId) : null,
         runsNewestFirst: recordedRuns(files.verifications(sessionId, null)),
         decision: content
           ? {
@@ -2945,6 +2955,54 @@ async function createCorralServer(
       return workspaceFail(reply, error);
     }
   });
+  app.get<SessionParams>('/api/v1/sessions/:sessionId/proof-brief', async (request, reply) => {
+    const session = await sessionOr404(reply, request.params.sessionId);
+    if (!session) return reply;
+    try {
+      return await proofBriefs.view(session.sessionId, session.projectId);
+    } catch (error) {
+      return workspaceFail(reply, error);
+    }
+  });
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/proof-brief/capture',
+    async (request, reply) => {
+      const body = parse(z.strictObject({ scenarioId: Identifier }), request, reply);
+      if (!body) return reply;
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      reply.raw.once('close', cancel);
+      try {
+        return await proofBriefs.capture(
+          session.sessionId,
+          session.projectId,
+          body.scenarioId,
+          controller.signal,
+        );
+      } catch (error) {
+        return workspaceFail(reply, error);
+      } finally {
+        reply.raw.off('close', cancel);
+      }
+    },
+  );
+  app.get<{ Params: { sessionId: string; captureId: string } }>(
+    '/api/v1/sessions/:sessionId/proof-brief/captures/:captureId/image',
+    async (request, reply) => {
+      try {
+        const bytes = await proofBriefs.image(request.params.sessionId, request.params.captureId);
+        return reply
+          .type('image/png')
+          .header('cache-control', 'private, no-store')
+          .header('x-content-type-options', 'nosniff')
+          .send(bytes);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
   app.get<SessionParams>('/api/v1/sessions/:sessionId/verifications', async (request, reply) => {
     try {
       const tree = await files.currentTree(request.params.sessionId);
@@ -3379,6 +3437,7 @@ async function createCorralServer(
         );
       return fail(reply, 'RUN_ALREADY_ACTIVE', 'a run in this session has not finished');
     }
+    await proofBriefs.removeImages(sessionId);
     return reply.code(204).send();
   });
   // ── Meetings ──────────────────────────────────────────────────────
