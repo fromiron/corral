@@ -97,3 +97,72 @@ test('eval fixtures start unrun, reject traversal, symlinked parents and duplica
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('fork proposals draft only the changed role prompt rather than raw crew JSON diffs', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'proposal-fork-'));
+  const db = openDatabase(':memory:');
+  try {
+    db.prepare(
+      "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('session_fork','default','','',0,1,'2026','2026','[]')",
+    ).run();
+    const baseRun = {
+      sessionId: 'session_fork',
+      projection: {},
+      snapshot: {
+        definition: {
+          roles: [
+            { id: 'worker', prompt: 'Old worker prompt' },
+            { id: 'reviewer', prompt: 'Unchanged reviewer prompt' },
+          ],
+        },
+      },
+    };
+    const forkedRun = {
+      sessionId: 'session_fork',
+      projection: { forkedFrom: { runId: 'run_base' } },
+      snapshot: {
+        definition: {
+          roles: [
+            { id: 'worker', prompt: 'Check edge cases before editing.' },
+            { id: 'reviewer', prompt: 'Unchanged reviewer prompt' },
+          ],
+        },
+      },
+    };
+    const crew = {
+      corralId: 'crew_one',
+      revision: 3,
+      definition: {
+        roles: [{ id: 'worker', prompt: 'Old worker prompt' }],
+      },
+    };
+    let counter = 0;
+    const service = new HarnessProposals({
+      db,
+      worktree: () => root,
+      sharedItem: () => null,
+      run: (id) => (id === 'run_base' ? baseRun : id === 'run_fork' ? forkedRun : null) as never,
+      id: () => 'fork_proposal_' + ++counter,
+      now: () => new Date(0).toISOString(),
+      harness: null as never,
+      corrals: { get: () => crew } as never,
+    });
+    const crewDraft = await service.create('session_fork', {
+      source: { kind: 'fork', runId: 'run_fork', roleId: 'worker' },
+      target: { kind: 'crew', corralId: 'crew_one', roleId: 'worker' },
+    });
+    expect(crewDraft.text).toBe('Check edge cases before editing.');
+    expect(crewDraft.diff).not.toContain('crew.json');
+    expect(crewDraft.alreadyPresent).toBe(false);
+
+    const worktreeDraft = await service.create('session_fork', {
+      source: { kind: 'fork', runId: 'run_fork', roleId: 'worker' },
+      target: { kind: 'worktree', path: '.corral/skills/review/SKILL.md' },
+    });
+    expect(worktreeDraft.text).toBe('Check edge cases before editing.');
+    expect(worktreeDraft.diff).not.toContain('crew.json');
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

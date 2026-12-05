@@ -11,7 +11,7 @@ export const ProposalSource = z.discriminatedUnion('kind', [
     reviewVersionId: Identifier,
     criterionId: Identifier,
   }),
-  z.strictObject({ kind: z.literal('fork'), runId: Identifier }),
+  z.strictObject({ kind: z.literal('fork'), runId: Identifier, roleId: Identifier.optional() }),
 ]);
 export const ProposalTarget = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('worktree'), path: ResourcePath }),

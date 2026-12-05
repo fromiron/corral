@@ -78,16 +78,20 @@ export class HarnessProposals {
     if (write) this.deps.assertWritable?.(session);
     return root;
   }
-  private instruction(session: string, source: CreateProposal['source']) {
+  private instruction(
+    session: string,
+    source: CreateProposal['source'],
+    target: CreateProposal['target'],
+  ) {
     const run = this.requireRun(session, source.runId);
     if (source.kind === 'intervention') {
       const d = run.projection.directives[source.directiveId];
-      if (d?.origin === 'user' && d.status === 'delivered') return d.text;
+      if (d?.origin === 'user' && d.status === 'delivered') return { text: d.text, replace: false };
     } else if (source.kind === 'finding') {
       const issues = run.projection.reviews[source.reviewVersionId]?.issues.filter(
         (i) => i.criterionId === source.criterionId,
       );
-      if (issues?.length) return issues.map((i) => i.reason).join('\n');
+      if (issues?.length) return { text: issues.map((i) => i.reason).join('\n'), replace: false };
     } else {
       const parent =
         run.projection.forkedFrom?.runId ??
@@ -95,12 +99,26 @@ export class HarnessProposals {
         run.projection.startedFrom?.runId;
       const earlier = parent ? this.deps.run(parent) : null;
       if (earlier) {
-        const diff = difference(
-          'crew.json',
-          JSON.stringify(earlier.snapshot.definition, null, 2),
-          JSON.stringify(run.snapshot.definition, null, 2),
+        const previousById = new Map(
+          earlier.snapshot.definition.roles.map((role) => [role.id, role]),
         );
-        if (diff) return diff;
+        const changed = run.snapshot.definition.roles.filter(
+          (role) => previousById.get(role.id)?.prompt !== role.prompt,
+        );
+        const chosenRoleId = source.roleId ?? (target.kind === 'crew' ? target.roleId : undefined);
+        if (chosenRoleId) {
+          const matched = changed.find((role) => role.id === chosenRoleId);
+          if (matched)
+            return {
+              text: matched.prompt,
+              replace: target.kind === 'crew' && target.roleId === matched.id,
+            };
+        } else if (changed.length > 0) {
+          return {
+            text: changed.map((role) => role.prompt).join('\n\n'),
+            replace: false,
+          };
+        }
       }
     }
     throw missing('No matching delivered instruction, review finding or fork difference');
@@ -188,11 +206,13 @@ export class HarnessProposals {
   }
   async create(session: string, raw: CreateProposal) {
     const input = CreateProposal.parse(raw);
-    const instruction = this.instruction(session, input.source);
+    const instruction = this.instruction(session, input.source, input.target);
     const base = await this.read(session, input.target);
-    const text = base.text.includes(instruction)
-      ? base.text
-      : base.text + (base.text && !base.text.endsWith('\n') ? '\n' : '') + instruction;
+    const text = instruction.replace
+      ? instruction.text
+      : base.text.includes(instruction.text)
+        ? base.text
+        : base.text + (base.text && !base.text.endsWith('\n') ? '\n' : '') + instruction.text;
     EditProposal.parse({ text });
     const doc: Document = {
       baseText: base.text,
