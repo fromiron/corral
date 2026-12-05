@@ -34,6 +34,7 @@ export type ErrorCode = z.infer<typeof ErrorCode>;
 
 export const CommandError = z.strictObject({
   code: ErrorCode,
+  forkReason: z.enum(['round_start_missing', 'files_unavailable', 'input_unavailable']).optional(),
   message: z.string().min(1),
   /**
    * What holds the working copy, when that is why the effect was refused: another run, a task, a

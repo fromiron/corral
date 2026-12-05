@@ -884,6 +884,34 @@ describe('step start record', () => {
 });
 
 describe('fork with the files from then', () => {
+  it('refuses a round with a missing recorded previous output, even for an optional binding', async () => {
+    const r = runtime({
+      files: paddock().files,
+      decisions: { decide: async ({ iteration }) => (iteration?.no === 1 ? 'revise' : 'pass') },
+    });
+    r.save('looped', 1, looped());
+    const source = await r.run('looped', 1);
+    const done = await r.wait(source, finished);
+    const second = Object.values(done.iterations).find((i) => i.no === 2);
+    expect(second?.start?.inputs[0]?.artifactVersionIds).toHaveLength(1);
+    r.store.retainArtifactBodies(source, []);
+    const body = filesForkBody('looped', source, 'loop');
+    const request = { ...body, forkFrom: { ...body.forkFrom, round: 2 } };
+    expect(r.coordinator.stepStartFork(request)).toMatchObject({
+      error: { code: 'TARGET_NOT_FOUND', forkReason: 'input_unavailable' },
+    });
+    if (!second) throw new Error('missing second round');
+    const { start: _start, ...oldRound } = second;
+    const historical = {
+      ...done,
+      iterations: { ...done.iterations, [second.iterationId]: oldRound },
+    };
+    r.store.saveProjection(source, historical);
+    expect(r.coordinator.stepStartFork(request)).toMatchObject({
+      error: { code: 'TARGET_NOT_FOUND', forkReason: 'round_start_missing' },
+    });
+  });
+
   it('is refused without the branch conversation its server opens', async () => {
     const r = runtime({ files: paddock().files });
     r.save('abc', 1, abc());

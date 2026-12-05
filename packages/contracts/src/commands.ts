@@ -242,6 +242,7 @@ export const ForkRequest = z.union([
   ForkFrom,
   ForkFrom.extend({
     files: z.literal('step_start'),
+    round: z.int().positive().optional(),
     title: z.string().trim().min(1).max(SESSION_TITLE_MAX),
   }),
 ]);

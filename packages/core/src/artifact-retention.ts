@@ -66,7 +66,10 @@ export function stepResult(projection: RunProjection, nodeId: string): string[] 
     if (task?.status === 'completed') return task.submittedArtifactVersionIds;
   }
   if (executions.length) return [];
-  return projection.forkedFrom?.carried.find((c) => c.nodeId === nodeId)?.artifactVersionIds ?? [];
+  return (
+    projection.forkedFrom?.carried.find((c) => !c.previousRound && c.nodeId === nodeId)
+      ?.artifactVersionIds ?? []
+  );
 }
 
 /**
@@ -77,6 +80,9 @@ export function stepResultIds(projection: RunProjection): string[] {
   return [
     ...new Set([
       ...Object.keys(projection.nodeExecutions).flatMap((nodeId) => stepResult(projection, nodeId)),
+      ...Object.values(projection.iterations).flatMap((i) =>
+        i.start?.files ? i.start.inputs.flatMap((input) => input.artifactVersionIds) : [],
+      ),
       ...(projection.forkedFrom?.carried.flatMap((c) => c.artifactVersionIds) ?? []),
     ]),
   ];

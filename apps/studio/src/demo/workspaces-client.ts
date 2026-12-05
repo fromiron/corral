@@ -66,6 +66,14 @@ export function createDemoWorkspaces(
       throw new Error('Image attachments require the local server.');
     },
     imageUrl: () => '',
+    stepStartForkPreview: async () => ({
+      eligible: false,
+      error: {
+        code: 'TARGET_NOT_FOUND',
+        forkReason: 'files_unavailable',
+        message: 'File checkpoints require the local server.',
+      },
+    }),
     branchPreview: async () => {
       throw new Error('Message branches require the local server.');
     },

@@ -1,4 +1,4 @@
-import type { McpChallenge, StepStart } from '@corral/contracts';
+import type { LoopRoundStart, McpChallenge, StepStart } from '@corral/contracts';
 import {
   type AdvisorReviewRequest,
   type AgentAdapter,
@@ -50,6 +50,7 @@ import {
   type InputBinding,
   isWorkAgent,
   LspQuery,
+  MAX_FORK_SOURCES,
   MessageBranchPoint,
   type MessageBranchPreview,
   MessageBranchRequest,
@@ -179,7 +180,6 @@ import {
   applyEvent,
   type DirectiveView,
   emptyProjection,
-  type LoopEscalationView,
   type RunProjection,
   toolGrantKey,
   toolRunGrant,
@@ -260,6 +260,10 @@ function boundHarnessHash(snapshot: EffectiveHarnessSnapshot | null | undefined)
   });
 }
 
+function pinnedOverride(snapshot: EffectiveHarnessSnapshot | undefined) {
+  return snapshot?.layers?.find((layer) => layer.scope === 'run')?.binding;
+}
+
 type Actor = { kind: 'user' | 'runtime' | 'agent'; id: string };
 type EventDraft = {
   [T in RunEventType]: {
@@ -279,6 +283,7 @@ export interface StartRunResult {
 }
 
 export interface ForkBranch {
+  round?: number;
   runId: string;
   nodeId: string;
   sessionId: string;
@@ -593,7 +598,14 @@ interface LiveRun {
    * Each Loop since it was last entered: when, and the work its last finished round submitted
    * (content hashes), for budgets and stall detection.
    */
-  loopEntries: Map<string, { previousWork: string[] | null }>;
+  forkRoundStart?: LoopRoundStart;
+  loopEntries: Map<
+    string,
+    {
+      previousWork: string[] | null;
+      escalation?: EventPayload<'loop.escalated'> & { afterRound: number };
+    }
+  >;
   /** Steps of branches an `any` Join stopped (`node@round`): they start and decide nothing. */
   stoppedSteps: Set<string>;
   /** Approvals a step is waiting on, by node, so stopping its branch can withdraw them. */
@@ -1283,7 +1295,7 @@ export class Coordinator {
           state.role.harness,
           source.snapshot.definition,
           state.role.id,
-          source.sessionId ? { sessionId: source.sessionId } : undefined,
+          { sessionId: source.sessionId ?? undefined, runOverride: pinnedOverride(recorded) },
         );
         if (
           !resolved ||
@@ -1431,7 +1443,6 @@ export class Coordinator {
       const modelHashes = Object.fromEntries(
         Object.entries(source.snapshot.models).map(([id, model]) => [id, hashOf(model)]),
       );
-      // A branch compares only bound resources; it takes the library as it is then.
       const harnessHashes = Object.fromEntries(
         definition.roles.map((role) => [
           role.id,
@@ -1847,10 +1858,12 @@ export class Coordinator {
     const sent = parsed.data;
     const payloadHash = recovery?.requestHash ?? branch?.requestHash ?? hashOf(sent);
     const withFiles = !!sent.forkFrom && 'files' in sent.forkFrom;
+    const forkRound = sent.forkFrom && 'round' in sent.forkFrom ? sent.forkFrom.round : undefined;
     const bound =
       withFiles &&
       forkBranch?.runId === sent.forkFrom?.runId &&
-      forkBranch?.nodeId === sent.forkFrom?.nodeId;
+      forkBranch?.nodeId === sent.forkFrom?.nodeId &&
+      forkBranch?.round === forkRound;
     const request = bound && forkBranch ? { ...sent, sessionId: forkBranch.sessionId } : sent;
 
     const originalRequestHash =
@@ -2069,15 +2082,18 @@ export class Coordinator {
     const breakpointError = this.breakpointError(planned.definition, breakpoints);
     if (breakpointError) return refuse({ code: 'TARGET_NOT_FOUND', message: breakpointError });
     const start =
-      withFiles && forkSource ? stepStartOf(forkSource.projection, forkFrom?.nodeId) : null;
+      withFiles && forkSource
+        ? stepStartOf(forkSource.projection, forkFrom?.nodeId, forkRound)
+        : null;
     if (withFiles && !start?.files)
       return refuse({
         code: 'TARGET_NOT_FOUND',
+        forkReason: forkRound && !start ? 'round_start_missing' : 'files_unavailable',
         message: `run ${forkFrom?.runId} keeps no files from when ${forkFrom?.nodeId} started`,
       });
     const fork =
       forkFrom && forkSource
-        ? this.forkCopies(planned, forkSource, forkFrom.nodeId, start ?? undefined)
+        ? this.forkCopies(planned, forkSource, forkFrom.nodeId, start ?? undefined, forkRound)
         : null;
     if (fork && 'error' in fork) return refuse(fork.error);
     const overCaps = limitViolations(planned.definition.limits, this.policy);
@@ -2245,11 +2261,12 @@ export class Coordinator {
         continue;
       const binding = role.harness ?? ROLE_SKILLS_MINIMAL_BINDING;
       try {
+        const runOverride =
+          request.harnessOverrides?.[role.id] ??
+          pinnedOverride((recovery?.source ?? branch?.source)?.snapshot.harnesses?.[role.id]);
         const snapshot = EffectiveHarnessSnapshot.parse(
           this.harnesses?.resolve(role.harness, planned.definition, role.id, {
-            ...(request.harnessOverrides?.[role.id]
-              ? { runOverride: request.harnessOverrides[role.id] }
-              : {}),
+            ...(runOverride ? { runOverride } : {}),
             ...(request.sessionId ? { sessionId: request.sessionId } : {}),
             ...('evaluation' in request && request.evaluation ? { library: false as const } : {}),
           }),
@@ -2436,6 +2453,11 @@ export class Coordinator {
           ),
         ];
       }
+      const policySource = recovery?.source ?? branch?.source;
+      if (policySource)
+        trustedCheckFingerprints = trustedCheckFingerprints.filter((fingerprint) =>
+          policySource.snapshot.trustedCheckFingerprints?.includes(fingerprint),
+        );
       this.files?.acquireRun?.(runId, request.sessionId, writesFiles);
     } catch (error) {
       return refuse(
@@ -2502,7 +2524,10 @@ export class Coordinator {
       runId,
       snapshot,
       // A fork runs from its step; the definition and its own start step stay as they are.
-      plan: forkFrom && fork ? forkPlan(planned.plan, forkFrom.nodeId, fork.reached) : planned.plan,
+      plan:
+        forkFrom && fork
+          ? forkPlan(planned.plan, forkFrom.nodeId, fork.reached, forkRound)
+          : planned.plan,
       projection: emptyProjection(runId),
       stop: { aborted: false },
       activations: new Map(),
@@ -2524,6 +2549,7 @@ export class Coordinator {
       uiNoticeCount: 0,
       inputsByExecution: new Map(),
       startInputs: new Map(),
+      ...(forkRound && start ? { forkRoundStart: start } : {}),
       loopEntries: new Map(),
       stoppedSteps: new Set(),
       stepApprovals: new Map(),
@@ -2571,7 +2597,9 @@ export class Coordinator {
                 forkedFrom: {
                   runId: forkFrom.runId,
                   nodeId: forkFrom.nodeId,
-                  carried: carried.map(({ nodeId, artifactVersionIds }) => ({
+                  ...(forkRound ? { round: forkRound } : {}),
+                  carried: carried.map(({ nodeId, artifactVersionIds, previousRound }) => ({
+                    ...(previousRound ? { previousRound } : {}),
                     nodeId,
                     artifactVersionIds,
                   })),
@@ -2712,11 +2740,12 @@ export class Coordinator {
           message: `no finished run ${fork.runId} in this session`,
         },
       };
-    const start = stepStartOf(source.projection, fork.nodeId);
+    const start = stepStartOf(source.projection, fork.nodeId, fork.round);
     if (!start?.files)
       return {
         error: {
           code: 'TARGET_NOT_FOUND',
+          forkReason: fork.round && !start ? 'round_start_missing' : 'files_unavailable',
           message: `run ${fork.runId} keeps no files from when ${fork.nodeId} started`,
         },
       };
@@ -2730,7 +2759,7 @@ export class Coordinator {
         : {},
     );
     if (!planned.ok) return { error: { code: 'GRAPH_INVALID', message: 'the team cannot run' } };
-    const copies = this.forkCopies(planned, source, fork.nodeId, start);
+    const copies = this.forkCopies(planned, source, fork.nodeId, start, fork.round);
     return 'error' in copies ? copies : { files: start.files };
   }
 
@@ -2742,9 +2771,10 @@ export class Coordinator {
     planned: Extract<RunPlan, { ok: true }>,
     source: StoredRun,
     nodeId: string,
-    start?: StepStart,
+    start?: LoopRoundStart,
+    round?: number,
   ):
-    | { carried: { nodeId: string; texts: string[] }[]; reached: Set<string> }
+    | { carried: { nodeId: string; texts: string[]; previousRound?: true }[]; reached: Set<string> }
     | { error: CommandError } {
     if (!source.snapshot.definition.nodes.some((node) => node.id === nodeId))
       return {
@@ -2752,25 +2782,57 @@ export class Coordinator {
       };
     const steps = forkSteps(planned.definition, planned.plan, nodeId);
     if ('error' in steps) return { error: steps.error };
-    const carried: { nodeId: string; texts: string[] }[] = [];
+    const carried: { nodeId: string; texts: string[]; previousRound?: true }[] = [];
     let bytes = 0;
-    for (const [sourceNodeId, required] of carriedSources(
-      planned.definition,
-      planned.plan,
-      steps.reached,
-    )) {
+    if (round !== undefined) {
+      const loop = planned.plan.loops[nodeId];
+      if (!loop || start?.outsideForkScope)
+        return {
+          error: {
+            code: 'GRAPH_INVALID',
+            message: 'a round fork requires a top-level Loop outside a parallel branch',
+          },
+        };
+      const after =
+        loop.limitPolicy.kind === 'upper_model' || loop.limitPolicy.kind === 'raise_reasoning'
+          ? (start?.escalation?.afterRound ?? 0)
+          : 0;
+      if (loop.maxIterations !== null && round - after > loop.maxIterations)
+        return {
+          error: {
+            code: 'GRAPH_INVALID',
+            message: 'the chosen round exceeds the current Loop limit',
+          },
+        };
+    }
+    const needed = carriedSources(planned.definition, planned.plan, steps.reached);
+    const copies = Array.from(needed, ([nodeId, required]) => {
       const received = start?.inputs.filter(
-        (input) => input.kind === 'task_output' && input.sourceNodeId === sourceNodeId,
+        (input) => input.kind === 'task_output' && input.sourceNodeId === nodeId,
       );
       const ids = received?.length
         ? [...new Set(received.flatMap((input) => input.artifactVersionIds))]
-        : stepResult(source.projection, sourceNodeId);
+        : stepResult(source.projection, nodeId);
+      return { nodeId, required, ids, previousRound: false };
+    });
+    const roundVersions = new Map<string, string[]>();
+    for (const input of round !== undefined ? (start?.inputs ?? []) : [])
+      if (
+        input.kind === 'previous_iteration_output' &&
+        input.sourceNodeId &&
+        input.artifactVersionIds.length
+      )
+        roundVersions.set(input.sourceNodeId, input.artifactVersionIds);
+    for (const [nodeId, ids] of roundVersions)
+      copies.push({ nodeId, required: true, ids, previousRound: true });
+    for (const { nodeId: sourceNodeId, required, ids, previousRound } of copies) {
       const texts = ids.map((id) => this.getArtifactText(source.runId, id));
       if (!ids.length || texts.some((text) => text === null)) {
         if (!required) continue;
         return {
           error: {
             code: 'TARGET_NOT_FOUND',
+            forkReason: 'input_unavailable',
             message: `run ${source.runId} keeps no result of ${sourceNodeId}`,
           },
         };
@@ -2783,8 +2845,19 @@ export class Coordinator {
             message: `the copied results are larger than this installation's ${this.policy.maxArtifactBytes} byte artifact cap`,
           },
         };
-      carried.push({ nodeId: sourceNodeId, texts: texts as string[] });
+      carried.push({
+        nodeId: sourceNodeId,
+        texts: texts as string[],
+        ...(previousRound ? { previousRound: true as const } : {}),
+      });
     }
+    if (carried.length > MAX_FORK_SOURCES)
+      return {
+        error: {
+          code: 'LIMIT_REACHED',
+          message: `a fork can copy results from at most ${MAX_FORK_SOURCES} sources`,
+        },
+      };
     return { carried, reached: steps.reached };
   }
 
@@ -5656,12 +5729,31 @@ export class Coordinator {
           stopped();
           register();
         }
+        const outsideForkScope = 'error' in forkSteps(run.snapshot.definition, run.plan, loopId);
+        let files: StepStart['files'] = null;
+        if (this.files?.captureStepStart && this.files.available(run.runId)) {
+          files = await this.stepStartFiles(run);
+          await this.boundary(run);
+          stopped();
+        }
         if (run.pendingCriteriaVersionId) {
           run.criteriaVersionId = run.pendingCriteriaVersionId;
           run.pendingCriteriaVersionId = null;
         }
         const iterationId = this.ids.next('iteration');
-        if (no === 1) run.loopEntries.set(loopId, { previousWork: null });
+        const seed =
+          loopId === run.plan.entryNodeId && run.plan.entryRound === no
+            ? run.forkRoundStart
+            : undefined;
+        const entry = run.loopEntries.get(loopId) ?? { previousWork: seed?.previousWork ?? null };
+        run.loopEntries.set(loopId, entry);
+        const inherited =
+          loop.limitPolicy.kind === 'upper_model' || loop.limitPolicy.kind === 'raise_reasoning'
+            ? seed?.escalation
+            : undefined;
+        const raised = entry.escalation ?? inherited;
+        const inputs = this.carriedInto(run, loopId, no);
+
         this.commit(run, [
           {
             type: 'loop.iteration_started',
@@ -5670,8 +5762,16 @@ export class Coordinator {
               iterationId,
               parentIterationId: this.openRoundOf(run, loopId),
               no,
-              // What the previous round of this entry hands to this one, fixed now.
-              pinnedCarryInputs: no === 1 ? [] : this.carriedInto(run, loopId),
+              pinnedCarryInputs: inputs.flatMap((input) => input.artifactVersionIds),
+              start: {
+                files,
+                inputs,
+                ...(outsideForkScope ? { outsideForkScope: true as const } : {}),
+                ...(entry.previousWork ? { previousWork: entry.previousWork } : {}),
+                ...(raised
+                  ? { escalation: { afterRound: raised.afterRound, reason: raised.reason } }
+                  : {}),
+              },
               criteriaVersionId: run.criteriaVersionId,
             },
           },
@@ -5692,6 +5792,7 @@ export class Coordinator {
             })),
           );
         run.rounds.set(loopId, { no, iterationId });
+        if (inherited) this.escalate(run, loopId, inherited.reason, inherited.afterRound);
       },
       joined: async (joinId, _iteration, stopped, loops) => {
         const join = run.plan.steps[joinId];
@@ -6750,8 +6851,13 @@ export class Coordinator {
         );
         versions = requiredSources?.has(source) ? submitted : submitted.slice(0, 1);
       } else if (binding.kind === 'previous_iteration_output') {
-        const previous = this.carriedFrom(run, readerNodeId, source, iterationId);
-        if (previous)
+        const owner = this.carryRound(run, readerNodeId, source, iterationId);
+        const record = owner ? run.projection.iterations[owner]?.start : undefined;
+        const previous = owner ? this.previousRound(run, owner) : null;
+        if (record)
+          versions =
+            record.inputs.find((input) => input.sourceNodeId === source)?.artifactVersionIds ?? [];
+        else if (previous)
           versions = this.submittedOutputOf(run, source, (round) =>
             this.inRound(run, round, previous),
           ).slice(0, 1);
@@ -6776,14 +6882,7 @@ export class Coordinator {
     return rounds[rounds.indexOf(iterationId) - 1] ?? null;
   }
 
-  /**
-   * The round a reader in round `iterationId` reads `source`'s previous_iteration_output from
-   * (technical-design §9.2): the round before, in the same entry, of the innermost Loop the two
-   * share. The one exception: on a required review gate's first round, the producer the gate
-   * wraps reads its own result from the round before of the Loop around the gate. Null on that
-   * Loop's first round, and when the two share no Loop.
-   */
-  private carriedFrom(
+  private carryRound(
     run: LiveRun,
     readerNodeId: string,
     source: string,
@@ -6804,7 +6903,7 @@ export class Coordinator {
     ) {
       round = iterations[round]?.parentIterationId ?? null;
     }
-    return round ? this.previousRound(run, round) : null;
+    return round;
   }
 
   /**
@@ -8114,7 +8213,7 @@ export class Coordinator {
     if (!loop) throw new Error(`plan has no Loop ${loopId}`);
     // Stall detection compares every round with the one before, the cap round included.
     const stalled = this.stalledRound(run, loopId);
-    const since = this.escalationOf(run, loopId)?.no ?? 0;
+    const since = run.loopEntries.get(loopId)?.escalation?.afterRound ?? 0;
     const stop: LoopStop | null =
       loop.maxIterations !== null && no - since >= loop.maxIterations
         ? 'cap_reached'
@@ -8138,26 +8237,6 @@ export class Coordinator {
   }
 
   /**
-   * The escalation of a Loop's current entry, with the round it ended: none before its policy
-   * applied, and none once the Loop is left, so a new entry starts from the definition.
-   */
-  private escalationOf(
-    run: LiveRun,
-    loopId: string,
-  ): (LoopEscalationView & { no: number }) | undefined {
-    if (!run.rounds.has(loopId)) return undefined;
-    const { projection } = run;
-    const ids = projection.loopIterations[loopId] ?? [];
-    const first = ids.findLastIndex((id) => projection.iterations[id]?.no === 1);
-    const entry = new Set(first < 0 ? [] : ids.slice(first));
-    const found = (projection.loopEscalations?.[loopId] ?? []).findLast((e) =>
-      entry.has(e.iterationId),
-    );
-    const no = found ? projection.iterations[found.iterationId]?.no : undefined;
-    return found && no !== undefined ? { ...found, no } : undefined;
-  }
-
-  /**
    * What the open Loops around an Agent raised for it: per item, the innermost open Loop's raise
    * wins. That is also the latest, since an outer Loop raises only once its inner Loops are left.
    */
@@ -8174,11 +8253,11 @@ export class Coordinator {
         if (box === outer) return true;
       return false;
     };
-    let model: LoopEscalationView | undefined;
-    let reasoning: LoopEscalationView | undefined;
+    let model: EventPayload<'loop.escalated'> | undefined;
+    let reasoning: EventPayload<'loop.escalated'> | undefined;
     for (const [loopId, loop] of Object.entries(run.plan.loops)) {
       if (!loop.agents.includes(nodeId)) continue;
-      const escalation = this.escalationOf(run, loopId);
+      const escalation = run.loopEntries.get(loopId)?.escalation;
       if (!escalation?.nodeIds.includes(nodeId)) continue;
       const held = escalation.policy === 'upper_model' ? model : reasoning;
       if (held && !within(loopId, held.loopNodeId)) continue;
@@ -8229,13 +8308,14 @@ export class Coordinator {
    * Applies a Loop's `raise_reasoning` or `upper_model` policy for the rest of this entry: true
    * when it changed an Agent and recorded `loop.escalated`. A person's patched item stays.
    */
-  private escalate(run: LiveRun, loopId: string, reason: LoopStop): boolean {
+  private escalate(run: LiveRun, loopId: string, reason: LoopStop, afterRound?: number): boolean {
     const loop = run.plan.loops[loopId];
     const iterationId = run.rounds.get(loopId)?.iterationId;
     const policy = loop?.limitPolicy;
     if (!loop || !iterationId || !policy) return false;
     if (policy.kind !== 'raise_reasoning' && policy.kind !== 'upper_model') return false;
-    if (this.escalationOf(run, loopId)) return false;
+    const entry = run.loopEntries.get(loopId);
+    if (!entry || entry.escalation) return false;
     const { definition } = run.snapshot;
     const nodeIds: string[] = [];
     const levels: Record<string, ReasoningLevel> = {};
@@ -8261,16 +8341,22 @@ export class Coordinator {
       nodeIds.push(nodeId);
     }
     if (!nodeIds.length) return false;
-    const head = { loopNodeId: loopId, iterationId, reason, nodeIds };
-    this.commit(run, [
-      {
-        type: 'loop.escalated',
-        payload:
-          policy.kind === 'raise_reasoning'
-            ? { ...head, policy: 'raise_reasoning', levels }
-            : { ...head, policy: 'upper_model', modelProfile: policy.modelProfile },
-      },
-    ]);
+    const head = {
+      loopNodeId: loopId,
+      iterationId,
+      reason,
+      nodeIds,
+      ...(afterRound ? { afterRound } : {}),
+    };
+    const payload: EventPayload<'loop.escalated'> =
+      policy.kind === 'raise_reasoning'
+        ? { ...head, policy: 'raise_reasoning', levels }
+        : { ...head, policy: 'upper_model', modelProfile: policy.modelProfile };
+    this.commit(run, [{ type: 'loop.escalated', payload }]);
+    entry.escalation = {
+      ...payload,
+      afterRound: afterRound ?? run.projection.iterations[iterationId]!.no,
+    };
     return true;
   }
 
@@ -8509,26 +8595,43 @@ export class Coordinator {
    * binding whose value this Loop's round before carries, on its members and on the steps of the
    * boxes inside it, the version it delivers, in plan order.
    */
-  private carriedInto(run: LiveRun, loopId: string): string[] {
+  private carriedInto(run: LiveRun, loopId: string, no: number): StepStart['inputs'] {
     const previous =
       run.rounds.get(loopId)?.iterationId ?? run.projection.loopIterations[loopId]?.at(-1);
-    if (!previous) return [];
+    const fork = run.projection.forkedFrom;
+    const seed = fork?.nodeId === loopId && fork.round === no && !previous ? fork.carried : [];
     const definition = run.snapshot.definition;
     const within = (members: string[]): string[] =>
       members.flatMap((id) => [id, ...within(run.plan.boxes[id]?.members ?? [])]);
     return within(run.plan.loops[loopId]?.members ?? []).flatMap((readerId) => {
       const node = definition.nodes.find((n) => n.id === readerId);
       const bindings = (node && 'inputBindings' in node ? node.inputBindings : undefined) ?? [];
-      return bindings.flatMap((b) =>
-        b.kind === 'previous_iteration_output' &&
-        b.sourceNodeId &&
-        this.carriedBy(run, readerId, b.sourceNodeId).includes(loopId)
-          ? // The binding delivers the first submitted version (resolveInputs).
-            this.submittedOutputOf(run, b.sourceNodeId, (round) =>
-              this.inRound(run, round, previous),
-            ).slice(0, 1)
-          : [],
-      );
+      return bindings.flatMap((binding) => {
+        const source = binding.sourceNodeId;
+        if (
+          binding.kind !== 'previous_iteration_output' ||
+          !source ||
+          !this.carriedBy(run, readerId, source).includes(loopId)
+        )
+          return [];
+        let versions: string[] = [];
+        if (no > 1 && previous)
+          versions = this.submittedOutputOf(run, source, (round) =>
+            this.inRound(run, round, previous),
+          ).slice(0, 1);
+        else if (no > 1)
+          versions =
+            seed.find((copy) => copy.previousRound && copy.nodeId === source)?.artifactVersionIds ??
+            [];
+        return [
+          {
+            name: binding.name,
+            kind: binding.kind,
+            sourceNodeId: source,
+            artifactVersionIds: versions,
+          },
+        ];
+      });
     });
   }
 
@@ -11017,7 +11120,8 @@ export class Coordinator {
   private previousRoundOutput(run: LiveRun, input: AgentStartInput) {
     if (input.item) return null;
     const iterationId = run.projection.executions[input.executionId]?.iterationId ?? null;
-    const previous = this.carriedFrom(run, input.nodeId, input.nodeId, iterationId);
+    const owner = this.carryRound(run, input.nodeId, input.nodeId, iterationId);
+    const previous = owner ? this.previousRound(run, owner) : null;
     if (!previous) return null;
     const authors = new Set(
       Object.values(run.projection.executions)
@@ -12568,7 +12672,13 @@ function receivedInputs(
 export function stepStartOf(
   projection: RunProjection,
   nodeId: string | undefined,
-): StepStart | null {
+  round?: number,
+): LoopRoundStart | null {
+  if (round !== undefined)
+    return (
+      Object.values(projection.iterations).find((i) => i.loopNodeId === nodeId && i.no === round)
+        ?.start ?? null
+    );
   const [first] = projection.nodeExecutions[nodeId ?? ''] ?? [];
   const execution = first ? projection.executions[first] : undefined;
   return execution?.attemptNo === 1 && execution.start ? execution.start : null;

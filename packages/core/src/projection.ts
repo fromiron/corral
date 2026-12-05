@@ -162,7 +162,24 @@ export interface IterationView {
   parentIterationId: string | null;
   no: number;
   criteriaVersionId: string;
+  start?: EventPayload<'loop.iteration_started'>['start'];
+  submittedVersionIds?: string[];
   outcome: EventPayload<'loop.iteration_finished'>['outcome'] | null;
+}
+
+export function loopRoundEvidence(projection: RunProjection, iterationId: string) {
+  return Object.values(projection.artifacts).flatMap((artifact) => {
+    const execution = projection.executions[artifact.authorExecutionId];
+    if (!artifact.submitted || execution?.iterationId !== iterationId) return [];
+    return [
+      {
+        nodeId: execution.nodeId,
+        executionId: execution.executionId,
+        artifactVersionId: artifact.artifactVersionId,
+        review: projection.reviews[artifact.artifactVersionId] ?? null,
+      },
+    ];
+  });
 }
 
 /** A question from one execution to a callable role, answered by a new responder task. */
@@ -823,6 +840,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         iterationId,
         loopNodeId,
         parentIterationId: event.payload.parentIterationId ?? null,
+        ...(event.payload.start ? { start: event.payload.start } : {}),
         no,
         criteriaVersionId,
         outcome: null,
@@ -839,7 +857,11 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'loop.iteration_finished': {
       const iteration = p.iterations[event.payload.iterationId];
       if (!iteration) return p;
-      const finished: IterationView = { ...iteration, outcome: event.payload.outcome };
+      const finished: IterationView = {
+        ...iteration,
+        outcome: event.payload.outcome,
+        submittedVersionIds: event.payload.submittedVersionIds,
+      };
       return { ...p, iterations: { ...p.iterations, [iteration.iterationId]: finished } };
     }
     case 'loop.escalated': {

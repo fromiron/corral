@@ -105,7 +105,7 @@
     "packages/core/src/compiler/required-output-review.ts": 4,
     "packages/core/src/config.ts": 14,
     "packages/core/src/context-checkpoint.ts": 1,
-    "packages/core/src/coordinator.ts": 554,
+    "packages/core/src/coordinator.ts": 540,
     "packages/core/src/definition-hash.ts": 4,
     "packages/core/src/design-review.ts": 2,
     "packages/core/src/directive-carry.ts": 13,

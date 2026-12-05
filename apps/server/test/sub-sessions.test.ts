@@ -12,8 +12,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RestCorralRepository, WorkspacesApi } from '@corral/client';
-import { InProcessTransport, ToolRefusal, waitForProjection } from '@corral/core';
+import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import {
+  InProcessTransport,
+  loopRoundEvidence,
+  ToolRefusal,
+  teamTemplate,
+  waitForProjection,
+} from '@corral/core';
 import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -352,6 +358,135 @@ describe('fork with the files from then', () => {
       },
     };
   }
+
+  it('forks Build and Break at round two with its tracked tree and the first breaker result', async () => {
+    const reads: { sessionId: string; round: number; file: string; carry: string[] }[] = [];
+    const s = await setup({
+      turns: 1,
+      review: () => 'revise',
+      reply: (_turn, input) => `${input.nodeId} from ${input.sessionId} round ${input.round}`,
+      beforeReply: async (_turn, input) => {
+        if (input.nodeId !== 'build' || !input.sessionId || !input.round) return;
+        const path = join(s.copy(input.sessionId), 'a.txt');
+        reads.push({
+          sessionId: input.sessionId,
+          round: input.round,
+          file: readFileSync(path, 'utf8'),
+          carry: input.inputs
+            .filter((i) => i.kind === 'previous_iteration_output')
+            .map((i) => i.text),
+        });
+        writeFileSync(path, `${input.sessionId} round ${input.round}`);
+      },
+    });
+    const definition = teamTemplate('build-and-break', 'rounds', {
+      name: 'Build and break',
+      brief: 'Update a.txt',
+      criteria: ['Check its text'],
+      roles: {
+        build: { name: 'Builder', duty: 'Edit' },
+        break: { name: 'Checker', duty: 'Inspect' },
+        judge: { name: 'Judge', duty: 'Review' },
+      },
+      labels: {
+        loop: 'Loop',
+        decision: 'Review',
+        verifyLoop: 'Verify',
+        verifyDecision: 'Check',
+        join: 'Join',
+        output: 'Output',
+      },
+    });
+    const saved = await s.repository.save({ definition, expectedDefinitionRevision: null });
+    assert(saved.ok);
+    await s.workspaces.createWorktree(s.parent);
+    const source = {
+      schemaVersion: '0.1' as const,
+      mode: 'mock' as const,
+      sessionId: s.parent,
+      corralId: saved.record.corralId,
+      definitionRevision: saved.record.definitionRevision,
+      commandId: 'source',
+    };
+    const transport = new InProcessTransport(s.server.coordinator);
+    const ended = (id: string) =>
+      waitForProjection(transport, id, (p) => ['succeeded', 'failed'].includes(p.status));
+    const client = new HttpSseTransport({ baseUrl: s.server.url, fetch: s.call });
+    const created = await client.startRun(source);
+    assert(created.runId);
+    const origin = await ended(created.runId);
+    expect(origin.status).toBe('succeeded');
+    const fork = {
+      ...source,
+      commandId: 'fork_two',
+      forkFrom: {
+        runId: origin.runId,
+        nodeId: 'review_loop',
+        round: 2,
+        files: 'step_start' as const,
+        title: 'Round two',
+      },
+    };
+    const second = Object.values(origin.iterations).find((i) => i.no === 2);
+    assert(second?.start?.files?.tree);
+    const first = Object.values(origin.iterations).find((i) => i.no === 1);
+    assert(first);
+    const breaker = loopRoundEvidence(origin, first.iterationId).find(
+      (submission) => submission.nodeId === 'break',
+    );
+    expect(
+      second.start.inputs.find((input) => input.sourceNodeId === 'break')?.artifactVersionIds,
+    ).toEqual([breaker?.artifactVersionId]);
+    const evidence = loopRoundEvidence(origin, second.iterationId);
+    expect(evidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ nodeId: 'break', artifactVersionId: expect.any(String) }),
+        expect.objectContaining({
+          nodeId: 'judge',
+          review: expect.objectContaining({ verdict: 'revise' }),
+        }),
+      ]),
+    );
+    expect(await s.workspaces.stepStartForkPreview(fork)).toMatchObject({ eligible: true });
+    const result = await client.startRun(fork);
+    expect(result.receipt.error).toBeUndefined();
+    assert(result.runId && result.sessionId);
+    const branch = await ended(result.runId);
+    expect(branch.status).toBe('succeeded');
+    expect(branch.forkedFrom?.round).toBe(2);
+    const attempts = reads.filter((r) => r.sessionId === result.sessionId);
+    expect(attempts.map((r) => r.round)).toEqual([2, 3]);
+    expect(attempts[0]).toMatchObject({
+      file: `${s.parent} round 1`,
+      carry: expect.arrayContaining([
+        `build from ${s.parent} round 1`,
+        `break from ${s.parent} round 1`,
+      ]),
+    });
+    expect(attempts[1]?.carry).toContain(`break from ${result.sessionId} round 2`);
+    expect(readFileSync(join(s.copy(s.parent), 'a.txt'), 'utf8')).toBe(`${s.parent} round 3`);
+    expect(readFileSync(join(s.copy(result.sessionId), 'a.txt'), 'utf8')).toBe(
+      `${result.sessionId} round 3`,
+    );
+    const missing = { ...fork, commandId: 'missing', forkFrom: { ...fork.forkFrom, round: 4 } };
+    expect(await s.workspaces.stepStartForkPreview(missing)).toMatchObject({
+      eligible: false,
+      error: { code: 'TARGET_NOT_FOUND', forkReason: 'round_start_missing' },
+    });
+    expect((await client.startRun(missing)).receipt.error?.code).toBe('TARGET_NOT_FOUND');
+    const ref = createHash('sha256').update(second.start.files.checkpointId).digest('hex');
+    git(s.copy(s.parent), 'update-ref', '-d', `refs/corral/${s.parent}/checkpoints/${ref}`);
+    expect(await s.workspaces.stepStartForkPreview(fork)).toMatchObject({
+      eligible: false,
+      error: { code: 'TARGET_NOT_FOUND', forkReason: 'files_unavailable' },
+    });
+    expect(
+      (await client.startRun({ ...fork, commandId: 'missing_tree' })).receipt.error?.code,
+    ).toBe('TARGET_NOT_FOUND');
+    expect(
+      (await s.repository.listSessions('default')).filter((x) => x.parentSessionId === s.parent),
+    ).toHaveLength(1);
+  });
 
   it('opens a branch conversation with the files the step started with and starts the run there', async () => {
     const s = await forkSetup();

@@ -3312,6 +3312,11 @@
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
                 },
+                "round": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
                 "carried": {
                   "maxItems": 200,
                   "type": "array",
@@ -3328,6 +3333,10 @@
                           "type": "string",
                           "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
                         }
+                      },
+                      "previousRound": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -7174,6 +7183,123 @@
                 "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
               }
             },
+            "start": {
+              "type": "object",
+              "properties": {
+                "inputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "run_input",
+                          "task_output",
+                          "previous_iteration_output",
+                          "explicit_version",
+                          "question_answer"
+                        ]
+                      },
+                      "sourceNodeId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                      },
+                      "artifactVersionIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                        }
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "kind",
+                      "artifactVersionIds"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "files": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "checkpointId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                        },
+                        "manifestHash": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "tree": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{40,64}$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "checkpointId",
+                        "manifestHash",
+                        "tree",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "outsideForkScope": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "previousWork": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "escalation": {
+                  "type": "object",
+                  "properties": {
+                    "afterRound": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "cap_reached",
+                        "stalled"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "afterRound",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "inputs",
+                "files"
+              ],
+              "additionalProperties": false
+            },
             "criteriaVersionId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -7401,6 +7527,11 @@
             {
               "type": "object",
               "properties": {
+                "afterRound": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
                 "loopNodeId": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -7462,6 +7593,11 @@
             {
               "type": "object",
               "properties": {
+                "afterRound": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
                 "loopNodeId": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"

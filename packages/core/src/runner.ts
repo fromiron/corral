@@ -158,8 +158,9 @@ export async function executeStep(
     case 'loop': {
       const loopId = step.nodeId;
       if (port === 'enter') {
-        rounds[loopId] = 1;
-        await callbacks.loopEntered(loopId, 1);
+        const no = loopId === plan.entryNodeId ? (plan.entryRound ?? 1) : 1;
+        rounds[loopId] = no;
+        await callbacks.loopEntered(loopId, no);
         return goTo(step.body, 'body');
       }
       await closeInner(loopId);

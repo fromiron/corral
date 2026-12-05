@@ -2858,6 +2858,11 @@ export class WorkspacesApi {
   ): Promise<CheckpointRestorePlan> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/hunks/plan`, 'POST', input);
   }
+  stepStartForkPreview(
+    request: CreateRunRequest,
+  ): Promise<{ eligible: true } | { eligible: false; error: CommandError }> {
+    return this.send('/runs/fork/preview', 'POST', request);
+  }
   branchPreview(
     point: import('@corral/contracts').MessageBranchPoint,
   ): Promise<import('@corral/contracts').MessageBranchPreview> {

@@ -90,6 +90,7 @@ export const NormalizedUsage = z.strictObject({
 export type NormalizedUsage = z.infer<typeof NormalizedUsage>;
 
 // ── run ──────────────────────────────────────────────────────────────────────
+export const MAX_FORK_SOURCES = 200;
 export const RunStarted = event(
   'run.started',
   z.strictObject({
@@ -109,7 +110,16 @@ export const RunStarted = event(
     startedFrom: StartFrom.optional(),
     /** The finished run and step this run forked from, and the results copied from it. */
     forkedFrom: ForkFrom.extend({
-      carried: z.array(z.strictObject({ nodeId: Identifier, artifactVersionIds: Ids })).max(200),
+      round: z.int().positive().optional(),
+      carried: z
+        .array(
+          z.strictObject({
+            nodeId: Identifier,
+            artifactVersionIds: Ids,
+            previousRound: z.literal(true).optional(),
+          }),
+        )
+        .max(MAX_FORK_SOURCES),
       files: RuntimeFiles.pick({ checkpointId: true, tree: true }).optional(),
     }).optional(),
     /** The session turns this run carries as conversation. */
@@ -342,6 +352,15 @@ export const RecipeStopped = event(
     candidateVersionId: Identifier.nullable(),
   }),
 );
+export const LoopRoundStart = StepStart.extend({
+  outsideForkScope: z.literal(true).optional(),
+  inputs: z.array(StepStart.shape.inputs.element),
+  previousWork: z.array(ContentHash).optional(),
+  escalation: z
+    .strictObject({ afterRound: z.int().positive(), reason: z.enum(['cap_reached', 'stalled']) })
+    .optional(),
+});
+export type LoopRoundStart = z.infer<typeof LoopRoundStart>;
 export const LoopIterationStarted = event(
   'loop.iteration_started',
   z.strictObject({
@@ -351,6 +370,7 @@ export const LoopIterationStarted = event(
     parentIterationId: Identifier.nullable().optional(),
     no: z.int().min(1),
     pinnedCarryInputs: Ids,
+    start: LoopRoundStart.optional(),
     criteriaVersionId: Identifier,
   }),
 );
@@ -364,6 +384,7 @@ export const LoopIterationFinished = event(
   }),
 );
 const loopEscalation = {
+  afterRound: z.int().positive().optional(),
   loopNodeId: Identifier,
   /** The round that reached the limit; it ends as `revise` and the next round opens. */
   iterationId: Identifier,

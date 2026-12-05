@@ -639,6 +639,86 @@ describe('mock runs of the templates', () => {
     },
   );
 
+  it('starts the same scripted providers at round two on a Build and Break fork', async () => {
+    const definition = build('build-and-break');
+    const loop = definition.nodes.find((node) => node.type === 'loop');
+    if (loop?.type !== 'loop') throw new Error('missing loop');
+    loop.maxIterations = 1;
+    loop.limitPolicy = { kind: 'upper_model', modelProfile: 'upper' };
+    const calls: [string, number | null, string | null][] = [];
+    const coordinator = new Coordinator({
+      ids: new SequentialIdFactory(),
+      clock: new FakeClock(),
+      corrals: { getDefinition: () => definition },
+      models: {
+        resolve: (profile) => ({
+          ok: true,
+          snapshot: {
+            profile,
+            modelId: profile,
+            provider:
+              profile === 'upper'
+                ? 'fixture-upper'
+                : profile === 'model-a'
+                  ? 'fixture-a'
+                  : 'fixture-b',
+            auth: 'api_key',
+          },
+        }),
+      },
+      files: {
+        available: () => true,
+        execute: async () => {
+          throw new Error('unexpected file tool');
+        },
+        captureStepStart: async (_runId, checkpointId) => ({
+          checkpointId,
+          manifestHash: 'a'.repeat(64),
+          tree: 'b'.repeat(40),
+          head: 'c'.repeat(40),
+        }),
+      },
+      agents: new ScriptedAgentAdapter({
+        turns: 1,
+        review: () => 'revise',
+        beforeReply: async (_turn, input) => {
+          calls.push([input.nodeId, input.round, input.model.provider]);
+        },
+      }),
+    });
+    const transport = new InProcessTransport(coordinator);
+    const body = {
+      schemaVersion: '0.1' as const,
+      corralId: definition.id,
+      definitionRevision: 1,
+      sessionId: 'parent',
+      commandId: 'origin',
+      mode: 'mock' as const,
+    };
+    const source = coordinator.startRun(body);
+    expect((await waitForProjection(transport, source.runId!, finished)).status).toBe('succeeded');
+    const expected = calls.filter(([, round]) => round === 2);
+    expect(
+      new Set(calls.filter(([, round]) => round === 1).map(([, , provider]) => provider)).size,
+    ).toBe(2);
+    expect(expected.map(([, , provider]) => provider)).toEqual([
+      'fixture-upper',
+      'fixture-upper',
+      'fixture-upper',
+    ]);
+    expect(calls.some(([, round]) => round === 3)).toBe(false);
+    calls.length = 0;
+    const fork = { runId: source.runId!, nodeId: 'review_loop', round: 2 };
+    const result = coordinator.startRun(
+      { ...body, commandId: 'branch', forkFrom: { ...fork, files: 'step_start', title: 'Retry' } },
+      undefined,
+      { ...fork, sessionId: 'branch' },
+    );
+    expect(result.receipt.error).toBeUndefined();
+    expect((await waitForProjection(transport, result.runId!, finished)).status).toBe('succeeded');
+    expect(calls).toEqual(expected);
+  });
+
   it('build-and-break: the breaker tries the change every round before the judge, and a third round without a pass ends with the last candidate', async () => {
     const definition = build('build-and-break');
     const fixed = runtime();

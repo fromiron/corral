@@ -1664,25 +1664,47 @@ async function createCorralServer(
     const status = result.receipt.error ? STATUS[result.receipt.error.code] : resend ? 200 : 201;
     return reply.code(status).send(result);
   });
-  async function startStepStartFork(
-    body: CreateRunRequest,
-    fork: { runId: string; nodeId: string; title: string },
-    reply: FastifyReply,
-  ) {
-    const refuse = (error: CommandError) =>
-      reply.code(STATUS[error.code]).send({ runId: null, receipt: refusedStart(body, error) });
+  app.post('/api/v1/runs/fork/preview', async (request, reply) => {
+    const body = parse(CreateRunRequest, request, reply);
+    if (!body) return reply;
+    const checked = await checkStepStartFork(body);
+    return 'error' in checked ? { eligible: false, error: checked.error } : { eligible: true };
+  });
+
+  async function checkStepStartFork(body: CreateRunRequest) {
     const originId = body.sessionId;
     const origin = originId ? await corrals.getSession(originId) : null;
     const corral = await corrals.get(body.corralId);
     if (!originId || !origin || origin.meeting || (corral && corral.projectId !== origin.projectId))
-      return refuse({ code: 'TARGET_NOT_FOUND', message: 'no such session in this project' });
+      return {
+        error: {
+          code: 'TARGET_NOT_FOUND',
+          message: 'no such session in this project',
+        } satisfies CommandError,
+      };
     const checked = coordinator.stepStartFork(body);
-    if ('error' in checked) return refuse(checked.error);
+    if ('error' in checked) return { error: checked.error };
     if (!(await files.stepStartResolves(originId, checked.files)))
-      return refuse({
-        code: 'TARGET_NOT_FOUND',
-        message: 'the files from when the step started are no longer kept',
-      });
+      return {
+        error: {
+          code: 'TARGET_NOT_FOUND',
+          forkReason: 'files_unavailable',
+          message: 'the files from when the step started are no longer kept',
+        } satisfies CommandError,
+      };
+    return { files: checked.files, originId };
+  }
+  async function startStepStartFork(
+    body: CreateRunRequest,
+    fork: { runId: string; nodeId: string; title: string; round?: number },
+    reply: FastifyReply,
+  ) {
+    const checked = await checkStepStartFork(body);
+    if (checked.error)
+      return reply
+        .code(STATUS[checked.error.code])
+        .send({ runId: null, receipt: refusedStart(body, checked.error) });
+    const { originId } = checked;
     let sessionId: string;
     try {
       ({ sessionId } = await openSubSession(
@@ -1724,7 +1746,7 @@ async function createCorralServer(
     const result = coordinator.startRun(
       body,
       undefined,
-      { runId: fork.runId, nodeId: fork.nodeId, sessionId },
+      { runId: fork.runId, nodeId: fork.nodeId, round: fork.round, sessionId },
       flowHarness(sessionId, body.mode),
     );
     if (result.runId && startTree) await trackRunFiles(result.runId, sessionId, startTree);
