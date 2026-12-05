@@ -31,7 +31,8 @@
 | **Sprint 1B** | 챗뷰 & 브리프 시각화 확장(`Recharts` + `Mermaid` 호스트 검증 클릭) · 탑재 스킬 2종(`corral-visual-blocks`, `corral-review-brief`) | 챗뷰 탐색 차트 + 리팩터링 구조 도식 PR 실검증 | 구현·Storybook/Studio 배선·단위 검증 완료(인간 PR 실검증 대기) |
 | **Sprint 2** | Meeting Blind 동시 응답 + 코드 읽기 도구(출판 가드 해제 포함) · Typed 화이트보드 · `MeetingDecisionVersion` 하위 호환 확장 · 결정적 로컬 Plan 컴파일러 · Brief↔회의 카드 역링크 | 논쟁적 멀티파일 PR 2건을 `회의 → 보드 채택 → 실행 → Proof Brief`까지 재입력 없이 완주 + 구 SQLite 열기/재실행 호환 테스트 | 구현·SQLite 호환/단위/P1 검수 반영 완료(인간 PR 2건 게이트 대기) |
 | **Sprint 3** | Tier 2 분리 오리진 격리 HTML 캔버스 · 외부 ACP 1종 통합(기본 읽기 전용 반증, 쓰기는 별도 스파이크 게이트) · 9단계 버전드 리플레이 내보내기 · 0-key 샘플 온보딩 | 패키징 앱 CSP/네비게이션/IPC 탈출 테스트 통과 + ACP 포함 PR 2건 + 외부인 리플레이 열람 | 구현·패키징 보안 11항목/리플레이·P1 검수 반영 완료(ACP PR 2건·외부 열람 대기) |
-| **Sprint 4** | 내부 PR 누적 10건 완주(`lsp_query` Kill Test 판정) · macOS arm64 서명/자동업데이트 릴리스 · 외부 메인테이너 5명 파일럿 | 5명 중 ≥3명 2번째 PR 자발 재사용 · 범위 명확 PR 판정 중앙값 1분대 · 의도적 낡은/누락 증빙 100% 탐지 | 대기(인간 실사용·macOS 서명 계정·외부 파일럿 단계) |
+| **Sprint 4** | Proof Brief `extraBlocks` 실제 조립 · macOS arm64 CI/조건부 서명/업데이트 피드 매니페스트 · README/Quickstart 1.0 개편 · 내부 PR 10건(`lsp_query` Kill Test) · 외부 메인테이너 5명 파일럿 | 5명 중 ≥3명 2번째 PR 자발 재사용 · 범위 명확 PR 판정 중앙값 1분대 · 의도적 낡은/누락 증빙 100% 탐지 | 엔지니어링·자동 검증 완료(2026-12-06; 인간 PR 10건·외부 파일럿·실기기 macOS 서명 검증은 추후 검증으로 이연) |
+| **Phase 2 확장** | `.corral/` 공유 구성 신뢰 상태기계 & 헤드리스 CLI · Harness Diff 1클릭 제안 & 회귀 Eval · 멀티 ACP 레지스트리 & 브로커 경유 쓰기 게이트 · 390px `/review/$sessionId` 브리프 리더 | 독립 보안 감사(P0 0, P1 4건 수정) + Design Leader 최종 UI 검수(P0 0, P1 8건 수정) + `release:gate --core` | 구현·보안/디자인 P1 마감·자동 검증 완료(2026-12-06; 실기기 390px/브라우저·외부 ACP 실바이너리/호스트 네트워크 정책은 추후 검증) |
 
 ---
 
@@ -61,13 +62,13 @@
 - 유리상자의 미확인 경로는 해당 화면을 바꿀 때 확인한다. 가지 대화에서 후속 요청과 사본 준비 대기, 위임·압축 시 요청 기록, 실행 중 기준을 바꾼 직후와 다음 회차의 판정이 그 대상이다. [서브세션](../specs/features/sub-sessions.md) · [요청 입력](../specs/features/request-inputs.md) · [기준과 검토](../specs/features/criteria-links.md)
 - 샘플 조사에서 지원 출처를 찾지 못한 잔여 한도 표시, 코딩 기록에서 빈도를 입증하지 못한 무행동 응답 판정은 보류한다. 세션·편집기 사용성 조사의 충돌 후 초안 보존, 읽기 실패와 빈 결과 구별, 포크 거절과 응답 유실 구별은 해당 흐름이 바뀔 때 현재 명세와 실제 경로를 대조한다. [모델 연결](../specs/features/model-connections.md) · [시점 포크](../specs/features/fork-and-breakpoints.md)
 
-### 이 계획 밖 (Sprint 4 통과 게이트 이후)
+### 이 계획 밖 및 Phase 2 구현 현황 (인간 실사용 게이트는 추후 검증으로 이연)
 
-- 별도 Mission Control 대시보드(기존 `Needs you` 인박스와 세션 그룹 활용)
-- `.corral/` Git 공유 포맷 및 CLI/CI 동기화
-- 개입/포크 → Harness Diff 자동 스킬 패치 및 회귀 Eval 플라이휠
-- 모바일 원격 웹 리뷰 뷰
-- 2~4번째 쓰기 가능 외부 ACP 에이전트 확장
+- 별도 Mission Control 대시보드: 여전히 범위 밖(기존 `Needs you` 인박스와 세션 그룹 유지)
+- `.corral/` Git 공유 포맷 및 CLI/CI 동기화: 구현·보안 P1 마감 완료([공유 구성 명세](../specs/features/repo-config.md), `corral config inspect`·`verify`·`proof`·`eval list`)
+- 개입/포크 → Harness Diff 1클릭 제안 및 회귀 Eval(`not_run`) 플라이휠: 구현·검수 완료([하네스 제안 명세](../specs/features/harness-diff.md))
+- 모바일/좁은 폭 Proof Brief 리더(`/review/$sessionId` + `ProofBriefPanel` 컨테이너 쿼리): 구현·검수 완료([Proof Brief 명세](../specs/features/proof-brief.md))
+- 멀티 ACP 레지스트리 및 브로커 경유 쓰기 게이트(`packages/adapter-acp` + 서버 런타임 바인더 + Settings › Models UI): 구현·보안 P1 마감 완료([ACP 어댑터 명세](../specs/features/acp-adapter.md); 실 프로바이더 네트워크/자격증명 정책 및 호스트 쓰기 검증 콜백 연결은 추후 검증)
 
 ---
 

@@ -153,7 +153,6 @@
   "desktop": {
     "apps/desktop/scripts/check-runtime.mjs": 8,
     "apps/desktop/scripts/native-smoke.ts": 12,
-    "apps/desktop/scripts/package.ts": 1,
     "apps/desktop/scripts/packaging.ts": 1,
     "apps/desktop/scripts/prepare.ts": 9,
     "apps/desktop/scripts/preview-feedback-smoke.ts": 11,
