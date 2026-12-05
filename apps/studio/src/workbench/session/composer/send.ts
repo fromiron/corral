@@ -97,11 +97,18 @@ export function cancelAutoRequest(
 
 export type TeamMode = 'none' | 'auto';
 
+export const teamKeyOf = (
+  team: Pick<CorralSummary, 'corralId'> | null,
+  teamMode: TeamMode,
+  flow?: boolean,
+) => (team ? `${flow ? 'flow' : 'corral'}:${team.corralId}` : teamMode);
+
 export interface StartDeps {
   services: Pick<StudioServices, 'mode' | 'live' | 'startAuto'>;
   session: WorkSession;
   choice: AutoModelChoice;
   teamMode: TeamMode;
+  teamFlow?: boolean;
   /** A follow-up carries the session's turns through the newest ended run. */
   throughRunId: string | null;
   /** The session's saved Corral was deleted. */
@@ -142,7 +149,7 @@ export function entryStart(request: AutoRunStart): SessionEntryStart {
 
 /** The start a next request is saved with: the server starts it with this once the run ends. */
 export function queuedStart(
-  deps: Pick<StartDeps, 'services' | 'session' | 'choice' | 'teamMode'>,
+  deps: Pick<StartDeps, 'services' | 'session' | 'choice' | 'teamMode' | 'teamFlow'>,
   brief: string,
   permissionMode?: PermissionMode,
 ): SessionEntryStart {
@@ -153,6 +160,7 @@ export function queuedStart(
       brief,
       choice: deps.choice,
       team: deps.teamMode,
+      ...(deps.teamFlow ? { flow: true } : {}),
     }),
   );
 }
@@ -200,6 +208,7 @@ async function startAuto(
         brief,
         choice: deps.choice,
         team: deps.teamMode,
+        ...(deps.teamFlow ? { flow: true } : {}),
         ...(deps.throughRunId ? { throughRunId: deps.throughRunId } : {}),
         ...(refs.length ? { references: refs } : {}),
       });
@@ -388,7 +397,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
   const refs: RunReference[] = [...input.references, ...attachments, ...images];
   // The team is part of the request: changing it after a lost answer is a new request.
   const seed =
-    autoCommandSeed(body, refs, deps.choice, team ? `corral:${team.corralId}` : deps.teamMode) +
+    autoCommandSeed(body, refs, deps.choice, teamKeyOf(team, deps.teamMode, deps.teamFlow)) +
     (permissionMode ? `\u0000permission:${permissionMode}` : '');
   const arrived = async (key: string, commandId: string) =>
     deps.commands.pending.current?.key === key

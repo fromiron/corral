@@ -265,7 +265,7 @@ export interface AutoRunStart {
   /** the session's turns through this ended run. */
   conversation?: ConversationSource;
   /** the conversation lead alone, with the auto roster, or with a saved Corral's roles. */
-  team?: 'none' | 'auto' | { corralId: string };
+  team?: 'none' | 'auto' | { corralId: string; flow?: true };
   references?: RunReference[];
 }
 

@@ -259,6 +259,31 @@ export function TeamChoice({
   );
 }
 
+export function TeamUse({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: 'roles' | 'flow';
+  disabled: boolean;
+  onChange: (value: 'roles' | 'flow') => void;
+}) {
+  const tc = useTranslations('Composer');
+  return (
+    <Select
+      variant="chip"
+      label={tc('teamUseLabel')}
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => onChange(next === 'flow' ? 'flow' : 'roles')}
+      options={[
+        { value: 'roles', label: tc('teamUseRoles'), hint: tc('teamUseRolesHint') },
+        { value: 'flow', label: tc('teamUseFlow'), hint: tc('teamUseFlowHint') },
+      ]}
+    />
+  );
+}
+
 /** The request's settings: the model chip and the permission mode. */
 export function RequestTools({
   intent,

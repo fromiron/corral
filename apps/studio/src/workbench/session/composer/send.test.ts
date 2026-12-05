@@ -174,6 +174,18 @@ describe('composer send paths', () => {
     expect(h.deps.setBusy).toHaveBeenLastCalledWith(false);
   });
 
+  it('sends a request as the saved team’s flow when that is chosen', async () => {
+    const h = harness({ session: { ...session, corralId: 'team' } } as Partial<SendDeps>);
+    const team = { corralId: 'team' } as SendDeps['team'];
+    await sendRequest({ ...h.deps, team, teamFlow: true }, input({}));
+    expect(h.startAuto.mock.calls[0]?.[0]).toMatchObject({
+      team: { corralId: 'team', flow: true },
+    });
+    expect(h.addSessionEntry.mock.calls[0]?.[1]).toMatchObject({
+      start: { team: { corralId: 'team', flow: true } },
+    });
+  });
+
   it('carries the permission mode, a saved team and the attachments of a new request', async () => {
     const h = harness({ session: { ...session, corralId: 'team' } } as Partial<SendDeps>);
     await sendRequest(

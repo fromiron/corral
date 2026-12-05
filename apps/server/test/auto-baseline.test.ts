@@ -331,6 +331,26 @@ it('a team flow started in a trusted live session pins the session work style fo
     ]);
     expect(await pinned('flow_mock', { mode: 'mock', sessionId })).toEqual([null, null]);
     expect(await pinned('flow_no_session', { mode: 'live' })).toEqual([null, null]);
+    const asFlow = await json('/runs/auto', {
+      schemaVersion: '0.1',
+      commandId: 'talk_flow',
+      sessionId,
+      brief: 'Add a delete button.',
+      choice: { modelProfile: 'model-a' },
+      team: { corralId: saved.record.corralId, flow: true },
+      mode: 'live',
+    });
+    expect(asFlow.receipt.error ?? null).toBeNull();
+    await waitForProjection(transport, asFlow.runId, (p) =>
+      ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+    );
+    const flow = server.coordinator.getRunSnapshot(asFlow.runId)?.definition;
+    expect(flow?.nodes.map((node) => node.id)).toEqual(definition.nodes.map((node) => node.id));
+    expect(flow?.input.brief).toBe('Add a delete button.');
+    expect(flow?.roles.map((role) => role.harness?.profileId ?? null)).toEqual([
+      'session-default',
+      null,
+    ]);
     await json('/projects/default/workspace', { trusted: false }, 'PATCH');
     expect(await pinned('flow_untrusted', { mode: 'live', sessionId })).toEqual([null, null]);
     expect(await conversation('talk_untrusted')).toBeNull();

@@ -652,7 +652,7 @@ export interface AutoStart {
    * the conversation lead, alone (`none`), leading the auto roster (`auto`) or a saved
    * Corral's roles. No chooser request runs. Absent keeps the auto choice.
    */
-  team?: 'none' | 'auto' | { corralId: string };
+  team?: 'none' | 'auto' | { corralId: string; flow?: true };
   references?: RunReference[];
 }
 
@@ -696,6 +696,7 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
     request: StartRunRequest,
     signal?: S,
     models?: Record<string, ModelProfileSnapshot>,
+    options?: { flow: true },
   ): StartRunResult | Promise<StartRunResult>;
   /** The earlier start after checking its original request identity; null if never recorded. */
   previousStart?(
@@ -821,6 +822,16 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
     };
   };
 
+  // A deleted team is never silently replaced by another way of working.
+  const missingCorral = (request: AutoStart): AutoStartResult => ({
+    runId: null,
+    autoRoute: null,
+    receipt: {
+      ...conflict(request).receipt,
+      error: { code: 'TARGET_NOT_FOUND', message: 'the chosen Corral no longer exists' },
+    },
+  });
+
   const run = async (
     request: AutoStart,
     context: AutoStartContext<S>,
@@ -830,6 +841,40 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
     if (signal?.aborted) throw cancelled();
     const criteria =
       request.criteria ?? (context.sessionCriteria?.length ? [...context.sessionCriteria] : null);
+    if (typeof request.team === 'object' && request.team.flow) {
+      const corral = (await deps.corral?.(request.team.corralId)) ?? null;
+      if (signal?.aborted) throw cancelled();
+      if (!corral) return missingCorral(request);
+      const result = await deps.startRun(
+        {
+          schemaVersion: '0.1',
+          commandId: request.commandId,
+          definition: {
+            ...corral.definition,
+            input: {
+              ...corral.definition.input,
+              brief: request.brief,
+              ...(criteria ? { criteria } : {}),
+              ...(request.taskScope ? { taskScope: request.taskScope } : {}),
+              ...(request.verificationScope
+                ? { verificationScope: request.verificationScope }
+                : {}),
+            },
+          },
+          mode: request.mode,
+          autoRequestHash: requestHash,
+          ...(request.permissionMode ? { permissionMode: request.permissionMode } : {}),
+          ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+          ...(request.startFrom ? { startFrom: request.startFrom } : {}),
+          ...(request.conversation ? { conversation: request.conversation } : {}),
+          ...(request.references?.length ? { references: request.references } : {}),
+        },
+        signal,
+        undefined,
+        { flow: true },
+      );
+      return { ...result, autoRoute: null };
+    }
     const refused = deps.precheck?.(request);
     if (refused) return { ...refused, autoRoute: null };
     const prepared = deps.prepareModels?.(request);
@@ -875,16 +920,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       else if (typeof request.team === 'object') {
         const corral = (await deps.corral?.(request.team.corralId)) ?? null;
         if (signal?.aborted) throw cancelled();
-        // A deleted team is never silently replaced by another way of working.
-        if (!corral)
-          return {
-            runId: null,
-            autoRoute: null,
-            receipt: {
-              ...conflict(request).receipt,
-              error: { code: 'TARGET_NOT_FOUND', message: 'the chosen Corral no longer exists' },
-            },
-          };
+        if (!corral) return missingCorral(request);
         roster = corralRoster(corral.definition);
         sourceTeam = {
           corralId: request.team.corralId,

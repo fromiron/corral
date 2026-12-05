@@ -3096,6 +3096,11 @@
     "teamNoneHint": "어시스턴트 하나, 요청할 때만 서브에이전트",
     "teamAutoHint": "기획·조사·작성·검토 에이전트를 이끄는 어시스턴트",
     "teamCorralHint": "역할을 이끄는 어시스턴트, 흐름은 참고",
+    "teamUseLabel": "코랄을 쓰는 방식",
+    "teamUseRoles": "역할 빌리기",
+    "teamUseRolesHint": "어시스턴트가 이끌며 역할을 불러 씁니다",
+    "teamUseFlow": "흐름대로 실행",
+    "teamUseFlowHint": "코랄이 정한 순서·회차·판정대로 돕니다",
     "attachmentHash": "내용 해시 (SHA-256)",
     "sendAs": {
       "new": "보내기",

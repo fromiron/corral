@@ -47,6 +47,7 @@ import {
   RequestTools,
   StartSuggestions,
   TeamChoice,
+  TeamUse,
   WorkFolderEntry,
 } from './composer/ComposerTools.tsx';
 import {
@@ -72,6 +73,7 @@ import {
   pendingSessionCommands,
   type Refusal,
   sendRequest,
+  teamKeyOf,
 } from './composer/send.ts';
 import { useComposerDraft, useFileReference } from './composer/useComposerDraft.ts';
 import { useComposerIntent } from './composer/useIntent.ts';
@@ -220,6 +222,11 @@ function SessionComposer({
     `corral:team-mode:${session.sessionId}`,
     'none',
   );
+  const [teamUse, setTeamUse] = useRemembered<'roles' | 'flow'>(
+    `corral:team-use:${session.sessionId}`,
+    'roles',
+  );
+  const teamFlow = Boolean(team) && teamUse === 'flow';
   const roles = useTeamRoles(team);
   const input = useRef<HTMLTextAreaElement>(null);
   const connectModel = useRef<HTMLButtonElement>(null);
@@ -324,6 +331,7 @@ function SessionComposer({
     session,
     choice: autoChoice,
     teamMode,
+    teamFlow,
     throughRunId,
     missingTeam,
     messages: {
@@ -518,7 +526,7 @@ function SessionComposer({
   const queue = useQueuedRequests({
     deps: {
       ...startDeps,
-      teamKey: team ? `corral:${team.corralId}` : teamMode,
+      teamKey: teamKeyOf(team, teamMode, teamFlow),
       busy,
       active: Boolean(active),
       autoSaving,
@@ -719,6 +727,9 @@ function SessionComposer({
               onTeamMode={setTeamMode}
               onTeam={(corralId) => void updateTeam(corralId)}
             />
+          ) : null}
+          {(intent === 'next' || intent === 'queue') && !blocked && !loading && team ? (
+            <TeamUse value={teamUse} disabled={busy} onChange={setTeamUse} />
           ) : null}
           {/* A session setting for the next requests: it stays in view while a run goes. */}
           <AdvisorControl

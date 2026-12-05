@@ -3096,6 +3096,11 @@
     "teamNoneHint": "One assistant; subagents only when asked",
     "teamAutoHint": "Assistant leading planner, researcher, writer and reviewer",
     "teamCorralHint": "Assistant leading its roles, flow as a guide",
+    "teamUseLabel": "How the Corral works",
+    "teamUseRoles": "Lends its roles",
+    "teamUseRolesHint": "The assistant leads and calls the roles",
+    "teamUseFlow": "Runs its flow",
+    "teamUseFlowHint": "The Corral's own order, rounds and verdicts",
     "attachmentHash": "Content hash (SHA-256)",
     "sendAs": {
       "new": "Send",

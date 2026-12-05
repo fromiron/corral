@@ -1803,7 +1803,7 @@ async function createCorralServer(
       request.sessionId && files.sessionTrusted(request.sessionId)
         ? harnesses.sessionDefault()
         : null,
-    startRun: async (request, signal, models) => {
+    startRun: async (request, signal, models, options) => {
       // Choosing can take 30 seconds; edits before the run belong to its starting tree.
       const startTree = request.sessionId ? await files.currentTree(request.sessionId) : null;
       if (signal?.aborted) throw new Error('the auto request was cancelled before a run started');
@@ -1850,6 +1850,8 @@ async function createCorralServer(
             }
           : request,
         models,
+        undefined,
+        options?.flow ? flowHarness(request.sessionId, request.mode) : undefined,
       );
       if (result.runId && startTree && request.sessionId)
         await trackRunFiles(result.runId, request.sessionId, startTree);
