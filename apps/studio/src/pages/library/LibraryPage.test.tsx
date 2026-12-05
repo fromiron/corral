@@ -682,7 +682,7 @@ it.each(['en', 'ko'] as const)(
   },
 );
 
-it('shows the eleven templates in order, each with a picture of its team, and marks the ones that change nothing', async () => {
+it('shows the twelve templates in order, each with a picture of its team, and marks the ones that change nothing', async () => {
   const { container } = await render('/library/templates?project=project_1');
   const cards = [...container.querySelectorAll<HTMLElement>('[data-library-view] article')];
   const title = (card: HTMLElement) =>
@@ -694,6 +694,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
     'Bug fix',
     'Refactoring',
     'Performance',
+    'Build and break',
     'Adversarial review',
     'Technical decision',
     'Code investigation',
@@ -727,6 +728,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
     ['Cause investigation', loop('Fix', 'Verification')],
     ['Behavior pin', loop('Restructuring', 'Verification')],
     ['Baseline', loop('Improvement', 'Re-measurement')],
+    [{ loop: 'Repeats up to 3 rounds', steps: ['Build', 'Break', 'Verdict'] }],
     ['Scope', { 'At the same time': ['Challenge A', 'Challenge B'] }, 'Verdict'],
     ['Framing', { 'At the same time': ['Option A research', 'Option B research'] }, 'Decision'],
     ['Scope', { 'At the same time': ['Trace', 'History'] }, 'Writing'],
@@ -736,7 +738,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
   // The rounds are on the loop for the eye too; a role's name is in its card once.
   expect(cards[2]?.querySelector('[data-shape="loop"] > [aria-hidden]')?.textContent).toBe('2');
   expect(cards[2]?.textContent?.split('Implementation')).toHaveLength(2);
-  expect(cards[9]?.textContent?.split('Research Helper')).toHaveLength(2);
+  expect(cards[10]?.textContent?.split('Research Helper')).toHaveLength(2);
   const readOnly = (card: HTMLElement) =>
     [...card.querySelectorAll('[data-slot="card-action"]')].some(
       (mark) => mark.textContent === 'Read-only',
@@ -745,6 +747,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
   // nothing; the adversarial review and the code investigation run commands.
   expect(cards.map(readOnly)).toEqual([
     true,
+    false,
     false,
     false,
     false,
@@ -764,6 +767,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
     'bug-fix',
     'refactor',
     'performance',
+    'build-and-break',
     'adversarial-review',
     'tech-decision',
     'code-investigation',
@@ -785,7 +789,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
     cards.map((card, index) => {
       const name = title(card);
       const edit = ['Edit a copy', `Edit a copy of ${name}`];
-      return index === 10 ? [edit] : [['New conversation', `New conversation with ${name}`], edit];
+      return index === 11 ? [edit] : [['New conversation', `New conversation with ${name}`], edit];
     }),
   );
   // Neither is the screen's primary button: tertiary, then ghost.
@@ -845,12 +849,14 @@ it('names every template’s roles in Korean on a Korean screen', async () => {
     ].map((step) => step.textContent);
   expect(roles(cards[0] as HTMLElement)).toEqual(['에이전트 1']);
   expect(roles(cards[2] as HTMLElement)).toEqual(['설계', '구현', '검증']);
-  expect(roles(cards[6] as HTMLElement)).toEqual(['범위 정리', '반증 A', '반증 B', '심사']);
-  expect(roles(cards[9] as HTMLElement)).toEqual(['조사자', '조사 보조', '작성자', '검토자']);
+  expect(roles(cards[6] as HTMLElement)).toEqual(['구현', '반증', '판정']);
+  expect(roles(cards[7] as HTMLElement)).toEqual(['범위 정리', '반증 A', '반증 B', '심사']);
+  expect(roles(cards[10] as HTMLElement)).toEqual(['조사자', '조사 보조', '작성자', '검토자']);
   // The picture's own names are Korean too.
   expect(cards[2]?.querySelector('ol[aria-label="최대 2회 반복"]')).not.toBeNull();
-  expect(cards[6]?.querySelector('ul[aria-label="동시에"]')).not.toBeNull();
-  expect(cards[9]?.querySelector('ul[aria-label="불러 쓰는 역할"]')).not.toBeNull();
+  expect(cards[6]?.querySelector('ol[aria-label="최대 3회 반복"]')).not.toBeNull();
+  expect(cards[7]?.querySelector('ul[aria-label="동시에"]')).not.toBeNull();
+  expect(cards[10]?.querySelector('ul[aria-label="불러 쓰는 역할"]')).not.toBeNull();
   for (const card of cards)
     for (const step of roles(card))
       expect([step, /[A-Za-z]{2,}/.test(step ?? '')]).toEqual([step, false]);

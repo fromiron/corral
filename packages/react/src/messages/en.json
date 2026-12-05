@@ -751,6 +751,10 @@
         "name": "Performance",
         "body": "Measures a baseline, improves it, then measures again and fixes until the number is better, for up to two rounds, then goes on with the last change."
       },
+      "build-and-break": {
+        "name": "Build and break",
+        "body": "Builds the change, tries it in the preview the way a user would, and fixes what broke, for up to three rounds, then goes on with the last change."
+      },
       "adversarial-review": {
         "name": "Adversarial review",
         "body": "Two different models try to break the change at the same time, and only the problems they showed are merged."
@@ -1560,6 +1564,7 @@
       "bug-fix": "Bug fix",
       "refactor": "Refactoring",
       "performance": "Performance",
+      "build-and-break": "Build and break",
       "adversarial-review": "Adversarial review",
       "tech-decision": "Technical decision",
       "code-investigation": "Code investigation",
@@ -1950,6 +1955,28 @@
           "measure": {
             "name": "Re-measurement",
             "duty": "Measure again the same way as the baseline. Pass it if the number improved; otherwise give both numbers and what still limits it."
+          }
+        }
+      },
+      "build-and-break": {
+        "brief": "Build a to-do page: add an item, mark it done, delete it.",
+        "criteria": {
+          "add": "A user can add an item and see it in the list.",
+          "done": "A user can mark an item done, and it is still done after a reload.",
+          "remove": "A user can delete an item."
+        },
+        "roles": {
+          "build": {
+            "name": "Build",
+            "duty": "Make what the brief asks and check it yourself. Say how to start it: the command and the port. Sent back, fix first what the preview showed failing."
+          },
+          "break": {
+            "name": "Break",
+            "duty": "Start what was built and open it in the preview. For each criterion, do what a user would do, and say what you did, what happened and what you expected. Try again every action that failed last round. Change nothing."
+          },
+          "judge": {
+            "name": "Verdict",
+            "duty": "Judge from what the preview showed, not from what the builder says. An action that failed, or was not tried, is a required issue under its criterion. Pass only when the action of every criterion worked."
           }
         }
       },
