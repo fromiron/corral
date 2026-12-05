@@ -493,6 +493,7 @@ test('the run record’s Reins area is titled Reins and its role, explained once
   await page.getByRole('link', { name: 'Open run page' }).click();
   await expect(page).toHaveURL(/\/runs\/run_/);
   const monitor = page.getByTestId('run-monitor');
+  await monitor.getByRole('tab', { name: 'Graph', exact: true }).click();
   await monitor
     .getByRole('group', { name: 'Run graph', exact: true })
     .locator('[data-agent-id]')

@@ -51,7 +51,7 @@ test('RESULT-03 default execution panel offers its actual results', async ({ pag
   await completedConversation(page);
   await openPanelTab(page, 'Runs');
   const monitor = panelContent(page, 'Run #1').getByTestId('run-monitor');
-  await expect(monitor.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
+  await expect(monitor.getByTestId('run-work-flow')).toBeVisible();
   await openResult(page);
   const results = monitor.getByRole('navigation', { name: 'Results', exact: true });
   await expect(results).toBeVisible();

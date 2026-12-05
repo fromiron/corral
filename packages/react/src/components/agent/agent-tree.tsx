@@ -83,6 +83,7 @@ interface AgentTreeNode {
   statusShown?: 'word' | 'mark';
   /** A short mark after the name, such as what kind of agent this is. */
   tag?: ReactNode;
+  subtitle?: string;
   /** Extra content under the task, above the footer (links, live text). */
   detail?: ReactNode;
   /** Attributes for the card element (ids, test hooks, data attributes). */
@@ -653,6 +654,15 @@ function NodeCard({ node, depth }: { node: AgentTreeNode; depth: number }) {
               </span>
               {node.tag ? <span className="shrink-0">{node.tag}</span> : null}
             </span>
+            {node.subtitle ? (
+              <span
+                dir="auto"
+                title={node.subtitle}
+                className={cn(size.type.caption, 'truncate text-foreground')}
+              >
+                {node.subtitle}
+              </span>
+            ) : null}
             {node.model && (
               <span
                 title={node.model}
