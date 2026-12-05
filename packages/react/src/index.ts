@@ -32,7 +32,7 @@ export {
   discardCancelConfirmation,
   useCancelConfirmation,
 } from './run/cancel-confirmation.ts';
-export { type CompareRow, compareRuns } from './run/compare.ts';
+export { type CompareRow, compareRuns, runCheckLines } from './run/compare.ts';
 export {
   estimateRunCost,
   type ModelPrice,

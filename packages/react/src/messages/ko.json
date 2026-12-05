@@ -2063,7 +2063,47 @@
     "readFailed": "실행을 읽지 못했습니다.",
     "retry": "다시 시도",
     "released": "해제됨",
-    "viewChanges": "변경 보기"
+    "viewChanges": "변경 보기",
+    "split": "갈린 자리",
+    "forkedAt": "{step}에서 갈라 나옴",
+    "filesFromThen": "그때 파일로",
+    "carried": "원래 결과를 그대로 받음",
+    "after": "이어서 다시 실행",
+    "role": {
+      "original": "원래 실행",
+      "fork": "갈라 나온 실행"
+    },
+    "definitionChanged": "달라진 정의",
+    "roleField": "{role} · {field}",
+    "fromTo": "{role} · {field}: {before} → {after}",
+    "field": {
+      "instructions": "지시",
+      "model": "모델",
+      "reasoning": "추론 수준"
+    },
+    "definitionOther": "정의의 다른 부분이 다릅니다.",
+    "providerDefault": "공급자 기본값",
+    "unset": "설정 안 함",
+    "request": "요청",
+    "evidence": "실행이 남긴 것",
+    "changes": "실행 중 바뀐 파일",
+    "noChanges": "바뀐 파일 없음",
+    "noRecord": "기록 없음",
+    "moreFiles": "외 {count}개",
+    "fileStatus": {
+      "added": "추가",
+      "modified": "수정",
+      "deleted": "삭제",
+      "type_changed": "종류 바뀜"
+    },
+    "checks": "검사",
+    "verdict": {
+      "pass": "통과",
+      "fail": "실패",
+      "inconclusive": "판정 불가",
+      "none": "검사 안 함"
+    },
+    "checkLink": "{check}: {verdict}, 검사 열기"
   },
   "Results": {
     "submittedBy": "제출된 결과 · {author}",

@@ -1,12 +1,15 @@
+import { runCheckLines } from '@corral/react';
 import {
   Button,
   type ComparedRun,
   EmptyState,
+  focusRing,
   fontWeights,
   RunComparison,
+  type RunEvidence,
   ThinkingIndicator,
 } from '@corral/react/components';
-import { FileDiff } from '@corral/react/icons';
+import { ChevronRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -14,7 +17,7 @@ import { useModelPrices } from '../../prices.ts';
 import { currentProject } from '../../projects.ts';
 import { compareRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
-import { runIdentity, runIdentityText } from '../../workbench/runIdentity.ts';
+import { runIdentity } from '../../workbench/runIdentity.ts';
 
 type Compared = ComparedRun & { sessionId: string | null };
 type Read =
@@ -27,7 +30,7 @@ export function ComparePage() {
   const t = useTranslations('Compare');
   const identityText = useTranslations('RunIdentity');
   const { a, b } = compareRoute.useSearch();
-  const { transport, repository } = useServices();
+  const { transport, repository, workspaces } = useServices();
   const prices = useModelPrices();
   const [read, setRead] = useState<Read>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -39,6 +42,27 @@ export function ComparePage() {
     if (incomplete) return;
     let active = true;
     const summaries = transport.listRuns().catch(() => []);
+    const evidence = async (
+      sessionId: string,
+      runId: string,
+      project: string | null,
+    ): Promise<RunEvidence | undefined> => {
+      if (!workspaces) return undefined;
+      const [changes, snapshots, records, binding] = await Promise.all([
+        workspaces.changes(sessionId, { kind: 'run', runId }).catch(() => null),
+        workspaces.runSnapshots(sessionId).catch(() => null),
+        workspaces.verifications(sessionId).catch(() => null),
+        project ? workspaces.binding(project).catch(() => null) : null,
+      ]);
+      const end = snapshots?.find((item) => item.runId === runId && item.phase === 'end')?.tree;
+      return {
+        changes:
+          changes && !changes.unavailable
+            ? changes.files.map(({ path, status }) => ({ path, status }))
+            : null,
+        checks: end && records ? runCheckLines(binding?.verifyCommands ?? [], records, end) : null,
+      };
+    };
     const load = async (runId: string): Promise<Compared> => {
       const { projection } = await transport.getSnapshot(runId);
       const outputId = projection.output?.artifactVersionIds[0];
@@ -56,18 +80,34 @@ export function ComparePage() {
         sessionId: null,
         projectId: null,
       };
-      const session = summary.sessionId
-        ? await repository.getSession(summary.sessionId).catch(() => null)
-        : null;
+      const [session, left] = await Promise.all([
+        summary.sessionId ? repository.getSession(summary.sessionId).catch(() => null) : null,
+        summary.sessionId ? evidence(summary.sessionId, runId, summary.projectId) : undefined,
+      ]);
       const identity = runIdentity(summary, all, session ? [session] : [], definition);
+      const inConversation = identity.sessionName !== null;
       return {
         projection,
         output,
         released,
+        definition,
+        evidence: left,
         sessionId: summary.sessionId,
-        name: runIdentityText(identity, identityText('unnamed'), (number) =>
-          identityText('number', { number }),
-        ),
+        request: inConversation
+          ? session?.entries
+              .find((entry) => entry.runId === runId && entry.intent !== 'steer')
+              ?.text.trim() ||
+            definition?.input.brief.trim() ||
+            null
+          : null,
+        name: inConversation
+          ? [
+              identity.sessionName,
+              identity.number ? identityText('number', { number: identity.number }) : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : (identity.name ?? identityText('unnamed')),
       };
     };
     const outcome = (
@@ -94,7 +134,12 @@ export function ComparePage() {
     return () => {
       active = false;
     };
-  }, [a, b, incomplete, transport, repository, identityText, attempt]);
+  }, [a, b, incomplete, transport, repository, workspaces, identityText, attempt]);
+  const sessionOf = (run: ComparedRun) =>
+    read.state === 'ready'
+      ? (read.runs.find((item) => item.projection.runId === run.projection.runId)?.sessionId ??
+        null)
+      : null;
   const chooseRuns = (
     <Link to="/projects/$projectId" params={{ projectId }} hash="runs" className="underline">
       {t('chooseRuns')}
@@ -149,25 +194,36 @@ export function ComparePage() {
               {name}
             </Link>
           )}
-          outputAction={(run) => {
-            const sessionId = read.runs.find(
-              (item) => item.projection.runId === run.projection.runId,
-            )?.sessionId;
+          changesAction={(run) => {
+            const sessionId = sessionOf(run);
             return sessionId ? (
-              <Button
-                variant="tertiary"
-                render={
-                  <Link
-                    to="/sessions/$sessionId/review"
-                    params={{ sessionId }}
-                    search={{ scope: 'run', runId: run.projection.runId }}
-                  />
-                }
+              <Link
+                to="/sessions/$sessionId/review"
+                params={{ sessionId }}
+                search={{ scope: 'run', runId: run.projection.runId }}
+                className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
               >
-                <FileDiff />
                 {t('viewChanges')}
-              </Button>
+                <ChevronRight aria-hidden="true" className="size-3.5" />
+              </Link>
             ) : null;
+          }}
+          checkAs={(run, verdict, label) => {
+            const sessionId = sessionOf(run);
+            return sessionId ? (
+              <Link
+                to="/sessions/$sessionId"
+                params={{ sessionId }}
+                search={{ panel: 'checks' }}
+                aria-label={label}
+                className={`inline-flex min-h-7 items-center gap-1 rounded-full pointer-coarse:min-h-11 ${focusRing}`}
+              >
+                {verdict}
+                <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
+              </Link>
+            ) : (
+              verdict
+            );
           }}
         />
       ) : (

@@ -130,7 +130,8 @@ it('compares recorded requests and pinned team names even after the current team
     },
   };
   const container = await renderPage();
-  expect(container.textContent).toContain('Release notes · Run #1 · Original request');
+  expect(container.textContent).toContain('Release notes · Run #1');
+  expect(container.textContent).toContain('Original request');
   expect(container.textContent).toContain('Original team');
   expect(container.textContent).not.toContain('Renamed current team');
   expect(renamed).not.toHaveBeenCalled();
@@ -248,6 +249,17 @@ it('reads no body for a released result and says so; a run in a conversation lin
       getArtifactText,
     },
     repository: { getSession: async () => null },
+    workspaces: {
+      changes: async () => ({
+        from: 'x',
+        to: 'y',
+        unavailable: null,
+        files: [{ path: 'report.md', status: 'modified' }],
+      }),
+      runSnapshots: async () => [],
+      verifications: async () => [],
+      binding: async () => null,
+    },
   };
   const container = await renderPage();
   await settle();
@@ -259,10 +271,164 @@ it('reads no body for a released result and says so; a run in a conversation lin
   const links = [...container.querySelectorAll('a')].map(
     (link) => `${link.textContent} -> ${link.getAttribute('href')}`,
   );
-  // Each run's name opens that run; only the run that has a conversation offers its changes.
-  expect(links.filter((link) => link.endsWith('/runs/run_origin'))).toHaveLength(2);
-  expect(links.filter((link) => link.endsWith('/runs/run_fork'))).toHaveLength(2);
+  // Each run's name opens that run, once; only the run that has a conversation offers its changes.
+  expect(links.filter((link) => link.endsWith('/runs/run_origin'))).toHaveLength(1);
+  expect(links.filter((link) => link.endsWith('/runs/run_fork'))).toHaveLength(1);
   expect(links.filter((link) => link.startsWith(messages.Compare.viewChanges))).toEqual([
     `${messages.Compare.viewChanges} -> /sessions/session_branch/review?scope=run&runId=run_fork`,
   ]);
+});
+
+it('shows where a fork split, what its definition changed, and what each run left on its own contents', async () => {
+  fixture.search = { a: 'run_origin', b: 'run_fork' };
+  const END = { run_origin: 'a'.repeat(40), run_fork: 'b'.repeat(40) } as Record<string, string>;
+  const original = linearCorral(['planner', 'writer']);
+  const edited = structuredClone(original);
+  (edited.roles[1] as { prompt: string }).prompt = 'Write the note under notes/.';
+  const executions = (nodeIds: string[]) => ({
+    executionOrder: nodeIds.map((nodeId) => `exec_${nodeId}`),
+    executions: Object.fromEntries(
+      nodeIds.map((nodeId) => [`exec_${nodeId}`, { executionId: `exec_${nodeId}`, nodeId }]),
+    ) as never,
+  });
+  const summary = (runId: string, sessionId: string) => ({
+    runId,
+    sessionId,
+    status: 'succeeded',
+    corralId: 'team',
+    projectId: 'project_current',
+    startedAt: '2026-10-30T01:00:00Z',
+  });
+  const record = (tree: string, verdict: 'pass' | 'fail') => ({
+    commandId: 'check_note',
+    name: 'note in place',
+    tree,
+    report: { state: 'completed', verdict },
+  });
+  fixture.services = {
+    transport: {
+      getSnapshot: async (runId: string) => ({
+        projection: projectionWith({
+          runId,
+          status: 'succeeded',
+          startedAt: '2026-10-30T01:00:00Z',
+          corralId: 'team',
+          ...(runId === 'run_fork'
+            ? {
+                ...executions(['writer']),
+                forkedFrom: {
+                  runId: 'run_origin',
+                  nodeId: 'writer',
+                  carried: [{ nodeId: 'planner', artifactVersionIds: ['artv_plan'] }],
+                  files: { checkpointId: 'step_ctx_1', tree: 'c'.repeat(40) },
+                },
+              }
+            : executions(['planner', 'writer'])),
+        }),
+      }),
+      listRuns: async () => [
+        summary('run_fork', 'session_branch'),
+        summary('run_origin', 'session_main'),
+      ],
+      getRunDefinition: async (runId: string) => (runId === 'run_fork' ? edited : original),
+      getArtifactText: async () => null,
+    },
+    repository: {
+      getSession: async (sessionId: string) => ({
+        sessionId,
+        title: sessionId === 'session_main' ? 'Evidence note' : 'writer again',
+        entries: [],
+      }),
+    },
+    workspaces: {
+      changes: async (sessionId: string) => ({
+        from: 'x',
+        to: 'y',
+        unavailable: null,
+        files: [
+          {
+            path: sessionId === 'session_main' ? 'WALK-NOTE.md' : 'notes/evidence.md',
+            status: 'added',
+          },
+        ],
+      }),
+      runSnapshots: async (sessionId: string) =>
+        sessionId === 'session_main'
+          ? [{ runId: 'run_origin', phase: 'end', tree: END.run_origin }]
+          : [{ runId: 'run_fork', phase: 'end', tree: END.run_fork }],
+      verifications: async (sessionId: string) =>
+        sessionId === 'session_main'
+          ? []
+          : [record('d'.repeat(40), 'fail'), record(END.run_fork as string, 'pass')],
+      binding: async () => ({ verifyCommands: [{ id: 'check_note', name: 'note in place' }] }),
+    },
+  };
+  const container = await renderPage();
+  await settle();
+  const cell = (part: string, runId: string) =>
+    container.querySelector(`[data-part="${part}"][data-run="${runId}"]`);
+  const split = container.querySelector('[data-part="split"]');
+  expect(split?.textContent).toContain('Forked at writer');
+  expect(split?.textContent).toContain(messages.Compare.filesFromThen);
+  expect(split?.textContent).toContain(`${messages.Compare.carried}planner`);
+  expect(container.querySelector('[data-part="definition"]')?.textContent).toContain(
+    'writer · instructions',
+  );
+  expect(container.querySelector('[data-diff="added"]')?.textContent).toContain(
+    'Write the note under notes/.',
+  );
+  expect(cell('changes', 'run_origin')?.textContent).toContain('WALK-NOTE.md');
+  expect(cell('changes', 'run_fork')?.textContent).toContain('notes/evidence.md');
+  expect(cell('check', 'run_origin')?.textContent).toContain(messages.Compare.verdict.none);
+  expect(cell('check', 'run_fork')?.textContent).toContain(messages.Compare.verdict.pass);
+  expect(container.textContent).not.toContain(messages.Compare.verdict.fail);
+  expect(container.querySelectorAll('[data-part="check-name"]')).toHaveLength(1);
+  expect(cell('check', 'run_fork')?.querySelector('a')?.getAttribute('href')).toBe(
+    '/sessions/session_branch?panel=checks',
+  );
+  expect(cell('changes', 'run_origin')?.querySelector('a')?.getAttribute('href')).toBe(
+    '/sessions/session_main/review?scope=run&runId=run_origin',
+  );
+  expect(container.querySelector('table')?.closest('[hidden]')).not.toBeNull();
+});
+
+it('says no record, not no changes, when a run in a conversation has no file record to compare', async () => {
+  fixture.search = { a: 'run_a', b: 'run_b' };
+  fixture.services = {
+    transport: {
+      getSnapshot: async (runId: string) => ({
+        projection: projectionWith({ runId, status: 'succeeded', corralId: 'team' }),
+      }),
+      listRuns: async () =>
+        ['run_a', 'run_b'].map((runId) => ({
+          runId,
+          sessionId: `session_${runId}`,
+          status: 'succeeded',
+          corralId: 'team',
+          projectId: 'project_current',
+          startedAt: '2026-10-30T01:00:00Z',
+        })),
+      getRunDefinition: async () => linearCorral(['writer']),
+      getArtifactText: async () => null,
+    },
+    repository: { getSession: async () => null },
+    workspaces: {
+      changes: async (sessionId: string) =>
+        sessionId === 'session_run_a'
+          ? { from: null, to: null, unavailable: 'no baseline', files: [] }
+          : { from: 'x', to: 'y', unavailable: null, files: [] },
+      runSnapshots: async () => [],
+      verifications: async () => [],
+      binding: async () => ({ verifyCommands: [{ id: 'check_note', name: 'note in place' }] }),
+    },
+  };
+  const container = await renderPage();
+  await settle();
+  const cell = (part: string, runId: string) =>
+    container.querySelector(`[data-part="${part}"][data-run="${runId}"]`)?.textContent;
+  expect(cell('changes', 'run_a')).toContain(messages.Compare.noRecord);
+  expect(cell('changes', 'run_b')).toContain(messages.Compare.noChanges);
+  expect(cell('check', 'run_a')).toContain(messages.Compare.noRecord);
+  expect(container.querySelector('[data-part="split"]')).toBeNull();
+  expect(container.querySelector('table')?.closest('[hidden]')).toBeNull();
 });

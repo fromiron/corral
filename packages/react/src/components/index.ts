@@ -223,7 +223,7 @@ export {
 } from './RequestCard.tsx';
 export { RunActions } from './RunActions.tsx';
 export { RunCanvas } from './RunCanvas.tsx';
-export { type ComparedRun, RunComparison } from './RunComparison.tsx';
+export { type ComparedRun, RunComparison, type RunEvidence } from './RunComparison.tsx';
 export { RunControls } from './RunControls.tsx';
 export {
   DecisionDetail,

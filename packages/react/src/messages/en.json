@@ -2063,7 +2063,47 @@
     "readFailed": "The runs could not be read.",
     "retry": "Try again",
     "released": "Released",
-    "viewChanges": "View changes"
+    "viewChanges": "View changes",
+    "split": "Where the runs split",
+    "forkedAt": "Forked at {step}",
+    "filesFromThen": "with the files from then",
+    "carried": "Results kept from the original",
+    "after": "Run again after it",
+    "role": {
+      "original": "Original",
+      "fork": "Fork"
+    },
+    "definitionChanged": "Definition changed",
+    "roleField": "{role} · {field}",
+    "fromTo": "{role} · {field}: {before} → {after}",
+    "field": {
+      "instructions": "instructions",
+      "model": "model",
+      "reasoning": "reasoning"
+    },
+    "definitionOther": "Other parts of the definition differ.",
+    "providerDefault": "provider default",
+    "unset": "not set",
+    "request": "Request",
+    "evidence": "What each run left",
+    "changes": "Changed during the run",
+    "noChanges": "No files changed",
+    "noRecord": "No record",
+    "moreFiles": "{count, plural, one {# more file} other {# more files}}",
+    "fileStatus": {
+      "added": "Added",
+      "modified": "Modified",
+      "deleted": "Deleted",
+      "type_changed": "Type changed"
+    },
+    "checks": "Checks",
+    "verdict": {
+      "pass": "Passed",
+      "fail": "Failed",
+      "inconclusive": "Inconclusive",
+      "none": "Not checked"
+    },
+    "checkLink": "{check}: {verdict}, open checks"
   },
   "Results": {
     "submittedBy": "Submitted result · {author}",

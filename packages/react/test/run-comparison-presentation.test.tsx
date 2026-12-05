@@ -81,7 +81,7 @@ it('tells a released result from no result, and offers no difference without bot
   expect(screen.getByRole('table')).toBeInTheDocument();
 });
 
-it('names each run with what the host gives, in the table and above its result', () => {
+it('links each run by name once, and offers its changes where its files are listed', () => {
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <RunComparison
@@ -89,21 +89,24 @@ it('names each run with what the host gives, in the table and above its result',
           projection: projectionWith({ runId: 'run_first', startedAt: '2026-10-30T01:00:00Z' }),
           name: 'First',
           output: 'One',
+          evidence: { changes: [{ path: 'a.md', status: 'added' }], checks: [] },
         }}
         b={{
           projection: projectionWith({ runId: 'run_second', startedAt: '2026-10-30T02:00:00Z' }),
           name: 'Second',
           output: 'Two',
+          evidence: { changes: null, checks: [] },
         }}
         nameAs={(run, name) => <a href={`/runs/${run.projection.runId}`}>{name}</a>}
-        outputAction={(run) => <a href={`/changes/${run.projection.runId}`}>View changes</a>}
+        changesAction={(run) => <a href={`/changes/${run.projection.runId}`}>View changes</a>}
       />
     </IntlProvider>,
   );
   expect(
     screen.getAllByRole('link', { name: 'First' }).map((link) => link.getAttribute('href')),
-  ).toEqual(['/runs/run_first', '/runs/run_first']);
+  ).toEqual(['/runs/run_first']);
   expect(
     screen.getAllByRole('link', { name: 'View changes' }).map((link) => link.getAttribute('href')),
-  ).toEqual(['/changes/run_first', '/changes/run_second']);
+  ).toEqual(['/changes/run_first']);
+  expect(screen.getByText('No record')).toBeInTheDocument();
 });
