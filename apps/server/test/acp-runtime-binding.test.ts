@@ -7,7 +7,8 @@ import type { AgentAdapter, ExternalAgent } from '@corral/contracts';
 import { externalTurnViews, InProcessTransport, waitForProjection } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as binding from '../src/acp-registry/binder.ts';
 import { startCorralServer } from '../src/app.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
@@ -51,6 +52,9 @@ async function fixture() {
       },
     },
   };
+  const bindings = vi.spyOn(binding, 'externalAgentBinder');
+  const binder = () =>
+    bindings.mock.results.at(-1)!.value as ReturnType<typeof binding.externalAgentBinder>;
   let server = await startCorralServer(optionsForServer);
   const db = openDatabase(join(workspace, '.corral/corral.db'));
   const login = await fetch(server.url + '/api/v1/session', {
@@ -107,10 +111,10 @@ async function fixture() {
       definition,
       ...(withCopy && { sessionId }),
     });
-  const transport = new InProcessTransport(server.coordinator);
+
   const finish = (run: ReturnType<typeof start>) => {
     if (!run.runId) throw new Error(JSON.stringify(run.receipt.error));
-    return waitForProjection(transport, run.runId, (p) =>
+    return waitForProjection(new InProcessTransport(server.coordinator), run.runId, (p) =>
       ['succeeded', 'failed', 'cancelled'].includes(p.status),
     );
   };
@@ -165,8 +169,7 @@ async function fixture() {
         if (msg.method === 'session/new') send({id:msg.id,result:{sessionId:'s'}});
         if (msg.method === 'session/prompt') {
           prompt = msg.id;
-          write(501,'result.txt');
-          if (mode === 'crash') process.exit(7);
+          write(501, mode === 'first' ? 'first.txt' : 'result.txt');
         }
         if (msg.id === 501) {
           if (msg.error) process.exit(8);
@@ -186,6 +189,7 @@ async function fixture() {
   return {
     api,
     files,
+    binder,
     startSaved,
     server,
     copy,
@@ -207,6 +211,7 @@ async function fixture() {
     },
     async close() {
       await server.close();
+      bindings.mockRestore();
       db.close();
       rmSync(root, { recursive: true, force: true });
     },
@@ -337,8 +342,24 @@ it.each([
   },
 );
 
-it('rejects overlapping writing runs and retains the writer reservation after a dropped turn', async () => {
-  const agent = await f.writer('crash');
+it('retains a lost host write across restart until explicit reconciliation', async () => {
+  const adapter = f.binder().adapter;
+  const start = adapter.start.bind(adapter);
+  vi.spyOn(adapter, 'start').mockImplementationOnce((input, host) =>
+    start(input, {
+      ...host,
+      invokeTool: async (proposal) => {
+        const reply = await host.invokeTool(proposal);
+        if (reply.ok && proposal.name === 'write_file') {
+          expect(() => f.binder().reconcileUncertainWriter(input.runId)).toThrow();
+          throw new Error('Lost host reply');
+        }
+        return reply;
+      },
+    }),
+  );
+  const agent = await f.writer('first');
+  const second = await f.writer('ok');
   const def = f.team(agent.agentId, false, true);
   const first = f.start(def);
   expect(first.runId).toBeTruthy();
@@ -355,4 +376,22 @@ it('rejects overlapping writing runs and retains the writer reservation after a 
       receipt: { error: { code: 'RUN_ALREADY_ACTIVE', owner: { state: 'uncertain' } } },
     });
   }
+
+  expect(f.binder().protectedRuns()).toContain(p.runId);
+  f.binder().reconcileUncertainWriter(p.runId);
+  expect(f.binder().protectedRuns()).not.toContain(p.runId);
+  expect(readFileSync(join(f.copy, 'first.txt'), 'utf8')).toBe('new text');
+  const next = await f.finish(f.start(f.team(second.agentId, false, true)));
+  expect(next.status).toBe('succeeded');
+  expect(readFileSync(join(f.copy, 'result.txt'), 'utf8')).toBe('new text');
+});
+
+it('reports actual file and byte counts when a registered reviewer exceeds the whole-tree limit', async () => {
+  const chunk = Buffer.alloc(8 * 1024 * 1024);
+  for (let i = 0; i < 4; i++) writeFileSync(join(f.copy, `large-${i}`), chunk);
+  const agent = await f.register(readWorker('worker'));
+  await f.api.checkExternalAgent(agent.agentId);
+  const p = await f.finish(f.start(f.team(agent.agentId, true)));
+  expect(p.status).toBe('failed');
+  expect(JSON.stringify(p)).toMatch(/5 files.*33554438 bytes.*4096 files.*32 MiB/);
 });

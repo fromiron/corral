@@ -6226,7 +6226,10 @@ export class WorkspaceService implements FileTools {
   async reviewSnapshot(runId: string, paths?: readonly string[]) {
     if (paths?.length === 0) return [];
     if (paths && paths.length > 4096)
-      throw new ToolRefusal('LIMIT_REACHED', 'ACP snapshot exceeds file limit');
+      throw new ToolRefusal(
+        'LIMIT_REACHED',
+        `ACP snapshot requested ${paths.length} files (limit 4096 files)`,
+      );
     const access = this.runAccess.get(runId);
     const found = this.worktreeOfRun(runId);
     if (!access || access.state !== 'active' || !found)
@@ -6246,12 +6249,16 @@ export class WorkspaceService implements FileTools {
           if (!oid || !path || path.split('/', 1)[0]?.toLowerCase() === '.corral') return [];
           return [{ oid, size: Number(size), path: safeRelative(path) }];
         });
+      const totalBytes = entries.reduce((total, entry) => total + entry.size, 0);
       if (
         entries.length > 4096 ||
         entries.some((e) => e.size > 8 * 1024 * 1024) ||
-        entries.reduce((total, e) => total + e.size, 0) > 32 * 1024 * 1024
+        totalBytes > 32 * 1024 * 1024
       )
-        throw new ToolRefusal('LIMIT_REACHED', 'ACP snapshot exceeds limits');
+        throw new ToolRefusal(
+          'LIMIT_REACHED',
+          `ACP snapshot contains ${entries.length} files, ${totalBytes} bytes (limits: 4096 files, 32 MiB total, 8 MiB per file)`,
+        );
       if (!entries.length) return [];
       const batch = await git(found.row.worktree_path, ['cat-file', '--batch'], {
         input: Buffer.from(`${entries.map((e) => e.oid).join('\n')}\n`),
@@ -6274,7 +6281,10 @@ export class WorkspaceService implements FileTools {
       const data = await this.readTreeFile(found.row.worktree_path, tree, path);
       bytes += data.byteLength;
       if (bytes > 32 * 1024 * 1024)
-        throw new ToolRefusal('LIMIT_REACHED', 'ACP snapshot exceeds byte limit');
+        throw new ToolRefusal(
+          'LIMIT_REACHED',
+          `ACP snapshot read ${files.length + 1} files, ${bytes} bytes (limit 32 MiB total)`,
+        );
       files.push({ path, data });
     }
     return files;
@@ -6328,12 +6338,32 @@ export class WorkspaceService implements FileTools {
     }
   }
 
-  /** Call only after the adapter has positively recovered every prior worker/process group. */
-  confirmWorkerRecovery(excludedRuns: readonly string[] = []): void {
+  reconcileUncertainWriter(runId: string, executionId: string, removeMarker: () => void) {
     this.db
+      .transaction(() => {
+        const settled = this.db
+          .prepare(
+            `SELECT 1 FROM runs, json_each(runs.projection_json, '$.executions') e
+         WHERE runs.id=? AND runs.status IN (SELECT value FROM json_each(?))
+         AND e.key=? AND json_extract(e.value,'$.status') IN ('succeeded','failed','cancelled')`,
+          )
+          .get(runId, JSON.stringify([...TERMINAL_RUN_STATUSES]), executionId);
+        if (!settled || !this.confirmWorkerRecovery([], runId))
+          throw new ToolRefusal(
+            'REVISION_CONFLICT',
+            'The ACP writer still has active or unresolved work',
+          );
+        removeMarker();
+      })
+      .immediate();
+  }
+
+  /** Call only after the adapter has positively recovered every prior worker/process group. */
+  confirmWorkerRecovery(excludedRuns: readonly string[] = [], onlyRunId: string | null = null) {
+    return this.db
       .prepare(`UPDATE workspace_access SET state='released'
       WHERE owner_kind='run' AND state='uncertain'
-        AND owner_id NOT IN (SELECT value FROM json_each(?))
+        AND (? IS NULL OR owner_id=?) AND owner_id NOT IN (SELECT value FROM json_each(?))
         AND NOT EXISTS (SELECT 1 FROM command_operations c
           WHERE (c.run_id=workspace_access.owner_id OR c.id=workspace_access.owner_id)
             AND c.state IN ('running','uncertain'))
@@ -6342,7 +6372,7 @@ export class WorkspaceService implements FileTools {
         AND NOT EXISTS (SELECT 1 FROM checkpoint_restores r
           WHERE r.session_id=workspace_access.session_id
             AND json_extract(r.result_json,'$.state') IN ('applying','partial','uncertain'))`)
-      .run(JSON.stringify(excludedRuns));
+      .run(onlyRunId, onlyRunId, JSON.stringify(excludedRuns)).changes;
   }
 
   async readPinnedRun(

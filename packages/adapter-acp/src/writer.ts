@@ -23,6 +23,7 @@ export interface WriteAudit {
 export interface WriterBinding extends Pick<AgentHost, 'invokeTool'> {
   mode?: 'read-only' | 'brokered-write';
   agent: AcpAgent;
+  turnTimeoutMs?: number;
   worktreeRoot: string;
   acquireWriter(root: string): Promise<WriterLease | null>;
   audit(event: WriteAudit): void | Promise<void>;
@@ -79,8 +80,9 @@ export async function acpWriter(
   let sessionId = '',
     cancelled = false,
     uncertain = false;
-  let queue = Promise.resolve(),
-    activeWrites = 0;
+  let queue = Promise.resolve();
+  let auditFailed = false;
+  let hostWritePending = false;
   const seen = new Set<unknown>();
   const receive = async (msg: Record<string, unknown>) => {
     if (msg.method !== 'fs/write_text_file') {
@@ -93,60 +95,55 @@ export async function acpWriter(
     const active =
       peer?.waitingFor === 'session/prompt' && params?.sessionId === sessionId && !seen.has(msg.id);
     seen.add(msg.id);
-    activeWrites++;
-    const operation = queue
-      .then(async () => {
-        let outcome: WriteAudit['outcome'] = 'refused';
-        if (
-          active &&
-          directory &&
-          path &&
-          typeof content === 'string' &&
-          (await plainTarget(directory, root, path).catch(() => false)) &&
-          !cancelled &&
-          !uncertain &&
-          peer?.waitingFor === 'session/prompt'
-        ) {
-          try {
-            const result = await binding.invokeTool({
-              name: 'write_file',
-              args: { path, text: content },
-            });
-            outcome = result.ok ? 'allowed' : 'refused';
-          } catch {
-            uncertain = true;
-            outcome = 'uncertain';
-          }
-        }
+
+    const operation = queue.then(async () => {
+      let outcome: WriteAudit['outcome'] = 'refused';
+      if (
+        active &&
+        directory &&
+        path &&
+        typeof content === 'string' &&
+        (await plainTarget(directory, root, path).catch(() => false)) &&
+        !cancelled &&
+        !uncertain &&
+        !auditFailed &&
+        peer?.waitingFor === 'session/prompt'
+      ) {
+        hostWritePending = true;
         try {
-          await binding.audit({ method: 'fs/write_text_file', outcome, path });
+          const result = await binding.invokeTool({
+            name: 'write_file',
+            args: { path, text: content },
+          });
+          outcome = result.ok ? 'allowed' : 'refused';
         } catch {
           uncertain = true;
-          throw new Error('ACP write audit unavailable');
+          outcome = 'uncertain';
+        } finally {
+          hostWritePending = false;
         }
-        peer?.send(
-          outcome === 'allowed'
-            ? { id: msg.id, result: {} }
-            : { id: msg.id, error: { code: -32000, message: 'Write refused' } },
-        );
-      })
-      .finally(() => {
-        activeWrites--;
-      });
-    queue = operation.catch(() => {
-      uncertain = true;
+      }
+      try {
+        await binding.audit({ method: 'fs/write_text_file', outcome, path });
+      } catch {
+        auditFailed = true;
+        throw new Error('ACP write audit unavailable');
+      }
+      peer?.send(
+        outcome === 'allowed'
+          ? { id: msg.id, result: {} }
+          : { id: msg.id, error: { code: -32000, message: 'Write refused' } },
+      );
     });
+    queue = operation.catch(() => {});
     await operation;
   };
-  const teardown = async (checkExit = false) => {
+  const teardown = async () => {
     const terminationMode = peer ? await peer.close() : 'normal';
-    await queue;
+    if (hostWritePending) uncertain = true;
+    else await queue;
     await directory?.close();
-    if (
-      terminationMode === 'unconfirmed' ||
-      (checkExit && (terminationMode !== 'normal' || !peer?.cleanExit))
-    )
-      uncertain = true;
+    if (terminationMode === 'unconfirmed') uncertain = true;
     if (uncertain) await lease.retainUncertain();
     else await lease.release();
     return terminationMode;
@@ -194,17 +191,20 @@ export async function acpWriter(
       const turn = await connection.request(
         'session/prompt',
         { sessionId, prompt: [{ type: 'text', text: prompt }] },
-        120000,
+        binding.turnTimeoutMs ?? 120_000,
       );
       binding.reportExternalTurn(usage(turn.usage));
-      if (activeWrites) uncertain = true;
       if (turn.stopReason === 'end_turn' && !cancelled) outcome = 'succeeded';
       if (cancelled || turn.stopReason === 'cancelled') outcome = 'cancelled';
     } catch {
-      if (!cancelled || activeWrites) uncertain = true;
-      else outcome = 'cancelled';
+      if (cancelled) outcome = 'cancelled';
     }
-    const terminationMode = await teardown(!cancelled);
+    const terminationMode = await teardown();
+    if (
+      auditFailed ||
+      (outcome === 'succeeded' && (terminationMode !== 'normal' || !connection.cleanExit))
+    )
+      outcome = 'failed';
     return {
       outcome: uncertain ? 'failed' : outcome,
       writeState: uncertain ? 'uncertain' : 'clean',

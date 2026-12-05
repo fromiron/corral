@@ -70,7 +70,8 @@ export class ProofBriefService {
     const config = files.projectTools.latest(projectId);
     const rows = db
       .prepare(
-        `SELECT json_extract(command_json,'$.name') AS name, report_json AS report FROM verifications
+        `SELECT json_extract(command_json,'$.name') AS name, CASE WHEN instr(report_json, 'corralMetrics') > 0
+         THEN report_json ELSE json_set(report_json, '$.output.text', '') END AS report FROM verifications
        WHERE session_id=? AND report_json IS NOT NULL AND json_extract(report_json,'$.state')='completed'
        ORDER BY json_extract(report_json,'$.endedAt') DESC, rowid DESC`,
       )

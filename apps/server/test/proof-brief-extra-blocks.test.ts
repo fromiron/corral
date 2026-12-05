@@ -5,7 +5,7 @@ import type { ProofBriefView, VerificationReport } from '@corral/contracts';
 import { definitionHash, emptyProjection } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { FakeClock, linearCorral } from '@corral/testkit';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import type { WorkspaceService } from '../src/files/service.ts';
 import { ProofBriefService } from '../src/proof-brief/service.ts';
@@ -176,18 +176,17 @@ it('retains only a real diagram node and line from the immutable head', async ()
   ]);
   expect(saved).not.toMatch(/Routing|"app"|passwd/);
 });
-it('pairs observed tree metrics, keeps inline comparisons and marks retained values stale on drift', async () => {
+it('pairs observed tree metrics, ignores self-reported baselines and marks retained values stale on drift', async () => {
   check('old', base, JSON.stringify({ corralMetrics: [{ label: 'Count', value: 3 }] }));
   check(
     'new',
     head,
-    'private raw stdout /home/private/secret\n' +
-      fence('json', {
-        corralMetrics: [
-          { label: 'Count', value: 5 },
-          { label: 'Bytes', before: 20, after: 12, unit: 'B', higherIsBetter: false },
-        ],
-      }),
+    JSON.stringify({
+      corralMetrics: [
+        { label: 'Count', value: 5 },
+        { label: 'Bytes', before: 20, after: 12, unit: 'B', higherIsBetter: false },
+      ],
+    }),
   );
   const observed = await view();
   expect(observed.extraBlocks).toMatchObject([
@@ -196,7 +195,7 @@ it('pairs observed tree metrics, keeps inline comparisons and marks retained val
       provenance: { kind: 'observed', tree: head },
       metrics: [
         { name: 'Count', base: 3, head: 5 },
-        { name: 'Bytes', base: 20, head: 12, unit: 'B' },
+        { name: 'Bytes', base: null, head: 12, unit: 'B' },
       ],
     },
   ]);
@@ -207,7 +206,7 @@ it('pairs observed tree metrics, keeps inline comparisons and marks retained val
       kind: 'metric_compare',
       metrics: [
         { base: 3, head: 5 },
-        { base: 20, head: 12 },
+        { base: null, head: 12 },
       ],
     },
   ]);
@@ -251,7 +250,7 @@ it('keeps the host check and criteria evidence observed alongside a model diagra
 });
 
 it('authenticates the contents of a model claim against the host report', async () => {
-  check('real', head, fence('corral-metrics', { corralMetrics: [{ label: 'Count', after: 4 }] }));
+  check('real', head, JSON.stringify({ corralMetrics: [{ label: 'Count', after: 4 }] }));
   const [record] = (await view()).extraBlocks;
   if (record?.kind !== 'metric_compare') throw new Error('missing host record');
   artifact(
@@ -281,4 +280,45 @@ it('excludes changed targets, incomplete output, ambiguous values and private me
   const brief = await view();
   expect(brief.extraBlocks).toEqual([]);
   expect(JSON.stringify(brief)).not.toContain('/home/private');
+});
+
+it('ignores a metrics fence printed between other check output', async () => {
+  check(
+    'fence',
+    head,
+    [
+      'starting',
+      fence('corral-metrics', { corralMetrics: [{ label: 'latency', value: 123 }] }),
+      'done',
+    ].join('\n'),
+  );
+  expect((await view()).extraBlocks).toEqual([]);
+});
+
+it('only pairs latency with a measurement from the base tree', async () => {
+  check(
+    'head',
+    head,
+    JSON.stringify({ corralMetrics: [{ label: 'latency', before: 999, after: 10 }] }),
+  );
+  const block = { kind: 'metric_compare', provenance: { kind: 'observed', tree: head } };
+  expect((await view()).extraBlocks).toMatchObject([
+    { ...block, metrics: [{ name: 'latency', base: null, head: 10 }] },
+  ]);
+  check('base', base, JSON.stringify({ corralMetrics: [{ label: 'latency', value: 27 }] }));
+  expect((await view()).extraBlocks).toMatchObject([
+    { ...block, metrics: [{ name: 'latency', base: 27, head: 10 }] },
+  ]);
+});
+
+it('keeps non-metric verification logs out of the reports parsed by the brief', async () => {
+  const log = 'verbose check message '.repeat(1024);
+  check('plain', head, log);
+  const parse = vi.spyOn(JSON, 'parse');
+  try {
+    expect((await view()).checksCompare.rows).toHaveLength(1);
+    expect(parse.mock.calls.some(([input]) => input.includes(log))).toBe(false);
+  } finally {
+    parse.mockRestore();
+  }
 });

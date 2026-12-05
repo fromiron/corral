@@ -2105,6 +2105,11 @@ export class Coordinator {
         });
       Object.assign(role, override);
     }
+    if (!this.admitExternalRoles && planned.definition.roles.some((role) => role.externalAgentId))
+      return refuse({
+        code: 'CAPABILITY_DENIED',
+        message: 'External agent admission is unavailable',
+      });
     const externalAccess = this.admitExternalRoles?.(
       planned.definition.roles,
       request.sessionId,

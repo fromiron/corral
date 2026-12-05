@@ -95,7 +95,18 @@ export function inspectConfig(root: string | null): ConfigInspection {
       );
       for (const entry of entries) {
         const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-        if (entry.isDirectory()) {
+        const collection = path === 'crews' || path === 'skills';
+        if (!prefix && !collection && path !== 'checks.json' && path !== 'scenarios.json') {
+          if (
+            entry.isFile() &&
+            !/^(?:corral\.db|server\.lock\.db|config\.json(?:$|\.)|run-modes\.json(?:$|\.)|workspace-id$)/.test(
+              path,
+            )
+          )
+            view.notLoaded.push({ path });
+          continue;
+        }
+        if (entry.isDirectory() && (prefix || collection)) {
           if (path.length > 500) throw new Error('Path too long');
           walk(path);
           continue;
@@ -103,9 +114,10 @@ export function inspectConfig(root: string | null): ConfigInspection {
         if (++count > 200) throw new Error('More than 200 files');
         const kind = kindOf(path);
         try {
-          if (kind === 'unknown' && entry.isFile()) view.notLoaded.push({ path });
+          if (kind === 'unknown' && !collection && entry.isFile()) view.notLoaded.push({ path });
           const full = scopedPath(root, `.corral/${path}`);
           const info = lstatSync(full);
+          if (collection) throw new PathError('Expected a directory');
           if (!info.isFile() || info.size > fileLimit)
             throw new PathError('Expected regular file up to 512 KiB');
           if (kind === 'unknown') continue;

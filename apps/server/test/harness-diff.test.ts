@@ -90,6 +90,7 @@ test('eval fixtures start unrun, reject traversal, symlinked parents and duplica
     expect(() => saveEval(root, fixture)).toThrow();
     rmSync(join(root, '.corral/evals'));
     saveEval(root, fixture);
+    writeFileSync(join(root, '.corral/evals/corrupt.json'), '{');
     expect(listEvals(root)).toEqual([fixture]);
     expect(() => saveEval(root, fixture)).toThrow();
   } finally {

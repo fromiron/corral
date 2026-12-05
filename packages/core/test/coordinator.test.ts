@@ -704,3 +704,12 @@ describe('Coordinator: steering with text attachments', () => {
     expect(late.error?.code).toBe('TARGET_TERMINAL');
   });
 });
+
+it('refuses an effective external role without host admission', async () => {
+  const request = startRequest(['writer']);
+  request.definition.roles[0]!.externalAgentId = 'external';
+  expect(await setup().startRun(request)).toMatchObject({
+    runId: null,
+    receipt: { error: { code: 'CAPABILITY_DENIED' } },
+  });
+});

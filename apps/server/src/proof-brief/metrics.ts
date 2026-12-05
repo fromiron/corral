@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { MetricCompareBlock, ProofProvenance, VerificationReport } from '@corral/contracts';
 import { z } from 'zod';
 import { MAX_EXTRA_BLOCKS, proofLabel } from './extra-block.ts';
-import { fencedJson, parseJson } from './fences.ts';
+import { parseJson } from './fences.ts';
 
 const Metric = z
   .strictObject({
@@ -26,16 +26,15 @@ export function reportMetrics(report: VerificationReport) {
     !report.output.text.includes('corralMetrics')
   )
     return [];
-  const text = report.output.text;
-  for (const input of [parseJson(text), ...fencedJson(text, ['json', 'corral-metrics'])]) {
-    const result = Payload.safeParse(input);
-    if (!result.success) continue;
-    const metrics = result.data.corralMetrics;
-    if (metrics.some((m) => proofLabel(m.label) !== m.label || proofLabel(m.unit) !== m.unit))
-      continue;
-    if (new Set(metrics.map((m) => m.label)).size === metrics.length) return metrics;
-  }
-  return [];
+  const result = Payload.safeParse(parseJson(report.output.text.trim()));
+  if (!result.success) return [];
+  const metrics = result.data.corralMetrics;
+  if (
+    metrics.some((m) => proofLabel(m.label) !== m.label || proofLabel(m.unit) !== m.unit) ||
+    new Set(metrics.map((m) => m.label)).size !== metrics.length
+  )
+    return [];
+  return metrics.filter((m) => m.value !== undefined || m.after !== undefined);
 }
 
 type Sample = { report: VerificationReport; name: string; measurements: Measurement[] };
@@ -59,31 +58,20 @@ export function metricRecords(
     const { report } = measured;
     const baseOnly = measured === base && baseTree !== headTree;
     const metrics: MetricCompareBlock['metrics'] = [];
-    const baseline = new Map(
-      base?.measurements.filter((m) => m.value !== undefined).map((m) => [m.label, m]),
-    );
+    const baseline = new Map(base?.measurements.map((m) => [m.label, m]));
     for (const m of measured.measurements) {
       const prior = baseline.get(m.label);
       const paired = prior?.unit === m.unit;
       if (paired) baseline.delete(m.label);
-      if (m.value === undefined) {
-        metrics.push({
-          name: m.label,
-          unit: m.unit,
-          base: m.before ?? null,
-          head: m.after ?? null,
-        });
-      } else {
-        metrics.push({
-          name: m.label,
-          unit: m.unit,
-          base: paired ? (prior.value ?? null) : null,
-          head: baseOnly ? null : m.value,
-        });
-      }
+      metrics.push({
+        name: m.label,
+        unit: m.unit,
+        base: paired ? (prior.value ?? prior.after ?? null) : null,
+        head: baseOnly ? null : (m.value ?? m.after ?? null),
+      });
     }
     for (const m of baseline.values()) {
-      metrics.push({ name: m.label, unit: m.unit, base: m.value ?? null, head: null });
+      metrics.push({ name: m.label, unit: m.unit, base: m.value ?? m.after ?? null, head: null });
     }
     const sourceId =
       base && base !== measured

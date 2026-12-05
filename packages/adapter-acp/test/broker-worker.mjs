@@ -56,6 +56,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (mode === 'wait') setInterval(() => {}, 60000);
   } else if (msg.id === next) {
     if (Boolean(msg.error) === current.allow) process.exit(6);
+    if (mode === 'exit-after-write') process.exit(7);
     advance();
   } else process.exit(5);
 }

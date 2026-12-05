@@ -92,3 +92,43 @@ test('proof reads the recorded public projection from SQLite and preserves prove
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform === 'win32')('a timed out check stops its grandchildren', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cli-timeout-'));
+  try {
+    mkdirSync(join(root, '.corral'));
+    const grandchild =
+      "const fs = require('node:fs'); fs.writeFileSync('started',''); setTimeout(()=>fs.writeFileSync('survived',''),1500)";
+    const parent =
+      "require('node:child_process').spawn(process.execPath,['-e',process.argv[1]],{stdio:'ignore'})";
+    writeFileSync(
+      join(root, '.corral/checks.json'),
+      JSON.stringify([
+        {
+          id: 'slow',
+          name: 'Slow',
+          timeoutMs: 1000,
+          argv: [process.execPath, '-e', parent, grandchild],
+        },
+      ]),
+    );
+    const lines: string[] = [];
+    const io = {
+      cwd: root,
+      signal: new AbortController().signal,
+      write: (line: string) => lines.push(line),
+    };
+    expect(await runCli(['config', 'inspect', '.', '--json'], io)).toBe(0);
+    expect(
+      await runCli(
+        ['verify', '.', '--check', 'slow', '--trust-hash', JSON.parse(lines[0]!).diskHash],
+        io,
+      ),
+    ).not.toBe(0);
+    expect(existsSync(join(root, 'started'))).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(existsSync(join(root, 'survived'))).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

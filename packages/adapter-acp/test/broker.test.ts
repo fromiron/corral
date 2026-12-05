@@ -147,15 +147,17 @@ it('refuses the second writer before checking or launching its command', async (
   });
   expect(lease.release).toHaveBeenCalledOnce();
 });
-it('retains the lease after a disconnect with a write awaiting acknowledgment', async () => {
-  const { config, lease } = binding('crash');
+it('releases the lease after an agent exits with a confirmed host write', async () => {
+  const { config, lease } = binding('exit-after-write');
   const session = await acpWriter(config, JSON.stringify([{ path: 'result.txt', allow: true }]));
   expect(await session.waitForSettlement()).toMatchObject({
     outcome: 'failed',
-    writeState: 'uncertain',
+    writeState: 'clean',
   });
-  expect(lease.release).not.toHaveBeenCalled();
-  expect(lease.retainUncertain).toHaveBeenCalledOnce();
+  expect(await readFile(join(root, 'result.txt'), 'utf8')).toBe('new text');
+  expect(lease.release).toHaveBeenCalledOnce();
+  const next = await acpWriter({ ...config, agent: agent('ok') }, '[]');
+  expect(await next.waitForSettlement()).toMatchObject({ outcome: 'succeeded' });
 });
 it('retains the lease when cancellation cannot confirm group termination', async () => {
   const { config, lease } = binding('wait');
@@ -223,5 +225,44 @@ it('keeps a lost broker response uncertain even if the agent ends its turn norma
   });
   expect(config.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'uncertain' }));
   expect(lease.retainUncertain).toHaveBeenCalledOnce();
+  expect(lease.release).not.toHaveBeenCalled();
+});
+
+it('releases a timed-out writer after confirming termination', async () => {
+  const { config, lease } = binding('wait');
+  const session = await acpWriter({ ...config, turnTimeoutMs: 50 }, '[]');
+  try {
+    expect(await session.waitForSettlement()).toMatchObject({
+      outcome: 'failed',
+      writeState: 'clean',
+    });
+    expect(lease.release).toHaveBeenCalledOnce();
+  } finally {
+    await session.cancel();
+  }
+});
+
+it('retains the lease when a disconnected turn still has an unconfirmed host write', async () => {
+  const { config, lease } = binding('wait');
+  let acknowledge!: (reply: ToolOutcome) => void;
+  const reply = new Promise<ToolOutcome>((resolve) => {
+    acknowledge = resolve;
+  });
+  config.invokeTool.mockImplementation(() => reply);
+  const session = await acpWriter(
+    { ...config, turnTimeoutMs: 500 },
+    JSON.stringify([{ path: 'result.txt', allow: true }]),
+  );
+  try {
+    await vi.waitFor(() => expect(config.invokeTool).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(lease.retainUncertain).toHaveBeenCalledOnce(), { timeout: 3000 });
+    expect(await session.waitForSettlement()).toMatchObject({
+      outcome: 'failed',
+      writeState: 'uncertain',
+    });
+  } finally {
+    acknowledge({ ok: true, toolCallId: 'late', result: {} });
+    await session.waitForSettlement();
+  }
   expect(lease.release).not.toHaveBeenCalled();
 });

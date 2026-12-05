@@ -88,14 +88,29 @@ export async function headless(args: string[], options: Options, io: CliIO) {
   const check = view.commands.find((c) => c.id === options.check);
   if (!check) throw new CliError('Unknown check ID.');
   return new Promise<number>((done, reject) => {
+    if (io.signal.aborted) throw new CliError('Check was cancelled.');
+    const grouped = process.platform !== 'win32';
     const child = spawn(check.argv[0]!, check.argv.slice(1), {
       cwd: root,
       stdio: 'inherit',
-      timeout: check.timeoutMs,
-      killSignal: 'SIGKILL',
-      signal: io.signal,
+      detached: grouped,
     });
     child.on('error', () => reject(new CliError('Check could not be started or was cancelled.')));
-    child.once('close', (code) => done(code ?? 1));
+    const stop = () => {
+      if (!child.pid) return;
+      try {
+        process.kill(grouped ? -child.pid : child.pid, 'SIGKILL');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+          reject(new CliError('Check termination failed.'));
+      }
+    };
+    const timeout = setTimeout(stop, check.timeoutMs);
+    io.signal.addEventListener('abort', stop, { once: true });
+    child.once('close', (code) => {
+      clearTimeout(timeout);
+      io.signal.removeEventListener('abort', stop);
+      done(io.signal.aborted ? 1 : (code ?? 1));
+    });
   });
 }

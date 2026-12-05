@@ -86,7 +86,8 @@ test('oversized definitions stay invalid and a tree beyond the file limit cannot
   mkdirSync(folder);
   writeFileSync(join(folder, 'checks.json'), Buffer.alloc(512 * 1024 + 1));
   expect(inspectConfig(root).invalid.map((i) => i.path)).toEqual(['checks.json']);
-  for (let i = 0; i < 200; i++) writeFileSync(join(folder, 'extra-' + i), '');
+  mkdirSync(join(folder, 'crews'));
+  for (let i = 0; i < 200; i++) writeFileSync(join(folder, 'crews', i + '.json'), '{}');
   expect(inspectConfig(root)).toMatchObject({ state: 'unreadable', diskHash: null });
 });
 test('a shared scenario requires reviewed launch and refuses a changed capture at the same revision', () => {
@@ -132,4 +133,21 @@ test('a shared scenario requires reviewed launch and refuses a changed capture a
   } finally {
     db.close();
   }
+});
+
+test('private runtime data does not affect shared config inspection', () => {
+  mkdirSync(folder);
+  writeFileSync(
+    join(folder, 'checks.json'),
+    JSON.stringify([{ id: 'test', name: 'Test', argv: ['pwd'], timeoutMs: 1000 }]),
+  );
+  const shared = inspectConfig(root);
+  expect(shared.commands.map((c) => c.id)).toEqual(['test']);
+  writeFileSync(join(folder, 'corral.db'), Buffer.alloc(650 * 1024));
+  for (const name of ['harness', 'acp', 'evals']) {
+    mkdirSync(join(folder, name));
+    writeFileSync(join(folder, name, 'private'), '');
+  }
+  for (let i = 0; i < 205; i++) writeFileSync(join(folder, 'evals', i + '.json'), '{}');
+  expect(inspectConfig(root)).toEqual(shared);
 });

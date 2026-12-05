@@ -3,7 +3,7 @@ import { linkSync, lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSync 
 import { dirname, join } from 'node:path';
 import { RegressionEval } from '@corral/contracts';
 import { decodeText, readBytes, scopedPath } from '../repo-config/paths.ts';
-import { conflict, FeatureError } from '../repo-config/routes.ts';
+import { conflict } from '../repo-config/routes.ts';
 export function saveEval(root: string, raw: RegressionEval) {
   const data = RegressionEval.parse(raw);
   const file = scopedPath(root, `.corral/evals/${data.id}.json`);
@@ -27,14 +27,13 @@ export function listEvals(root: string): RegressionEval[] {
   return readdirSync(dir)
     .filter((name) => name.endsWith('.json'))
     .sort()
-    .map((name) => {
+    .flatMap((name) => {
       try {
         const path = scopedPath(root, `.corral/evals/${name}`);
         const data = RegressionEval.parse(JSON.parse(decodeText(readBytes(path))));
-        if (name !== `${data.id}.json`) throw new Error();
-        return data;
+        return name === `${data.id}.json` ? [data] : [];
       } catch {
-        throw new FeatureError(400, 'SCHEMA_INVALID', 'Invalid regression eval file');
+        return [];
       }
     });
 }

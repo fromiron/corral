@@ -2,6 +2,7 @@ import {
   appendFileSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   unlinkSync,
   writeFileSync,
@@ -9,6 +10,7 @@ import {
 import { join, resolve } from 'node:path';
 import { acpWriter, codexReviewer, resolveAcpExecutable } from '@corral/adapter-acp';
 import type { AgentAdapter, AgentRole, CommandError } from '@corral/contracts';
+import { ToolRefusal } from '@corral/core';
 import type { WorkspaceService } from '../files/service.ts';
 import { FeatureError } from '../repo-config/routes.ts';
 import { type AgentRegistry, requiresWriter } from './service.ts';
@@ -70,11 +72,22 @@ export function externalAgentBinder(
       if (!requiresWriter(input.role)) {
         const executable = await resolveAcpExecutable(command);
         if (!executable) throw denied('Registered ACP executable is unavailable');
+        const snapshot = await files
+          .reviewSnapshot(input.runId, root ? undefined : [])
+          .catch((error) => {
+            if (
+              error instanceof ToolRefusal &&
+              error.code === 'LIMIT_REACHED' &&
+              error.message.startsWith('ACP snapshot')
+            )
+              throw error;
+            throw denied('Fixed review snapshot unavailable');
+          });
         return codexReviewer({
           roleId: input.role.id,
           command: executable,
           args,
-          snapshot: () => files.reviewSnapshot(input.runId, root ? undefined : []),
+          snapshot: async () => snapshot,
         }).start(input, host);
       }
       if (!root || !agent.writeCheckPassed || !files.ownedWorktree(input.runId))
@@ -157,5 +170,11 @@ export function externalAgentBinder(
       return { cancel: session.cancel, waitForSettlement: () => settlement };
     },
   };
-  return { admit, adapter, protectedRuns: () => readdirSync(leases) };
+  const protectedRuns = () => readdirSync(leases);
+  function reconcileUncertainWriter(runId: string) {
+    if (!protectedRuns().includes(runId)) throw denied('No ACP writer marker for this run');
+    const marker = join(leases, runId);
+    files.reconcileUncertainWriter(runId, readFileSync(marker, 'utf8'), () => unlinkSync(marker));
+  }
+  return { admit, adapter, protectedRuns, reconcileUncertainWriter };
 }
