@@ -764,6 +764,12 @@ const delivered = (
     : {}),
 });
 
+const namedCriterion = (given: unknown): { criterionId?: string } => {
+  const text =
+    typeof given === 'string' || typeof given === 'number' ? String(given).trim().slice(0, 40) : '';
+  return text ? { criterionId: text } : {};
+};
+
 function advisorRuntime(plans: Readonly<Record<string, AdvisorPlan>>): AdvisorRuntime {
   return {
     schedule: advisorSchedule(plans),
@@ -4146,7 +4152,7 @@ export class Coordinator {
         targetExecutionId: review?.request.targetExecutionId ?? input.executionId,
         severity: proposal.args.severity,
         note: proposal.args.note,
-        ...(proposal.args.criterion === undefined ? {} : { criterionId: proposal.args.criterion }),
+        ...namedCriterion(proposal.args.criterion),
       },
     });
     return command.success && command.data.type === 'submit_advice'

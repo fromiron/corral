@@ -595,13 +595,20 @@ describe('advice', () => {
     ).toEqual(['c1', 'c9', null]);
   });
 
-  it('a criterion that is not a number of the list is a malformed call, like a wrong severity', async () => {
+  it('a criterion that is no number, or not text at all, never costs the advice', async () => {
     const s = adviseOnce([
-      { severity: 'concern', note: 'About the second one.', criterion: 'the second' },
+      { severity: 'blocker', note: 'Stop: wrong repo.', criterion: 2 as unknown as string },
+      { severity: 'concern', note: 'No list given.', criterion: { no: 2 } as unknown as string },
+      { severity: 'concern', note: 'Named in words.', criterion: ` the second ${'x'.repeat(60)}` },
     ]);
     await s.ended();
-    expect(advice(s)).toEqual([{ error: 'SCHEMA_INVALID' }]);
-    expect(s.events().some((e) => e.type.startsWith('advice.'))).toBe(false);
+    expect(fates(s)).not.toContain('SCHEMA_INVALID');
+    const admitted = s.events().flatMap((e) => (e.type === 'advice.admitted' ? [e.payload] : []));
+    expect(admitted.map((payload) => payload.criterion?.criterionId)).toEqual([
+      '2',
+      undefined,
+      `the second ${'x'.repeat(29)}`,
+    ]);
   });
 
   it('a blocker interrupts a target that can be cut', async () => {
@@ -1631,7 +1638,7 @@ describe('the advisor’s tools', () => {
     expect(decide('advise', { severity: 'nit', note: 'x', criterion: 'c2' })).not.toBe(
       'SCHEMA_INVALID',
     );
-    expect(decide('advise', { severity: 'nit', note: 'x', criterion: 'general' })).toBe(
+    expect(decide('advise', { severity: 'nit', note: 'x', criterion: 'general' })).not.toBe(
       'SCHEMA_INVALID',
     );
     expect(decide('advise', { severity: 'nit', note: 'x', targetExecutionId: 'exec_1' })).toBe(

@@ -699,11 +699,6 @@ const roleAllowlist: Gate<ToolGateView> = {
         // The target and the command id are the Coordinator's, never the model's.
         if (Object.keys(args).some((key) => !['severity', 'note', 'criterion'].includes(key)))
           return refuse('SCHEMA_INVALID', 'advice takes a severity, a note and a criterion');
-        if (
-          args.criterion !== undefined &&
-          (typeof args.criterion !== 'string' || !/^c[1-9]\d?$/.test(args.criterion))
-        )
-          return refuse('SCHEMA_INVALID', 'criterion is c1, c2, … as the criteria were listed');
         if (!['nit', 'concern', 'blocker'].includes(String(args.severity)))
           return refuse('SCHEMA_INVALID', 'severity is nit, concern or blocker');
         if (typeof args.note !== 'string' || !args.note.trim() || args.note.length > 1000)

@@ -43,7 +43,7 @@ export const SteerCommand = z.strictObject({
 export type SteerCommand = z.infer<typeof SteerCommand>;
 
 export const AdviceSeverity = z.enum(['nit', 'concern', 'blocker']);
-export const AdviceCriterionId = z.string().regex(/^c[1-9]\d?$/);
+export const AdviceCriterionId = z.string().min(1).max(40);
 export type AdviceSeverity = z.infer<typeof AdviceSeverity>;
 
 /** Sent only by an advisor execution's `advise` tool, never by a person's screen. */

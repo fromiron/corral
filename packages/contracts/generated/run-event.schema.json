@@ -9142,7 +9142,8 @@
                   "properties": {
                     "criterionId": {
                       "type": "string",
-                      "pattern": "^c[1-9]\\d?$"
+                      "minLength": 1,
+                      "maxLength": 40
                     },
                     "criteriaVersionId": {
                       "type": "string",
@@ -9205,7 +9206,8 @@
                   "properties": {
                     "criterionId": {
                       "type": "string",
-                      "pattern": "^c[1-9]\\d?$"
+                      "minLength": 1,
+                      "maxLength": 40
                     },
                     "criteriaVersionId": {
                       "type": "string",

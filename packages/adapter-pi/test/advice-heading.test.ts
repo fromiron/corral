@@ -81,7 +81,13 @@ describe('an advice as the target reads it', () => {
   it('a 300-character advisor name passes both workers’ frame checks', () => {
     const from = adviceSender('R'.repeat(300));
     for (const type of ['directive', 'interrupt'] as const) {
-      const frame = { type, executionId: 'exec_1', ...advice(from) };
+      const named = advice(from);
+      const frame = {
+        type,
+        executionId: 'exec_1',
+        ...named,
+        advice: { ...named.advice, criterionId: 'c2' },
+      };
       expect(
         HostFrame.safeParse({ ...frame, protocolVersion: LEGACY_PROTOCOL_VERSION }).success,
       ).toBe(true);

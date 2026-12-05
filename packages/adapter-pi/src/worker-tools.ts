@@ -210,7 +210,7 @@ export function parametersOf(
             Type.Literal('blocker'),
           ]),
           note: Type.String({ minLength: 1, maxLength: 1000 }),
-          criterion: Type.Optional(Type.String({ pattern: '^c[1-9][0-9]?$' })),
+          criterion: Type.Optional(Type.String()),
         },
         { additionalProperties: false },
       );

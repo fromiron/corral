@@ -289,7 +289,13 @@ const directive = {
   text: Text,
   origin: DirectiveOrigin,
   /** An advice's severity and the advisor role's name, for its heading. */
-  advice: z.strictObject({ severity: AdviceSeverity, from: z.string().min(1).max(200) }).optional(),
+  advice: z
+    .strictObject({
+      severity: AdviceSeverity,
+      from: z.string().min(1).max(200),
+      criterionId: z.string().min(1).max(40).optional(),
+    })
+    .optional(),
 };
 
 export const HostFrame = z.discriminatedUnion('type', [
