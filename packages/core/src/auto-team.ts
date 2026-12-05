@@ -451,19 +451,6 @@ export function withSessionAdvisor(
   };
 }
 
-export function withSessionHarness(
-  definition: CorralDefinition,
-  harness: HarnessBindingRef,
-): CorralDefinition {
-  const advisors = advisorRoleIds(definition);
-  return {
-    ...definition,
-    roles: definition.roles.map((role) =>
-      role.harness || advisors.has(role.id) ? role : { ...role, harness: { ...harness } },
-    ),
-  };
-}
-
 export function withRouteAdvisor(
   definition: CorralDefinition,
   advisor: SessionAdvisorChoice,

@@ -4476,6 +4476,10 @@ export class WorkspaceService implements FileTools {
     return { mode: 'direct' };
   }
 
+  sessionTrusted(sessionId: string): boolean {
+    return !!this.bindingOfSession(sessionId)?.trusted;
+  }
+
   private bindingOfSession(sessionId: string): BindingRow | null {
     const session = this.db
       .prepare('SELECT project_id FROM work_sessions WHERE id=?')

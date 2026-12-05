@@ -113,7 +113,7 @@ it('owned preview calls use Coordinator effects and cannot request code or uploa
   );
 });
 
-it('a team flow started under a session work style gives it to every role without its own, and to no Outrider or simulated run', () => {
+it('a team flow started under a session work style gives it only to a role that holds a command or preview tool and no work style of its own', () => {
   const session = { profileId: 'session-default', revision: 3 };
   const own = { profileId: 'writing', revision: 1 };
   const resolve = vi.fn((binding?: { profileId: string; revision: number }) => ({
@@ -129,12 +129,15 @@ it('a team flow started under a session work style gives it to every role withou
   }));
   const clock = new FakeClock();
   const store = new InMemoryRunStore();
+  const inner = linearCorral(['inner'], 'inner');
+  inner.roles[0]?.allowedWorkTools.push('preview_action');
   const coordinator = new Coordinator({
     clock,
     timers: clock,
     ids: new SequentialIdFactory(),
     store,
     harnesses: { resolve },
+    corrals: { getDefinition: (id, revision) => (id === 'inner' && revision === 1 ? inner : null) },
     agents: {
       start: async () => ({
         cancel: async () => {},
@@ -144,29 +147,63 @@ it('a team flow started under a session work style gives it to every role withou
     models: {
       resolve: (profile) => ({
         ok: true,
-        snapshot: { profile, provider: 'openai-codex', modelId: 'gpt-6-luna', auth: 'oauth' },
+        snapshot: {
+          profile,
+          provider: 'openai-codex',
+          modelId: 'gpt-6-luna',
+          auth: 'oauth',
+          ...(profile === 'model-sealed' ? { workerIsolation: 'linux-bwrap' as const } : {}),
+        },
       }),
     },
   });
   const team = () => {
-    const definition = withSessionAdvisor(linearCorral(['builder', 'breaker']), {
-      modelProfile: 'model-a',
+    const definition = withSessionAdvisor(
+      linearCorral(['builder', 'breaker', 'reader', 'sealed']),
+      { modelProfile: 'model-a' },
+    );
+    const role = (id: string) => definition.roles.find((candidate) => candidate.id === id);
+    for (const id of ['builder_role', 'breaker_role', 'sealed_role'])
+      role(id)?.allowedWorkTools.push('run_command');
+    Object.assign(role('breaker_role') ?? {}, { harness: own });
+    Object.assign(role('sealed_role') ?? {}, { modelProfile: 'model-sealed' });
+    const last = definition.nodes.find((node) => node.type === 'output');
+    const toOutput = definition.controlEdges.find((edge) => edge.target === last?.id);
+    if (last?.type !== 'output' || !toOutput) throw new Error('expected an output');
+    definition.nodes.push({
+      id: 'T',
+      type: 'team',
+      label: 'T',
+      source: { kind: 'reference', corralId: 'inner', definitionRevision: 1 },
+      inputBindings: [{ kind: 'task_output', name: 'previous', sourceNodeId: 'sealed' }],
     });
-    const kept = definition.roles.find((role) => role.id === 'breaker_role');
-    if (kept) kept.harness = own;
+    Object.assign(toOutput, { target: 'T', targetPort: 'enter' });
+    definition.controlEdges.push({
+      id: 'to_output',
+      source: 'T',
+      sourcePort: 'next',
+      target: last.id,
+      targetPort: 'in',
+    });
+    last.inputBindings = [{ kind: 'task_output', name: 'previous', sourceNodeId: 'T' }];
     return definition;
   };
-  const start = (commandId: string, mode: 'mock' | 'live', sessionHarness = session) =>
-    coordinator.startRun(
-      { schemaVersion: '0.1', commandId, definition: team(), mode },
+  const start = (commandId: string, mode: 'mock' | 'live', scope?: 'review_only') => {
+    const definition = team();
+    if (scope) definition.input.taskScope = scope;
+    return coordinator.startRun(
+      { schemaVersion: '0.1', commandId, definition, mode },
       undefined,
       undefined,
-      { sessionHarness },
+      {
+        sessionHarness: session,
+      },
     );
+  };
   const pinned = (runId: string | null) =>
     Object.fromEntries(
       (store.getRun(runId ?? '')?.snapshot.definition.roles ?? []).map((role) => [
-        role.id,
+        role.id.replace(/^.*inner_role$/, 'inner_role'),
         role.harness ?? null,
       ]),
     );
@@ -175,13 +212,16 @@ it('a team flow started under a session work style gives it to every role withou
   expect(pinned(live.runId)).toEqual({
     builder_role: session,
     breaker_role: own,
+    reader_role: null,
+    sealed_role: null,
+    inner_role: session,
     session_advisor: null,
   });
-  const mock = start('flow_mock', 'mock');
-  expect(pinned(mock.runId)).toEqual({
-    builder_role: null,
-    breaker_role: own,
-    session_advisor: null,
+  const none = { builder_role: null, breaker_role: own, reader_role: null, sealed_role: null };
+  expect(pinned(start('flow_mock', 'mock').runId)).toMatchObject({ ...none, inner_role: null });
+  expect(pinned(start('flow_review', 'live', 'review_only').runId)).toMatchObject({
+    ...none,
+    inner_role: null,
   });
   expect(start('flow_live', 'live').runId).toBe(live.runId);
 });

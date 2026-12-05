@@ -1603,7 +1603,10 @@ async function createCorralServer(
   );
   const flowHarness = (sessionId: string | undefined, mode: 'mock' | 'live' | undefined) => ({
     sessionHarness:
-      mode === 'live' && sessionId && files.sessionFiles(sessionId).mode !== 'none'
+      mode === 'live' &&
+      sessionId &&
+      files.sessionFiles(sessionId).mode !== 'none' &&
+      files.sessionTrusted(sessionId)
         ? harnesses.sessionDefault()
         : null,
   });

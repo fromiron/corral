@@ -137,7 +137,7 @@ import {
   onModelFinished,
   onReviewEnded,
 } from './advisor/service.ts';
-import { advisorRole } from './advisor/tools.ts';
+import { advisorRole, advisorRoleIds } from './advisor/tools.ts';
 import {
   canReadArtifactBody,
   canReleaseArtifactBodies,
@@ -150,7 +150,7 @@ import {
   textAttachmentSource,
   validTextAttachments,
 } from './attachments.ts';
-import { type AutoStart, autoDefinition, withSessionHarness } from './auto-team.ts';
+import { type AutoStart, autoDefinition } from './auto-team.ts';
 import { canonicalJson } from './canonical-json.ts';
 import { BuiltInCheckRunner, CHECK_ROLE_ID, CHECKS_INPUT, checkRole } from './check-runner.ts';
 import type { AdvisorPlan, CompiledPlan } from './compiler/index.ts';
@@ -228,6 +228,12 @@ const RUNTIME = { kind: 'runtime', id: 'coordinator' } as const;
 const START_SCOPE = '*';
 /** Recorded with every allowed tool call: role allowlists plus argument checks. */
 const TOOL_POLICY_VERSION = 'role-allowlist@1';
+
+const SESSION_POLICY_TOOLS: ReadonlySet<string> = new Set([
+  'run_command',
+  'preview_app',
+  'preview_action',
+]);
 
 function needsHarness(role: AgentRole): boolean {
   return role.harness !== undefined || role.skills !== undefined || Boolean(role.mcpTools?.length);
@@ -1911,10 +1917,6 @@ export class Coordinator {
         input: forkSource.snapshot.definition.input,
       };
     }
-    if (sessionHarness && request.mode === 'live') {
-      const flow = CorralDefinition.safeParse(resolved.definition);
-      if (flow.success) resolved.definition = withSessionHarness(flow.data, sessionHarness);
-    }
     const meeting = 'meeting' in request ? request.meeting : undefined;
     let meetingContext: RuntimeCheckpointState | undefined;
     if (meeting) {
@@ -2195,6 +2197,19 @@ export class Coordinator {
           code: 'CAPABILITY_DENIED',
           message: `observer role ${role.id} cannot select skills`,
         });
+    }
+    if (sessionHarness && request.mode === 'live') {
+      const outriders = advisorRoleIds(planned.definition);
+      for (const role of planned.definition.roles)
+        if (
+          !role.harness &&
+          !outriders.has(role.id) &&
+          role.allowedWorkTools.some((tool) => SESSION_POLICY_TOOLS.has(tool)) &&
+          ![role.modelProfile, ...upperModelsOf(planned.plan, planned.definition, role.id)].some(
+            (profile) => models[profile]?.workerIsolation,
+          )
+        )
+          role.harness = { ...sessionHarness };
     }
     for (const role of planned.definition.roles) {
       if (!needsHarness(role)) continue;
