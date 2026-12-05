@@ -1,3 +1,4 @@
+import { ACP_PRESETS } from '@corral/adapter-acp';
 import {
   ExternalAgent,
   type ExternalAgentList,
@@ -8,11 +9,43 @@ import type { Db } from '@corral/storage-sqlite';
 import { conflict, FeatureError, missing } from '../repo-config/routes.ts';
 import { type AgentProber, probeAgent } from './probe.ts';
 
-const presets: ExternalAgentList['presets'] = [
-  { preset: 'codex-acp', name: 'Codex ACP', command: ['codex-acp'] },
-  { preset: 'claude-code-acp', name: 'Claude Code ACP', command: ['claude-agent-acp'] },
-  { preset: 'agy-acp', name: 'Antigravity ACP', command: ['agy', 'acp'] },
-];
+export type ExternalWriteCheck = (
+  agentId: string,
+  command: readonly string[],
+) => ExternalAgent['writeCheckPassed'];
+
+const names = {
+  'codex-acp': 'Codex ACP',
+  'claude-code-acp': 'Claude Code ACP',
+  'agy-acp': 'Antigravity ACP',
+};
+const presets: ExternalAgentList['presets'] = (
+  Object.keys(ACP_PRESETS) as (keyof typeof ACP_PRESETS)[]
+).map((preset) => {
+  const { command, args } = ACP_PRESETS[preset];
+  return { preset, name: names[preset], command: [command, ...(args ?? [])] };
+});
+type BindingRole = {
+  externalAgentId?: string;
+  allowedWorkTools: readonly string[];
+  outputContract?: string;
+};
+export function requiresWriter(role: BindingRole) {
+  return (
+    (role.outputContract !== undefined && role.outputContract !== 'review') ||
+    role.allowedWorkTools.some((t) =>
+      [
+        'write_file',
+        'delete_file',
+        'move_file',
+        'run_command',
+        'write',
+        'edit',
+        'edit_hashline',
+      ].includes(t),
+    )
+  );
+}
 const unchecked = {
   accessLevel: 'read_only',
   probeState: 'not_checked',
@@ -26,7 +59,15 @@ export class AgentRegistry {
   private readonly id: () => string;
   private readonly now: () => string;
   private readonly probe: AgentProber;
-  constructor(db: Db, id: () => string, now: () => string, probe: AgentProber = probeAgent) {
+  private readonly writeCheck?: ExternalWriteCheck;
+  constructor(
+    db: Db,
+    id: () => string,
+    now: () => string,
+    probe: AgentProber = probeAgent,
+    writeCheck?: ExternalWriteCheck,
+  ) {
+    this.writeCheck = writeCheck;
     this.db = db;
     this.id = id;
     this.now = now;
@@ -49,10 +90,7 @@ export class AgentRegistry {
     if (!row) throw missing('No such external agent');
     return ExternalAgent.parse(JSON.parse(row.agent_json));
   }
-  admit(
-    role: { externalAgentId?: string; allowedWorkTools: readonly string[] },
-    requireReady: boolean,
-  ) {
+  admit(role: BindingRole, requireReady: boolean) {
     if (!role.externalAgentId) return null;
     const agent = this.get(role.externalAgentId);
     if (requireReady && agent.probeState !== 'ready')
@@ -61,12 +99,7 @@ export class AgentRegistry {
       agent.accessLevel === 'brokered_write' &&
       agent.detectedVersion !== null &&
       agent.writeCheckPassed?.version === agent.detectedVersion;
-    if (
-      !writable &&
-      role.allowedWorkTools.some((t) =>
-        ['write_file', 'delete_file', 'move_file', 'run_command'].includes(t),
-      )
-    )
+    if (!writable && requiresWriter(role))
       throw new FeatureError(
         403,
         'CAPABILITY_DENIED',
@@ -110,18 +143,28 @@ export class AgentRegistry {
   }
   async check(id: string) {
     const old = this.get(id);
-    const result = await this.probe(old.command).catch(() => ({
+    const evidence = this.writeCheck ? this.writeCheck(id, old.command) : old.writeCheckPassed;
+    const result = await this.probe(old.command, evidence).catch(() => ({
       probeState: 'handshake_failed' as const,
       accessLevel: 'write_denied' as const,
       detectedVersion: null,
     }));
     const version = result.detectedVersion;
+    const proof =
+      result.probeState === 'ready' &&
+      result.accessLevel === 'brokered_write' &&
+      evidence?.version === version
+        ? evidence
+        : null;
     return this.replace(old, {
       ...old,
       ...unchecked,
+      writeCheckPassed: proof,
       probeState: result.probeState,
-      accessLevel:
-        result.probeState === 'ready' && result.accessLevel !== 'write_denied'
+      accessLevel: proof
+        ? 'brokered_write'
+        : result.probeState === 'ready' &&
+            (result.accessLevel === undefined || result.accessLevel === 'read_only')
           ? 'read_only'
           : 'write_denied',
       detectedVersion:

@@ -6223,9 +6223,9 @@ export class WorkspaceService implements FileTools {
     return this.readTreeFile(row.worktree_path, tree, path);
   }
 
-  async reviewSnapshot(runId: string, paths: readonly string[]) {
-    if (!paths.length) return [];
-    if (paths.length > 4096)
+  async reviewSnapshot(runId: string, paths?: readonly string[]) {
+    if (paths?.length === 0) return [];
+    if (paths && paths.length > 4096)
       throw new ToolRefusal('LIMIT_REACHED', 'ACP snapshot exceeds file limit');
     const access = this.runAccess.get(runId);
     const found = this.worktreeOfRun(runId);
@@ -6233,6 +6233,41 @@ export class WorkspaceService implements FileTools {
       throw new ToolRefusal('CAPABILITY_DENIED', 'ACP requires an active snapshot owner');
     const tree = await this.currentTreeForRun(runId, 'linux-bwrap');
     if (!tree) throw new ToolRefusal('TARGET_NOT_FOUND', 'ACP input tree unavailable');
+    if (!paths) {
+      const { stdout } = await git(found.row.worktree_path, ['ls-tree', '-rzl', tree], {
+        maxBuffer: 5 * 1024 * 1024,
+      });
+      const entries = stdout
+        .toString('utf8')
+        .split('\0')
+        .flatMap((line) => {
+          const match = /^100(?:644|755) blob ([a-f0-9]+)\s+(\d+)\t([\s\S]+)$/.exec(line);
+          const [, oid, size, path] = match ?? [];
+          if (!oid || !path || path.split('/', 1)[0]?.toLowerCase() === '.corral') return [];
+          return [{ oid, size: Number(size), path: safeRelative(path) }];
+        });
+      if (
+        entries.length > 4096 ||
+        entries.some((e) => e.size > 8 * 1024 * 1024) ||
+        entries.reduce((total, e) => total + e.size, 0) > 32 * 1024 * 1024
+      )
+        throw new ToolRefusal('LIMIT_REACHED', 'ACP snapshot exceeds limits');
+      if (!entries.length) return [];
+      const batch = await git(found.row.worktree_path, ['cat-file', '--batch'], {
+        input: Buffer.from(`${entries.map((e) => e.oid).join('\n')}\n`),
+        maxBuffer: 33 * 1024 * 1024,
+      });
+      let offset = 0;
+      return entries.map(({ oid, size, path }) => {
+        const header = Buffer.from(`${oid} blob ${size}\n`);
+        if (!batch.stdout.subarray(offset, offset + header.length).equals(header))
+          throw new ToolRefusal('REVISION_CONFLICT', 'ACP snapshot object unavailable');
+        offset += header.length;
+        const data = batch.stdout.subarray(offset, offset + size);
+        offset += size + 1;
+        return { path, data };
+      });
+    }
     const files = [];
     let bytes = 0;
     for (const path of paths) {
@@ -6294,10 +6329,11 @@ export class WorkspaceService implements FileTools {
   }
 
   /** Call only after the adapter has positively recovered every prior worker/process group. */
-  confirmWorkerRecovery(): void {
+  confirmWorkerRecovery(excludedRuns: readonly string[] = []): void {
     this.db
       .prepare(`UPDATE workspace_access SET state='released'
       WHERE owner_kind='run' AND state='uncertain'
+        AND owner_id NOT IN (SELECT value FROM json_each(?))
         AND NOT EXISTS (SELECT 1 FROM command_operations c
           WHERE (c.run_id=workspace_access.owner_id OR c.id=workspace_access.owner_id)
             AND c.state IN ('running','uncertain'))
@@ -6306,7 +6342,7 @@ export class WorkspaceService implements FileTools {
         AND NOT EXISTS (SELECT 1 FROM checkpoint_restores r
           WHERE r.session_id=workspace_access.session_id
             AND json_extract(r.result_json,'$.state') IN ('applying','partial','uncertain'))`)
-      .run();
+      .run(JSON.stringify(excludedRuns));
   }
 
   async readPinnedRun(

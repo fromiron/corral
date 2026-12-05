@@ -29,6 +29,7 @@ export interface WriterBinding extends Pick<AgentHost, 'invokeTool'> {
   reportExternalTurn(result: ReviewResult): void;
 }
 export interface WriterSettlement extends AgentSettlement {
+  outputText?: string;
   writeState: 'clean' | 'uncertain';
   terminationMode: TerminationMode;
 }
@@ -150,11 +151,33 @@ export async function acpWriter(
     else await lease.release();
     return terminationMode;
   };
+  let outputText = '';
+  let outputBytes = 0;
+  function notification(msg: Record<string, unknown>) {
+    const params = record(msg.params);
+    if (
+      peer?.waitingFor !== 'session/prompt' ||
+      msg.method !== 'session/update' ||
+      params?.sessionId !== sessionId
+    )
+      return;
+    const update = record(params.update);
+    const content = record(update?.content);
+    if (
+      update?.sessionUpdate !== 'agent_message_chunk' ||
+      content?.type !== 'text' ||
+      typeof content.text !== 'string'
+    )
+      return;
+    outputBytes += Buffer.byteLength(content.text);
+    if (outputBytes > 256 * 1024) throw new Error('ACP output exceeds limit');
+    outputText += content.text;
+  }
   try {
     const binary = await executable(agent.command);
     if (!binary || !isolationAvailable()) throw denied();
     directory = await pinDirectory(root);
-    peer = connect(binary, agent.args ?? [], receive, root);
+    peer = connect(binary, agent.args ?? [], receive, root, notification);
     if (classify(agent, await initialize(peer)).access !== 'brokered_write') throw denied();
     const session = await peer.request('session/new', { cwd: root, mcpServers: [] });
     if (typeof session.sessionId !== 'string' || !session.sessionId) throw denied();
@@ -185,6 +208,7 @@ export async function acpWriter(
     return {
       outcome: uncertain ? 'failed' : outcome,
       writeState: uncertain ? 'uncertain' : 'clean',
+      ...(outcome === 'succeeded' && !uncertain && outputText && { outputText }),
       terminationMode,
     };
   })();

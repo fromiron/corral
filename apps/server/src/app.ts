@@ -113,9 +113,10 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import packageJson from '../package.json' with { type: 'json' };
+import { externalAgentBinder } from './acp-registry/binder.ts';
 import type { AgentProber } from './acp-registry/probe.ts';
 import { registerExternalAgents } from './acp-registry/routes.ts';
-import { AgentRegistry } from './acp-registry/service.ts';
+import { AgentRegistry, type ExternalWriteCheck } from './acp-registry/service.ts';
 import { clientErrorHandler } from './client-errors.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
@@ -208,6 +209,7 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
 }
 export interface ServerOptions {
   externalAgentProber?: AgentProber;
+  externalAgentWriteCheck?: ExternalWriteCheck;
   workspace: string;
   /** The local AI engine for meeting analysis; the server closes it on shutdown. */
   localIntelligence?: LocalIntelligence;
@@ -270,19 +272,12 @@ export interface LiveModels {
 function routeByMode(
   mock: AgentAdapter,
   live: AgentAdapter | null,
-  externalAgents: AgentRegistry,
+  externalAdapter: AgentAdapter,
   binding?: AcpBinding,
 ): AgentAdapter {
   return {
     start: async (input, host) => {
-      if (input.role.externalAgentId) {
-        externalAgents.admit(input.role, true);
-        throw new FeatureError(
-          403,
-          'CAPABILITY_DENIED',
-          'No runtime adapter is bound to this external agent registration',
-        );
-      }
+      if (input.role.externalAgentId) return externalAdapter.start(input, host);
       if (input.mode === 'mock') {
         if (input.harness) {
           if (!host.simulateHarness) throw new Error('harness simulation is unavailable');
@@ -581,7 +576,21 @@ async function createCorralServer(
   });
   // Startup has already confirmed termination of recovered SDK workers above. Only leases
   // without unresolved file, command, or checkpoint effects may now be released.
-  files.confirmWorkerRecovery();
+  const now = () => clock.nowIso();
+  const newFeatureId = () => ids.next('artifact');
+  const externalAgents = new AgentRegistry(
+    db,
+    newFeatureId,
+    now,
+    options.externalAgentProber,
+    options.externalAgentWriteCheck,
+  );
+  const external = externalAgentBinder(
+    externalAgents,
+    files,
+    join(workspace.root, '.corral', 'acp'),
+  );
+  files.confirmWorkerRecovery(external.protectedRuns());
   resources.defer(() => files.dispose());
   await files.recoverRetiredLanguageProcesses();
 
@@ -653,9 +662,6 @@ async function createCorralServer(
   imageGeneration.cleanupOrphans();
   // Bound once the auto start path exists; runs cannot end before the server is ready.
   let sessionQueue: ReturnType<typeof createSessionQueue> | null = null;
-  const now = () => clock.nowIso();
-  const newFeatureId = () => ids.next('artifact');
-  const externalAgents = new AgentRegistry(db, newFeatureId, now, options.externalAgentProber);
   const acpPaths = [...(options.acpReviewer?.snapshotPaths ?? [])];
   const coordinator = new Coordinator({
     onRunEnded: (runId) => {
@@ -690,19 +696,20 @@ async function createCorralServer(
     runtimeRecovery: {
       confirm: async () => {
         await recoverSdkWorkers(workerLeaseDirectory);
-        files.confirmWorkerRecovery();
+        files.confirmWorkerRecovery(external.protectedRuns());
       },
     },
     images,
     clock,
     ids,
     timers: options.timers ?? systemTimers,
+    admitExternalRoles: external.admit,
     agents: routeByMode(
       options.agents,
       registry && options.live
         ? options.live.agents(registry, harnesses, workerLeaseDirectory)
         : null,
-      externalAgents,
+      external.adapter,
       options.acpReviewer
         ? {
             ...options.acpReviewer,
@@ -960,16 +967,9 @@ async function createCorralServer(
     return null;
   };
 
-  function externalRoleRefusal(
-    roles: readonly import('@corral/contracts').AgentRole[],
-    requireReady: boolean,
-  ) {
+  function externalRoleRefusal(roles: readonly import('@corral/contracts').AgentRole[]) {
     try {
-      for (const role of roles) {
-        const agent = externalAgents.admit(role, requireReady);
-        if (agent && requireReady)
-          return 'No runtime adapter is bound to this external agent registration';
-      }
+      for (const role of roles) externalAgents.admit(role, false);
       return null;
     } catch (e) {
       if (e instanceof FeatureError) return e.message;
@@ -983,7 +983,7 @@ async function createCorralServer(
     if (body.createId !== undefined && body.createId !== body.definition.id) {
       return fail(reply, 'SCHEMA_INVALID', 'createId does not match definition.id');
     }
-    const refusal = externalRoleRefusal(body.definition.roles, false);
+    const refusal = externalRoleRefusal(body.definition.roles);
     if (refusal) return fail(reply, 'CAPABILITY_DENIED', refusal);
     const result = await corrals.save({ ...body, expectedDefinitionRevision: null });
     return saveReply(reply, result, true);
@@ -1023,7 +1023,7 @@ async function createCorralServer(
     if (body.definition.id !== request.params.corralId) {
       return fail(reply, 'SCHEMA_INVALID', 'definition.id does not match the address');
     }
-    const refusal = externalRoleRefusal(body.definition.roles, false);
+    const refusal = externalRoleRefusal(body.definition.roles);
     if (refusal) return fail(reply, 'CAPABILITY_DENIED', refusal);
     const result = await corrals.save({ ...body, expectedDefinitionRevision } as never);
     return saveReply(reply, result, false);
@@ -1096,7 +1096,7 @@ async function createCorralServer(
     const compiled = compileDefinition(body.definition, { resolveTeam });
     const runnable = compiled.ok ? planRun(compiled.definition, { resolveTeam }) : null;
     if (compiled.ok) {
-      const refusal = externalRoleRefusal(compiled.definition.roles, false);
+      const refusal = externalRoleRefusal(compiled.definition.roles);
       if (refusal) return fail(reply, 'CAPABILITY_DENIED', refusal);
     }
     return {
@@ -1730,18 +1730,6 @@ async function createCorralServer(
           message: 'Meeting start commands belong to the meeting service.',
         }),
       });
-    if (!coordinator.hasStartCommand(parsed.data.commandId)) {
-      const definition = corrals.getDefinition(
-        parsed.data.corralId,
-        parsed.data.definitionRevision,
-      );
-      const refusal = definition && externalRoleRefusal(definition.roles, true);
-      if (refusal)
-        return reply.code(403).send({
-          runId: null,
-          receipt: refusedStart(request.body, { code: 'CAPABILITY_DENIED', message: refusal }),
-        });
-    }
     const forkFrom = parsed.data.forkFrom;
     if (forkFrom && 'files' in forkFrom && !coordinator.hasStartCommand(parsed.data.commandId))
       return startStepStartFork(parsed.data, forkFrom, reply);
@@ -1777,16 +1765,14 @@ async function createCorralServer(
           owner: setup,
         }),
       });
-    const startTree =
-      parsed.data.sessionId && !resend ? await files.currentTree(parsed.data.sessionId) : null;
     const result = coordinator.startRun(
       parsed.data,
       undefined,
       undefined,
       flowHarness(parsed.data.sessionId, parsed.data.mode),
     );
-    if (result.runId && startTree && parsed.data.sessionId)
-      await trackRunFiles(result.runId, parsed.data.sessionId, startTree);
+    if (result.runId && !resend && parsed.data.sessionId)
+      await trackRunFiles(result.runId, parsed.data.sessionId);
     const status = result.receipt.error ? STATUS[result.receipt.error.code] : resend ? 200 : 201;
     return reply.code(status).send(result);
   });
@@ -2426,8 +2412,9 @@ async function createCorralServer(
 
   // ── Work folders and file changes ───────────────────────────────────
   /** A run's start snapshot is recorded, and its end snapshot taken when it ends. */
-  async function trackRunFiles(runId: string, sessionId: string, startTree: string) {
+  async function trackRunFiles(runId: string, sessionId: string, startTree?: string) {
     const baseline = (await files.startBaseline(runId)) ?? startTree;
+    if (!baseline) return;
     await files.recordRunStart(runId, sessionId, baseline);
     const stop = coordinator.subscribe(runId, 0, (event) => {
       if (event.type === 'run.state_changed' && TERMINAL_RUN_STATUSES.has(event.payload.to)) {

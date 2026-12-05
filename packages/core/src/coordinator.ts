@@ -434,6 +434,11 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 }
 
 export interface CoordinatorDeps {
+  admitExternalRoles?(
+    roles: readonly AgentRole[],
+    sessionId: string | undefined,
+    mode: 'mock' | 'live',
+  ): { writer: boolean } | { error: CommandError };
   previewTools?: {
     closeRun(runId: string): Promise<void>;
     closeExecution(runId: string, executionId: string): Promise<void>;
@@ -977,6 +982,7 @@ function toolRefusal(decision: GateDecision): Refusal | null {
 class StorageUnavailableError extends Error {}
 
 export class Coordinator {
+  private readonly admitExternalRoles: CoordinatorDeps['admitExternalRoles'];
   private readonly clock: Clock;
   private readonly ids: IdFactory;
   private readonly agents: AgentAdapter;
@@ -1024,6 +1030,7 @@ export class Coordinator {
   private readonly stoppingServices = new Map<LiveRun, Promise<void>>();
 
   constructor(deps: CoordinatorDeps) {
+    this.admitExternalRoles = deps.admitExternalRoles;
     this.clock = deps.clock;
     this.ids = deps.ids;
     this.agents = deps.agents;
@@ -1915,7 +1922,9 @@ export class Coordinator {
 
     if (
       (this.restoringFiles ||
-        (request.sessionId && this.restoringScopes.has(this.fileScope(request.sessionId)))) &&
+        (this.restoringScopes.size > 0 &&
+          request.sessionId &&
+          this.restoringScopes.has(this.fileScope(request.sessionId)))) &&
       !recovery &&
       !branch
     )
@@ -2096,6 +2105,12 @@ export class Coordinator {
         });
       Object.assign(role, override);
     }
+    const externalAccess = this.admitExternalRoles?.(
+      planned.definition.roles,
+      request.sessionId,
+      request.mode,
+    );
+    if (externalAccess && 'error' in externalAccess) return refuse(externalAccess.error);
     const breakpoints = [...new Set(request.breakpoints ?? [])];
     const breakpointError = this.breakpointError(planned.definition, breakpoints);
     if (breakpointError) return refuse({ code: 'TARGET_NOT_FOUND', message: breakpointError });
@@ -2259,6 +2274,7 @@ export class Coordinator {
       for (const role of planned.definition.roles)
         if (
           !role.harness &&
+          !(this.admitExternalRoles && role.externalAgentId) &&
           !outriders.has(role.id) &&
           role.allowedWorkTools.some((tool) => SESSION_POLICY_TOOLS.has(tool)) &&
           ![role.modelProfile, ...upperModelsOf(planned.plan, planned.definition, role.id)].some(
@@ -2435,6 +2451,7 @@ export class Coordinator {
       artifactVersionIds: copy.texts.map(() => this.ids.next('artifact_version')),
     }));
     const writesFiles =
+      externalAccess?.writer === true ||
       checks !== undefined ||
       definition.roles.some((role) =>
         role.allowedWorkTools.some((tool) =>

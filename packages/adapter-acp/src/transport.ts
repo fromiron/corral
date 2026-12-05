@@ -49,6 +49,7 @@ export function connect(
   args: readonly string[],
   onRequest: (msg: Message) => Promise<void>,
   cwd?: string,
+  onNotification?: (msg: Message) => void,
 ) {
   const child = spawn(
     bwrap,
@@ -110,6 +111,7 @@ export function connect(
         if (typeof msg.method === 'string') {
           if (typeof msg.id === 'string' || typeof msg.id === 'number')
             void onRequest(msg).catch(fail);
+          else onNotification?.(msg);
         } else if (pending && pending.id === msg.id) {
           const item = pending;
           pending = undefined;

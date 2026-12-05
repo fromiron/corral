@@ -3,6 +3,7 @@ import {
   classify,
   executable,
   type ProbeResult,
+  record,
   registerAcpAgent,
 } from './provider.ts';
 import { connect, initialize, isolationAvailable } from './transport.ts';
@@ -17,7 +18,11 @@ export async function probeAcpAgent(config: AcpAgent): Promise<ProbeResult> {
   });
   let result: ProbeResult = { status: 'handshake_failed', access: 'write_denied' };
   try {
-    result = classify(agent, await initialize(peer));
+    const init = await initialize(peer);
+    result = classify(agent, init);
+    const version = record(init.agentInfo)?.version;
+    if (result.status === 'ready' && typeof version === 'string' && /^[\w.+-]{1,64}$/.test(version))
+      result.detectedVersion = version;
   } catch {}
   if ((await peer.close()) !== 'normal' || !peer.cleanExit)
     return { status: 'handshake_failed', access: 'write_denied' };
