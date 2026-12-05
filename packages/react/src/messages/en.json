@@ -890,6 +890,7 @@
     },
     "pauseBefore": "Pause before this step",
     "forkHere": "Run again from here",
+    "forkBox": "Run {box} again",
     "steps": "Steps",
     "forkFailed": "Could not start: {message}",
     "runName": "#{number} · {name}",

@@ -890,6 +890,7 @@
     },
     "pauseBefore": "이 단계 전에 멈춤",
     "forkHere": "여기서 다시 실행",
+    "forkBox": "{box} 다시 실행",
     "steps": "단계",
     "forkFailed": "시작하지 못했습니다: {message}",
     "runName": "#{number} · {name}",

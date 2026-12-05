@@ -2555,6 +2555,37 @@ it('forks a finished run from a top-level Loop listed in Run info', async () => 
   );
 });
 
+it('offers the Loop for a step inside it, named, where the step would offer itself', async () => {
+  const definition = loopTeam('saved_team');
+  const record = { corralId: 'saved_team', definition, definitionRevision: 3 } as CorralRecord;
+  const { container, run } = await mountGraph(
+    'saved_team',
+    record,
+    {},
+    undefined,
+    false,
+    ['worker', 'reviewer'],
+    definition,
+  );
+  await recordWorkerResult(run);
+  const transport = (fixture.services as { transport: Record<string, unknown> }).transport;
+  const startRun = vi.fn(async () => ({ runId: 'run_fork', receipt: {} }));
+  transport.startRun = startRun;
+  transport.listRuns = async () => [{ runId: 'run_layout', sessionId: 'session_fork' }];
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
+  );
+  expect(container.textContent).not.toContain('Run again from here');
+  const fork = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent === 'Run Revision again',
+  );
+  expect(fork).toBeDefined();
+  await act(async () => rowNamed(await forkRows(fork), messages.RunPage.forkNow)?.click());
+  expect(startRun).toHaveBeenCalledWith(
+    expect.objectContaining({ forkFrom: { runId: 'run_layout', nodeId: 'revision' } }),
+  );
+});
+
 it('pauses a live run before a Decision or a step that has not started yet', async () => {
   const definition = loopTeam('inline_team');
   const { container, run } = await mount('inline_team', null, {}, undefined, false, [], definition);

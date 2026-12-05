@@ -1679,6 +1679,14 @@ function useStepRunOptions(
     !!corralId &&
     !!plan &&
     !('error' in forkSteps(definition, plan, nodeId));
+  const forkTarget = (nodeId: string) => {
+    let node = definition.nodes.find((item) => item.id === nodeId);
+    while (node && 'parentId' in node && node.parentId) {
+      const parentId = node.parentId;
+      node = definition.nodes.find((item) => item.id === parentId);
+    }
+    return node && forkable(node.id) ? node : null;
+  };
   const kept = (nodeId: string, files?: 'step_start') =>
     !!projection && !!plan && forkResultsKept(projection, definition, plan, nodeId, files);
   const toggle = (nodeId: string) =>
@@ -1768,6 +1776,7 @@ function useStepRunOptions(
   return {
     breakable,
     forkable,
+    forkTarget,
     recorded,
     kept,
     breakpoints,
@@ -1782,7 +1791,7 @@ function useStepRunOptions(
 
 function ForkMenu({
   options,
-  nodeId,
+  nodeId: chosen,
   className,
 }: {
   options: ReturnType<typeof useStepRunOptions>;
@@ -1790,6 +1799,8 @@ function ForkMenu({
   className?: string;
 }) {
   const t = useTranslations('RunPage');
+  const target = options.forkTarget(chosen);
+  const nodeId = target?.id ?? chosen;
   const recorded = options.recorded(nodeId);
   const thenKept = options.kept(nodeId, 'step_start');
   const nowKept = options.kept(nodeId);
@@ -1798,7 +1809,7 @@ function ForkMenu({
       <MenuTrigger
         render={<Button variant="secondary" className={className} disabled={options.busy} />}
       >
-        {t('forkHere')}
+        {target && target.id !== chosen ? t('forkBox', { box: target.label }) : t('forkHere')}
       </MenuTrigger>
       <MenuPopup align="start" className="w-[300px]">
         <MenuItem
@@ -1857,7 +1868,7 @@ function StepFork({
   hostSessionId: string | null;
 }) {
   const options = useStepRunOptions(session, definition, hostSessionId);
-  if (!options.forkable(nodeId)) return null;
+  if (!options.forkTarget(nodeId)) return null;
   return (
     <div className="flex flex-col items-start gap-1 text-caption">
       <ForkMenu options={options} nodeId={nodeId} />
@@ -1883,7 +1894,7 @@ function NodeRunActions({
   const t = useTranslations('RunPage');
   const options = useStepRunOptions(session, definition, hostSessionId);
   const breakable = options.breakable(nodeId);
-  const forkable = !forkElsewhere && options.forkable(nodeId);
+  const forkable = !forkElsewhere && !!options.forkTarget(nodeId);
   if (!breakable && !forkable) return null;
   return (
     <div className="flex flex-col gap-1 border-t border-border pt-2 text-caption">
