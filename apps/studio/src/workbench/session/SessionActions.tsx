@@ -232,10 +232,7 @@ export function SessionActions({
     ...PANE_CATALOG.filter((entry) => entry.view !== 'browser' || browser).map(
       (entry): AppCommand => ({
         id: `panel:${entry.view}`,
-        // The tab's own name: the debugger opens as the bottom dock's 디버그 tab.
-        title: tcmd('openPanel', {
-          panel: entry.view === 'debug' ? tpanel('debugTab') : tdock(entry.view),
-        }),
+        title: tcmd('openPanel', { panel: tdock(entry.view) }),
         group: panelGroup,
         keywords: [...entry.aliases, entry.slash],
         slash: entry.slash,

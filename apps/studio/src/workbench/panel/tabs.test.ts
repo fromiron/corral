@@ -23,8 +23,6 @@ describe('the panel tabs (탭)', () => {
       // 작업 carries the previews until 미리보기 is a tab of its own.
       tools: 'tools',
       preview: 'tools',
-      // The bottom dock's debug tab, never the panel's.
-      debug: null,
       changes: 'changes',
       git: 'changes',
       checks: 'changes',

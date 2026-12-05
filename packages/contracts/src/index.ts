@@ -7,7 +7,6 @@ export * from './coding.ts';
 export * from './command-execution.ts';
 export * from './commands.ts';
 export * from './content-search.ts';
-export * from './debug.ts';
 export * from './definition.ts';
 export * from './deployment.ts';
 export * from './errors.ts';

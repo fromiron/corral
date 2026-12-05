@@ -61,7 +61,6 @@ const W = {
   dockTabs: messages.SessionPanel.dockTabs,
   add: messages.SessionPanel.addToDock,
   terminal: (n: number) => messages.SessionPanel.terminalTab.replace('{number}', String(n)),
-  debug: messages.SessionPanel.debugTab,
   runningDot: messages.Terminals.runningTab,
   uncertainDot: messages.Terminals.uncertainTab,
   runActive: messages.Terminals.runActive,
@@ -715,20 +714,6 @@ it('만드는 동안 도크를 닫았다 → 늦게 만들어진 터미널의 �
   expect(world.server?.created).toEqual(['bash']);
 });
 
-it('신뢰한 Paddock의 도크 "+"에서 디버그를 고르면 디버그 탭이 열려 선택된다', async () => {
-  const world = await serverWorld();
-  const workspaces = world.services.workspaces as unknown as Record<string, unknown>;
-  workspaces.binding = async () => ({ trusted: true });
-  workspaces.debugState = async () => ({ sessions: [] });
-  await open(world, `/sessions/${world.sessionId}`);
-  await dockTerminal();
-  expect(dockSelected()).toBe(W.terminal(1));
-  await press(dockPlus());
-  await press(menuRow(W.debug));
-  await until(() => dockSelected() === W.debug);
-  expect(dockTabNames()).toEqual([W.terminal(1), W.debug]);
-});
-
 it('도크의 높이는 대화마다 기억되고 주소에는 실리지 않는다', async () => {
   const world = await serverWorld();
   const shell: MountedShell = await open(world, `/sessions/${world.sessionId}`);
@@ -824,14 +809,13 @@ it.each([
   },
 );
 
-it('명령 팔레트의 "{탭 이름} 열기"는 그 탭의 이름을 그대로 쓴다: 하단 도크의 디버그 탭도', async () => {
+it('명령 팔레트의 "{탭 이름} 열기"는 그 탭의 이름을 그대로 쓴다', async () => {
   const world = await serverWorld();
   await open(world, `/sessions/${world.sessionId}`);
   await settle(20);
   const title = (id: string) => registeredCommands().find((item) => item.id === id)?.title;
   const opens = (name: string) => messages.Commands.openPanel.replace('{panel}', name);
 
-  expect(title('panel:debug')).toBe(opens(W.debug));
   expect(title('panel:files')).toBe(opens(messages.Docking.files));
   expect(title('panel:changes')).toBe(opens(messages.Docking.changes));
   expect(title('panel:tools')).toBe(opens(messages.Docking.tools));

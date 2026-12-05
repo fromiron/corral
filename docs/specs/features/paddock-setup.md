@@ -44,7 +44,7 @@
 ## 계약
 
 - **저장.** 준비 명령은 프로젝트의 폴더 연결(binding)에 저장하는 1–32,000자 글이고 NUL이 없다. 없으면 준비 명령이 없다. 연결마다 준비 명령의 revision `setupRevision`(처음 0)이 있다.
-  - 프로젝트 도구 구성(`ProjectToolConfig`)과 따로다. 저장해도 도구 구성의 revision이 오르지 않으므로 검사 · 배포의 launch fingerprint, 검토한 배포 계획, 언어 · 디버그 세션에 닿지 않는다.
+  - 프로젝트 도구 구성(`ProjectToolConfig`)과 따로다. 저장해도 도구 구성의 revision이 오르지 않으므로 검사 · 배포의 launch fingerprint, 검토한 배포 계획, 언어 세션에 닿지 않는다.
   - 폴더 연결을 지우면 함께 지운다.
 - **쓰기.** `PATCH /api/v1/projects/:projectId/workspace` 본문에 `setupCommand?: string | null`과 `setupRevision?: int`를 더한다.
   - `setupCommand`를 보내면 `setupRevision`(읽은 값)이 반드시 함께 온다. 지금 값과 다르면 409 `REVISION_CONFLICT`이고 아무것도 저장하지 않는다. 저장하면 1 오른다.

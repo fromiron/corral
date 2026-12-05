@@ -54,7 +54,6 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/PreviewLeases.tsx',
     'apps/studio/src/workbench/ServicePreview.tsx',
     'apps/studio/src/workbench/ProblemsPanel.tsx',
-    'apps/studio/src/workbench/debug/DebugControls.tsx',
     'apps/studio/src/workbench/WorktreeCommandPanel.tsx',
   ],
   runs: [

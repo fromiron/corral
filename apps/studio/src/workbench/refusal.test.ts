@@ -136,7 +136,6 @@ it('names the holder of the copy, and only another run is busy', () => {
   expect(refusalKind(holder('task'))).toBe('heldTask');
   expect(refusalKind(holder('operation', 'active', 'document.save'))).toBe('heldDocument');
   expect(refusalKind(holder('operation', 'active', 'git.commit'))).toBe('heldGit');
-  expect(refusalKind(holder('operation', 'active', 'debug'))).toBe('heldDebug');
   expect(refusalKind(holder('operation', 'active', 'deployment'))).toBe('heldDeployment');
   expect(refusalKind(holder('operation', 'active', 'language'))).toBe('heldLanguage');
   expect(refusalKind(holder('operation', 'active', 'setup'))).toBe('heldSetup');
