@@ -1,10 +1,12 @@
 import { type BinaryArtifact, ImageInput } from '@corral/contracts';
 import { artifactLineage, canReadArtifactBody, type RunProjection } from '@corral/core';
-import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { type CriteriaVersion, criteriaVersions, criterionRef } from '../run/criteria.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
+import { CriterionLabel } from './CriteriaBoard.tsx';
 import {
   Accordion,
   AccordionContent,
@@ -55,6 +57,8 @@ export function ArtifactViewer({
   const lineage = projection ? artifactLineage(projection, shownId) : null;
   const madeFrom = lineage?.inputArtifactVersionIds;
   const definition = useStore(session, (s) => s.definition);
+  const events = useRunDisplay(session, (s) => s.events);
+  const criteria = useMemo(() => criteriaVersions(events, definition), [events, definition]);
   const author = useRunDisplay(session, (s) =>
     artifact ? s.projection?.executions[artifact.authorExecutionId] : undefined,
   );
@@ -235,6 +239,7 @@ export function ArtifactViewer({
         {review ? (
           <ReviewSummary
             review={review}
+            criteria={criteria}
             target={link(review.targetVersionId)}
             artifactLink={link}
             evidenceLink={(id) => (currentProjection?.artifacts[id] ? link(id) : null)}
@@ -330,15 +335,18 @@ export function GeneratedImage({
 export function ReviewSummary({
   review,
   target,
+  criteria,
   artifactLink,
   evidenceLink,
 }: {
   review: RunProjection['reviews'][string];
   target: ReactNode;
+  criteria?: ReadonlyMap<string, CriteriaVersion> | undefined;
   artifactLink?: (id: string) => ReactNode;
   evidenceLink?: (id: string) => ReactNode | null;
 }) {
   const t = useTranslations('Artifact');
+  const c = useTranslations('Criteria');
   return (
     <div className="flex flex-col gap-2 text-body" data-testid="review-verdict">
       <p>
@@ -391,7 +399,19 @@ export function ReviewSummary({
           <ul className="list-disc pl-5">
             {review.issues.map((issue) => (
               <li key={`${issue.criterionId}:${issue.reason}`}>
-                <span className="text-muted-foreground">[{issue.severity}]</span> {issue.reason}
+                <p className="text-caption text-muted-foreground wrap-anywhere">
+                  {c(`severity.${issue.severity}`)}
+                  {criteria ? (
+                    <CriterionLabel
+                      criterion={criterionRef(
+                        criteria,
+                        review.criteriaVersionId,
+                        issue.criterionId,
+                      )}
+                    />
+                  ) : null}
+                </p>
+                {issue.reason}
                 {issue.evidenceRefs.length > 0 ? (
                   <p className="text-caption text-muted-foreground">
                     {t('cited')}

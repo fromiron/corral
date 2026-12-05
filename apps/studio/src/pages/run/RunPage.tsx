@@ -95,6 +95,7 @@ import { panelKey } from '../../workbench/panels/registry.ts';
 import type { RunDetailSearch } from '../../workbench/panels/routes.ts';
 import { RunPlanStrip } from '../../workbench/RunActivity.tsx';
 import { breakpointSteps } from '../../workbench/RunBreakpoints.tsx';
+import { RunCriteria } from '../../workbench/RunCriteria.tsx';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { RunResultVersions } from '../../workbench/RunResultVersions.tsx';
 import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards.tsx';
@@ -1050,6 +1051,11 @@ function RunWorkspace({
                       <RunFacts session={session} definition={definition} request={request} />
                       {/* Run info's parts open independently, as one kind of row. */}
                       <Accordion type="multiple" className="w-full">
+                        <RunCriteria
+                          session={session}
+                          sessionId={sessionId}
+                          onOpenArtifact={openArtifact}
+                        />
                         <AccordionItem value="tasks">
                           <AccordionTrigger>{t('tabs.tasks')}</AccordionTrigger>
                           <AccordionContent>

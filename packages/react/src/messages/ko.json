@@ -6967,5 +6967,27 @@
       "retry": "재시도",
       "extension": "확장의 요청"
     }
+  },
+  "Criteria": {
+    "trigger": "기준 {count, number}개",
+    "triggerFlagged": "기준 {count, number}개 · 지적 받은 기준 {flagged, number}개",
+    "line": "기준 {no, number}",
+    "outside": "기준 밖",
+    "none": "가리킨 기준 없음 ({id})",
+    "severity": {
+      "required": "필수",
+      "advisory": "참고"
+    },
+    "round": "{no, number}회차",
+    "last": "최근 검토: {verdict}",
+    "lastRound": "최근 검토: {verdict} · {no, number}회차",
+    "unjudged": "이 팀에는 기준을 판정하는 검토 단계가 없습니다.",
+    "notReviewed": "아직 검토 없음",
+    "earlier": "앞선 기준을 본 검토 {count, number}건",
+    "decision": "회의 「{title}」에서 채택",
+    "decisionChanged": "회의 「{title}」에서 채택 · 실행 중에 바뀜",
+    "decisionDeleted": "지워진 회의 「{title}」에서 채택",
+    "changed": "실행 중에 바뀜",
+    "untitled": "제목 없는 회의"
   }
 }

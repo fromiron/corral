@@ -54,6 +54,7 @@ export const MeetingHandoffReceipt = z.strictObject({
   definitionRevision: z.int().min(1).nullable(),
   mode: z.enum(['mock', 'live']),
   brief: z.string().min(1).max(20000),
+  criteria: z.array(z.string()).max(100).optional(),
   state: z.enum(['drafted', 'starting', 'started', 'refused', 'cancelled', 'uncertain']),
   detail: z.string().nullable(),
   runId: Identifier.nullable(),

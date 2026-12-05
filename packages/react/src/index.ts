@@ -1,4 +1,5 @@
 export { type DiffLine, diffLines } from './artifacts/diff.ts';
+export { CriteriaBoard } from './components/CriteriaBoard.tsx';
 export { type ReadSkillBody, RequestCarried } from './components/RequestInputs.tsx';
 export { StudioStoresProvider, useStudioStores } from './context.tsx';
 export * from './editor/model.ts';
@@ -40,6 +41,11 @@ export {
   type ModelPrices,
   type RunCostEstimate,
 } from './run/cost.ts';
+export {
+  type CriteriaBoard as CriteriaBoardView,
+  criteriaBoard,
+  criteriaVersions,
+} from './run/criteria.ts';
 export { type RunDelegation, runDelegations } from './run/delegations.ts';
 export {
   awaitsPerson,

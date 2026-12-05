@@ -160,6 +160,7 @@
     "apps/studio/src/workbench/RoleToolPicker.tsx": 3,
     "apps/studio/src/workbench/RoleTools.tsx": 2,
     "apps/studio/src/workbench/RunChanges.tsx": 1,
+    "apps/studio/src/workbench/RunCriteria.tsx": 1,
     "apps/studio/src/workbench/RunHarnessOverrides.tsx": 2,
     "apps/studio/src/workbench/RunList.tsx": 1,
     "apps/studio/src/workbench/RunMessage.tsx": 6,

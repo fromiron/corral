@@ -518,8 +518,14 @@ export class MeetingHandoffService {
 
   private view(stored: Stored): MeetingHandoffReceipt {
     const result = stored.receipt.runId ? this.deps.runResult(stored.receipt.runId) : null;
+    const source =
+      stored.receipt.sourceTitle === undefined
+        ? this.repository.session(stored.receipt.sourceSessionId)?.title
+        : undefined;
     return {
       ...stored.receipt,
+      ...(source ? { sourceTitle: source.slice(0, 200) } : {}),
+      criteria: stored.start.criteria,
       result: result
         ? { status: result.status, artifactVersionId: result.artifactVersionId }
         : null,

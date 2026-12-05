@@ -318,7 +318,7 @@ function scriptedReview(input: AgentStartInput, verdict: string): string {
       verdict === 'revise'
         ? [
             {
-              criterionId: 'criterion_1',
+              criterionId: 'c1',
               reason: 'Cite a primary source for the main claim.',
               severity: 'required',
               evidenceRefs: [],

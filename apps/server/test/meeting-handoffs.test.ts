@@ -131,6 +131,8 @@ it('hands off only the adopted brief and preserves session execution defaults', 
   });
   expect(receipt.brief).toContain('b prefers a smaller scope');
   expect(receipt.brief).toContain('Rejected background');
+  expect(receipt.criteria).toEqual(['Reviewable output']);
+  expect(receipt.sourceTitle).toBe(f.source.title);
   const target = await f.repository.getSession(f.target.sessionId);
   expect(target).toMatchObject({ corralId: null, auto: null });
   expect(target?.entries).toHaveLength(1);

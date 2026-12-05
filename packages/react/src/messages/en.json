@@ -6967,5 +6967,27 @@
       "retry": "Retry",
       "extension": "From an extension"
     }
+  },
+  "Criteria": {
+    "trigger": "Criteria · {count, number}",
+    "triggerFlagged": "Criteria · {count, number} · {flagged, number} with issues",
+    "line": "Criterion {no, number}",
+    "outside": "Outside the criteria",
+    "none": "No such criterion ({id})",
+    "severity": {
+      "required": "Required",
+      "advisory": "Advisory"
+    },
+    "round": "Round {no, number}",
+    "last": "Latest review: {verdict}",
+    "lastRound": "Latest review: {verdict} · round {no, number}",
+    "unjudged": "No review step in this team judges these criteria.",
+    "notReviewed": "No review yet",
+    "earlier": "{count, plural, one {# review read earlier criteria} other {# reviews read earlier criteria}}",
+    "decision": "Adopted in {title}",
+    "decisionChanged": "Adopted in {title} · changed during this run",
+    "decisionDeleted": "Adopted in {title} (deleted)",
+    "changed": "Changed during this run",
+    "untitled": "an untitled meeting"
   }
 }

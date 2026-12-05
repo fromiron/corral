@@ -4,6 +4,7 @@ import {
   type AdviceEntry,
   agentName,
   buildTurnProcess,
+  criteriaVersions,
   executionViewPresence,
   type Presence,
   type PresenceKind,
@@ -346,6 +347,10 @@ export function RunMessage({
   if (hold !== null && settled && !bodiesPending) setHold(null);
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
+  const criteria = useMemo(
+    () => criteriaVersions(state.events, state.definition),
+    [state.events, state.definition],
+  );
   // The turn's observed work steps; the conversation's process lists them.
   const process = useMemo(
     () => buildTurnProcess(state.events, projection, {}, label),
@@ -724,6 +729,7 @@ export function RunMessage({
         result={result}
         text={textOf(result)}
         projection={projection}
+        criteria={criteria}
         bodyMetadataCurrent={bodyMetadataCurrent}
         readEnded={bodyCheckFailed || resultError}
         label={label}
@@ -1112,6 +1118,7 @@ export function RunMessage({
           result={result}
           text={textOf(result)}
           projection={projection}
+          criteria={criteria}
           bodyMetadataCurrent={bodyMetadataCurrent}
           readEnded={bodyCheckFailed || resultError}
           label={label}
@@ -1204,6 +1211,7 @@ function ChatResult({
   result,
   text,
   projection,
+  criteria,
   label,
   sessionId,
   partial,
@@ -1216,6 +1224,7 @@ function ChatResult({
   result: ResultItem;
   text: string | undefined;
   projection: RunProjection;
+  criteria: ReturnType<typeof criteriaVersions>;
   label: (nodeId: string) => string;
   sessionId: string | null;
   partial: boolean;
@@ -1320,6 +1329,7 @@ function ChatResult({
           ) : review ? (
             <ReviewSummary
               review={review}
+              criteria={criteria}
               artifactLink={artifactLink}
               evidenceLink={(id) => (projection.artifacts[id] ? artifactLink(id) : null)}
               target={
