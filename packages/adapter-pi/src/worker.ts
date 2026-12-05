@@ -783,8 +783,15 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         const message = event.message as AssistantMessage;
         text?.end(!unfinished(message));
         if (lastPrepared) meter.observe(lastPrepared, model, message);
-        attemptedTools ||= message.content.some((part) => part.type === 'toolCall');
-        // Meetings answer before any tool; a final-reply role may use tools first.
+        attemptedTools ||= message.content.some(
+          (part) =>
+            part.type === 'toolCall' &&
+            !(
+              start.meeting &&
+              (part.name === 'list_files' || part.name === 'read_file') &&
+              start.tools.includes(part.name)
+            ),
+        );
         finalTextModelCallId =
           message.stopReason === 'stop' &&
           textOf(message).trim() &&

@@ -6,6 +6,7 @@ import type {
   CorralDefinition,
   EffectiveHarnessSnapshot,
   ImageGenerationProfile,
+  MeetingHandoffOrigin,
   MeetingRunOrigin,
   ModelProfileSnapshot,
   PermissionMode,
@@ -52,6 +53,7 @@ export interface RunSnapshot {
   autoRoute?: AutoRoute;
   /** the meeting answer this Run is. */
   meeting?: MeetingRunOrigin;
+  meetingHandoff?: MeetingHandoffOrigin;
   /** where this Run's copied session turns came from; the text is its own record. */
   conversation?: ContinuedConversation;
   startedAt: string;

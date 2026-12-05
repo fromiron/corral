@@ -120,6 +120,7 @@ export const PatchPayload = z.union([
   }),
   z.strictObject({
     kind: z.literal('criteria'),
+    meetingItemIds: z.array(Identifier.nullable()).max(20).optional(),
     baseCriteriaVersionId: Identifier,
     criteria: z.array(z.string().min(1)).min(1).max(20),
   }),

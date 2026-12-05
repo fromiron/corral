@@ -1059,3 +1059,41 @@ describe('fork with the files from then', () => {
     for (const id of kept) expect(r.coordinator.getArtifactText(source, id)).toBeNull();
   });
 });
+
+it('inherits host-recorded meeting lineage on step forks', async () => {
+  const r = runtime();
+  r.save('abc', 1, abc());
+  const meetingHandoff = {
+    sourceSessionId: 'meeting',
+    commandId: 'handoff',
+    decisionVersionId: 'decision',
+    criteriaItemMap: [{ position: 1, itemId: 'criterion' }],
+  };
+  const { runId } = r.coordinator.startRun(
+    {
+      schemaVersion: '0.1',
+      commandId: 'handoff_start',
+      mode: 'mock',
+      corralId: 'abc',
+      definitionRevision: 1,
+      sessionId: SESSION,
+    },
+    undefined,
+    undefined,
+    { meetingHandoff },
+  );
+  await r.wait(runId!, finished);
+  const fork = await r.run('abc', 1, { forkFrom: { runId: runId!, nodeId: 'b' } });
+  expect(r.coordinator.getRunSnapshot(fork)?.meetingHandoff).toEqual(meetingHandoff);
+  expect(r.events(fork).find((e) => e.type === 'run.started')?.payload).toMatchObject({
+    meetingHandoff,
+  });
+  await r.wait(fork, finished);
+  const point = { sourceRunId: runId!, requestStart: true as const };
+  const replay = await r.coordinator.branchRun(
+    { ...point, commandId: 'rerun', expectedHash: r.coordinator.branchPreview(point).hash },
+    async () => ({ sessionId: 'sub' }),
+  );
+  expect(replay.runId, JSON.stringify(replay.receipt.error)).toBeTruthy();
+  expect(r.coordinator.getRunSnapshot(replay.runId!)?.meetingHandoff).toEqual(meetingHandoff);
+});

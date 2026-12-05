@@ -2072,3 +2072,108 @@ describe('meeting mention chain hold', () => {
     expect(f.seen).toHaveLength(9);
   });
 });
+
+it('broadcasts a blind message on one shared snapshot with selection disabled', async () => {
+  const f = await fixture();
+  expect(
+    await f.meetings.send(f.sessionId, {
+      kind: 'message',
+      mode: 'mock',
+      commandId: 'blind1',
+      blind: true,
+      text: 'Independent assessment',
+    }),
+  ).toMatchObject({ ok: true });
+  await f.meetings.idle(f.sessionId);
+  expect(f.seen).toHaveLength(CONFIG.participants.length);
+  expect(new Set(f.seen.map(brief)).size).toBe(1);
+  expect((await viewOf(f)).rounds[0]).toMatchObject({
+    blind: true,
+    active: false,
+    synthesisReady: true,
+  });
+});
+
+it('pins sourced passages, groups alternatives, challenges a card and records a disposition', async () => {
+  const f = await fixture();
+  await f.send('s1', 'Evaluate', [CONFIG.participants[0]!.participantId]);
+  await f.meetings.idle(f.sessionId);
+  const view = () => viewOf(f);
+  const round = (await view()).rounds[0]!;
+  const ref = { roundId: round.roundId, participantId: round.answers[0]!.participantId };
+  const update = async (command: import('@corral/contracts').MeetingBoardAction, id: string) =>
+    f.meetings.board(f.sessionId, {
+      commandId: id,
+      expectedRevision: (await view()).revision,
+      action: command,
+    });
+  for (const [i, text] of ['answers', CONFIG.participants[0]!.name].entries())
+    expect(await update({ kind: 'pin_passage', source: ref, text }, `pin${i}`)).toMatchObject({
+      ok: true,
+    });
+  const [a, b] = (await view()).board!.cards.map((c) => c.cardId);
+  expect(
+    await update({ kind: 'group_alternatives', label: 'Options', cardIds: [a!, b!] }, 'group'),
+  ).toMatchObject({ ok: true });
+  expect(
+    await update(
+      {
+        kind: 'challenge_card',
+        cardId: a!,
+        participantIds: [CONFIG.participants[1]!.participantId],
+        mode: 'mock',
+      },
+      'challenge',
+    ),
+  ).toMatchObject({ ok: true });
+  await f.meetings.idle(f.sessionId);
+  expect((await view()).rounds.at(-1)).toMatchObject({
+    challengeCardId: a,
+    participantIds: [CONFIG.participants[1]!.participantId],
+  });
+  expect(
+    await update(
+      {
+        kind: 'set_card_disposition',
+        cardId: a!,
+        field: 'acceptanceCriteria',
+        disposition: 'adopted',
+      },
+      'use',
+    ),
+  ).toMatchObject({ ok: true });
+  expect(
+    await update({ kind: 'set_card_disposition', cardId: b!, disposition: 'rejected' }, 'reject'),
+  ).toMatchObject({ ok: true });
+  expect((await view()).board?.cardDispositions).toHaveLength(2);
+  expect(
+    await f.meetings.board(f.sessionId, {
+      expectedRevision: 1,
+      commandId: 'stale',
+      action: { kind: 'pin_passage', source: ref, text: 'answers' },
+    }),
+  ).toMatchObject({ ok: false, error: 'conflict' });
+});
+
+it('starts the whole blind batch while an earlier speaker is still answering', async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const f = await fixture({ onStart: () => held });
+  try {
+    await f.send('prior', 'Original question', ['architect']);
+    await f.meetings.send(f.sessionId, {
+      kind: 'message',
+      text: 'Independent follow-up',
+      commandId: 'blind_now',
+      mode: 'mock',
+      blind: true,
+    });
+    const latest = (await viewOf(f)).rounds.at(-1)!;
+    expect(latest.answers.map((a) => a.status)).toEqual(CONFIG.participants.map(() => 'running'));
+  } finally {
+    release();
+    await f.meetings.idle(f.sessionId);
+  }
+});

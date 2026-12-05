@@ -30,6 +30,7 @@ import {
   ImageAttachments,
   ImageInput,
   MeetingAdoptDecisionRequest,
+  MeetingBoardRequest,
   MeetingConfig,
   MeetingContinueRequest,
   MeetingRoundRequest,
@@ -173,7 +174,7 @@ import { createSessionQueue } from './session-queue.ts';
 import { SessionSearch } from './session-search.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
 import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
-import { openSubSession } from './sub-sessions.ts';
+import { openSubSession, recordBranchRequest } from './sub-sessions.ts';
 import {
   configRevision,
   openWorkspaceDatabase,
@@ -688,6 +689,7 @@ async function createCorralServer(
   });
   // meeting rounds start each answer as its own Run through the same Coordinator.
   const meetings = new MeetingService({
+    meetingReadsAllowed: (id) => files.meetingReadsAllowed(id),
     ...(local
       ? {
           selectParticipants: (input: import('@corral/contracts').MeetingSelectionInput) =>
@@ -707,6 +709,7 @@ async function createCorralServer(
     newRoundId: () => `round_${globalThis.crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`,
   });
   const meetingDecisions = new MeetingDecisionsService({
+    transport: new InProcessTransport(coordinator),
     repository: corrals,
     clock,
     newDecisionId: () => `decision_${crypto.randomUUID().replaceAll('-', '')}`,
@@ -1759,7 +1762,26 @@ async function createCorralServer(
       { runId: fork.runId, nodeId: fork.nodeId, round: fork.round, sessionId },
       flowHarness(sessionId, body.mode),
     );
-    if (result.runId && startTree) await trackRunFiles(result.runId, sessionId, startTree);
+    if (result.runId) {
+      const snapshot = coordinator.getRunSnapshot(result.runId);
+      if (snapshot?.meetingHandoff) {
+        const saved = await recordBranchRequest(
+          corrals,
+          sessionId,
+          result.runId,
+          body.commandId,
+          snapshot.definition.input.brief,
+          snapshot.meetingHandoff,
+        );
+        if (!saved.ok)
+          return fail(
+            reply,
+            'STORAGE_UNAVAILABLE',
+            'The fork started but its entry could not be saved; retry the request.',
+          );
+      }
+      if (startTree) await trackRunFiles(result.runId, sessionId, startTree);
+    }
     return reply
       .code(result.receipt.error ? STATUS[result.receipt.error.code] : 201)
       .send({ ...result, sessionId });
@@ -1805,7 +1827,13 @@ async function createCorralServer(
 
   // An auto session's request: one capped choice request, then one run of the chosen
   // template. A resend returns the first start; a dropped connection while choosing starts none.
-  const handoffStarts = new Map<string, AbortController>();
+  const handoffStarts = new Map<
+    string,
+    {
+      controller: AbortController;
+      meetingHandoff?: import('@corral/contracts').MeetingHandoffOrigin;
+    }
+  >();
   const activeSessionRun = (sessionId: string) =>
     coordinator
       .listRuns()
@@ -1872,7 +1900,10 @@ async function createCorralServer(
           : request,
         models,
         undefined,
-        options?.flow ? flowHarness(request.sessionId, request.mode) : undefined,
+        {
+          ...(options?.flow ? flowHarness(request.sessionId, request.mode) : {}),
+          meetingHandoff: handoffStarts.get(request.commandId)?.meetingHandoff,
+        },
       );
       if (result.runId && startTree && request.sessionId)
         await trackRunFiles(result.runId, request.sessionId, startTree);
@@ -1937,14 +1968,16 @@ async function createCorralServer(
       : null;
   };
   const meetingHandoffs = new MeetingHandoffService(db, corrals, {
+    registeredScenarioIds: (projectId) =>
+      (files.projectTools.latest(projectId)?.visualScenarios ?? []).map((s) => s.scenarioId),
     clock,
     activeRun: activeSessionRun,
     previous: recordedAuto,
     start: async (input) => {
       const controller = new AbortController();
-      handoffStarts.set(input.commandId, controller);
+      handoffStarts.set(input.commandId, { controller, meetingHandoff: input.meetingHandoff });
       try {
-        if (input.execution.kind === 'auto')
+        if (input.execution.kind === 'auto' && !input.definition)
           return await autoStarter.start(
             {
               commandId: input.commandId,
@@ -1980,6 +2013,7 @@ async function createCorralServer(
             sessionId: input.sessionId,
             mode: input.mode,
             ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
+            ...(input.breakpoints ? { breakpoints: input.breakpoints } : {}),
             definition: {
               ...input.definition,
               input: { ...input.definition.input, brief: input.brief, criteria: input.criteria },
@@ -1987,19 +2021,19 @@ async function createCorralServer(
           },
           undefined,
           undefined,
-          flowHarness(input.sessionId, input.mode),
+          { ...flowHarness(input.sessionId, input.mode), meetingHandoff: input.meetingHandoff },
         );
         if (result.runId && startTree)
           await trackRunFiles(result.runId, input.sessionId, startTree);
         return result;
       } finally {
-        if (handoffStarts.get(input.commandId) === controller)
+        if (handoffStarts.get(input.commandId)?.controller === controller)
           handoffStarts.delete(input.commandId);
       }
     },
     cancelStart: async (commandId, sessionId) => {
       const result = coordinator.cancelAutoStart(commandId, sessionId);
-      handoffStarts.get(commandId)?.abort();
+      handoffStarts.get(commandId)?.controller.abort();
       if (result.receipt.error) throw new Error(result.receipt.error.message);
       if (
         result.runId &&
@@ -2029,7 +2063,7 @@ async function createCorralServer(
   });
   registerMeetingHandoffRoutes(app, meetingHandoffs);
   resources.defer(() => {
-    for (const controller of handoffStarts.values()) controller.abort();
+    for (const { controller } of handoffStarts.values()) controller.abort();
   });
   type AutoRunBody = z.infer<typeof AutoRunRequest>;
   /**
@@ -3478,6 +3512,15 @@ async function createCorralServer(
     },
   );
   app.post<{ Params: { sessionId: string } }>(
+    '/api/v1/sessions/:sessionId/meeting/board',
+    async (request, reply) => {
+      const body = parse(MeetingBoardRequest, request, reply);
+      if (!body) return reply;
+      const { sessionId } = request.params;
+      return meetingReply(reply, sessionId, await meetings.board(sessionId, body));
+    },
+  );
+  app.post<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/meeting/continue',
     async (request, reply) => {
       const body = parse(MeetingContinueRequest, request, reply);
@@ -3605,15 +3648,16 @@ async function createCorralServer(
             (entry) => entry.runId === body.sourceRunId && entry.intent !== 'steer',
           )?.text
         : undefined;
-      const saved = await corrals.addSessionEntry(sessionId, {
-        intent: 'next',
-        state: 'started',
-        text:
-          (body.requestStart && (asked || source?.snapshot.definition.input.brief)) ||
+      const meetingHandoff = coordinator.getRunSnapshot(result.runId)?.meetingHandoff;
+      const saved = await recordBranchRequest(
+        corrals,
+        sessionId,
+        result.runId,
+        body.commandId,
+        (body.requestStart && (asked || source?.snapshot.definition.input.brief)) ||
           'Continue from the selected message',
-        runId: result.runId,
-        commandId: body.commandId,
-      });
+        meetingHandoff,
+      );
       if (!saved.ok)
         return fail(
           reply,

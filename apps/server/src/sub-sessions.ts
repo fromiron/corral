@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
-import { type Clock, canonicalJson, type SubSessionRequest } from '@corral/contracts';
-import { planSessionCreate } from '@corral/core';
+import {
+  type Clock,
+  canonicalJson,
+  type MeetingHandoffOrigin,
+  type SubSessionRequest,
+} from '@corral/contracts';
+import { type CorralRepository, planSessionCreate } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { WorkspaceError, type WorkspaceService } from './files/service.ts';
 
@@ -112,4 +117,22 @@ function insert(
       );
   })();
   return id;
+}
+
+export function recordBranchRequest(
+  repository: CorralRepository,
+  sessionId: string,
+  runId: string,
+  commandId: string,
+  text: string,
+  meetingHandoff?: MeetingHandoffOrigin,
+) {
+  return repository.addSessionEntry(sessionId, {
+    intent: 'next',
+    state: 'started',
+    runId,
+    commandId,
+    text,
+    ...(meetingHandoff ? { meetingHandoff } : {}),
+  });
 }

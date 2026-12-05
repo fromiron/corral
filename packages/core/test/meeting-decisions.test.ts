@@ -109,6 +109,7 @@ async function setup(text = JSON.stringify(document), failedParticipant = false)
   const service = new MeetingDecisionsService({
     repository,
     clock,
+    transport,
     newDecisionId: () => `decision_${++next}`,
   });
   const state = async () => {
@@ -300,4 +301,50 @@ describe('structured minutes and human decisions', () => {
     ]);
     expect((await f.state()).decisions).toHaveLength(2);
   });
+});
+
+it('preserves host item ids through an edited and reordered decision', async () => {
+  const f = await setup();
+  await f.record();
+  const req = { minutesId: 'r2', candidateId: 'keep', commandId: 'adopt', content };
+  const first = await f.service.adopt('meeting', req);
+  if (!first.ok) throw Error(first.message);
+  const actions = first.decision.itemMetadata!.filter((m) => m.field === 'actions');
+  expect(actions).toHaveLength(2);
+  const changed = await f.service.adopt('meeting', {
+    ...req,
+    commandId: 'edit',
+    supersedesVersionId: first.decision.versionId,
+    content: { ...content, actions: ['Recheck latency', 'Keep the service'] },
+    itemMetadata: [
+      { ...actions[1]!, index: 0 },
+      { ...actions[0]!, index: 1 },
+    ],
+  });
+  expect(changed).toMatchObject({
+    ok: true,
+    decision: { itemMetadata: expect.arrayContaining([{ ...actions[1], index: 0 }]) },
+  });
+});
+
+it('checks edited provenance against succeeded participant runs before saving the new version', async () => {
+  const f = await setup();
+  await f.record();
+  const base = { minutesId: 'r2', candidateId: 'keep', content, commandId: 'adopt' };
+  const first = await f.service.adopt('meeting', base);
+  if (!first.ok) throw Error(first.message);
+  const item = first.decision.itemMetadata![0]!;
+  const edit = { ...base, commandId: 'replace', supersedesVersionId: first.decision.versionId };
+  expect(
+    await f.service.adopt('meeting', {
+      ...edit,
+      itemMetadata: [{ ...item, sourceRefs: [{ roundId: 'missing', participantId: 'a' }] }],
+    }),
+  ).toMatchObject({ ok: false, error: 'invalid' });
+  expect(
+    await f.service.adopt('meeting', {
+      ...edit,
+      itemMetadata: [{ ...item, sourceRefs: [{ roundId: 'r1', participantId: 'a' }] }],
+    }),
+  ).toMatchObject({ ok: true });
 });

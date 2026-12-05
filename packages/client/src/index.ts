@@ -37,6 +37,7 @@ import type {
   GitStatus,
   GitWriteCommand,
   MeetingAdoptDecisionRequest,
+  MeetingBoardRequest,
   MeetingContinueRequest,
   MeetingDecisionVersion,
   MeetingDecisionWithdrawal,
@@ -360,6 +361,7 @@ async function apiError(response: Response): Promise<ApiError> {
 
 /** meeting rounds; the in-browser runtime passes its MeetingService instead. */
 export interface MeetingsClient {
+  board?(sessionId: string, request: MeetingBoardRequest): Promise<MeetingResult>;
   view(sessionId: string): Promise<MeetingView | null>;
   send(sessionId: string, request: MeetingRoundRequest): Promise<MeetingResult>;
   stop(sessionId: string, roundId: string): Promise<MeetingResult>;
@@ -397,6 +399,9 @@ export class MeetingsApi implements MeetingsClient {
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as MeetingView;
+  }
+  board(sessionId: string, request: MeetingBoardRequest) {
+    return this.write(`${this.path(sessionId)}/board`, 'POST', request);
   }
   send(sessionId: string, request: MeetingRoundRequest) {
     return this.write(`${this.path(sessionId)}/rounds`, 'POST', request);

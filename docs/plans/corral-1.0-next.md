@@ -136,6 +136,8 @@
 
 ### Sprint 2: Meeting + Typed 화이트보드 → 결정/Plan 통합 → 작업 위임
 
+- 백엔드 계약과 회귀 검증은 [회의 화이트보드와 실행 계획](../specs/features/meeting-whiteboard-plan.md)을 따른다. 다음 단계는 Studio 연결과 아래 두 사례의 종단 게이트다.
+
 - **단일 아티팩트 + 하위 호환 계약 (`MeetingDecisionVersion` 중심)**:
   - 별도 5번째 계획 스키마를 만들지 않는다. 기존 `MeetingState`가 쓰기마다 strict 파싱되고 구 기록의 `DecisionLines`가 `string[]`([meeting.ts:182](../../packages/contracts/src/meeting.ts#L182))이므로, 기존 배열 형태를 깨지 않는 **선택적 보조 맵(optional side metadata: 호스트가 발급한 안정 `itemId` + 선택적 `MeetingAnswerReference` 출처)**을 추가한다.
   - 서기(Secretary)의 기존 엄격 JSON 출력 형식([meeting-decisions.ts:30](../../packages/core/src/meeting-decisions.ts#L30))은 유지하고, `itemId`는 호스트가 채택·재시도·재정렬 전반에서 안정적으로 발급·매칭한다. 구 SQLite 세션 열기와 원래 `MeetingAdoptDecisionRequest` 재전송 회귀 테스트를 필수로 둔다.

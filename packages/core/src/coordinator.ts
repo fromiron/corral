@@ -51,6 +51,8 @@ import {
   isWorkAgent,
   LspQuery,
   MAX_FORK_SOURCES,
+  MeetingHandoffOrigin,
+  MeetingReadPath,
   MessageBranchPoint,
   type MessageBranchPreview,
   MessageBranchRequest,
@@ -169,6 +171,7 @@ import { carriedSources, forkPlan, forkSteps } from './fork.ts';
 import { generatedImageInputs } from './generated-image-inputs.ts';
 import { SESSION_CONVERSATION } from './history.ts';
 import { LogicalDeadline, NO_PROGRESS_TURNS } from './limits.ts';
+import { revisedMeetingCriteria } from './meeting-criteria.ts';
 import {
   PartialOutputWriter,
   partialOutputRefs,
@@ -337,6 +340,7 @@ export interface ExternalTools {
  * a run may use file tools only when `available` says its session has one.
  */
 export interface FileTools {
+  meetingReadsAllowed?(sessionId: string): boolean;
   acquireRun?(runId: string, sessionId: string | undefined, writer: boolean): void;
   prepareRun?(runId: string): Promise<void>;
   releaseRun?(runId: string, terminationConfirmed: boolean): void;
@@ -953,6 +957,7 @@ interface ToolFrame {
     outcome?: EventPayload<'effect.settled'>['outcome'],
     progressHash?: string,
     errorCode?: CommandError['code'],
+    meetingReadPath?: string,
   ): EventDraft[];
 }
 
@@ -1788,7 +1793,10 @@ export class Coordinator {
     raw: StartRunRequest | CreateRunRequest,
     preparedModels?: Record<string, ModelProfileSnapshot>,
     forkBranch?: ForkBranch,
-    flow?: { sessionHarness?: HarnessBindingRef | null },
+    flow?: {
+      sessionHarness?: HarnessBindingRef | null;
+      meetingHandoff?: RunSnapshot['meetingHandoff'];
+    },
   ): StartRunResult {
     return this.startRunWithRecovery(
       raw,
@@ -1797,6 +1805,7 @@ export class Coordinator {
       preparedModels,
       forkBranch,
       flow?.sessionHarness ?? undefined,
+      flow?.meetingHandoff,
     );
   }
 
@@ -1849,6 +1858,7 @@ export class Coordinator {
     preparedModels?: Record<string, ModelProfileSnapshot>,
     forkBranch?: ForkBranch,
     sessionHarness?: HarnessBindingRef,
+    handoff?: RunSnapshot['meetingHandoff'],
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
@@ -1967,7 +1977,15 @@ export class Coordinator {
         parsed.data.roles.some(
           (role) =>
             needsHarness(role) ||
-            role.allowedWorkTools.some((tool) => tool !== 'write_artifact') ||
+            role.allowedWorkTools.some(
+              (tool) =>
+                tool !== 'write_artifact' &&
+                !(
+                  meeting.participantId !== 'secretary' &&
+                  (tool === 'read_file' || tool === 'list_files') &&
+                  this.files?.meetingReadsAllowed?.(meeting.sessionId)
+                ),
+            ) ||
             role.allowedCollaborationTools.some((tool) => tool !== 'submit_result'),
         )
       )
@@ -2470,7 +2488,14 @@ export class Coordinator {
           : { code: 'STORAGE_UNAVAILABLE', message: 'working copy admission failed' },
       );
     }
+    const meetingHandoff =
+      forkSource?.snapshot.meetingHandoff ??
+      (branch && !branch.preview.artifactVersionId
+        ? branch.source.snapshot.meetingHandoff
+        : undefined) ??
+      handoff;
     const snapshot: RunSnapshot = {
+      ...(meetingHandoff ? { meetingHandoff } : {}),
       ...(trustedCheckFingerprints.length ? { trustedCheckFingerprints } : {}),
       ...(sharedOutriderNodeIds?.length ? { sharedOutriderNodeIds } : {}),
       ...(artifactReviewNodeIds?.length ? { artifactReviewNodeIds } : {}),
@@ -2611,6 +2636,7 @@ export class Coordinator {
             : {}),
           ...(snapshot.conversation ? { conversation: snapshot.conversation } : {}),
           ...(snapshot.autoRoute ? { autoRoute: snapshot.autoRoute } : {}),
+          ...(snapshot.meetingHandoff ? { meetingHandoff: snapshot.meetingHandoff } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
           ...(snapshot.resumedFrom ? { resumedFrom: snapshot.resumedFrom } : {}),
           ...(snapshot.branchedFrom ? { branchedFrom: snapshot.branchedFrom } : {}),
@@ -3693,8 +3719,31 @@ export class Coordinator {
           'CRITERIA_CHANGE_REQUIRES_NEW_RUN',
           'criteria can change only inside an unfinished Loop',
         );
+      const origin = run.snapshot.meetingHandoff;
+      const prior = Object.values(run.projection.patches).find(
+        (p) => p.kind === 'criteria' && p.after.criteriaVersionId === current,
+      );
+      const priorMap = MeetingHandoffOrigin.shape.criteriaItemMap.safeParse(
+        prior?.after.criteriaItemMap,
+      );
+      const priorLines = prior?.after.criteria;
+      const itemMap = revisedMeetingCriteria(
+        priorMap.success && priorMap.data ? priorMap.data : (origin?.criteriaItemMap ?? []),
+        Array.isArray(priorLines) ? priorLines : run.snapshot.definition.input.criteria,
+        change.criteria,
+        change.meetingItemIds,
+      );
+      if (!itemMap)
+        return refuse(
+          'SCHEMA_INVALID',
+          'Choose distinct meeting items from the base criteria version.',
+        );
       before = { criteriaVersionId: current };
-      after = { criteriaVersionId: this.ids.next('criteria_version'), criteria: change.criteria };
+      after = {
+        criteriaVersionId: this.ids.next('criteria_version'),
+        criteria: change.criteria,
+        ...(origin?.criteriaItemMap ? { criteriaItemMap: itemMap } : {}),
+      };
     }
     const patchId = command.commandId;
     const drafts: EventDraft[] = [
@@ -9797,6 +9846,7 @@ export class Coordinator {
         outcome: EventPayload<'effect.settled'>['outcome'] = error ? 'failed' : 'succeeded',
         progressHash?: string,
         errorCode?: CommandError['code'],
+        meetingReadPath?: string,
       ): EventDraft[] =>
         run.projection.effects[effectId] && run.projection.effects[effectId]?.status !== 'admitted'
           ? []
@@ -9809,6 +9859,7 @@ export class Coordinator {
                   toolCallId,
                   resultRef,
                   error,
+                  ...(meetingReadPath ? { meetingReadPath } : {}),
                   ...(progressHash ? { progressHash } : {}),
                   ...(errorCode ? { errorCode } : {}),
                 },
@@ -10862,10 +10913,15 @@ export class Coordinator {
           run.cancelRequested.has(executionId) ||
           TERMINAL_RUN_STATUSES.has(run.projection.status) ||
           run.projection.tasks[input.taskId]?.status === 'completed' ||
-          // A meeting answer comes before any tool; a final-reply role may use tools first.
-          (!finalReply &&
+          (run.snapshot.meeting &&
             Object.values(run.projection.toolCalls).some(
-              (tool) => tool.executionId === executionId,
+              (tool) =>
+                tool.executionId === executionId &&
+                !(
+                  (tool.name === 'read_file' || tool.name === 'list_files') &&
+                  tool.phase === 'finished' &&
+                  input.role.allowedWorkTools.includes(tool.name)
+                ),
             ))
         )
           return;
@@ -12328,6 +12384,11 @@ export class Coordinator {
         const files = this.files;
         if (!files) throw new ToolRefusal('CAPABILITY_DENIED', 'no worktree for this run');
         if (tool.modeLease) recordMode(tool.modeLease, callFingerprint(tool.modeLease));
+        if (run.snapshot.meeting && !files.meetingReadsAllowed?.(run.snapshot.meeting.sessionId))
+          throw new ToolRefusal(
+            'CAPABILITY_DENIED',
+            'Meeting repository access is no longer available.',
+          );
         result = await files.execute(
           {
             name: proposal.name as BrokerFileToolName,
@@ -12402,6 +12463,10 @@ export class Coordinator {
       }
       const resultRef = `result_${tool.toolCallId}`;
       const text = JSON.stringify(result);
+      const readPath =
+        run.snapshot.meeting && proposal.name === 'read_file'
+          ? MeetingReadPath.safeParse(result.path)
+          : null;
       const skillName =
         proposal.name === 'read' ? /^skills\/([^/]+)\//.exec(String(result.path))?.[1] : undefined;
       const skill =
@@ -12445,6 +12510,8 @@ export class Coordinator {
                   ? (result.output as { text?: unknown }).text
                   : (result.output ?? null),
             }),
+            undefined,
+            readPath?.success ? readPath.data : undefined,
           ),
           ...(skill && typeof result.sha256 === 'string'
             ? [

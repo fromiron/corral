@@ -5,6 +5,7 @@ import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
+import { criteriaMatrix, reviewInputs } from '../src/proof-brief/assemble.ts';
 
 it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitly discusses its result', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'corral-meeting-handoff-http-'));
@@ -117,6 +118,17 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     const { handoff } = (await sent.json()) as { handoff: MeetingHandoffReceipt };
     expect(handoff).toMatchObject({ state: 'started', execution: request.execution });
     expect(server.coordinator.getRunSnapshot(handoff.runId!)?.permissionMode).toBe('accept_checks');
+    expect(handoff.criteriaItemMap).toEqual([
+      {
+        position: 1,
+        itemId: view.decisions?.[0]?.itemMetadata?.find((m) => m.field === 'acceptanceCriteria')
+          ?.itemId,
+      },
+    ]);
+    expect(server.coordinator.getRunSnapshot(handoff.runId!)?.meetingHandoff).toMatchObject({
+      sourceSessionId: session.sessionId,
+      criteriaItemMap: handoff.criteriaItemMap,
+    });
     expect(handoff.autoRoute?.modelProfile).toBe('model-a');
     const replay = (await (await call('POST', `${path}/handoffs`, request)).json()) as {
       handoff: MeetingHandoffReceipt;
@@ -148,6 +160,40 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     expect(server.coordinator.getRunSnapshot(savedReceipt.runId)?.permissionMode).toBe(
       'accept_checks',
     );
+    await vi.waitFor(() =>
+      expect(server.coordinator.getSnapshot(savedReceipt.runId).projection.status).toBe(
+        'succeeded',
+      ),
+    );
+    const forkResponse = await call('POST', '/api/v1/runs', {
+      schemaVersion: '0.1',
+      commandId: 'fork_handoff_step',
+      corralId: record.corralId,
+      definitionRevision: record.definitionRevision,
+      mode: 'mock',
+      sessionId: savedReceipt.targetSessionId,
+      forkFrom: { runId: savedReceipt.runId, nodeId: 'writer' },
+    });
+    const fork = await forkResponse.json();
+    expect(forkResponse.ok, JSON.stringify(fork)).toBe(true);
+    const snapshot = server.coordinator.getRunSnapshot(fork.runId)!;
+    const projection = server.coordinator.getSnapshot(fork.runId).projection;
+    expect(snapshot.meetingHandoff).toMatchObject({
+      criteriaItemMap: savedReceipt.criteriaItemMap,
+      sourceSessionId: session.sessionId,
+    });
+    const matrix = reviewInputs(
+      projection,
+      snapshot.definition,
+      snapshot.criteriaVersionId,
+      () => null,
+    );
+    expect(
+      criteriaMatrix(matrix.lines, matrix.findings, matrix.verdict, '', [], matrix.itemMap).rows[0],
+    ).toMatchObject({
+      text: 'Readable report',
+      meetingItemId: savedReceipt.criteriaItemMap[0].itemId,
+    });
     const links = (await (
       await call('GET', `/api/v1/sessions/${handoff.targetSessionId}/meeting-handoffs`)
     ).json()) as { handoffs: MeetingHandoffReceipt[] };

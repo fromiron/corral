@@ -4417,6 +4417,10 @@ export class WorkspaceService implements FileTools {
     return { mode: 'direct' };
   }
 
+  meetingReadsAllowed(sessionId: string) {
+    return this.sessionTrusted(sessionId) && this.sessionFiles(sessionId).mode !== 'none';
+  }
+
   sessionTrusted(sessionId: string): boolean {
     return !!this.bindingOfSession(sessionId)?.trusted;
   }

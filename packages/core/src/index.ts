@@ -62,11 +62,14 @@ export {
   type MeetingServiceDeps,
   meetingAnswerDefinition,
 } from './meeting.ts';
+export { meetingBoardDraft } from './meeting-board.ts';
+export { revisedMeetingCriteria } from './meeting-criteria.ts';
 export {
   activeMeetingDecision,
   type MeetingDecisionResult,
   MeetingDecisionsService,
   type MeetingDecisionsServiceDeps,
+  meetingDecisionCriteria,
   recordMeetingMinutes,
 } from './meeting-decisions.ts';
 export {
@@ -78,6 +81,7 @@ export {
 } from './meeting-policy.ts';
 export * from './model-label.ts';
 export type { PartialOutput, RuntimeSnapshot } from './partial-output.ts';
+export * from './plan-compiler.ts';
 export * from './profile-context.ts';
 export * from './projection.ts';
 export * from './pull-request-watch.ts';

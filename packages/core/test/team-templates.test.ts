@@ -695,7 +695,13 @@ describe('mock runs of the templates', () => {
       commandId: 'origin',
       mode: 'mock' as const,
     };
-    const source = coordinator.startRun(body);
+    const meetingHandoff = {
+      sourceSessionId: 'meeting',
+      commandId: 'handoff',
+      decisionVersionId: 'decision',
+      criteriaItemMap: [{ position: 1, itemId: 'criterion' }],
+    };
+    const source = coordinator.startRun(body, undefined, undefined, { meetingHandoff });
     expect((await waitForProjection(transport, source.runId!, finished)).status).toBe('succeeded');
     const expected = calls.filter(([, round]) => round === 2);
     expect(
@@ -716,6 +722,7 @@ describe('mock runs of the templates', () => {
     );
     expect(result.receipt.error).toBeUndefined();
     expect((await waitForProjection(transport, result.runId!, finished)).status).toBe('succeeded');
+    expect(coordinator.getRunSnapshot(result.runId!)?.meetingHandoff).toEqual(meetingHandoff);
     expect(calls).toEqual(expected);
   });
 

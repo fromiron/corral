@@ -64,7 +64,7 @@ export class ProofBriefService {
           run.snapshot.criteriaVersionId,
           (id) => store.getArtifactText(run.runId, id),
         )
-      : { lines: [], findings: [], verdict: null };
+      : { lines: [], findings: [], verdict: null, itemMap: [] };
     const reports = (
       db
         .prepare(
@@ -79,6 +79,7 @@ export class ProofBriefService {
       inputs.verdict,
       headTree,
       reports,
+      inputs.itemMap,
     );
     const checks = checksCompare(baseTree, headTree, config?.checks ?? [], reports);
     const blocks = (config?.visualScenarios ?? []).map((scenario) => {

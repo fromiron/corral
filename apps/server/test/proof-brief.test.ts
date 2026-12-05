@@ -211,3 +211,16 @@ it('links only the checks named by a criterion finding and keeps the review verd
   expect(matrix.unlinkedChecks.map((c) => c.commandId)).toEqual(['two']);
   expect(matrix.latestVerdict).toBe('revise');
 });
+
+it('connects a criterion to its meeting item and dissent cards', () => {
+  expect(
+    criteriaMatrix(
+      ['works'],
+      [],
+      null,
+      head,
+      [],
+      [{ position: 1, itemId: 'item_1', dissentCardIds: ['d1'] }],
+    ).rows[0],
+  ).toMatchObject({ meetingItemId: 'item_1', meetingDissentCardIds: ['d1'] });
+});

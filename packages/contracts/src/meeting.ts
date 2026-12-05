@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TextAttachments } from './attachments.ts';
+import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 
 // a meeting is a group chat with optional roles. Legacy reply batches keep their
@@ -129,6 +130,8 @@ export const MeetingAnswer = z.strictObject({
 export type MeetingAnswer = z.infer<typeof MeetingAnswer>;
 
 const MeetingRoundFields = z.strictObject({
+  blind: z.boolean().optional(),
+  challengeCardId: Identifier.optional(),
   roundId: Identifier,
   commandId: Identifier,
   mode: z.enum(['mock', 'live']).optional(),
@@ -193,6 +196,79 @@ export const MeetingDecisionContent = z.strictObject({
 });
 export type MeetingDecisionContent = z.infer<typeof MeetingDecisionContent>;
 
+export const MeetingReadPath = ResourcePath;
+export const DecisionField = MeetingDecisionContent.omit({ goal: true }).keyof();
+export const MeetingDecisionItemMeta = z.strictObject({
+  itemId: Identifier,
+  field: DecisionField,
+  index: z.int().min(0).max(99),
+  sourceRefs: z.array(MeetingAnswerReference).max(200).optional(),
+  boardCardId: Identifier.optional(),
+});
+export type MeetingDecisionItemMeta = z.infer<typeof MeetingDecisionItemMeta>;
+const CardText = z.string().trim().min(1).max(4000);
+const BoardCard = z.strictObject({
+  cardId: Identifier,
+  kind: z.enum(['pin', 'issue', 'claim', 'agreement', 'dissent', 'unverified', 'candidate']),
+  text: CardText,
+  sourceRefs: z.array(MeetingAnswerReference),
+});
+const AlternativeGroup = z.strictObject({
+  groupId: Identifier,
+  label: CardText,
+  cardIds: z.array(Identifier).min(2),
+});
+const Challenge = z.strictObject({
+  cardId: Identifier,
+  roundId: Identifier,
+  participantIds: z.array(Identifier).min(1).max(6),
+});
+const Disposition = z.discriminatedUnion('disposition', [
+  z.strictObject({
+    disposition: z.literal('adopted'),
+    field: DecisionField,
+    cardId: Identifier,
+    itemId: Identifier,
+  }),
+  z.strictObject({ disposition: z.literal('rejected'), cardId: Identifier, itemId: Identifier }),
+]);
+export const MeetingBoardAction = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('pin_passage'),
+    source: MeetingAnswerReference,
+    text: CardText,
+  }),
+  AlternativeGroup.omit({ groupId: true }).extend({ kind: z.literal('group_alternatives') }),
+  Challenge.omit({ roundId: true }).extend({
+    kind: z.literal('challenge_card'),
+    mode: z.enum(['mock', 'live']),
+  }),
+  z.strictObject({
+    kind: z.literal('set_card_disposition'),
+    cardId: Identifier,
+    disposition: z.enum(['adopted', 'rejected']),
+    field: DecisionField.optional(),
+  }),
+]);
+export type MeetingBoardAction = z.infer<typeof MeetingBoardAction>;
+export const MeetingBoardRequest = z.strictObject({
+  commandId: Identifier,
+  expectedRevision: z.int().positive(),
+  action: MeetingBoardAction,
+});
+export type MeetingBoardRequest = z.infer<typeof MeetingBoardRequest>;
+export const MeetingBoardState = z.strictObject({
+  cards: z.array(BoardCard),
+  alternativeGroups: z.array(AlternativeGroup),
+  challenges: z.array(Challenge),
+  cardDispositions: z.array(Disposition),
+  order: z.array(Identifier).optional(),
+  commands: z.array(
+    z.strictObject({ commandId: Identifier, hash: z.string(), roundId: Identifier.optional() }),
+  ),
+});
+export type MeetingBoardState = z.infer<typeof MeetingBoardState>;
+
 export const MeetingMinutesDocument = z.strictObject({
   issues: DecisionLines,
   claims: z
@@ -230,6 +306,8 @@ export const MeetingMinutes = z.strictObject({
 export type MeetingMinutes = z.infer<typeof MeetingMinutes>;
 
 export const MeetingDecisionVersion = z.strictObject({
+  itemMetadata: z.array(MeetingDecisionItemMeta).max(800).optional(),
+  adoptionHash: z.string().optional(),
   versionId: Identifier,
   commandId: Identifier,
   minutesId: Identifier,
@@ -249,6 +327,7 @@ export const MeetingDecisionWithdrawal = z.strictObject({
 export type MeetingDecisionWithdrawal = z.infer<typeof MeetingDecisionWithdrawal>;
 
 export const MeetingAdoptDecisionRequest = z.strictObject({
+  itemMetadata: z.array(MeetingDecisionItemMeta).max(800).optional(),
   commandId: Identifier,
   minutesId: Identifier,
   candidateId: Identifier,
@@ -280,6 +359,7 @@ export const MeetingState = z.strictObject({
   queued: QueuedMeetingMessage.nullable(),
   minutes: z.array(MeetingMinutes).optional(),
   decisions: z.array(MeetingDecisionVersion).optional(),
+  board: MeetingBoardState.optional(),
   decisionWithdrawals: z.array(MeetingDecisionWithdrawal).optional(),
 });
 export type MeetingState = z.infer<typeof MeetingState>;
@@ -304,6 +384,7 @@ export type MeetingRunOrigin = z.infer<typeof MeetingRunOrigin>;
 export const MeetingRoundRequest = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('message'),
+    blind: z.boolean().optional(),
     commandId: Identifier,
     mode: z.enum(['mock', 'live']),
     text: z.string().trim().min(1).max(20000),
@@ -322,6 +403,7 @@ export type MeetingRoundRequest = z.infer<typeof MeetingRoundRequest>;
 
 /** One answer as the meeting shows it: the Run's state and, once finished, its text. */
 export const MeetingAnswerView = z.strictObject({
+  readFiles: z.array(MeetingReadPath).optional(),
   participantId: Identifier,
   runId: Identifier.nullable(),
   order: z.int().min(0).optional(),
@@ -356,6 +438,7 @@ export const MeetingView = z.strictObject({
     MeetingRoundFields.omit({ answers: true })
       .extend({
         active: z.boolean(),
+        synthesisReady: z.boolean().optional(),
         answers: z.array(MeetingAnswerView),
       })
       .refine(validRoundRecipients, {
@@ -366,6 +449,7 @@ export const MeetingView = z.strictObject({
   hold: MeetingHold.optional(),
   minutes: z.array(MeetingMinutes).optional(),
   decisions: z.array(MeetingDecisionVersion).optional(),
+  board: MeetingBoardState.optional(),
   decisionWithdrawals: z.array(MeetingDecisionWithdrawal).optional(),
   /** Legacy reply-request metadata; new chat clients send ordinary follow-up messages. */
   rebuttal: z.strictObject({ basedOnRoundId: Identifier, rebuttalNo: z.int().min(1) }).nullable(),

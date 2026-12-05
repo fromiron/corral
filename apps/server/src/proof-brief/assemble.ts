@@ -5,7 +5,8 @@ import type {
   ProofProvenance,
   VerificationReport,
 } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import { MeetingHandoffOrigin } from '@corral/contracts';
+import { type RunProjection, revisedMeetingCriteria } from '@corral/core';
 
 type Source = Omit<Extract<ProofProvenance, { kind: 'observed' }>, 'kind'>;
 type Report = { name: string; report: VerificationReport | null };
@@ -96,6 +97,7 @@ export function criteriaMatrix(
   latestVerdict: CriteriaMatrixBlock['latestVerdict'],
   headTree: string,
   views: Report[],
+  itemMap: MeetingHandoffOrigin['criteriaItemMap'] = [],
 ): CriteriaMatrixBlock {
   const checks = settled(views).map(({ source, ...r }) => ({
     ...r,
@@ -115,7 +117,20 @@ export function criteriaMatrix(
       if (f.counter) counterFindings.push(item);
       else reviewFindings.push({ ...item, severity: f.severity });
     }
-    return { index: i + 1, text, reviewFindings, counterFindings, linkedChecks };
+    const source = itemMap.find((m) => m.position === i + 1);
+    return {
+      ...(source
+        ? {
+            meetingItemId: source.itemId,
+            ...(source.dissentCardIds ? { meetingDissentCardIds: source.dissentCardIds } : {}),
+          }
+        : {}),
+      index: i + 1,
+      text,
+      reviewFindings,
+      counterFindings,
+      linkedChecks,
+    };
   });
   return {
     kind: 'criteria_matrix',
@@ -134,6 +149,7 @@ export function reviewInputs(
 ) {
   let version = startVersion,
     lines = definition.input.criteria;
+  let itemMap = projection.meetingHandoff?.criteriaItemMap ?? [];
   for (const p of Object.values(projection.patches)) {
     const changed = p.after.criteria;
     if (
@@ -144,6 +160,13 @@ export function reviewInputs(
       changed.every((s): s is string => typeof s === 'string')
     ) {
       version = p.after.criteriaVersionId;
+      const recorded = MeetingHandoffOrigin.shape.criteriaItemMap.safeParse(
+        p.after.criteriaItemMap,
+      );
+      itemMap =
+        recorded.success && recorded.data
+          ? recorded.data
+          : (revisedMeetingCriteria(itemMap, lines, changed) ?? []);
       lines = changed;
     }
   }
@@ -209,5 +232,5 @@ export function reviewInputs(
       }
     }
   }
-  return { lines, findings, verdict };
+  return { lines, findings, verdict, itemMap };
 }

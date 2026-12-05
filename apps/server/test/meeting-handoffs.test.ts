@@ -486,3 +486,85 @@ it('reopens a persisted draft receipt and starts the original target and entry',
   });
   expect((await repository.getSession(draft.targetSessionId))?.entries).toHaveLength(1);
 });
+
+it('reopens and updates a persisted legacy meeting and replays its original adoption', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'meeting-legacy-'));
+  directories.push(directory);
+  const path = join(directory, 'workspace.sqlite');
+  const f = await setup(path);
+  f.db.close();
+  const db = openDatabase(path);
+  databases.push(db);
+  const clock = new FakeClock();
+  const repository = new SqliteCorralRepository(db, { clock, newCorralId: () => 'team' });
+  const session = await repository.getSession(f.source.sessionId);
+  expect(session?.meeting?.decisions?.[0]?.content.scope).toEqual(['Report']);
+  expect(
+    await repository.updateSession(f.source.sessionId, {
+      expectedRevision: session!.revision,
+      meeting: session!.meeting!,
+    }),
+  ).toMatchObject({ ok: true });
+  const { MeetingDecisionsService } = await import('@corral/core');
+  const decisions = new MeetingDecisionsService({
+    repository,
+    clock,
+    newDecisionId: () => 'unused',
+  });
+  const { minutesId, candidateId, commandId, content } = decision;
+  expect(
+    await decisions.adopt(f.source.sessionId, { minutesId, candidateId, commandId, content }),
+  ).toMatchObject({ ok: true, decision });
+});
+
+it('compiles explicitly edited criteria and carries only selected links into the run', async () => {
+  const f = await setup();
+  const session = await f.repository.getSession(f.source.sessionId);
+  const all = Array.from({ length: 7 }, (_, i) => `criterion ${i}`);
+  const meta = all.map((_, index) => ({
+    itemId: `item_${index}`,
+    index,
+    field: 'acceptanceCriteria' as const,
+  }));
+  const stored = {
+    ...decision,
+    content: { ...decision.content, acceptanceCriteria: all },
+    itemMetadata: meta,
+  };
+  expect(
+    await f.repository.updateSession(f.source.sessionId, {
+      expectedRevision: session!.revision,
+      meeting: { ...session!.meeting!, decisions: [stored] },
+    }),
+  ).toMatchObject({ ok: true });
+  await expect(f.service.send(f.source.sessionId, f.request)).rejects.toMatchObject({
+    conflict: { code: 'CRITERIA_LIMIT_EXCEEDED', total: 7 },
+  });
+  const options = { pattern: 'single' as const, finalApproval: false };
+  await expect(
+    f.service.send(f.source.sessionId, { ...f.request, planOptions: options }),
+  ).rejects.toMatchObject({ conflict: { code: 'CRITERIA_LIMIT_EXCEEDED', total: 7 } });
+  expect(await f.repository.getSession(f.target.sessionId)).toMatchObject({ entries: [] });
+  const result = await f.service.send(f.source.sessionId, {
+    ...f.request,
+    planOptions: {
+      ...options,
+      selectedCriterionIds: ['item_4'],
+      editedCriteria: [{ itemId: 'item_4', text: 'Edited' }],
+      slotModels: { worker: 'custom' },
+    },
+  });
+  expect(result).toMatchObject({
+    criteria: ['Edited'],
+    criteriaItemMap: [{ position: 1, itemId: 'item_4' }],
+  });
+  expect(result.leftOutCriteria?.map((item) => item.text)).toEqual(all.filter((_, i) => i !== 4));
+  expect(result.brief).not.toContain('criterion 0');
+  expect(f.start.mock.calls[0]?.[0]).toMatchObject({
+    meetingHandoff: {
+      criteriaItemMap: result.criteriaItemMap,
+      leftOutCriteria: result.leftOutCriteria,
+    },
+    definition: { roles: [{ id: 'worker', modelProfile: 'custom' }] },
+  });
+});

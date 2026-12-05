@@ -458,3 +458,104 @@ it('calls a participant by the model names the server shows for its profile', as
     rmSync(configDir, { recursive: true, force: true });
   }
 });
+
+it('publishes a cited answer from a real trusted folder and exposes only a relative read path', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'meeting-read-'));
+  const folder = mkdtempSync(join(tmpdir(), 'meeting-repo-'));
+  const token = 'test-bootstrap-token-0123456789abcdef';
+  writeFileSync(join(folder, 'source.txt'), 'Repository evidence 72');
+  const server = await startCorralServer({
+    workspace: root,
+    worktreeRoot: join(root, 'copies'),
+    bootstrapToken: token,
+    port: 0,
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      script: async (input, host) => {
+        const tools = input.role.allowedWorkTools;
+        expect(tools).not.toContain('search');
+        const allowed = tools.includes('read_file');
+        if (!allowed) {
+          const denied = await host.invokeTool({ name: 'read_file', args: { path: 'source.txt' } });
+          expect(denied.ok).toBe(false);
+          return null;
+        }
+        const listed = await host.invokeTool({ name: 'list_files', args: { query: 'evidence' } });
+        expect(listed).toMatchObject({ ok: true, result: { files: [{ path: 'source.txt' }] } });
+        const read = await host.invokeTool({ name: 'read_file', args: { path: 'source.txt' } });
+        if (!read.ok) throw Error(read.error.message);
+        const { modelCallId } = await host.prepareModelRequest();
+        await host.observe({
+          kind: 'model_completed',
+          modelCallId,
+          text: `source.txt: ${read.result.text}`,
+          usage: { inputTokens: null, outputTokens: null },
+        });
+        return { outcome: 'succeeded', finalTextModelCallId: modelCallId };
+      },
+    }),
+  });
+  try {
+    const login = await fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { origin: server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    const headers = {
+      origin: server.url,
+      cookie: login.headers.get('set-cookie')?.split(';')[0] ?? '',
+      'x-corral-csrf': login.headers.get('x-corral-csrf')!,
+      'content-type': 'application/json',
+    };
+    const api = async (method: string, path: string, body?: unknown) => {
+      const r = await fetch(`${server.url}/api/v1${path}`, {
+        method,
+        headers,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const data = await r.json();
+      expect(r.ok, JSON.stringify(data)).toBe(true);
+      return data;
+    };
+    const { session } = await api('POST', '/sessions', {
+      projectId: 'default',
+      title: 'Code review',
+      meeting: {
+        version: 1,
+        participants: ['a', 'b'].map((id) => ({
+          participantId: id,
+          name: id,
+          prompt: '',
+          modelProfile: 'model-a',
+        })),
+        secretary: { modelProfile: 'model-a' },
+      },
+    });
+    const path = `/sessions/${session.sessionId}/meeting`;
+    await api('PUT', '/projects/default/workspace', { path: folder });
+    for (const trusted of [false, true]) {
+      if (trusted) await api('PATCH', '/projects/default/workspace', { trusted: true });
+      await api('POST', `${path}/rounds`, {
+        kind: 'message',
+        mode: 'mock',
+        commandId: trusted ? 'trusted' : 'untrusted',
+        text: 'Read the source.',
+        mentions: ['a'],
+      });
+      await vi.waitFor(async () => {
+        const answer = (await api('GET', path)).rounds.at(-1).answers[0];
+        expect(answer.status, JSON.stringify(answer)).toBe('answered');
+        if (trusted)
+          expect(answer).toMatchObject({
+            text: 'source.txt: Repository evidence 72',
+            readFiles: ['source.txt'],
+          });
+        else expect(answer.readFiles).toBeUndefined();
+      });
+    }
+  } finally {
+    await server.close();
+    rmSync(folder, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});

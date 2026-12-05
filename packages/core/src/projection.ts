@@ -132,6 +132,7 @@ export interface ArtifactVersionView {
 }
 
 export interface ToolCallView {
+  readPath?: string;
   toolCallId: string;
   executionId: string;
   name: string;
@@ -269,6 +270,7 @@ export interface RunProjection {
   /** The earlier version this run's brief starts from; null otherwise. */
   startedFrom: { runId: string; artifactVersionId: string } | null;
   /** The finished run and step this run forked from, with the results it copied; null otherwise. */
+  meetingHandoff?: EventPayload<'run.started'>['meetingHandoff'];
   forkedFrom: NonNullable<EventPayload<'run.started'>['forkedFrom']> | null;
   branchedFrom: NonNullable<EventPayload<'run.started'>['branchedFrom']> | null;
   /** Steps that wait before they start (scheduled Agents and Decisions). */
@@ -436,6 +438,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         definitionHash: event.payload.definitionHash,
         mode: event.payload.mode,
         startedFrom: event.payload.startedFrom ?? null,
+        ...(event.payload.meetingHandoff ? { meetingHandoff: event.payload.meetingHandoff } : {}),
         forkedFrom: event.payload.forkedFrom ?? null,
         branchedFrom: event.payload.branchedFrom ?? null,
         startedAt: event.recordedAt,
@@ -659,6 +662,9 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
           [call.toolCallId]: {
             ...call,
             phase: event.payload.error ? 'failed' : 'finished',
+            ...(call.name === 'read_file' && !event.payload.error && event.payload.meetingReadPath
+              ? { readPath: event.payload.meetingReadPath }
+              : {}),
             resultRef: event.payload.resultRef,
             reason: event.payload.error,
             ...(event.payload.errorCode ? { errorCode: event.payload.errorCode } : {}),

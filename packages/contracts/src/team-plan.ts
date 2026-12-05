@@ -31,6 +31,7 @@ export const hasReviewLoop = (pattern: TeamPattern) =>
 
 const Text = (max: number) => z.string().trim().min(1).max(max);
 
+export const TEAM_CRITERIA_MAX_COUNT = 6;
 export const TEAM_LIMITS = { name: 80, brief: 2000, criterion: 200, roleName: 40, duty: 400 };
 
 export const TeamPlan = z
@@ -38,7 +39,7 @@ export const TeamPlan = z
     name: Text(TEAM_LIMITS.name),
     pattern: z.enum(TEAM_PATTERNS),
     brief: Text(TEAM_LIMITS.brief),
-    criteria: z.array(Text(TEAM_LIMITS.criterion)).min(1).max(6),
+    criteria: z.array(Text(TEAM_LIMITS.criterion)).min(1).max(TEAM_CRITERIA_MAX_COUNT),
     roles: z
       .array(
         z.strictObject({

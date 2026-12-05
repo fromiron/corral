@@ -5,6 +5,7 @@ import {
   DEFAULT_LIMITS,
   type MeetingAnswer,
   type MeetingAnswerView,
+  MeetingBoardRequest,
   type MeetingConfig,
   MeetingContinueRequest,
   type MeetingRound,
@@ -21,6 +22,7 @@ import {
 } from '@corral/contracts';
 import { validTextAttachments } from './attachments.ts';
 import { readMeetingAddress } from './meeting-address.ts';
+import { currentMeetingBoard, editBoard, meetingCommandHash } from './meeting-board.ts';
 import { type ModelNames, meetingCallings, SECRETARY_CALLINGS } from './meeting-callings.ts';
 import { recordMeetingMinutes, SECRETARY_MINUTES_INSTRUCTIONS } from './meeting-decisions.ts';
 import { formatMeetingEvidence } from './meeting-evidence.ts';
@@ -43,6 +45,7 @@ export interface MeetingServiceDeps {
   transport: RuntimeTransport;
   clock: Clock;
   newRoundId(): string;
+  meetingReadsAllowed?(sessionId: string): boolean;
   random(): number;
   /** Scores the participants; the meeting policy decides who answers. */
   selectParticipants?(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null>;
@@ -143,6 +146,7 @@ export function meetingAnswerDefinition(
   participantId: string,
   roundId: string,
   brief: string,
+  repositoryReads = false,
 ): CorralDefinition {
   const participant = config.participants.find((p) => p.participantId === participantId);
   const name = nameOf(config, participantId);
@@ -161,7 +165,10 @@ export function meetingAnswerDefinition(
         name,
         prompt,
         modelProfile: participant?.modelProfile ?? config.secretary.modelProfile,
-        allowedWorkTools: ['write_artifact'],
+        allowedWorkTools:
+          participant && repositoryReads
+            ? ['list_files', 'read_file', 'write_artifact']
+            : ['write_artifact'],
         allowedCollaborationTools: ['submit_result'],
         outputContract: 'text',
       },
@@ -273,6 +280,7 @@ export class MeetingService {
       revision: session.revision,
       config: session.meeting.config,
       rounds,
+      board: currentMeetingBoard(session.meeting),
       queued: session.meeting.queued,
       minutes: session.meeting.minutes ?? [],
       decisions: session.meeting.decisions ?? [],
@@ -280,6 +288,61 @@ export class MeetingService {
       ...(session.meeting.hold ? { hold: session.meeting.hold } : {}),
       rebuttal: rounds.some((round) => round.active) ? null : this.nextRebuttal(session.meeting),
     };
+  }
+
+  board(sessionId: string, input: MeetingBoardRequest): Promise<MeetingResult> {
+    return this.locked(sessionId, async () => {
+      const parsed = MeetingBoardRequest.safeParse(input);
+      if (!parsed.success) return err('invalid', 'Invalid board command.');
+      const request = parsed.data;
+      const session = await this.deps.repository.getSession(sessionId);
+      if (!session?.meeting) return err('not_found', 'Meeting not found.');
+      const meeting = session.meeting;
+      const previous = meeting.board?.commands.find((c) => c.commandId === request.commandId);
+      if (previous)
+        return previous.hash !== meetingCommandHash(request)
+          ? err('conflict', 'Board command changed.')
+          : previous.roundId
+            ? { ok: true, outcome: 'started', roundId: previous.roundId }
+            : { ok: true, outcome: 'updated' };
+      if (
+        session.revision !== request.expectedRevision ||
+        meeting.rounds.some((r) => r.commandId === request.commandId)
+      )
+        return err('conflict', 'Meeting revision or command conflicts.');
+      const action = request.action;
+      let quote: string | null = null;
+      if (action.kind === 'pin_passage') {
+        const round = meeting.rounds.find((r) => r.roundId === action.source.roundId);
+        const answer = round?.answers.find((a) => a.participantId === action.source.participantId);
+        if (round && answer && answer.participantId !== SECRETARY_ID) {
+          const view = await this.answerView(sessionId, round, answer);
+          if (view.status === 'answered') quote = view.text;
+        }
+      }
+      const roundId = action.kind === 'challenge_card' ? this.deps.newRoundId() : '';
+      const result = editBoard(meeting, request, quote, roundId);
+      if (!result.ok) return err('invalid', result.message);
+      const updated = { ...meeting, board: result.board };
+      if (action.kind === 'challenge_card')
+        return this.start(
+          { ...session, meeting: updated },
+          {
+            commandId: request.commandId,
+            mode: action.mode,
+            kind: 'mention',
+            challengeCardId: action.cardId,
+            message: `Challenge this card: ${result.card!.text}`,
+            participantIds: action.participantIds,
+            selection: { strategy: 'explicit', reason: 'composer_recipients' },
+            basedOnRoundId: null,
+            rebuttalNo: null,
+          },
+          false,
+          roundId,
+        );
+      return this.save(session, updated, { ok: true, outcome: 'updated' });
+    });
   }
 
   send(sessionId: string, input: MeetingRoundRequest): Promise<MeetingResult> {
@@ -293,20 +356,26 @@ export class MeetingService {
       if (!session?.meeting) return err('not_found', `Meeting ${sessionId} does not exist.`);
       const meeting = session.meeting;
       const previous = meeting.rounds.find((round) => round.commandId === request.commandId);
+      if (meeting.board?.commands.some((c) => c.commandId === request.commandId))
+        return err('conflict', 'This command belongs to a board action.');
       if (request.kind === 'message') {
-        const mentions = messageMentions(
-          request.text,
-          request.mentions ?? [],
-          meeting.config,
-          this.deps.modelNames,
-        );
+        const mentions = request.blind
+          ? []
+          : messageMentions(
+              request.text,
+              request.mentions ?? [],
+              meeting.config,
+              this.deps.modelNames,
+            );
         if (!mentions)
           return err('invalid', 'Mention meeting participants, or call the secretary on its own.');
         const participantIds = mentions.length
           ? mentions
           : meeting.config.participants.map((p) => p.participantId);
         if (previous)
-          return previous.message === request.text &&
+          return Boolean(previous.blind) === Boolean(request.blind) &&
+            !previous.challengeCardId &&
+            previous.message === request.text &&
             (previous.mode === undefined || previous.mode === request.mode) &&
             (mentions.length
               ? previous.kind !== 'all' && sameParticipants(previous.participantIds, participantIds)
@@ -315,7 +384,8 @@ export class MeetingService {
             ? { ok: true, outcome: 'started', roundId: previous.roundId }
             : err('conflict', 'This command was already sent with different arguments.');
         if (meeting.queued?.commandId === request.commandId)
-          return meeting.queued.text === request.text &&
+          return !request.blind &&
+            meeting.queued.text === request.text &&
             meeting.queued.mode === request.mode &&
             sameParticipants(meeting.queued.mentions, mentions) &&
             canonicalJson(meeting.queued.attachments ?? []) ===
@@ -323,6 +393,7 @@ export class MeetingService {
             ? { ok: true, outcome: 'queued' }
             : err('conflict', 'This command was already sent with different arguments.');
         return this.start(session, {
+          ...(request.blind ? { blind: true } : {}),
           commandId: request.commandId,
           mode: request.mode,
           kind: mentions.includes(SECRETARY_ID) ? 'secretary' : mentions.length ? 'mention' : 'all',
@@ -331,7 +402,7 @@ export class MeetingService {
           ...(request.attachments ? { attachments: request.attachments } : {}),
           basedOnRoundId: null,
           rebuttalNo: null,
-          ...(request.mentions?.length
+          ...(!request.blind && request.mentions?.length
             ? { selection: { strategy: 'explicit', reason: 'composer_recipients' } }
             : {}),
         });
@@ -602,7 +673,14 @@ export class MeetingService {
       const text = kept.length
         ? kept.join('\n\n')
         : ((await this.deps.transport.getMeetingAnswer?.(answer.runId!)) ?? '');
-      return { ...base, status: 'answered', text };
+      const readFiles = [
+        ...new Set(
+          Object.values(projection.toolCalls).flatMap((call) =>
+            call.phase === 'finished' && call.readPath ? [call.readPath] : [],
+          ),
+        ),
+      ];
+      return { ...base, status: 'answered', text, ...(readFiles.length ? { readFiles } : {}) };
     }
     return {
       ...base,
@@ -630,6 +708,15 @@ export class MeetingService {
     return {
       ...round,
       answers,
+      ...(round.blind
+        ? {
+            synthesisReady:
+              !round.stoppedAt &&
+              answers.length === round.participantIds.length &&
+              answers.some((a) => a.status === 'answered') &&
+              answers.every((a) => !['waiting', 'running', 'not_started'].includes(a.status)),
+          }
+        : {}),
       active: answers.some((answer) => answer.status === 'running' || answer.status === 'waiting'),
     };
   }
@@ -692,6 +779,7 @@ export class MeetingService {
       mode: 'mock' | 'live';
     },
     consumeQueue = false,
+    preparedRoundId?: string,
   ): Promise<MeetingResult> {
     const meeting = session.meeting!;
     let participantIds = [...spec.participantIds];
@@ -700,7 +788,7 @@ export class MeetingService {
       (spec.kind === 'all'
         ? { strategy: 'fallback', reason: 'analysis_off' }
         : { strategy: 'mention', reason: spec.replyTo ? 'participant_mention' : 'mention' });
-    const message = spec.kind === 'all' ? spec.message : null;
+    const message = !spec.blind && spec.kind === 'all' ? spec.message : null;
     const address = message
       ? readMeetingAddress(message, meeting.config.participants, this.deps.modelNames)
       : null;
@@ -784,8 +872,8 @@ export class MeetingService {
     const round: MeetingRound = {
       ...spec,
       participantIds,
-      selection,
-      roundId: this.deps.newRoundId(),
+      ...(spec.blind ? {} : { selection }),
+      roundId: preparedRoundId ?? this.deps.newRoundId(),
       createdAt: this.deps.clock.nowIso(),
       stoppedAt: null,
       order: nextOrder(meeting),
@@ -818,35 +906,40 @@ export class MeetingService {
     );
     if (!recorded.ok) return recorded;
     this.answering.add(`${session.sessionId}/${round.roundId}`);
-    if (this.watchers.has(session.sessionId)) return recorded;
-    const first = await this.startNext(session.sessionId).catch(() =>
-      err('storage_unavailable', 'The conversation could not be prepared.'),
-    );
+    const watching = this.watchers.has(session.sessionId);
+    if (watching && !round.blind) return recorded;
+    const first = await this.startNext(
+      session.sessionId,
+      round.blind ? round.roundId : undefined,
+    ).catch(() => err('storage_unavailable', 'The conversation could not be prepared.'));
     if (!first.ok) {
       this.answering.delete(`${session.sessionId}/${round.roundId}`);
       return first;
     }
-    this.watch(session.sessionId, first.speaker);
+    if (!watching) this.watch(session.sessionId, first.speaker);
     return recorded;
   }
 
   /** Called under the meeting lock; waits for dispatch/recording, never for model completion. */
   private async startNext(
     sessionId: string,
+    immediateRoundId?: string,
   ): Promise<{ ok: true; speaker: Speaker | null } | Extract<MeetingResult, { ok: false }>> {
     const session = await this.deps.repository.getSession(sessionId);
     if (!session?.meeting) return { ok: true, speaker: null };
     // A newly posted message may follow a Run still owned by an earlier process.
-    for (const past of session.meeting.rounds) {
-      for (const answer of past.answers) {
-        if (answer.state === 'started' && !answer.followed)
-          return { ok: true, speaker: { round: past, answer } };
+    if (!immediateRoundId)
+      for (const past of session.meeting.rounds) {
+        for (const answer of past.answers) {
+          if (answer.state === 'started' && !answer.followed)
+            return { ok: true, speaker: { round: past, answer } };
+        }
       }
-    }
     const round = [...session.meeting.rounds]
       .reverse()
       .find(
         (item) =>
+          (!immediateRoundId || item.roundId === immediateRoundId) &&
           !item.stoppedAt &&
           this.answering.has(`${sessionId}/${item.roundId}`) &&
           item.answers.some((answer) => answer.state === 'queued'),
@@ -867,9 +960,10 @@ export class MeetingService {
           next.participantId,
           roundId,
           brief.render(),
+          this.deps.meetingReadsAllowed?.(sessionId),
         );
         let contextSource: MeetingRunOrigin['contextSource'];
-        if (this.deps.continuation) {
+        if (!round.blind && this.deps.continuation) {
           const previous = session.meeting.rounds
             .flatMap((item) => item.answers)
             .filter(
@@ -1003,6 +1097,7 @@ export class MeetingService {
       source.stoppedAt ||
       !source.mode ||
       source.kind === 'secretary' ||
+      source.blind ||
       meeting.rounds.slice(index + 1).some((item) => item.message !== null) ||
       meeting.rounds.some(
         (item) =>

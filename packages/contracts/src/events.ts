@@ -16,7 +16,8 @@ import {
 } from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
 import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
-import { MeetingRunOrigin } from './meeting.ts';
+import { MeetingReadPath, MeetingRunOrigin } from './meeting.ts';
+import { MeetingHandoffOrigin } from './meeting-handoff.ts';
 import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
@@ -131,6 +132,7 @@ export const RunStarted = event(
     autoRoute: AutoRoute.optional(),
     /** the meeting answer this Run is; such Runs have no Corral usage limits. */
     meeting: MeetingRunOrigin.optional(),
+    meetingHandoff: MeetingHandoffOrigin.optional(),
   }),
 );
 export const RunStateChanged = event(
@@ -736,6 +738,7 @@ export const ToolFinished = event(
     error: z.string().min(1).nullable(),
     errorCode: ErrorCode.optional(),
     progressHash: ContentHash.optional(),
+    meetingReadPath: MeetingReadPath.optional(),
   }),
 );
 export const ModelRequestPrepared = event(
