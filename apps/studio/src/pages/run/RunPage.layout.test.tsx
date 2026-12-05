@@ -2132,6 +2132,42 @@ it('forks with the files a step began with into a branch conversation, and goes 
     params: { sessionId: 'session_branch' },
     search: { panel: 'run', run: 'run_fork' },
   });
+
+  // The branch conversation's copy still being set up: the same command is sent again, and the
+  // run starts in the conversation the first answer named.
+  routed.mockClear();
+  const settingUp = {
+    runId: null,
+    sessionId: 'session_branch',
+    receipt: { error: { code: 'RUN_ALREADY_ACTIVE', message: 'being set up' } },
+  };
+  const again = vi
+    .fn()
+    .mockResolvedValueOnce(settingUp)
+    .mockResolvedValueOnce({ runId: 'run_later', sessionId: 'session_branch', receipt: {} });
+  transport.startRun = again;
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  try {
+    const reopened = await forkRows(
+      [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === 'Run again from here',
+      ),
+    );
+    await act(async () => rowNamed(reopened, messages.RunPage.forkThen.label)?.click());
+    expect(container.textContent).toContain(messages.RunPage.forkSetup);
+    expect(routed).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(again).toHaveBeenCalledTimes(2);
+  expect(again.mock.calls[1]?.[0].commandId).toBe(again.mock.calls[0]?.[0].commandId);
+  expect(routed).toHaveBeenLastCalledWith({
+    to: '/sessions/$sessionId',
+    params: { sessionId: 'session_branch' },
+    search: { panel: 'run', run: 'run_later' },
+  });
+  expect(container.textContent).not.toContain(messages.RunPage.forkSetup);
 });
 
 it('offers no fork once a later run released the step results', async () => {

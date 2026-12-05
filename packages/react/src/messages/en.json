@@ -907,7 +907,12 @@
     },
     "forkNow": "With the current files",
     "forkTitle": "Run #{number} · again from {step}",
-    "forkTitleUnnumbered": "Again from {step}"
+    "forkTitleUnnumbered": "Again from {step}",
+    "forkEdit": {
+      "label": "Edit the team first",
+      "detail": "A rerun uses the team as it is saved now"
+    },
+    "forkSetup": "Setting up the branch conversation's copy…"
   },
   "Timeline": {
     "heading": "Events",

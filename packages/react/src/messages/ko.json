@@ -907,7 +907,12 @@
     },
     "forkNow": "지금 파일로",
     "forkTitle": "실행 #{number} · {step}에서 다시",
-    "forkTitleUnnumbered": "{step}에서 다시"
+    "forkTitleUnnumbered": "{step}에서 다시",
+    "forkEdit": {
+      "label": "먼저 팀 고치기",
+      "detail": "다시 실행은 지금 저장된 팀으로 돕니다"
+    },
+    "forkSetup": "가지 대화의 사본을 준비하고 있습니다…"
   },
   "Timeline": {
     "heading": "이벤트",

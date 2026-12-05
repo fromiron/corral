@@ -40,6 +40,7 @@ import {
   Menu,
   MenuItem,
   MenuPopup,
+  MenuSeparator,
   MenuTrigger,
   MetaDot,
   PresenceBadge,
@@ -69,7 +70,7 @@ import {
   useRunWorkPlan,
   WorkPlanPanel,
 } from '@corral/react/components';
-import { Check, Copy, GitBranch, Info, Play, X } from '@corral/react/icons';
+import { Check, Copy, GitBranch, Info, Pencil, Play, X } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
   Fragment,
@@ -841,7 +842,10 @@ function RunWorkspace({
                                   );
                                 }}
                               />
-                              {past ? null : (
+                              {past &&
+                              !(
+                                projection && TERMINAL_RUN_STATUSES.has(projection.status)
+                              ) ? null : (
                                 <NodeRunActions
                                   session={session}
                                   definition={definition}
@@ -1640,7 +1644,9 @@ function useStepRunOptions(session: RunSessionStore, definition: CorralDefinitio
     return compiled.ok ? compiled.plan : null;
   }, [definition]);
   const [busy, setBusy] = useState(false);
+  const [settingUp, setSettingUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const heldCommands = useRef(new Map<string, string>());
   const ended = !!projection && TERMINAL_RUN_STATUSES.has(projection.status);
   const live = !!projection && !ended && projection.status !== 'cancelling';
   const corralId = definition.sourceTeam?.corralId ?? projection?.corralId;
@@ -1687,24 +1693,36 @@ function useStepRunOptions(session: RunSessionStore, definition: CorralDefinitio
           .findIndex((run) => run.runId === projection.runId) + 1;
       const step = definition.nodes.find((node) => node.id === nodeId)?.label ?? nodeId;
       const title = number ? t('forkTitle', { number, step }) : t('forkTitleUnnumbered', { step });
+      const held = `${nodeId}:${files ?? ''}`;
+      const commandId = heldCommands.current.get(held) ?? `cmd_${globalThis.crypto.randomUUID()}`;
       const base = {
         schemaVersion: '0.1' as const,
-        commandId: `cmd_${globalThis.crypto.randomUUID()}`,
+        commandId,
         mode: projection.mode ?? 'mock',
         ...(sessionId ? { sessionId } : {}),
         forkFrom: files
           ? { runId: projection.runId, nodeId, files, title: title.slice(0, SESSION_TITLE_MAX) }
           : { runId: projection.runId, nodeId },
       };
-      const {
-        runId,
-        receipt,
-        sessionId: branch,
-      } = await transport.startRun(
-        mode === 'browser'
-          ? { ...base, definition: record.definition }
-          : { ...base, corralId, definitionRevision: record.definitionRevision },
-      );
+      const start = () =>
+        transport.startRun(
+          mode === 'browser'
+            ? { ...base, definition: record.definition }
+            : { ...base, corralId, definitionRevision: record.definitionRevision },
+        );
+      let started = await start();
+      const copyBeingSetUp = () =>
+        !started.runId &&
+        !!started.sessionId &&
+        started.receipt.error?.code === 'RUN_ALREADY_ACTIVE';
+      for (let waited = 0; copyBeingSetUp() && waited < SETUP_WAIT_MS; waited += SETUP_RETRY_MS) {
+        setSettingUp(true);
+        await new Promise((resolve) => setTimeout(resolve, SETUP_RETRY_MS));
+        started = await start();
+      }
+      if (copyBeingSetUp()) heldCommands.current.set(held, commandId);
+      else heldCommands.current.delete(held);
+      const { runId, receipt, sessionId: branch } = started;
       if (!runId) throw new Error(receipt.error?.message ?? receipt.status);
       if (branch)
         void navigate({
@@ -1717,9 +1735,24 @@ function useStepRunOptions(session: RunSessionStore, definition: CorralDefinitio
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setBusy(false);
+      setSettingUp(false);
     }
   };
-  return { breakable, forkable, recorded, breakpoints, toggle, fork, busy, error };
+  const editTeam = corralId
+    ? () => void navigate({ to: '/corrals/$corralId/edit', params: { corralId } })
+    : null;
+  return {
+    breakable,
+    forkable,
+    recorded,
+    breakpoints,
+    toggle,
+    fork,
+    editTeam,
+    busy,
+    settingUp,
+    error,
+  };
 }
 
 function ForkMenu({
@@ -1752,10 +1785,21 @@ function ForkMenu({
         <MenuItem icon={Play} onClick={() => void options.fork(nodeId)}>
           {t('forkNow')}
         </MenuItem>
+        {options.editTeam ? (
+          <>
+            <MenuSeparator />
+            <MenuItem icon={Pencil} description={t('forkEdit.detail')} onClick={options.editTeam}>
+              {t('forkEdit.label')}
+            </MenuItem>
+          </>
+        ) : null}
       </MenuPopup>
     </Menu>
   );
 }
+
+const SETUP_RETRY_MS = 2000;
+const SETUP_WAIT_MS = 300_000;
 
 /** One step's run options, in its quick view. */
 function NodeRunActions({
@@ -1782,6 +1826,7 @@ function NodeRunActions({
         />
       ) : null}
       {forkable ? <ForkMenu options={options} nodeId={nodeId} className="justify-start" /> : null}
+      {options.settingUp ? <p role="status">{t('forkSetup')}</p> : null}
       {options.error ? <p role="alert">{t('forkFailed', { message: options.error })}</p> : null}
     </div>
   );
@@ -1823,6 +1868,11 @@ function RunStepOptions({
             </li>
           ))}
         </ul>
+        {options.settingUp ? (
+          <p role="status" className="text-caption">
+            {t('forkSetup')}
+          </p>
+        ) : null}
         {options.error ? (
           <p role="alert" className="text-caption">
             {t('forkFailed', { message: options.error })}
