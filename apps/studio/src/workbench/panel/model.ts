@@ -248,13 +248,13 @@ export interface PanelResult {
 }
 
 export function reducePanel(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelResult {
-  const stepped = settle(touched(step(state, event, ctx), event), ctx);
+  const stepped = touched(step(state, event, ctx), event);
   const declined = turnedDown(state, stepped, event);
   const undone =
     declined && event.type === 'close' && state.selected === event.key
       ? { ...stepped, presentation: 'closed' as const }
       : stepped;
-  const next = ownOpening(undone, declined);
+  const next = ownOpening(settle(undone, ctx), declined);
   return {
     state: next,
     declined,

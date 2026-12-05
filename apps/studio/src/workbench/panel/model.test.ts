@@ -1163,9 +1163,17 @@ describe('the first delegation of a run this visit sent (features/delegation-vie
     expect(undone.address).toEqual({ compose: true });
 
     const among = reducePanel(withTabs('closed', { selected: 'files' }), delegated(), ctx()).state;
-    const hidden = reducePanel(among, { type: 'close', key: 'run:run_2' }, ctx()).state;
+    const unseen = {
+      ...among,
+      tabs: among.tabs.map((tab) => ({
+        ...tab,
+        seen: tab.kind === 'run' && tab.runId === 'run_2',
+      })),
+    };
+    const hidden = reducePanel(unseen, { type: 'close', key: 'run:run_2' }, ctx()).state;
     expect(ids(hidden)).toEqual([files, run('run_1')]);
     expect(hidden.presentation).toBe('closed');
+    expect(hidden.tabs.map((tab) => tab.seen)).toEqual([false, false]);
 
     const inUse = steps(among, [{ type: 'select', key: 'files' }]).state;
     const kept = reducePanel(inUse, { type: 'close', key: 'run:run_2' }, ctx()).state;
