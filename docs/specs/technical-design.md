@@ -1,16 +1,16 @@
 # Corral — 상태·전이·통신 상세 설계
 
-현재 [구조](architecture.md)와 [실행 경계](execution-and-safety.md)를 설명하는 상세 계약이다. 인터페이스 코드 블록은 책임을 설명하는 개념 예시이며 설치된 Pi/LangGraph API나 그대로 컴파일할 코드가 아니다. 실제 타입·호출은 해당 패키지의 현재 소스·문서에서 확인한다.
+현재 [구조](architecture.md)와 [실행 경계](execution-and-safety.md)를 설명하는 상세 계약이다. 인터페이스 코드 블록은 책임을 설명하는 개념 예시이며 설치된 Pi API나 그대로 컴파일할 코드가 아니다. 실제 타입·호출은 해당 패키지의 현재 소스·문서에서 확인한다.
 
 후속 범위: 하네스는 [하네스 계약](harness-contract.md), host·명령·동시성은 [Desktop 계약](desktop-contract.md), UI는 [Workbench](workbench.md)를 따른다. 과거 단일 Run·도입 예정 가정을 이 범위에 적용하지 않는다.
 
 ## 1. 아키텍처 결정
 
-**React/Vite + Fastify + Run Coordinator + LangGraph.js 어댑터 + Pi agent-core worker + SQLite**를 채택한다. LangGraph와 Pi는 제품 상태의 독립 소유자가 아니다. XState·Redux·Temporal·Redis·LiteLLM을 동시에 추가하지 않는다.
+**React/Vite + Fastify + Run Coordinator + 코어 실행 계획 러너 + Pi agent-core worker + SQLite**를 채택한다. 실행 계획 러너와 Pi는 제품 상태의 독립 소유자가 아니다. XState·Redux·Temporal·Redis·LiteLLM을 동시에 추가하지 않는다.
 
-LangGraph는 검증된 정적 control flow를 순회하고 노드 실행을 Coordinator에 요청한다. Task·메시지·개입·사용량·산출물·Run terminal 상태는 Coordinator가 확정한다. LangGraph의 실행 반환은 성공의 제안이며, 필수 Task·승인·활성 후손 검증 없이 Run을 성공시킬 수 없다.
+`@corral/core`의 `SequentialPlanRunner`는 `walkPlan`으로 검증된 정적 control flow를 순회하고 노드 실행을 Coordinator에 요청한다. Task·메시지·개입·사용량·산출물·Run terminal 상태는 Coordinator가 확정한다. 러너의 실행 반환은 성공의 제안이며, 필수 Task·승인·활성 후손 검증 없이 Run을 성공시킬 수 없다.
 
-MVP에서는 LangGraph의 영속 checkpointer와 `interrupt()`에 제품의 스티어링을 맡기지 않는다. 제품의 pause/approval은 Coordinator의 취소 가능한 경계 대기다. 그래프 state에는 runId, 참조 ID, 제어 결과만 두고 대화·메시지·Task 보드를 복제하지 않는다. 재시작 후 실행 복구가 없으므로 이 경계가 가능하다. LangGraph의 interrupt는 재진입 시 노드 앞부분을 다시 실행할 수 있어, 장수 Pi 세션의 중간 정지를 동일시하지 않는다. [S05]
+제품의 pause/approval은 Coordinator의 취소 가능한 경계 대기다. 러너는 순회에 필요한 제어 상태만 보관한다.
 
 ### 1.1 구성도
 
@@ -20,7 +20,7 @@ flowchart TB
   API[Fastify: commands / queries / SSE]
   C[Run Coordinator: serial command admission]
   DB[(SQLite: events + projections + artifacts)]
-  G[LangGraph GraphRunner]
+  G[SequentialPlanRunner]
   FX[Effect dispatcher]
   P[Pi workers]
   T[Registered tools]
@@ -101,7 +101,7 @@ ID는 주입 가능한 UUID 생성기로 만들고 순서는 ID가 아니라 run
 
 상자 소속은 `parentId`로 묶고, 경계·순환·루프 완결성·병렬 합류 규칙은 [팀 그래프 모델의 구조 규칙](features/team-graph.md#구조-규칙)을 따른다. `repeat`가 회차 상한·정체에 걸리면 Loop의 한도 정책을 따르고, 소진되면 `exhausted`로 간다. 연결이 없으면 Run이 실패한다([루프 실행](features/team-graph.md#루프-실행)).
 
-GraphRunner의 node callback은 `requestExecution(runId,nodeId,iterationId)`를 요청한다. 동일 계획 활성화가 실수로 재진입해도 activationKey의 unique 제약으로 Task를 중복 생성하지 않는다. LangGraph node retry는 MVP에서 비활성화하고 재시도는 Corral의 시도 계약으로만 처리한다.
+GraphRunner의 node callback은 `requestExecution(runId,nodeId,iterationId)`를 요청한다. 동일 계획 활성화가 실수로 재진입해도 activationKey의 unique 제약으로 Task를 중복 생성하지 않는다. 재시도는 Corral의 시도 계약으로만 처리한다.
 
 ### 4.3 일반 분기와 병렬의 범위
 
@@ -456,7 +456,7 @@ MVP 자료는 등록한 text/Markdown와 안전하게 추출한 HTML text다. PD
 
 ## 15. 확장 포트와 보류 기준
 
-`GraphRunner`와 `AgentAdapter`는 분리한다. LangGraph가 맡는 순회와 Pi가 맡는 모델/도구 세션을 변경해도 public command/event contract가 변하지 않게 한다. 다만 adapter 교체만으로 모든 프레임워크 내부를 관측할 수 있다고 약속하지 않는다.
+`GraphRunner`와 `AgentAdapter`는 분리한다. 코어 러너가 맡는 순회와 Pi가 맡는 모델/도구 세션을 변경해도 public command/event contract가 변하지 않게 한다. 다만 adapter 교체만으로 모든 프레임워크 내부를 관측할 수 있다고 약속하지 않는다.
 
 기술 스파이크 실패 시 순서는 **계약 재확인 → 해당 adapter만 수정 → 기반 변경 검토**다. 상태 계약을 약화하거나 D&D를 제외하는 것은 해결책이 아니다.
 

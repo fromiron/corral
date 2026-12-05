@@ -42,7 +42,7 @@
 | 대상 | 위치 | 조치 |
 |---|---|---|
 | 예약 실행(Schedules) | `apps/server/src/schedules/`, `apps/studio/src/pages/schedules/`, 사이드바·알림·팔레트 | 미래 트리거와 진입점 제거. 과거 실행 기록·receipt 조회는 유지 |
-| `@corral/runner-langgraph` | `packages/runner-langgraph/`, `apps/server/src/app.ts:687` | 서버 경로에서 코어 `SequentialPlanRunner` / `walkPlan`(`packages/core/src/runner.ts`)의 순차·Loop·취소·Join 패리티 확인 후 래퍼·의존성 제거 |
+| `@corral/runner-langgraph` | `packages/core/src/runner.ts`, `apps/server/test/server.test.ts` | 완료. 서버의 순차 실행·Loop 상한·취소·병렬 Join을 교체 전후 검증하고 래퍼와 의존성을 제거했다 |
 | `/preview` 샘플 라우트 | `apps/studio/src/pages/preview/`, `feature-preview/` (~1.8K LOC) | 제거(관리형 `PreviewService`는 유지). 0-key 체험은 Sprint 3에서 실제 리뷰 UI의 녹화 실행 1건 리플레이로 대체 |
 | 에디터 문서 탭 언어 세션 | `LanguageSessions`, `LanguageConnection`, `workbench/language/` | 제거("Corral은 코드 편집 IDE가 아니다"). 공유 유틸(`lsp-edits.ts`, `lsp-results.ts`)은 유지 |
 

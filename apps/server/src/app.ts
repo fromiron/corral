@@ -102,7 +102,6 @@ import {
   type LocalAiStatus,
   type LocalIntelligence,
 } from '@corral/local-intelligence';
-import { LangGraphRunner } from '@corral/runner-langgraph';
 import {
   deleteSessionRecords,
   previewSessionDeletion,
@@ -684,7 +683,6 @@ async function createCorralServer(
     files,
     workspaceRoots: (runId) => files.runWorkspaceRoots(runId),
     harnesses,
-    runner: new LangGraphRunner(),
     corrals,
     policy: workspace.policy,
     sessionId: backendSessionId,

@@ -118,6 +118,84 @@ describeTransportContract('HTTP + SSE against the local server', async (agents) 
   };
 });
 
+describe('server plan execution', () => {
+  async function run(definition: CorralDefinition, agents: AgentAdapter) {
+    const server = await start({ agents });
+    const { call } = await browser(server);
+    const record = await saved(server, definition, call);
+    const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
+    const { runId, receipt } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'cmd_plan',
+      corralId: record.corralId,
+      definitionRevision: record.definitionRevision,
+      mode: 'mock',
+    });
+    if (!runId) throw new Error(JSON.stringify(receipt.error));
+    return { transport, runId };
+  }
+
+  it('ends a repeating review loop at its round cap', async () => {
+    const definition = structuredClone(researchTeam) as CorralDefinition;
+    definition.controlEdges = definition.controlEdges.filter((e) => e.sourcePort !== 'exhausted');
+    const { transport, runId } = await run(
+      definition,
+      new ScriptedAgentAdapter({ turns: 1, collaborate: false, review: () => 'revise' }),
+    );
+    const final = await waitForProjection(transport, runId, (p) => p.status !== 'running');
+    expect(final.status).toBe('failed');
+    expect(final.statusReason).toBe('loop_exhausted: review_loop cap_reached');
+    expect(final.loopIterations.review_loop?.map((id) => final.iterations[id]?.outcome)).toEqual([
+      'revise',
+      'cap_reached',
+    ]);
+    expect(final.nodeExecutions.write).toHaveLength(2);
+    expect(final.output).toBeNull();
+  });
+
+  it.each(['all', 'any'] as const)('continues once after an %s Join', async (policy) => {
+    const definition = linearCorral(['split', 'left', 'merge']);
+    const left = definition.nodes.find((node) => node.id === 'left');
+    if (left?.type !== 'agent') throw new Error('expected a left branch');
+    definition.nodes.push(
+      { ...left, id: 'right' },
+      { id: 'join', type: 'join', label: 'Join', policy },
+    );
+    definition.controlEdges = [
+      ...definition.controlEdges.filter((edge) => edge.source !== 'left'),
+      { id: 'fork', source: 'split', sourcePort: 'out', target: 'right', targetPort: 'in' },
+      { id: 'left_join', source: 'left', sourcePort: 'out', target: 'join', targetPort: 'in' },
+      { id: 'right_join', source: 'right', sourcePort: 'out', target: 'join', targetPort: 'in' },
+      { id: 'joined', source: 'join', sourcePort: 'out', target: 'merge', targetPort: 'in' },
+    ];
+    const gate = new Gate();
+    const agents = new ScriptedAgentAdapter({
+      turns: 1,
+      beforeReply: async (_turn, input) => {
+        if (input.nodeId === 'right') await gate.wait();
+      },
+    });
+    const { transport, runId } = await run(definition, agents);
+    try {
+      const halfway = await waitForProjection(transport, runId, (p) =>
+        policy === 'all'
+          ? Object.values(p.executions).some((e) => e.nodeId === 'left' && e.status === 'succeeded')
+          : Boolean(p.nodeExecutions.merge?.length),
+      );
+      expect(halfway.nodeExecutions.right).toHaveLength(1);
+      expect(halfway.nodeExecutions.merge ?? []).toHaveLength(policy === 'all' ? 0 : 1);
+    } finally {
+      gate.open();
+    }
+    const final = await waitForProjection(transport, runId, (p) => p.status !== 'running');
+    expect(final.status).toBe('succeeded');
+    expect(final.nodeExecutions.merge).toHaveLength(1);
+    expect(final.nodeExecutions.right?.map((id) => final.executions[id]?.status)).toEqual([
+      policy === 'all' ? 'succeeded' : 'cancelled',
+    ]);
+  });
+});
+
 describe('project agent library routes', () => {
   it('guards project originals and writes by session and CSRF', async () => {
     const server = await start();

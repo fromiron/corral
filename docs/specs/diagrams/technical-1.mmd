@@ -3,7 +3,7 @@ flowchart TB
   API[Fastify: commands / queries / SSE]
   C[Run Coordinator: serial command admission]
   DB[(SQLite: events + projections + artifacts)]
-  G[LangGraph GraphRunner]
+  G[SequentialPlanRunner]
   FX[Effect dispatcher]
   P[Pi workers]
   T[Registered tools]

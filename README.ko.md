@@ -137,7 +137,7 @@ Corral은 명세 우선으로 개발한다. 제품 동작의 정본은 [`docs/sp
 | `apps/desktop` | Electron 셸과 로컬 runtime 패키징 |
 | `apps/server`, `packages/client` | 설정·서비스, REST/SSE와 클라이언트 |
 | `packages/core`, `packages/contracts` | Coordinator와 계약·검증 |
-| `packages/storage-sqlite`, `packages/adapter-pi`, `packages/runner-langgraph` | 저장과 실행 어댑터 |
+| `packages/storage-sqlite`, `packages/adapter-pi` | 저장과 실행 어댑터 |
 | `packages/cli`, `packages/testkit`, `tools/release`, `tests/live` | CLI·테스트 도구·출시 검사 |
 
 ## 라이선스

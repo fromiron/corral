@@ -138,7 +138,7 @@ Corral is developed spec-first: [`docs/specs`](docs/specs/README.md) is the sour
 | `apps/desktop` | Electron shell and the packaged local runtime |
 | `apps/server`, `packages/client` | Settings and services, REST/SSE and its client |
 | `packages/core`, `packages/contracts` | Coordinator, contracts and validation |
-| `packages/storage-sqlite`, `packages/adapter-pi`, `packages/runner-langgraph` | Storage and execution adapters |
+| `packages/storage-sqlite`, `packages/adapter-pi` | Storage and execution adapters |
 | `packages/cli`, `packages/testkit`, `tools/release`, `tests/live` | CLI, test tooling and release checks |
 
 ## License

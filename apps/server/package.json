@@ -17,7 +17,6 @@
     "@corral/core": "workspace:*",
     "@corral/local-intelligence": "workspace:*",
     "@corral/pi-runtime-port": "workspace:*",
-    "@corral/runner-langgraph": "workspace:*",
     "@corral/storage-sqlite": "workspace:*",
     "@corral/testkit": "workspace:*",
     "@earendil-works/pi-ai": "1.8.0",

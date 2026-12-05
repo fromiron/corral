@@ -215,45 +215,6 @@
       ]
     },
     {
-      "name": "@langchain/core",
-      "version": "1.5.2",
-      "license": "MIT",
-      "integrity": "sha512-qWVSMSnLu/7VQP0vqGCO+rj62LYONOZw1Yhy7pfN7WTOhyx827FSANvexFYQs64Cq8j2dQg8GiGHcBKpnrrB2w==",
-      "published": "2026-12-03T18:51:25.152Z",
-      "repository": "git+ssh://git@github.com/langchain-ai/langchainjs.git",
-      "gitHead": null,
-      "engines": {
-        "node": ">=20"
-      },
-      "peerDependencies": null,
-      "scope": "runtime",
-      "usedBy": [
-        "@corral/runner-langgraph",
-        "@corral/spike-p0"
-      ]
-    },
-    {
-      "name": "@langchain/langgraph",
-      "version": "1.7.7",
-      "license": "MIT",
-      "integrity": "sha512-Ld4LddzssjOSQ5YCccRpToj220fY5OftDa/NRTgZpcJD+8OC5KN3hcy1E5/oZgO9CemH6SHB1Ni5HQGIeX2m1Q==",
-      "published": "2026-12-03T03:52:13.431Z",
-      "repository": "git+ssh://git@github.com/langchain-ai/langgraphjs.git",
-      "gitHead": null,
-      "engines": {
-        "node": ">=18"
-      },
-      "peerDependencies": {
-        "zod": "^3.25.32 || ^4.2.0",
-        "@langchain/core": "^1.3.4"
-      },
-      "scope": "runtime",
-      "usedBy": [
-        "@corral/runner-langgraph",
-        "@corral/spike-p0"
-      ]
-    },
-    {
       "name": "@noble/hashes",
       "version": "2.4.0",
       "license": "MIT",
@@ -662,8 +623,7 @@
       },
       "scope": "development",
       "usedBy": [
-        "@corral/react",
-        "@corral/spike-p0"
+        "@corral/react"
       ]
     },
     {
@@ -681,8 +641,7 @@
       },
       "scope": "development",
       "usedBy": [
-        "@corral/react",
-        "@corral/spike-p0"
+        "@corral/react"
       ]
     },
     {
@@ -861,8 +820,7 @@
       "peerDependencies": null,
       "scope": "development",
       "usedBy": [
-        "@corral/core",
-        "@corral/runner-langgraph"
+        "@corral/core"
       ]
     },
     {
@@ -995,8 +953,7 @@
       "peerDependencies": null,
       "scope": "development",
       "usedBy": [
-        "@corral/react",
-        "@corral/spike-p0"
+        "@corral/react"
       ]
     },
     {
@@ -1278,7 +1235,6 @@
       "scope": "development",
       "usedBy": [
         "@corral/desktop",
-        "@corral/spike-p0",
         "corral"
       ]
     },
@@ -1312,7 +1268,6 @@
         "@corral/adapter-pi",
         "@corral/contracts",
         "@corral/core",
-        "@corral/runner-langgraph",
         "@corral/server",
         "@corral/spike-p0",
         "@corral/storage-sqlite",
