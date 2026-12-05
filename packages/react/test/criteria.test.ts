@@ -81,6 +81,16 @@ describe('criteriaVersions', () => {
   });
 });
 
+it('leaves the starting version unknown when a criteria patch does not say what it replaced', () => {
+  const lost = {
+    ...projection([], 'crit_2'),
+    patches: { patch_1: { ...patched.payload, before: {} } },
+  } as unknown as RunProjection;
+  const versions = criteriaVersions(lost, definition(['A', 'B']));
+  expect([...versions.keys()]).toEqual(['crit_2']);
+  expect(criteriaBoard(lost, definition(['A', 'B']), null)?.changed).toBe(true);
+});
+
 describe('criterionRef', () => {
   const versions = criteriaVersions(projection([], 'crit_2'), definition(['A', 'B']));
 

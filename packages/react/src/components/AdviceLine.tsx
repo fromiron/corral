@@ -20,10 +20,12 @@ import {
 
 type Criteria = ReadonlyMap<string, CriteriaVersion>;
 
-const criterionOf = (item: AdviceEntry, criteria: Criteria | undefined): CriterionRef | null =>
-  item.criterion && criteria
-    ? criterionRef(criteria, item.criterion.criteriaVersionId, item.criterion.criterionId)
-    : null;
+const criterionOf = (item: AdviceEntry, criteria: Criteria | undefined): CriterionRef | null => {
+  if (!item.criterion || !criteria) return null;
+  const { criterionId, criteriaVersionId } = item.criterion;
+  const ref = criterionRef(criteria, criteriaVersionId, criterionId);
+  return ref.kind === 'line' ? ref : { kind: 'none', id: criterionId };
+};
 
 /** A severity named, never told by its colour alone. */
 const TONE: Record<string, string> = {

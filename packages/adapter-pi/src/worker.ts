@@ -58,6 +58,7 @@ import { managedRetryStream, streamedText } from './request-retry.ts';
 import { corralToolResultContent } from './tool-result-content.ts';
 import { normalizeUsage } from './usage.ts';
 import {
+  adviseArguments,
   directiveText,
   parametersOf,
   parentQuestionsText,
@@ -289,6 +290,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         ? withIntent(name, parametersOf(name, start), intentTools)
         : parametersOf(name, start),
       executionMode: 'sequential',
+      ...(name === 'advise' ? { prepareArguments: adviseArguments as never } : {}),
       // Runs only after the host authorized this call; the host records tool.started.
       execute: async (piCallId) => {
         const toolCallId = authorized.get(piCallId);
@@ -734,7 +736,9 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           : undefined,
       prepareRequest: ({ context }) => prepareRequest(context),
       beforeToolCall: async ({ toolCall }) => {
-        const given = { ...((toolCall.arguments ?? {}) as Record<string, unknown>) };
+        const raw =
+          toolCall.name === 'advise' ? adviseArguments(toolCall.arguments) : toolCall.arguments;
+        const given = { ...((raw ?? {}) as Record<string, unknown>) };
         const declared = intentTools.has(toolCall.name);
         const { i: said, ...stripped } = given;
         const args = declared ? stripped : given;

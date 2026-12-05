@@ -397,6 +397,10 @@ describe('the line', () => {
     expect(document.querySelector('[data-advice-text]')?.textContent).toBe(
       'No such criterion (c9)No source for the claim.',
     );
+    rerender(view(named('general')));
+    expect(document.querySelector('[data-advice-text]')?.textContent).toBe(
+      'No such criterion (general)No source for the claim.',
+    );
     rerender(view(item('No source for the claim.', 'concern')));
     expect(document.querySelector('[data-advice-text]')?.textContent).toBe(
       'No source for the claim.',

@@ -217,6 +217,13 @@ export function parametersOf(
   }
 }
 
+export const adviseArguments = (args: unknown): unknown => {
+  if (!args || typeof args !== 'object' || !('criterion' in args)) return args;
+  const { criterion, ...rest } = args as Record<string, unknown>;
+  if (typeof criterion === 'string') return args;
+  return typeof criterion === 'number' ? { ...rest, criterion: String(criterion) } : rest;
+};
+
 const DROPPED: Record<string, string> = {
   noise: 'it says nothing the target can act on',
   duplicate: 'you already gave the same advice at this severity or higher',

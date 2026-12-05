@@ -73,8 +73,9 @@ const criteriaPatches = (projection: RunProjection) =>
   });
 
 const startCriteriaVersionId = (projection: RunProjection): string | null => {
-  const first = criteriaPatches(projection)[0]?.before;
-  return typeof first === 'string' ? first : projection.currentCriteriaVersionId;
+  const first = criteriaPatches(projection)[0];
+  if (!first) return projection.currentCriteriaVersionId;
+  return typeof first.before === 'string' ? first.before : null;
 };
 
 export function criteriaVersions(
