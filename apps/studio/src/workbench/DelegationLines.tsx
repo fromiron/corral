@@ -39,10 +39,14 @@ export function DelegationLines({
         const giver = label(delegation.giverNodeId);
         const receiver = label(delegation.nodeId);
         const passedOn = projection.executions[delegation.giverExecutionId]?.taskId !== leadTask;
-        const name =
-          delegation.label === null
-            ? t('delegationUnnamed', { giver, receiver, state })
-            : t('delegation', { giver, receiver, task: delegation.label, state });
+        const head = passedOn ? `${giver} → ${receiver}` : receiver;
+        const name = [
+          delegation.label ? `${head}: ${delegation.label}` : head,
+          passedOn ? null : t('delegatedBy', { giver }),
+          state,
+        ]
+          .filter(Boolean)
+          .join(' · ');
         return (
           <li
             key={delegation.taskId}
@@ -67,8 +71,9 @@ export function DelegationLines({
                   className="max-w-1/2 shrink-0 truncate text-foreground"
                   style={{ fontVariationSettings: fontWeights.semibold }}
                 >
-                  {passedOn ? `${giver} → ${receiver}` : receiver}
+                  {head}
                 </span>
+                {delegation.label ? ' ' : null}
                 {delegation.label ? (
                   <span
                     dir="auto"

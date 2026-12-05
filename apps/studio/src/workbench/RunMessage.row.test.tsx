@@ -1436,11 +1436,11 @@ const delegationLines = (container: HTMLElement) => [
   ...container.querySelectorAll<HTMLElement>('[data-chat-part^="delegation:"]'),
 ];
 const lineName = (giver: string, receiver: string, task: string | null, state: string) =>
-  (task === null ? messages.Turn.delegationUnnamed : messages.Turn.delegation)
-    .replace('{giver}', giver)
-    .replace('{receiver}', receiver)
-    .replace('{task}', task ?? '')
-    .replace('{state}', state);
+  [
+    task === null ? receiver : `${receiver}: ${task}`,
+    messages.Turn.delegatedBy.replace('{giver}', giver),
+    state,
+  ].join(' · ');
 
 it('shows a line a delegated task under the head, in order, with the mark, the role and the task name', async () => {
   const projection = running();
@@ -1459,7 +1459,7 @@ it('shows a line a delegated task under the head, in order, with the mark, the r
     [lines[0], 'd1', 'Sources for part 1', messages.Presence.state.working],
     [lines[1], 'd2', 'Sources for part 2', messages.Presence.state.starting],
   ] as const) {
-    expect(line?.textContent).toBe(`Helper${label}`);
+    expect(line?.textContent).toBe(`Helper ${label}`);
     expect(line?.querySelector('[data-presence]')).not.toBeNull();
     // The state is the mark's: no status words, so each state is said once on the screen.
     expect(line?.querySelector('[data-presence-label]')).toBeNull();
@@ -1519,10 +1519,10 @@ it('names who gave the task when the receiving role passed it on', async () => {
   });
   const f = await show(projection);
   const [first, second] = delegationLines(f.container);
-  expect(first?.textContent).toBe('HelperFind sources');
-  expect(second?.textContent).toBe('Helper → ResearcherRead the paper');
+  expect(first?.textContent).toBe('Helper Find sources');
+  expect(second?.textContent).toBe('Helper → Researcher Read the paper');
   expect(second?.querySelector('a')?.getAttribute('aria-label')).toBe(
-    lineName('Helper', 'Researcher', 'Read the paper', messages.Presence.state.working),
+    `Helper → Researcher: Read the paper · ${messages.Presence.state.working}`,
   );
 });
 
