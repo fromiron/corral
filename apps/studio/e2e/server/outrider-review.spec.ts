@@ -1,5 +1,5 @@
 import { linearCorral } from '@corral/testkit';
-import { editorSettings, openLibraryTeams, startTestRun } from '../workbench.ts';
+import { editorSettings, openFlowGraph, openLibraryTeams, startTestRun } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 const opinion = 'Add the picnic location to the invitation.';
@@ -68,6 +68,7 @@ test('team workers ask one advisor and the writer opens the reviewed final versi
     buffer: Buffer.from(JSON.stringify(linearCorral(['planner', 'writer']))),
   });
   await expect(page).toHaveURL(/\/edit$/);
+  await openFlowGraph(page);
   await page.getByRole('button', { name: 'Add shared Outrider', exact: true }).click();
   const settings = editorSettings(page);
   await settings.getByRole('switch', { name: 'Artifact review', exact: true }).click();

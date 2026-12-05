@@ -176,6 +176,7 @@ test('an imported team with a Loop validates and runs through its review and app
     .locator('input[type=file]')
     .setInputFiles([join(EXAMPLES, 'research-team.corral.json')]);
   await expect(page).toHaveURL(/\/edit$/);
+  await openFlowGraph(page);
   await expect(nodes(page)).toHaveCount(9);
   await expect(canvas(page).locator('[data-box]')).toHaveCount(1);
   // Call links are the dashed connections, named by what they do.
@@ -277,6 +278,7 @@ test('a reviewer without the criteria is flagged, and one click gives it them (#
       ),
     ]);
   await expect(page).toHaveURL(/\/edit$/);
+  await openFlowGraph(page);
   // A warning: the team still runs, and the problem says what the review will miss.
   await page.getByRole('button', { name: '1 problem', exact: true }).click();
   const problem = settings(page).getByRole('button', { name: /does not get the criteria/ });

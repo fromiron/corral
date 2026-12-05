@@ -5959,6 +5959,7 @@
       "branch": "{branch} → {destination}",
       "unconnected": "연결 안 됨",
       "showInGraph": "흐름 그래프에서 보기",
+      "editFlow": "흐름 편집",
       "editStep": "단계 설정 고치기",
       "error": "오류",
       "warning": "경고",

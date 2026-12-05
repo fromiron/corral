@@ -403,7 +403,7 @@
     "packages/react/src/team-editor/StructureTree.tsx": 11,
     "packages/react/src/team-editor/TeamAssistant.stories.tsx": 23,
     "packages/react/src/team-editor/TeamAssistant.tsx": 48,
-    "packages/react/src/team-editor/TeamComposition.tsx": 10,
+    "packages/react/src/team-editor/TeamComposition.tsx": 9,
     "packages/react/src/team-editor/TeamEditor.tsx": 48,
     "packages/react/src/team-editor/TeamGraphCanvas.tsx": 30,
     "packages/react/src/team-editor/assistant-proposal.ts": 19,

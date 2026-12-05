@@ -5959,6 +5959,7 @@
       "branch": "{branch} → {destination}",
       "unconnected": "Not connected",
       "showInGraph": "Show in flow graph",
+      "editFlow": "Edit flow",
       "editStep": "Edit step settings",
       "error": "Error",
       "warning": "Warning",

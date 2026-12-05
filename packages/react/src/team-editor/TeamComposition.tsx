@@ -51,6 +51,7 @@ interface TeamCompositionProps {
   onSharedOutrider: () => void;
   onProblems: () => void;
   onShowInGraph?: ((id: string) => void) | undefined;
+  onEditFlow?: (() => void) | undefined;
   onDelete: (ids: string[]) => void;
 }
 
@@ -328,6 +329,7 @@ export function TeamComposition({
   onSharedOutrider,
   onProblems,
   onShowInGraph,
+  onEditFlow,
   onDelete,
 }: TeamCompositionProps) {
   const t = useTranslations('TeamEditor');
@@ -611,7 +613,6 @@ export function TeamComposition({
   const shared = roster.advice.shared;
   return (
     <div {...navigation}>
-      {/* The same head as the flow graph's outline: the team's problems. */}
       {hasWorkAgent && (
         <div data-composition-row className="sticky top-0 z-20 bg-surface-2 pt-2 pb-1">
           <div className="flex min-h-10 items-center justify-end gap-2 py-1.5 pr-1 pl-2">
@@ -619,13 +620,25 @@ export function TeamComposition({
               type="button"
               className={cn(focusRing, 'rounded-full')}
               tabIndex={-1}
-              data-composition-main=""
+              data-composition-main={validationStatus ? undefined : ''}
               disabled={Boolean(validationStatus)}
               aria-pressed={sheetView === 'problems'}
               onClick={onProblems}
             >
               <ProblemCountBadge diagnostics={diagnostics} validationStatus={validationStatus} />
             </button>
+            {onEditFlow && (
+              <Button
+                variant="tertiary"
+                size="compact"
+                leadingIcon={GitBranch}
+                tabIndex={-1}
+                data-composition-main={validationStatus ? '' : undefined}
+                onClick={onEditFlow}
+              >
+                {c('editFlow')}
+              </Button>
+            )}
           </div>
         </div>
       )}

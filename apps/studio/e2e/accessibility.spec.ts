@@ -37,6 +37,12 @@ test('keyboard alone adds, deletes, undoes, selects, connects, wraps and steers 
   // Pause must land during the first simulated reply, and the Tab walk from Mock test to Pause
   // run is 36 presses: 1.6 to 3.3 s measured. A 2.5 s reply raced it; 6 s leaves room.
   await page.goto('/demo?template=starter&delay=6000');
+  await tabTo(page, page.getByRole('tab', { name: 'Team composition', exact: true }));
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('tab', { name: 'Flow graph', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   // Nothing is selected, so the new agent stands on its own and its settings open.
   await activate(page, page.getByRole('button', { name: 'Add Agent', exact: true }));
   await activate(

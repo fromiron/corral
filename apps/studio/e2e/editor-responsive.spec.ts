@@ -1,7 +1,14 @@
 import { linearCorral } from '@corral/testkit';
 import { expect, test } from '@playwright/test';
 import { approvalResearchTeam } from '../src/demo/testing/approval-team.ts';
-import { editorSettings, importTeam, startTestRun, teamCanvas, teamNode } from './workbench.ts';
+import {
+  editorSettings,
+  importTeam,
+  openFlowGraph,
+  startTestRun,
+  teamCanvas,
+  teamNode,
+} from './workbench.ts';
 
 test('a narrow editor opens on the whole team, and a rename in its settings saves', async ({
   page,
@@ -10,6 +17,7 @@ test('a narrow editor opens on the whole team, and a rename in its settings save
   await page.goto('/demo?delay=150');
   // The demo opens its guided test run; the editor alone is the narrow layout under test.
   await page.getByRole('button', { name: 'Close test panel', exact: true }).click();
+  await openFlowGraph(page);
   const canvas = page.locator('[data-team-canvas]');
   await expect(canvas.locator('[data-node]')).toHaveCount(8, { timeout: 20_000 });
   await expect
@@ -82,6 +90,7 @@ test("at 768px the test run takes the editor's place and gives it back as it was
   expect((await panel.boundingBox())?.width).toBeGreaterThan(700);
   // After laying out beside a wide canvas, the open panel must also shrink again.
   await page.setViewportSize({ width: 1280, height: 800 });
+  await openFlowGraph(page);
   await expect(canvas).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(canvas).toBeHidden();
@@ -107,6 +116,7 @@ test('a wide editor keeps the test run beside the canvas', async ({ page }) => {
   const panel = page.getByRole('complementary', { name: 'Test run' });
   const canvas = teamCanvas(page);
   await expect(panel).toBeVisible({ timeout: 20_000 });
+  await openFlowGraph(page);
   await expect(canvas).toBeVisible();
   const [left, right] = [await canvas.boundingBox(), await panel.boundingBox()];
   expect(left && right && left.x + left.width <= right.x + 1).toBe(true);
@@ -115,6 +125,7 @@ test('a wide editor keeps the test run beside the canvas', async ({ page }) => {
 
 test('call links are dashed and named in both themes', async ({ page }, testInfo) => {
   await page.goto('/demo?delay=150');
+  await openFlowGraph(page);
   const canvas = page.locator('[data-team-canvas]');
   const delegates = canvas.locator('[data-edge]').filter({ hasText: /^delegates$/ });
   // A cold dev server under parallel workers can take a while to serve the first page.

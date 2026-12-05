@@ -120,13 +120,13 @@ it('패널이 닫힘이다 → 더 보기 메뉴의 "코랄 설계 열기" → �
   expect(presentation()).toBe('closed');
 
   await editTeam();
-  await until(() => panelSelected() === TEAM && Boolean(editorTab('Flow graph')));
+  await until(() => panelSelected() === TEAM && Boolean(editorTab('Team composition')));
 
   expect(presentation()).not.toBe('closed');
   expect(panelTabNames()).toEqual([TEAM]);
   expect(search(shell).panel).toBe('graph');
   expect(search(shell).corral).toBe('corral_team');
-  expect(editorTab('Flow graph')?.getAttribute('aria-selected')).toBe('true');
+  expect(editorTab('Team composition')?.getAttribute('aria-selected')).toBe('true');
 
   await editTeam();
   await settle(20);
@@ -137,24 +137,24 @@ it('패널이 닫힘이다 → 더 보기 메뉴의 "코랄 설계 열기" → �
 it('새 페이지를 panel=graph&corral=… 주소로 연다 → 그 팀의 팀 그래프 탭이 열려 선택된다', async () => {
   const world = await serverWorld();
   const shell = await open(world, `/sessions/${world.sessionId}?panel=graph&corral=corral_team`);
-  await until(() => panelSelected() === TEAM && Boolean(editorTab('Flow graph')));
+  await until(() => panelSelected() === TEAM && Boolean(editorTab('Team composition')));
 
   expect(panelTabNames()).toEqual([TEAM]);
-  expect(editorTab('Flow graph')?.getAttribute('aria-selected')).toBe('true');
+  expect(editorTab('Team composition')?.getAttribute('aria-selected')).toBe('true');
   expect(search(shell).corral).toBe('corral_team');
 });
 
 it('opens the same view in the session graph tab that was chosen on the team route', async () => {
   const world = await serverWorld();
   const route = await open(world, '/corrals/corral_team/edit');
-  await until(() => Boolean(editorTab('Team composition')));
-  await press(editorTab('Team composition'));
+  await until(() => Boolean(editorTab('Flow graph')));
+  await press(editorTab('Flow graph'));
   await route.unmount();
 
   await open(world, `/sessions/${world.sessionId}?panel=graph&corral=corral_team`);
-  await until(() => editorTab('Team composition')?.getAttribute('aria-selected') === 'true');
+  await until(() => editorTab('Flow graph')?.getAttribute('aria-selected') === 'true');
   expect(panelSelected()).toBe(TEAM);
-  expect(editorTab('Team composition')?.getAttribute('aria-selected')).toBe('true');
+  expect(editorTab('Flow graph')?.getAttribute('aria-selected')).toBe('true');
   expect(panelTabs()[0]?.getAttribute('aria-description')).toBeNull();
 });
 

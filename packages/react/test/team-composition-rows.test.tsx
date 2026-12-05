@@ -50,6 +50,7 @@ function setup(definition: CorralDefinition, overrides: Partial<Props> = {}) {
     onSharedOutrider: vi.fn(),
     onProblems: vi.fn(),
     onShowInGraph: vi.fn(),
+    onEditFlow: vi.fn(),
     onDelete: vi.fn(),
     ...overrides,
   } satisfies Props;
@@ -80,6 +81,7 @@ function row(button: HTMLElement) {
   return within(item);
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const editFlow = messages.TeamEditor.composition.editFlow;
 
 describe('Team composition rows', () => {
   it('reads the request, rounds, seat duty, decisions and bound submitter without numbering steps', async () => {
@@ -359,6 +361,31 @@ describe('Team composition rows', () => {
     expect(button('After list')).toHaveFocus();
   });
 
+  it('ends the list head with Edit flow after the problem count, within reach of the arrows while the count waits', async () => {
+    const user = userEvent.setup();
+    const { props, update } = setup(template('feature'));
+    const count = button('No problems');
+    const edit = button(editFlow);
+    expect(count.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      edit.compareDocumentPosition(button(/^Request\b/)) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await user.tab();
+    await user.keyboard('{ArrowUp}');
+    expect(count).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(edit).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(props.onEditFlow).toHaveBeenCalledOnce();
+    await user.keyboard('{ArrowDown}');
+    expect(button(/^Request\b/)).toHaveFocus();
+    update({ validationStatus: 'Checking referenced teams' });
+    expect(button('Checking referenced teams')).toBeDisabled();
+    await user.keyboard('{ArrowUp}');
+    expect(edit).toHaveFocus();
+    expect(props.onNode).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])(
     'makes adding the first agent the empty state action, including an output-only draft (%s)',
     async (keepOutput) => {
@@ -371,6 +398,7 @@ describe('Team composition rows', () => {
       };
       const { props } = setup(d);
       expect(button(/^Request\b/)).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByRole('button', { name: editFlow })).toBeNull();
       const add = button('Add agent');
       expect(add.closest('[data-slot="empty-state"]')).not.toBeNull();
       await userEvent.click(add);
