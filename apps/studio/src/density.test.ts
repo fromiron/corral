@@ -103,6 +103,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/MeetingDiagnostics.tsx',
     'apps/studio/src/pages/meeting/board/MeetingBoard.tsx',
     'apps/studio/src/workbench/plan/PlanOptionsPanel.tsx',
+    'apps/studio/src/workbench/plan/SessionPlanPanel.tsx',
   ],
   // The browser tab's annotation overlay (its own page over the page area).
   annotate: [

@@ -29,6 +29,7 @@ describe('the panel tabs (탭)', () => {
       problems: 'changes',
       run: 'run',
       artifacts: 'artifacts',
+      plan: 'plan',
       browser: 'browser',
     });
   });
@@ -133,6 +134,20 @@ describe('the "+" list', () => {
     ]);
     expect(plusItems({ folder: true, runIds: [], paddock: false })).toEqual(['files', 'changes']);
     expect(plusTarget('tools', { runIds: [] })).toEqual({ panel: 'tools' });
+  });
+
+  it('lists 계획 only in a conversation with completion criteria', () => {
+    expect(plusItems({ folder: true, runIds: ['run_1'], paddock: true, plan: true })).toEqual([
+      'files',
+      'terminal',
+      'changes',
+      'run-history',
+      'artifacts',
+      'plan',
+      'tools',
+    ]);
+    expect(plusItems({ folder: false, runIds: [], plan: false })).toEqual([]);
+    expect(plusTarget('plan', { runIds: [] })).toEqual({ panel: 'plan' });
   });
 
   it('lists the run items only once the run list is known', () => {

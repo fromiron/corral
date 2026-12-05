@@ -80,6 +80,7 @@ export interface PanelFrameInput {
   runIds: readonly string[] | null;
   /** Server mode with a Paddock: the "+" list has 터미널. */
   paddock?: boolean;
+  plan?: boolean;
   /** The conversation's terminals once the list asked since the entry answered; null until. */
   terminalIds?: readonly string[] | null;
   /** The project's teams; null until read. */
@@ -135,6 +136,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     folder,
     runIds,
     paddock = false,
+    plan = false,
     terminalIds = null,
     corralIds = null,
     browser = false,
@@ -167,6 +169,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     folder,
     runIds,
     paddock,
+    plan,
     terminalIds,
     corralIds,
     browser,
@@ -398,7 +401,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const leaseKey = leaseIds === null ? null : leaseIds.join(',');
   const contextSeen = useRef<string | null>(null);
   useEffect(() => {
-    const key = `${sessionId}|${room}|${folder}|${runKey}|${paddock}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
+    const key = `${sessionId}|${room}|${folder}|${runKey}|${paddock}|${plan}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
     if (!entered || room === null) {
       contextSeen.current = null;
       return;
@@ -419,6 +422,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     folder,
     runKey,
     paddock,
+    plan,
     terminalKey,
     corralKey,
     leaseKey,

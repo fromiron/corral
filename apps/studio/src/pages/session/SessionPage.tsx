@@ -104,6 +104,7 @@ import {
 } from '../../workbench/panel/width.ts';
 import { useGivenWorkAreaWidth } from '../../workbench/panel/workAreaWidth.ts';
 import { sessionRunViews } from '../../workbench/panelRun.ts';
+import { SessionPlanPanel } from '../../workbench/plan/SessionPlanPanel.tsx';
 import { QuickOpen, requestFileReveal } from '../../workbench/QuickOpen.tsx';
 import { SessionChangesPanel } from '../../workbench/SessionChangesPanel.tsx';
 import { ChangesTabShownContext } from '../../workbench/session/ComposerActivity.tsx';
@@ -369,6 +370,7 @@ function WorkSessionPage() {
     runIds,
     endedRun,
     paddock: Boolean(terminals && terminalList.value?.list?.target),
+    plan: Boolean(session.criteria?.length),
     terminalIds: terminalList.answer.kind === 'answered' ? terminalList.answer.ids : null,
     corralIds: corrals.map((corral) => corral.corralId),
     browser: Boolean(services.browser),
@@ -1239,6 +1241,12 @@ function WorkSessionPage() {
             onOpen={(runId, result) => open({ panel: 'run', run: runId, view: 'results', result })}
             onOpenRun={(runId) => open({ panel: 'run', run: runId, view: 'run' })}
           />
+        </div>
+      );
+    if (tab.kind === 'plan')
+      return (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <SessionPlanPanel session={session} />
         </div>
       );
     if (tab.kind !== 'run') return null;

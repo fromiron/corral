@@ -32,6 +32,7 @@ import {
   Plus,
   Route,
   Terminal,
+  Users,
 } from '@corral/react/icons';
 import { type ReactNode, type Ref, useCallback, useSyncExternalStore } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -75,6 +76,7 @@ const ICONS = {
   changes: FileDiff,
   run: History,
   artifacts: FileText,
+  plan: Users,
   browser: Globe,
 } as const;
 const PLUS_ICONS: Record<PlusItem, (typeof ICONS)[Kind]> = {
@@ -83,6 +85,7 @@ const PLUS_ICONS: Record<PlusItem, (typeof ICONS)[Kind]> = {
   changes: FileDiff,
   'run-history': History,
   artifacts: FileText,
+  plan: Users,
   tools: ListChecks,
   browser: Globe,
 };
@@ -99,7 +102,9 @@ export function usePanelTabName(
   const t = useTranslations('Docking');
   const tw = useTranslations('Workbench');
   const tp = useTranslations('SessionPanel');
+  const tplan = useTranslations('PlanPanel');
   return (tab: PanelTab): { label: string; shortLabel?: string } => {
+    if (tab.kind === 'plan') return { label: tplan('heading') };
     if (tab.kind === 'document') return { label: tab.path.split('/').at(-1) ?? tab.path };
     if (tab.kind === 'graph') return { label: teamNames[tab.corralId] || t('team') };
     if (tab.kind === 'terminal') {
@@ -165,7 +170,9 @@ function useBrowserTabName() {
 
 export function usePlusLabel() {
   const t = useTranslations('Docking');
-  return (item: PlusItem) => t(item === 'run-history' ? 'history' : item);
+  const tplan = useTranslations('PlanPanel');
+  return (item: PlusItem) =>
+    item === 'plan' ? tplan('heading') : t(item === 'run-history' ? 'history' : item);
 }
 
 /** One run of the "+" list's run history: its state's mark, its number and its request. */

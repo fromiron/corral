@@ -155,7 +155,8 @@ function parseBrowser(entry: Record<string, unknown>): PanelTab | null {
 }
 
 function parseTab(entry: unknown): PanelTab | null {
-  if (entry === 'files' || entry === 'changes' || entry === 'artifacts') return { kind: entry };
+  if (entry === 'files' || entry === 'changes' || entry === 'artifacts' || entry === 'plan')
+    return { kind: entry };
   if (entry === 'tools') return { kind: 'tools', view: null };
   if (typeof entry === 'object' && entry !== null && !Array.isArray(entry))
     return 'browser' in entry
