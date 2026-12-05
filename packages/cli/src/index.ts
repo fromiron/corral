@@ -150,7 +150,7 @@ const usage = [
   '  corral validate <file>',
   '  corral run <file> [--input <file> | --text <brief>] [--watch] [--demo] [--port <number>]',
   '  corral inspect <run-id> | corral inspect --archive <file>',
-  '  corral export <run-id> [--redact | --private]',
+  '  corral export <run-id> [--redact | --private] [--out <file>]',
   '  corral local-ai install|status [--data-dir <dir>]',
   '  corral exec <file|auto> [--input <file> | --text <brief>] [--model-profile <id>] [--effort <level>] [--answers <file>] [--demo] [--json]',
   '  corral eval <suite.json> [--demo] [--out <file>]',
@@ -407,15 +407,16 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
     const db = openReadOnlyDatabase(dbPath);
     try {
       const store = new SqliteRunStore(db);
-      if (command === 'export')
-        io.write(
-          JSON.stringify(
-            exportRunArchive(store, target, { privateTranscript: values.private }),
-            null,
-            2,
-          ),
+      if (command === 'export') {
+        const json = JSON.stringify(
+          exportRunArchive(store, target, { privateTranscript: values.private }),
+          null,
+          2,
         );
-      else {
+        if (values.out)
+          writeFileSync(resolve(io.cwd, values.out), `${json}\n`, { flag: 'wx', mode: 0o600 });
+        else io.write(json);
+      } else {
         const run = store.getRun(target);
         if (!run) {
           io.write('No such run.');

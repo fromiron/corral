@@ -17,6 +17,7 @@ export * from './git-advanced.ts';
 export * from './harness.ts';
 export * from './harness-management.ts';
 export * from './ids.ts';
+export * from './interactive-canvas.ts';
 export * from './json-schema.ts';
 export * from './lsp.ts';
 export * from './media-artifact.ts';

@@ -31,6 +31,7 @@ import {
 import { OVERLAY_SCHEME } from './annotate-overlay.ts';
 import { annotateHandlers, browserHandlers } from './browser-ipc.ts';
 import { BrowserTabs } from './browser-tabs.ts';
+import { canvasProcess } from './canvas-process.ts';
 import { commandLineReply } from './command-line.ts';
 import {
   type DesktopRun,
@@ -908,7 +909,11 @@ function buildMenu() {
   );
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
+if (process.argv.includes('--corral-canvas-viewer')) {
+  void import('./canvas-viewer.ts')
+    .then(({ startCanvasViewer }) => startCanvasViewer())
+    .catch(() => app.exit(1));
+} else if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore();
@@ -1189,6 +1194,58 @@ else {
       if (typeof sessionId !== 'string' || typeof leaseId !== 'string')
         throw new Error('Invalid preview identity');
       return previews.open(sessionId, leaseId);
+    });
+    let canvas: ReturnType<typeof canvasProcess> | null = null;
+    window.on('closed', () => canvas?.stop());
+    handle('open-interactive-canvas', async (id) => {
+      if (typeof id !== 'string' || !origin || status !== 'ready')
+        throw new Error('Invalid canvas identity');
+      const studio = origin;
+      const { target } = await sidecarRequest({ type: 'canvas-target', canvasId: id });
+      if (
+        typeof target !== 'string' ||
+        !/^http:\/\/127\.0\.0\.3:\d+\/document\/[a-f0-9-]{36}$/.test(target)
+      )
+        throw new Error('Canvas unavailable');
+      const response = await fetch(target, {
+        headers: { 'sec-fetch-dest': 'iframe' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!response.ok) throw new Error('Canvas unavailable');
+      const html = await response.text();
+      if (origin !== studio || !window || window.isDestroyed())
+        throw new Error('Canvas owner closed');
+      canvas?.stop();
+      try {
+        const viewer = canvasProcess(
+          {
+            studio,
+            url: target,
+            html,
+            headers: Object.fromEntries(
+              [...response.headers].filter(([key]) =>
+                [
+                  'content-type',
+                  'content-security-policy',
+                  'x-content-type-options',
+                  'cross-origin-resource-policy',
+                  'x-dns-prefetch-control',
+                  'referrer-policy',
+                  'cache-control',
+                ].includes(key),
+              ),
+            ),
+          },
+          process.execPath,
+          app.isPackaged ? undefined : join(import.meta.dirname, 'canvas-entry.mjs'),
+        );
+        canvas = viewer;
+        await viewer.ready;
+        return { inertFallback: false };
+      } catch {
+        return { inertFallback: true };
+      }
     });
     handle('capture-preview', (sessionId, leaseId, options) => {
       if (typeof sessionId !== 'string' || typeof leaseId !== 'string')

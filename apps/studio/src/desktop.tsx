@@ -17,6 +17,7 @@ interface DesktopInfo {
   updates: boolean;
 }
 interface PreviewBridge {
+  openInteractiveCanvas?(id: string): Promise<{ inertFallback: boolean }>;
   openPreview(sessionId: string, leaseId: string): Promise<void>;
   capturePreview?(
     sessionId: string,

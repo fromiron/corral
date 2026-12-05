@@ -777,14 +777,31 @@ export const ModelUsageReconciled = event(
  */
 export const UsageRecorded = event(
   'usage.recorded',
-  z.strictObject({
-    usageId: Identifier,
-    kind: z.enum(['auto_route', 'image']),
-    profileId: Identifier.nullable(),
-    inputTokens: Count.nullable(),
-    outputTokens: Count.nullable(),
-    costMicros: Count.nullable(),
-  }),
+  z.discriminatedUnion('kind', [
+    z.strictObject({
+      usageId: Identifier,
+      kind: z.enum(['auto_route', 'image']),
+      profileId: Identifier.nullable(),
+      inputTokens: Count.nullable(),
+      outputTokens: Count.nullable(),
+      costMicros: Count.nullable(),
+    }),
+    z.strictObject({
+      usageId: Identifier,
+      kind: z.literal('external_acp'),
+      profileId: Identifier,
+      attemptNo: z.int().positive(),
+      inputTokens: Count.nullable(),
+      outputTokens: Count.nullable(),
+      totalTokens: Count.nullable(),
+      costMicros: z.null(),
+      unobserved: z.tuple([
+        z.literal('model_request_payload'),
+        z.literal('provider_cost'),
+        z.literal('per_call_permits'),
+      ]),
+    }),
+  ]),
 );
 export const LimitReached = event(
   'limit.reached',

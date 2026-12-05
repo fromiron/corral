@@ -251,6 +251,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@corral/adapter-acp':
+        specifier: workspace:*
+        version: link:../../packages/adapter-acp
       '@corral/adapter-pi':
         specifier: workspace:*
         version: link:../../packages/adapter-pi
@@ -394,6 +397,16 @@ importers:
       vite:
         specifier: 8.4.1
         version: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.0)
+
+  packages/adapter-acp:
+    dependencies:
+      '@corral/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
 
   packages/adapter-pi:
     dependencies:

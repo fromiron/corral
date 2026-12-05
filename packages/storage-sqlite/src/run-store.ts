@@ -28,7 +28,15 @@ export class SqliteRunStore implements RunStore {
     const hasForkBranches = !!db
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fork_branches'")
       .get();
+    const hasPublicProof = !!db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_public_proofs'")
+      .get();
     this.sql = {
+      publicProof: hasPublicProof
+        ? db.prepare(
+            'SELECT proof_json AS proof FROM run_public_proofs WHERE run_id=? ORDER BY id DESC LIMIT 1',
+          )
+        : null,
       forkBranch: hasForkBranches
         ? db.prepare(
             `SELECT 1 FROM fork_branches f JOIN work_sessions s ON s.id = f.session_id
@@ -159,6 +167,11 @@ export class SqliteRunStore implements RunStore {
     );
   }
 
+  getPublicProof(runId: string) {
+    return (
+      (this.sql.publicProof?.get(runId) as { proof: string | null } | undefined)?.proof ?? null
+    );
+  }
   putArtifactText(runId: string, artifactVersionId: string, text: string) {
     this.sql.insertArtifact.run(runId, artifactVersionId, text);
   }

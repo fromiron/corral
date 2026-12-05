@@ -1,3 +1,7 @@
+import { PublicArchive, PublicProof, publicTimeline } from './public-history.ts';
+
+export { publicProof, publicRunAt } from './public-history.ts';
+
 import {
   AutoRoute,
   BinaryArtifact,
@@ -16,7 +20,6 @@ import {
   PermissionMode,
   ResumedFrom,
   RunEvent,
-  RunStatus,
   RuntimeCheckpointManifest,
   RuntimeCheckpointState,
   SessionConversation,
@@ -59,26 +62,6 @@ const Snapshot = z.strictObject({
   autoRoute: AutoRoute.optional(),
   startedAt: z.iso.datetime(),
 });
-const PublicArchive = z.strictObject({
-  format: z.literal('corral-history'),
-  formatVersion: z.literal(1),
-  visibility: z.literal('public'),
-  status: RunStatus,
-  events: z
-    .array(
-      z.strictObject({
-        runSeq: z.int().positive(),
-        type: z.enum(RunEvent.options.map((event) => event.shape.type.value)),
-        recordedAt: z.iso.datetime(),
-      }),
-    )
-    .max(1_000_000),
-  counts: z.strictObject({
-    executions: z.int().nonnegative(),
-    artifacts: z.int().nonnegative(),
-    modelCalls: z.int().nonnegative(),
-  }),
-});
 const PrivateArchive = z.strictObject({
   media: z
     .record(
@@ -103,6 +86,7 @@ const PrivateArchive = z.strictObject({
     .regex(/^[0-9a-f]{64}$/)
     .optional(),
   visibility: z.literal('private'),
+  inertFallback: z.literal(true).default(true),
   runId: Identifier,
   lastSeq: z.int().positive(),
   snapshot: Snapshot,
@@ -123,19 +107,31 @@ export function exportRunArchive(
     const run = store.getRun(runId);
     if (!run) throw new Error('no such run');
     const events = store.readEvents(runId, 0);
-    if (!options.privateTranscript)
+    if (!options.privateTranscript) {
+      const proof = store.getPublicProof?.(runId);
+      const origin = run.snapshot.meetingHandoff;
       return {
         format: 'corral-history',
         formatVersion: 1,
         visibility: 'public',
+        inertFallback: true,
         status: run.projection.status,
-        events: events.map(({ runSeq, type, recordedAt }) => ({ runSeq, type, recordedAt })),
+        ...publicTimeline(events),
+        proofBrief: proof ? PublicProof.parse(JSON.parse(proof)) : null,
+        meetingDecision: origin
+          ? {
+              decisionVersionHash: bytesToHex(sha256(utf8ToBytes(origin.decisionVersionId))),
+              linkedCriteria: origin.criteriaItemMap?.length ?? 0,
+              leftOut: origin.leftOutCriteria?.length ?? 0,
+            }
+          : null,
         counts: {
           executions: run.projection.executionOrder.length,
           artifacts: Object.keys(run.projection.artifacts).length,
           modelCalls: Object.keys(run.projection.modelCalls).length,
         },
       };
+    }
     const versionIds = new Set([
       ...(run.snapshot.definition.input.images ?? []).map((image) => image.imageId),
       ...(run.snapshot.resumedFrom ? [run.snapshot.resumedFrom.contextRef] : []),
@@ -205,11 +201,35 @@ export function exportRunArchive(
 
 /** An archive is data only. It never creates a Coordinator, replays effects, or writes a store. */
 export function openRunArchive(input: unknown) {
+  if (
+    input &&
+    typeof input === 'object' &&
+    'formatVersion' in input &&
+    'visibility' in input &&
+    !(input.visibility === 'private' ? [1, 2, 3] : [1]).includes(Number(input.formatVersion))
+  ) {
+    throw new Error(
+      `Unsupported archive format version ${typeof input.formatVersion === 'number' ? input.formatVersion : '(invalid)'}`,
+    );
+  }
   const archive = Archive.parse(input);
   for (const [index, event] of archive.events.entries()) {
     if (event.runSeq !== index + 1) throw new Error('archive event sequence is incomplete');
   }
-  if (archive.visibility === 'public') return freeze(archive);
+  if (archive.visibility === 'public') {
+    if (archive.lastSeq !== undefined && archive.lastSeq !== archive.events.length)
+      throw new Error('Public replay is incomplete');
+    const first = archive.events[0];
+    if (first && 'payload' in first && first.type !== 'run.started')
+      throw new Error('Public replay has no run start');
+    for (const event of archive.events) {
+      if (first && Object.hasOwn(event, 'payload') !== Object.hasOwn(first, 'payload'))
+        throw new Error('Public replay envelope mismatch');
+      if (first && 'runId' in first && 'runId' in event && first.runId !== event.runId)
+        throw new Error('Public replay run mismatch');
+    }
+    return freeze(archive);
+  }
   if (archive.formatVersion === 1 && Object.keys(archive.media ?? {}).length)
     throw new Error('generated media requires archive format version 2');
   const first = archive.events[0];

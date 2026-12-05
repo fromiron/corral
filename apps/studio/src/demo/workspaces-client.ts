@@ -35,6 +35,7 @@ export function createDemoWorkspaces(
     throw new Error('Development tasks require the local server.');
   };
   return {
+    exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
     proofBrief: noGit,
     captureProofBrief: async () => ({
       kind: 'visual_compare',

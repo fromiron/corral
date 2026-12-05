@@ -238,6 +238,11 @@ export interface TextDelta {
 }
 
 export interface AgentHost {
+  reportExternalTurn?(usage: {
+    inputTokens: number | null;
+    outputTokens: number | null;
+    totalTokens: number | null;
+  }): void;
   checkpointContext?(context: RuntimeContext): Promise<RuntimeCheckpointRecord | null>;
   protectedContext?(): ProtectedContext;
   reportCompaction?(report: CompactionReport): Promise<void>;

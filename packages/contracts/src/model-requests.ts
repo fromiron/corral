@@ -99,7 +99,22 @@ export const ModelAttempt = z.strictObject({
   prepared: PreparedModelRequest.optional(),
 });
 export type ModelAttempt = z.infer<typeof ModelAttempt>;
+export const ExternalTurnView = z.strictObject({
+  label: z.literal('External agent unobserved area'),
+  executionId: Identifier,
+  attemptNo: z.int().positive(),
+  unobserved: z.tuple([
+    z.literal('model_request_payload'),
+    z.literal('provider_cost'),
+    z.literal('per_call_permits'),
+  ]),
+  inputTokens: z.int().nonnegative().nullable(),
+  outputTokens: z.int().nonnegative().nullable(),
+  totalTokens: z.int().nonnegative().nullable(),
+});
+export type ExternalTurnView = z.infer<typeof ExternalTurnView>;
 export interface ModelAttemptPage {
+  externalTurns?: ExternalTurnView[];
   items: ModelAttempt[];
   nextCursor: number | null;
 }

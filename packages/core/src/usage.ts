@@ -1,4 +1,4 @@
-import type { EventPayload } from '@corral/contracts';
+import type { EventPayload, ExternalTurnView } from '@corral/contracts';
 
 // Runs have no usage budget (product contract §9); usage is recorded and shown. A run's model
 // calls carry their own usage (`modelCalls`); `usage.recorded` holds what was spent outside them.
@@ -15,13 +15,19 @@ export function applyUsageRecord(
 ): Record<string, UsageRecordView> {
   const previous = records[record.usageId];
   if (!previous) return { ...records, [record.usageId]: record };
+  if (previous.kind !== record.kind) return records;
   const filled: UsageRecordView = {
     ...previous,
-    profileId: previous.profileId ?? record.profileId,
     inputTokens: previous.inputTokens ?? record.inputTokens,
     outputTokens: previous.outputTokens ?? record.outputTokens,
-    costMicros: previous.costMicros ?? record.costMicros,
   };
+  if (filled.kind === 'external_acp' && record.kind === 'external_acp') {
+    if (filled.attemptNo !== record.attemptNo) return records;
+    filled.totalTokens ??= record.totalTokens;
+  } else if (filled.kind !== 'external_acp') {
+    filled.profileId ??= record.profileId;
+    filled.costMicros ??= record.costMicros;
+  }
   return JSON.stringify(filled) === JSON.stringify(previous)
     ? records
     : { ...records, [record.usageId]: filled };
@@ -94,9 +100,27 @@ export function usageTotals(p: UsageSource): UsageTotals {
       else totals.imageCostMicros += record.costMicros;
       continue;
     }
-    totals.requests += 1;
+    if (record.kind !== 'external_acp') totals.requests += 1;
     if (record.outputTokens === null) totals.unknown += 1;
     else totals.outputTokens += record.outputTokens;
   }
   return totals;
+}
+
+export function externalTurnViews(records: Record<string, UsageRecordView>): ExternalTurnView[] {
+  return Object.values(records).flatMap((record) =>
+    record.kind === 'external_acp' && record.unobserved && record.attemptNo
+      ? [
+          {
+            label: 'External agent unobserved area',
+            executionId: record.usageId,
+            attemptNo: record.attemptNo,
+            unobserved: record.unobserved,
+            inputTokens: record.inputTokens,
+            outputTokens: record.outputTokens,
+            totalTokens: record.totalTokens ?? null,
+          },
+        ]
+      : [],
+  );
 }

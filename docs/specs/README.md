@@ -24,9 +24,9 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 패널의 브라우저 탭·웹 페이지와 미리보기 페이지·브라우저 저장소·권한·내려받기 | [features/browser-tab.md](features/browser-tab.md) |
 | 브라우저 탭의 주석·요소 고르기·스타일 바꿔 보기·모아 두기 | [features/browser-annotate.md](features/browser-annotate.md) |
 | Outrider 역할과 조언 | [팀 공통 자문](features/shared-outrider.md), [자동 관찰](features/advisor.md) |
-| 채팅 위젯·현황 카드·Todo | [chat-widgets-contract.md](chat-widgets-contract.md) |
+| 채팅 위젯·현황 카드·Todo·모델 생성 인터랙티브 미리보기 | [chat-widgets-contract.md](chat-widgets-contract.md), [격리 캔버스](features/interactive-canvas.md) |
 | Desktop·명령·preview | [desktop-contract.md](desktop-contract.md) |
-| 개인 하네스·Skill·MCP·확장 | [harness-contract.md](harness-contract.md) |
+| 개인 하네스·Skill·MCP·확장 | [harness-contract.md](harness-contract.md), [외부 읽기 전용 검토](features/acp-adapter.md) |
 | 모델·추론·리소스 | [models-and-resources.md](models-and-resources.md) |
 | 공급자 연결·자동 모델 목록·엔드포인트 모델 가져오기 | [features/model-connections.md](features/model-connections.md) |
 | 관리형 LLM 요청·컨텍스트·캐시·정산 | [llm-runtime.md](llm-runtime.md) |

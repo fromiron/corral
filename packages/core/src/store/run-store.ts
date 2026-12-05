@@ -98,6 +98,7 @@ export interface StoredConversationTurn extends ConversationTurn {
 }
 
 export interface RunStore {
+  getPublicProof?(runId: string): string | null;
   /** Runs `write` atomically; if it throws, nothing it wrote is kept. */
   transaction<T>(write: () => T): T;
   insertRun(run: StoredRun): void;

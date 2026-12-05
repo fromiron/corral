@@ -8,11 +8,11 @@
 
 취소·patch·승인은 원래 Run, 실행 시도, scope, revision과 대상 hash를 확인한다. 늦은 응답은 원래 소유자에만 반영한다. 사람의 승인·거절은 승인 카드의 명시적 버튼으로만 보낸다. 카드 안의 Enter·Escape 같은 키보드 단축키로 결정을 보내지 않으며, 버튼 자체는 키보드로 조작할 수 있다. 과거 snapshot·산출물·검사 결과를 현재 상태로 덮어쓰지 않는다.
 
-호출 전 permit을 확인한다. UI·worker·하위 agent가 자체 사용량 원장이나 완료 원장을 만들지 않는다. 새 기능·스킬 선택은 권한 확대의 근거가 아니다.
+호출 전 permit을 확인한다. 외부 검토에서 관측할 수 없는 호출과 사용량은 [ACP 계약](features/acp-adapter.md)에 기록한다. UI·worker·하위 agent가 자체 사용량 원장이나 완료 원장을 만들지 않는다. 새 기능·스킬 선택은 권한 확대의 근거가 아니다.
 
 ## 동시성과 파일
 
-ABS-06은 고정 snapshot reader 병행과 Paddock별 단일 writer를 승인한다. 모든 시작 입구의 admission, host 전체 모델·worker·process 상한, `(hostId, runId)`별 제어·SSE·사용량·자료 소유를 함께 유지한다. 공유를 허용하지 않는 서버에서는 같은 Paddock의 동시 writer를 허용하지 않는다. 로컬 host는 [공유 개발 모드](workbench.md#공유-개발-모드)로 사본을 사람의 작업과 나눠 쓰고, 파일을 쓰는 Run은 그곳에서도 한 번에 하나다.
+ABS-06은 [외부 검토용 고정 사본](features/acp-adapter.md)을 포함한 고정 snapshot reader 병행과 Paddock별 단일 writer를 승인한다. 모든 시작 입구의 admission, host 전체 모델·worker·process 상한, `(hostId, runId)`별 제어·SSE·사용량·자료 소유를 함께 유지한다. 공유를 허용하지 않는 서버에서는 같은 Paddock의 동시 writer를 허용하지 않는다. 로컬 host는 [공유 개발 모드](workbench.md#공유-개발-모드)로 사본을 사람의 작업과 나눠 쓰고, 파일을 쓰는 Run은 그곳에서도 한 번에 하나다.
 
 초기 스펙과 통합 계획의 전역 활성 Run 하나라는 설명은 이 후속 범위의 현재 계약이 아니다.
 
@@ -38,7 +38,7 @@ ABS-06은 고정 snapshot reader 병행과 Paddock별 단일 writer를 승인한
 
 [Proof Brief](features/proof-brief.md)의 비교는 고정된 두 tree의 별도 사본에서만 실행한다. 각 포트의 소유권, readiness, 종료와 사본 정리를 확인한다. 기존 Paddock의 단일 작성자 계약은 그대로 적용된다.
 
-산출물 HTML의 script 비활성 격리 preview와 관리 service의 browser preview는 다르다. 후자는 service·process·port/연결 소유권과 취소·폐기 계약을 따른다. 기능 이름이 같다는 이유로 전자의 CSP를 완화하지 않는다.
+산출물 HTML의 script 비활성 격리 preview와 관리 service의 browser preview는 다르다. 후자는 service·process·port/연결 소유권과 취소·폐기 계약을 따른다. 기능 이름이 같다는 이유로 전자의 CSP를 완화하지 않는다. 모델 생성 [인터랙티브 캔버스](features/interactive-canvas.md)는 별도 origin과 세션을 쓴다.
 
 ## 재접속·복구와 비밀
 

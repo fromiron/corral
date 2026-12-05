@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@corral/adapter-acp": "workspace:*",
     "@corral/adapter-pi": "workspace:*",
     "@corral/contracts": "workspace:*",
     "@corral/core": "workspace:*",

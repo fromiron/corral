@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { type AcpBinding, codexReviewer } from '@corral/adapter-acp';
 import { recoverSdkWorkers } from '@corral/adapter-pi';
 import { hasOwnedProcessReservations } from '@corral/adapter-pi/processes';
 import {
   type AgentAdapter,
   AutoModelChoice,
+  CanvasRegistration,
   CaptureCheckpoint,
   type Clock,
   CommandError,
@@ -69,6 +71,7 @@ import {
   createAutoStarter,
   explainDefinition,
   exportRunArchive,
+  externalTurnViews,
   InProcessTransport,
   type InstallationPolicy,
   MeetingDecisionsService,
@@ -127,6 +130,7 @@ import { ImageRefusal, ImageStore } from './images.ts';
 import { ImageProfileStore } from './images-generation/profiles.ts';
 import { ImageGenerationService } from './images-generation/service.ts';
 import { ImportInput, type InputOptions, InputRegistry } from './inputs.ts';
+import { registerCanvas } from './interactive-canvas/service.ts';
 import { MeetingHandoffService, registerMeetingHandoffRoutes } from './meeting-handoffs.ts';
 import { ModelCatalogService } from './models/catalog-service.ts';
 import { EndpointModelCache } from './models/endpoint-models.ts';
@@ -203,6 +207,7 @@ export interface ServerOptions {
   /** 0 picks a free port. */
   port?: number;
   agents: AgentAdapter;
+  acpReviewer?: Omit<AcpBinding, 'snapshot'> & { snapshotPaths: readonly string[] };
   clock?: Clock;
   ids?: IdFactory;
   timers?: Scheduler;
@@ -254,7 +259,11 @@ export interface LiveModels {
 }
 
 /** Simulated agents for mock runs, real ones for live runs (fixed per run in its snapshot). */
-function routeByMode(mock: AgentAdapter, live: AgentAdapter | null): AgentAdapter {
+function routeByMode(
+  mock: AgentAdapter,
+  live: AgentAdapter | null,
+  binding?: AcpBinding,
+): AgentAdapter {
   return {
     start: async (input, host) => {
       if (input.mode === 'mock') {
@@ -264,6 +273,8 @@ function routeByMode(mock: AgentAdapter, live: AgentAdapter | null): AgentAdapte
         }
         return mock.start(input, host);
       }
+      if (binding && input.role.id === binding.roleId)
+        return codexReviewer(binding).start(input, host);
       if (!live) return Promise.reject(new Error('this server has no live model connection'));
       return live.start(input, host);
     },
@@ -273,6 +284,7 @@ function routeByMode(mock: AgentAdapter, live: AgentAdapter | null): AgentAdapte
 export interface CorralServer {
   closeIfIdle(backupForUpdate?: boolean): Promise<boolean>;
   desktopStorageVersion(): number;
+  desktopCanvasTarget(id: string): string | null;
   url: string;
   bootstrapUrl: string;
   policy: InstallationPolicy;
@@ -624,6 +636,7 @@ async function createCorralServer(
   imageGeneration.cleanupOrphans();
   // Bound once the auto start path exists; runs cannot end before the server is ready.
   let sessionQueue: ReturnType<typeof createSessionQueue> | null = null;
+  const acpPaths = [...(options.acpReviewer?.snapshotPaths ?? [])];
   const coordinator = new Coordinator({
     onRunEnded: (runId) => {
       void sessionQueue?.onRunEnded(runId);
@@ -669,6 +682,12 @@ async function createCorralServer(
       registry && options.live
         ? options.live.agents(registry, harnesses, workerLeaseDirectory)
         : null,
+      options.acpReviewer
+        ? {
+            ...options.acpReviewer,
+            snapshot: (input) => files.reviewSnapshot(input.runId, acpPaths),
+          }
+        : undefined,
     ),
     ...(registry ? { models: registry, modelAttempts } : {}),
     store,
@@ -1584,9 +1603,10 @@ async function createCorralServer(
         limit: z.coerce.number().int().min(1).max(100).optional(),
       })
       .safeParse(request.query);
-    return query.success
-      ? modelAttempts.page(query.data)
-      : fail(reply, 'SCHEMA_INVALID', 'invalid request history query');
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid request history query');
+    const page = modelAttempts.page(query.data);
+    const projection = query.data.runId ? store.getRun(query.data.runId)?.projection : null;
+    return projection ? { ...page, externalTurns: externalTurnViews(projection.usage) } : page;
   });
   app.get<{ Params: { commandId: string } }>(
     '/api/v1/start-commands/:commandId',
@@ -3793,6 +3813,41 @@ async function createCorralServer(
         .send(stored.bytes);
     },
   );
+  const canvases = new Map<string, Awaited<ReturnType<typeof registerCanvas>>>();
+  resources.defer(async () => {
+    await Promise.all([...canvases.values()].map((canvas) => canvas.close()));
+  });
+  app.post('/api/v1/interactive-canvases', async (request, reply) => {
+    const registration = parse(CanvasRegistration, request, reply);
+    if (!registration) return reply;
+    if (canvases.size >= 32) return fail(reply, 'RESOURCE_CAPACITY', 'Canvas capacity reached');
+    const canvas = await registerCanvas(`http://127.0.0.1:${port}`, registration);
+    if (canvases.size >= 32) {
+      await canvas.close();
+      return fail(reply, 'RESOURCE_CAPACITY', 'Canvas capacity reached');
+    }
+    canvases.set(canvas.descriptor.id, canvas);
+    return canvas.descriptor;
+  });
+  app.delete<{ Params: { id: string } }>(
+    '/api/v1/interactive-canvases/:id',
+    async (request, reply) => {
+      const canvas = canvases.get(request.params.id);
+      if (canvas) {
+        canvases.delete(request.params.id);
+        await canvas.close();
+      }
+      return reply.code(204).send();
+    },
+  );
+  app.get<RunParams>('/api/v1/runs/:runId/export', async (request, reply) => {
+    if (!coordinator.getRunSnapshot(request.params.runId))
+      return fail(reply, 'TARGET_NOT_FOUND', 'no such run');
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Content-Disposition', 'attachment; filename="corral-run.json"')
+      .send(exportRunArchive(store, request.params.runId));
+  });
   app.post<RunParams>('/api/v1/runs/:runId/export', async (request, reply) => {
     const body = parse(
       z.strictObject({ privateTranscript: z.boolean().optional() }),
@@ -4024,6 +4079,7 @@ async function createCorralServer(
     bootstrapUrl: `${url}/#bootstrap=${token}`,
     policy: workspace.policy,
     coordinator,
+    desktopCanvasTarget: (id) => canvases.get(id)?.url ?? null,
     desktopPreviewTarget: (sessionId, leaseId) => previews.desktopTarget(sessionId, leaseId),
     desktopStorageVersion: () => Number(db.pragma('user_version', { simple: true })),
     async closeIfIdle(backupForUpdate = false) {

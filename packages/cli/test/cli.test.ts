@@ -135,6 +135,13 @@ describe('CLI command/query parity', () => {
     expect(await runCli(['inspect', run.runId], io)).toBe(0);
     expect(await runCli(['export', run.runId, '--redact'], io)).toBe(0);
     expect(JSON.parse(output.at(-1) ?? '{}').visibility).toBe('public');
+    const publicFile = join(cwd, 'public.json');
+    expect(await runCli(['export', run.runId, '--out', publicFile], io)).toBe(0);
+    expect(await runCli(['inspect', '--archive', publicFile], io)).toBe(0);
+    expect(JSON.parse(output.at(-1) ?? '{}')).toMatchObject({
+      visibility: 'public',
+      formatVersion: 1,
+    });
     expect(await runCli(['export', run.runId, '--private'], io)).toBe(0);
     const archivePath = join(cwd, 'archive.json');
     writeFileSync(archivePath, output.at(-1) ?? '{}');

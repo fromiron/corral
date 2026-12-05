@@ -5,6 +5,8 @@
 
 ## H2 실행·권한·기록
 
+[외부 ACP 검토](features/acp-adapter.md)는 호스트가 고정한 읽기 전용 사본과 턴 단위 관측을 사용한다.
+
 - SDK는 실행 소유 worker에서 구동한다. 서버 프로세스가 native 확장을 직접 로드하지 않는다. 기존 core worker와 SDK worker의 호환 경로를 보존한다.
 - turn·압축·재시도·확장 중첩 모델 호출은 Corral permit을 받고 같은 Run의 사용량으로 기록한다. 자격 증명 없는 proxy와 host의 요청별 허가 경계를 우회하지 않는다.
 - 도구는 최종 인자·descriptor·현재 정책으로 승인한다. Corral broker를 거치지 않는 Pi 기본 도구로 교체하지 않는다. 승인 뒤 변경·예외·unknown 효과는 fail closed다.

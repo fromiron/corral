@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HttpSseTransport, RestCorralRepository } from '@corral/client';
+import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import {
   type AgentAdapter,
   type AgentStartInput,
@@ -167,6 +167,29 @@ describe('server plan execution', () => {
     if (!runId) throw new Error(JSON.stringify(receipt.error));
     return { transport, runId };
   }
+
+  it('exports the public run through the authenticated workspace client', async () => {
+    const server = await start();
+    const { call } = await browser(server);
+    const definition = linearCorral(['writer']);
+    definition.input.brief = 'Private user body Authorization: Bearer secret /home/example/private';
+    const row = await saved(server, definition, call);
+    const options = { baseUrl: server.url, fetch: call };
+    const transport = new HttpSseTransport(options);
+    const { runId } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'export_test',
+      corralId: row.corralId,
+      definitionRevision: row.definitionRevision,
+      mode: 'mock',
+    });
+    if (!runId) throw new Error('run required');
+    await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+    const archive = await new WorkspacesApi(options).exportRunArchive(runId);
+    expect(archive).toMatchObject({ formatVersion: 1, visibility: 'public', status: 'succeeded' });
+    expect(JSON.stringify(archive)).not.toMatch(/Private user body|Bearer secret|\/home\/example/);
+    expect((await fetch(`${server.url}/api/v1/runs/${runId}/export`)).ok).toBe(false);
+  });
 
   it('ends a repeating review loop at its round cap', async () => {
     const definition = structuredClone(researchTeam) as CorralDefinition;

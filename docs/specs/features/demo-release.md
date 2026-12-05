@@ -18,3 +18,8 @@
 - 성능: `apps/studio/e2e/performance/performance.spec.ts`와 canvas render-budget 단위 테스트.
 - 출시 gate: `tools/release/release.test.ts` 및 opt-in live smoke.
 
+## 공개 실행 기록
+
+로컬 공개 내보내기는 formatVersion 1이며 이벤트 순번으로 시점을 선택할 수 있다. 해제된 본문은 cleared로 표시한다. 요청 구획 본문, 사용자 메시지, 경로와 자격 증명은 포함하지 않는다. 실행에 연결된 Proof Brief와 회의 결정 출처도 공개 가능한 필드만 보존한다. 지원하지 않는 버전은 열 때 명시적으로 거절한다.
+
+실행에 연결된 Proof Brief를 열면 공개 가능한 스냅샷을 보관한다. 내보내기는 해당 실행에 마지막으로 연결된 스냅샷을 사용한다. 오프라인 캔버스는 항상 비활성이며 파일에 공개용 본문 바이트를 넣지 않는다.

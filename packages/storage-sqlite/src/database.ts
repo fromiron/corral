@@ -884,6 +884,15 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       capture INTEGER NOT NULL REFERENCES proof_captures(id) ON DELETE CASCADE
     ) STRICT;`,
   },
+  {
+    name: '0057_run_public_proof',
+    sql: `CREATE TABLE run_public_proofs (
+      id INTEGER PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      proof_json TEXT NOT NULL CHECK(json_valid(proof_json))
+    ) STRICT;
+    CREATE INDEX run_public_proof_latest ON run_public_proofs(run_id,id DESC);`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

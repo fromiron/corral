@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
+import { ExternalTurnView } from './model-requests.ts';
 
 export const TreeHash = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export type TreeHash = z.infer<typeof TreeHash>;
@@ -204,6 +205,7 @@ export const DiagramDiffBlock = z.strictObject({
 });
 export type DiagramDiffBlock = z.infer<typeof DiagramDiffBlock>;
 export const ProofBriefView = z.strictObject({
+  externalTurns: z.array(ExternalTurnView).optional(),
   sessionId: Identifier,
   baseTree: TreeHash,
   headTree: TreeHash,

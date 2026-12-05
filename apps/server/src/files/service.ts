@@ -6220,9 +6220,35 @@ export class WorkspaceService implements FileTools {
     const tree = this.runAccess.get(runId)?.tree;
     const row = this.worktree(access.session_id);
     if (!tree || !row) throw new ToolRefusal('TARGET_NOT_FOUND', 'run input snapshot unavailable');
+    return this.readTreeFile(row.worktree_path, tree, path);
+  }
+
+  async reviewSnapshot(runId: string, paths: readonly string[]) {
+    if (!paths.length) return [];
+    if (paths.length > 4096)
+      throw new ToolRefusal('LIMIT_REACHED', 'ACP snapshot exceeds file limit');
+    const access = this.runAccess.get(runId);
+    const found = this.worktreeOfRun(runId);
+    if (!access || access.state !== 'active' || !found)
+      throw new ToolRefusal('CAPABILITY_DENIED', 'ACP requires an active snapshot owner');
+    const tree = await this.currentTreeForRun(runId, 'linux-bwrap');
+    if (!tree) throw new ToolRefusal('TARGET_NOT_FOUND', 'ACP input tree unavailable');
+    const files = [];
+    let bytes = 0;
+    for (const path of paths) {
+      const data = await this.readTreeFile(found.row.worktree_path, tree, path);
+      bytes += data.byteLength;
+      if (bytes > 32 * 1024 * 1024)
+        throw new ToolRefusal('LIMIT_REACHED', 'ACP snapshot exceeds byte limit');
+      files.push({ path, data });
+    }
+    return files;
+  }
+
+  private async readTreeFile(worktree: string, tree: string, path: string) {
     const rel = safeRelative(path);
     const entries = (
-      await git(row.worktree_path, ['ls-tree', '-r', '-z', '-l', tree, '--', `:(literal)${rel}`])
+      await git(worktree, ['ls-tree', '-r', '-z', '-l', tree, '--', `:(literal)${rel}`])
     ).stdout
       .toString('utf8')
       .split('\0');
@@ -6234,7 +6260,7 @@ export class WorkspaceService implements FileTools {
     if (Number(entry[2]) > 8 * 1024 * 1024)
       throw new ToolRefusal('LIMIT_REACHED', 'preview asset exceeds 8 MiB');
     return (
-      await git(row.worktree_path, ['cat-file', 'blob', entry[1]], {
+      await git(worktree, ['cat-file', 'blob', entry[1]], {
         maxBuffer: 8 * 1024 * 1024 + 1,
       })
     ).stdout;

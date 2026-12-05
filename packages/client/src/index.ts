@@ -2401,6 +2401,9 @@ export class WorkspacesApi {
   constructor(options: HttpOptions) {
     this.http = new Http(options);
   }
+  exportRunArchive(runId: string): Promise<Extract<RunArchive, { visibility: 'public' }>> {
+    return this.send(`/runs/${encodeURIComponent(runId)}/export`);
+  }
   proofBrief(sessionId: string): Promise<import('@corral/contracts').ProofBriefView> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief`);
   }

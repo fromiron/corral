@@ -9,7 +9,7 @@ import {
   VerificationReport,
   VisualCompareBlock,
 } from '@corral/contracts';
-import type { RunStore } from '@corral/core';
+import { externalTurnViews, publicProof, type RunStore } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
@@ -126,7 +126,8 @@ export class ProofBriefService {
       sources.find((p) => p.kind === 'agent_summary') ??
       sources.find((p) => p.kind === 'observed') ??
       checks.provenance;
-    return ProofBriefView.parse({
+    const view = ProofBriefView.parse({
+      ...(run ? { externalTurns: externalTurnViews(run.projection.usage) } : {}),
       sessionId,
       baseTree,
       headTree,
@@ -137,6 +138,14 @@ export class ProofBriefService {
       visualCompare: visual,
       extraBlocks: [],
     });
+    if (run) {
+      const proof = JSON.stringify(publicProof(view));
+      db.prepare(`INSERT INTO run_public_proofs(run_id,proof_json)
+        SELECT @id,@proof WHERE @proof IS NOT (
+          SELECT proof_json FROM run_public_proofs WHERE run_id=@id ORDER BY id DESC LIMIT 1
+        )`).run({ id: run.runId, proof });
+    }
+    return view;
   }
   async capture(
     sessionId: string,

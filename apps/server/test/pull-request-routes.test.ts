@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import type { GhResult } from '../src/pull-requests/gh.ts';
@@ -174,4 +174,20 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
       head: { branch, commit: '0'.repeat(40) },
     }),
   ).rejects.toThrow(/moved/);
+  const recording = await server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'proof_export',
+    mode: 'mock',
+    definition: linearCorral(['writer']),
+    sessionId,
+  });
+  assert(recording.runId);
+  const captured = await workspaces.proofBrief(sessionId);
+  const exported = await workspaces.exportRunArchive(recording.runId);
+  expect(exported.proofBrief).toMatchObject({
+    headTree: captured.headTree,
+    baseTree: captured.baseTree,
+    overallProvenance: { kind: captured.overallProvenance.kind },
+  });
+  expect(JSON.stringify(exported.proofBrief)).not.toContain('Cite sources.');
 });

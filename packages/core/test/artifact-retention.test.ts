@@ -11,6 +11,7 @@ import {
   Coordinator,
   compileDefinition,
   emptyProjection,
+  exportRunArchive,
   forkResultsKept,
   InMemoryRunStore,
   InProcessTransport,
@@ -84,6 +85,10 @@ describe('artifact body lifetime', () => {
     expect(s.store.readEvents(runId, 0).some((e) => e.type === 'artifact.content_released')).toBe(
       true,
     );
+    const archive = exportRunArchive(s.store, runId);
+    if (archive.visibility !== 'public') throw new Error('public archive required');
+    expect(archive.artifacts?.filter((item) => item.body === 'cleared')).toHaveLength(old.length);
+    expect(JSON.stringify(archive)).not.toContain('unsubmitted draft');
     expect(Object.keys(s.coordinator.getSnapshot(runId).projection.artifacts)).toEqual(
       Object.keys(p.artifacts),
     );

@@ -10020,6 +10020,26 @@ export class Coordinator {
       return outcome;
     };
     const host: AgentHost & { submitFinalAnswer(settlement: AgentSettlement): Promise<void> } = {
+      reportExternalTurn: (usage) => {
+        if (!run.projection.usage[executionId]) requireOwned();
+        if (run.projection.executions[executionId]?.attemptNo !== input.attemptNo)
+          throw new Error('ACP attempt changed');
+        const payload = {
+          ...usage,
+          usageId: executionId,
+          kind: 'external_acp' as const,
+          profileId: input.modelProfile,
+          attemptNo: input.attemptNo,
+          costMicros: null,
+          unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'] as [
+            'model_request_payload',
+            'provider_cost',
+            'per_call_permits',
+          ],
+        };
+        if (usageRecordChanges(run.projection.usage, payload))
+          this.commit(run, [{ type: 'usage.recorded', executionId, payload }]);
+      },
       ...(harness
         ? {
             requestExtensionUi: (
