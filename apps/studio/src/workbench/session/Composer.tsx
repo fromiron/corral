@@ -597,7 +597,7 @@ function SessionComposer({
   const slashCommands = useRegisteredCommands();
   const requestTools = {
     intent,
-    showModel: Boolean(isAuto || team),
+    showModel: Boolean(isAuto || team) && !teamFlow,
     browserMode: services.mode === 'browser',
     autoChoice,
     profiles,
@@ -732,17 +732,19 @@ function SessionComposer({
             <TeamUse value={teamUse} disabled={busy} onChange={setTeamUse} />
           ) : null}
           {/* A session setting for the next requests: it stays in view while a run goes. */}
-          <AdvisorControl
-            value={advisor}
-            unknown={advisorUnknown}
-            onRecheck={() => void recheckAdvisor()}
-            defaultModel={autoChoice.modelProfile}
-            profiles={profiles}
-            saving={advisorSaving}
-            disabled={busy && !advisorSaving}
-            problem={advisorProblem}
-            onChange={(next) => void updateAdvisor(next)}
-          />
+          {teamFlow ? null : (
+            <AdvisorControl
+              value={advisor}
+              unknown={advisorUnknown}
+              onRecheck={() => void recheckAdvisor()}
+              defaultModel={autoChoice.modelProfile}
+              profiles={profiles}
+              saving={advisorSaving}
+              disabled={busy && !advisorSaving}
+              problem={advisorProblem}
+              onChange={(next) => void updateAdvisor(next)}
+            />
+          )}
         </>
       }
       settings={loading ? null : <RequestTools {...requestTools} />}
