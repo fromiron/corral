@@ -45,8 +45,7 @@
   "client": {
     "packages/client/src/index.ts": 111,
     "packages/client/src/preview.ts": 1,
-    "packages/client/src/recovery.ts": 2,
-    "packages/client/src/voice.ts": 1
+    "packages/client/src/recovery.ts": 2
   },
   "contracts": {
     "packages/contracts/src/attachments.ts": 5,
@@ -164,7 +163,7 @@
   },
   "desktop": {
     "apps/desktop/scripts/check-runtime.mjs": 8,
-    "apps/desktop/scripts/native-smoke.ts": 14,
+    "apps/desktop/scripts/native-smoke.ts": 12,
     "apps/desktop/scripts/package.ts": 1,
     "apps/desktop/scripts/packaging.ts": 1,
     "apps/desktop/scripts/prepare.ts": 9,
@@ -183,7 +182,6 @@
     "apps/desktop/src/lifecycle.ts": 3,
     "apps/desktop/src/locale.ts": 3,
     "apps/desktop/src/main.ts": 21,
-    "apps/desktop/src/microphone.ts": 1,
     "apps/desktop/src/preload.cjs": 5,
     "apps/desktop/src/preview-capture.ts": 11,
     "apps/desktop/src/preview-observation.ts": 1,
@@ -541,9 +539,6 @@
     "apps/server/src/session-search.ts": 3,
     "apps/server/src/sse.ts": 2,
     "apps/server/src/testing.ts": 26,
-    "apps/server/src/voice/routes.ts": 1,
-    "apps/server/src/voice/service.ts": 6,
-    "apps/server/src/voice/sideband.ts": 2,
     "apps/server/src/web-extraction.ts": 1,
     "apps/server/src/workspace-ownership.ts": 1,
     "apps/server/src/workspace.ts": 17
@@ -811,7 +806,6 @@
     "apps/studio/src/workbench/language/RefactorActions.tsx": 1,
     "apps/studio/src/workbench/language/problems.ts": 1,
     "apps/studio/src/workbench/language/store.ts": 2,
-    "apps/studio/src/workbench/live-voice-runtime.ts": 5,
     "apps/studio/src/workbench/meetingActivity.ts": 27,
     "apps/studio/src/workbench/meetingEvidence.ts": 1,
     "apps/studio/src/workbench/meetingSelection.ts": 21,
@@ -858,7 +852,7 @@
     "apps/studio/src/workbench/runResults.ts": 7,
     "apps/studio/src/workbench/scheduledRuns.ts": 8,
     "apps/studio/src/workbench/sendKey.ts": 9,
-    "apps/studio/src/workbench/session/Composer.tsx": 62,
+    "apps/studio/src/workbench/session/Composer.tsx": 61,
     "apps/studio/src/workbench/session/ComposerActivity.tsx": 81,
     "apps/studio/src/workbench/session/ComposerQueue.tsx": 16,
     "apps/studio/src/workbench/session/ComposerStatus.tsx": 21,
@@ -876,9 +870,9 @@
     "apps/studio/src/workbench/session/SessionPanels.tsx": 37,
     "apps/studio/src/workbench/session/WorkTab.tsx": 33,
     "apps/studio/src/workbench/session/composer/AdvisorControl.tsx": 20,
-    "apps/studio/src/workbench/session/composer/ComposerCard.tsx": 44,
+    "apps/studio/src/workbench/session/composer/ComposerCard.tsx": 43,
     "apps/studio/src/workbench/session/composer/ComposerNotices.tsx": 17,
-    "apps/studio/src/workbench/session/composer/ComposerTools.tsx": 24,
+    "apps/studio/src/workbench/session/composer/ComposerTools.tsx": 20,
     "apps/studio/src/workbench/session/composer/SendControls.tsx": 46,
     "apps/studio/src/workbench/session/composer/availability.ts": 14,
     "apps/studio/src/workbench/session/composer/commands.ts": 20,
@@ -894,7 +888,6 @@
     "apps/studio/src/workbench/session/composer/useIntent.ts": 14,
     "apps/studio/src/workbench/session/composer/useRunState.ts": 12,
     "apps/studio/src/workbench/session/composer/useSessionSettings.ts": 21,
-    "apps/studio/src/workbench/session/composer/voice.ts": 9,
     "apps/studio/src/workbench/session/documentTarget.ts": 6,
     "apps/studio/src/workbench/session/entryMeta.ts": 32,
     "apps/studio/src/workbench/session/pendingTrayState.ts": 27,

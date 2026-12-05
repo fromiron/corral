@@ -84,7 +84,6 @@ export function ComposerCard({
   beforeTarget,
   afterTarget,
   settings,
-  end,
   activity,
   above,
   stop,
@@ -112,8 +111,6 @@ export function ComposerCard({
   afterTarget?: ReactNode;
   /** The request's settings, right before the keys. */
   settings?: ReactNode;
-  /** Right before Send. */
-  end?: ReactNode;
   /**
    * The activity bar, first in the card. A place that passes it, or `above`, draws the card as one
    * raised surface the column's width, with the input inside it borderless.
@@ -210,7 +207,6 @@ export function ComposerCard({
           </span>
         </>
       }
-      rightSlot={end}
     />
   );
   if (!framed) return input;

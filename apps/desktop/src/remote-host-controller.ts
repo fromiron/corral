@@ -9,7 +9,6 @@ import {
   type MenuItemConstructorOptions,
   session,
 } from 'electron';
-import { installStudioMicrophone } from './microphone.ts';
 import { RemoteHostPreviews } from './remote-host-preview.ts';
 import {
   connectRemoteHost,
@@ -248,10 +247,10 @@ export class RemoteHostController {
         );
       } else callback({ cancel: true });
     });
-    installStudioMicrophone(remoteSession, () => ({
-      window: state.window,
-      origin: !state.stopped && state.connection?.connected ? origin : null,
-    }));
+    remoteSession.setPermissionCheckHandler(() => false);
+    remoteSession.setPermissionRequestHandler((_contents, _permission, callback) =>
+      callback(false),
+    );
     state.pending = (async () => {
       try {
         state.connection = await connectRemoteHost(host, {

@@ -42,7 +42,6 @@ import {
   trayRunState,
 } from './lifecycle.ts';
 import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.ts';
-import { installStudioMicrophone } from './microphone.ts';
 import { DesktopPreviews } from './preview.ts';
 import { withoutPageAddresses } from './quiet-warnings.ts';
 import { RemoteHostController } from './remote-host-controller.ts';
@@ -1063,7 +1062,10 @@ else {
         dialog.showErrorBox('Corral could not recover', 'Restart Corral to reopen this workspace.');
       });
     });
-    installStudioMicrophone(contents.session, () => ({ window, origin }));
+    contents.session.setPermissionCheckHandler(() => false);
+    contents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
+      callback(false),
+    );
     contents.on('will-attach-webview', (event) => event.preventDefault());
     contents.setWindowOpenHandler(({ url }) => {
       const safe = externalUrl(url);

@@ -196,7 +196,6 @@ import { SessionSearch } from './session-search.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
 import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
 import { openSubSession } from './sub-sessions.ts';
-import { registerVoiceRoutes } from './voice/routes.ts';
 import {
   configRevision,
   currentEffortRouting,
@@ -1629,12 +1628,6 @@ async function createCorralServer(
   });
   registerPreviewRoutes(app, previews, previewTools);
   registerProjectRoutes(app, { root: workspace.root, repository: corrals });
-  registerVoiceRoutes(app, {
-    registry,
-    usageStore: modelAttempts,
-    hasSession: async (id) => Boolean(await corrals.getSession(id)),
-    hasRun: async (sessionId, runId) => files.sessionOfRun(runId) === sessionId,
-  });
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/processes',
     async (request, reply) => {

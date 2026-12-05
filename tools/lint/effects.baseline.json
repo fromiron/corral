@@ -142,7 +142,6 @@
     "apps/studio/src/workbench/HunkNavigator.tsx": 2,
     "apps/studio/src/workbench/ImageAttachments.tsx": 1,
     "apps/studio/src/workbench/LanguageSupport.tsx": 1,
-    "apps/studio/src/workbench/LiveVoice.tsx": 3,
     "apps/studio/src/workbench/LoopRecipeSettings.tsx": 1,
     "apps/studio/src/workbench/MarkdownAgentImport.tsx": 2,
     "apps/studio/src/workbench/MeetingContinue.tsx": 3,

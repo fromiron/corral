@@ -257,7 +257,7 @@ test.describe('sending while a run goes', () => {
             while (row && !row.querySelector('[data-slot="composer-send-menu"]'))
               row = row.parentElement;
             if (!keys || !row) return null;
-            // The keys sit right before voice and Send: nothing on the line follows them but those.
+            // The keys sit right before Send: nothing on the line follows them but Send.
             const after = [...row.querySelectorAll('button')].filter(
               (node) =>
                 keys.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING &&

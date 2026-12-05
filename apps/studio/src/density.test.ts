@@ -131,7 +131,6 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/ArchivedSessionNotice.tsx',
     'apps/studio/src/workbench/WorkFolderNotice.tsx',
     'apps/studio/src/workbench/ProjectMaterials.tsx',
-    'apps/studio/src/workbench/LiveVoice.tsx',
     'apps/studio/src/workbench/TerminalWriterNotice.tsx',
     'packages/react/src/components/CopyTextButton.tsx',
   ],
@@ -215,7 +214,6 @@ const keptSmall: { file: string; near: RegExp }[] = [
   },
   { file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx', near: /'workFolder'/ },
   { file: 'apps/studio/src/workbench/WorkFolderNotice.tsx', near: /working-copy-chip/ },
-  { file: 'apps/studio/src/workbench/LiveVoice.tsx', near: /ref=\{trigger\}/ },
   // A sent message's meta line is caption-sized: its text buttons are the kit's smallest quiet
   // ones, like the actions in a run row's line, never controls the size of the composer's.
   { file: 'apps/studio/src/workbench/session/EntryStatus.tsx', near: /<SizeScope size="compact">/ },

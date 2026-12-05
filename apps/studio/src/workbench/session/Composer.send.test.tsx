@@ -253,7 +253,6 @@ async function mount({
     live: true,
     workspaceId: 'host',
     workspaces,
-    voice: null,
     startAuto,
     models,
   };
@@ -1811,7 +1810,7 @@ describe('what a next request carries', () => {
   );
 });
 
-it('the tool line keeps the folder notice before where a send goes, and voice right before Send', async () => {
+it('the tool line keeps the folder notice before where a send goes, and Send after it', async () => {
   const f = await mount({ folderAccess: 'copy' });
   // Written, so Send holds its place (while a run goes and nothing is written, Stop does).
   await f.type('Look at session.ts');
@@ -1824,12 +1823,8 @@ it('the tool line keeps the folder notice before where a send goes, and voice ri
   const target = line.findIndex((node) => node.dataset.slot === 'composer-target');
   expect(notice).toBeGreaterThanOrEqual(0);
   expect(notice).toBeLessThan(target);
-  const voice = line.findIndex(
-    (node) => node.getAttribute('aria-label') === messages.LiveVoice.title,
-  );
   const send = line.findIndex((node) => node.getAttribute('aria-label') === 'Send');
-  expect(voice).toBeGreaterThan(target);
-  expect(voice).toBeLessThan(send);
+  expect(send).toBeGreaterThan(target);
 });
 
 it('a menu opened again before the focus comes back stays open, and the box does not take the focus', async () => {

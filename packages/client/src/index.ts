@@ -196,16 +196,6 @@ export type {
 } from './models-import.ts';
 export type { StartPreviewInput, WorkspacePreview } from './preview.ts';
 export { type CommandRecovery, createStartRecovery, type StartRecovery } from './recovery.ts';
-export type {
-  VoiceCall,
-  VoiceClient,
-  VoiceConfiguration,
-  VoiceProfile,
-  VoiceStartInput,
-  VoiceTarget,
-  VoiceTranscript,
-  VoiceTranscriptReceipt,
-} from './voice.ts';
 
 import {
   type AutoModelChoice,
@@ -411,32 +401,6 @@ async function apiError(response: Response): Promise<ApiError> {
     return new ApiError(response.status, 'UNKNOWN', response.statusText, {
       retryAfterMs: retryAfterMs(response),
     });
-  }
-}
-
-export class VoiceApi {
-  private readonly http: Http;
-  constructor(options: HttpOptions) {
-    this.http = new Http(options);
-  }
-  configuration(): Promise<import('./voice.ts').VoiceConfiguration> {
-    return this.http.json('/voice');
-  }
-  start(
-    input: import('./voice.ts').VoiceStartInput,
-    signal?: AbortSignal,
-  ): Promise<import('./voice.ts').VoiceCall> {
-    return this.http.json('/voice/calls', {
-      method: 'POST',
-      body: JSON.stringify(input),
-      ...(signal ? { signal } : {}),
-    });
-  }
-  async stop(callId: string): Promise<void> {
-    const response = await this.http.request(`/voice/calls/${encodeURIComponent(callId)}`, {
-      method: 'DELETE',
-    });
-    if (!response.ok) throw await apiError(response);
   }
 }
 

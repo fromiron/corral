@@ -19,7 +19,6 @@ import {
   type SessionDeletionRequest,
   type SessionDeletionSummary,
   TerminalsApi,
-  VoiceApi,
   WorkspacesApi,
 } from '@corral/client';
 import type { Clock } from '@corral/contracts';
@@ -108,7 +107,6 @@ export interface StudioServices {
   meetingHandoffs?: MeetingHandoffsApi;
   /** User PTYs exist only on the authenticated host, never in the browser demo. */
   terminals?: TerminalsApi | null;
-  voice?: import('@corral/client').VoiceClient | null;
   /**
    * The desktop app's browser tab (features/browser-tab.md); null in web mode, in a remote host's
    * window and in a shell without it.
@@ -229,7 +227,6 @@ export async function createStudioServices(): Promise<StudioServices> {
       meetings: new MeetingsApi(http),
       meetingHandoffs: new MeetingHandoffsApi(http),
       terminals: new TerminalsApi(http),
-      voice: new VoiceApi(http),
       // A remote host's window keeps its separate preview window and has no browser tab.
       browser: window.corralRemote ? null : (window.corralDesktop?.browser ?? null),
     };

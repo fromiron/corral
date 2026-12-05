@@ -158,7 +158,6 @@ describe('the Korean spelling of the coined names', () => {
 
   it('keeps the Latin Corral for the product and writes the saved team as 코랄', () => {
     expect(ko.Inbox.empty).toBe('Corral이 조용합니다');
-    expect(ko.LiveVoice.description).toContain('Corral은 녹음을 저장하지 않습니다');
     expect(ko.Workspace.empty).toBe('코랄이 아직 없습니다');
     expect(ko.Composer.teamLabel).toBe('코랄');
   });

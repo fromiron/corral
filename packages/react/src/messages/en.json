@@ -6056,7 +6056,6 @@
       "extension": "Extension",
       "chooser": "Routing",
       "draft": "Draft",
-      "voice": "Voice",
       "image": "Image"
     },
     "state": {
@@ -6757,36 +6756,6 @@
     "cancelConnection": "Cancel connection",
     "availablePort": "Available",
     "unavailablePort": "Unavailable"
-  },
-  "LiveVoice": {
-    "loadFailed": "Could not load voice configuration.",
-    "title": "Live voice",
-    "description": "Microphone audio is sent to the selected OpenAI account and incurs usage charges. Corral does not store recordings. Final transcripts are recorded as ordinary conversation requests.",
-    "destination": "Destination: {target} · {run}",
-    "nextRequest": "Next request",
-    "destinationChanged": "The visible destination changed. This call remains pinned. End and reconnect to switch explicitly.",
-    "serverOnly": "Connect to a real Corral server to use voice.",
-    "profile": "Existing API-key profile",
-    "chooseProfile": "Choose a profile",
-    "model": "Voice model",
-    "noProfile": "No profile has an official OpenAI API key. Subscription logins and custom endpoints are unsupported for voice.",
-    "usage": "Voice usage: {input} input / {output} output tokens · Per-response cap {cap}.",
-    "transcriptionBilling": "Transcription is billed separately; see account billing for cost.",
-    "connect": "Connect",
-    "interrupt": "Interrupt",
-    "endCall": "End call",
-    "confirming": "Confirming receipt",
-    "retry": "Retry same request",
-    "addToQueue": "Add to queue",
-    "sendNext": "Send as next request",
-    "state": {
-      "idle": "Not connected",
-      "connecting": "Connecting",
-      "listening": "Listening",
-      "responding": "Responding",
-      "ended": "Ended",
-      "error": "Disconnected"
-    }
   },
   "GitClone": {
     "title": "Clone Git repository",

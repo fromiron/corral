@@ -141,12 +141,6 @@ Bindings persist per browser/desktop surface; conflicts, reserved editing/OS key
 composition are rejected. Capture temporarily suspends native accelerators. Reset restores
 the default table.
 
-Live voice requests microphone access only from the trusted Studio main frame. The native
-dialog grants audio capture to that window and origin for its lifetime; camera, embedded
-frames, the host manager and previews stay denied. The remote host has its own consent scope.
-OS microphone privacy settings still apply. Native test runs use Chromium's synthetic device
-rather than recording a person's microphone or opening a paid voice call.
-
 The local application is unsigned. NSIS installation and macOS runtime validation remain
 separate release checks. The older Linux smoke script still contains Linux-specific process
 inspection; it is not evidence of Windows testing.

@@ -144,35 +144,3 @@ test.fixme('same-name result references stay distinct after reload and deleting 
   await expect(remove).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });
-
-for (const locale of ['en', 'ko']) {
-  for (const width of [636, 1179, 1440]) {
-    test(`live voice tooltip is visible on hover and focus (${locale}, ${width}px)`, async ({
-      page,
-      corral,
-    }, testInfo) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.addInitScript((value) => localStorage.setItem('corral:locale', value), locale);
-      await corral.open('/');
-      await page
-        .getByRole('button', {
-          name: locale === 'ko' ? '새 대화' : 'New conversation',
-          exact: true,
-        })
-        .click();
-      const label = locale === 'ko' ? '라이브 음성' : 'Live voice';
-      const trigger = page.getByRole('button', { name: label, exact: true });
-      await trigger.hover();
-      await expect(page.getByRole('tooltip')).toHaveText(label);
-      await page.mouse.move(0, 0);
-      await expect(page.getByRole('tooltip')).toHaveCount(0);
-      await trigger.focus();
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Shift+Tab');
-      await expect(trigger).toBeFocused();
-      await expect(page.getByRole('tooltip')).toHaveText(label);
-      expect(corral.server.coordinator.listRuns()).toHaveLength(0);
-      if (width === 636) await page.screenshot({ path: testInfo.outputPath('voice-tooltip.png') });
-    });
-  }
-}

@@ -177,41 +177,19 @@ try {
     await page.getByRole('option', { name: 'English', exact: true }).click();
     await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   }
-  // Exercise the real permission callback with Chromium's synthetic device. No
-  // microphone audio is captured and no provider connection is opened by this check.
-  await application.evaluate(({ dialog }) => {
-    const previous = dialog.showMessageBox;
-    dialog.showMessageBox = (async (...args: Parameters<typeof previous>) => {
-      const options = args.at(-1) as Electron.MessageBoxOptions;
-      if (['Microphone access', '마이크 사용'].includes(options.title ?? '')) {
-        dialog.showMessageBox = previous;
-        return { response: 1, checkboxChecked: false };
-      }
-      return Reflect.apply(previous, dialog, args);
-    }) as typeof previous;
-  });
-  assert.equal(
-    await page.evaluate(async () => {
-      const media = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const count = media.getAudioTracks().length;
-      for (const track of media.getTracks()) track.stop();
-      return count;
-    }),
-    1,
-  );
   assert.equal(
     await page.evaluate(async () => {
       try {
-        const media = await navigator.mediaDevices.getUserMedia({ video: true });
+        const media = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
         for (const track of media.getTracks()) track.stop();
-        return 'unexpected camera grant';
+        return 'unexpected media grant';
       } catch (error) {
         return (error as Error).name;
       }
     }),
     'NotAllowedError',
   );
-  console.log('Native permission boundary: synthetic audio allowed after consent; camera denied.');
+  console.log('Native permission boundary: microphone and camera denied.');
   // Folder linking and trust are in the settings dialog's Folders & tools.
   const folder = await openFolderSettings(page);
   await application.evaluate(({ dialog }, selected) => {

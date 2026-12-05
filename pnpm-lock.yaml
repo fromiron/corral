@@ -311,9 +311,6 @@ importers:
       vscode-languageserver-protocol:
         specifier: 3.18.7
         version: 3.18.7
-      ws:
-        specifier: 8.23.1
-        version: 8.23.1
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -327,9 +324,6 @@ importers:
       '@types/pngjs':
         specifier: 6.0.5
         version: 6.0.5
-      '@types/ws':
-        specifier: 8.18.2
-        version: 8.18.2
 
   apps/studio:
     dependencies:

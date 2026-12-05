@@ -19,7 +19,6 @@
 | ABS-11 | Markdown 위임 정의 가져오기 | callable Agent, capability link, spawn_subagents | parser, 권한/모델 매핑 preview |
 | ABS-12 | 확장 패키지 | harness package import, 스킬·MCP·신뢰한 확장 | 통합 manifest/review/업데이트·비활성화 |
 | ABS-14 | 원격 Corral 호스트 | 같은 typed API/SSE, 원격 Coordinator | 호스트 등록/인증/transport/namespace |
-| ABS-15 | 라이브 음성 | 세션 next/steer, 명령 receipt | live voice transport, 마이크 lifecycle, 대상 고정 |
 
 기존 세션·worktree·검토함·대기열/editQueued·`/`·`@`·명령 팔레트·MCP·내장 스킬·로그인·한국어·체크포인트·ask_user·update_plan은 대체하지 않는다.
 
@@ -29,7 +28,6 @@
 flowchart LR
   UI["Studio / Desktop / CLI"] --> API["typed command / receipt"]
   SCH["예약 dispatcher"] --> API
-  VO["음성 입력 adapter"] --> API
   API --> CO["Coordinator: admission · intent · usage · state"]
   PI["Pi worker: 도구 제안"] --> CO
   CO --> BR["Server broker: 파일 · 명령 · preview · provider"]
@@ -219,18 +217,6 @@ flowchart LR
 - 원격 자격 증명은 해당 호스트에 남긴다. clone/worktree/preview의 “로컬 경로”도 원격 root 기준이다. 로컬 command나 파일로 조용히 fallback하지 않는다.
 - 미지원 서버 버전/capability는 UI에서 이유를 표시한다. 호스트 삭제는 연결 해제와 등록 해제이며 원격 데이터 삭제가 아니다.
 
-### ABS-15 — 라이브 음성
-
-단순 녹음 업로드 버튼으로 라이브 음성을 대신하지 않는다. 시작/연결/듣기/응답/중단/종료 상태, 양방향 오디오, 끼어들기, 끊김 복구를 갖춘 live session을 구현한다.
-
-- 음성 provider operation과 마이크·오디오 출력은 별도 adapter가 소유하고, Corral의 실행 도구를 직접 호출하지 않는다.
-- 사용자가 선택한 host/session/Run을 음성 시작 시 고정한다. 대상 변경은 표시하고 명시 전환한다. 화면의 현재 탭 변화로 다른 세션에 발화가 전송되지 않는다.
-- 확정 발화는 idle이면 일반 next 요청, 실행 중이면 명시 대상 steer다. 승인 대기로 steer 대상이 없으면 그 이유를 알리고 다음 요청으로 보낼 수 있게 한다.
-- 발화 ID·최종 transcript·commandId를 결합해 partial transcript/재연결 중복 제출을 막는다. Reins의 accepted/delivered 의미를 그대로 쓴다.
-- 원본 오디오를 파일·로그·DB에 저장하지 않는다. 마이크 buffer는 종료 시 폐기한다. 확정된 사용자 텍스트는 일반 세션 기록이 된다는 점을 UI에 표시한다.
-- 앱 종료/호스트 전환/권한 철회 시 장치와 socket을 정리한다. 음성 token/비용·시간 상한과 사용량은 Run 사용량과 함께 표시한다.
-- provider 종류와 계정 사용 가능 여부는 실제 지원 API로 확인한다. 비공개 endpoint나 하드코딩 model ID를 지원 근거로 두지 않는다.
-
 ## 7. 호환성과 데이터 migration
 
 | 변경 | 기존 자료 처리 | 새 자료/실패 처리 |
@@ -264,7 +250,6 @@ flowchart LR
 | ABS-11 | 정의 import→callable→spawn | 알 수 없는 도구 조용한 허용, 부모보다 넓은 권한, depth/spawn 우회 |
 | ABS-12 | package review→managed tool→upgrade | 설치만으로 실행, trust 자동 확대, 활성 버전 삭제, 임의 renderer DB 접근 |
 | ABS-14 | 원격 실행→재접속→receipt 복구 | 다른 host command/cursor, localhost fallback, origin/인증 우회 |
-| ABS-15 | live call→next/steer→종료 | partial 중복 제출, 잘못된 대상, 녹음 저장, 마이크/socket 잔존 |
 
 검증 단계:
 
@@ -272,8 +257,8 @@ flowchart LR
 2. **실제 로컬 효과 통합:** 실제 subprocess/파일/SQLite/loopback HTTP를 사용한다. 모델은 결정적 provider로 제어할 수 있지만 제품 prompt·도구 schema·권한·Coordinator·broker 경로는 바꾸지 않는다.
 3. **Studio E2E:** 기존 `server/files`, `harness-checks`, `harness-resources`, `models`, `reasoning-scope`, `chat-widgets`, `conversation-length` 및 desktop-workbench 흐름을 확장한다. 새 테스트 전용 입구를 만들지 않는다.
 4. **실제 화면:** 인앱 브라우저에서 시작→승인→실행→결과, 좁은 폭, 키보드/IME, 긴 출력과 오류를 확인한다. 같은 사용자 과제, viewport, state로 확인한다.
-5. **OS 앱:** Windows 설치 산출물에서 subprocess tree·파일 잠금·PowerShell 인코딩·tray·마이크·업데이트를 확인한다. Linux CI 통과는 Windows/macOS 증거가 아니다.
-6. **외부 capability:** 이미지/voice/remote는 승인된 계정·대상·호출 상한이 있는 opt-in 검증을 따로 한다. 가짜 provider 통과만으로 외부 기능 완료나 품질 향상을 주장하지 않는다.
+5. **OS 앱:** Windows 설치 산출물에서 subprocess tree·파일 잠금·PowerShell 인코딩·tray·업데이트를 확인한다. Linux CI 통과는 Windows/macOS 증거가 아니다.
+6. **외부 capability:** 이미지/remote는 승인된 계정·대상·호출 상한이 있는 opt-in 검증을 따로 한다. 가짜 provider 통과만으로 외부 기능 완료나 품질 향상을 주장하지 않는다.
 
 공통 체크는 변경 범위에 맞는 `pnpm contracts:check`, `pnpm lint`, `pnpm typecheck`, Vitest, Studio Playwright, build다. 새로운 native dependency는 버전·라이선스·공식 지원 플랫폼·Node/Electron ABI·배포 자산을 기록한다.
 
@@ -283,7 +268,7 @@ flowchart LR
 
 | 위치 | 새 동작 | 지켜야 할 동작 |
 |---|---|---|
-| 컴포저 | 권한 모드·모델/추론·음성 진입 | 다음 요청/현재 Run 적용을 구분, 좁은 화면 메뉴화, draft/IME 보존 |
+| 컴포저 | 권한 모드·모델/추론 | 다음 요청/현재 Run 적용을 구분, 좁은 화면 메뉴화, draft/IME 보존 |
 | 작업 패널 | 프로세스/preview/생성 이미지 | 현재 run/session/host를 명시, 탭 전환이 취소나 실행 전환을 일으키지 않음 |
 | 사이드바 | 복수 활성 세션·예약/원격 진입 | 탐색과 실행 선택을 구분, 알림은 정확한 승인 대상으로 이동 |
 | 설정 | catalog/import·package·host·키 바인딩 | 저장 범위/미저장 diff/오류/미지원 이유 표시 |

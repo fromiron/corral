@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T02:09:59.778Z",
+  "generatedAt": "2026-12-05T02:44:28.032Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@12.26.0",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -606,21 +606,6 @@
       "scope": "development",
       "usedBy": [
         "corral"
-      ]
-    },
-    {
-      "name": "@types/ws",
-      "version": "8.18.2",
-      "license": "MIT",
-      "integrity": "sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==",
-      "published": "2026-09-29T08:07:45.655Z",
-      "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped.git",
-      "gitHead": null,
-      "engines": null,
-      "peerDependencies": {},
-      "scope": "development",
-      "usedBy": [
-        "@corral/server"
       ]
     },
     {
@@ -1324,26 +1309,6 @@
       "gitHead": null,
       "engines": null,
       "peerDependencies": null,
-      "scope": "runtime",
-      "usedBy": [
-        "@corral/server"
-      ]
-    },
-    {
-      "name": "ws",
-      "version": "8.23.1",
-      "license": "MIT",
-      "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==",
-      "published": "2026-11-27T18:19:04.388Z",
-      "repository": "git+https://github.com/websockets/ws.git",
-      "gitHead": "321d47c8ff234a400b55ec606b8aed589328e24b",
-      "engines": {
-        "node": ">=10.0.0"
-      },
-      "peerDependencies": {
-        "bufferutil": "^4.0.1",
-        "utf-8-validate": ">=5.0.2"
-      },
       "scope": "runtime",
       "usedBy": [
         "@corral/server"

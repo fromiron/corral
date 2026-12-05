@@ -77,7 +77,6 @@ import { useComposerDraft, useFileReference } from './composer/useComposerDraft.
 import { useComposerIntent } from './composer/useIntent.ts';
 import { useSteerTargets } from './composer/useRunState.ts';
 import { useSessionSettings } from './composer/useSessionSettings.ts';
-import { useVoiceTranscript } from './composer/voice.ts';
 import { useSettledAppearance } from './settle.ts';
 import { useActiveExecutionCount, useCommandSending } from './useActivity.ts';
 
@@ -339,19 +338,6 @@ function SessionComposer({
     setBusy,
     setError,
   };
-  const onTranscript = useVoiceTranscript(
-    {
-      ...startDeps,
-      hostId: window.location.origin,
-      ownActive,
-      targets,
-      permissionMode,
-      autoSaving,
-      mounted,
-      onSent,
-    },
-    busy,
-  );
 
   // A refused or lost send is tried again the way it was sent.
   const lastPick = useRef<{ role: SendKeyRole } | { choice: SendChoice }>({ role: 'send' });
@@ -597,7 +583,6 @@ function SessionComposer({
     }),
   );
   const slashCommands = useRegisteredCommands();
-  // The request's settings sit before the key hint on the left; voice stays by Send.
   const requestTools = {
     intent,
     showModel: Boolean(isAuto || team),
@@ -610,15 +595,6 @@ function SessionComposer({
     onAutoChange: (value: AutoModelChoice) => void updateAuto(value),
     permissionMode,
     onPermissionMode: setPermissionMode,
-    voice: services.voice ?? null,
-    voiceTarget: {
-      hostId: window.location.origin,
-      sessionId: session.sessionId,
-      ...(ownActive ? { runId: ownActive.runId } : {}),
-      ...(ownActive && steerTarget ? { executionId: steerTarget } : {}),
-    },
-    voiceLabel: session.title,
-    onTranscript,
   };
   // The send target adapter: the join target, and what each key sends to it.
   const joinTarget: SendTarget = {
@@ -754,8 +730,7 @@ function SessionComposer({
           />
         </>
       }
-      settings={loading ? null : <RequestTools only="settings" {...requestTools} />}
-      end={<RequestTools only="voice" {...requestTools} />}
+      settings={loading ? null : <RequestTools {...requestTools} />}
       // One raised surface the column's width: the activity bar, what waits to start, the
       // notes for the next request, and the input with its tool line.
       activity={

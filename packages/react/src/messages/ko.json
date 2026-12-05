@@ -6056,7 +6056,6 @@
       "extension": "확장",
       "chooser": "라우팅",
       "draft": "초안",
-      "voice": "음성",
       "image": "이미지"
     },
     "state": {
@@ -6757,36 +6756,6 @@
     "cancelConnection": "연결 취소",
     "availablePort": "연결 가능",
     "unavailablePort": "연결 불가"
-  },
-  "LiveVoice": {
-    "loadFailed": "음성 설정을 불러오지 못했습니다.",
-    "title": "라이브 음성",
-    "description": "마이크 음성은 선택한 OpenAI 계정으로 전송되며 사용 요금이 발생합니다. Corral은 녹음을 저장하지 않습니다. 확정된 발화는 대화에 일반 요청으로 기록됩니다.",
-    "destination": "대상: {target} · {run}",
-    "nextRequest": "다음 요청",
-    "destinationChanged": "대상 화면이 변경되었습니다. 기존 통화의 대상은 고정됩니다. 종료 후 다시 연결하면 현재 대상으로 전환됩니다.",
-    "serverOnly": "실제 Corral 서버에 연결해야 음성을 사용할 수 있습니다.",
-    "profile": "기존 API 키 프로필",
-    "chooseProfile": "프로필 선택",
-    "model": "음성 모델",
-    "noProfile": "OpenAI 공식 API 키가 설정된 프로필이 없습니다. 구독 로그인과 사용자 지정 엔드포인트는 음성을 지원하지 않습니다.",
-    "usage": "음성 사용량: {input} 입력 / {output} 출력 토큰 · 응답당 최대 {cap}.",
-    "transcriptionBilling": "전사 요금은 별도이며 비용은 계정의 청구 내역에서 확인하세요.",
-    "connect": "연결",
-    "interrupt": "응답 중단",
-    "endCall": "통화 종료",
-    "confirming": "접수 확인 중",
-    "retry": "같은 요청 재시도",
-    "addToQueue": "대기열에 추가",
-    "sendNext": "다음 요청으로 보내기",
-    "state": {
-      "idle": "연결 전",
-      "connecting": "연결 중",
-      "listening": "듣는 중",
-      "responding": "응답 중",
-      "ended": "종료됨",
-      "error": "연결 끊김"
-    }
   },
   "GitClone": {
     "title": "Git 저장소 복제",
