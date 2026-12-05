@@ -29,12 +29,12 @@ describe('the 문서 tab a way to a file opens', () => {
     expect(documentTabFor(target({ bindingId: 'gone' }), 'src/a.ts', conversation)).toBeNull();
   });
 
-  it('refuses any copy once the conversation has no Paddock (counterexample)', () => {
+  it('refuses any copy once the conversation has no worktree (counterexample)', () => {
     const none = { ...conversation, current: { known: true, copy: null } };
     expect(documentTabFor(target(), 'src/a.ts', none)).toBeNull();
   });
 
-  it("takes the target's own copy before the Paddock was first read", () => {
+  it("takes the target's own copy before the worktree was first read", () => {
     const unread = { ...conversation, current: { known: false, copy: null } };
     expect(documentTabFor(target({ copyGeneration: 1 }), 'src/a.ts', unread)).toBe(
       'document:copy:src/a.ts',

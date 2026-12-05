@@ -121,7 +121,7 @@ it.each([false, true])(
 );
 
 // docs/specs/features/file-search.md: an unread target is read again by the next search.
-it('reads the target again after a failed read, and never searches the source folder for an unread Paddock', async () => {
+it('reads the target again after a failed read, and never searches the source folder for an unread worktree', async () => {
   const worktree = vi
     .fn<() => Promise<unknown>>()
     .mockRejectedValueOnce(new Error('offline'))

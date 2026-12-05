@@ -4,40 +4,42 @@ This is the standard that makes screen text, file names and panel names call one
 
 | Concept | Screen name (EN / KO) | Code and URL name | Names not used on screen |
 |---|---|---|---|
+| The product | Corral / Corral. Korean writes it in Latin letters too (Corral이, Corral은) | `corral` (package and app names) | 코랄 |
 | The unit of work that holds a request and its runs | Conversation / 대화 | `session`, `/sessions/$id` | 세션·session (in this sense), 채팅방, 작업 보드, Task board, 백로그 |
 | The processing started by one request | Run / 실행. Korean counts runs with "개" (실행 2개) | `run`, `/runs/$id` | Execution (in this sense), 작업, 잡, 실행 2회 (when counting runs) |
 | One role's processing within a run | Execution / 실행 단위 | `execution` | 실행·Run (in this sense) |
-| A saved, reusable composition of roles | Corral / 코랄 | `corral`, `/library/teams` | 팀·team (as the name of a saved composition), 워크플로 |
-| The common noun for a composition of roles working together; the box that groups steps in the graph | team·Team / 팀 | box `team` | — |
+| A saved, reusable composition of roles | Crew / 크루. English writes Crew with a capital letter inside a sentence too (Choose a Crew) and Crews in the plural | `corral`, `/library/teams`, message `Terms.corral` | Corral, 코랄, 팀·team (as the name of a saved composition), 워크플로 |
+| The common noun for a composition of roles working together; the box that groups steps in the graph; the editor's list view | team·Team / 팀, Team composition / 팀 구성 (the list view) | box `team` | — |
 | Step kinds in the editor | The palette's names as they are. Loop is Loop in both languages | `TeamEditor.kinds` | 루프; Team·Join·Output inside a Korean sentence |
 | The selection of skills, extensions and tools a role uses | Harness / 하네스 | `harness`, `HarnessProfile` | Work style, 작업 방식, 작업 스타일 |
 | The default Harness for every project | Personal default Harness / 개인 기본 하네스 | `defaults`, scope `personal` | Default Harness (without a qualifier) |
 | The default Harness for one project | Project default Harness / 프로젝트 기본 하네스 | `project-defaults`, scope `project` | Default Harness (without a qualifier) |
-| The order in which a Harness is resolved | 개인 기본값 → 프로젝트 기본값 → 코랄 역할 → 이번 실행 | `ScopeLadder` | 3단 설명, 팀 역할 |
+| The order in which a Harness is resolved | Personal default → Project default → Crew role → This run / 개인 기본값 → 프로젝트 기본값 → 크루 역할 → 이번 실행 | `ScopeLadder` | 3단 설명, 팀 역할 |
 | What a run produces | Results / 결과 | panel `artifacts`, slash `/results` | Artifacts |
-| The isolated copy a conversation's runs use instead of the source folder | Paddock / 패독 | `worktree`, scope `session` | Conversation working copy, working copy, 대화 작업 사본, 작업 사본, 세션 작업 사본, 세션 복사본, 작업 복사본 |
-| A conversation branched from another conversation's Paddock | Sub-session / 서브세션 | `parentSessionId`, `sub-sessions` | Child session, 하위 세션, 자식 세션, branch (mixed up with a conversation branched from a conversation) |
-| In a conversation without a Paddock, the action that opens the Paddock setup view of the Changes tab | Set up a Paddock / 패독 준비 | panel `changes` | Set up file work / 파일 작업 준비, Link a folder / 폴더 연결, Trust the folder / 폴더 신뢰, Make a Paddock / 패독 만들기 (as the name of a button that only navigates) |
-| The action that actually makes a Paddock | Make a Paddock / 패독 만들기. The setup view's button adds the starting commit (Make a Paddock from {commit} / {커밋}에서 패독 만들기) | `createWorktree`, slash `/copy` | Set up a Paddock / 패독 준비 (as the name of the making button) |
-| A shell command written in the project that runs once for each new Paddock | Setup command / 준비 명령 | `setupCommand`, operation `setup`, environment variable `CORRAL_SOURCE_DIR`, [Setup command](features/paddock-setup.md) | 사본 준비 (making a sub-session's copy), 설치 명령, 초기화 스크립트, bootstrap, hook · 훅, 검사 |
+| The isolated Git working copy a conversation's runs use instead of the source folder | Worktree / 워크트리. English writes worktree in lowercase inside a sentence (Make a worktree) | `worktree`, scope `session`, message `Terms.paddock`, code names with `Paddock` | Paddock, 패독, Sandbox, 샌드박스, Conversation working copy, working copy, 대화 작업 사본, 작업 사본, 세션 작업 사본, 세션 복사본, 작업 복사본 |
+| A conversation branched from another conversation's worktree | Sub-session / 서브세션 | `parentSessionId`, `sub-sessions` | Child session, 하위 세션, 자식 세션, branch (mixed up with a conversation branched from a conversation) |
+| In a conversation without a worktree, the action that opens the worktree setup view of the Changes tab | Set up a worktree / 워크트리 준비 | panel `changes` | Set up file work / 파일 작업 준비, Link a folder / 폴더 연결, Trust the folder / 폴더 신뢰, Make a worktree / 워크트리 만들기 (as the name of a button that only navigates) |
+| The action that actually makes a worktree | Make a worktree / 워크트리 만들기. The setup view's button adds the starting commit (Make a worktree from {commit} / {커밋}에서 워크트리 만들기) | `createWorktree`, slash `/copy` | Set up a worktree / 워크트리 준비 (as the name of the making button) |
+| The composer's choice of where a run works, in a conversation on a linked and trusted source folder without a worktree | Where the run works / 실행이 일하는 곳, with the values Worktree / 워크트리 and Read only / 읽기 전용 | `Composer.workPlace`, [Composer flow](features/composer-flow.md) | 작업 모드, 직접 모드 (as a screen label) |
+| A shell command written in the project that runs once for each new worktree | Setup command / 준비 명령 | `setupCommand`, operation `setup`, environment variable `CORRAL_SOURCE_DIR`, [Setup command](features/paddock-setup.md) | 사본 준비 (making a sub-session's copy), 설치 명령, 초기화 스크립트, bootstrap, hook · 훅, 검사 |
 | The original folder that was linked | Project source folder / 프로젝트 원본 폴더. Inside a project's screens it is shortened to source folder / 원본 폴더 | `binding`, scope `project` | Linked folder / 연결된 폴더; folder / 폴더 and repository / 저장소 without a qualifier (when pointing at this folder) |
 | The project's instructions and memory records | Instructions & memory / 지침·메모리 | `materials`, `ProjectMaterials.tsx` | Project documents, 프로젝트 문서 |
 | The panel tab that opens one file | 문서 탭 | panel `document` | 파일 탭 (in this sense), 창 |
-| The panel tab that edits a saved team's graph | 팀 그래프 탭 (the tab's name is the team's name) | panel `graph` | 도킹 탭, 설계 창 |
+| The panel tab that edits a Crew's graph | 팀 그래프 탭 (the tab's name is the Crew's name) | panel `graph` | 도킹 탭, 설계 창 |
 | The place beside a conversation that opens and closes tabs one at a time | Panel / 패널 | address `panel`, [Session panel](features/session-panel.md) | 창, 도구 패널 |
 | The place below the conversation and panel that opens terminal tabs | Bottom dock / 하단 도크 (the place and the button in the top bar), Toggle bottom dock / 하단 도크 여닫기 (command palette), Move to bottom dock / 하단 도크로 옮기기 · Move to panel / 패널로 옮기기 (the terminal's ⋯ menu) | no address, shortcut `view.dock`, [Session panel](features/session-panel.md#하단-도크) | 패널, 창, 터미널 창, 터미널 버튼 |
 | The collection of items that need a response | Needs you / 확인 필요 | `inbox` | 알림 |
 | The state of a run waiting for a person's answer | Waiting for you / 응답 대기 | run status `awaiting_user` | 결정 대기, Response needed / 응답 필요, Waiting for your answer / 답변을 기다리고 있습니다, 내 답변 대기, 답을 기다리는 중, 사용자를 기다리는 중 |
 | The action that goes to answer that state | Respond / 응답하기 | conversation notice, run record header, Needs you | Check now / 확인하기, Go to the request / 요청으로 이동 |
-| The collection of reusable teams, templates and resources | Library / 라이브러리 | `/library`, `features/library.md` | 자료실 |
+| The collection of reusable Crews, templates and resources | Library / 라이브러리 | `/library`, `features/library.md` | 자료실 |
 | The state groups of a project's conversations tab | Needs attention / 확인 필요, Review / 검토, In progress / 진행 중, No run yet / 실행 전, Completed / 완료, Cancelled / 취소됨, Empty conversation / 빈 대화 | `sessionGroups` | Task status, To do, In review, Done |
 | The list of conditions under which a conversation's work counts as done | Completion criteria / 완료 기준 | `WorkSession.criteria`, run input `criteria` | Definition of done, 체크리스트, 기준 충족; Criteria / 기준 without a qualifier (as a field name in team settings) |
 | The default name of a new template's and a newly added output step | Final result / 최종 결과. From the second one on, a number is added (Final result 2). The step kind's name is Output, as in the palette | `TeamTemplates.labels.output`, `TeamDraft.wording.labels.output` | Output / 출력 as a default name |
 | The request text given to a team run | Request / 요청 | run input `brief`, `TeamEditor.fields.brief` | Brief, Run brief, 브리프, 지시문, 실행 지시문, 요청서 |
-| The view of a project's source folder and Paddocks | Environment / 환경 | project tab `environment` | 작업 환경 설정 |
+| The view of a project's source folder and worktrees | Environment / 환경 | project tab `environment` | 작업 환경 설정 |
 | Finding and opening a file by path | Quick open / 빠른 열기 | `quickOpen` | 파일 검색 (kept apart from content search) |
 | A conversation's record of check commands | Checks / 검사 | `verifications` | 검증됨 (reads like a guarantee of passing) |
-| A record of having seen content: the point up to which the whole Paddock was read, and the mark on a file already seen in another comparison | Mark all read up to now / 지금까지 모두 읽음 (the action that records it), Since marked read / 읽음 기록 이후 (the comparison range after it), Unread file writes / 읽지 않은 파일 쓰기 (the Needs you item for writes after the read mark), Read in another comparison / 다른 비교에서 읽음 (the file's mark) | `POST /sessions/:id/reviewed`, `reviewedAt`, range `review`, inbox `unreviewed` | 검토함 · Reviewed, 확인함, 승인 (in this sense) |
+| A record of having seen content: the point up to which the whole worktree was read, and the mark on a file already seen in another comparison | Mark all read up to now / 지금까지 모두 읽음 (the action that records it), Since marked read / 읽음 기록 이후 (the comparison range after it), Unread file writes / 읽지 않은 파일 쓰기 (the Needs you item for writes after the read mark), Read in another comparison / 다른 비교에서 읽음 (the file's mark) | `POST /sessions/:id/reviewed`, `reviewedAt`, range `review`, inbox `unreviewed` | 검토함 · Reviewed, 확인함, 승인 (in this sense) |
 | This browser's mark that one file's change in one comparison was reviewed | Reviewed / 검토함, Mark reviewed / 검토함 표시 | `changeReviewKey` | 읽음, 승인 (in this sense) |
 | A person's judgment on the whole change | Approve these changes / 이 변경 승인, Mark as needing changes / 수정 필요로 표시 | the decision of `ReviewService` | 검토함, 읽음 (in this sense) |
 | The line above the composer that shows the run state in one line and, expanded, holds roles, plan, pause, resume and stop | Activity bar / 활동 바 | `ActivityBar` | 실행 조작 알약, 한 줄 상태, 진행 중 실행 제어 |
@@ -67,13 +69,13 @@ This is the standard that makes screen text, file names and panel names call one
 | The server turning an unread join message into a waiting request | Carried over / 넘겨받음 | `carriedFrom` | 재전송 (kept apart from a person pressing send again) |
 | The response place at the end of the timeline | Needed now / 지금 필요한 것 | `PendingTray` | 대응 필요 알림, 응답 영역 (in the run record) |
 | The state in which a run, an execution or a conversation shows on screen | — (the words are in the table of [Presence](features/presence.md)) | `presence`, message `Presence` | — |
-| A role that watches another role and advises it | Outrider / 아웃라이더 | `invocation: observer`, `advisor` in messages and code | Advisor, 감독, 워치독, 리뷰어 (kept apart from a review Decision), 감시자 |
+| A role that watches another role and advises it | Outrider / 아웃라이더 | `invocation: observer`, `advisor` in messages and code | Advisor, Guard, 가드, 감독, 워치독, 리뷰어 (kept apart from a review Decision), 감시자 |
 | What an Outrider says to its target | Advice / 조언 | `advice`, instruction `origin: advice` | 경고, 피드백 |
 | The severity of advice | Note / 참고, Concern / 우려, Blocker / 중단 권고 | `nit`, `concern`, `blocker` | — |
 | Picking part of a reply and carrying it in a request | Quote / 인용 | attachment source `reply`, shortcut `reply.quote` | 발췌, 스니펫 |
 | The response in which a person decides whether to continue | Continue? / 계속 여부 | meeting `hold` | 한도 초과 (reads as if it ended) |
 
-The sentences on screen are in the message files of both languages. When the server or core refuses with a code, Studio says it in that code's sentence and never shows the English original as is. Examples: a Corral saved elsewhere, too many requests at once (HTTP 429, "Too many requests at once. Try again in a moment." / "요청이 한꺼번에 너무 많았습니다. 잠시 뒤 다시 시도하세요.").
+The sentences on screen are in the message files of both languages. When the server or core refuses with a code, Studio says it in that code's sentence and never shows the English original as is. Examples: a Crew saved elsewhere, too many requests at once (HTTP 429, "Too many requests at once. Try again in a moment." / "요청이 한꺼번에 너무 많았습니다. 잠시 뒤 다시 시도하세요.").
 
 The display name of the default project uses the same localized value in project navigation. The return link of a run comparison points at the project home, the actual destination. A result that did not revert files changed outside after integration explains when they changed and why they were kept.
 
@@ -84,13 +86,13 @@ The display name of the default project uses the same localized value in project
 
 ## Coined names
 
-Corral coins five names: Corral, Harness, Reins, Paddock and Outrider. All come from one metaphor of horses and fences. Roles are gathered in a fence (Corral), fitted with tack (Harness), handled with reins (Reins), set to work in a fenced pasture (Paddock), and watched by someone riding alongside (Outrider).
+Corral's own names come from one metaphor of horses and fences. The product is the fence where the work is gathered (Corral). A role is fitted with tack (Harness), a run in motion is handled with reins (Reins), and a role can be watched by someone riding alongside (Outrider). The saved composition of roles is the Crew that works there. The isolated copy a run works in is not coined: it is Git's own word, worktree.
 
-- A coined name goes only on something the product made new. What every tool has (conversation, run, file, result) is called by its ordinary word.
-- English writes the names in Latin letters as they are, with a capital first letter. The English plurals are Corrals, Harnesses, Paddocks and Outriders; Reins does not change form.
-- Korean writes the names in the common loanword spelling: 코랄, 하네스, 패독, 레인즈 and 아웃라이더. Korean has no plural form for them. This holds for Korean screens and Korean user documents (README.ko.md, the Korean guides); Korean specs name the concepts in Latin letters and quote a Korean screen label as the screen shows it.
-- The product name Corral is written in Latin letters in both languages. In Korean, "Corral" is always the product and "코랄" is always the saved composition of roles.
-- Korean particles follow the final sound of the name. 코랄 ends in ㄹ ("코랄이", "코랄은", "코랄을", "코랄로") and so does the product name Corral ("Corral이", "Corral은"); 패독 ends in ㄱ ("패독을", "패독으로"); 하네스, 레인즈 and 아웃라이더 end in a vowel ("하네스가", "레인즈를", "아웃라이더는").
+- A coined name goes only on something the product made new. What every tool has (conversation, run, file, result, worktree) is called by its ordinary word.
+- English writes Corral, Harness, Reins, Outrider and Crew in Latin letters with a capital first letter, inside a sentence too. The English plurals are Harnesses, Outriders and Crews; Reins does not change form. Worktree is an ordinary word: it is capitalized only where a sentence or a label starts (Worktree, Worktrees) and is lowercase inside a sentence (Make a worktree).
+- Korean writes the names in the common loanword spelling: 하네스, 레인즈, 아웃라이더, 크루 and 워크트리. Korean has no plural form for them. This holds for Korean screens and Korean user documents (README.ko.md, the Korean guides); Korean specs name the concepts in Latin letters (Harness, Reins, Outrider, Crew, Worktree) and quote a Korean screen label as the screen shows it.
+- The product name Corral is written in Latin letters in both languages and means only the product. A saved composition of roles is never called Corral or 코랄.
+- Korean particles follow the final sound of the name. The product name Corral ends in ㄹ ("Corral이", "Corral은", "Corral을", "Corral로"); 크루, 워크트리, 하네스, 레인즈 and 아웃라이더 end in a vowel ("크루가", "크루를", "크루로", "워크트리가", "워크트리를", "워크트리로", "하네스가", "레인즈를", "아웃라이더는").
 - One concept uses only this one name. Even inside a sentence, do not call it by a paraphrase (작업 방식, 작업 사본, 감독).
 - Words for actions and states stay ordinary words (지시하기, 일시정지, 조언, 반영).
 - Text sent to a model is not subject to screen names. A role's mission text (including the missions in team templates), tool descriptions and refusal reasons from the server use the words the model's tool descriptions use (working copy, 작업 사본) as they are.
@@ -100,22 +102,22 @@ Corral coins five names: Corral, Harness, Reins, Paddock and Outrider. All come 
 
 ## Terms with an explanation
 
-These are names the product coined, so the word alone does not tell what they mean. The screen shows the meaning in one sentence in the places below. [Term hints](features/term-hints.md) defines the form and behavior, and the name and meaning texts are in the `Terms` messages.
+The word alone does not tell what these names mean in Corral. The screen shows the meaning in one sentence in the places below. [Term hints](features/term-hints.md) defines the form and behavior, and the name and meaning texts are in the `Terms` messages.
 
 | Term (EN / KO) | Message | Where the explanation appears |
 |---|---|---|
-| Corral / 코랄 | `Terms.corral` | The Library's Corral tab (tooltip), the Corral choice in the composer's tool line (tooltip) |
+| Crew / 크루 | `Terms.corral` | The Library's Crew tab (tooltip), the Crew choice in the composer's tool line (tooltip) |
 | Execution / 실행 단위 | `Terms.execution` | The title of the execution list in the editor's run pane (icon) |
 | Harness / 하네스 | `Terms.harness` | The title of the Harness settings screen (icon), the Harness label in the editor's Inspector (icon) |
 | Reins / 레인즈 | `Terms.reins` | The label of the control row in the expanded activity bar (icon), the title of the Reins area in the run record and in the editor's run pane (icon) |
-| Paddock / 패독 | `Terms.paddock` | The Paddock title of the Changes pane (icon; without a Paddock, the title of that empty state is the place), the title of the Paddock list on the project's Environment tab (icon) |
+| Worktree / 워크트리 | `Terms.paddock` | The worktree title of the Changes pane (icon; without a worktree, the title of that empty state is the place), the title of the worktree list on the project's Environment tab (icon) |
 | Outrider / 아웃라이더 | `Terms.outrider` | The Outrider button in the composer's tool line (tooltip) |
 
 Loop and the editor's other step kinds are not listed here, because the palette shows their meaning beside the name (the palette's Outrider too).
 
 ## Remaining inconsistencies
 
-- In English, "Corral" is both the product's name and the name of a saved composition of roles. When it means the product, it appears only as the subject or the place of a sentence ("Corral does not store recordings"); when it means the saved composition, it is the thing you pick, make and delete. Korean keeps the two apart by spelling: the product is Corral ("Corral은 녹음을 저장하지 않습니다") and the composition is 코랄 ("코랄이 아직 없습니다").
+- Many specs still write Paddock for the worktree and Corral for the Crew in their prose. Code, URL and message key names keep those words on purpose (the table above), so stored addresses and data stay readable.
 - "Join / 합류" is both a step kind in the editor and a send mode of the composer. The two names appear only on different screens.
 - The following still have several names for one concept or several meanings for one name. When a name is decided, add a row to the table above and remove it from here.
   - Decision: Korean splits into 판정·판단·결정 (the graph's decision node, a review's judgment and an approval's decision are mixed).

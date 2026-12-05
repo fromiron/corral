@@ -367,7 +367,7 @@ it.each([undefined, 'copy'])(
     await click(/^Local/);
     expect(services.repository.listSessions).toHaveBeenCalledWith('project');
     if (!sessionId) {
-      expect(button(/^Local/).textContent).toContain('Choose a Paddock');
+      expect(button(/^Local/).textContent).toContain('Choose a worktree');
       expect(button('Check tools').disabled).toBe(true);
       await click(en.Resources.workingCopy);
       const copy = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>

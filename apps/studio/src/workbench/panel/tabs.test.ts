@@ -43,7 +43,7 @@ describe('the panel tabs (탭)', () => {
   it('keys 문서 by its source and relative path, 팀 그래프 by its team and 작업 once', () => {
     const copy = { kind: 'document', source: 'copy', path: 'src/a.ts' } as const;
     expect(tabKey(copy)).toBe('document:copy:src/a.ts');
-    // The Paddock it was read from is not its identity: the same file is one tab.
+    // The worktree it was read from is not its identity: the same file is one tab.
     expect(tabKey({ ...copy, copy: { bindingId: 'binding_1', generation: 2 } })).toBe(
       'document:copy:src/a.ts',
     );
@@ -122,7 +122,7 @@ describe('the "+" list', () => {
     expect(plusItems({ folder: false, runIds: [] })).toEqual([]);
   });
 
-  it('lists 작업 last, in a conversation with a Paddock', () => {
+  it('lists 작업 last, in a conversation with a worktree', () => {
     expect(plusItems({ folder: true, runIds: ['run_1'], paddock: true })).toEqual([
       'files',
       'terminal',

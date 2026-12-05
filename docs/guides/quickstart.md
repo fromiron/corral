@@ -1,6 +1,6 @@
 # Quickstart
 
-This guide takes you from a fresh install to a team run that changes files in a Paddock. Install Corral first: [Download](../../README.md#download) lists the builds, and [Build from source](../../README.md#build-from-source) covers running it from a checkout. The words Corral, Paddock and Reins are explained in the [README](../../README.md#terms).
+This guide takes you from a fresh install to a team run that changes files in a worktree. Install Corral first: [Download](../../README.md#download) lists the builds, and [Build from source](../../README.md#build-from-source) covers running it from a checkout. The words Crew, Worktree and Reins are explained in the [README](../../README.md#terms).
 
 ## 1. Connect a model
 
@@ -18,14 +18,14 @@ To work as a team, open **Library → Templates** and start a conversation from 
 
 ## 3. Let runs change files
 
-Corral's file tools change files only in a Paddock. Without one, the agent can read a linked and trusted source folder, but its file tools do not change it.
+Corral's file tools change files only in a worktree. Without one, the agent can read a linked and trusted source folder, but its file tools do not change it.
 
-1. In the conversation's **Changes** tab, choose **Set up a Paddock**. The setup view shows one next step at a time.
-2. **Link the source folder.** Choose **Open Folders & tools**, pick the project's folder (**Choose folder…** in the desktop app, or type its path in the browser), then choose **Link folder**. A Paddock needs a Git repository, and Git must be installed.
+1. In the conversation's **Changes** tab, choose **Set up a worktree**. The setup view shows one next step at a time.
+2. **Link the source folder.** Choose **Open Folders & tools**, pick the project's folder (**Choose folder…** in the desktop app, or type its path in the browser), then choose **Link folder**. A worktree needs a Git repository, and Git must be installed.
 3. **Trust the folder.** Turn on **Trust this repository** in the same settings; the setup view's **Open trust settings** leads there. Trust lets a conversation read the folder and run commands in it on this computer. It is not isolation, so trust only code you would run yourself.
-4. **Make the Paddock.** Choose **Make a Paddock from** *commit*. The Paddock starts from that commit; uncommitted changes in the source folder are not included.
+4. **Make the worktree.** Choose **Make a worktree from** *commit*. The worktree starts from that commit; uncommitted changes in the source folder are not included. Once the folder is linked and trusted, sending a request with **Where the run works** on **Worktree** also makes it for you.
 
-A folder that is not a Git repository can still be linked and trusted, so a conversation can read it and run commands, but it cannot hold a Paddock.
+A folder that is not a Git repository can still be linked and trusted, so a conversation can read it and run commands, but it cannot hold a worktree.
 
 ## 4. Steer the run
 
@@ -33,4 +33,4 @@ While a run is going, open the activity bar above the message box to reach its R
 
 ## 5. Review and keep the changes
 
-The **Changes** tab shows what the run changed in the Paddock. Its Git view commits in the Paddock, puts the commits on a branch and pushes it. A pull request line in the same tab then opens a pull request through your signed-in GitHub CLI (`gh`). Pull requests work only with repositories on github.com.
+The **Changes** tab shows what the run changed in the worktree. Its Git view commits in the worktree, puts the commits on a branch and pushes it. A pull request line in the same tab then opens a pull request through your signed-in GitHub CLI (`gh`). Pull requests work only with repositories on github.com.

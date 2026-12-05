@@ -146,7 +146,7 @@ describe('restored 문서 tabs', () => {
       ctx(),
     );
 
-  it('drops a tab whose file is gone or whose copy is not the Paddock, and keeps one it could not read', () => {
+  it('drops a tab whose file is gone or whose copy is not the worktree, and keeps one it could not read', () => {
     const state = restore(
       [withCopy('a.ts'), withCopy('b.ts'), withCopy('c.ts')],
       'document:copy:c.ts',

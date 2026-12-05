@@ -34,7 +34,7 @@ export async function openLibrary(
   const tab = page
     .getByRole('tablist', { name: 'Library views', exact: true })
     // The Teams tab carries the number of saved teams.
-    .getByRole('tab', { name: view === 'Teams' ? /^Corrals( \d+)?$/ : view, exact: true });
+    .getByRole('tab', { name: view === 'Teams' ? /^Crews( \d+)?$/ : view, exact: true });
   if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
@@ -45,7 +45,7 @@ export async function openLibraryTeams(page: Page, projectName?: string) {
   if (!projectName) return;
   // The project filter shows once the library knows there is more than one project.
   const filter = page.getByRole('combobox', { name: 'Project', exact: true });
-  const loaded = page.getByRole('main').getByRole('link', { name: 'New Corral', exact: true });
+  const loaded = page.getByRole('main').getByRole('link', { name: 'New Crew', exact: true });
   await expect(filter.or(loaded).first()).toBeVisible();
   if (!(await filter.isVisible())) return;
   if ((await filter.innerText()).includes(projectName)) return;
@@ -67,7 +67,7 @@ export const collapseTeamAssistant = (page: Page) =>
 
 /** In the Teams view: save a team with a request and criterion, but no graph nodes. */
 export async function newTeam(page: Page) {
-  await page.getByRole('main').getByRole('link', { name: 'New Corral', exact: true }).click();
+  await page.getByRole('main').getByRole('link', { name: 'New Crew', exact: true }).click();
   await collapseTeamAssistant(page);
   await page
     .getByRole('list', { name: en.Editor.composition, exact: true })
@@ -90,17 +90,17 @@ export async function newTeam(page: Page) {
 /** The library's saved teams of the chosen project: the table's rows, each with its team. */
 export const savedTeams = (page: Page) =>
   page
-    .getByRole('table', { name: 'Saved Corrals', exact: true })
+    .getByRole('table', { name: 'Saved Crews', exact: true })
     .getByRole('row')
     .filter({ has: page.getByRole('button') });
 
 /** In the library's Teams view: chooses a saved team, opening its details beside the list. */
 export async function chooseTeam(page: Page, name: string) {
   await page
-    .getByRole('table', { name: 'Saved Corrals', exact: true })
+    .getByRole('table', { name: 'Saved Crews', exact: true })
     .getByRole('button', { name, exact: true })
     .click();
-  const detail = page.getByRole('region', { name: 'Corral details', exact: true });
+  const detail = page.getByRole('region', { name: 'Crew details', exact: true });
   await expect(detail.getByRole('heading', { name, exact: true })).toBeVisible();
   return detail;
 }
@@ -331,7 +331,7 @@ export async function closeSettings(page: Page) {
  */
 export async function openConversationDetails(page: Page) {
   await page.getByRole('button', { name: 'More ways to start a conversation' }).click();
-  await page.getByRole('menuitem', { name: /^Set name, purpose and Corral first/ }).click();
+  await page.getByRole('menuitem', { name: /^Set name, purpose and Crew first/ }).click();
   const dialog = page.getByRole('dialog', { name: 'New conversation', exact: true });
   await expect(dialog).toBeVisible();
   return dialog;
@@ -342,7 +342,7 @@ export async function startSession(page: Page, purpose: string) {
   await openConversationDetails(page);
   await page.getByRole('textbox', { name: 'Purpose' }).fill(purpose);
   // without a choice a session starts in auto mode; this helper keeps the first team.
-  await page.getByRole('combobox', { name: 'Corral', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Crew', exact: true }).click();
   await page.getByRole('option').nth(1).click();
   await page.getByRole('button', { name: 'Start chat' }).click();
   await expect(page).toHaveURL(/\/sessions\/session_/);
@@ -356,7 +356,7 @@ export const requestBox = (page: Page) =>
 export async function selectSessionTeam(page: Page, name: string) {
   const picker = page
     .getByRole('region', { name: 'Request', exact: true })
-    .getByRole('combobox', { name: 'Corral', exact: true });
+    .getByRole('combobox', { name: 'Crew', exact: true });
   await picker.click();
   await page.getByRole('option', { name: new RegExp(`^${name}`) }).click();
   await expect(picker).toContainText(name);

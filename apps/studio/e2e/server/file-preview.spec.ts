@@ -82,14 +82,14 @@ test('session file preview isolates cookies, reads refreshed assets and closes i
     await openPanelTab(page, 'Files');
     await openPanelTab(page, 'Changes');
     await page
-      .getByRole('region', { name: 'Paddock' })
-      .getByRole('button', { name: /Make a Paddock from/ })
+      .getByRole('region', { name: 'Worktree' })
+      .getByRole('button', { name: /Make a worktree from/ })
       .click();
     await selectPanelTab(page, 'Files');
     await expect(page.getByRole('combobox', { name: 'File source', exact: true })).toContainText(
-      'Paddock',
+      'Worktree',
     );
-    // A Paddock file opens as its 문서 tab, whose preview is an HTML file's own.
+    // A worktree file opens as its 문서 tab, whose preview is an HTML file's own.
     await page.getByRole('treeitem', { name: 'index.html', exact: true }).click();
     await expect(panelTabNamed(page, 'index.html')).toHaveAttribute('aria-selected', 'true');
     await page.getByRole('button', { name: 'Open preview', exact: true }).click();
@@ -232,8 +232,8 @@ test.describe('run-owned previews', () => {
       if (!sessionId) throw new Error('Session did not open');
       await openPanelTab(page, 'Changes');
       await page
-        .getByRole('region', { name: 'Paddock' })
-        .getByRole('button', { name: /Make a Paddock from/ })
+        .getByRole('region', { name: 'Worktree' })
+        .getByRole('button', { name: /Make a worktree from/ })
         .click();
       await closePanel(page);
       await page

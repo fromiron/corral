@@ -14,7 +14,7 @@ const withPaddock = (over: Parameters<typeof ctx>[0] = {}) =>
   ctx({ paddock: true, terminalIds: ['term_1', 'term_2'], ...over });
 
 describe('the "+" list\'s 터미널', () => {
-  it('stands second, after 파일, in server mode with a Paddock, and nowhere else', () => {
+  it('stands second, after 파일, in server mode with a worktree, and nowhere else', () => {
     expect(plusItems(withPaddock())).toEqual([
       'files',
       'terminal',

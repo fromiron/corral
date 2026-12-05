@@ -1650,7 +1650,7 @@ async function openGraph(container: HTMLElement) {
   await act(async () => tab.click());
 }
 
-it('an inline run uses its snapshot definition without fetching an unsaved Corral', async () => {
+it('an inline run uses its snapshot definition without fetching an unsaved Crew', async () => {
   const { repository, container } = await mount('inline_team', null);
   await openGraph(container);
   expect(repository.get).not.toHaveBeenCalled();
@@ -1662,7 +1662,7 @@ it('an inline run uses its snapshot definition without fetching an unsaved Corra
   });
 });
 
-it('a saved Corral uses the run snapshot without fetching the saved team', async () => {
+it('a saved Crew uses the run snapshot without fetching the saved team', async () => {
   const { repository, container } = await mount('auto_saved', {} as CorralRecord);
   await openGraph(container);
   expect(repository.get).not.toHaveBeenCalled();
@@ -1755,7 +1755,7 @@ it('a request run again says so where a fork would, and offers the comparison wi
   ).toEqual([JSON.stringify({ a: 'run_origin', b: 'run_layout' })]);
 });
 
-it('a removed Corral still displays its own snapshot definition', async () => {
+it('a removed Crew still displays its own snapshot definition', async () => {
   const { repository, container } = await mount('removed_corral', null);
   await openGraph(container);
   expect(repository.get).not.toHaveBeenCalled();

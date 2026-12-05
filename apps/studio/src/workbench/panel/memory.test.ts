@@ -226,7 +226,7 @@ describe('remembering documents, team graphs and 작업', () => {
     presentation: 'beside',
   });
 
-  it('remembers a document’s source, relative path and Paddock, a team, and 작업’s inner tab', () => {
+  it('remembers a document’s source, relative path and worktree, a team, and 작업’s inner tab', () => {
     const memory = parsePanelMemory(serializePanelMemory(rememberedPanel(opened)));
     expect(memory).toEqual({
       tabs: [files, copyDoc, original, graph, tools],
@@ -251,7 +251,7 @@ describe('remembering documents, team graphs and 작업', () => {
     expect(kept?.tabs).toEqual([colon]);
   });
 
-  it('drops a document that is not a relative path inside the folder, or whose Paddock is malformed (counterexample)', () => {
+  it('drops a document that is not a relative path inside the folder, or whose worktree is malformed (counterexample)', () => {
     const raw = JSON.stringify({
       v: 1,
       tabs: [

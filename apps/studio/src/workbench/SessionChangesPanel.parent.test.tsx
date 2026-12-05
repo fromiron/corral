@@ -135,7 +135,7 @@ it('opens the parent’s Git view with the sub-session branch picked', async () 
   });
 });
 
-it('is absent while there is nothing to merge or the parent has no Paddock', async () => {
+it('is absent while there is nothing to merge or the parent has no worktree', async () => {
   const none = await render(sub, { ...ready, commits: 0 });
   expect(none.merger).toBeUndefined();
   const noPaddock = await render(sub, { ...ready, commits: null, parentPaddock: false });

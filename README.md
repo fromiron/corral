@@ -5,7 +5,7 @@
 <h1 align="center">Corral</h1>
 
 <p align="center">
-  A local-first AI workbench. Start work in a conversation, design the team of agents you need as a graph, and steer its runs with Reins.
+  A local-first AI workbench. Send a request, let the run work in its own Git worktree, steer it with Reins, and open a pull request backed by its checks.
 </p>
 
 <p align="center">
@@ -15,14 +15,15 @@
 > [!WARNING]
 > **Alpha.** `0.0.1-alpha.1` is the first public build. It is unsigned and has no auto-update, and a later alpha may store data in a way this one cannot read.
 
-![A team open in the Corral team editor: a design step, an implementation and verification loop, and the final result](docs/assets/readme/team-composition.en.png)
+![A Crew open in Team composition: the request and its completion criteria, a design step, an implementation and verification loop, and the final result](docs/assets/readme/team-composition.en.png)
 
 ## What Corral does
 
-- **Start with a request.** A conversation needs no team, template or folder first. Choose a [Corral](#terms) when the work calls for a team.
-- **Design teams as a graph.** Steps, loops, review decisions and the final result sit in a flow graph that you edit by hand or draft with AI from a goal. Templates cover feature work, bug fixes, refactoring, performance, adversarial review, technical decisions and research.
-- **Steer runs with [Reins](#terms).** Pause, resume or stop a run, cancel or restart a single step, and send a message that joins the current step, interrupts it, or waits as the next request.
-- **Change files in a [Paddock](#terms).** A run that edits files works in a Paddock instead of your source folder. Review the changes there, then commit, push or open a pull request through your signed-in GitHub CLI.
+- **Start with a request.** A conversation needs no team, template or folder first. Leave it on Auto, or choose a [Crew](#terms) when the work calls for a team.
+- **Let each run work in a [worktree](#terms).** On a linked and trusted Git folder, sending a request first makes the conversation's worktree and runs the project's setup command, so the run changes files without touching your source folder. Choose Read only instead to let a run read the folder where it is.
+- **Watch and steer runs with [Reins](#terms).** The run record shows each step, tool call and model request as it happens. Pause, resume or stop a run, cancel or restart a single step, and send a message that joins the current step, interrupts it, or waits as the next request. A finished Crew run can be run again from one of its steps, with the files of that moment or of now, and compared with the original.
+- **Prove the change before it leaves.** Completion criteria sit beside the run, with each review's findings and each [Outrider](#terms)'s advice placed on the criterion they point to. Registered checks run in the worktree, changes are reviewed file by file, and a pull request opened through your signed-in GitHub CLI carries the check results recorded for its own commit.
+- **Compose Crews.** A Crew opens in Team composition, a list of who does what and whose result each step takes. **Edit flow** opens the flow graph, where you place and connect steps, loops, review decisions and the final result by hand. Draft a Crew with AI from a goal, or start from templates for feature work, bug fixes, refactoring, performance, adversarial review, technical decisions and research.
 - **Keep the tools beside the conversation.** A side panel holds a browser tab you can annotate, open files, changes and results, with a terminal below.
 - **Bring your own models.** Sign in with a subscription (ChatGPT, Claude, GitHub Copilot and others), enter an API key, or use an OpenAI-compatible endpoint such as Ollama, LM Studio or OpenRouter. Credentials stay in your user configuration folder, outside the workspace.
 
@@ -30,15 +31,15 @@
 
 ## Terms
 
-Corral names a few of its own parts. The [glossary](docs/specs/glossary.md) holds every screen term.
+Corral is the app's name. It names a few of its own parts too, and the [glossary](docs/specs/glossary.md) holds every screen term.
 
-- **Corral**: a saved, reusable team, holding its roles and the order work passes between them. Corral is also the app's name.
+- **Crew**: a saved, reusable team, holding its roles and the order work passes between them.
 - **Reins**: the controls for a run in progress. Give it an instruction, pause, resume or stop it, or cancel or restart one step.
-- **Paddock**: a copy of the project (a Git worktree) kept for one conversation, so its runs can change files without touching the source folder.
+- **Worktree**: a separate Git worktree for each conversation, so its runs can change files without touching the project source folder.
 - **Harness**: the skills, extensions and tools a role may use, saved as one set.
 - **Outrider**: a role that watches another role's work and advises it, without doing the work itself.
 - **Pi**: the open-source agent runtime ([earendil-works/pi](https://github.com/earendil-works/pi)) that Corral runs each role on; its providers are the ones **Add connection** offers.
-- **D&D**: the drag-and-drop team editor, where you place and connect steps by hand. The specs use this short name.
+- **D&D**: the drag-and-drop flow graph of the team editor, where you place and connect steps by hand. The specs use this short name.
 
 ## Download
 
@@ -70,7 +71,7 @@ Without a desktop session bus, in a container or under `xvfb-run` for example, t
 1. Open Corral. It starts its own local server, so Node.js is not needed.
 2. Open **Settings → Models**, then choose **Add connection** on the **Connections** tab. [Model connections](docs/guides/models.md) covers each sign-in method.
 3. Start a **New conversation** and type a request. To work as a team, open **Library → Templates** and start a conversation from a template.
-4. To let a run change files, choose **Set up a Paddock** in the conversation's **Changes** tab. The setup view it opens shows one next step at a time: link the project's source folder, trust it, then make the Paddock. A Paddock needs a Git repository; Git is installed separately.
+4. To let a run change files, choose **Set up a worktree** in the conversation's **Changes** tab. The setup view it opens shows one next step at a time: link the project's source folder, trust it, then make the worktree. Once the folder is linked and trusted, sending a request can also make the worktree for you. A worktree needs a Git repository; Git is installed separately.
 
 The [quickstart](docs/guides/quickstart.md) walks through each step.
 

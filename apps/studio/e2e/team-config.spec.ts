@@ -30,7 +30,7 @@ test('a template can be discarded or saved as a named team without losing its se
       .getByRole('button', { name: 'Discard changes', exact: true })
       .click();
     await expect(page).toHaveURL(/\/library\/teams$/);
-    await expect(page.getByText('No Corrals yet', { exact: true })).toBeVisible();
+    await expect(page.getByText('No Crews yet', { exact: true })).toBeVisible();
   }
   await openLibrary(page, 'Templates');
   const templatesUrl = page.url();

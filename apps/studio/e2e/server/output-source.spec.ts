@@ -37,7 +37,7 @@ for (const width of [1280, 390]) {
     await openFlowGraph(page);
     const output = teamNode(page, 'output');
     await expect(output).toContainText('Result to receive · writer');
-    const outline = page.getByRole('complementary', { name: 'Corral structure' });
+    const outline = page.getByRole('complementary', { name: 'Crew structure' });
     await outline.getByRole('button', { name: 'writer', exact: true }).click();
     await addCustomAgent(page);
     const offer = page.getByRole('button', { name: 'Use Agent 1’s result' });

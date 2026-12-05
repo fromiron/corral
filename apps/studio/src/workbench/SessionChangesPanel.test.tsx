@@ -251,7 +251,7 @@ it('tells Checks when the folder link could not be read', async () => {
   expect(view.container.textContent).not.toContain('said above');
 });
 
-it('leaves the folder failure to the Paddock setup above Checks while there is no Paddock', async () => {
+it('leaves the folder failure to the worktree setup above Checks while there is no worktree', async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   fixture.folder = { binding: undefined, failed: 'offline' };
   const view = await mount({ requested: 'checks' }, true);
@@ -259,7 +259,7 @@ it('leaves the folder failure to the Paddock setup above Checks while there is n
   expect(view.container.textContent).toContain('check records, folder offline, said above');
 });
 
-it('lets Checks say its own failures while there is no Paddock and the folder link is read', async () => {
+it('lets Checks say its own failures while there is no worktree and the folder link is read', async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount({ requested: 'checks' }, true);
   expect(view.container.textContent).toContain('copy preparation');
@@ -267,7 +267,7 @@ it('lets Checks say its own failures while there is no Paddock and the folder li
   expect(view.container.textContent).not.toContain('said above');
 });
 
-it('says one failure when the Paddock and the folder link both fail, and Try again reads both again', async () => {
+it('says one failure when the worktree and the folder link both fail, and Try again reads both again', async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => {
     throw new Error('offline');
   });
@@ -313,7 +313,7 @@ it('marks the whole copy read from the more menu and tells the open views', asyn
   expect(changed).toHaveBeenCalledTimes(1);
 });
 
-it('shows only the setup on Checkpoints while there is no Paddock, and keeps the sub-views and the Git view', async () => {
+it('shows only the setup on Checkpoints while there is no worktree, and keeps the sub-views and the Git view', async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount();
   const checkpointForm = () => view.container.querySelector('input[aria-label="checkpoint name"]');

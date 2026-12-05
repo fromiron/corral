@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { useBinding, WorkFolderSection, WorkingCopyPanel } from './FilesViews.tsx';
 
-// docs/specs/workbench.md: a failed folder or Paddock read is never taken as "none".
+// docs/specs/workbench.md: a failed folder or worktree read is never taken as "none".
 
 const fixture = vi.hoisted(() => ({
   binding: vi.fn(),
@@ -64,7 +64,7 @@ async function render(
 const named = (container: HTMLElement, name: string) =>
   [...container.querySelectorAll('button')].find((button) => button.textContent === name);
 
-it('a failed Paddock read says why and offers Try again, never Make a Paddock', async () => {
+it('a failed worktree read says why and offers Try again, never Make a worktree', async () => {
   fixture.binding.mockResolvedValue({
     trusted: true,
     isGit: true,
@@ -76,11 +76,11 @@ it('a failed Paddock read says why and offers Try again, never Make a Paddock', 
     messages.Files.copyReadFailed.replace('{message}', 'offline'),
   );
   expect(container.textContent).not.toContain(messages.Files.noCopyTitle);
-  expect(container.textContent).not.toContain('Make a Paddock');
+  expect(container.textContent).not.toContain('Make a worktree');
   await act(async () => named(container, messages.Files.retry)?.click());
   for (let i = 0; i < 3; i++) await act(async () => {});
   expect(container.querySelector('[role="alert"]')).toBeNull();
-  expect(container.textContent).toContain('Make a Paddock from main');
+  expect(container.textContent).toContain('Make a worktree from main');
 });
 
 it('a failed folder read says why and offers Try again, never linking a folder', async () => {

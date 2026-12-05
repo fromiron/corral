@@ -635,7 +635,7 @@ describe('the terms on the tool line', () => {
       b.textContent?.includes(messages.Composer.teamNone),
     );
 
-  it('explains Corral in the team choice’s tooltip, not while its menu is open', async () => {
+  it('explains Crew in the team choice’s tooltip, not while its menu is open', async () => {
     const f = await mount();
     const team = chip(f);
     if (!team) throw new Error('missing team choice');

@@ -85,15 +85,15 @@ async function startSession(page: Page, team?: string) {
   if (team) {
     // A team is chosen in the new conversation's details before it starts.
     const details = await openConversationDetails(page);
-    await details.getByRole('combobox', { name: 'Corral', exact: true }).click();
+    await details.getByRole('combobox', { name: 'Crew', exact: true }).click();
     await page.getByRole('option', { name: team, exact: true }).click();
     await details.getByRole('button', { name: 'Start chat', exact: true }).click();
   } else await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const sessionId = new URL(page.url()).pathname.split('/')[2] as string;
   await openPanelTab(page, 'Changes');
-  const copy = page.getByRole('region', { name: 'Paddock' });
-  await copy.getByRole('button', { name: /Make a Paddock from/ }).click();
+  const copy = page.getByRole('region', { name: 'Worktree' });
+  await copy.getByRole('button', { name: /Make a worktree from/ }).click();
   await expect(copy.getByRole('link', { name: 'Review changes' })).toBeVisible();
   return { sessionId, url: page.url().split('?')[0] as string };
 }

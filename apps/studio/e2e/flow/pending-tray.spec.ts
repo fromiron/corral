@@ -110,8 +110,8 @@ async function conversationWithWorkingCopy(page: Page, corral: Harness) {
   const sessionId = new URL(page.url()).pathname.split('/')[2] as string;
   await openPanelTab(page, 'Changes');
   await page
-    .getByRole('region', { name: 'Paddock' })
-    .getByRole('button', { name: /Make a Paddock from/ })
+    .getByRole('region', { name: 'Worktree' })
+    .getByRole('button', { name: /Make a worktree from/ })
     .click();
   await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
   // The conversation alone again, so the scene measures it at its own width.

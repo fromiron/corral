@@ -54,7 +54,7 @@ test('a deleted selected team is unavailable, never silently auto', async ({ pag
   await requestBox(page).press('Enter');
   expect(corral.fake?.seen.hostRequests).toHaveLength(0);
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
-  await selectSessionTeam(page, 'No Corral');
+  await selectSessionTeam(page, 'No Crew');
   await expect(page.getByTestId('selected-team-missing')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
 });

@@ -554,11 +554,7 @@ export function TurnProcess({
                       <ExecutionToolGroup tools={[row]} activityState={activityState(row.active)} />
                     </StepDetails>
                   )}
-                  {row.modeAuthorization ? (
-                    <Badge size="compact" color="gray">
-                      {t('allowedByMode')}
-                    </Badge>
-                  ) : null}
+                  {row.modeAuthorization ? <Badge color="gray">{t('allowedByMode')}</Badge> : null}
                   <Sources sources={row.sources} />
                 </ThinkingStep>
               );

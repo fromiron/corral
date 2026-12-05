@@ -127,8 +127,8 @@ setTimeout(() => server.listen(${port}, '127.0.0.1'), 500);
     if (!sessionId) throw new Error('Session did not open');
     await openPanelTab(page, 'Changes');
     await page
-      .getByRole('region', { name: 'Paddock' })
-      .getByRole('button', { name: /Make a Paddock from/ })
+      .getByRole('region', { name: 'Worktree' })
+      .getByRole('button', { name: /Make a worktree from/ })
       .click();
     await closePanel(page);
     await page.getByRole('combobox', { name: 'Permissions for next request', exact: true }).click();

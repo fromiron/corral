@@ -20,9 +20,9 @@ import {
   WIDE,
 } from './sessionShell.fixture.tsx';
 
-// The 문서 tabs of a conversation's Paddock (features/session-panel.md 문서 탭, 주소와 기억):
+// The 문서 tabs of a conversation's worktree (features/session-panel.md 문서 탭, 주소와 기억):
 // `panel=document&file=…` opens the file's tab; a restored tab stays until its file is read and is
-// dropped when the file is gone or its copy is no longer the conversation's Paddock, opening 파일
+// dropped when the file is gone or its copy is no longer the conversation's worktree, opening 파일
 // in its place when it leaves a draft. The editor inside is the document panel's own (its tests
 // cover it), stood in for here.
 

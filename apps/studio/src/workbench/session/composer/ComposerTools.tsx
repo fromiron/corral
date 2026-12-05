@@ -272,7 +272,7 @@ export function TeamChoice({
               className: FOLD_CHIP,
             }
           : {})}
-        // The choice explains Corral in its tooltip (glossary.md); its open menu speaks for itself.
+        // The choice explains Crew in its tooltip (glossary.md); its open menu speaks for itself.
         // A saved team's whole name is the tooltip's state, beside the term (a cut name stays
         // readable); the chip's own name stays.
         trigger={(control) => (

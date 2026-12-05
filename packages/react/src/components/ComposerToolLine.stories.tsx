@@ -276,7 +276,7 @@ export const LongTeamAndModelNames: Story = {
     expect(selects[selects.length - 1]?.contains(atPermission)).toBe(true);
     // The team name is cut; its whole text is the term tooltip's state, which is also the chip's
     // description, and the chip keeps its own name.
-    expect(teamChip).toHaveAccessibleName('Corral');
+    expect(teamChip).toHaveAccessibleName('Crew');
     expect(teamChip).toHaveAccessibleDescription(expect.stringContaining(TEAM));
     const teamName = [...teamChip.querySelectorAll<HTMLElement>('span')].find(
       (el) => el.textContent === TEAM && el.children.length === 0,

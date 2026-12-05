@@ -310,7 +310,7 @@ describe('composer send paths', () => {
     expect(saved.startAuto).toHaveBeenCalledTimes(1);
   });
 
-  it('a new request refused while the Paddock is set up waits for the setup instead', async () => {
+  it('a new request refused while the worktree is set up waits for the setup instead', async () => {
     const h = harness();
     h.startAuto.mockRejectedValueOnce(
       new ApiError(409, 'RUN_ALREADY_ACTIVE', 'this working copy is being set up', {
@@ -353,7 +353,7 @@ describe('composer send paths', () => {
     expect(h.store.get('session')).toBeUndefined();
   });
 
-  it('a request refused for another holder of the Paddock is not saved as waiting', async () => {
+  it('a request refused for another holder of the worktree is not saved as waiting', async () => {
     const h = harness();
     h.startAuto.mockRejectedValueOnce(
       new ApiError(409, 'RUN_ALREADY_ACTIVE', 'busy', {

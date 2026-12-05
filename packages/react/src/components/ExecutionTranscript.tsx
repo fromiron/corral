@@ -257,11 +257,7 @@ function useToolCalls(
     args: tool.args,
     ...(tool.modeAuthorization
       ? {
-          badge: (
-            <Badge size="compact" color="gray">
-              {t('allowedByMode')}
-            </Badge>
-          ),
+          badge: <Badge color="gray">{t('allowedByMode')}</Badge>,
           detailContent: (
             <pre className="whitespace-pre-wrap break-all">
               {JSON.stringify(tool.modeAuthorization, null, 2)}

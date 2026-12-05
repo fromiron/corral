@@ -112,7 +112,7 @@ describe('starting a queued request', () => {
     });
   });
 
-  it('started now while the Paddock is set up, it stays queued and says why', async () => {
+  it('started now while the worktree is set up, it stays queued and says why', async () => {
     const h = deps();
     h.startAuto.mockRejectedValueOnce(
       new ApiError(409, 'RUN_ALREADY_ACTIVE', 'this working copy is being set up', {

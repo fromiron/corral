@@ -1154,7 +1154,7 @@ it('파일 탭과 저장하지 않은 문서 탭, 변경 탭이 열려 있고 �
   expect(document.activeElement).toBe(tabNamed(W.changes));
 });
 
-/** A conversation that remembers a document tab of its Paddock, with the panel closed. */
+/** A conversation that remembers a document tab of its worktree, with the panel closed. */
 async function rememberedDocument() {
   const world = await createShellWorld({ server: true, folder: true });
   const server = world.server as NonNullable<ShellWorld['server']>;
@@ -1994,7 +1994,7 @@ const changesViewTab = (name: string) => {
   );
 };
 
-/** The conversation has a copy of its folder (a Paddock) in the folder-only world. */
+/** The conversation has a copy of its folder (a worktree) in the folder-only world. */
 function giveCopy(world: ShellWorld) {
   const workspaces = world.services.workspaces as unknown as Record<string, unknown>;
   workspaces.worktree = async () => ({

@@ -133,7 +133,7 @@ describe('run status reasons (UX-A4)', () => {
   };
 
   it('turns reason codes into sentences, with node labels', () => {
-    expect(reason('validation_passed')).toBe('The Corral passed validation');
+    expect(reason('validation_passed')).toBe('The Crew passed validation');
     expect(reason('output_finalized')).toBe('The final output was produced');
     expect(reason('approval_requested: user_action')).toBe('Waiting for your decision');
     expect(reason('execution_failed: write')).toBe('Writer failed');

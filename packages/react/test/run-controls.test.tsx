@@ -102,7 +102,7 @@ describe('test run controls', () => {
     expect(run).toBeDisabled();
     expect(
       screen.getByText(
-        "Check steps run only in a conversation's Paddock, so this Corral can't start here.",
+        "Check steps run only in a conversation's worktree, so this Crew can't start here.",
       ),
     ).toBeInTheDocument();
   });

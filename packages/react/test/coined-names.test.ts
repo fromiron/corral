@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 
-// glossary.md, "Coined names": Corral, Harness, Reins, Paddock and Outrider are Corral's own names.
-// English writes them in Latin letters; Korean writes 코랄, 하네스, 레인즈, 패독 and 아웃라이더, and keeps
+// glossary.md, "Coined names": Harness, Reins, Outrider, Crew and Worktree name Corral's own parts.
+// English writes them in Latin letters; Korean writes 하네스, 레인즈, 아웃라이더, 크루 and 워크트리, and keeps
 // the Latin "Corral" for the product alone. The screen calls each concept by that one name.
 
 type Tree = { [key: string]: string | Tree };
@@ -22,8 +22,8 @@ describe('the hints of the coined names', () => {
   it.each([
     [
       'corral',
-      'Corral',
-      '코랄',
+      'Crew',
+      '크루',
       'A saved team you can reuse: its roles and the order work passes between them.',
       '저장해 두고 다시 쓰는 팀입니다. 역할과 일이 넘어가는 순서를 담습니다.',
     ],
@@ -43,10 +43,10 @@ describe('the hints of the coined names', () => {
     ],
     [
       'paddock',
-      'Paddock',
-      '패독',
-      'A copy of the project kept for one conversation, fenced off so its runs can work without touching the source folder.',
-      '프로젝트 원본 폴더를 건드리지 않고 실행이 일하도록 대화마다 따로 두는, 울타리 안의 사본입니다.',
+      'Worktree',
+      '워크트리',
+      'A separate Git worktree for this conversation, so runs never touch the project source folder.',
+      '프로젝트 원본 폴더를 건드리지 않고 실행이 일하도록 대화마다 따로 두는 Git 워크트리입니다.',
     ],
     [
       'reins',
@@ -94,6 +94,9 @@ const RETIRED: [string, RegExp][] = [
   ['감독', /감독/],
   ['working copy', /working[ -]cop(?:y|ies)/i],
   ['작업 사본', /작업 사본/],
+  ['Paddock', /Paddocks?/],
+  ['패독', /패독/],
+  ['코랄', /코랄/],
 ];
 
 /**
@@ -147,19 +150,21 @@ function screenText(message: string): string {
 }
 
 describe('the Korean spelling of the coined names', () => {
-  it('writes Harness, Reins, Paddock and Outrider in Korean on Korean screens', () => {
+  it('writes Harness, Reins, Outrider, Crew and Worktree in Korean on Korean screens', () => {
     const found: string[] = [];
     for (const [key, value] of leaves(ko as unknown as Tree)) {
       if (MODEL_FACING.has(key)) continue;
-      if (/Harness|Reins|Paddock|Outrider/.test(screenText(value))) found.push(`${key}: ${value}`);
+      if (/Harness|Reins|Outrider|Crew|Worktree/.test(screenText(value)))
+        found.push(`${key}: ${value}`);
     }
     expect(found).toEqual([]);
   });
 
-  it('keeps the Latin Corral for the product and writes the saved team as 코랄', () => {
+  it('keeps the Latin Corral for the product and writes the saved team as 크루', () => {
     expect(ko.Inbox.empty).toBe('Corral이 조용합니다');
-    expect(ko.Workspace.empty).toBe('코랄이 아직 없습니다');
-    expect(ko.Composer.teamLabel).toBe('코랄');
+    expect(ko.Workspace.empty).toBe('크루가 아직 없습니다');
+    expect(ko.Composer.teamLabel).toBe('크루');
+    expect(en.Composer.teamLabel).toBe('Crew');
   });
 });
 

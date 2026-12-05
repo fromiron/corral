@@ -234,9 +234,9 @@ it('goes to Needs you and Library, and starts a meeting here', async () => {
 });
 
 it.each([
-  ['New empty Corral', {}],
-  ['New Corral from template: Bug fix', { template: 'bug-fix' }],
-  ['Draft a Corral from a goal', { assistant: 1 }],
+  ['New empty Crew', {}],
+  ['New Crew from template: Bug fix', { template: 'bug-fix' }],
+  ['Draft a Crew from a goal', { assistant: 1 }],
 ] as const)('opens the unsaved editor for “%s” without writing a team', async (label, search) => {
   const container = await mount({ initialQuery: label });
   const option = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
@@ -260,7 +260,7 @@ it('omits unsaved team actions for an archived project', async () => {
   const labels = options(container);
   expect(labels).not.toContain(messages.CommandPalette.newBlank);
   expect(labels).not.toContain(messages.CommandPalette.draftTeam);
-  expect(labels.some((label) => label?.startsWith('New Corral from template:'))).toBe(false);
+  expect(labels.some((label) => label?.startsWith('New Crew from template:'))).toBe(false);
 });
 
 // glossary.md: the whole-run stop is named Stop the run / 실행 중지; the word it had before still

@@ -255,7 +255,7 @@ it('reads a document’s file and source and a team graph’s team only with the
   expect(
     validateSessionSearch({ panel: 'document', file: 'README.md', target: 'original' }),
   ).toEqual({ panel: 'document', file: 'README.md', target: 'original' });
-  // Any other source is the conversation's Paddock.
+  // Any other source is the conversation's worktree.
   expect(validateSessionSearch({ panel: 'document', file: 'a.ts', target: 'other' })).toEqual({
     panel: 'document',
     file: 'a.ts',

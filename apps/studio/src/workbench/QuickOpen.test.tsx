@@ -523,7 +523,7 @@ it('Escape closes it and returns focus to the control that opened it', async () 
 });
 
 // docs/specs/features/file-search.md: a target that could not be read is not "no folder".
-it('says a Paddock that could not be read and offers Try again, and never searches the source folder instead', async () => {
+it('says a worktree that could not be read and offers Try again, and never searches the source folder instead', async () => {
   fixture.copyFails = 'offline';
   await mount();
   await show();

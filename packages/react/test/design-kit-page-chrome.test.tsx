@@ -24,8 +24,8 @@ it('names the page with one h1 that only the outline reads, and shows no title o
 });
 
 it('an empty state may be its title alone', () => {
-  const { container } = render(<EmptyState title="No Corrals yet" />);
-  expect(screen.getByText('No Corrals yet')).toBeVisible();
+  const { container } = render(<EmptyState title="No Crews yet" />);
+  expect(screen.getByText('No Crews yet')).toBeVisible();
   expect(container.querySelector('p')).toBeNull();
 });
 
@@ -34,9 +34,9 @@ it('an empty state may be its title alone', () => {
 // height, so the action can centre on one line; a title without an action is drawn as before.
 it('an empty state lines its title action up with the first line of its title', () => {
   const { container } = render(
-    <EmptyState title="This conversation has no Paddock" titleAction={<button type="button" />} />,
+    <EmptyState title="This conversation has no worktree" titleAction={<button type="button" />} />,
   );
-  const title = screen.getByText('This conversation has no Paddock');
+  const title = screen.getByText('This conversation has no worktree');
   const row = title.parentElement as HTMLElement;
   expect(row).not.toBe(container.querySelector('[data-slot="empty-state"]'));
   expect(title.nextElementSibling).toBe(screen.getByRole('button'));
@@ -45,8 +45,8 @@ it('an empty state lines its title action up with the first line of its title', 
 });
 
 it('an empty state without a title action keeps its title a direct child', () => {
-  const { container } = render(<EmptyState title="No Corrals yet" />);
-  expect(screen.getByText('No Corrals yet').parentElement).toBe(
+  const { container } = render(<EmptyState title="No Crews yet" />);
+  expect(screen.getByText('No Crews yet').parentElement).toBe(
     container.querySelector('[data-slot="empty-state"]'),
   );
 });

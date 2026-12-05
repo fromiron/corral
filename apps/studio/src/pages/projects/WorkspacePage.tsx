@@ -946,7 +946,7 @@ function EnvironmentPanel({
         </div>
       </section>
       <section aria-label={t('copies')} className="flex flex-col gap-3">
-        {/* The tab's one place for the Paddock term (glossary.md): after the list's label. */}
+        {/* The tab's one place for the Worktree term (glossary.md): after the list's label. */}
         <div className="flex items-center gap-1">
           <SectionLabel {...(copies ? { count: rows.length } : {})}>{t('copies')}</SectionLabel>
           <TermHint term="paddock" />

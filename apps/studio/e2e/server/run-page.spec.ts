@@ -533,7 +533,7 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   await finishedRun(page, corral);
   // Maximized, the record has the room to keep the chosen execution beside the graph.
   await maximizePanel(page);
-  await expect(page.getByText('Layout from the saved Corral')).toHaveCount(0);
+  await expect(page.getByText('Layout from the saved Crew')).toHaveCount(0);
   await page.getByRole('tab', { name: 'Workflow', exact: true }).click();
   await page
     .getByTestId('run-work-flow')

@@ -4,7 +4,7 @@ import { expect, test } from './harness.ts';
 test.describe('ordinary chat entry', () => {
   test.use({ live: true, codexLogin: true });
 
-  test('a fresh project starts a conversation without creating a Corral', async ({
+  test('a fresh project starts a conversation without creating a Crew', async ({
     page,
     corral,
   }) => {
@@ -14,7 +14,7 @@ test.describe('ordinary chat entry', () => {
       'true',
     );
     await expect(page.getByTestId('step-corral')).toHaveCount(0);
-    await expect(page.getByRole('combobox', { name: 'Corral', exact: true })).toBeHidden();
+    await expect(page.getByRole('combobox', { name: 'Crew', exact: true })).toBeHidden();
     await expect(page.getByRole('textbox', { name: 'Purpose', exact: true })).toBeHidden();
     await newConversation(page);
     await expect(page).toHaveURL(/\/sessions\/session_/);
@@ -40,7 +40,7 @@ test.describe('ordinary chat entry', () => {
   });
 });
 
-test('an explicit optional Corral choice and draft survive project navigation', async ({
+test('an explicit optional Crew choice and draft survive project navigation', async ({
   page,
   corral,
 }) => {
@@ -63,7 +63,7 @@ test('an explicit optional Corral choice and draft survive project navigation', 
     .getByRole('button', { name: 'New conversation with Single agent', exact: true })
     .click();
   // The project's new conversation opens with the team chosen and the saved purpose, unstarted.
-  await expect(details.getByRole('combobox', { name: 'Corral', exact: true })).toContainText(
+  await expect(details.getByRole('combobox', { name: 'Crew', exact: true })).toContainText(
     'Single agent',
   );
   await expect(details.getByRole('textbox', { name: 'Purpose', exact: true })).toHaveValue(
@@ -74,7 +74,7 @@ test('an explicit optional Corral choice and draft survive project navigation', 
   await page.goto(`${corral.server.url}/projects/default#corrals`);
   await expect(page).toHaveURL(/\/library\/teams\?project=default$/);
   await expect(
-    page.getByRole('tablist', { name: 'Library views' }).getByRole('tab', { name: 'Corrals' }),
+    page.getByRole('tablist', { name: 'Library views' }).getByRole('tab', { name: 'Crews' }),
   ).toHaveAttribute('aria-selected', 'true');
   await page
     .getByTestId('app-sidebar')
@@ -82,7 +82,7 @@ test('an explicit optional Corral choice and draft survive project navigation', 
     .click();
   // Saved details are shown before the conversation starts with them.
   await page.getByRole('button', { name: 'New conversation', exact: true }).click();
-  await expect(details.getByRole('combobox', { name: 'Corral', exact: true })).toContainText(
+  await expect(details.getByRole('combobox', { name: 'Crew', exact: true })).toContainText(
     'Single agent',
   );
   await details.getByRole('button', { name: 'Start chat', exact: true }).click();
@@ -113,7 +113,7 @@ test.describe('model readiness guidance', () => {
   });
 });
 
-test('a direct Corral library link still lets the user return to conversations', async ({
+test('a direct Crew library link still lets the user return to conversations', async ({
   page,
   corral,
 }) => {
@@ -122,7 +122,7 @@ test('a direct Corral library link still lets the user return to conversations',
   // library.md: the old link replaces itself with the library's teams of that project.
   await expect(page).toHaveURL(/\/library\/teams\?project=default$/);
   await expect(
-    page.getByRole('tablist', { name: 'Library views' }).getByRole('tab', { name: 'Corrals' }),
+    page.getByRole('tablist', { name: 'Library views' }).getByRole('tab', { name: 'Crews' }),
   ).toHaveAttribute('aria-selected', 'true');
   // Back returns to the work screen before it.
   await page.goBack();

@@ -63,12 +63,12 @@ async function buildAgentToOutput(page: Page) {
   await expect(noProblems(page)).toBeVisible();
 }
 
-test('leaving a new Corral prompts only for an edited draft and never creates a team', async ({
+test('leaving a new Crew prompts only for an edited draft and never creates a team', async ({
   page,
 }) => {
   await page.goto('/');
   await openLibraryTeams(page);
-  const create = page.getByRole('link', { name: 'New Corral', exact: true });
+  const create = page.getByRole('link', { name: 'New Crew', exact: true });
   const library = page.getByTestId('app-sidebar').getByRole('link', { name: 'Library' });
   const leaving = page.getByRole('dialog', { name: 'Unsaved changes', exact: true });
 
@@ -80,7 +80,7 @@ test('leaving a new Corral prompts only for an edited draft and never creates a 
   await expect(page.getByText('Not saved yet', { exact: true })).toBeVisible();
   await collapseTeamAssistant(page);
   await library.click();
-  await expect(page.getByText('No Corrals yet', { exact: true })).toBeVisible();
+  await expect(page.getByText('No Crews yet', { exact: true })).toBeVisible();
   await expect(leaving).toHaveCount(0);
 
   await create.click();
@@ -100,7 +100,7 @@ test('leaving a new Corral prompts only for an edited draft and never creates a 
   await expect(brief).toHaveValue('Leave this request unsaved.');
   await library.click();
   await leaving.getByRole('button', { name: 'Discard changes', exact: true }).click();
-  await expect(page.getByText('No Corrals yet', { exact: true })).toBeVisible();
+  await expect(page.getByText('No Crews yet', { exact: true })).toBeVisible();
 
   await create.click();
   await collapseTeamAssistant(page);
@@ -249,7 +249,7 @@ test('the workspace and editor have no serious automated accessibility violation
   await buildAgentToOutput(page);
   // The view keeps the selected output clear of the sheet, so the agent is chosen from the list.
   await page
-    .getByRole('complementary', { name: 'Corral structure' })
+    .getByRole('complementary', { name: 'Crew structure' })
     .getByRole('button', { name: 'Agent 1', exact: true })
     .click();
   await expect(settings(page).getByRole('heading', { name: 'Agent', exact: true })).toBeVisible();

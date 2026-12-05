@@ -44,7 +44,7 @@ async function singleAgentRun(page: Page) {
   for (let step = 0; step < 5 && page.url() !== project; step++) await page.goBack();
 }
 
-test('a project keeps its Corrals and runs apart, and / returns to it', async ({ page }) => {
+test('a project keeps its Crews and runs apart, and / returns to it', async ({ page }) => {
   await page.goto('/?delay=50');
   // A cold dev server can take a while to serve the first page.
   await expect(page).toHaveURL(/\/projects\/default(\?.*)?$/, { timeout: 20_000 });
@@ -70,7 +70,7 @@ test('a project keeps its Corrals and runs apart, and / returns to it', async ({
   await projectTab(page, 'Runs');
   await expect(page.getByText('No runs yet.')).toBeVisible();
   await openLibraryTeams(page, 'My project');
-  await expect(page.getByText('No Corrals yet', { exact: true })).toBeVisible();
+  await expect(page.getByText('No Crews yet', { exact: true })).toBeVisible();
 
   // `/` opens the project worked in last.
   await openProject(page, 'Docs');
@@ -79,7 +79,7 @@ test('a project keeps its Corrals and runs apart, and / returns to it', async ({
   await expect(page).toHaveURL(new RegExp(`/projects/${docs}$`));
 });
 
-test('two projects may share a name; a Corral moves; an archived project is hidden', async ({
+test('two projects may share a name; a Crew moves; an archived project is hidden', async ({
   page,
 }) => {
   await newProject(page, 'Same');
@@ -93,11 +93,11 @@ test('two projects may share a name; a Corral moves; an archived project is hidd
   await newTeam(page);
   await page.goBack();
   await expect(page).toHaveURL(/\/library\/teams$/);
-  const detail = await chooseTeam(page, 'Untitled Corral');
+  const detail = await chooseTeam(page, 'Untitled Crew');
   await detail.getByRole('button', { name: 'Move to…', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Same', exact: true }).click();
   await expect(savedTeams(page)).toHaveCount(0);
-  await expect(page.getByText('No Corrals yet', { exact: true })).toBeVisible();
+  await expect(page.getByText('No Crews yet', { exact: true })).toBeVisible();
   await page.goto(`/projects/${first}`);
   await openLibraryTeams(page);
   await expect(savedTeams(page)).toHaveCount(1);
@@ -109,7 +109,7 @@ test('two projects may share a name; a Corral moves; an archived project is hidd
   await expect(page.getByRole('note')).toContainText('archived');
   await openLibraryTeams(page);
   await expect(page.getByRole('note')).toContainText('archived');
-  await expect(page.getByRole('link', { name: 'New Corral', exact: true })).toBeHidden();
+  await expect(page.getByRole('link', { name: 'New Crew', exact: true })).toBeHidden();
   await page.goto(`/projects/${first}`);
   await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
   await switcher(page).click();

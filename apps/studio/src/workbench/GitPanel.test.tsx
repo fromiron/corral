@@ -176,7 +176,7 @@ it('an index conflict requests explicit refresh without silently changing the ca
   expect(gitDiff).toHaveBeenCalledTimes(1);
 });
 
-it('without a copy the Git view starts on the original, and Paddock can still be chosen without creating a copy', async () => {
+it('without a copy the Git view starts on the original, and worktree can still be chosen without creating a copy', async () => {
   const project: GitStatus = {
     ...status(),
     target: { kind: 'project', hostId: 'host', projectId: 'project', bindingId: 'binding' },
@@ -197,12 +197,12 @@ it('without a copy the Git view starts on the original, and Paddock can still be
   const createWorktree = vi.fn();
   const worktree = vi.fn(async () => null);
   const f = await mount({ gitStatus, createWorktree, worktree });
-  // The original's state first, not Paddock over an empty view (workbench.md).
+  // The original's state first, not worktree over an empty view (workbench.md).
   expect(gitStatus.mock.calls.map((call) => call[0])).toEqual([{ kind: 'project', id: 'project' }]);
   expect(f.container.querySelector('[role=combobox]')?.textContent).toContain('Git.projectSource');
   expect(f.container.textContent).toContain('Git.unborn');
   expect(f.container.textContent).toContain('Git.noUpstream');
-  // Paddock is still there to choose: without a copy nothing of it is read, and the copy setup
+  // worktree is still there to choose: without a copy nothing of it is read, and the copy setup
   // above the view says so; this view says nothing of its own.
   await act(async () => f.container.querySelector<HTMLButtonElement>('[role=combobox]')?.click());
   const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
@@ -573,7 +573,7 @@ it('opens the branch section when the address names a branch to merge, and not o
 });
 
 // features/sub-sessions.md: Refresh in the Git view also re-reads the Changes header.
-it('does not repeat a failed Paddock read its host already says, and says the original’s own', async () => {
+it('does not repeat a failed worktree read its host already says, and says the original’s own', async () => {
   sessionStorage.clear();
   documents.value = {};
   const gitStatus = vi.fn(async (_scope: { kind: string; id: string }): Promise<GitStatus> => {

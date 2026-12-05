@@ -232,7 +232,7 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
   await openProject(page);
   const details = await openConversationDetails(page);
   await details.getByRole('textbox', { name: 'Purpose', exact: true }).fill('Native integration');
-  await details.getByRole('combobox', { name: 'Corral', exact: true }).click();
+  await details.getByRole('combobox', { name: 'Crew', exact: true }).click();
   await page.getByRole('option', { name: 'Native integration team', exact: true }).click();
   await details.getByRole('button', { name: 'Start chat', exact: true }).click();
   await expect(page).toHaveURL(/\/sessions\/session_/);
@@ -240,7 +240,7 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
   if (!sessionId) throw new Error('The UI did not create a session');
   await openPanelTab(page, 'Changes');
   // The working copy offer sits beside the panel's empty state.
-  await page.getByRole('button', { name: /Make a Paddock from/ }).click();
+  await page.getByRole('button', { name: /Make a worktree from/ }).click();
   await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
   await closePanel(page);
   await page.getByRole('combobox', { name: 'Permissions for next request', exact: true }).click();
@@ -578,7 +578,7 @@ test('a session writer and another session’s writer keep separate controls', a
   });
   const first = await prepareSession(page, capability);
   // Without a team, the lead works in the session default of the trusted folder.
-  await selectSessionTeam(page, 'No Corral');
+  await selectSessionTeam(page, 'No Crew');
   await requestBox(page).fill(
     'Hold A: run node command-write.mjs, then wait while I inspect the independent controls.',
   );
@@ -628,7 +628,7 @@ test('a session writer and another session’s writer keep separate controls', a
   await details.getByRole('button', { name: 'Start chat', exact: true }).click();
   await expect(page).toHaveURL(/\/sessions\/session_/);
   await openPanelTab(page, 'Changes');
-  await page.getByRole('button', { name: /Make a Paddock from/ }).click();
+  await page.getByRole('button', { name: /Make a worktree from/ }).click();
   await closePanel(page);
   await requestBox(page).fill('Hold C in this separate working copy.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
