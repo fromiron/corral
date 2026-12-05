@@ -116,8 +116,7 @@ export function ModelConnections({
         return await models.refreshEndpointModels(provider.providerId, config.revision);
       } catch (failure) {
         if (!conflicted(failure)) throw failure;
-        // Something else was saved since (effort routing, a profile): fetch on the config as it
-        // is now.
+        // Something else was saved since (a profile, say): fetch on the config as it is now.
         return await models.refreshEndpointModels(
           provider.providerId,
           (await models.config()).revision,

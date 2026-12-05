@@ -49,7 +49,6 @@ This is the standard that makes screen text, file names and panel names call one
 | A color scheme Corral ships | Built-in theme / 내장 테마 | `builtin:<id>` | 프리셋, 기본 테마 (kept apart from system, light and dark) |
 | A color scheme made on this device | Personal theme / 개인 테마 | `custom:<id>` | 커스텀 테마, 사용자 정의 테마, 내 테마 |
 | How much a model thinks | Reasoning effort / 추론 노력 | `reasoning` | — |
-| The setting in which the judgment engine picks the level of automatic reasoning requests | Effort mode / 추론 판정 | `EffortRoutingSettings` | Automatic reasoning, 추론 노력 자동 선택 |
 | Adding to or removing from the Git index | Stage / 스테이지, Unstage / 스테이지 해제 | `git.stage`, `git.unstage` | add, 추가 (screen text) |
 | Making a Git record | Commit / 커밋 | `git.commit` | 저장 (kept apart from saving a document) |
 | Receiving from, integrating from and sending to a remote | Fetch / 가져오기, Pull / 당겨오기, Push / 올리기 | `git.fetch`, `git.pull`, `git.push` | 동기화 (a different scope) |

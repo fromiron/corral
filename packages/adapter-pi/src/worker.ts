@@ -20,7 +20,6 @@ import {
   normalizeContext,
   type SimpleStreamOptions,
 } from '@earendil-works/pi-ai';
-import { callSnapshotInput } from './call-snapshot.ts';
 import type { Channel } from './channel.ts';
 import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import type { EndpointSpec } from './endpoint.ts';
@@ -31,6 +30,7 @@ import {
   selectCompactableRange,
   summarizeRegion,
 } from './ported/dsh/context.ts';
+import { presentQuestionIds } from './present-questions.ts';
 import {
   HostFrame,
   LEGACY_PROTOCOL_VERSION as PROTOCOL_VERSION,
@@ -526,10 +526,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           type: 'prepare_request',
           logicalRequestId,
           retryIndex,
-          // An explicit transport retry names the call it repeats; nothing else may reuse a result.
-          ...(retryIndex && permit ? { retryOfModelCallId: permit.modelCallId } : {}),
-          snapshot: callSnapshotInput(
-            preparedContext,
+          presentQuestionIds: presentQuestionIds(
             protectedSections.find((section) => section.name === 'corral_state')?.text,
           ),
           record: requestRecord(

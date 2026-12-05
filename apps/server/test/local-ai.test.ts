@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -11,9 +11,7 @@ import {
 } from '@corral/local-intelligence';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
-import { DecisionApis } from '../src/decision-apis.ts';
 import { startCorralServer } from '../src/index.ts';
-import { FileCredentialStore } from '../src/models/credential-store.ts';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -28,10 +26,7 @@ const neverReady: HelperLauncher = (command) => {
   return { write() {}, onLine() {}, onExit() {}, kill: async () => {} };
 };
 
-async function serve(
-  localIntelligence: LocalIntelligence | undefined,
-  decisionApis?: DecisionApis,
-) {
+async function serve(localIntelligence: LocalIntelligence | undefined) {
   const root = mkdtempSync(join(tmpdir(), 'corral-local-ai-'));
   dirs.push(root);
   const workspace = join(root, 'workspace');
@@ -48,7 +43,6 @@ async function serve(
     worktreeRoot: join(root, 'worktrees'),
     agents: new ScriptedAgentAdapter({ turns: 1 }),
     ...(localIntelligence ? { localIntelligence } : {}),
-    ...(decisionApis ? { decisionApis } : {}),
   });
   const login = await fetch(`${server.url}/api/v1/session`, {
     method: 'POST',
@@ -193,78 +187,6 @@ it('refuses to install where local AI cannot run, and a server without it report
   }
 });
 
-it('connects decision APIs by key, never returning the key', async () => {
-  const KEY = 'decision-secret-key-0123456789';
-  const dataRoot = mkdtempSync(join(tmpdir(), 'corral-local-ai-data-'));
-  const keyDir = mkdtempSync(join(tmpdir(), 'corral-local-ai-keys-'));
-  dirs.push(dataRoot, keyDir);
-  const { server, call } = await serve(
-    createLocalIntelligence({ root: dataRoot, env: {}, launch: neverReady }),
-    await DecisionApis.open({ credentials: new FileCredentialStore(keyDir) }),
-  );
-  try {
-    expect(await call('/decision-apis')).toEqual({
-      status: 200,
-      body: [
-        { id: 'jev', provider: 'TypeSafe', model: 'jev-latest', keyConfigured: false },
-        { id: 'openai-decisions', provider: 'OpenAI', model: 'gpt-6-luna', keyConfigured: false },
-      ],
-    });
-    const saved = await call('/decision-apis/openai-decisions/api-key', 'PUT', { key: KEY });
-    expect(saved).toMatchObject({
-      status: 200,
-      body: [
-        { id: 'jev', keyConfigured: false },
-        { id: 'openai-decisions', keyConfigured: true },
-      ],
-    });
-    expect(JSON.stringify(saved.body)).not.toContain(KEY);
-    expect(await call('/decision-apis/openai-decisions/api-key', 'PUT', { key: '' })).toMatchObject(
-      { status: 400 },
-    );
-    expect(await call('/decision-apis/bogus/api-key', 'PUT', { key: KEY })).toMatchObject({
-      status: 404,
-    });
-
-    expect(JSON.stringify((await call('/local-ai')).body)).not.toContain(KEY);
-    // The removed judge settings have no route.
-    expect(await call('/local-ai/external-judge', 'PUT', { provider: null })).toMatchObject({
-      status: 404,
-    });
-    expect(await call('/models/reasoning')).toMatchObject({ status: 404 });
-
-    expect(await call('/decision-apis/openai-decisions/api-key', 'DELETE')).toMatchObject({
-      status: 200,
-      body: [{ id: 'jev' }, { id: 'openai-decisions', keyConfigured: false }],
-    });
-    expect(readFileSync(join(keyDir, 'credentials.json'), 'utf8')).not.toContain(KEY);
-  } finally {
-    await server.close();
-  }
-});
-
-it('stores no decision API key on a server without real models', async () => {
-  const dataRoot = mkdtempSync(join(tmpdir(), 'corral-local-ai-data-'));
-  dirs.push(dataRoot);
-  const { server, call } = await serve(
-    createLocalIntelligence({ root: dataRoot, env: {}, launch: neverReady }),
-  );
-  try {
-    expect(await call('/decision-apis')).toMatchObject({
-      status: 200,
-      body: [
-        { id: 'jev', keyConfigured: false },
-        { id: 'openai-decisions', keyConfigured: false },
-      ],
-    });
-    expect(
-      await call('/decision-apis/jev/api-key', 'PUT', { key: 'decision-secret-key-0123456789' }),
-    ).toMatchObject({ status: 403, body: { error: { code: 'CAPABILITY_DENIED' } } });
-  } finally {
-    await server.close();
-  }
-});
-
 it.skipIf(!target)(
   'local AI status sees a bundle installed while the server runs; nothing starts the helper',
   async () => {
@@ -326,9 +248,9 @@ it.skipIf(!target)(
   async () => {
     const dataRoot = mkdtempSync(join(tmpdir(), 'corral-local-ai-data-'));
     dirs.push(dataRoot);
-    const judge = join(dataRoot, 'd1', 'd1-test');
-    mkdirSync(judge, { recursive: true });
-    writeFileSync(join(judge, 'keep'), 'judge');
+    const other = join(dataRoot, 'other');
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, 'keep'), 'keep');
     const held = heldFetch();
     const installing = createLocalIntelligence({
       root: dataRoot,
@@ -347,7 +269,7 @@ it.skipIf(!target)(
         error: { code: 'RESOURCE_CAPACITY', message: 'an install is in progress' },
       });
       expect(held.aborted).toEqual([]);
-      expect(existsSync(join(judge, 'keep'))).toBe(true);
+      expect(existsSync(join(other, 'keep'))).toBe(true);
     } finally {
       await duringInstall.server.close();
     }
@@ -376,7 +298,7 @@ it.skipIf(!target)(
         error: { code: 'RESOURCE_CAPACITY', message: 'a computation is in progress' },
       });
       expect(existsSync(join(bundleDir(dataRoot, bundle), 'install.json'))).toBe(true);
-      expect(existsSync(join(judge, 'keep'))).toBe(true);
+      expect(existsSync(join(other, 'keep'))).toBe(true);
     } finally {
       pending.catch(() => {});
       await busy.server.close();
@@ -393,11 +315,11 @@ it.skipIf(!target)(
       expect(removed.status).toBe(200);
       expect(removed.body).toMatchObject({ state: 'missing', progress: null, error: null });
       expect(existsSync(bundleDir(dataRoot, bundle))).toBe(false);
-      expect(existsSync(join(judge, 'keep'))).toBe(true);
+      expect(existsSync(join(other, 'keep'))).toBe(true);
       const again = await done.call('/local-ai', 'DELETE');
       expect(again.status).toBe(200);
       expect(again.body).toMatchObject({ state: 'missing' });
-      expect(existsSync(join(judge, 'keep'))).toBe(true);
+      expect(existsSync(join(other, 'keep'))).toBe(true);
     } finally {
       await done.server.close();
     }

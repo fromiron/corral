@@ -96,8 +96,6 @@
     "apps/studio/src/pages/meeting/MeetingPage.tsx": 3,
     "apps/studio/src/pages/models/AddConnectionDialog.tsx": 8,
     "apps/studio/src/pages/models/ApiKeyInput.tsx": 1,
-    "apps/studio/src/pages/models/DecisionApiSettings.tsx": 1,
-    "apps/studio/src/pages/models/EffortRoutingSettings.tsx": 2,
     "apps/studio/src/pages/models/ImageProfileSettings.tsx": 1,
     "apps/studio/src/pages/models/LocalAiPanel.tsx": 2,
     "apps/studio/src/pages/models/ModelCatalogDialog.tsx": 1,

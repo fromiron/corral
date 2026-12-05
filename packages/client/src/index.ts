@@ -21,7 +21,6 @@ import type {
   DeploymentView,
   DocumentCommand,
   DocumentOperation,
-  EffortRoutingSettings,
   FileCheckpoint,
   FileDocument,
   FileEditApply,
@@ -1579,56 +1578,6 @@ export interface LocalAiView {
   device: { requested: 'cpu' | 'gpu' | 'auto'; actual: 'cpu' | 'gpu' | null };
 }
 
-/** GET /decision-apis: judge-only APIs and whether a key is stored, never the key. */
-export interface DecisionApiView {
-  id: 'jev' | 'openai-decisions';
-  provider: string;
-  model: string;
-  keyConfigured: boolean;
-}
-
-/** The Local engine as GET /effort-routing reports it: the server's computer, never the browser's. */
-export interface LocalRoutingView {
-  model: string | null;
-  host: string;
-  supported: boolean;
-  /** Why the engine cannot be used here, when it cannot. */
-  reason: string | null;
-  install: 'absent' | 'downloading' | 'verifying' | 'installed' | 'install-error';
-  runtime: 'stopped' | 'starting' | 'ready' | 'packing' | 'inferring' | 'draining' | 'error';
-  downloadBytes: number | null;
-  /** Bytes a removal frees, or null when nothing is installed. */
-  installedBytes?: number | null;
-  progress: { received: number; total: number } | null;
-  error: string | null;
-  device: { requested: 'cpu' | 'vulkan' | 'cuda'; active: string | null };
-  /** Runtimes this computer can install. GPU entries are not a verification. */
-  devices?: {
-    kind: 'cpu' | 'vulkan' | 'cuda';
-    installed: boolean;
-    downloadBytes: number;
-    requirement: string | null;
-  }[];
-  /** The running instance's threads. */
-  threads: number | null;
-  /** What a new Local setting starts with, from the server's processor. */
-  defaultThreads: number;
-}
-
-/** GET /effort-routing: the saved setting, its revision, and what each engine can do now. */
-export interface EffortRoutingView {
-  settings: EffortRoutingSettings;
-  revision: string;
-  local: LocalRoutingView;
-  apis: {
-    id: DecisionApiView['id'];
-    keyConfigured: boolean;
-    /** The notice a person agrees to before anything is sent; saved as `consentRevision`. */
-    noticeRevision: string;
-    verified: boolean;
-  }[];
-}
-
 export interface ModelProfileView {
   profileId: string;
   /** A named profile from the config, or a model of a connected provider. */
@@ -1750,7 +1699,7 @@ export class ModelsApi {
   cancelLocalAiInstall(): Promise<LocalAiView> {
     return this.http.json('/local-ai/install', { method: 'DELETE' });
   }
-  /** Deletes the meeting bundle only. The judge model stays. */
+  /** Deletes the meeting bundle. */
   removeLocalAi(): Promise<LocalAiView> {
     return this.http.json('/local-ai', { method: 'DELETE' });
   }
@@ -1760,48 +1709,6 @@ export class ModelsApi {
       method: 'PUT',
       body: JSON.stringify({ device }),
     });
-  }
-  decisionApis(): Promise<DecisionApiView[]> {
-    return this.http.json('/decision-apis');
-  }
-  /** Stores the key server-side; the response says only that one is stored. */
-  setDecisionApiKey(id: DecisionApiView['id'], key: string): Promise<DecisionApiView[]> {
-    return this.http.json(`/decision-apis/${encodeURIComponent(id)}/api-key`, {
-      method: 'PUT',
-      body: JSON.stringify({ key }),
-    });
-  }
-  deleteDecisionApiKey(id: DecisionApiView['id']): Promise<DecisionApiView[]> {
-    return this.http.json(`/decision-apis/${encodeURIComponent(id)}/api-key`, {
-      method: 'DELETE',
-    });
-  }
-  effortRouting(): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing');
-  }
-  /** Saves the setting against the revision it was read with; saving never downloads. */
-  saveEffortRouting(settings: EffortRoutingSettings, revision: string): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing', {
-      method: 'PUT',
-      body: JSON.stringify({ settings, revision }),
-    });
-  }
-  installLocalRouting(device?: 'cpu' | 'vulkan' | 'cuda'): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing/local/install', {
-      method: 'POST',
-      ...(device ? { body: JSON.stringify({ device }) } : {}),
-    });
-  }
-  cancelLocalRoutingInstall(): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing/local/install', { method: 'DELETE' });
-  }
-  /** Deletes the installed Local judge model only. The saved setting and the meeting bundle stay. */
-  removeLocalRouting(): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing/local', { method: 'DELETE' });
-  }
-  /** Prepares the saved, installed Local engine again. */
-  startLocalRouting(): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing/local/start', { method: 'POST' });
   }
   profiles(): Promise<ModelProfileView[]> {
     return this.http.json('/model-profiles');

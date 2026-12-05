@@ -4,8 +4,6 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { ModelSettingsRefresh, useModelSettings } from '../../workbench/modelSettings.tsx';
 import { SettingsLayout } from '../settings/SettingsPage.tsx';
-import { DecisionApiSettings } from './DecisionApiSettings.tsx';
-import { EffortRoutingSettings } from './EffortRoutingSettings.tsx';
 import { ImageProfileSettings } from './ImageProfileSettings.tsx';
 import { LocalAiPanel } from './LocalAiPanel.tsx';
 import { ModelConnections } from './ModelConnections.tsx';
@@ -17,11 +15,11 @@ import {
 import { ModelUsagePanel } from './ModelUsagePanel.tsx';
 
 /** The Models sub-views, in tab order. Each keeps its sections' ids for in-page links. */
-const MODEL_TABS = ['connections', 'profiles', 'judgment', 'images', 'usage'] as const;
+const MODEL_TABS = ['connections', 'profiles', 'localAi', 'images', 'usage'] as const;
 
 /**
- * /settings/models: the connections to model providers, the named profiles, local judgment,
- * images and usage. Sign-in happens on the provider's own page, opened by the person; no token
+ * /settings/models: the connections to model providers, the named profiles, local AI, images
+ * and usage. Sign-in happens on the provider's own page, opened by the person; no token
  * is ever sent here.
  */
 export function ModelSettingsPage() {
@@ -29,8 +27,6 @@ export function ModelSettingsPage() {
   const { models, mode, live } = useServices();
   const { profiles, providers, catalog, config, refresh, error, loading, loaded } =
     useModelSettings(models);
-  // A key saved or removed below changes which decision APIs the judgment can use.
-  const [apiKeys, setApiKeys] = useState(0);
   const [tab, setTab] = useState(0);
   const idPrefix = `models-tabs-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   // A model made into a profile, or a profile opened, from the Connections tab.
@@ -72,18 +68,10 @@ export function ModelSettingsPage() {
         ) : null}
       </div>
     ),
-    judgment: (
-      <>
-        <div id="models-local-ai" tabIndex={-1} className="outline-none">
-          <LocalAiPanel />
-        </div>
-        <div id="models-effort-routing" tabIndex={-1} className="outline-none">
-          <EffortRoutingSettings reloadKey={apiKeys} />
-        </div>
-        <div id="models-decision-apis" tabIndex={-1} className="outline-none">
-          <DecisionApiSettings onChange={() => setApiKeys((count) => count + 1)} />
-        </div>
-      </>
+    localAi: (
+      <div id="models-local-ai" tabIndex={-1} className="outline-none">
+        <LocalAiPanel />
+      </div>
     ),
     images: (
       <div id="models-images" tabIndex={-1} className="outline-none">

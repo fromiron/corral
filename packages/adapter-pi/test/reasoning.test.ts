@@ -58,30 +58,30 @@ describe('permit reasoning at the provider boundary', () => {
     );
   });
 
-  it('C20: a routed level is checked like any other and a hook cannot change it', () => {
-    const routed: ReasoningResolution = {
-      requested: { mode: 'auto' },
-      resolved: 'low',
-      source: 'router',
-      preparationId: 'prep',
-    };
-    const request = reasoningRequest(model, { reasoning: 'high', maxTokens: 4096 }, routed);
+  it('C20: a fixed level is checked against the wire and a hook cannot change it', () => {
+    const low = fixed('low');
+    const request = reasoningRequest(model, { reasoning: 'high', maxTokens: 4096 }, low);
     expect(request.options.reasoning).toBe('low');
     expect(request.options.maxTokens).toBe(4096);
     expect(request.model.id).toBe(model.id);
     const payload = { model: model.id, reasoning: { effort: 'low' } };
-    expect(verifyReasoningWire(model, payload, routed, 4096, 'oauth')).toEqual({
+    expect(verifyReasoningWire(model, payload, low, 4096, 'oauth')).toEqual({
       kind: 'effort',
       value: 'low',
     });
     expect(() =>
-      verifyReasoningWire(model, { ...payload, reasoning: { effort: 'xhigh' } }, routed, 4096),
+      verifyReasoningWire(model, { ...payload, reasoning: { effort: 'xhigh' } }, low, 4096),
     ).toThrow('differs');
     expect(() =>
-      verifyReasoningWire(model, { ...payload, model: 'gpt-6.1-terra' }, routed, 4096, 'oauth'),
+      verifyReasoningWire(model, { ...payload, model: 'gpt-6.1-terra' }, low, 4096, 'oauth'),
     ).toThrow('model differs');
-    // A fallback to the provider default sends no reasoning field at all.
-    const fallback: ReasoningResolution = { ...routed, resolved: null, source: 'fallback' };
+    // The provider default sends no reasoning field at all.
+    const fallback: ReasoningResolution = {
+      requested: { mode: 'provider_default' },
+      resolved: null,
+      source: 'provider-default',
+      preparationId: 'prep',
+    };
     expect(() => verifyReasoningWire(model, payload, fallback)).toThrow('differs');
     expect(verifyReasoningWire(model, {}, fallback)?.kind).toBe('omitted');
   });
@@ -208,9 +208,9 @@ it('after a turn at one level, a ChatGPT-account request at another level or at 
     ],
   });
   const fallback: ReasoningResolution = {
-    requested: { mode: 'auto' },
+    requested: { mode: 'provider_default' },
     resolved: null,
-    source: 'fallback',
+    source: 'provider-default',
     preparationId: 'prep',
   };
   for (const [resolution, wire] of [

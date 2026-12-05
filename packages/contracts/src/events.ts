@@ -3,11 +3,6 @@ import { TextAttachments } from './attachments.ts';
 import { AutoRoute } from './auto-team.ts';
 import { AdviceSeverity, CancelScope, ForkFrom, StartFrom } from './commands.ts';
 import { ItemRef, OutputContract, RunLimits } from './definition.ts';
-import {
-  ReasoningObservedPayload,
-  ReasoningResolution,
-  ReasoningSettledPayload,
-} from './effort-routing.ts';
 import { ErrorCode } from './errors.ts';
 import {
   CompactionReport,
@@ -22,7 +17,7 @@ import {
 import { Identifier, SchemaVersion } from './ids.ts';
 import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
 import { MeetingRunOrigin } from './meeting.ts';
-import { ReasoningCapabilities, ReasoningLevel } from './reasoning.ts';
+import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
 import { ResumedFrom, RuntimeCheckpointRecord } from './runtime-checkpoints.ts';
@@ -613,7 +608,7 @@ export const EffectAdmitted = event(
   'effect.admitted',
   z.strictObject({
     effectId: Identifier,
-    kind: z.enum(['model_request', 'tool', 'spawn', 'decision']),
+    kind: z.enum(['model_request', 'tool', 'spawn']),
     scope: Identifier,
     epoch: z.int().min(1),
     /** The model call a model_request effect admits; null for every other effect. */
@@ -711,8 +706,6 @@ export const ModelRequestPrepared = event(
     inputArtifactVersionIds: Ids,
   }),
 );
-export const ReasoningSettled = event('reasoning.settled', ReasoningSettledPayload);
-export const ReasoningObserved = event('reasoning.observed', ReasoningObservedPayload);
 export const ModelFinished = event(
   'model.finished',
   z.strictObject({
@@ -942,8 +935,6 @@ export const RunEvent = z.discriminatedUnion('type', [
   ToolStarted,
   ToolFinished,
   ModelRequestPrepared,
-  ReasoningSettled,
-  ReasoningObserved,
   ModelFinished,
   ModelUsageReconciled,
   UsageRecorded,

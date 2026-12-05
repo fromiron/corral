@@ -331,19 +331,6 @@
                 "properties": {
                   "mode": {
                     "type": "string",
-                    "const": "auto"
-                  }
-                },
-                "required": [
-                  "mode"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "mode": {
-                    "type": "string",
                     "const": "provider_default"
                   }
                 },

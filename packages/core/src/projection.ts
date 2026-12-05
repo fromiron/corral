@@ -81,16 +81,9 @@ export interface DirectiveView {
   advice?: { adviceId: string; severity: AdviceSeverity; observerExecutionId: string };
 }
 
-/** How a judgment's engine call ended physically, possibly after its request went out. */
-export type ReasoningSettledView = Omit<
-  EventPayload<'reasoning.settled'>,
-  'executionId' | 'routeId'
->;
-
 export interface ModelCallView {
   reasoning?: ReasoningResolution;
   reasoningWire?: ReasoningWire;
-  reasoningSettled?: ReasoningSettledView;
   modelCallId: string;
   executionId: string;
   contextSnapshotId: string;
@@ -144,7 +137,7 @@ export interface ToolCallView {
 
 export interface EffectView {
   effectId: string;
-  kind: 'model_request' | 'tool' | 'spawn' | 'decision';
+  kind: 'model_request' | 'tool' | 'spawn';
   scope: string;
   epoch: number;
   dispatched: boolean;
@@ -300,7 +293,7 @@ export interface RunProjection {
   /** Set when a backend restart ended the run (RUN-007). */
   interruptedBy: string | null;
   output: { nodeId: string; artifactVersionIds: string[] } | null;
-  /** Actual workflow routes, not reasoning-effort observations; absent in older snapshots. */
+  /** Actual workflow routes; absent in older snapshots. */
   workflowBranches?: Record<string, WorkflowBranchView>;
   /** The latest `limit.reached` fact and its sequence, so the approval right after can name it. */
   lastLimit?: { runSeq: number } & EventPayload<'limit.reached'>;
@@ -529,14 +522,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
             },
           }
         : p;
-    }
-    case 'reasoning.settled': {
-      // Always after the route's own request was prepared; it never changes what went out.
-      const { executionId, routeId, ...settled } = event.payload;
-      const calls = p.executions[executionId]?.modelCallIds ?? [];
-      return calls
-        .filter((id) => p.modelCalls[id]?.reasoning?.route?.routeId === routeId)
-        .reduce((next, id) => updateModelCall(next, id, { reasoningSettled: settled }), p);
     }
     case 'model.finished': {
       return updateModelCall(p, event.payload.modelCallId, {

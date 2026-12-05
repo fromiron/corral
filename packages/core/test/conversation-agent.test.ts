@@ -60,6 +60,19 @@ describe('conversation agent', () => {
     );
   });
 
+  it('per request with team none prepares the lead and its helper at fixed medium', () => {
+    const definition = conversationDefinition({
+      id: 'conversation_route',
+      brief: 'Fix the bug',
+      choice: { modelProfile: 'model-a', reasoning: { mode: 'route' } },
+      fileTools: false,
+    });
+    expect(definition.roles.map((role) => role.reasoning)).toEqual([
+      { mode: 'fixed', level: 'medium' },
+      { mode: 'fixed', level: 'medium' },
+    ]);
+  });
+
   it('team none starts the conversation lead without asking a chooser', async () => {
     let routed = 0;
     const started: Parameters<Parameters<typeof createAutoStarter>[0]['startRun']>[0][] = [];

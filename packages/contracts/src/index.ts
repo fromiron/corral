@@ -10,7 +10,6 @@ export * from './content-search.ts';
 export * from './debug.ts';
 export * from './definition.ts';
 export * from './deployment.ts';
-export * from './effort-routing.ts';
 export * from './errors.ts';
 export * from './evaluation.ts';
 export * from './events.ts';

@@ -443,35 +443,25 @@ export function TurnProcess({
             }
             if (row.kind === 'model') {
               const label = stepName(row);
-              // The applied level stays on the row. A judged request also shows its judgement;
-              // any other keeps the rest of the record in the details.
-              const judged = Boolean(row.call.reasoning?.route);
+              // The applied level stays on the row; the rest of the record is in the details.
               return (
                 <ThinkingStep
                   key={`model:${row.id}`}
                   icon="brain"
                   label={label}
-                  {...(judged ? { description: modelDescription(row) } : {})}
                   status={row.active ? 'active' : 'complete'}
                   isLast={last}
                   className="turn-process-row"
                 >
                   <ReasoningLevelLabel call={row.call} open={row.open} />
-                  {judged ? (
-                    // Aligns the button's text with the description.
-                    <div className="-ml-3 self-start">
-                      <ReasoningSummary call={row.call} open={row.open} />
-                    </div>
-                  ) : (
-                    <StepDetails step={label} description={modelDescription(row)}>
-                      {/* With no reasoning record there is no rest to show; the row says so. */}
-                      {row.call.reasoning ? (
-                        <div className="-ml-3">
-                          <ReasoningSummary call={row.call} open={row.open} />
-                        </div>
-                      ) : null}
-                    </StepDetails>
-                  )}
+                  <StepDetails step={label} description={modelDescription(row)}>
+                    {/* With no reasoning record there is no rest to show; the row says so. */}
+                    {row.call.reasoning ? (
+                      <div className="-ml-3">
+                        <ReasoningSummary call={row.call} open={row.open} />
+                      </div>
+                    ) : null}
+                  </StepDetails>
                   <Sources sources={row.sources} />
                 </ThinkingStep>
               );

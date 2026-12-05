@@ -30,7 +30,6 @@ import {
   type DecisionNode,
   type DeliveredDirective,
   EffectiveHarnessSnapshot,
-  EffortRoutingSettings,
   type EventPayload,
   ExtensionUiNotice,
   ExtensionUiRequest,
@@ -65,7 +64,6 @@ import {
   ProviderPayloadRecord,
   type ReasoningLevel,
   type ReasoningPolicy,
-  type ReasoningResolution,
   type Receipt,
   type RecipeStopReason,
   type RequestPermit,
@@ -78,7 +76,6 @@ import {
   ROLE_SKILLS_MINIMAL_BINDING,
   RoleHarnessResolutionError,
   RoleMcpToolProblemReason,
-  type RoutingBackend,
   RunCommand,
   RunCommandArgs,
   RunEvent,
@@ -166,15 +163,6 @@ import {
 import { definitionHash } from './definition-hash.ts';
 import { adaptDesignReview } from './design-review.ts';
 import { withEditingMode } from './editing-mode.ts';
-import {
-  callSnapshot,
-  type EffortRoutingDeps,
-  prepareReasoning,
-  ROUTING_OFF,
-  routingRevision,
-  type Shadow,
-  type StoredRoute,
-} from './effort-routing/index.ts';
 import { carriedSources, forkPlan, forkSteps } from './fork.ts';
 import { generatedImageInputs } from './generated-image-inputs.ts';
 import { SESSION_CONVERSATION } from './history.ts';
@@ -195,7 +183,7 @@ import {
   toolGrantKey,
   toolRunGrant,
 } from './projection.ts';
-import { fittedLevel, levelRank, reasoningError } from './reasoning.ts';
+import { fittedLevel, fixedReasoning, levelRank, reasoningError } from './reasoning.ts';
 import { recipeAttempts } from './review-recipe.ts';
 import { planRun, type RunPlan } from './run-plan.ts';
 import { type RunStats, runStats } from './run-stats.ts';
@@ -457,8 +445,6 @@ export interface CoordinatorDeps {
   timers?: Scheduler;
   /** Admission gates and observers. Defaults to today's checks, no observers. */
   admission?: AdmissionConfig;
-  /** Effort routing for automatic reasoning (features/effort-routing.md). Absent means Off. */
-  effortRouting?: EffortRoutingDeps;
   /**
    * Told once, after the commit, when this process sees a run reach a terminal state.
    * Runs a previous process left open and recovery closes are not reported.
@@ -935,7 +921,6 @@ export class Coordinator {
   private readonly modelAttempts: ModelAttemptStore | undefined;
   private readonly runner: GraphRunner;
   private readonly decisions: DecisionPolicy | undefined;
-  private readonly effortRouting: EffortRoutingDeps | undefined;
   private readonly gates: AdmissionGates;
   private readonly observers: readonly AdmissionObserver[];
   private readonly onRunEnded: ((runId: string) => void) | undefined;
@@ -983,7 +968,6 @@ export class Coordinator {
     this.modelAttempts = deps.modelAttempts;
     this.runner = deps.runner ?? new SequentialPlanRunner();
     this.decisions = deps.decisions;
-    this.effortRouting = deps.effortRouting;
     this.corrals = deps.corrals;
     this.sessionId = deps.sessionId ?? 'backend_local';
     this.policy = deps.policy ?? SPEC_HARD_CAPS;
@@ -6603,9 +6587,9 @@ export class Coordinator {
     );
     for (const effect of Object.values(run.projection.effects)) {
       if (effect.scope !== input.executionId || effect.status !== 'admitted') continue;
-      // An open judgment call, or a simulated request nothing received, was closed when the
-      // execution ended: Corral's stop, with no claim about the remote.
-      if (effect.kind === 'decision' || (effect.kind === 'model_request' && settlement.simulated)) {
+      // A simulated request nothing received was closed when the execution ended: Corral's
+      // stop, with no claim about the remote.
+      if (effect.kind === 'model_request' && settlement.simulated) {
         drafts.push({
           type: 'effect.settled',
           executionId: input.executionId,
@@ -8768,11 +8752,6 @@ export class Coordinator {
   ): AgentHost & { submitFinalAnswer(settlement: AgentSettlement): Promise<void> } {
     const { executionId, harness } = input;
     const agent: Actor = { kind: 'agent', id: executionId };
-    // The settled route of the last request, for an explicit transport retry of it only.
-    let lastRoute: { modelCallId: string; stored: StoredRoute } | null = null;
-    // `current` says whether the settings it was prepared under still hold.
-    let pendingShadow: { modelCallId: string; shadow: Shadow; current: () => boolean } | null =
-      null;
     let lastCall: { modelCallId: string; contextSnapshotId: string; effectId: string } | null =
       null;
     let partialWriter: PartialOutputWriter | undefined;
@@ -10098,125 +10077,10 @@ export class Coordinator {
           )
             throw new Error('CONTEXT_STALE');
           const preparationId = this.ids.next('preparation');
-          // Parent questions are fixed before the judgment: the request carries exactly the
-          // ones the worker's context lacks, and the judgment reads all of them.
           const questions = this.parentQuestions(run, input);
-          const readable = this.readable(run, input);
-          const present = new Set(preparation?.snapshot?.presentQuestionIds ?? []);
+          const present = new Set(preparation?.presentQuestionIds ?? []);
           const appended = questions.filter((question) => !present.has(question.questionId));
-          const queuedIds = () =>
-            run.projection.directiveOrder.filter((id) => {
-              const directive = run.projection.directives[id];
-              return directive?.targetExecutionId === executionId && directive.status === 'queued';
-            });
-          const routingSettings = () => {
-            if (run.snapshot.mode !== 'live' || !this.effortRouting) return ROUTING_OFF;
-            const parsed = EffortRoutingSettings.safeParse(this.effortRouting.settings());
-            return parsed.success ? parsed.data : ROUTING_OFF;
-          };
-          const fingerprint = () =>
-            hashOf({
-              directives: queuedIds(),
-              artifacts: run.projection.artifactReads[executionId] ?? [],
-              revision: run.projection.executions[executionId]?.configRevision,
-              descriptors: [...descriptors.values()],
-              parentQuestions: this.parentQuestions(run, input),
-              settings: routingRevision(routingSettings()),
-            });
-          const settings = routingSettings();
-          // Only a request that waits for an engine can go stale while it waits.
-          const judged =
-            input.role.reasoning?.mode === 'auto' &&
-            record?.purpose !== 'compaction' &&
-            settings.mode === 'manual' &&
-            settings.application !== 'shadow';
-          const preparedAt = judged ? fingerprint() : '';
-          // Any automatic request depends on the settings, also one that waited only for a slot.
-          const routed = input.role.reasoning?.mode === 'auto' && record?.purpose !== 'compaction';
-          const settingsAt = routingRevision(settings);
-          const settingsHold = () => routingRevision(routingSettings()) === settingsAt;
-          const listeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
-          run.cancelListeners.set(executionId, listeners);
-          const cancellation: DecisionCancellation = {
-            get aborted() {
-              try {
-                requireOwned();
-                return false;
-              } catch {
-                return true;
-              }
-            },
-            onCancel(fn) {
-              listeners.add(fn);
-              if (this.aborted) fn();
-              return () => listeners.delete(fn);
-            },
-          };
-          const effortRouting = this.effortRouting;
-          const planned = prepareReasoning({
-            preparationId,
-            policy: input.role.reasoning,
-            compaction: record?.purpose === 'compaction',
-            model: input.model,
-            settings,
-            backend: (engine) =>
-              this.recordedEngine(
-                run,
-                executionId,
-                input.attemptNo,
-                effortRouting?.backend(engine) ?? null,
-              ),
-            snapshot: callSnapshot(preparation?.snapshot, {
-              directives: (record?.directiveIds ?? queuedIds()).map((directiveId) => {
-                const directive = run.projection.directives[directiveId];
-                return { directiveId, text: directive ? deliveredText(directive) : '' };
-              }),
-              questions,
-              // What this request may not read stays null: the judgment then falls back.
-              attachments: questions.flatMap((question) =>
-                question.artifactRefs.map((artifactVersionId) => ({
-                  questionId: question.questionId,
-                  artifactVersionId,
-                  text: readable.has(artifactVersionId)
-                    ? this.store.getArtifactText(run.runId, artifactVersionId)
-                    : null,
-                })),
-              ),
-            }),
-            contextHash: record?.contextHash ?? null,
-            retryOf:
-              preparation?.retryOfModelCallId &&
-              lastRoute?.modelCallId === preparation.retryOfModelCallId
-                ? lastRoute.stored
-                : null,
-            routeId: () => this.ids.next('route'),
-            clock: this.clock,
-            timers: this.timers,
-            cancellation,
-          });
-          const awaited = judged && planned instanceof Promise;
-          let prepared: Awaited<typeof planned>;
-          if (planned instanceof Promise) {
-            run.boundaries.add(executionId);
-            try {
-              prepared = await planned;
-            } finally {
-              run.boundaries.delete(executionId);
-            }
-          } else prepared = planned;
-          if (prepared.kind === 'cancelled') {
-            requireActive();
-            throw new Error('request cancelled');
-          }
-          if (awaited) {
-            const paused = !WORKING.has(run.projection.status);
-            do {
-              await this.boundary(run, executionId);
-            } while (!WORKING.has(run.projection.status));
-            requireActive();
-            if (paused || fingerprint() !== preparedAt) throw new Error('REASONING_STALE');
-          }
-          const reasoning = prepared.resolution;
+          const reasoning = fixedReasoning(input.role.reasoning, preparationId);
           // Wait for a model slot; a waiting execution is not in a request and holds none.
           const queuedAt = this.clock.monotonicMs();
           await this.acquireModelSlot(run, input);
@@ -10226,8 +10090,6 @@ export class Coordinator {
               await this.boundary(run, executionId);
             } while (!WORKING.has(run.projection.status));
             requireActive();
-            if ((awaited && fingerprint() !== preparedAt) || (routed && !settingsHold()))
-              throw new Error('REASONING_STALE');
             if (
               protectedContextIssued &&
               record?.sections.find((section) => section.name === 'corral_state')?.hash !==
@@ -10313,19 +10175,6 @@ export class Coordinator {
             },
           ]);
           lastCall = { modelCallId, contextSnapshotId, effectId };
-          lastRoute = prepared.stored ? { modelCallId, stored: prepared.stored } : null;
-          pendingShadow = prepared.shadow
-            ? { modelCallId, shadow: prepared.shadow, current: settingsHold }
-            : null;
-          const routeId = reasoning?.route?.routeId;
-          if (prepared.settled && routeId)
-            void prepared.settled.then((facts) =>
-              this.recordRouting(run, executionId, {
-                type: 'reasoning.settled',
-                executionId,
-                payload: { executionId, routeId, ...facts },
-              }),
-            );
           this.modelTransports.set(modelCallId, { run, input, observe: host.observe, queueWaitMs });
           return {
             modelCallId,
@@ -10381,65 +10230,6 @@ export class Coordinator {
             payload: { effectId: lastCall.effectId, providerRequestId: null },
           });
         if (drafts.length) this.commit(run, drafts);
-        // Shadow judges only after the baseline request went out, and never changes it.
-        // Settings changed since the preparation (Off, another engine, a withdrawn consent) start
-        // no observation, and an observation that answers after such a change is dropped.
-        if (pendingShadow?.modelCallId === modelCallId && !pendingShadow.current())
-          pendingShadow = null;
-        if (pendingShadow?.modelCallId === modelCallId) {
-          const { shadow, current } = pendingShadow;
-          pendingShadow = null;
-          const listeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
-          run.cancelListeners.set(executionId, listeners);
-          const scope: DecisionCancellation = {
-            get aborted() {
-              try {
-                requireOwned();
-                return false;
-              } catch {
-                return true;
-              }
-            },
-            onCancel(fn) {
-              listeners.add(fn);
-              if (this.aborted) fn();
-              return () => listeners.delete(fn);
-            },
-          };
-          void shadow.observe(scope).then((outcome) => {
-            if (!current()) return;
-            this.recordRouting(run, executionId, {
-              type: 'reasoning.observed',
-              executionId,
-              payload: {
-                executionId,
-                routeId: shadow.routeId,
-                modelCallId,
-                baseline: shadow.baseline,
-                selected: outcome.kind === 'selected' ? outcome.effort : null,
-                skipped: outcome.kind === 'cancelled' ? 'cancelled' : outcome.reason,
-                ...(outcome.insufficient ? { insufficient: outcome.insufficient } : {}),
-                probabilities: outcome.probabilities,
-                probabilityMeaning: outcome.probabilityMeaning,
-                engineIdentity: outcome.engineIdentity,
-                frame: outcome.frame,
-                timing: {
-                  packMs: outcome.timing.packMs,
-                  countMs: outcome.timing.countMs,
-                  engineMs: outcome.timing.engineMs,
-                },
-              },
-            });
-            if (outcome.settled)
-              void outcome.settled.then((facts) =>
-                this.recordRouting(run, executionId, {
-                  type: 'reasoning.settled',
-                  executionId,
-                  payload: { executionId, routeId: shadow.routeId, ...facts },
-                }),
-              );
-          });
-        }
       },
 
       observe: async (observation: AgentObservation) => {
@@ -11187,95 +10977,6 @@ export class Coordinator {
     )
       return undefined;
     return parent;
-  }
-
-  /** Engine facts that arrive after the request: recorded while the run is open, else dropped. */
-  private recordRouting(run: LiveRun, _executionId: string, draft: EventDraft): boolean {
-    if (
-      this.live.get(run.runId) !== run ||
-      TERMINAL_RUN_STATUSES.has(run.projection.status) ||
-      this.storageError
-    )
-      return false;
-    this.commit(run, [draft]);
-    return true;
-  }
-
-  /**
-   * An API judgment is one decision effect of the execution (features/decision-apis.md#기록):
-   * admitted when the call goes out, settled once at its physical end. Local inference is not.
-   */
-  private recordedEngine(
-    run: LiveRun,
-    executionId: string,
-    attemptNo: number,
-    backend: RoutingBackend | null,
-  ): RoutingBackend | null {
-    if (backend?.kind !== 'api') return backend;
-    return {
-      kind: backend.kind,
-      identity: () => backend.identity(),
-      admit: () => {
-        const admission = backend.admit();
-        if (!admission.ok) return admission;
-        const { lease } = admission;
-        return {
-          ok: true,
-          lease: {
-            identity: lease.identity,
-            frame: lease.frame,
-            device: lease.device,
-            countState: (text, signal) => lease.countState(text, signal),
-            countInput: (state, question, signal) => lease.countInput(state, question, signal),
-            release: () => lease.release(),
-            start: (request) => {
-              const effectId = this.ids.next('effect');
-              const admitted = this.recordRouting(run, executionId, {
-                type: 'effect.admitted',
-                executionId,
-                payload: {
-                  effectId,
-                  kind: 'decision',
-                  scope: executionId,
-                  epoch: attemptNo,
-                  modelCallId: null,
-                },
-              });
-              if (!admitted) {
-                lease.release();
-                const result = Promise.reject(
-                  Object.assign(new Error('the run ended'), { reason: 'unavailable' }),
-                );
-                const end = () => ({
-                  basis: 'remote-transport-closed' as const,
-                  finishedAtMs: this.clock.monotonicMs(),
-                });
-                return { result, settled: result.then(end, end) };
-              }
-              const flight = lease.start({
-                ...request,
-                owner: { runId: run.runId, executionId, attemptNo, effectId },
-              });
-              // Closing the connection is Corral's stop, not a known remote outcome.
-              const outcome = flight.result.then(
-                () => 'succeeded' as const,
-                () => (request.signal.aborted ? ('cancelled' as const) : ('failed' as const)),
-              );
-              void flight.settled.then(async () => {
-                const settled = await outcome;
-                if (run.projection.effects[effectId]?.status === 'admitted')
-                  this.recordRouting(run, executionId, {
-                    type: 'effect.settled',
-                    executionId,
-                    payload: { effectId, outcome: settled },
-                  });
-              });
-              return flight;
-            },
-          },
-        };
-      },
-    };
   }
 
   private parentQuestions(run: LiveRun, input: AgentStartInput): ParentQuestionMessage[] {

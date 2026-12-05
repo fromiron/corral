@@ -1,6 +1,5 @@
 import {
   AdviceSeverity,
-  CallSnapshotInput,
   CompactionReport,
   ContentHash,
   DirectiveOrigin,
@@ -95,8 +94,7 @@ export const WorkerFrame = z.discriminatedUnion('type', [
     record: ModelRequestRecord.optional(),
     logicalRequestId: Identifier.optional(),
     retryIndex: z.int().min(0).max(2).optional(),
-    retryOfModelCallId: Identifier.optional(),
-    snapshot: CallSnapshotInput.optional(),
+    presentQuestionIds: z.array(Identifier).max(256).optional(),
   }),
   z.strictObject({
     type: z.literal('request_record'),
@@ -468,8 +466,7 @@ export const SdkWorkerFrame = z.union([
     ...ModelRequestRecord.shape,
     logicalRequestId: Identifier.optional(),
     retryIndex: z.int().min(0).max(2).optional(),
-    retryOfModelCallId: Identifier.optional(),
-    snapshot: CallSnapshotInput.optional(),
+    presentQuestionIds: z.array(Identifier).max(256).optional(),
   }),
   z.strictObject({
     type: z.literal('request_dispatched'),

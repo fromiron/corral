@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { availableParallelism, homedir, hostname } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { recoverSdkWorkers } from '@corral/adapter-pi';
 import { hasOwnedProcessReservations } from '@corral/adapter-pi/processes';
@@ -17,7 +17,6 @@ import {
   CreateRunRequest,
   canonicalJson,
   DocumentCommand,
-  EffortRoutingSettings,
   type ErrorCode,
   GitDiffRequest,
   GitOid,
@@ -52,8 +51,6 @@ import {
   ResourcePath,
   RestoreCheckpoint,
   ResumeRuntimeRequest,
-  type RoutingBackend,
-  type RoutingEngine,
   type RunEvent,
   RunInput,
   RunReferences,
@@ -100,8 +97,6 @@ import {
 import {
   BundleBusyError,
   bundledManifest,
-  type D1Engine,
-  d1Threads,
   type LocalAiStatus,
   type LocalIntelligence,
 } from '@corral/local-intelligence';
@@ -121,12 +116,6 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import packageJson from '../package.json' with { type: 'json' };
 import { clientErrorHandler } from './client-errors.ts';
-import {
-  DecisionApis,
-  decisionApiConsent,
-  decisionApiList,
-  decisionApiModel,
-} from './decision-apis.ts';
 import { registerDebugRoutes } from './files/debug-routes.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
@@ -145,7 +134,6 @@ import { ImageRefusal, ImageStore } from './images.ts';
 import { ImageProfileStore } from './images-generation/profiles.ts';
 import { ImageGenerationService } from './images-generation/service.ts';
 import { ImportInput, type InputOptions, InputRegistry } from './inputs.ts';
-import { defaultD1Engine } from './local-ai.ts';
 import { MeetingHandoffService, registerMeetingHandoffRoutes } from './meeting-handoffs.ts';
 import { ModelCatalogService } from './models/catalog-service.ts';
 import { EndpointModelCache } from './models/endpoint-models.ts';
@@ -176,7 +164,6 @@ import { PullRequestService } from './pull-requests/service.ts';
 import { PullRequestWatcher } from './pull-requests/watch.ts';
 import { drainRejectedBody } from './rejected-body.ts';
 import { onceResourceCleanup } from './resource-cleanup.ts';
-import { routingEngines } from './routing-engines.ts';
 import { RandomIdFactory, systemClock, systemTimers } from './runtime.ts';
 import { InputError } from './safe-http.ts';
 import { registerScheduleRoutes } from './schedules/routes.ts';
@@ -206,11 +193,9 @@ import { createSubagentsVaultAdapter } from './vault/subagents.ts';
 import { registerVoiceRoutes } from './voice/routes.ts';
 import {
   configRevision,
-  currentEffortRouting,
   openWorkspaceDatabase,
   prepareWorkspace,
   readWorkspaceConfig,
-  writeEffortRouting,
   writeModelConfig,
   writeModelContextWindow,
 } from './workspace.ts';
@@ -230,12 +215,6 @@ export interface ServerOptions {
   workspace: string;
   /** The local AI engine for meeting analysis; the server closes it on shutdown. */
   localIntelligence?: LocalIntelligence;
-  /** Decision APIs and their keys; live servers otherwise open them on their credentials. */
-  decisionApis?: DecisionApis;
-  /** Effort routing engines in place of the server's own; tests pass fakes. */
-  routingBackend?: (engine: RoutingEngine) => RoutingBackend | null;
-  /** The Local effort routing engine; a server with real models makes its own, null none. */
-  localRouting?: D1Engine | null;
   host?: string;
   /** 0 picks a free port. */
   port?: number;
@@ -680,36 +659,6 @@ async function createCorralServer(
     const damage = credentialsDamage(error);
     if (damage) console.warn(damage.message);
   });
-  const decisionApis =
-    options.decisionApis ??
-    (options.live
-      ? await DecisionApis.open({
-          credentials: options.live.credentials,
-          attempts: modelAttempts,
-          now: () => clock.nowIso(),
-        })
-      : undefined);
-  const localRouting =
-    options.localRouting !== undefined
-      ? (options.localRouting ?? undefined)
-      : options.live
-        ? defaultD1Engine()
-        : undefined;
-  // Manual + Local readies the engine ahead of the first request; it never downloads.
-  const prepareLocal = () => {
-    const saved = currentEffortRouting(workspace.root);
-    if (
-      localRouting &&
-      saved.mode === 'manual' &&
-      saved.engine.kind === 'local' &&
-      localRouting.installed(saved.engine.device.kind)
-    )
-      localRouting.prepare(saved.engine.device.threads, saved.engine.device.kind);
-  };
-  if (localRouting) {
-    resources.defer(() => localRouting.close());
-    prepareLocal();
-  }
   const imageProfiles = new ImageProfileStore(db, () => registry);
   const imageGeneration = new ImageGenerationService(
     db,
@@ -777,10 +726,6 @@ async function createCorralServer(
     corrals,
     policy: workspace.policy,
     sessionId: backendSessionId,
-    effortRouting: {
-      settings: () => currentEffortRouting(workspace.root),
-      backend: options.routingBackend ?? routingEngines({ decisionApis, local: localRouting }),
-    },
   });
   registry?.configureRequests({
     store: modelAttempts,
@@ -1341,157 +1286,6 @@ async function createCorralServer(
       return bundleRefusal(reply, error);
     }
   });
-  // ── decision APIs (features/decision-apis.md) ─────────────────────
-  type DecisionApiParams = { Params: { id: string } };
-  const listDecisionApis = () => decisionApis?.list() ?? decisionApiList();
-  app.get('/api/v1/decision-apis', async () => listDecisionApis());
-  const knownApi = (id: string) => decisionApiModel(id)?.id ?? null;
-  app.put<DecisionApiParams>('/api/v1/decision-apis/:id/api-key', async (request, reply) => {
-    const id = knownApi(request.params.id);
-    if (!id) return fail(reply, 'TARGET_NOT_FOUND', 'unknown decision API');
-    if (!decisionApis)
-      return fail(reply, 'CAPABILITY_DENIED', 'decision API keys need a server with real models');
-    const parsed = z
-      .strictObject({ key: z.string().trim().min(1).max(4096) })
-      .safeParse(request.body);
-    if (!parsed.success) return fail(reply, 'SCHEMA_INVALID', 'enter an API key');
-    try {
-      await decisionApis.setKey(id, parsed.data.key);
-    } catch (error) {
-      return damagedCredentials(reply, error);
-    }
-    return decisionApis.list();
-  });
-  app.delete<DecisionApiParams>('/api/v1/decision-apis/:id/api-key', async (request, reply) => {
-    const id = knownApi(request.params.id);
-    if (!id) return fail(reply, 'TARGET_NOT_FOUND', 'unknown decision API');
-    try {
-      await decisionApis?.deleteKey(id);
-    } catch (error) {
-      return damagedCredentials(reply, error);
-    }
-    return listDecisionApis();
-  });
-
-  // ── effort routing (features/effort-routing.md) ───────────────────
-  const noLocal = {
-    model: null,
-    host: hostname(),
-    supported: false,
-    reason: 'the Local engine is not available on this server',
-    install: 'absent',
-    runtime: 'stopped',
-    downloadBytes: null,
-    installedBytes: null,
-    progress: null,
-    error: null,
-    device: { requested: 'cpu', active: null },
-    devices: [],
-    threads: null,
-    defaultThreads: d1Threads(availableParallelism()),
-  } as const;
-  const effortRoutingView = () => ({
-    settings: currentEffortRouting(workspace.root),
-    revision: configRevision(workspace.root),
-    local: localRouting?.status() ?? noLocal,
-    // No decision API has been checked against its provider yet.
-    apis: listDecisionApis().map((api) => ({
-      id: api.id,
-      keyConfigured: api.keyConfigured,
-      noticeRevision: decisionApiConsent(api.id),
-      verified: false,
-    })),
-  });
-  const routingDenied = (reply: FastifyReply) =>
-    fail(reply, 'CAPABILITY_DENIED', 'effort routing needs a server with real models');
-  app.get('/api/v1/effort-routing', async (_request, reply) =>
-    options.live ? effortRoutingView() : routingDenied(reply),
-  );
-  app.put('/api/v1/effort-routing', async (request, reply) => {
-    if (!options.live) return routingDenied(reply);
-    const parsed = z
-      .strictObject({ settings: EffortRoutingSettings, revision: z.string().min(1) })
-      .safeParse(request.body);
-    if (!parsed.success)
-      return fail(reply, 'SCHEMA_INVALID', 'the effort routing setting is invalid');
-    const { settings, revision } = parsed.data;
-    const engine = settings.mode === 'manual' ? settings.engine : null;
-    if (engine?.kind === 'api') {
-      const api = listDecisionApis().find((a) => a.id === engine.id);
-      if (!api?.keyConfigured)
-        return fail(reply, 'SCHEMA_INVALID', 'connect this decision API before choosing it');
-      if (engine.consentRevision !== decisionApiConsent(engine.id))
-        return fail(reply, 'SCHEMA_INVALID', 'agree to the current notice for this decision API');
-    }
-    if (engine?.kind === 'local' && !localRouting?.supports(engine.device.kind))
-      return fail(reply, 'SCHEMA_INVALID', 'the Local engine is not available on this computer');
-    const written = writeEffortRouting(workspace.root, settings, revision);
-    if (!written.ok)
-      return fail(
-        reply,
-        written.conflict ? 'REVISION_CONFLICT' : 'SCHEMA_INVALID',
-        written.errors.join('; '),
-      );
-    workspace.config = readWorkspaceConfig(workspace.root).config;
-    workspace.configRevision = written.revision;
-    // Saving never downloads; leaving Local ends the child Corral started.
-    if (engine?.kind === 'local') localRouting?.prepare(engine.device.threads, engine.device.kind);
-    else await localRouting?.stop();
-    return effortRoutingView();
-  });
-  app.post('/api/v1/effort-routing/local/install', async (request, reply) => {
-    if (!options.live) return routingDenied(reply);
-    if (!localRouting?.status().supported)
-      return fail(reply, 'CAPABILITY_DENIED', 'the Local engine is not available on this computer');
-    const parsed = z
-      .strictObject({ device: z.enum(['cpu', 'vulkan', 'cuda']).optional() })
-      .safeParse(request.body ?? {});
-    if (!parsed.success)
-      return fail(reply, 'SCHEMA_INVALID', 'the Local runtime is not available on this computer');
-    const device = parsed.data.device ?? 'cpu';
-    if (!localRouting.supports(device))
-      return fail(reply, 'SCHEMA_INVALID', 'the Local runtime is not available on this computer');
-    localRouting.install(device);
-    void localRouting.installing()?.then(() => {
-      const saved = currentEffortRouting(workspace.root);
-      if (
-        saved.mode === 'manual' &&
-        saved.engine.kind === 'local' &&
-        saved.engine.device.kind === device
-      )
-        prepareLocal();
-    });
-    return reply.code(202).send(effortRoutingView());
-  });
-  app.delete('/api/v1/effort-routing/local/install', async (_request, reply) => {
-    if (!options.live) return routingDenied(reply);
-    await localRouting?.cancelInstall();
-    return effortRoutingView();
-  });
-  app.delete('/api/v1/effort-routing/local', async (_request, reply) => {
-    if (!options.live) return routingDenied(reply);
-    if (!localRouting?.status().supported)
-      return fail(reply, 'CAPABILITY_DENIED', 'the Local engine is not available on this computer');
-    try {
-      await localRouting.remove();
-    } catch (error) {
-      return bundleRefusal(reply, error);
-    }
-    return effortRoutingView();
-  });
-  app.post('/api/v1/effort-routing/local/start', async (_request, reply) => {
-    if (!options.live) return routingDenied(reply);
-    const saved = currentEffortRouting(workspace.root);
-    if (
-      saved.mode !== 'manual' ||
-      saved.engine.kind !== 'local' ||
-      !localRouting?.installed(saved.engine.device.kind)
-    )
-      return fail(reply, 'SCHEMA_INVALID', 'save Manual with the installed Local engine first');
-    localRouting.prepare(saved.engine.device.threads, saved.engine.device.kind);
-    return reply.code(202).send(effortRoutingView());
-  });
-
   // ── model settings ────────────────────────────────────────────────
   // Providers and models to choose from; never credentials or sign-in status.
   app.get('/api/v1/model-catalog', async () => registry?.catalog() ?? []);
