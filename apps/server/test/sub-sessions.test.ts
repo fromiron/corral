@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
-import { InProcessTransport, waitForProjection } from '@corral/core';
+import { InProcessTransport, ToolRefusal, waitForProjection } from '@corral/core';
 import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -558,6 +558,43 @@ describe('fork with the files from then', () => {
     });
     await s.runIn(s.parent, 'later_2');
     expect(body()).toBeNull();
+  });
+
+  it('starts no rerun when the branch copy no longer holds the files from then', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    s.stopWriting();
+    const point = { sourceRunId: origin.runId, requestStart: true as const };
+    const preview = await s.workspaces.branchPreview(point);
+    const request = {
+      ...point,
+      commandId: 'again_lost',
+      expectedHash: preview.hash,
+      title: 'Again',
+    };
+    const coordinator = s.server.coordinator;
+    const real = coordinator.branchRun.bind(coordinator);
+    type Prepare = Parameters<typeof coordinator.branchRun>[1];
+    const lost = vi.spyOn(coordinator, 'branchRun').mockImplementationOnce(async (raw, prepare) => {
+      let plan: Parameters<Prepare>[0] | undefined;
+      await real(raw, async (seen) => {
+        plan = seen;
+        throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'held before the run starts');
+      });
+      if (plan) await prepare(plan);
+      throw new Error('the response was lost');
+    });
+    await expect(s.workspaces.branchMessage(request)).rejects.toMatchObject({ status: 500 });
+    lost.mockRestore();
+    const [child] = await s.children();
+    writeFileSync(join(s.copy(child?.sessionId ?? ''), 'a.txt'), 'a setup step rewrote it\n');
+
+    await expect(s.workspaces.branchMessage(request)).rejects.toMatchObject({
+      code: 'REVISION_CONFLICT',
+    });
+    expect(await s.children()).toHaveLength(1);
+    expect(coordinator.listRuns().filter((r) => r.sessionId === child?.sessionId)).toHaveLength(0);
   });
 
   it('runs a request again with the current files: the branch conversation starts from the Paddock as it is now', async () => {

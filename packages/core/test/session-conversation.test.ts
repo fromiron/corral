@@ -191,19 +191,95 @@ describe('session conversation continuity', () => {
     ]);
   });
 
-  it('refuses to run a request again when its records no longer give back the turns it began with', async () => {
+  it('a rerun of a rerun, and a fork of one, find the turns in the conversation they came from', async () => {
     const s = setup();
     const first = await turn(s, 'cmd_one', 'First question');
     const second = await turn(s, 'cmd_two', 'Second question', {
       conversation: { throughRunId: first.runId },
     });
-    const tighter = setup({ maxArtifactBytes: 8, namespace: 'tight' }, s.store);
+    const again = async (sourceRunId: string, commandId: string, sessionId: string) => {
+      const point = { sourceRunId, requestStart: true as const };
+      const started = await s.coordinator.branchRun(
+        { ...point, commandId, expectedHash: s.coordinator.branchPreview(point).hash },
+        async () => ({ sessionId }),
+      );
+      if (!started.runId) throw new Error(started.receipt.error?.message ?? 'no rerun');
+      await waitForProjection(s.transport, started.runId, (p) => ended(p.status));
+      return started.runId;
+    };
+    const once = await again(second.runId, 'cmd_again', 'session_again');
+    const twice = await again(once, 'cmd_again_again', 'session_again_again');
+    expect(startOf(s, twice)[0]?.conversation).toEqual(startOf(s, second.runId)[0]?.conversation);
+    const fork = await turn(s, 'cmd_fork_again', 'Second question', {
+      sessionId: 'session_again',
+      forkFrom: { runId: once, nodeId: 'writer' },
+    });
+    expect(fork.projection?.status).toBe('succeeded');
+    expect(startOf(s, fork.runId)[0]?.conversation?.turns.map((t) => t.request)).toEqual([
+      'First question',
+    ]);
+  });
+
+  it('a rerun carries what its origin began with even when an earlier run ended only afterwards', async () => {
+    const gate = new Gate();
+    const s = setup({ gate });
+    const held = begin(s, 'cmd_held', 'HOLD');
+    const first = await turn(s, 'cmd_one', 'First question');
+    const second = await turn(s, 'cmd_two', 'Second question', {
+      conversation: { throughRunId: first.runId },
+    });
+    expect(startOf(s, second.runId)[0]?.conversation?.turns.map((t) => t.request)).toEqual([
+      'First question',
+    ]);
+    gate.open();
+    await waitForProjection(s.transport, held.runId ?? '', (p) => ended(p.status));
+    const point = { sourceRunId: second.runId, requestStart: true as const };
+    const rerun = await s.coordinator.branchRun(
+      { ...point, commandId: 'cmd_again', expectedHash: s.coordinator.branchPreview(point).hash },
+      async () => ({ sessionId: 'session_again' }),
+    );
+    await waitForProjection(s.transport, rerun.runId ?? '', (p) => ended(p.status));
+    expect(startOf(s, rerun.runId ?? '')[0]?.conversation).toEqual(
+      startOf(s, second.runId)[0]?.conversation,
+    );
+  });
+
+  it('a fork does not take another conversation, and a run outside a conversation is not run again', async () => {
+    const s = setup();
+    const first = await turn(s, 'cmd_one', 'First question');
+    const second = await turn(s, 'cmd_two', 'Second question');
+    const forked = begin(s, 'cmd_fork', 'First question', {
+      forkFrom: { runId: first.runId, nodeId: 'writer' },
+      conversation: { throughRunId: second.runId },
+    });
+    expect(forked.receipt.error?.code).toBe('SCHEMA_INVALID');
+    const definition = linearCorral(['writer']);
+    const started = s.coordinator.startRun({
+      schemaVersion: '0.1',
+      commandId: 'cmd_loose',
+      definition,
+      mode: 'mock',
+    });
+    const loose = { runId: started.runId ?? '' };
+    await waitForProjection(s.transport, loose.runId, (p) => ended(p.status));
     expect(() =>
-      tighter.coordinator.branchPreview({ sourceRunId: second.runId, requestStart: true }),
-    ).toThrow(/began with/);
-    expect(
-      s.coordinator.branchPreview({ sourceRunId: second.runId, requestStart: true }).kind,
-    ).toBe('context_only');
+      s.coordinator.branchPreview({ sourceRunId: loose.runId, requestStart: true }),
+    ).toThrow(/conversation/);
+  });
+
+  it('refuses to run a request again when a turn it began with is no longer on record', async () => {
+    const s = setup();
+    const first = await turn(s, 'cmd_one', 'First question');
+    const second = await turn(s, 'cmd_two', 'Second question', {
+      conversation: { throughRunId: first.runId },
+    });
+    const point = { sourceRunId: second.runId, requestStart: true as const };
+    expect(s.coordinator.branchPreview(point).kind).toBe('context_only');
+    const without = Object.assign(Object.create(s.store) as InMemoryRunStore, {
+      getRun: (runId: string) => (runId === first.runId ? null : s.store.getRun(runId)),
+    });
+    const later = setup({ namespace: 'later' }, without);
+    expect(() => later.coordinator.branchPreview(point)).toThrow(/began with/);
   });
 
   it('a fork of the first step carries the turns its origin began with', async () => {

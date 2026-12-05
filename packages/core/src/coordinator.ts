@@ -1376,6 +1376,11 @@ export class Coordinator {
       source = this.store.getRun(point.sourceRunId);
     if (point.requestStart) {
       if (!source) throw new ToolRefusal('TARGET_NOT_FOUND', 'source request unavailable');
+      if (!source.sessionId || source.snapshot.meeting)
+        throw new ToolRefusal(
+          'CAPABILITY_DENIED',
+          'a request runs again from the conversation it was sent in',
+        );
       // a run that recorded the removed Ultra is not opened, so it cannot run again.
       const route = source.snapshot.autoRoute;
       if (route && ('qualityPreset' in route || 'ultra' in route))
@@ -1867,6 +1872,7 @@ export class Coordinator {
       if (
         ('input' in request && request.input !== undefined) ||
         request.startFrom !== undefined ||
+        request.conversation !== undefined ||
         request.references?.length
       )
         return refuse({
@@ -2611,6 +2617,7 @@ export class Coordinator {
     if (
       request.input !== undefined ||
       request.startFrom !== undefined ||
+      request.conversation !== undefined ||
       request.references?.length
     )
       return {
@@ -2758,6 +2765,26 @@ export class Coordinator {
     return { definition: { ...parsed, input: { ...parsed.input, brief } } };
   }
 
+  private recordedTurns(began: ContinuedConversation): {
+    turns: (ConversationTurn & { artifactVersionId: string | null })[];
+    missing: number;
+  } {
+    const turns: (ConversationTurn & { artifactVersionId: string | null })[] = [];
+    for (const { runId, artifactVersionId } of began.turns) {
+      const run = this.store.getRun(runId);
+      if (!run) continue;
+      const turn = {
+        ...(this.store.getConversationTurn(runId) ?? this.primaryConversationTurn(run)),
+      };
+      turns.push(
+        artifactVersionId === null && turn.answer !== null
+          ? { ...turn, answer: null, answerOmitted: true, artifactVersionId: null }
+          : turn,
+      );
+    }
+    return { turns, missing: began.turns.length - turns.length };
+  }
+
   private conversationOf(
     source: StoredRun,
   ):
@@ -2766,8 +2793,13 @@ export class Coordinator {
     | undefined {
     const began = source.snapshot.conversation;
     if (!began) return undefined;
-    const again = this.sessionConversation(source.sessionId ?? undefined, began.throughRunId);
-    if ('error' in again || again.provenance.contextHash === began.contextHash) return again;
+    const { turns, missing } = this.recordedTurns(began);
+    const conversation: SessionConversation = {
+      turns: turns.map(({ artifactVersionId: _id, ...turn }) => turn),
+      omittedTurns: began.omittedTurns,
+    };
+    if (!missing && hashOf(conversation) === began.contextHash)
+      return { conversation, provenance: began };
     return {
       error: {
         code: 'CAPABILITY_DENIED',
@@ -2776,21 +2808,10 @@ export class Coordinator {
     };
   }
 
-  private inheritedTurns(
-    first: StoredRun | null,
-  ): (ConversationTurn & { artifactVersionId: string | null })[] {
-    const began = first?.snapshot.conversation;
-    const from = first?.snapshot.branchedFrom ?? first?.projection.forkedFrom;
-    if (!began || !from || began.throughRunId === first.runId) return [];
-    const through = this.store.getRun(began.throughRunId);
-    if (!through?.sessionId || through.sessionId === first.sessionId) return [];
-    return this.sessionTurns(through.sessionId, began.throughRunId);
-  }
-
   private sessionTurns(
     sessionId: string,
     throughRunId: string,
-  ): (ConversationTurn & { artifactVersionId: string | null })[] {
+  ): { turns: (ConversationTurn & { artifactVersionId: string | null })[]; omitted: number } {
     const read = (runId: string) => {
       const stored = this.store.getRun(runId);
       return stored
@@ -2802,7 +2823,12 @@ export class Coordinator {
       .filter((summary) => summary.sessionId === sessionId)
       .map((summary) => summary.runId)
       .reverse();
-    const turns = this.inheritedTurns(read(order[0] ?? ''));
+    const began = read(order[0] ?? '')?.snapshot.conversation;
+    const inherited =
+      began && this.store.getRun(began.throughRunId)?.sessionId !== sessionId
+        ? this.recordedTurns(began)
+        : null;
+    const turns = inherited?.turns ?? [];
     for (const runId of order.slice(0, order.indexOf(throughRunId) + 1)) {
       const run = read(runId);
       if (!run || run.snapshot.meeting || !TERMINAL_RUN_STATUSES.has(run.projection.status))
@@ -2811,7 +2837,10 @@ export class Coordinator {
         ...(this.store.getConversationTurn(runId) ?? this.primaryConversationTurn(run)),
       });
     }
-    return turns;
+    return {
+      turns,
+      omitted: inherited && began ? began.omittedTurns + inherited.missing : 0,
+    };
   }
 
   /**
@@ -2840,12 +2869,12 @@ export class Coordinator {
       return notFound(`session ${sessionId} has no run ${throughRunId}`);
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
-    const turns = this.sessionTurns(sessionId, throughRunId);
+    const { turns, omitted } = this.sessionTurns(sessionId, throughRunId);
     const bytes = (turn: ConversationTurn) =>
       utf8ToBytes(turn.request).length + (turn.answer ? utf8ToBytes(turn.answer).length : 0);
     const cap = this.policy.maxArtifactBytes;
     let total = turns.reduce((sum, turn) => sum + bytes(turn), 0);
-    let omittedTurns = 0;
+    let omittedTurns = omitted;
     while (turns.length && total > cap) {
       const oldest = turns[0]!;
       if (

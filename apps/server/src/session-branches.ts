@@ -47,6 +47,11 @@ export async function prepareBranchSession(
   const setup = files.setupHolder(sessionId);
   if (setup)
     throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'this working copy is being set up', setup);
+  if (then && (await files.currentTree(sessionId)) !== then.tree)
+    throw new ToolRefusal(
+      'REVISION_CONFLICT',
+      'the files of the branch conversation changed after they were set from then',
+    );
   db.prepare('INSERT OR IGNORE INTO message_branches VALUES (?,?,?,?,?,?)').run(
     request.commandId,
     requestHash,

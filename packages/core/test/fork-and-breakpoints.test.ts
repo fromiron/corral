@@ -961,7 +961,7 @@ describe('fork with the files from then', () => {
     }
   });
 
-  it('reads the conversation it carries from the origin session', async () => {
+  it('takes no conversation of its own: a fork carries the one its origin began with', async () => {
     const r = runtime({ files: paddock().files });
     r.save('abc', 1, abc());
     const source = await r.run('abc', 1);
@@ -971,8 +971,8 @@ describe('fork with the files from then', () => {
       undefined,
       { runId: source, nodeId: 'b', sessionId: 'session_branch' },
     );
-    expect(started.receipt.error ?? null).toBeNull();
-    expect((await r.wait(started.runId ?? '', finished)).status).toBe('succeeded');
+    expect(started.runId).toBeNull();
+    expect(started.receipt.error?.code).toBe('SCHEMA_INVALID');
   });
 
   it('refuses a step without a file record, a Loop step and a released input, starting no run', async () => {

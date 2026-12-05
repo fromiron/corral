@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { ApiError } from '@corral/client';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -138,6 +139,30 @@ it('shortens a long first line in the title', async () => {
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   const [sent] = view.branchMessage.mock.calls[0] as unknown as [{ title: string }];
   expect(sent.title).toBe('Again: Make the order list faster and keep every column…');
+});
+
+it('sends the same command again after a lost answer, and a new one after a refusal', async () => {
+  const view = await mount('checkpoint');
+  const click = async () => {
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    await act(async () => view.row(rows, messages.MessageBranch.then.label)?.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  };
+  const sent = () =>
+    (view.branchMessage.mock.calls as unknown as [{ commandId: string }][]).map(
+      ([request]) => request.commandId,
+    );
+  view.branchMessage.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  await view.open();
+  await click();
+  view.branchMessage.mockRejectedValueOnce(
+    new ApiError(409, 'REVISION_CONFLICT', 'the files changed'),
+  );
+  await click();
+  await click();
+  const [lost, retried, fresh] = sent();
+  expect(retried).toBe(lost);
+  expect(fresh).not.toBe(retried);
 });
 
 it('shows the failure where the person acted and lets them try again', async () => {

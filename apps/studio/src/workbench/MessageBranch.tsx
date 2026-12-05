@@ -34,6 +34,7 @@ export function MessageBranch({
     [busy, setBusy] = useState<'starting' | 'setup' | null>(null),
     [error, setError] = useState<string | null>(null);
   const asked = useRef(0);
+  const held = useRef(new Map<string, string>());
   if (mode !== 'server' || !workspaces) return null;
   const point = (way: Way) => ({
     sourceRunId: runId,
@@ -53,14 +54,17 @@ export function MessageBranch({
     const first = request.trim().split('\n')[0]?.trim() ?? '';
     const line =
       first.length > TITLE_REQUEST_MAX ? `${first.slice(0, TITLE_REQUEST_MAX).trimEnd()}…` : first;
+    const key = `${way}:${preview.hash}`;
+    const place = globalThis.location?.href;
     const send = {
       ...point(way),
       expectedHash: preview.hash,
-      commandId: newCommandId(),
+      commandId: held.current.get(key) ?? newCommandId(),
       title: `${prefix}${line}`.slice(0, SESSION_TITLE_MAX).trim() || prefix.trim(),
     };
     setBusy('starting');
     setError(null);
+    let answered = false;
     try {
       let result = null;
       for (let waited = 0; !result; waited += SETUP_RETRY_MS) {
@@ -76,19 +80,26 @@ export function MessageBranch({
           await new Promise((resolve) => setTimeout(resolve, SETUP_RETRY_MS));
         }
       }
+      answered = true;
+      held.current.delete(key);
       if (!result.runId || !result.sessionId)
         throw new Error(result.receipt.error?.message ?? t('unavailable'));
       projectsChanged();
       await router.invalidate();
+      if (globalThis.location?.href !== place) return;
       await navigate({
         to: '/sessions/$sessionId',
         params: { sessionId: result.sessionId },
         search: { panel: 'run', run: result.runId, view: 'run' },
       });
     } catch (failure) {
+      const waiting = failure instanceof ApiError && failure.code === 'RUN_ALREADY_ACTIVE';
+      if (!answered && (waiting || !(failure instanceof ApiError)))
+        held.current.set(key, send.commandId);
+      else held.current.delete(key);
       setError(
-        failure instanceof ApiError && failure.code === 'RUN_ALREADY_ACTIVE'
-          ? t('activeRun')
+        waiting
+          ? t(failure.owner?.kind === 'operation' ? 'setup' : 'activeRun')
           : t('failed', {
               message: failure instanceof Error ? failure.message : String(failure),
             }),
