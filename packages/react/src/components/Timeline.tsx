@@ -200,10 +200,10 @@ export function Timeline({
         fill
           ? // The detail column exists only once an event is chosen; until then the list is full width.
             `@container flex h-full flex-col gap-4 p-4${selected ? ' @3xl:grid @3xl:grid-cols-[minmax(0,1fr)_18rem] @3xl:items-start' : ''}`
-          : 'flex flex-col gap-4'
+          : '@container flex flex-col gap-4'
       }
     >
-      <Card className={fill ? 'flex min-h-0 flex-1 flex-col @3xl:h-full' : undefined}>
+      <Card className={fill ? 'flex min-h-96 flex-1 flex-col @3xl:h-full @3xl:min-h-0' : undefined}>
         {headed ? (
           <CardHeader>
             <h3 id="timeline-heading">
@@ -239,7 +239,7 @@ export function Timeline({
             <span className="w-14 shrink-0">{t('elapsed')}</span>
             <span className="w-20 shrink-0">{t('actor')}</span>
             <span className="min-w-0 flex-1">{t('event')}</span>
-            <span className="shrink-0">{t('kind')}</span>
+            <span className="hidden shrink-0 @md:inline">{t('kind')}</span>
           </div>
           <div
             ref={scrollRef}
@@ -298,7 +298,7 @@ export function Timeline({
                             context={context}
                           />
                         </span>
-                        <span className="ml-auto shrink-0 font-mono text-muted-foreground">
+                        <span className="ml-auto hidden shrink-0 font-mono text-muted-foreground @md:inline">
                           {event.type}
                         </span>
                       </Button>

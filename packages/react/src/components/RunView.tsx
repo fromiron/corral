@@ -452,6 +452,7 @@ export function ExecutionTree({
     () => new Map(executionIntervals(events).map((row) => [row.executionId, row])),
     [events],
   );
+  const pastAt = past ? events.at(-1)?.recordedAt : undefined;
   const labels = useMemo<Partial<AgentTreeLabels>>(
     () => ({
       // Under its title the bar names the executions once: the eye gets the number alone, a
@@ -684,7 +685,11 @@ export function ExecutionTree({
       ...(past ? {} : { statusLabelProps: { 'data-presence-label': `execution:${id}` } }),
       ...(task ? { task } : {}),
       ...(interval ? { startedAt: Date.parse(interval.startedAt) } : {}),
-      ...(interval?.finished ? { endedAt: Date.parse(interval.endedAt) } : {}),
+      ...(interval?.finished
+        ? { endedAt: Date.parse(interval.endedAt) }
+        : pastAt
+          ? { endedAt: Date.parse(pastAt) }
+          : {}),
       ...(execution.waitingOn
         ? {
             ask: t(`waiting.${execution.waitingOn.kind}`, {

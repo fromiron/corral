@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
 import { CenteredEmptyContext } from '../centeredEmpty.ts';
+import { forgetRunView, RunTabShownContext, showRunView } from '../shownRunView.ts';
 import { type ContextCall, presentContext } from '../widgets/selectors.ts';
 import type { ChatWidgetModel } from '../widgets/useChatWidgets.tsx';
 import { ChangesTabShownContext, ComposerActivity } from './ComposerActivity.tsx';
@@ -204,7 +205,10 @@ async function mount(
     floating = false,
     changesShown = false,
     centeredEmpty = false,
+    besideRun = null,
   }: {
+    /** The run whose tab the session panel shows beside the conversation. */
+    besideRun?: string | null;
     /** Nothing was sent: the composer stands under the centered title. */
     centeredEmpty?: boolean;
     /** The composer floats over the timeline's bottom edge. */
@@ -264,18 +268,20 @@ async function mount(
                     {...(floating ? { 'data-composer-surface': 'floating' } : {})}
                   >
                     <ChangesTabShownContext.Provider value={changesShown}>
-                      <ComposerActivity
-                        sessionId="session_plan"
-                        ownActive={active}
-                        target={target}
-                        targets={targets as never}
-                        onJoin={onJoin}
-                        onStop={onStop}
-                        onPause={onPause}
-                        onResume={onResume}
-                        {...(onViewRun ? { onViewRun } : {})}
-                        {...(revealRun ? { revealRun } : {})}
-                      />
+                      <RunTabShownContext.Provider value={besideRun}>
+                        <ComposerActivity
+                          sessionId="session_plan"
+                          ownActive={active}
+                          target={target}
+                          targets={targets as never}
+                          onJoin={onJoin}
+                          onStop={onStop}
+                          onPause={onPause}
+                          onResume={onResume}
+                          {...(onViewRun ? { onViewRun } : {})}
+                          {...(revealRun ? { revealRun } : {})}
+                        />
+                      </RunTabShownContext.Provider>
                     </ChangesTabShownContext.Provider>
                     <div data-testid="input-surface">
                       <textarea aria-label="Request" />
@@ -701,6 +707,24 @@ it("says a live run's tool as the work log names it, and its state only off scre
   const controls = reinsRow(view.panel());
   expect(controls?.textContent).toContain(messages.Activity.pause);
   expect(controls?.textContent).toContain(messages.Activity.stop);
+});
+
+it("leaves a role's state to the run's work flow while that is shown beside the conversation", async () => {
+  fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection(), events: [] });
+  const away = await mount(model({ live: true }, { runStatus: 'running' }), { ownActive: ownRun });
+  expect(visibleText(away.line())).toContain(messages.Presence.state.working);
+  showRunView('run_plan', 'flow');
+  cleanup.push(() => forgetRunView('run_plan'));
+  const beside = await mount(model({ live: true }, { runStatus: 'running' }), {
+    ownActive: ownRun,
+    besideRun: 'run_plan',
+  });
+  // The role's card beside says its state: the line speaks of the run, not of the role again,
+  // and the panel's row does not write the state.
+  expect(beside.bar()?.querySelector('[data-presence-label^="execution:"]')).toBeNull();
+  expect(away.bar()?.querySelector('[data-presence-label^="execution:"]')).not.toBeNull();
+  await act(async () => beside.toggle()?.click());
+  expect(visibleText(beside.panel())).not.toContain(messages.Presence.state.working);
 });
 
 it('says nothing of a bare tool name, or of a call whose approval card tells it', async () => {

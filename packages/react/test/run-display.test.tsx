@@ -253,6 +253,8 @@ it('a card drawn from the past says its state without claiming the present targe
   );
   const past = within(screen.getByTestId('past'));
   expect(past.getByTestId('execution-exec_past')).toHaveTextContent('Working');
+  // Its clock stops at the step shown: every record here is from the same instant.
+  expect(past.getByTestId('execution-exec_past')).toHaveTextContent('0:00');
   expect(
     view.container.querySelectorAll('[data-testid="past"] [data-presence-label]'),
   ).toHaveLength(0);
