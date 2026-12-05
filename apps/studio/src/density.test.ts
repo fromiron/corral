@@ -30,6 +30,11 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/pages/changes/LspProposals.tsx',
     'apps/studio/src/workbench/EditProposalReview.tsx',
     'apps/studio/src/pages/FilesViews.tsx',
+    'apps/studio/src/pages/changes/brief/ProofBrief.tsx',
+    'apps/studio/src/pages/changes/brief/ProvenanceBadge.tsx',
+    'apps/studio/src/pages/changes/brief/CriteriaMatrix.tsx',
+    'apps/studio/src/pages/changes/brief/ChecksCompare.tsx',
+    'apps/studio/src/pages/changes/brief/VisualCompare.tsx',
   ],
   files: [
     'apps/studio/src/workbench/FilePanel.tsx',

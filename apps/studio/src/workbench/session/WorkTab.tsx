@@ -241,6 +241,7 @@ export function WorkTab({
                 <RunCard
                   run={run}
                   number={runs.findIndex((item) => item.runId === run.runId) + 1}
+                  latest={runs.at(-1)?.runId === run.runId}
                   artifactMetadataVersion={artifactMetadataVersion}
                   onPanel={onPanel}
                 />

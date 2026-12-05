@@ -5158,6 +5158,119 @@
     "configChanged": "Earlier settings",
     "versionUnknown": "Version unknown"
   },
+  "ProofBrief": {
+    "tab": "Brief",
+    "range": "Base {base} → Head {head}",
+    "readFailed": "The brief could not be read: {message}",
+    "reading": "Reading the brief…",
+    "provenance": {
+      "observed": "Observed · <mono>{sha}</mono>",
+      "stale": "Stale",
+      "staleDetail": "Recorded on {old}; the target is now {new}",
+      "agent": "Agent summary",
+      "agentDetail": "Written by an agent, not observed"
+    },
+    "unavailable": {
+      "title": "Comparison unavailable",
+      "reason": {
+        "scenario_not_configured": "No visual scenario is set up for this project.",
+        "browser_unavailable": "No browser could be started for the capture.",
+        "build_failed": "A preview service did not start.",
+        "readiness_failed": "The page never reached its ready condition.",
+        "fixture_mismatch": "The scenario changed after the last capture.",
+        "cleanup_unconfirmed": "A service's shutdown could not be confirmed, so the pair is withheld.",
+        "source_drift": "The files changed while the pair was captured."
+      },
+      "next": {
+        "scenario_not_configured": "Add one under Folders & tools.",
+        "browser_unavailable": "Install Chrome or Chromium, then capture again.",
+        "build_failed": "Check the scenario's service command, then capture again.",
+        "readiness_failed": "Check the scenario's ready condition, then capture again.",
+        "fixture_mismatch": "Capture the pair again.",
+        "cleanup_unconfirmed": "Capture the pair again.",
+        "source_drift": "Capture again while no run is changing files."
+      },
+      "notRun": {
+        "criteria": "No review has been recorded for these criteria.",
+        "checks": "No check has run on either side.",
+        "visual": "No pair has been captured yet."
+      },
+      "notRunNext": {
+        "criteria": "A run with a review step records one.",
+        "checks": "Run a check from Checks.",
+        "visual": "Capture a pair."
+      }
+    },
+    "criteria": {
+      "title": "Criteria",
+      "criterion": "Criterion",
+      "review": "Review findings",
+      "counter": "Counter-findings",
+      "checks": "Linked checks",
+      "meeting": "Meeting",
+      "none": "No finding recorded",
+      "unlinked": "Not tied to a criterion",
+      "check": {
+        "pass": "Check passed · {name}",
+        "fail": "Check failed · {name}",
+        "inconclusive": "Check inconclusive · {name}"
+      },
+      "openMeeting": "Open the meeting card for criterion {n}",
+      "dissent": "Dissent · {count, number}"
+    },
+    "checks": {
+      "title": "Checks",
+      "check": "Check",
+      "base": "Base · <mono>{sha}</mono>",
+      "head": "Head · <mono>{sha}</mono>",
+      "change": "Change",
+      "verdict": {
+        "pass": "Passed",
+        "fail": "Failed",
+        "inconclusive": "Inconclusive",
+        "not_run": "Not run"
+      },
+      "changes": {
+        "newly_failing": "Newly failing",
+        "fixed": "Fixed",
+        "unchanged": "Unchanged",
+        "only_on_head": "Only on head",
+        "not_run": "Not run"
+      },
+      "output": "Output of {name}",
+      "noOutput": "No output was recorded."
+    },
+    "visual": {
+      "title": "Visual comparison",
+      "views": "Comparison views",
+      "modes": {
+        "curtain": "Curtain",
+        "side": "Side by side",
+        "diff": "Pixel diff"
+      },
+      "scenario": "Scenario",
+      "viewport": "Viewport",
+      "theme": "Theme",
+      "themes": {
+        "light": "Light",
+        "dark": "Dark"
+      },
+      "capture": "Capture pair",
+      "captureFailed": "The pair could not be captured: {message}",
+      "split": "Base and head split",
+      "headShare": "Head {n, number}%",
+      "base": "Base",
+      "head": "Head",
+      "alt": "{side} {sha}, {width, number}×{height, number}, {theme}",
+      "changed": "{share} of pixels changed",
+      "noneChanged": "No pixels changed",
+      "sizesDiffer": "The two images differ in size, so no pixel share was counted."
+    },
+    "hero": {
+      "open": "Open Brief",
+      "newlyFailing": "{count, plural, one {# check newly failing} other {# checks newly failing}}"
+    }
+  },
   "GitHunks": {
     "reviewBasis": "Review basis",
     "title": "Select changes",

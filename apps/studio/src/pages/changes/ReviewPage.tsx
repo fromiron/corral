@@ -30,6 +30,7 @@ import { changeMark, FileDiff, FileList, foldedFile, ProvenanceMark } from './Fi
 import { LspProposals } from './LspProposals.tsx';
 
 export { Checks } from '../../workbench/ChecksView.tsx';
+export { ProofBrief, ProofBriefHero, ProofBriefPanel } from './brief/ProofBrief.tsx';
 export { CommentsPanel, DecisionPanel, FileDiff };
 
 const semibold = { fontVariationSettings: fontWeights.semibold };

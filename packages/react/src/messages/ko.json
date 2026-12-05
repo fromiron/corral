@@ -5158,6 +5158,119 @@
     "configChanged": "이전 설정",
     "versionUnknown": "버전 모름"
   },
+  "ProofBrief": {
+    "tab": "브리프",
+    "range": "Base {base} → Head {head}",
+    "readFailed": "브리프를 읽지 못했습니다: {message}",
+    "reading": "브리프를 읽는 중…",
+    "provenance": {
+      "observed": "관측 · <mono>{sha}</mono>",
+      "stale": "낡음",
+      "staleDetail": "{old}에서 기록했습니다. 지금 대상은 {new}입니다.",
+      "agent": "에이전트 요약",
+      "agentDetail": "관측이 아니라 에이전트가 쓴 내용입니다"
+    },
+    "unavailable": {
+      "title": "비교할 수 없음",
+      "reason": {
+        "scenario_not_configured": "이 프로젝트에 등록한 시각 비교 시나리오가 없습니다.",
+        "browser_unavailable": "캡처에 쓸 브라우저를 열지 못했습니다.",
+        "build_failed": "미리보기 서비스가 시작되지 않았습니다.",
+        "readiness_failed": "페이지가 준비 조건에 이르지 못했습니다.",
+        "fixture_mismatch": "마지막 캡처 뒤에 시나리오가 바뀌었습니다.",
+        "cleanup_unconfirmed": "서비스 종료를 확인하지 못해 캡처 쌍을 내보내지 않았습니다.",
+        "source_drift": "캡처하는 동안 파일이 바뀌었습니다."
+      },
+      "next": {
+        "scenario_not_configured": "폴더 및 도구에서 시나리오를 추가하세요.",
+        "browser_unavailable": "Chrome이나 Chromium을 설치한 뒤 다시 캡처하세요.",
+        "build_failed": "시나리오의 서비스 명령을 확인한 뒤 다시 캡처하세요.",
+        "readiness_failed": "시나리오의 준비 조건을 확인한 뒤 다시 캡처하세요.",
+        "fixture_mismatch": "전후를 다시 캡처하세요.",
+        "cleanup_unconfirmed": "전후를 다시 캡처하세요.",
+        "source_drift": "파일을 바꾸는 실행이 없을 때 다시 캡처하세요."
+      },
+      "notRun": {
+        "criteria": "이 기준에 기록된 검토가 없습니다.",
+        "checks": "어느 쪽에서도 실행한 검사가 없습니다.",
+        "visual": "아직 캡처한 전후가 없습니다."
+      },
+      "notRunNext": {
+        "criteria": "검토 단계가 있는 실행이 기록을 남깁니다.",
+        "checks": "검사 보기에서 검사를 실행하세요.",
+        "visual": "전후를 캡처하세요."
+      }
+    },
+    "criteria": {
+      "title": "기준",
+      "criterion": "기준",
+      "review": "검토 지적",
+      "counter": "반증 지적",
+      "checks": "연결된 검사",
+      "meeting": "회의",
+      "none": "기록된 지적 없음",
+      "unlinked": "기준에 묶이지 않은 검사",
+      "check": {
+        "pass": "검사 통과 · {name}",
+        "fail": "검사 실패 · {name}",
+        "inconclusive": "검사 판단 불가 · {name}"
+      },
+      "openMeeting": "기준 {n}의 회의 카드 열기",
+      "dissent": "이견 {count, number}"
+    },
+    "checks": {
+      "title": "검사",
+      "check": "검사",
+      "base": "Base · <mono>{sha}</mono>",
+      "head": "Head · <mono>{sha}</mono>",
+      "change": "변화",
+      "verdict": {
+        "pass": "통과",
+        "fail": "실패",
+        "inconclusive": "판단 불가",
+        "not_run": "실행 안 됨"
+      },
+      "changes": {
+        "newly_failing": "새로 실패",
+        "fixed": "고쳐짐",
+        "unchanged": "그대로",
+        "only_on_head": "Head에만",
+        "not_run": "실행 안 됨"
+      },
+      "output": "{name} 출력",
+      "noOutput": "기록된 출력이 없습니다."
+    },
+    "visual": {
+      "title": "화면 비교",
+      "views": "비교 보기",
+      "modes": {
+        "curtain": "커튼",
+        "side": "나란히",
+        "diff": "픽셀 차이"
+      },
+      "scenario": "시나리오",
+      "viewport": "뷰포트",
+      "theme": "테마",
+      "themes": {
+        "light": "라이트",
+        "dark": "다크"
+      },
+      "capture": "전후 캡처",
+      "captureFailed": "전후를 캡처하지 못했습니다: {message}",
+      "split": "Base와 Head 나눔",
+      "headShare": "Head {n, number}%",
+      "base": "Base",
+      "head": "Head",
+      "alt": "{side} {sha}, {width, number}×{height, number}, {theme}",
+      "changed": "픽셀 {share} 바뀜",
+      "noneChanged": "바뀐 픽셀 없음",
+      "sizesDiffer": "두 이미지의 크기가 달라 바뀐 픽셀 비율을 세지 않았습니다."
+    },
+    "hero": {
+      "open": "브리프 열기",
+      "newlyFailing": "새로 실패한 검사 {count, number}개"
+    }
+  },
   "GitHunks": {
     "reviewBasis": "검토 기준",
     "title": "변경 선택",

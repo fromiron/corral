@@ -78,6 +78,11 @@ vi.mock('../pages/changes/ReviewPage.tsx', () => ({
       {readFailureSaid ? ', said above' : ''}
     </p>
   ),
+  ProofBriefPanel: ({ shown }: { shown: boolean }) => (
+    <p data-testid="proof-brief-panel" data-shown={shown}>
+      proof brief
+    </p>
+  ),
 }));
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -177,14 +182,7 @@ const tabName = (item: HTMLElement) =>
 
 it('keeps commit, review and checkpoint drafts while moving between the sub-views', async () => {
   const view = await mount();
-  expect(view.tabs().map(tabName)).toEqual([
-    'Review.tabReview',
-    'Git.title',
-    'Checkpoints.tab',
-    'Checks.title',
-  ]);
-  // The Changes view opens on Review.
-  expect(view.selected()).toBe('Review.tabReview');
+  await view.choose('Review.tabReview');
   const draft = view.container.querySelector<HTMLTextAreaElement>('textarea');
   if (!draft) throw new Error('Missing review draft');
   draft.value = 'retain my review';
@@ -203,7 +201,7 @@ it('keeps commit, review and checkpoint drafts while moving between the sub-view
   name.value = 'retain my checkpoint name';
   await view.choose('Checks.title');
   expect(view.container.textContent).toContain('check records');
-  await view.choose('Git.title');
+  await view.choose('ProofBrief.tab');
   await view.choose('Review.tabReview');
 
   expect(view.container.querySelector('textarea')).toBe(draft);
@@ -218,6 +216,23 @@ it('keeps commit, review and checkpoint drafts while moving between the sub-view
   );
   await act(async () => prepare?.click());
   expect(view.selected()).toBe('Git.title');
+});
+
+it('opens on the Brief, ahead of Review, while the session has a worktree', async () => {
+  const view = await mount();
+  expect(view.tabs().map(tabName)).toEqual([
+    'ProofBrief.tab',
+    'Review.tabReview',
+    'Git.title',
+    'Checkpoints.tab',
+    'Checks.title',
+  ]);
+  expect(view.selected()).toBe('ProofBrief.tab');
+  const panel = view.container.querySelector('[data-testid="proof-brief-panel"]');
+  expect(panel?.getAttribute('data-shown')).toBe('true');
+  await view.choose('Git.title');
+  expect(panel?.isConnected).toBe(true);
+  expect(panel?.getAttribute('data-shown')).toBe('false');
 });
 
 it('opens an existing review address on the Review sub-view with its selection', async () => {
@@ -321,7 +336,7 @@ it('shows only the setup on Checkpoints while there is no worktree, and keeps th
   expect(view.selected()).toBe('Checkpoints.tab');
   expect(view.container.textContent).toContain('copy preparation');
   expect(checkpointForm()).toBeNull();
-  expect(view.tabs()).toHaveLength(4);
+  expect(view.tabs()).toHaveLength(5);
   await view.choose('Git.title');
   expect(view.container.querySelector('input[aria-label="commit message"]')).not.toBeNull();
   await view.choose('Checks.title');
@@ -333,7 +348,9 @@ it('shows the working copy setup once, whichever sub-view is open, while there i
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount();
   const setups = () => view.container.textContent?.split('copy preparation').length ?? 0;
+  // Without a worktree there is no brief to read, so the view opens on Review.
   expect(view.selected()).toBe('Review.tabReview');
+  expect(view.container.querySelector('[data-testid="proof-brief-panel"]')).toBeNull();
   expect(setups()).toBe(2);
   // The review has nothing to compare, so it does not show an empty state of its own.
   expect(view.container.querySelector('textarea')).toBeNull();

@@ -15,6 +15,7 @@ import {
 import { PanelRight, Pencil, Settings } from '@corral/react/icons';
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
+import { ProofBriefHero } from '../../pages/changes/ReviewPage.tsx';
 import { useServices } from '../../services.tsx';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
@@ -150,6 +151,7 @@ export function EntryCard({
         run={run}
         number={runs.findIndex((item) => item.runId === run.runId) + 1}
         nested
+        latest={runs.at(-1)?.runId === run.runId}
         artifactMetadataVersion={artifactMetadataVersion}
         onPanel={onPanel}
         endActions={
@@ -353,6 +355,7 @@ export function RunCard({
   number,
   artifactMetadataVersion,
   nested = false,
+  latest = false,
   onPanel,
   endActions,
 }: {
@@ -361,6 +364,7 @@ export function RunCard({
   number: number;
   artifactMetadataVersion: string;
   nested?: boolean;
+  latest?: boolean;
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: ReactNode;
@@ -421,6 +425,13 @@ export function RunCard({
       {/* Only a session with a working copy has changes to review (its checks are known). */}
       {ended && checks.known && run.sessionId ? (
         <RunChanges sessionId={run.sessionId} runId={run.runId} />
+      ) : null}
+      {ended && checks.known && run.sessionId && latest ? (
+        <ProofBriefHero
+          sessionId={run.sessionId}
+          settled={`${run.runId}\n${run.status}`}
+          onOpen={() => onPanel('changes')}
+        />
       ) : null}
     </section>
   );

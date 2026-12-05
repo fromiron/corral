@@ -34,6 +34,7 @@ vi.mock('./CheckpointPanel.tsx', () => ({ CheckpointPanel: () => null }));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
   ReviewContent: () => null,
   Checks: () => null,
+  ProofBriefPanel: () => null,
 }));
 
 const cleanups: (() => Promise<void>)[] = [];
