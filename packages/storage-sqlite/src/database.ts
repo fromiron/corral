@@ -855,6 +855,16 @@ DELETE FROM workspace_access WHERE owner_kind='user'
   AND owner_id IN (SELECT operation_id FROM workbench_operations WHERE kind='debug');
 DELETE FROM workbench_operations WHERE kind='debug';`,
   },
+  {
+    name: '0054_fork_branches',
+    sql: `CREATE TABLE IF NOT EXISTS fork_branches (
+  origin_run_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (origin_run_id, session_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id);`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

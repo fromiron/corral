@@ -652,7 +652,11 @@ export class HttpSseTransport implements RuntimeTransport {
     const body = (await response.json()) as Partial<StartRunResult> & { error?: ApiError };
     if (!body.receipt) throw await apiErrorFrom(response, body);
     this.recovery?.starts.confirmed(request.commandId);
-    return { runId: body.runId ?? null, receipt: body.receipt };
+    return {
+      runId: body.runId ?? null,
+      receipt: body.receipt,
+      ...(body.sessionId ? { sessionId: body.sessionId } : {}),
+    };
   }
 
   async sendCommand(command: RunCommand): Promise<Receipt> {

@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { InProcessTransport, waitForProjection } from '@corral/core';
 import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
 // docs/specs/features/sub-sessions.md over HTTP: opening from a Paddock, the start state, the
@@ -86,7 +86,7 @@ async function setup(agents: ConstructorParameters<typeof ScriptedAgentAdapter>[
   // The copies root holds one folder per binding; the fixture binds exactly one.
   const copy = (sessionId: string) =>
     join(root, 'copies', readdirSync(join(root, 'copies'))[0] ?? '', sessionId);
-  return { root, original, server, repository, workspaces, parent, open, parentMerge, copy };
+  return { root, original, server, repository, workspaces, parent, open, parentMerge, copy, call };
 }
 
 it('starts from the parent HEAD and its uncommitted files, leaving the parent as it was', async () => {
@@ -274,4 +274,211 @@ it('opens a sub-session of a sub-session, which merges into the middle one and k
     parentPaddock: true,
   });
   expect(git(s.copy(leaf), 'rev-parse', 'HEAD')).toBe(git(s.copy(middle), 'rev-parse', 'HEAD'));
+});
+
+// docs/specs/features/fork-and-breakpoints.md, 그때 파일로 포크, over HTTP with a git Paddock.
+describe('fork with the files from then', () => {
+  async function forkSetup() {
+    let copy = (_sessionId: string) => '';
+    let root = '';
+    let writing = true;
+    const s = await setup({
+      turns: 1,
+      beforeReply: async (_turn, input) => {
+        const folder =
+          input.sessionId && existsSync(join(root, 'copies')) ? copy(input.sessionId) : '';
+        if (!writing || !folder || !existsSync(folder)) return;
+        if (input.nodeId === 'a') writeFileSync(join(folder, 'notes.md'), 'from a\n');
+        if (input.nodeId === 'b') writeFileSync(join(folder, 'notes.md'), 'b changed it\n');
+      },
+    });
+    copy = s.copy;
+    root = s.root;
+    const definition = linearCorral(['a', 'b'], 'ab');
+    for (const role of definition.roles)
+      role.allowedWorkTools = ['write_artifact', 'list_files', 'read_file', 'write_file'];
+    const saved = await s.repository.save({ definition, expectedDefinitionRevision: null });
+    assert(saved.ok);
+    const transport = new InProcessTransport(s.server.coordinator);
+    const post = async (body: object) => {
+      const response = await s.call(`${s.server.url}/api/v1/runs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          schemaVersion: '0.1',
+          corralId: saved.record.corralId,
+          definitionRevision: saved.record.definitionRevision,
+          mode: 'mock',
+          ...body,
+        }),
+      });
+      return {
+        status: response.status,
+        body: (await response.json()) as {
+          runId: string | null;
+          sessionId?: string;
+          receipt: { error?: { code: string } };
+        },
+      };
+    };
+    const finished = (runId: string) =>
+      waitForProjection(transport, runId, (p) =>
+        ['succeeded', 'failed', 'cancelled'].includes(p.status),
+      );
+    const runIn = async (sessionId: string, commandId: string) => {
+      const started = await post({ commandId, sessionId });
+      expect(started.body.receipt.error ?? null).toBeNull();
+      const done = await finished(started.body.runId ?? '');
+      expect(done.status).toBe('succeeded');
+      return done;
+    };
+    const forkBody = (commandId: string, runId: string, sessionId = s.parent) => ({
+      commandId,
+      sessionId,
+      forkFrom: { runId, nodeId: 'b', files: 'step_start', title: '실행 #1 · b에서 다시' },
+    });
+    const children = async () =>
+      (await s.repository.listSessions('default')).filter((x) => x.parentSessionId === s.parent);
+    return {
+      ...s,
+      transport,
+      post,
+      finished,
+      runIn,
+      forkBody,
+      children,
+      stopWriting: () => {
+        writing = false;
+      },
+    };
+  }
+
+  it('opens a branch conversation with the files the step started with and starts the run there', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    s.stopWriting();
+    const p = s.copy(s.parent);
+    expect(readFileSync(join(p, 'notes.md'), 'utf8')).toBe('b changed it\n');
+    const [bExecution] = origin.nodeExecutions.b ?? [];
+    const start = origin.executions[bExecution ?? '']?.start;
+    expect(start?.files).not.toBeNull();
+    const received = start?.inputs[0]?.artifactVersionIds ?? [];
+    expect(received).toHaveLength(1);
+    const originSeq = s.server.coordinator.findSnapshot(origin.runId)?.projection.lastSeq;
+    const originStatus = git(p, 'status', '--porcelain');
+    const originHead = git(p, 'rev-parse', 'HEAD');
+
+    const forked = await s.post(s.forkBody('fork_1', origin.runId));
+    expect(forked.status, JSON.stringify(forked.body)).toBe(201);
+    const sessionId = forked.body.sessionId ?? '';
+    const runId = forked.body.runId ?? '';
+    expect(sessionId).toMatch(/^session_sub_/);
+    expect(await s.repository.getSession(sessionId)).toMatchObject({
+      parentSessionId: s.parent,
+      title: '실행 #1 · b에서 다시',
+    });
+    const c = s.copy(sessionId);
+    expect(readFileSync(join(c, 'notes.md'), 'utf8')).toBe('from a\n');
+    expect(git(c, 'rev-parse', 'HEAD')).toBe(start?.files?.head);
+    expect(git(c, 'symbolic-ref', '--short', 'HEAD')).toMatch(/^corral\//);
+
+    const done = await s.finished(runId);
+    expect(done.status).toBe('succeeded');
+    expect(s.server.coordinator.listRuns().find((r) => r.runId === runId)?.sessionId).toBe(
+      sessionId,
+    );
+    expect(done.nodeExecutions.a).toBeUndefined();
+    expect(done.forkedFrom).toMatchObject({
+      runId: origin.runId,
+      nodeId: 'b',
+      files: { checkpointId: start?.files?.checkpointId, tree: start?.files?.tree },
+    });
+    const [copy] = done.forkedFrom?.carried[0]?.artifactVersionIds ?? [];
+    expect(copy).not.toBe(received[0]);
+    expect(s.server.coordinator.getArtifactText(runId, copy ?? '')).toBe(
+      s.server.coordinator.getArtifactText(origin.runId, received[0] ?? ''),
+    );
+
+    expect(s.server.coordinator.findSnapshot(origin.runId)?.projection.lastSeq).toBe(originSeq);
+    expect(readFileSync(join(p, 'notes.md'), 'utf8')).toBe('b changed it\n');
+    expect(git(p, 'status', '--porcelain')).toBe(originStatus);
+    expect(git(p, 'rev-parse', 'HEAD')).toBe(originHead);
+  });
+
+  it('a retry after the run did not start resumes the same branch conversation and starts one run', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    const lost = vi.spyOn(s.server.coordinator, 'startRun').mockImplementationOnce(() => {
+      throw new Error('the response was lost');
+    });
+    const first = await s.post(s.forkBody('fork_lost', origin.runId));
+    expect(first.status).toBe(500);
+    lost.mockRestore();
+    expect(await s.children()).toHaveLength(1);
+
+    const retried = await s.post(s.forkBody('fork_lost', origin.runId));
+    expect(retried.status, JSON.stringify(retried.body)).toBe(201);
+    const [child] = await s.children();
+    expect(retried.body.sessionId).toBe(child?.sessionId);
+    const again = await s.post(s.forkBody('fork_lost', origin.runId));
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ runId: retried.body.runId, sessionId: child?.sessionId });
+    expect(await s.children()).toHaveLength(1);
+    expect(
+      s.server.coordinator.listRuns().filter((r) => r.sessionId === child?.sessionId),
+    ).toHaveLength(1);
+  });
+
+  it('refuses a run without file records and a record whose ref no longer resolves, creating nothing', async () => {
+    const s = await forkSetup();
+    const bare = await s.runIn(s.parent, 'bare_run');
+    const noRecord = await s.post(s.forkBody('fork_bare', bare.runId));
+    expect(noRecord.status).toBe(404);
+    expect(noRecord.body.receipt.error?.code).toBe('TARGET_NOT_FOUND');
+
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    const [b] = origin.nodeExecutions.b ?? [];
+    const checkpointId = origin.executions[b ?? '']?.start?.files?.checkpointId ?? '';
+    const ref = `refs/corral/${s.parent}/checkpoints/${createHash('sha256').update(checkpointId).digest('hex')}`;
+    git(s.copy(s.parent), 'update-ref', '-d', ref);
+    const pruned = await s.post(s.forkBody('fork_pruned', origin.runId));
+    expect(pruned.status).toBe(404);
+    expect(pruned.body.receipt.error?.code).toBe('TARGET_NOT_FOUND');
+    expect(await s.children()).toEqual([]);
+    expect(s.server.coordinator.listRuns()).toHaveLength(2);
+  });
+
+  it('keeps the origin bodies while its branch conversation exists, and releases them after it is deleted', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    s.stopWriting();
+    const [b] = origin.nodeExecutions.b ?? [];
+    const kept = [
+      ...(origin.executions[b ?? '']?.start?.inputs[0]?.artifactVersionIds ?? []),
+      ...(origin.output?.artifactVersionIds ?? []),
+    ];
+    expect(kept.length).toBe(2);
+    const forked = await s.post(s.forkBody('fork_keep', origin.runId));
+    const sessionId = forked.body.sessionId ?? '';
+    await s.finished(forked.body.runId ?? '');
+    const bodies = () => kept.map((id) => s.server.coordinator.getArtifactText(origin.runId, id));
+
+    await s.runIn(s.parent, 'later_1');
+    expect(bodies().every((text) => typeof text === 'string' && text.length > 0)).toBe(true);
+
+    const session = await s.repository.getSession(sessionId);
+    const preview = await s.repository.deletionPreview(sessionId);
+    await s.repository.deleteSession(sessionId, {
+      expectedRevision: session?.revision ?? 0,
+      ...(preview.workingCopy ? { copyGeneration: preview.workingCopy.copyGeneration } : {}),
+    });
+    expect(await s.repository.getSession(sessionId)).toBeNull();
+    expect(bodies().every((text) => typeof text === 'string')).toBe(true);
+    await s.runIn(s.parent, 'later_2');
+    expect(bodies()).toEqual([null, null]);
+  });
 });

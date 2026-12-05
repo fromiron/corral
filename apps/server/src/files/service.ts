@@ -2603,6 +2603,7 @@ export class WorkspaceService implements FileTools {
         if (
           checkpoint.pinned ||
           checkpoint.kind === 'runtime' ||
+          checkpoint.kind === 'step_start' ||
           referenced.has(checkpoint.checkpointId) ||
           Date.parse(checkpoint.createdAt) >= cutoff
         )
@@ -6359,7 +6360,12 @@ export class WorkspaceService implements FileTools {
     });
   }
 
-  async branchFromCopy(parentId: string, sessionId: string, branchTitle: string): Promise<string> {
+  async branchFromCopy(
+    parentId: string,
+    sessionId: string,
+    branchTitle: string,
+    from?: { head: string; tree: string },
+  ): Promise<string> {
     const checkpointId = `sub_${sessionId}`;
     const session = this.db
       .prepare('SELECT project_id FROM work_sessions WHERE id=?')
@@ -6374,6 +6380,7 @@ export class WorkspaceService implements FileTools {
     const started = this.subSessionStart(sessionId);
     if (started && this.worktree(sessionId)?.base_tree === started) return started;
     if (started) return this.seedCopy(sessionId, { ...seed, head: '', tree: started });
+    if (from) return this.seedCopy(sessionId, { ...seed, head: from.head, tree: from.tree });
     const parent = this.worktree(parentId);
     if (!parent)
       throw new WorkspaceError('CAPABILITY_DENIED', 'the parent session has no working copy');
@@ -6555,6 +6562,56 @@ export class WorkspaceService implements FileTools {
       if (!checkpoint.tree || !checkpoint.manifestHash) throw new Error('runtime files incomplete');
       return { checkpointId, manifestHash: checkpoint.manifestHash, tree: checkpoint.tree };
     });
+  }
+
+  async captureStepStart(
+    runId: string,
+    checkpointId: string,
+  ): Promise<import('@corral/contracts').StepStart['files']> {
+    const found = this.worktreeOfRun(runId);
+    if (!found) return null;
+    const row = await this.checkpointTarget(found.sessionId, 'working_copy');
+    return this.lease(row.worktree_path, async () => {
+      const checkpoint = await this.checkpointAt(row, {
+        checkpointId,
+        runId,
+        label: 'Step start',
+        kind: 'step_start',
+        pinned: true,
+        ...(this.runAccess.get(runId)?.writer === 0
+          ? { tree: this.runAccess.get(runId)?.tree ?? undefined }
+          : {}),
+      });
+      if (!checkpoint.tree || !checkpoint.manifestHash) throw new Error('step files incomplete');
+      const head = await gitText(row.worktree_path, ['rev-parse', '--verify', 'HEAD^{commit}']);
+      return { checkpointId, manifestHash: checkpoint.manifestHash, tree: checkpoint.tree, head };
+    });
+  }
+
+  async stepStartResolves(
+    sessionId: string,
+    files: NonNullable<import('@corral/contracts').StepStart['files']>,
+  ): Promise<boolean> {
+    const row = this.worktree(sessionId);
+    const checkpoint = this.checkpoints(sessionId).find(
+      (item) => item.checkpointId === files.checkpointId,
+    );
+    if (
+      !row ||
+      !existsSync(row.worktree_path) ||
+      checkpoint?.kind !== 'step_start' ||
+      checkpoint.state !== 'ready' ||
+      checkpoint.tree !== files.tree ||
+      checkpoint.manifestHash !== files.manifestHash
+    )
+      return false;
+    const pinned = await gitText(row.worktree_path, [
+      'rev-parse',
+      '--verify',
+      '-q',
+      `${this.checkpointRef(sessionId, files.checkpointId)}^{tree}`,
+    ]).catch(() => '');
+    return pinned === files.tree;
   }
 
   async verifyRuntimeFiles(
