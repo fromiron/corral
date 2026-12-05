@@ -13,7 +13,7 @@
 </p>
 
 > [!WARNING]
-> **Alpha.** The latest release, `0.0.1-alpha.1`, predates most of the workflow below: blind meeting rounds and the board, the Crew plan, `Accept edits & checks`, round forks, the Brief, interactive previews and replay. [Build from source](#build-from-source) to try them. Builds are unsigned, have no auto-update, and a later alpha may store data in a way an earlier one cannot read.
+> **Alpha.** The latest release, `0.0.1-alpha.1`, predates most of the workflow below: blind meeting rounds and the board, the Crew plan, `Accept edits & checks`, round forks, the Brief, harness proposals, shared config, external agents, interactive previews and replay. [Build from source](#build-from-source) to try them. Releases ship without an update feed and without a publisher signature (a macOS build is signed only when the release owner supplies Apple credentials). A later alpha may store data in a way an earlier one cannot read.
 
 ## How Corral works
 
@@ -42,7 +42,7 @@ One change moves through five steps. Each step keeps a link to the one before it
 - **Build and break across providers.** Each role can run on a model from a different provider. The **Build and break** template builds the change, has another role try it in a browser preview the way a user would, and lets a third judge from what the preview showed, for up to three rounds.
 - **Steer with [Reins](#terms).** The run record shows each step, tool call and model request as it happens. Pause, resume or **Stop the run**, cancel or restart one step, and send a message that **Join**s the current step, **Interrupt**s it, or waits as the **Next request**. A breakpoint stops a run before a step so you can read its input and change its settings.
 - **Fork from the past.** On a finished Crew run, **Run again from here** on a step, or **Fork from Round *n* (files from then)** on a loop round, opens a sub-session with the files of that moment. The original stays as it was, and the two runs can be compared side by side.
-- **Outside reviewers.** A server option binds a review or challenge role to Codex through the Agent Client Protocol. The role reads a read-only snapshot of pinned files, isolated with bubblewrap on Linux, and Corral marks its model requests as an *External agent unobserved area*.
+- **External agents.** **Settings → Models**, on the **Connections** tab, lists agents that speak the Agent Client Protocol: the Codex ACP, Claude Code ACP and Antigravity ACP presets, or a command of your own. **Check** starts the agent once in a bubblewrap sandbox on Linux and reads only its handshake, with no sign-in, session or prompt. A role's **Run by** setting in the team editor hands a review role to a ready agent: it reads a fixed, read-only snapshot of the files, and Corral marks its model requests as an *External agent unobserved area*. Writing through Corral needs a write check the host has verified for that agent version, and no host in this repository provides one yet, so external agents stay read-only.
 
 ![The flow graph of the Feature template](docs/assets/readme/flow-graph.en.png)
 
@@ -57,7 +57,14 @@ The **Brief** in the **Changes** tab is laid out to be read in about a minute. I
 
 Every block says where it came from: **Observed · `<sha>`** for a record Corral checked against that tree, **Stale** when the files changed since, and **Agent summary** for a model's own account.
 
+**Copy link to Brief**, in the **Changes** tab's menu, copies a link to `/review/<session>`: a narrow page that holds only the Brief, for reading it in a small window.
+
 A pull request opened through your signed-in GitHub CLI (`gh`) carries sections the server writes from its records, not from a model: `## Testing` from the checks recorded for the head commit, `## Decision` from the adopted meeting decision when the work came from one, and `## Proof Brief` for the head and merge-base trees. Before opening, the server compares the head on GitHub with your commit, refuses a pull request whose remote head moved, and marks what it could not confirm as Stale.
+
+What a run taught can go back into the harness without a model call:
+
+- **Propose an update.** **Propose an update from this instruction** on a delivered Reins instruction, **Propose an update from these findings** on a criterion in the Brief, and **Propose this change for *role*** where two compared runs differ in that role's instructions each draft an edit and show it as a diff you can change. It can go to the worktree's `AGENTS.md` or a shared skill's `.corral/skills/<name>/SKILL.md`, or become a new version of a Library skill or a new revision of a saved Crew. Runs already started keep what they used.
+- **Keep the case.** **Save as regression eval**, beside the same instruction and findings, writes what went wrong and when it passes to `.corral/evals/<id>.json` in the worktree, marked *not run*. Saving it runs nothing.
 
 ### 5. Share a replay and preview generated pages safely
 
@@ -70,6 +77,7 @@ A pull request opened through your signed-in GitHub CLI (`gh`) carries sections 
 - **Start with a request.** A conversation needs no team, template or folder first. Leave it on Auto, or choose a Crew when the work calls for a team.
 - **Compose Crews.** A Crew opens in Team composition, a list of who does what and whose result each step takes. Draft one with AI from a goal, or start from templates for feature work, bug fixes, refactoring, performance, build and break, adversarial review, technical decisions and research.
 - **Keep the tools beside the conversation.** A side panel holds a browser tab you can annotate, open files, changes and results, with a terminal in the bottom dock.
+- **Share setup through the repository.** A project's `.corral/` folder can hold Crews (`crews/*.json`), skills (`skills/<name>/SKILL.md`), checks (`checks.json`) and visual scenarios (`scenarios.json`). Nothing loads until you choose **Review and trust** in the project's **Folders & tools** settings, read each definition and command, and trust that exact version. Trusting runs nothing: each check or scenario still needs its own launch trust, and a later change to the folder asks for a new review. From a checkout, `pnpm corral config inspect <dir>` inspects the folder, `pnpm corral verify <dir> --list` lists its checks, `pnpm corral verify <dir> --check <id> --trust-hash <hash>` runs one only when the hash matches the folder, `pnpm corral proof <run-id> --db <path>` prints a run's recorded proof, and `pnpm corral eval list <dir>` lists saved regression evals.
 - **Bring your own models.** Sign in with a subscription (ChatGPT, Claude, GitHub Copilot and others), enter an API key, or use an OpenAI-compatible endpoint such as Ollama, LM Studio or OpenRouter. Credentials stay in your user configuration folder, outside the workspace.
 
 ## Terms
@@ -95,7 +103,7 @@ Download from [Releases](https://github.com/fromiron/corral/releases). The curre
 | Windows x64 | `Corral-<version>-x64-portable.exe` | Runs without installing. It unpacks itself on every launch, so it starts more slowly than the installed app |
 | Linux x64 | `Corral-<version>-x86_64.AppImage` | A single file; nothing to install |
 
-There is no macOS release yet. `SHA256SUMS.txt` in each release lists the checksum of every file.
+There is no macOS release yet. The release workflow now also builds `Corral-<version>-arm64.dmg` and `Corral-<version>-arm64.zip` for Apple Silicon on GitHub's macOS runners, so releases after `0.0.1-alpha.1` will carry them. Without the release owner's Apple Developer ID and notarization credentials they are signed ad hoc only, and Gatekeeper may block them; the release notes say which applies. They have not yet been tried on an Apple Silicon Mac outside CI. `SHA256SUMS.txt` in each release lists the checksum of every file.
 
 **Windows.** The builds are unsigned, so SmartScreen shows "Windows protected your PC". Choose **More info**, then **Run anyway**.
 
@@ -123,12 +131,12 @@ The [quickstart](docs/guides/quickstart.md) walks through each step, from a meet
 
 ## Known limits
 
-- Release builds are Windows x64 and Linux x64. macOS (x64 and arm64) and arm64 Windows and Linux can be packaged from source on that system but are untested; nothing is signed or notarized.
-- There is no update feed; download new versions from Releases.
+- Release builds are Windows x64 and Linux x64, joined by macOS arm64 from the release after `0.0.1-alpha.1`. macOS x64 and arm64 Windows and Linux can be packaged from source on that system but are untested. Windows and Linux builds are unsigned; macOS builds are Developer ID signed and notarized only when the release owner supplies those credentials.
+- Releases have no update feed; download new versions from Releases. The desktop app can check for updates only when a release owner builds it against their own HTTPS feed and publishes its update manifests, as the [desktop guide](apps/desktop/README.md) and the [release guide](docs/guides/release.md) describe.
 - Data stored by one alpha may not open in the next.
 - Pull requests work only with repositories on github.com, through the GitHub CLI (`gh`).
 - Meeting participants read code only in a linked and trusted folder.
-- The Codex reviewer through the Agent Client Protocol needs Linux with bubblewrap, and only a host that sets the server option offers it; the desktop app and `pnpm serve` do not set it yet.
+- External agents need Linux with bubblewrap. They run with no network and an empty home folder, so an agent that calls a hosted model or needs its own sign-in cannot answer from there yet. The Codex reviewer server option, the one path that gives an agent network access, is not set by the desktop app or `pnpm serve`.
 - Interactive previews run only in the desktop app, where the isolated window can start.
 - Most specs under `docs/specs`, and the testing, release and evaluation guides, are written in Korean.
 
@@ -177,7 +185,8 @@ Corral is developed spec-first: [`docs/specs`](docs/specs/README.md) is the sour
 | How do meetings, the board and the Crew plan work? | [Meeting whiteboard and plan](docs/specs/features/meeting-whiteboard-plan.md), [Criteria links](docs/specs/features/criteria-links.md) |
 | What does a run allow, and how is it steered or forked? | [Execution and safety](docs/specs/execution-and-safety.md), [Reins](docs/specs/features/reins.md), [Fork and breakpoints](docs/specs/features/fork-and-breakpoints.md) |
 | What does the Brief show, and what goes into a pull request? | [Proof Brief](docs/specs/features/proof-brief.md), [Pull requests](docs/specs/features/pull-requests.md) |
-| How are outside reviewers, interactive previews and replays isolated? | [ACP adapter](docs/specs/features/acp-adapter.md), [Interactive canvas](docs/specs/features/interactive-canvas.md), [Demo and release](docs/specs/features/demo-release.md) |
+| How are external agents, interactive previews and replays isolated? | [ACP adapter](docs/specs/features/acp-adapter.md), [Interactive canvas](docs/specs/features/interactive-canvas.md), [Demo and release](docs/specs/features/demo-release.md) |
+| How do shared config, harness proposals and regression evals work? | [Shared configuration](docs/specs/features/repo-config.md), [Harness proposals](docs/specs/features/harness-diff.md) |
 | Who owns state, execution and permissions? | [Architecture](docs/specs/architecture.md), [Harness contract](docs/specs/harness-contract.md) |
 | How do models, reasoning, Skills and the API work? | [Models and resources](docs/specs/models-and-resources.md), [API](docs/specs/api.md) |
 | How are models connected, releases made and quality evaluated? | [guides](docs/guides/) |

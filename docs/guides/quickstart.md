@@ -1,6 +1,6 @@
 # Quickstart
 
-This guide follows one change through Corral: connect a model, set up a worktree, decide in a meeting, hand the decision to a Crew, steer the run, read its Brief and open a pull request. Install Corral first: [Download](../../README.md#download) lists the builds, and [Build from source](../../README.md#build-from-source) covers running it from a checkout. The current release, `0.0.1-alpha.1`, predates the blind rounds, whiteboard, Crew plan, `Accept edits & checks`, round forks, Brief and replay used below, so build from source to follow every step. The words Crew, Worktree, Reins and Brief are explained in the [README](../../README.md#terms).
+This guide follows one change through Corral: connect a model, set up a worktree, decide in a meeting, hand the decision to a Crew, steer the run, read its Brief and open a pull request. Install Corral first: [Download](../../README.md#download) lists the builds, and [Build from source](../../README.md#build-from-source) covers running it from a checkout. The current release, `0.0.1-alpha.1`, predates the blind rounds, whiteboard, Crew plan, `Accept edits & checks`, round forks, Brief, shared config, harness proposals and replay used below, so build from source to follow every step. The words Crew, Worktree, Reins and Brief are explained in the [README](../../README.md#terms).
 
 ## 1. Connect a model
 
@@ -9,6 +9,8 @@ This guide follows one change through Corral: connect a model, set up a worktree
 3. Sign in with a subscription, enter an API key, or add an OpenAI-compatible endpoint.
 
 [Model connections](models.md) explains each method and where credentials are stored. A meeting works best with models from more than one provider, so connect two if you can.
+
+The same tab lists **External agents**, such as Codex ACP, that speak the Agent Client Protocol. **Add external agent** registers one and checks it without a model request. They run only on Linux with bubblewrap, without network access, and stay read-only; the [README](../../README.md#known-limits) lists what that rules out.
 
 ## 2. Start a conversation
 
@@ -26,6 +28,8 @@ Corral's file tools change files only in a worktree. Without one, the agent can 
 4. **Make the worktree.** Choose **Make a worktree from** *commit*. The worktree starts from that commit; uncommitted changes in the source folder are not included. Once the folder is linked and trusted, sending a request with **Where the run works** on **Worktree** also makes it for you.
 
 A folder that is not a Git repository can still be linked and trusted, so a conversation can read it and run commands, but it cannot hold a worktree.
+
+If the repository has a `.corral/` folder, the same **Folders & tools** settings show it under **Shared config**. Choose **Review and trust**, read the Crews, skills, checks and scenarios it declares and the commands they run, then choose **Trust this version**. Trusting runs nothing: each check or scenario still needs its own launch trust, and a later change to the folder asks for a new review.
 
 ## 4. Decide in a meeting
 
@@ -49,7 +53,7 @@ A conversation with completion criteria shows the same **Crew plan** as a panel 
 
 While a run is going, open the activity bar above the message box to reach its Reins: pause, resume or **Stop the run**. A message you send while a step is running can **Join** that step, **Interrupt** it, or wait as the **Next request**. A step with a breakpoint stops before it starts; read its input, change its settings if needed, and continue.
 
-When a finished Crew run went wrong partway, choose **Run again from here** on a step, or **Fork from Round *n* (files from then)** on a loop round. Corral opens a sub-session with the files of that moment and leaves the original as it was, so you can compare the two.
+When a finished Crew run went wrong partway, choose **Run again from here** on a step, or **Fork from Round *n* (files from then)** on a loop round. Corral opens a sub-session with the files of that moment and leaves the original as it was, so you can compare the two. When the comparison shows that a role's instructions changed, **Propose this change for *role*** drafts that role's new instructions as a harness change, with no model call.
 
 ## 7. Read the Brief
 
@@ -60,6 +64,10 @@ When a run settles, the conversation shows the latest review verdict and any new
 - **Visual comparison** needs a visual scenario registered for the project; without one, it says so. **Capture pair** starts Base and Head in disposable copies and captures both in a real browser; compare them with **Curtain**, **Side by side** or **Pixel diff**.
 
 Each block shows its source: **Observed** with the tree it was checked against, **Stale** if the files changed since, or **Agent summary** for a model's own account.
+
+To read the Brief alone in a narrow window, choose **Copy link to Brief** from the **Changes** tab's menu and open the link.
+
+On a criterion's findings, **Propose an update from these findings** drafts a harness change with no model call and shows it as a diff: to the worktree's `AGENTS.md` or a shared skill's file, or as a new version of a Library skill or a saved Crew. **Save as regression eval** keeps the case in the worktree's `.corral/evals/` folder, marked *not run*. A delivered Reins instruction offers the same two actions.
 
 ## 8. Keep the changes and open a pull request
 
