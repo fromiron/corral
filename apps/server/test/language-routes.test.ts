@@ -142,40 +142,6 @@ it('workbench HTTP endpoints preserve the managed-copy boundary', async () => {
     `${server.url}/api/v1/sessions/${sessionId}/worktree/edit-operations/apply_http`,
   );
   expect(await receipt.json()).toMatchObject({ operationId: 'apply_http', state: 'succeeded' });
-  const debug = `${server.url}/api/v1/sessions/${sessionId}/worktree/debug`;
-  const debugState = await call(debug);
-  expect(debugState.status).toBe(200);
-  expect(await debugState.json()).toMatchObject({
-    target: state.target,
-    configurations: [],
-    session: null,
-  });
-  expect((await fetch(debug)).status).toBe(401);
-  expect(
-    (
-      await post(`${debug}/inspect`, {
-        target: { ...state.target, sessionId: 'foreign' },
-        configId: 'node',
-      })
-    ).status,
-  ).toBe(400);
-  expect(
-    (
-      await post(`${debug}/inspect`, {
-        target: { ...state.target, hostId: 'foreign' },
-        configId: 'node',
-      })
-    ).status,
-  ).toBe(409);
-  expect(
-    (
-      await post(`${debug}/start`, {
-        target: state.target,
-        processId: 1,
-        url: 'http://localhost:9222',
-      })
-    ).status,
-  ).toBe(400);
   const deployments = `${server.url}/api/v1/sessions/${sessionId}/worktree/deployments`;
   const listing = await call(deployments);
   expect(listing.status).toBe(200);

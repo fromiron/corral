@@ -25,7 +25,7 @@ This is the standard that makes screen text, file names and panel names call one
 | The panel tab that opens one file | 문서 탭 | panel `document` | 파일 탭 (in this sense), 창 |
 | The panel tab that edits a saved team's graph | 팀 그래프 탭 (the tab's name is the team's name) | panel `graph` | 도킹 탭, 설계 창 |
 | The place beside a conversation that opens and closes tabs one at a time | Panel / 패널 | address `panel`, [Session panel](features/session-panel.md) | 창, 도구 패널 |
-| The place below the conversation and panel that opens terminal and debug tabs | Bottom dock / 하단 도크 (the place and the button in the top bar), Toggle bottom dock / 하단 도크 여닫기 (command palette), Move to bottom dock / 하단 도크로 옮기기 · Move to panel / 패널로 옮기기 (the terminal's ⋯ menu) | no address, shortcut `view.dock`, [Session panel](features/session-panel.md#하단-도크) | 패널, 창, 터미널 창, 터미널 버튼 |
+| The place below the conversation and panel that opens terminal tabs | Bottom dock / 하단 도크 (the place and the button in the top bar), Toggle bottom dock / 하단 도크 여닫기 (command palette), Move to bottom dock / 하단 도크로 옮기기 · Move to panel / 패널로 옮기기 (the terminal's ⋯ menu) | no address, shortcut `view.dock`, [Session panel](features/session-panel.md#하단-도크) | 패널, 창, 터미널 창, 터미널 버튼 |
 | The collection of items that need a response | Needs you / 확인 필요 | `inbox` | 알림 |
 | The state of a run waiting for a person's answer | Waiting for you / 응답 대기 | run status `awaiting_user` | 결정 대기, Response needed / 응답 필요, Waiting for your answer / 답변을 기다리고 있습니다, 내 답변 대기, 답을 기다리는 중, 사용자를 기다리는 중 |
 | The action that goes to answer that state | Respond / 응답하기 | conversation notice, run record header, Needs you | Check now / 확인하기, Go to the request / 요청으로 이동 |

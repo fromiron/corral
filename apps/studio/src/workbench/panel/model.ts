@@ -8,7 +8,6 @@
 //   `via: 'history'`) → `enter`, with the address and the conversation's memory;
 // - an opening way ("여는 길", the run picker, "현재 실행 보기", a result chosen in 결과, a link
 //   inside one tab to another) → `open` with `from: 'way'`; the "+" list → `open` `from: 'plus'`;
-//   a stack frame chosen in the debugger → `open` `from: 'debugger'`;
 // - a tab chosen or closed in the strip (close, middle button, Delete) → `select` / `close`;
 // - the toggle button, its palette item and shortcut → `toggle`; the maximize button →
 //   `maximize`; Escape or the dimmed conversation under a drawer → `closeDrawer`;
@@ -185,7 +184,7 @@ export type PanelEvent =
   | {
       readonly type: 'open';
       readonly target: PanelTarget;
-      readonly from: 'way' | 'plus' | 'debugger';
+      readonly from: 'way' | 'plus';
     }
   | { readonly type: 'select'; readonly key: TabKey }
   | { readonly type: 'close'; readonly key: TabKey }
@@ -302,12 +301,6 @@ function byOpening(presentation: Presentation, room: boolean): Presentation {
   return presentation;
 }
 
-// The debugger opening a document: never a drawer, which would cover the dock it steps in.
-function byDebugger(presentation: Presentation, room: boolean): Presentation {
-  if (presentation === 'closed') return room ? 'beside' : 'closed';
-  return presentation;
-}
-
 function byRoom(presentation: Presentation, room: boolean): Presentation {
   if (!room) return presentation === 'beside' ? 'withdrawn' : presentation;
   return presentation === 'drawer' || presentation === 'withdrawn' ? 'beside' : presentation;
@@ -380,7 +373,7 @@ const canOpenMore = (ctx: PanelContext) =>
 
 /**
  * The panel tab an address names. A terminal's tab only when the panel holds it: otherwise the
- * terminal is the bottom dock's to open (as `debug` always is), and the panel stays as it is.
+ * terminal is the bottom dock's to open, and the panel stays as it is.
  */
 function addressTab(state: PanelState, target: PanelTarget, ctx: PanelContext): PanelTab | null {
   if (PANEL_TAB_OF[target.panel] === 'browser') return browserTab(state, target, ctx);
@@ -747,11 +740,7 @@ function step(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelSta
         PANEL_TAB_OF[event.target.panel] === 'browser'
           ? browserTab(state, event.target, ctx)
           : targetTab(event.target, ctx.runIds);
-      const presentation =
-        event.from === 'debugger'
-          ? byDebugger(state.presentation, ctx.room)
-          : byOpening(state.presentation, ctx.room);
-      return tab ? opened(state, tab, presentation) : state;
+      return tab ? opened(state, tab, byOpening(state.presentation, ctx.room)) : state;
     }
     case 'select':
       return hasTab(state, event.key) && state.selected !== event.key
@@ -940,8 +929,7 @@ function historyOf(
   ctx: PanelContext,
 ): PanelResult['history'] {
   // Opening or selecting from outside the tab strip adds an entry, even for the tab already
-  // selected: the way may point at something inside it. The frame skips an identical write. The
-  // debugger's frames only rewrite the address: Back goes past them at once.
+  // selected: the way may point at something inside it. The frame skips an identical write.
   if (event.type === 'open' && event.from === 'way') {
     // A new browser tab or a lease's tab has no ID before it opens: an entry when one opened.
     if (PANEL_TAB_OF[event.target.panel] === 'browser') return next === previous ? null : 'push';

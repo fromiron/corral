@@ -71,14 +71,11 @@ describe("opening a terminal's tab in the panel", () => {
     expect(state.selected).toBe('terminal:term_1');
   });
 
-  it('opens nothing for panel=terminal without an ID, or for panel=debug: both belong elsewhere', () => {
+  it('opens nothing for panel=terminal without an ID', () => {
     const start = panel({ tabs: [files], selected: 'files', presentation: 'closed' });
-    for (const target of [{ panel: 'terminal' }, { panel: 'debug' }] as const) {
-      const result = reducePanel(start, way(target), withPaddock());
-      expect(result.state).toBe(start);
-      expect(result.history).toBeNull();
-    }
-    expect(targetTab({ panel: 'debug' }, [])).toBeNull();
+    const result = reducePanel(start, way({ panel: 'terminal' }), withPaddock());
+    expect(result.state).toBe(start);
+    expect(result.history).toBeNull();
     expect(targetTab({ panel: 'terminal' }, [])).toBeNull();
   });
 });
@@ -114,7 +111,6 @@ describe('an address that names a terminal', () => {
   it.each([
     ['a terminal the panel has no tab for', { panel: 'terminal', terminal: 'term_2' }],
     ['no terminal ID', { panel: 'terminal' }],
-    ['the debugger', { panel: 'debug' }],
   ] as const)(
     'entering with %s restores the panel as remembered, as if the address had neither',
     (_case, search) => {
@@ -157,11 +153,13 @@ describe('an address that names a terminal', () => {
 
   it('Back or Forward to it changes nothing the panel has no tab for', () => {
     const start = panel({ tabs: [files], selected: 'files', presentation: 'beside' });
-    for (const search of [{ panel: 'terminal', terminal: 'term_1' }, { panel: 'debug' }] as const) {
-      const result = reducePanel(start, { type: 'history', search }, withPaddock());
-      expect(result.state).toBe(start);
-      expect(result.address).toEqual({ panel: 'files' });
-    }
+    const result = reducePanel(
+      start,
+      { type: 'history', search: { panel: 'terminal', terminal: 'term_1' } },
+      withPaddock(),
+    );
+    expect(result.state).toBe(start);
+    expect(result.address).toEqual({ panel: 'files' });
   });
 
   it("a selected terminal tab writes its own ID and drops another tab's", () => {

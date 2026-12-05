@@ -23,7 +23,7 @@ const missing = (error: unknown) =>
     (error as NodeJS.ErrnoException).code ?? '',
   );
 
-export async function fileHash(path: string, maxBytes = 256 * 1024 * 1024) {
+async function fileHash(path: string, maxBytes = 256 * 1024 * 1024) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = await handle.stat();
@@ -44,7 +44,7 @@ export async function fileHash(path: string, maxBytes = 256 * 1024 * 1024) {
   }
 }
 
-export async function executablePath(command: string, root: string) {
+async function executablePath(command: string, root: string) {
   const candidates =
     command.includes('/') || command.includes('\\') || isAbsolute(command)
       ? [resolve(root, command)]

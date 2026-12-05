@@ -3,16 +3,6 @@ import type {
   CheckpointRestorePlan,
   ContentSearch,
   ContentSearchResult,
-  DebugBreakpoints,
-  DebugCommand,
-  DebugCommandResult,
-  DebugInspect,
-  DebugInspection,
-  DebugQuery,
-  DebugQueryResult,
-  DebugSession,
-  DebugStart,
-  DebugState,
   DeploymentAction,
   DeploymentInspect,
   DeploymentList,
@@ -106,19 +96,6 @@ export type {
   ContentSearch,
   ContentSearchMatch,
   ContentSearchResult,
-  DebugBreakpoint,
-  DebugBreakpoints,
-  DebugCommand,
-  DebugCommandResult,
-  DebugInspect,
-  DebugInspection,
-  DebugQuery,
-  DebugQueryResult,
-  DebugScope,
-  DebugSession,
-  DebugSource,
-  DebugStart,
-  DebugState,
   DeploymentAction,
   DeploymentInspect,
   DeploymentList,
@@ -2965,53 +2942,6 @@ export class WorkspacesApi {
       `/sessions/${encodeURIComponent(sessionId)}/worktree/git/advanced-operations/${encodeURIComponent(operationId)}/cancel`,
       'POST',
       {},
-    );
-  }
-  debugState(sessionId: string): Promise<DebugState> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree/debug`);
-  }
-  inspectDebug(sessionId: string, input: DebugInspect): Promise<DebugInspection> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/inspect`,
-      'POST',
-      input,
-    );
-  }
-  startDebug(sessionId: string, input: DebugStart): Promise<DebugSession> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/start`,
-      'POST',
-      input,
-    );
-  }
-  setDebugBreakpoints(sessionId: string, input: DebugBreakpoints): Promise<DebugCommandResult> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/breakpoints`,
-      'POST',
-      input,
-    );
-  }
-  queryDebug(sessionId: string, input: DebugQuery): Promise<DebugQueryResult> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/query`,
-      'POST',
-      input,
-    );
-  }
-  commandDebug(sessionId: string, input: DebugCommand): Promise<DebugCommandResult> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/commands`,
-      'POST',
-      input,
-    );
-  }
-  debugCommand(
-    sessionId: string,
-    generation: string,
-    commandId: string,
-  ): Promise<DebugCommandResult> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/commands/${encodeURIComponent(generation)}/${encodeURIComponent(commandId)}`,
     );
   }
   changeDocument(sessionId: string, command: DocumentCommand): Promise<DocumentOperation> {

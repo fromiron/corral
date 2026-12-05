@@ -78,10 +78,7 @@ export type TabKey =
   | `terminal:${string}`
   | `browser:${string}`;
 
-/**
- * Every `panel` value names the tab that carries it ("탭" table). `debug` names the bottom dock's
- * debug tab, never a panel tab.
- */
+/** Every `panel` value names the tab that carries it ("탭" table). */
 export const PANEL_TAB_OF: Readonly<Record<SessionPanel, TabKind | null>> = {
   files: 'files',
   document: 'document',
@@ -90,7 +87,6 @@ export const PANEL_TAB_OF: Readonly<Record<SessionPanel, TabKind | null>> = {
   // 작업 carries the previews until 미리보기 is a tab of its own: `preview` is its inner tab.
   tools: 'tools',
   preview: 'tools',
-  debug: null,
   changes: 'changes',
   git: 'changes',
   checks: 'changes',

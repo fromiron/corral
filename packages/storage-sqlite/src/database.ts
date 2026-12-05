@@ -824,6 +824,20 @@ CREATE TABLE IF NOT EXISTS pull_request_watches (
         );
     },
   },
+  {
+    name: '0051_debugger_removed',
+    sql: `DROP TRIGGER project_tool_revisions_no_update;
+UPDATE project_tool_revisions
+  SET config_json=json_remove(config_json,'$.debugAdapters','$.debugConfigurations')
+  WHERE json_type(config_json,'$.debugAdapters') IS NOT NULL
+    OR json_type(config_json,'$.debugConfigurations') IS NOT NULL;
+CREATE TRIGGER project_tool_revisions_no_update BEFORE UPDATE ON project_tool_revisions
+BEGIN SELECT RAISE(ABORT, 'project_tool_revisions rows are immutable'); END;
+DELETE FROM project_tool_trust WHERE kind='debug';
+DELETE FROM workspace_access WHERE owner_kind='user'
+  AND owner_id IN (SELECT operation_id FROM workbench_operations WHERE kind='debug');
+DELETE FROM workbench_operations WHERE kind='debug';`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

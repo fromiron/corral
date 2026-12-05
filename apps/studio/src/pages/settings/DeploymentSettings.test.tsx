@@ -41,7 +41,6 @@ it('opens no empty deployment form, and saves an edit from the dialog its row op
     checks: [{ id: 'check', name: 'Check', argv: ['node', 'test.mjs'], timeoutMs: 1000 }],
     lspServers: [],
     mcpServers: [],
-    debugConfigurations: [],
     deployments: [deployment],
   } as ProjectToolConfigRevision;
   const saveProjectTools = vi.fn(async (_id, _revision, next) => ({
@@ -95,7 +94,6 @@ it('opens no empty deployment form, and saves an edit from the dialog its row op
       checks: config.checks,
       lspServers: [],
       mcpServers: [],
-      debugConfigurations: [],
       deployments: [{ ...deployment, environment: 'staging' }],
     }),
   );

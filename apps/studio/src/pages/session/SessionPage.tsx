@@ -54,7 +54,6 @@ import {
   appendComposerAttachment,
 } from '../../workbench/context/bridge.ts';
 import { SourceNavigationContext } from '../../workbench/context/SourceAttachments.tsx';
-import { DebuggerPanel } from '../../workbench/DebuggerPanel.tsx';
 import { DocumentCloseDialog } from '../../workbench/documents/DocumentCloseDialog.tsx';
 import {
   type CloseChoice,
@@ -490,7 +489,7 @@ function WorkSessionPage() {
    */
   const open = (
     target: Partial<SessionSearch> & { panel: SessionPanel; lease?: string },
-    from: 'way' | 'plus' | 'debugger' = 'way',
+    from: 'way' | 'plus' = 'way',
     place?: 'tree',
   ): boolean => {
     if (heldByConfirmation()) return false;
@@ -506,11 +505,10 @@ function WorkSessionPage() {
     const { file: _file, target: _source, ...named } = rest;
     const inner = panel === 'document' ? named : rest;
     dockAreaRef.current?.cancelPending();
-    // The debugger, and a terminal whose tab is not in the panel, open in the bottom dock.
+    // A terminal whose tab is not in the panel opens in the bottom dock.
     if (
-      panel === 'debug' ||
-      (panel === 'terminal' &&
-        !(terminal && panelNow.current.tabs.some((tab) => tabKey(tab) === `terminal:${terminal}`)))
+      panel === 'terminal' &&
+      !(terminal && panelNow.current.tabs.some((tab) => tabKey(tab) === `terminal:${terminal}`))
     ) {
       dockAreaRef.current?.openAddressed({ panel, terminal }, true);
       return false;
@@ -543,11 +541,6 @@ function WorkSessionPage() {
       next.tabs.some(
         (tab) => tab.kind === 'browser' && tab.lease === lease && tabKey(tab) === next.selected,
       );
-    // The debugger keeps the focus to go on stepping (features/session-panel.md 디버그와 문서).
-    if (from === 'debugger') {
-      focusNext.current = null;
-      return leaseTab;
-    }
     // A new browser tab has only its head: the focus goes to its address field
     // (features/browser-tab.md 여는 곳).
     const fresh = next.tabs.find(
@@ -967,7 +960,7 @@ function WorkSessionPage() {
   const openDocument = (
     request: Pick<OpenDocumentRequest, 'target' | 'path'> | { source: 'original'; path: string },
     range?: TextRange,
-    options: { from?: 'debugger'; place?: 'tree' } = {},
+    options: { place?: 'tree' } = {},
   ) => {
     const { path } = request;
     const original = 'source' in request;
@@ -987,22 +980,16 @@ function WorkSessionPage() {
     if (documentLimitReached(panelNow.current, wanted)) {
       // No tab opens; the panel says why, shown as the way would have shown the file.
       setLimited(session.sessionId);
-      if (options.from !== 'debugger' && !panelOnScreen(panelNow.current.presentation))
-        frame.dispatch({ type: 'toggle' });
+      if (!panelOnScreen(panelNow.current.presentation)) frame.dispatch({ type: 'toggle' });
       return true;
     }
     setLimited(null);
     if (range && !original) setReveal({ sessionId: session.sessionId, key, range });
-    const kept = document.activeElement;
     open(
       { panel: 'document', file: path, ...(original ? { target: 'original' as const } : {}) },
-      options.from ?? 'way',
+      'way',
       options.place,
     );
-    if (options.from === 'debugger')
-      window.setTimeout(() => {
-        if (kept instanceof HTMLElement && kept.isConnected) kept.focus({ preventScroll: true });
-      }, 0);
     return true;
   };
   const linkedRunIds = session.entries.flatMap((entry) => (entry.runId ? [entry.runId] : []));
@@ -1274,27 +1261,12 @@ function WorkSessionPage() {
       remove: (terminalId) => closeTab(`terminal:${terminalId}`),
     },
     runActive,
-    trusted: Boolean(binding?.trusted),
     drawer: state.presentation === 'drawer',
     closeDrawer: () => frame.dispatch({ type: 'closeDrawer' }),
     held: heldByConfirmation,
     openChanges: () => open({ panel: 'changes' }),
     main: mainElement,
     renderTerminal,
-    renderDebug: () => (
-      // A stack frame opens its document in the panel; the focus stays here to keep stepping.
-      <SourceNavigationContext.Provider
-        value={{
-          openDocument: (target, path, range) =>
-            openDocument({ target, path }, range, { from: 'debugger' }),
-          openTerminal: () => {},
-        }}
-      >
-        <div className="min-h-0 flex-1 overflow-auto p-3">
-          <DebuggerPanel sessionId={session.sessionId} projectId={session.projectId} />
-        </div>
-      </SourceNavigationContext.Provider>
-    ),
   });
   dockAreaRef.current = dockArea;
 

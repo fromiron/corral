@@ -193,10 +193,6 @@ it('imports disabled MCP definitions with explicit local bindings and restores t
   const s = await setup();
   try {
     const workbenchTools = {
-      debugAdapters: [{ id: 'js', name: 'JavaScript', argv: ['debug-adapter'], timeoutMs: 1000 }],
-      debugConfigurations: [
-        { id: 'app', name: 'App', adapterId: 'js', cwd: '.', runtime: 'node', request: 'attach' },
-      ],
       deployments: [
         {
           id: 'preview',

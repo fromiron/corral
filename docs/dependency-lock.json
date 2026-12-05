@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T08:08:39.364Z",
+  "generatedAt": "2026-12-05T02:33:14.525Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@12.26.0",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -1029,23 +1029,6 @@
       "usedBy": [
         "@corral/react",
         "@corral/spike-p0"
-      ]
-    },
-    {
-      "name": "playwright-core",
-      "version": "1.65.2",
-      "license": "Apache-2.0",
-      "integrity": "sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==",
-      "published": "2026-12-01T18:46:17.480Z",
-      "repository": "git+https://github.com/microsoft/playwright.git",
-      "gitHead": "be480cb5adbb37990e8c7042025ae2dedfdc330a",
-      "engines": {
-        "node": ">=20"
-      },
-      "peerDependencies": null,
-      "scope": "runtime",
-      "usedBy": [
-        "@corral/server"
       ]
     },
     {

@@ -543,13 +543,12 @@ export async function terminalAction(page: Page, name: string | RegExp) {
   await page.getByRole('menuitem', { name }).click();
 }
 
-/** The tab that holds each pane the palette opens; a terminal and the debugger have their own. */
+/** The tab that holds each pane the palette opens; a terminal has its own. */
 const PANE_TAB: Record<string, string | RegExp> = {
   Files: 'Files',
   Terminal: /^Terminal \d+$/,
   Tasks: 'Tasks',
   Preview: 'Tasks',
-  Debug: 'Debug',
   Changes: 'Changes',
   Git: 'Changes',
   Checks: 'Changes',
@@ -559,11 +558,11 @@ const PANE_TAB: Record<string, string | RegExp> = {
 };
 
 /**
- * Opens a pane with the command palette's "Open …" (Files, Terminal, Tasks, Preview, Debug,
- * Changes, Git, Checks, Problems, Results, Run): the tab that holds it opens, or is selected, with
+ * Opens a pane with the command palette's "Open …" (Files, Terminal, Tasks, Preview, Changes,
+ * Git, Checks, Problems, Results, Run): the tab that holds it opens, or is selected, with
  * that pane in front. The palette is there whatever the panel's state, with or without a folder.
  * A terminal opens where its tab is (the panel or the bottom dock, made in the dock when it has
- * none); the debugger opens in the bottom dock. Preview is the Tasks tab with Preview in front.
+ * none). Preview is the Tasks tab with Preview in front.
  * Files beside an open document on a wide panel is the tree column, not a tab of the strip.
  */
 export async function openPane(page: Page, name: keyof typeof PANE_TAB) {
@@ -578,14 +577,6 @@ export async function openPane(page: Page, name: keyof typeof PANE_TAB) {
   const tab = PANE_TAB[name] as string | RegExp;
   if (name === 'Terminal') {
     await expect(terminalScreen(page)).toBeVisible();
-    return;
-  }
-  if (name === 'Debug') {
-    await expect(
-      bottomDock(page)
-        .getByRole('tablist', { name: 'Bottom dock tabs', exact: true })
-        .getByRole('tab', { name: 'Debug', exact: true }),
-    ).toHaveAttribute('aria-selected', 'true');
     return;
   }
   if (tab === 'Files') {

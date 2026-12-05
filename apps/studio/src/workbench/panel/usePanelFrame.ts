@@ -91,7 +91,7 @@ export interface PanelFrameInput {
   browserId?: () => string;
   /**
    * An address the bottom dock opens arrived (entering or followed, never Back or Forward):
-   * `panel=debug`, or `panel=terminal` whose terminal has no tab in the panel. `focus`: it was a
+   * `panel=terminal` whose terminal has no tab in the panel. `focus`: it was a
    * link the person followed in the app.
    */
   onDockAddress?: (target: PanelTarget, focus: boolean) => void;

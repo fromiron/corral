@@ -21,7 +21,7 @@ vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
   useSettingsTask: () => async (task: () => Promise<void>) => task(),
 }));
 
-it('editing language tools preserves debugger and deployment configuration with the same revision guard', async () => {
+it('editing language tools preserves deployment configuration with the same revision guard', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const config = {
     projectId: 'project',
@@ -38,22 +38,6 @@ it('editing language tools preserves debugger and deployment configuration with 
         languageIds: ['typescript'],
         fileExtensions: ['.ts'],
         timeoutMs: 30000,
-      },
-    ],
-    debugAdapters: [
-      { id: 'js_debug', name: 'JavaScript', argv: ['node', 'adapter.js'], timeoutMs: 30000 },
-    ],
-    debugConfigurations: [
-      {
-        id: 'debug_app',
-        name: 'App',
-        adapterId: 'js_debug',
-        runtime: 'node',
-        request: 'launch',
-        program: 'app.js',
-        cwd: '.',
-        args: [],
-        envRefs: [],
       },
     ],
     deployments: [
@@ -101,23 +85,8 @@ it('editing language tools preserves debugger and deployment configuration with 
       checks: [],
       mcpServers: [],
       lspServers: [],
-      debugAdapters: config.debugAdapters,
-      debugConfigurations: config.debugConfigurations,
       deployments: config.deployments,
     });
-    const editConfiguration = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) =>
-        button.textContent === 'DebuggerSettings.edit' &&
-        button.parentElement?.textContent?.includes('App · node'),
-    );
-    await act(async () => editConfiguration?.click());
-    const saveDebugger = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.textContent === 'DebuggerSettings.save',
-    );
-    expect(saveDebugger?.disabled).toBe(false);
-    await act(async () => saveDebugger?.click());
-    const saved = saveProjectTools.mock.calls.at(-1)?.[2] as ProjectToolConfigRevision | undefined;
-    expect(saved?.debugConfigurations?.[0]).not.toHaveProperty('outFiles');
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -141,8 +110,6 @@ const toolConfig = (lspServers: (typeof languageServer)[]) => ({
   checks: [],
   mcpServers: [],
   lspServers,
-  debugAdapters: [],
-  debugConfigurations: [],
   deployments: [],
 });
 const unmounts: (() => Promise<void>)[] = [];
