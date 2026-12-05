@@ -867,31 +867,31 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
   },
   {
     name: '0055_schedules_removed',
-    sql: 'DROP TABLE scheduled_occurrences; DROP TABLE schedules;',
+    sql: 'DROP TABLE IF EXISTS scheduled_occurrences; DROP TABLE IF EXISTS schedules;',
   },
   {
     name: '0056_proof_captures',
-    sql: `CREATE TABLE proof_captures (
+    sql: `CREATE TABLE IF NOT EXISTS proof_captures (
       id INTEGER PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
       scenario_id TEXT NOT NULL,
       scenario_revision INTEGER NOT NULL,
       block_json TEXT NOT NULL CHECK(json_valid(block_json))
     ) STRICT;
-    CREATE INDEX proof_captures_session ON proof_captures(session_id, id DESC);
-    CREATE TABLE proof_images (
+    CREATE INDEX IF NOT EXISTS proof_captures_session ON proof_captures(session_id, id DESC);
+    CREATE TABLE IF NOT EXISTS proof_images (
       id TEXT PRIMARY KEY,
       capture INTEGER NOT NULL REFERENCES proof_captures(id) ON DELETE CASCADE
     ) STRICT;`,
   },
   {
     name: '0057_run_public_proof',
-    sql: `CREATE TABLE run_public_proofs (
+    sql: `CREATE TABLE IF NOT EXISTS run_public_proofs (
       id INTEGER PRIMARY KEY,
       run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
       proof_json TEXT NOT NULL CHECK(json_valid(proof_json))
     ) STRICT;
-    CREATE INDEX run_public_proof_latest ON run_public_proofs(run_id,id DESC);`,
+    CREATE INDEX IF NOT EXISTS run_public_proof_latest ON run_public_proofs(run_id,id DESC);`,
   },
 ];
 

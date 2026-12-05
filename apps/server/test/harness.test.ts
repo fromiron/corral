@@ -788,13 +788,25 @@ it('bundled content is reviewed and pinned, only bound entries are exposed, and 
   const s = setup();
   const service = new HarnessService({ root: s.resourceRoot, db: s.db, clock: new FakeClock() });
   for (const [id, count] of [
-    ['core', 6],
+    ['core', 9],
     ['browser', 1],
     ['coding', 16],
     ['design', 11],
   ] as const) {
     const review = await service.discoverBuiltin(id);
     expect(review.resource.skills).toHaveLength(count);
+    if (id === 'core')
+      expect(review.resource.skills.map((skill) => skill.name).sort()).toEqual([
+        'corral-change-report',
+        'corral-delegation',
+        'corral-evidence',
+        'corral-handoff',
+        'corral-interactive-plan',
+        'corral-review',
+        'corral-review-brief',
+        'corral-verification',
+        'corral-visual-blocks',
+      ]);
     expect(review.resource.extensions).toEqual([]);
     expect(review.resource.license).toBe('MIT');
     const resource = service.install(review.reviewId);
