@@ -75,7 +75,7 @@ function insert(
       projectId: parent.project_id,
       title: request.title,
       corralId: parent.corral_id,
-      autoTitle: true,
+      autoTitle: !fork,
     },
     { now: clock.nowIso(), sessionId: id },
   );
@@ -85,7 +85,7 @@ function insert(
     db.prepare(
       `INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision,
          created_at, updated_at, archived_at, entries_json, auto_json, auto_title, parent_session_id)
-       VALUES (?, ?, ?, ?, '', 0, 1, ?, ?, NULL, '[]', ?, 1, ?)`,
+       VALUES (?, ?, ?, ?, '', 0, 1, ?, ?, NULL, '[]', ?, ?, ?)`,
     ).run(
       id,
       session.projectId,
@@ -94,6 +94,7 @@ function insert(
       session.createdAt,
       session.updatedAt,
       parent.auto_json,
+      Number(session.autoTitle),
       parentId,
     );
     db.prepare('INSERT INTO sub_session_commands VALUES (?, ?, ?, ?, ?)').run(

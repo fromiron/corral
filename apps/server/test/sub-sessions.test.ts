@@ -377,6 +377,7 @@ describe('fork with the files from then', () => {
     expect(await s.repository.getSession(sessionId)).toMatchObject({
       parentSessionId: s.parent,
       title: '실행 #1 · b에서 다시',
+      autoTitle: false,
     });
     const c = s.copy(sessionId);
     expect(readFileSync(join(c, 'notes.md'), 'utf8')).toBe('from a\n');

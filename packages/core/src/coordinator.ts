@@ -1933,7 +1933,7 @@ export class Coordinator {
     // a resumed, branched or meeting context already carries its own history.
     const conversation =
       request.conversation && !recovery && !branch && !meeting
-        ? this.sessionConversation(request.sessionId, request.conversation.throughRunId)
+        ? this.sessionConversation(sent.sessionId, request.conversation.throughRunId)
         : undefined;
     if (conversation && 'error' in conversation) return refuse(conversation.error);
     const referenced = request.references?.length
@@ -2079,7 +2079,7 @@ export class Coordinator {
         for (const reference of planned.definition.input.images) {
           const image = ImageInput.parse(
             copiedImages.get(reference.imageId) ??
-              (request.sessionId && this.images?.read(request.sessionId, reference)),
+              (sent.sessionId && this.images?.read(sent.sessionId, reference)),
           );
           const { data: _data, ...metadata } = image;
           if (canonicalJson(metadata) !== canonicalJson(reference))
@@ -6049,7 +6049,10 @@ export class Coordinator {
       };
       const onCancel = () => {
         if (run.stop.aborted) settle(null);
-        else if (!done) run.boundaryWaiters.add(onCancel);
+        else
+          void Promise.resolve().then(() => {
+            if (!done) run.boundaryWaiters.add(onCancel);
+          });
       };
       const stopTimer = this.timers.after(5_000, () => settle(null));
       run.boundaryWaiters.add(onCancel);
