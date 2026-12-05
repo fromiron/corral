@@ -1,5 +1,12 @@
 import { canonicalJson, ProofBriefView } from '@corral/contracts';
+import { redactCredentialsAndPaths } from '@corral/core';
 import { resolveProvenance } from './assemble.ts';
+
+export const MAX_EXTRA_BLOCKS = 12;
+export function proofLabel(text: string) {
+  const masked = text.replace(/(?:file:\/\/|[A-Za-z]:[\\/]|\\\\|~\/)[^\s<>"'|]*/gi, '[path]');
+  return redactCredentialsAndPaths(masked, []);
+}
 
 type Extra = ProofBriefView['extraBlocks'][number];
 type Observed = Extract<Extra['provenance'], { kind: 'observed' }>;
@@ -28,10 +35,11 @@ export async function resolveExtraBlock(
   const fileBindings = [];
   for (const binding of proposed.fileBindings) {
     if (!proposed.nodes.some((node) => node.nodeId === binding.nodeId)) continue;
-    const text = await host.readText(verified ? record.source.tree : headTree, binding.path);
+    const text = await host.readText(headTree, binding.path);
     if (
       text !== null &&
-      (!binding.line || binding.line <= text.replace(/\n$/, '').split('\n').length)
+      (binding.line === undefined ||
+        (text.length > 0 && binding.line <= text.replace(/\n$/, '').split('\n').length))
     )
       fileBindings.push(binding);
   }

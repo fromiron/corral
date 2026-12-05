@@ -15,7 +15,9 @@ import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import { browserCapture } from './browser.ts';
+import { metricRecords, reportMetrics } from './metrics.ts';
 import { CaptureFailure, capturePair, unavailable } from './pair-capture.ts';
+import { extraBlocks } from './visual-artifacts.ts';
 
 type Dependencies = {
   db: Db;
@@ -52,7 +54,7 @@ export class ProofBriefService {
   }
   async view(sessionId: string, projectId: string): Promise<ProofBriefView> {
     const { db, files, store } = this.deps;
-    const { baseTree, headTree } = await this.trees(sessionId);
+    const { baseTree, headTree, directory } = await this.trees(sessionId);
     const latest = db
       .prepare('SELECT id FROM runs WHERE session_id=? ORDER BY started_at DESC,rowid DESC LIMIT 1')
       .get(sessionId) as { id: string } | undefined;
@@ -65,14 +67,28 @@ export class ProofBriefService {
           (id) => store.getArtifactText(run.runId, id),
         )
       : { lines: [], findings: [], verdict: null, itemMap: [] };
-    const reports = (
-      db
-        .prepare(
-          `SELECT json_extract(command_json,'$.name') AS name,json_set(report_json,'$.output.text','') AS report FROM verifications WHERE session_id=? AND report_json IS NOT NULL AND json_extract(report_json,'$.state')='completed' ORDER BY started_at DESC,rowid DESC`,
-        )
-        .all(sessionId) as { name: string; report: string }[]
-    ).map((r) => ({ name: r.name, report: VerificationReport.parse(JSON.parse(r.report)) }));
     const config = files.projectTools.latest(projectId);
+    const rows = db
+      .prepare(
+        `SELECT json_extract(command_json,'$.name') AS name, report_json AS report FROM verifications
+       WHERE session_id=? AND report_json IS NOT NULL AND json_extract(report_json,'$.state')='completed'
+       ORDER BY json_extract(report_json,'$.endedAt') DESC, rowid DESC`,
+      )
+      .iterate(sessionId) as Iterable<{ name: string; report: string }>;
+    const reports = [];
+    for (const row of rows) {
+      const report = VerificationReport.parse(JSON.parse(row.report));
+      const measurements = reportMetrics(report);
+      report.output.text = '';
+      reports.push({ name: row.name, report, measurements });
+    }
+    const extras = await extraBlocks(
+      directory,
+      headTree,
+      metricRecords(baseTree, headTree, config?.checks ?? [], reports),
+      store,
+      run,
+    );
     const criteria = criteriaMatrix(
       inputs.lines,
       inputs.findings,
@@ -122,9 +138,11 @@ export class ProofBriefService {
     }
     const sources = [criteria.provenance, checks.provenance, visual.provenance];
     const overall =
-      sources.find((p) => p.kind === 'stale') ??
+      [...sources, ...extras.map((b) => b.provenance)].find((p) => p.kind === 'stale') ??
       sources.find((p) => p.kind === 'agent_summary') ??
       sources.find((p) => p.kind === 'observed') ??
+      extras.find((b) => b.provenance.kind === 'observed')?.provenance ??
+      extras[0]?.provenance ??
       checks.provenance;
     const view = ProofBriefView.parse({
       ...(run ? { externalTurns: externalTurnViews(run.projection.usage) } : {}),
@@ -136,7 +154,7 @@ export class ProofBriefService {
       criteriaMatrix: criteria,
       checksCompare: checks,
       visualCompare: visual,
-      extraBlocks: [],
+      extraBlocks: extras,
     });
     if (run) {
       const proof = JSON.stringify(publicProof(view));

@@ -4,7 +4,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { z } from 'zod';
 
 interface Field {
-  type?: string;
+  type?: string | string[];
   const?: unknown;
   enum?: unknown[];
   format?: string;
@@ -91,8 +91,10 @@ function clean(schema: Field, value: unknown): unknown {
     if (schema.pattern?.startsWith('^\\/[')) return '/redacted';
     return schema.pattern ? alias(value) : 'redacted';
   }
-  if ((schema.type === 'number' || schema.type === 'integer') && typeof value === 'number')
-    return value;
+  if (typeof value === 'number') {
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+    if (types.includes('number') || types.includes('integer')) return value;
+  }
   if (schema.type === 'boolean' && typeof value === 'boolean') return value;
   return null;
 }

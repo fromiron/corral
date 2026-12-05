@@ -20,8 +20,8 @@ export function resolveProvenance(
   if (!record) return { kind: 'agent_summary' };
   const { tree: recordedTree, ...source } = record;
   return tree === recordedTree
-    ? { kind: 'observed', tree, ...source }
-    : { kind: 'stale', recordedTree, currentTree: tree, ...source };
+    ? { ...source, kind: 'observed', tree }
+    : { ...source, kind: 'stale', recordedTree, currentTree: tree };
 }
 function settled(views: Report[]) {
   return views
@@ -137,7 +137,12 @@ export function criteriaMatrix(
     rows,
     latestVerdict,
     unlinkedChecks: checks.filter((c) => !linked.has(c.verificationId)),
-    provenance: latestVerdict || findings.length ? { kind: 'agent_summary' } : notRun,
+    provenance:
+      latestVerdict || findings.length
+        ? { kind: 'agent_summary' }
+        : (checks.find((c) => c.provenance.kind === 'observed')?.provenance ??
+          checks[0]?.provenance ??
+          notRun),
   };
 }
 
