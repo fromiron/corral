@@ -154,6 +154,7 @@ import { PreviewToolsBroker } from './preview/tools.ts';
 import { PTY_INTERACTIVE_ROUTES, registerTerminalRoutes } from './processes/pty-routes.ts';
 import { registerAgentLibraryRoutes } from './projects/agent-library-routes.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
+import { recordedRuns } from './pull-requests/evidence.ts';
 import { type GhRunner, ghRunner } from './pull-requests/gh.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
 import { PullRequestService } from './pull-requests/service.ts';
@@ -1450,13 +1451,7 @@ async function createCorralServer(
           ? (files.projectTools.latest(session.projectId)?.checks ?? [])
           : []
         ).map((check) => ({ id: check.id, name: check.name })),
-        runsNewestFirst: files.verifications(sessionId, null).map((run) => ({
-          commandId: run.commandId,
-          name: run.name,
-          tree: run.tree,
-          state: run.state,
-          verdict: run.report?.verdict ?? null,
-        })),
+        runsNewestFirst: recordedRuns(files.verifications(sessionId, null)),
         decision: content
           ? {
               goal: content.goal,

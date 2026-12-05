@@ -371,7 +371,13 @@ describe('the draft', () => {
 
   const draftOf = (f: ReturnType<typeof fixture>) =>
     f.service.draft('s1', { signal: new AbortController().signal, operationId: 'op_draft' });
-  const run = (commandId: string, tree: string, verdict: string, state = 'completed') => ({
+  type Recorded = PullRequestEvidence['runsNewestFirst'][number];
+  const run = (
+    commandId: string,
+    tree: string,
+    verdict: Recorded['verdict'],
+    state: Recorded['state'] = 'completed',
+  ): Recorded => ({
     commandId,
     name: `old ${commandId}`,
     tree,

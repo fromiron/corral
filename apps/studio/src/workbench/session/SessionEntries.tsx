@@ -28,6 +28,7 @@ import { RunChanges } from '../RunChanges.tsx';
 import { RunMessage } from '../RunMessage.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { TextAttachmentList } from '../TextAttachments.tsx';
+import { CHECKS_CHANGED } from '../workspaceEvents.ts';
 import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
 import { useRecordRead } from './runRecords.ts';
@@ -295,7 +296,9 @@ export function useRunChecks(sessionId: string, runs: RunSummary[]) {
     void key;
     if (!workspaces) return;
     let live = true;
-    void (async () => {
+    let reading = 0;
+    const read = async () => {
+      const mine = ++reading;
       const copy = await workspaces.worktree(sessionId).catch(() => null);
       if (!copy) return;
       const [snapshots, checks] = await Promise.all([
@@ -307,10 +310,14 @@ export function useRunChecks(sessionId: string, runs: RunSummary[]) {
         const check = checks.find((c) => c.tree === snapshot.tree);
         map.set(snapshot.runId, check ? { name: check.name, state: check.state } : null);
       }
-      if (live) setValue({ known: true, map });
-    })().catch(() => {});
+      if (live && mine === reading) setValue({ known: true, map });
+    };
+    const again = () => void read().catch(() => {});
+    again();
+    window.addEventListener(CHECKS_CHANGED, again);
     return () => {
       live = false;
+      window.removeEventListener(CHECKS_CHANGED, again);
     };
   }, [workspaces, sessionId, key]);
   return { known: value.known, of: (runId: string) => value.map.get(runId) ?? null };

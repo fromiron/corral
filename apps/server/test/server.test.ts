@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import { InputRegistry } from '../src/inputs.ts';
+import { recordedRuns, testingSection } from '../src/pull-requests/evidence.ts';
 
 const TOKEN = 'test-bootstrap-token-0123456789abcdef';
 const servers: CorralServer[] = [];
@@ -2068,6 +2069,13 @@ describe('work folders and file changes', () => {
       verdict: 'pass',
       owner: { kind: 'manual', sessionId },
     });
+    // The PR evidence reads these same records: a finished check is this commit's result.
+    const testing = testingSection(
+      { registered: [], runsNewestFirst: recordedRuns(reports), decision: null },
+      reports[0].tree,
+    );
+    expect(testing).toContain('- Exists: passed');
+    expect(testing).toContain('- Fails: failed');
     await json('/projects/default/workspace', 'PATCH', {
       verifyCommands: [
         {

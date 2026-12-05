@@ -1,17 +1,36 @@
+import type { VerificationReport } from '@corral/contracts';
+
 export interface PullRequestEvidence {
   registered: { id: string; name: string }[];
   runsNewestFirst: {
     commandId: string;
     name: string;
     tree: string;
-    state: string;
-    verdict: string | null;
+    state: VerificationReport['state'] | null;
+    verdict: VerificationReport['verdict'] | null;
   }[];
   decision: {
     goal: string;
     acceptanceCriteria: string[];
     rejectedAlternatives: string[];
   } | null;
+}
+
+export function recordedRuns(
+  views: readonly {
+    commandId: string;
+    name: string;
+    tree: string;
+    report: Pick<VerificationReport, 'state' | 'verdict'> | null;
+  }[],
+): PullRequestEvidence['runsNewestFirst'] {
+  return views.map((view) => ({
+    commandId: view.commandId,
+    name: view.name,
+    tree: view.tree,
+    state: view.report?.state ?? null,
+    verdict: view.report?.verdict ?? null,
+  }));
 }
 
 const WORDS: Record<string, string> = {
