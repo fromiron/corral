@@ -94,7 +94,8 @@ export function MessageBranch({
       });
     } catch (failure) {
       const waiting = failure instanceof ApiError && failure.code === 'RUN_ALREADY_ACTIVE';
-      if (!answered && (waiting || !(failure instanceof ApiError)))
+      const unsaved = failure instanceof ApiError && failure.code === 'STORAGE_UNAVAILABLE';
+      if (!answered && (waiting || unsaved || !(failure instanceof ApiError)))
         held.current.set(key, send.commandId);
       else held.current.delete(key);
       setError(

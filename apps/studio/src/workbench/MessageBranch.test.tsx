@@ -163,6 +163,13 @@ it('sends the same command again after a lost answer, and a new one after a refu
   const [lost, retried, fresh] = sent();
   expect(retried).toBe(lost);
   expect(fresh).not.toBe(retried);
+  view.branchMessage.mockRejectedValueOnce(
+    new ApiError(503, 'STORAGE_UNAVAILABLE', 'the branch started but its entry could not be saved'),
+  );
+  await click();
+  await click();
+  const [started, resent] = sent().slice(3);
+  expect(resent).toBe(started);
 });
 
 it('does not pull the person back when they moved to another place while the run was starting', async () => {

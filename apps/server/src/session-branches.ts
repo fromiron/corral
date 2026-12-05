@@ -8,7 +8,7 @@ import {
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
-import type { WorkspaceService } from './files/service.ts';
+import { WorkspaceError, type WorkspaceService } from './files/service.ts';
 import type { ImageStore } from './images.ts';
 import { openSubSession } from './sub-sessions.ts';
 
@@ -32,7 +32,11 @@ export async function prepareBranchSession(
     | { title: string }
     | undefined;
   if (!parent) throw new Error('source session unavailable');
-  const then = plan.files ? await files.runStartPoint(plan.sourceRunId, plan.files) : null;
+  const then = plan.files
+    ? await files.runStartPoint(plan.sourceRunId, plan.files).catch((error) => {
+        throw error instanceof WorkspaceError ? new ToolRefusal(error.code, error.message) : error;
+      })
+    : null;
   const { sessionId } = await openSubSession(
     db,
     clock,
