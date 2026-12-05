@@ -223,7 +223,7 @@ it.each(['edit', 'create', 'remove'] as const)(
   30_000,
 );
 
-it('a team flow started in a trusted live session pins the session work style for its command roles, and nowhere else', async () => {
+it('a team flow started in a trusted live session pins the session work style for its command roles, and neither it nor a conversation does once the folder is no longer trusted', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-flow-work-style-'));
   const workspace = join(root, 'workspace');
   mkdirSync(join(workspace, '.corral'), { recursive: true });
@@ -306,6 +306,25 @@ it('a team flow started in a trusted live session pins the session work style fo
       );
     };
     const sessionId = session.sessionId;
+    const conversation = async (commandId: string) => {
+      const started = await json('/runs/auto', {
+        schemaVersion: '0.1',
+        commandId,
+        sessionId,
+        brief: 'Explain the file.',
+        choice: { modelProfile: 'model-a' },
+        team: 'none',
+        mode: 'live',
+      });
+      await waitForProjection(transport, started.runId, (p) =>
+        ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+      );
+      return (
+        server.coordinator.getRunSnapshot(started.runId)?.definition.roles[0]?.harness?.profileId ??
+        null
+      );
+    };
+    expect(await conversation('talk_trusted')).toBe('session-default');
     expect(await pinned('flow_live', { mode: 'live', sessionId })).toEqual([
       'session-default',
       null,
@@ -314,6 +333,7 @@ it('a team flow started in a trusted live session pins the session work style fo
     expect(await pinned('flow_no_session', { mode: 'live' })).toEqual([null, null]);
     await json('/projects/default/workspace', { trusted: false }, 'PATCH');
     expect(await pinned('flow_untrusted', { mode: 'live', sessionId })).toEqual([null, null]);
+    expect(await conversation('talk_untrusted')).toBeNull();
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });

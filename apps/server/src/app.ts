@@ -1799,7 +1799,10 @@ async function createCorralServer(
         : { mode: 'none' as const, reason: 'unlinked' as const },
     corral: (corralId) => corrals.get(corralId),
     // a session turn in a trusted folder works in the built-in work style by default.
-    sessionHarness: () => harnesses.sessionDefault(),
+    sessionHarness: (request) =>
+      request.sessionId && files.sessionTrusted(request.sessionId)
+        ? harnesses.sessionDefault()
+        : null,
     startRun: async (request, signal, models) => {
       // Choosing can take 30 seconds; edits before the run belong to its starting tree.
       const startTree = request.sessionId ? await files.currentTree(request.sessionId) : null;
