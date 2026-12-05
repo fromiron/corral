@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { useProvenanceLabels } from '../components/Provenance.tsx';
 import type { UnavailableReason, VisualBlockLabels } from './charts/labels.ts';
 import { type VisualBlock, VisualBlocks } from './charts/VisualBlocks.tsx';
 
@@ -17,11 +18,10 @@ const CHANGES = ['added', 'changed', 'removed', 'unchanged'] as const;
 
 export function useVisualBlockLabels(): VisualBlockLabels {
   const t = useTranslations('VisualBlocks');
+  const provenance = useProvenanceLabels();
   return useMemo(
     () => ({
-      observed: (tree) => t('observed', { tree }),
-      stale: t('stale'),
-      agentSummary: t('agentSummary'),
+      ...provenance,
       unavailable: t('unavailable'),
       unavailableReasons: Object.fromEntries(
         REASONS.map((reason) => [reason, t(`unavailableReasons.${reason}`)]),
@@ -51,7 +51,7 @@ export function useVisualBlockLabels(): VisualBlockLabels {
         return parts.length ? t('diagramSummary', { title, changes: parts.join(', ') }) : title;
       },
     }),
-    [t],
+    [t, provenance],
   );
 }
 

@@ -212,6 +212,12 @@ export {
   presenceTextClass,
   usePresenceWord,
 } from './PresenceBadge.tsx';
+export {
+  Provenance,
+  type ProvenanceLabels,
+  shortTree,
+  useProvenanceLabels,
+} from './Provenance.tsx';
 export { QuestionsPanel } from './QuestionsPanel.tsx';
 export { ReasoningSelect } from './ReasoningSelect.tsx';
 export { ReasoningLevelLabel, ReasoningSummary } from './ReasoningSummary.tsx';

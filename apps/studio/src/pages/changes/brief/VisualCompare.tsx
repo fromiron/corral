@@ -3,6 +3,7 @@ import {
   Button,
   Select,
   Slider,
+  shortTree,
   TabItem,
   TabPanel,
   Tabs,
@@ -12,7 +13,7 @@ import {
 } from '@corral/react/components';
 import { type ReactNode, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
-import { BriefBlock, shortSha, UnavailableNotice } from './ProvenanceBadge.tsx';
+import { BriefBlock, UnavailableNotice } from './BriefBlock.tsx';
 
 type Pair = VisualCompareBlock['pairs'][number];
 type Mode = 'curtain' | 'side' | 'diff';
@@ -191,7 +192,7 @@ function useImages(pair: Pair, imageUrl: (captureId: string) => string) {
       src: imageUrl(shot.captureId),
       alt: t('alt', {
         side: t(side),
-        sha: shortSha(side === 'base' ? pair.baseTree : pair.headTree),
+        sha: shortTree(side === 'base' ? pair.baseTree : pair.headTree),
         width: shot.width,
         height: shot.height,
         theme,
@@ -228,10 +229,10 @@ function Curtain({ pair, imageUrl }: { pair: Pair; imageUrl: (captureId: string)
       </div>
       <div className="flex justify-between gap-2 text-caption text-muted-foreground">
         <span>
-          {t('head')} · <span className="font-mono">{shortSha(pair.headTree)}</span>
+          {t('head')} · <span className="font-mono">{shortTree(pair.headTree)}</span>
         </span>
         <span>
-          {t('base')} · <span className="font-mono">{shortSha(pair.baseTree)}</span>
+          {t('base')} · <span className="font-mono">{shortTree(pair.baseTree)}</span>
         </span>
       </div>
       <div className="flex min-h-11 items-center">
@@ -262,7 +263,7 @@ function SideBySide({ pair, imageUrl }: { pair: Pair; imageUrl: (captureId: stri
           <figcaption className="text-caption text-muted-foreground">
             {t(side)} ·{' '}
             <span className="font-mono">
-              {shortSha(side === 'base' ? pair.baseTree : pair.headTree)}
+              {shortTree(side === 'base' ? pair.baseTree : pair.headTree)}
             </span>
           </figcaption>
         </figure>

@@ -407,7 +407,7 @@ function RoundCard({
         </p>
       ) : null}
       {forking === round.iterationId && fork.error ? (
-        <p role="alert" className="text-caption">
+        <p role="alert" className="text-caption text-destructive">
           {page('forkFailed', { message: fork.error })}
         </p>
       ) : null}

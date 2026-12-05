@@ -82,7 +82,7 @@ export function AnswerCard({
           trailing={
             <>
               {blind ? (
-                <Badge color="violet">
+                <Badge color="gray">
                   <EyeOff aria-hidden="true" className="size-3" />
                   {tb('blind')}
                 </Badge>

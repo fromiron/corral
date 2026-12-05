@@ -127,6 +127,7 @@ it('an opened plan travels with the handoff', async () => {
   const f = await mount(lines(2));
   await act(async () => f.button('heading')?.click());
   expect(f.button('heading')?.getAttribute('aria-expanded')).toBe('true');
+  expect(host.querySelector('[data-plan-header] h3')?.textContent).toBe('heading');
   await act(async () =>
     host.querySelector<HTMLElement>('[data-plan-control="finalApproval"] [role="switch"]')?.click(),
   );

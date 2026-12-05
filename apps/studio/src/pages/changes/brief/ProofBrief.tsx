@@ -19,7 +19,9 @@ import {
   CopyTextButton,
   cn,
   ExternalTurns,
+  Provenance,
   Skeleton,
+  shortTree,
 } from '@corral/react/components';
 import { ListChecks } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
@@ -31,7 +33,6 @@ import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
-import { ProvenanceBadge, shortSha } from './ProvenanceBadge.tsx';
 import { useReading } from './reading.ts';
 import { VisualCompare } from './VisualCompare.tsx';
 
@@ -70,7 +71,7 @@ export function ProofBrief({
       <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <span className="inline-flex min-w-0 items-center gap-1 text-caption text-muted-foreground">
           <span data-testid="brief-range" className="font-mono">
-            {t('range', { base: shortSha(brief.baseTree), head: shortSha(brief.headTree) })}
+            {t('range', { base: shortTree(brief.baseTree), head: shortTree(brief.headTree) })}
           </span>
           <CopyTextButton text={`${brief.baseTree} ${brief.headTree}`} code />
         </span>
@@ -79,7 +80,7 @@ export function ProofBrief({
             ? tc('last', { verdict: tv(brief.latestVerdict) })
             : tc('notReviewed')}
         </p>
-        <ProvenanceBadge provenance={brief.overallProvenance} className="ml-auto" />
+        <Provenance provenance={brief.overallProvenance} className="ml-auto" />
       </header>
       <CriteriaMatrix
         block={brief.criteriaMatrix}

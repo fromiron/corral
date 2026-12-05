@@ -194,7 +194,7 @@ describe('visual blocks in an answer (chat-widgets-contract §2.1, VIS-07/08)', 
 
   it('speaks the reader’s language', async () => {
     const view = shown(fence(observedChart), {}, 'ko');
-    expect(await view.findByText(ko.VisualBlocks.agentSummary)).toBeInTheDocument();
+    expect(await view.findByText(ko.Provenance.agentSummary)).toBeInTheDocument();
     expect(view.getByRole('button', { name: ko.VisualBlocks.viewAsTable })).toBeInTheDocument();
   });
 

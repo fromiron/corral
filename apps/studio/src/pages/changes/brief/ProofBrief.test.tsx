@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import type { ExternalTurnView, ProofBriefView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
-import { AnswerHostContext } from '@corral/react/components';
+import { AnswerHostContext, Provenance } from '@corral/react/components';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { UnavailableNotice } from './BriefBlock.tsx';
 import {
   agentSummary,
   BASE,
@@ -20,7 +21,6 @@ import {
   unavailable,
 } from './brief.fixture.tsx';
 import { ProofBrief, ProofBriefHero, ProofBriefPanel } from './ProofBrief.tsx';
-import { ProvenanceBadge, UnavailableNotice } from './ProvenanceBadge.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('@tanstack/react-router', async () => (await import('./brief.fixture.tsx')).routerMock());
@@ -45,10 +45,10 @@ beforeEach(() => {
 it('labels each provenance in words and an icon, never by color alone', async () => {
   const { container } = await render(
     <>
-      <ProvenanceBadge provenance={observed(HEAD)} />
-      <ProvenanceBadge provenance={stale(OLDER, HEAD)} />
-      <ProvenanceBadge provenance={agentSummary} />
-      <ProvenanceBadge provenance={unavailable('browser_unavailable')} />
+      <Provenance provenance={observed(HEAD)} />
+      <Provenance provenance={stale(OLDER, HEAD)} />
+      <Provenance provenance={agentSummary} />
+      <Provenance provenance={unavailable('browser_unavailable')} />
     </>,
   );
   const [seen, old, agent] = [...container.querySelectorAll('[data-provenance]')];
@@ -58,7 +58,7 @@ it('labels each provenance in words and an icon, never by color alone', async ()
   expect(textOf(seen)).toBe(`Observed · ${short(HEAD)}`);
   expect(seen?.querySelector('.font-mono')?.textContent).toBe(short(HEAD));
   expect(seen?.className).not.toMatch(/green|success/);
-  expect(seen?.querySelector('svg.lucide-eye')).not.toBeNull();
+  expect(seen?.querySelector('svg.lucide-scan-eye')).not.toBeNull();
 
   expect(textOf(old?.querySelector('[aria-hidden="true"]:not(svg)'))).toBe('Stale');
   expect(textOf(old?.querySelector('.sr-only'))).toBe(

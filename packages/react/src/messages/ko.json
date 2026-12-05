@@ -348,13 +348,11 @@
   },
   "InteractiveCanvas": {
     "banner": "모델 생성 인터랙티브 미리보기 (실행 증빙 아님)",
-    "badge": "생성 미리보기",
     "open": "미리보기 열기",
     "opening": "여는 중…",
     "opened": "격리된 별도 창에서 열었습니다.",
     "close": "미리보기 닫기",
     "failed": "미리보기를 열지 못했습니다.",
-    "inertTitle": "여기서는 미리보기를 실행하지 않습니다",
     "desktopOnly": "모델이 만든 페이지는 데스크톱 앱의 격리된 창에서만 실행합니다.",
     "refused": "이 컴퓨터에서 격리된 창을 시작하지 못해 페이지를 실행하지 않았습니다.",
     "source": "원문 보기"
@@ -428,9 +426,6 @@
     "giveCriteria": "검토 기준 입력 추가"
   },
   "VisualBlocks": {
-    "observed": "관측 · {tree}",
-    "stale": "지난 관측",
-    "agentSummary": "에이전트 요약",
     "unavailable": "비교할 수 없음",
     "unavailableReasons": {
       "scenario_not_configured": "설정한 시나리오가 없습니다",
@@ -631,7 +626,7 @@
     "openFile": "리플레이 파일 열기",
     "empty": "Corral에서 내보낸 실행 기록을 엽니다.",
     "sampleBadge": "녹화 샘플",
-    "sampleTitle": "회의 결정에서 Proof Brief까지",
+    "sampleTitle": "회의 결정에서 브리프까지",
     "sampleNote": "모델 없이 대본으로 녹화한 실행입니다. 실제 실행이 아닙니다.",
     "sampleEntry": "녹화 샘플 둘러보기",
     "position": "이벤트 {seq} / {total}",
@@ -652,14 +647,14 @@
     "forked": "이전 실행에서 갈라 나옴{round, select, none {} other { · {round}회차부터}}",
     "meeting": "회의 결정",
     "meetingLine": "결정 {hash} · 기준 {linked}개 연결 · {leftOut}개 제외",
-    "proof": "Proof Brief",
+    "proof": "브리프",
     "verdict": {
       "pass": "마지막 검토: 통과",
       "revise": "마지막 검토: 수정 요청",
       "inconclusive": "마지막 검토: 판단 보류",
       "none": "아직 검토 없음"
     },
-    "checks": "검사: 새 실패 {newlyFailing} · 해결 {fixed} · 그대로 {unchanged}",
+    "checks": "검사: 새로 실패 {newlyFailing} · 고쳐짐 {fixed} · 그대로 {unchanged}",
     "criteria": "기준 {count}개 · 필수 지적 {findings}건",
     "captures": "{count, plural, =0 {시각 비교 없음} other {시각 비교 {count}건}}",
     "export": "리플레이 내보내기",
@@ -736,7 +731,7 @@
       },
       "starter": {
         "name": "단일 에이전트",
-        "body": "에이전트 하나가 지시문에 답합니다. 실행할 수 있는 가장 작은 크루입니다."
+        "body": "에이전트 하나가 요청에 답합니다. 실행할 수 있는 가장 작은 크루입니다."
       },
       "implement-review": {
         "name": "구현·검토",
@@ -1581,6 +1576,7 @@
     },
     "goCorrals": "프로젝트 홈으로 이동",
     "goDemo": "공개 데모 열기",
+    "goReplay": "리플레이 파일 열기",
     "goModels": "모델 설정으로",
     "shortcuts": "키보드 단축키",
     "button": "검색",
@@ -3929,6 +3925,7 @@
     "runDetails": "실행 상세",
     "compare": "실행 비교",
     "demo": "데모",
+    "replay": "리플레이",
     "openRunDetails": "실행 상세 열기",
     "closeControls": "제어 닫기",
     "firstRequestHint": "자동으로 두거나 크루를 직접 고른 뒤, 대화에서 요청을 작성하세요.",
@@ -3959,7 +3956,7 @@
     "retry": "다시 시도"
   },
   "PlanPanel": {
-    "heading": "계획",
+    "heading": "크루 계획",
     "options": "계획 옵션",
     "suggested": "제안",
     "lastValid": "마지막 유효 계획 표시 중",
@@ -3983,16 +3980,14 @@
     "defaultModel": "기본 모델",
     "reviewRounds": "검토 횟수",
     "rounds": "{count}회",
-    "approval": "최종 승인",
     "finalApproval": "끝내기 전에 나에게 묻기",
     "breakpoints": "중단점",
     "breakBefore": "{slot} 전에 멈춤",
-    "outrider": "아웃라이더",
     "outriderOn": "아웃라이더 사용",
     "outriderModel": "아웃라이더 모델",
     "proofScenario": "증명 시나리오",
     "proof": "증명 시나리오 캡처",
-    "criteria": "수용 기준",
+    "criteria": "완료 기준",
     "noCriteria": "기준 없음",
     "limit": "이 크루 계획은 기준 6개까지 받습니다. {count}개 중 6개를 고르세요.",
     "chosen": "6개 중 {count}개 선택됨",
@@ -5258,18 +5253,18 @@
     "configChanged": "이전 설정",
     "versionUnknown": "버전 모름"
   },
+  "Provenance": {
+    "observed": "관측 · <mono>{sha}</mono>",
+    "stale": "낡음",
+    "staleDetail": "{old}에서 기록했습니다. 지금 대상은 {new}입니다.",
+    "agentSummary": "에이전트 요약",
+    "agentDetail": "관측이 아니라 에이전트가 쓴 내용입니다"
+  },
   "ProofBrief": {
     "tab": "브리프",
     "range": "Base {base} → Head {head}",
     "readFailed": "브리프를 읽지 못했습니다: {message}",
     "reading": "브리프를 읽는 중…",
-    "provenance": {
-      "observed": "관측 · <mono>{sha}</mono>",
-      "stale": "낡음",
-      "staleDetail": "{old}에서 기록했습니다. 지금 대상은 {new}입니다.",
-      "agent": "에이전트 요약",
-      "agentDetail": "관측이 아니라 에이전트가 쓴 내용입니다"
-    },
     "unavailable": {
       "title": "비교할 수 없음",
       "reason": {
@@ -7008,7 +7003,7 @@
   },
   "RequestInputs": {
     "external": {
-      "label": "외부 에이전트 비공개 영역",
+      "label": "외부 에이전트에서 관측하지 못한 영역",
       "attempt": "{attempt}번째 시도",
       "notObserved": "관측하지 못함",
       "unobserved": {

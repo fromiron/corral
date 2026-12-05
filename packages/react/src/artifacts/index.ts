@@ -9,7 +9,6 @@ export {
   visualBlockLabels,
 } from './charts/labels.ts';
 export { MetricCompare, type MetricCompareProps } from './charts/MetricCompare.tsx';
-export { ProvenanceBadge, shortTree, UnavailableNotice } from './charts/Provenance.tsx';
 export {
   CHART_HEIGHT,
   type ChartVariant,
@@ -17,6 +16,7 @@ export {
   MAX_SERIES,
   metricProvenance,
 } from './charts/series.ts';
+export { UnavailableNotice } from './charts/UnavailableNotice.tsx';
 export { type VisualBlock, VisualBlocks, type VisualBlocksProps } from './charts/VisualBlocks.tsx';
 export { DiagramDiff, type DiagramDiffProps, type OpenFile } from './diagrams/DiagramDiff.tsx';
 export { diagramPlan, escapeLabel } from './diagrams/definition.ts';

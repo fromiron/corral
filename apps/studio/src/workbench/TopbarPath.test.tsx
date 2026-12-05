@@ -73,6 +73,7 @@ it.each([
   ['/inbox', 'Needs you'],
   ['/library/teams', 'Library'],
   ['/projects', 'All projects'],
+  ['/replay', 'Replay'],
 ])(
   'starts the path on %s with the page name instead of the project placeholder',
   async (pathname, name) => {

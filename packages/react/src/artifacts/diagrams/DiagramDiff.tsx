@@ -194,6 +194,8 @@ function DiagramBody({
     <>
       <div
         data-testid="diagram-viewport"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the diagram scrolls and must be reachable by keyboard
+        tabIndex={0}
         className="overflow-auto rounded-lg bg-card p-2"
         style={{ height: plan.height }}
       >

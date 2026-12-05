@@ -348,13 +348,11 @@
   },
   "InteractiveCanvas": {
     "banner": "Generated interactive preview (not verification evidence)",
-    "badge": "Generated preview",
     "open": "Open preview",
     "opening": "Opening…",
     "opened": "Opened in a separate, isolated window.",
     "close": "Close preview",
     "failed": "Couldn’t open the preview.",
-    "inertTitle": "This preview doesn’t run here",
     "desktopOnly": "Generated pages run only in the desktop app, in an isolated window.",
     "refused": "The isolated window couldn’t start on this computer, so the page was not run.",
     "source": "View source"
@@ -428,9 +426,6 @@
     "giveCriteria": "Add a criteria input"
   },
   "VisualBlocks": {
-    "observed": "Observed · {tree}",
-    "stale": "Stale",
-    "agentSummary": "Agent summary",
     "unavailable": "Comparison unavailable",
     "unavailableReasons": {
       "scenario_not_configured": "No scenario is set up",
@@ -631,19 +626,19 @@
     "openFile": "Open a replay file",
     "empty": "Open a run record exported from Corral.",
     "sampleBadge": "Recorded sample",
-    "sampleTitle": "Meeting decision to Proof Brief",
+    "sampleTitle": "Meeting decision to Brief",
     "sampleNote": "A scripted run recorded without a model. Not a live run.",
     "sampleEntry": "Explore a recorded sample",
     "position": "Event {seq} of {total}",
     "slider": "Point in the record",
     "previous": "Previous event",
     "next": "Next event",
-    "steps": "Steps",
-    "step": "Step {number}",
+    "steps": "Executions",
+    "step": "Execution {number}",
     "results": "Results",
     "noResults": "No results yet at this point.",
     "version": "v{version}",
-    "result": "Step {number} · v{version}",
+    "result": "Execution {number} · v{version}",
     "body": {
       "cleared": "Body cleared",
       "redacted": "Body not in this file"
@@ -652,7 +647,7 @@
     "forked": "Forked from an earlier run{round, select, none {} other { at round {round}}}",
     "meeting": "Meeting decision",
     "meetingLine": "Decision {hash} · {linked, plural, one {# criterion} other {# criteria}} linked · {leftOut} left out",
-    "proof": "Proof Brief",
+    "proof": "Brief",
     "verdict": {
       "pass": "Latest review: pass",
       "revise": "Latest review: revise",
@@ -736,7 +731,7 @@
       },
       "starter": {
         "name": "Single agent",
-        "body": "One agent answers the brief. The smallest Crew that runs."
+        "body": "One agent answers the request. The smallest Crew that runs."
       },
       "implement-review": {
         "name": "Implement and review",
@@ -1581,6 +1576,7 @@
     },
     "goCorrals": "Go to project home",
     "goDemo": "Open the public demo",
+    "goReplay": "Open a replay file",
     "goModels": "Go to model settings",
     "shortcuts": "Keyboard shortcuts",
     "button": "Search",
@@ -3929,6 +3925,7 @@
     "runDetails": "Run details",
     "compare": "Compare runs",
     "demo": "Demo",
+    "replay": "Replay",
     "openRunDetails": "Open run details",
     "closeControls": "Close controls",
     "firstRequestHint": "Leave the Crew on Auto or choose one, then write your request in the conversation.",
@@ -3959,7 +3956,7 @@
     "retry": "Retry"
   },
   "PlanPanel": {
-    "heading": "Plan",
+    "heading": "Crew plan",
     "options": "Plan options",
     "suggested": "Suggested",
     "lastValid": "Showing the last valid plan",
@@ -3983,16 +3980,14 @@
     "defaultModel": "Default model",
     "reviewRounds": "Review rounds",
     "rounds": "{count, plural, one {# round} other {# rounds}}",
-    "approval": "Final approval",
     "finalApproval": "Ask me before finishing",
     "breakpoints": "Breakpoints",
     "breakBefore": "Stop before {slot}",
-    "outrider": "Outrider",
     "outriderOn": "Use Outrider",
     "outriderModel": "Outrider model",
     "proofScenario": "Proof scenario",
     "proof": "Capture a proof scenario",
-    "criteria": "Acceptance criteria",
+    "criteria": "Completion criteria",
     "noCriteria": "No criteria",
     "limit": "This Crew plan takes 6 criteria. Choose 6 of {count}.",
     "chosen": "{count} of 6 chosen",
@@ -5258,18 +5253,18 @@
     "configChanged": "Earlier settings",
     "versionUnknown": "Version unknown"
   },
+  "Provenance": {
+    "observed": "Observed · <mono>{sha}</mono>",
+    "stale": "Stale",
+    "staleDetail": "Recorded on {old}; the target is now {new}",
+    "agentSummary": "Agent summary",
+    "agentDetail": "Written by an agent, not observed"
+  },
   "ProofBrief": {
     "tab": "Brief",
     "range": "Base {base} → Head {head}",
     "readFailed": "The brief could not be read: {message}",
     "reading": "Reading the brief…",
-    "provenance": {
-      "observed": "Observed · <mono>{sha}</mono>",
-      "stale": "Stale",
-      "staleDetail": "Recorded on {old}; the target is now {new}",
-      "agent": "Agent summary",
-      "agentDetail": "Written by an agent, not observed"
-    },
     "unavailable": {
       "title": "Comparison unavailable",
       "reason": {

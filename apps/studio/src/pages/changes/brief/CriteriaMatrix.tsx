@@ -2,6 +2,7 @@ import type { CriteriaMatrixBlock, MeetingHandoffReceipt } from '@corral/contrac
 import {
   Button,
   fontWeights,
+  Provenance,
   Table,
   TableBody,
   TableCell,
@@ -14,7 +15,7 @@ import { MessageSquare } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
-import { BriefBlock, NoFinding, ProvenanceBadge, UnavailableNotice } from './ProvenanceBadge.tsx';
+import { BriefBlock, NoFinding, UnavailableNotice } from './BriefBlock.tsx';
 
 export type CriterionRow = CriteriaMatrixBlock['rows'][number];
 type Check = CriterionRow['linkedChecks'][number];
@@ -217,9 +218,7 @@ function Checks({ checks }: { checks: readonly Check[] }) {
           className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere"
         >
           <span>{t(`check.${check.verdict}`, { name: check.name })}</span>
-          {check.provenance.kind === 'stale' ? (
-            <ProvenanceBadge provenance={check.provenance} />
-          ) : null}
+          {check.provenance.kind === 'stale' ? <Provenance provenance={check.provenance} /> : null}
         </li>
       ))}
     </ul>

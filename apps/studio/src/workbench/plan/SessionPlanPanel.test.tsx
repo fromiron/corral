@@ -70,6 +70,7 @@ it('a work session’s plan takes at most six criteria and saves as the conversa
   act(() => root?.render(<SessionPlanPanel session={session} />));
   const launch = () =>
     [...host.querySelectorAll('button')].find((button) => button.textContent === 'launch');
+  expect(host.querySelector('[data-plan-header] h3')).toBeNull();
   expect(host.textContent).toContain('limit(7)');
   expect(launch()?.disabled).toBe(true);
   for (let i = 1; i <= 6; i++)

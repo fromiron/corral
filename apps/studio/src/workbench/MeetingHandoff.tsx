@@ -471,6 +471,7 @@ export function MeetingHandoff({
               scenarios={scenarios}
               disabled={busy || !!pending}
               permission={permissionPicker}
+              titled
             >
               {(plan) => footer(plan)}
             </PlanOptionsPanel>

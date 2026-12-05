@@ -233,6 +233,18 @@ it('goes to Needs you and Library, and starts a meeting here', async () => {
   }
 });
 
+it('opens the replay screen from outside any project', async () => {
+  const container = await mount({ projectId: undefined, initialQuery: 'replay' });
+  const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (option) => option.textContent?.trim() === 'Open a replay file',
+  );
+  if (!row) throw new Error('Missing Open a replay file');
+  await act(async () => {
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+  expect(fixture.navigate).toHaveBeenCalledWith({ to: '/replay' });
+});
+
 it.each([
   ['New empty Crew', {}],
   ['New Crew from template: Bug fix', { template: 'bug-fix' }],

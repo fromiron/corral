@@ -98,17 +98,19 @@ function conflictText(t: Translate, reason: string) {
 function Section({
   control,
   label,
+  toggle,
   suggested,
   conflict,
   onUndo,
   children,
 }: {
   control: PlanControl;
-  label: string;
+  label?: string;
+  toggle?: ReactNode;
   suggested: boolean;
   conflict: string | null;
   onUndo?: (() => void) | undefined;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const t = useTranslations('PlanPanel');
   const labelId = useId();
@@ -116,12 +118,12 @@ function Section({
   return (
     <fieldset
       data-plan-control={control}
-      aria-labelledby={labelId}
+      aria-labelledby={label ? labelId : undefined}
       aria-describedby={conflict ? messageId : undefined}
       className="flex min-w-0 flex-col gap-1.5"
     >
-      <div id={labelId} className="flex min-h-6 items-center gap-2">
-        <SectionLabel>{label}</SectionLabel>
+      <div id={label ? labelId : undefined} className="flex min-h-6 min-w-0 items-center gap-2">
+        {label ? <SectionLabel>{label}</SectionLabel> : toggle}
         {suggested ? <Badge color="blue">{t('suggested')}</Badge> : null}
       </div>
       {children}
@@ -150,6 +152,7 @@ export function PlanOptionsPanel({
   savedDefinition,
   permission,
   disabled = false,
+  titled = false,
   children,
 }: {
   source: PlanSource;
@@ -160,6 +163,7 @@ export function PlanOptionsPanel({
   savedDefinition?: PlanCompilerInput['savedDefinition'];
   permission?: ReactNode;
   disabled?: boolean;
+  titled?: boolean;
   children?: (plan: PlanState) => ReactNode;
 }) {
   const t = useTranslations('PlanPanel');
@@ -233,9 +237,11 @@ export function PlanOptionsPanel({
     <section aria-label={t('heading')} className="flex min-w-0 flex-col gap-4 text-body">
       <div data-plan-header className="flex min-w-0 flex-col gap-0.5">
         <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
-          <h3 className="text-subtitle" style={semibold}>
-            {t('heading')}
-          </h3>
+          {titled ? (
+            <h3 className="text-subtitle" style={semibold}>
+              {t('heading')}
+            </h3>
+          ) : null}
           {conflict && lastValid ? (
             <span role="status" className="text-caption text-warning">
               {t('lastValid')}
@@ -361,16 +367,19 @@ export function PlanOptionsPanel({
             </RadioGroup>
           </Section>
         ) : null}
-        <Section {...section('finalApproval')} label={t('approval')}>
-          <Switch
-            label={t('finalApproval')}
-            checked={options.finalApproval}
-            disabled={locked('finalApproval')}
-            onToggle={() =>
-              change('finalApproval', { ...options, finalApproval: !options.finalApproval })
-            }
-          />
-        </Section>
+        <Section
+          {...section('finalApproval')}
+          toggle={
+            <Switch
+              label={t('finalApproval')}
+              checked={options.finalApproval}
+              disabled={locked('finalApproval')}
+              onToggle={() =>
+                change('finalApproval', { ...options, finalApproval: !options.finalApproval })
+              }
+            />
+          }
+        />
         <Section {...section('breakpoints')} label={t('breakpoints')}>
           <CheckboxGroup
             checkedIndices={
@@ -400,28 +409,32 @@ export function PlanOptionsPanel({
             ))}
           </CheckboxGroup>
         </Section>
-        <Section {...section('outrider')} label={t('outrider')}>
-          <Switch
-            label={t('outriderOn')}
-            checked={Boolean(options.outrider?.enabled)}
-            disabled={locked('outrider') || (!options.outrider && !models.length)}
-            onToggle={() => {
-              const { outrider, ...rest } = options;
-              change(
-                'outrider',
-                outrider?.enabled
-                  ? rest
-                  : {
-                      ...rest,
-                      outrider: {
-                        enabled: true,
-                        modelProfile: outrider?.modelProfile ?? models[0]?.id ?? '',
-                        mode: outrider?.mode ?? 'consultation',
+        <Section
+          {...section('outrider')}
+          toggle={
+            <Switch
+              label={t('outriderOn')}
+              checked={Boolean(options.outrider?.enabled)}
+              disabled={locked('outrider') || (!options.outrider && !models.length)}
+              onToggle={() => {
+                const { outrider, ...rest } = options;
+                change(
+                  'outrider',
+                  outrider?.enabled
+                    ? rest
+                    : {
+                        ...rest,
+                        outrider: {
+                          enabled: true,
+                          modelProfile: outrider?.modelProfile ?? models[0]?.id ?? '',
+                          mode: outrider?.mode ?? 'consultation',
+                        },
                       },
-                    },
-              );
-            }}
-          />
+                );
+              }}
+            />
+          }
+        >
           {options.outrider?.enabled ? (
             <ModelSelect
               label={t('outriderModel')}
@@ -436,22 +449,26 @@ export function PlanOptionsPanel({
           ) : null}
         </Section>
         {scenarios.length || options.proofScenarioId ? (
-          <Section {...section('proofScenarioId')} label={t('proofScenario')}>
-            <Switch
-              label={t('proof')}
-              checked={Boolean(options.proofScenarioId)}
-              disabled={
-                locked('proofScenarioId') || (!options.proofScenarioId && !scenarios.length)
-              }
-              onToggle={() => {
-                const { proofScenarioId, ...rest } = options;
-                const first = scenarios[0]?.id;
-                change(
-                  'proofScenarioId',
-                  proofScenarioId || !first ? rest : { ...rest, proofScenarioId: first },
-                );
-              }}
-            />
+          <Section
+            {...section('proofScenarioId')}
+            toggle={
+              <Switch
+                label={t('proof')}
+                checked={Boolean(options.proofScenarioId)}
+                disabled={
+                  locked('proofScenarioId') || (!options.proofScenarioId && !scenarios.length)
+                }
+                onToggle={() => {
+                  const { proofScenarioId, ...rest } = options;
+                  const first = scenarios[0]?.id;
+                  change(
+                    'proofScenarioId',
+                    proofScenarioId || !first ? rest : { ...rest, proofScenarioId: first },
+                  );
+                }}
+              />
+            }
+          >
             {options.proofScenarioId && scenarios.length > 1 ? (
               <Select
                 label={t('proofScenario')}

@@ -4,7 +4,9 @@ import { executionViewPresence, projectionPresence } from '@corral/react';
 import {
   Badge,
   Button,
+  describeEvent,
   EmptyState,
+  EventText,
   fontWeights,
   PresenceBadge,
   Slider,
@@ -45,6 +47,7 @@ function readArchive(value: unknown): Archive | Failure {
 }
 
 const isFailure = (value: Archive | Failure): value is Failure => 'kind' in value;
+const scrubbed = 'redacted';
 
 export function ReplayViewer({ sample }: { sample: boolean }) {
   const t = useTranslations('ReplayArchive');
@@ -149,8 +152,14 @@ function Replay({
   const projection = useMemo(() => publicRunAt(archive, current), [archive, current]);
   const steps = projection.executionOrder.flatMap((id) => projection.executions[id] ?? []);
   const stepNumber = new Map(steps.map((step, index) => [step.executionId, index + 1]));
+  const nodeStep = new Map(steps.map((step, index) => [step.nodeId, index + 1]));
+  const named = (number: number | undefined) => (number ? t('step', { number }) : scrubbed);
+  const labelOf = (id: string | undefined) => named(id ? stepNumber.get(id) : undefined);
+  const nodeLabel = (id: string) => named(nodeStep.get(id));
   const results = Object.values(projection.artifacts);
   const at = archive.events[current - 1];
+  const event = at && 'payload' in at ? at : null;
+  const said = event ? describeEvent(event, labelOf, nodeLabel) : null;
   return (
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-4">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -204,7 +213,11 @@ function Replay({
             <span data-testid="replay-position" className="tabular-nums">
               {t('position', { seq: current, total })}
             </span>
-            {at ? <span className="font-mono">{at.type}</span> : null}
+            {event && said && !Object.values(said.values).includes(scrubbed) ? (
+              <span data-testid="replay-event">
+                <EventText event={event} labelOf={labelOf} nodeLabel={nodeLabel} />
+              </span>
+            ) : null}
           </p>
         </div>
       ) : null}

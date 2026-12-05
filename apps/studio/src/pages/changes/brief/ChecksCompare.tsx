@@ -4,7 +4,9 @@ import {
   Button,
   cn,
   DisclosureChevron,
+  Provenance,
   StatusBadge,
+  shortTree,
   Table,
   TableBody,
   TableCell,
@@ -14,7 +16,7 @@ import {
 } from '@corral/react/components';
 import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
-import { BriefBlock, ProvenanceBadge, shortSha, UnavailableNotice } from './ProvenanceBadge.tsx';
+import { BriefBlock, UnavailableNotice } from './BriefBlock.tsx';
 
 type Row = ChecksCompareBlock['rows'][number];
 type Side = Row['base'];
@@ -68,8 +70,8 @@ export function ChecksCompare({
   };
   const columns = [
     { key: 'check', label: t('check') },
-    { key: 'base', label: t.rich('base', { sha: shortSha(baseTree), mono }) },
-    { key: 'head', label: t.rich('head', { sha: shortSha(headTree), mono }) },
+    { key: 'base', label: t.rich('base', { sha: shortTree(baseTree), mono }) },
+    { key: 'head', label: t.rich('head', { sha: shortTree(headTree), mono }) },
     { key: 'change', label: t('change') },
   ] as const;
   const cells = (row: Row, place: string): Record<(typeof columns)[number]['key'], ReactNode> => ({
@@ -108,9 +110,11 @@ export function ChecksCompare({
       <section
         id={`${id}-${place}-${row.commandId}`}
         aria-label={t('output', { name: row.name })}
-        className="min-w-0"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the output scrolls and must be reachable by keyboard
+        tabIndex={0}
+        className="max-h-64 min-w-0 overflow-auto rounded-lg bg-muted p-2"
       >
-        <pre className="m-0 max-h-64 overflow-auto rounded-lg bg-muted p-2 font-mono text-caption whitespace-pre-wrap wrap-anywhere">
+        <pre className="m-0 font-mono text-caption whitespace-pre-wrap wrap-anywhere">
           {shown?.output || t('noOutput')}
         </pre>
       </section>
@@ -208,7 +212,7 @@ function SideCell({ side, report }: { side: Side; report: VerificationResultView
       {seconds ? (
         <span className="text-caption tabular-nums text-muted-foreground">{seconds}</span>
       ) : null}
-      {side.provenance.kind === 'stale' ? <ProvenanceBadge provenance={side.provenance} /> : null}
+      {side.provenance.kind === 'stale' ? <Provenance provenance={side.provenance} /> : null}
     </span>
   );
 }

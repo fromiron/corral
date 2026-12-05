@@ -1,12 +1,10 @@
 import type { DiagramDiffBlock, ProofProvenance } from '@corral/contracts';
+import type { ProvenanceLabels } from '../../components/Provenance.tsx';
 
 export type UnavailableReason = Extract<ProofProvenance, { kind: 'unavailable' }>['reason'];
 export type NodeChange = DiagramDiffBlock['nodes'][number]['change'];
 
-export interface VisualBlockLabels {
-  observed: (shortTree: string) => string;
-  stale: string;
-  agentSummary: string;
+export interface VisualBlockLabels extends ProvenanceLabels {
   unavailable: string;
   unavailableReasons: Record<UnavailableReason, string>;
   viewAsTable: string;
@@ -33,9 +31,11 @@ export interface VisualBlockLabels {
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export const defaultVisualBlockLabels: VisualBlockLabels = {
-  observed: (shortTree) => `Observed · ${shortTree}`,
+  observed: (sha) => `Observed · ${sha}`,
   stale: 'Stale',
+  staleDetail: (recorded, current) => `Recorded on ${recorded}; the target is now ${current}`,
   agentSummary: 'Agent summary',
+  agentDetail: 'Written by an agent, not observed',
   unavailable: 'Comparison unavailable',
   unavailableReasons: {
     scenario_not_configured: 'No scenario is set up',

@@ -1,12 +1,5 @@
-import {
-  Badge,
-  Banner,
-  BannerDescription,
-  BannerTitle,
-  Button,
-  fontWeights,
-} from '@corral/react/components';
-import { Bot, ExternalLink } from '@corral/react/icons';
+import { Button, fontWeights } from '@corral/react/components';
+import { ExternalLink } from '@corral/react/icons';
 import { useCallback, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { previewDesktop } from '../desktop.tsx';
@@ -91,32 +84,17 @@ export function InteractiveCanvasCard({
       data-testid="interactive-canvas"
       className="flex min-w-0 flex-col gap-2 fill-group p-3"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <h3
-          id={headingId}
-          className="min-w-0 flex-1 text-subtitle"
-          style={{ fontVariationSettings: fontWeights.semibold }}
-        >
-          {t('banner')}
-        </h3>
-        <Badge
-          size="compact"
-          color="gray"
-          data-provenance="generated_preview"
-          className="border border-dashed border-border text-muted-foreground"
-          style={{ backgroundColor: 'transparent', color: 'var(--muted-foreground)' }}
-        >
-          <span className="inline-flex items-center gap-1">
-            <Bot aria-hidden className="size-3 shrink-0" />
-            {t('badge')}
-          </span>
-        </Badge>
-      </div>
+      <h3
+        id={headingId}
+        className="min-w-0 text-subtitle"
+        style={{ fontVariationSettings: fontWeights.semibold }}
+      >
+        {t('banner')}
+      </h3>
       {inert ? (
-        <Banner status="info" size="compact" role="note">
-          <BannerTitle>{t('inertTitle')}</BannerTitle>
-          <BannerDescription>{t(canOpen ? 'refused' : 'desktopOnly')}</BannerDescription>
-        </Banner>
+        <p role="note" className="text-caption text-muted-foreground">
+          {t(canOpen ? 'refused' : 'desktopOnly')}
+        </p>
       ) : state.kind === 'open' ? (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <p role="status" className="min-w-0 flex-1 text-caption text-muted-foreground">
@@ -147,7 +125,11 @@ export function InteractiveCanvasCard({
         <summary className="cursor-pointer text-caption text-muted-foreground">
           {t('source')}
         </summary>
-        <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-muted p-2 font-mono text-caption whitespace-pre-wrap break-all">
+        <pre
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the source scrolls and must be reachable by keyboard
+          tabIndex={0}
+          className="mt-2 max-h-60 overflow-auto rounded-lg bg-muted p-2 font-mono text-caption whitespace-pre-wrap break-all"
+        >
           {html}
         </pre>
       </details>

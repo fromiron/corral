@@ -77,7 +77,7 @@ describe('InteractiveCanvasCard', () => {
   it('always carries the not-evidence header, in the reader’s language', async () => {
     await show(null, 'ko');
     expect(container.textContent).toContain('모델 생성 인터랙티브 미리보기 (실행 증빙 아님)');
-    expect(container.textContent).toContain(ko.InteractiveCanvas.badge);
+    expect(container.querySelectorAll('[data-provenance]')).toHaveLength(0);
   });
 
   it('opens the isolated viewer only on request in a desktop that confirms it, and releases on close', async () => {
@@ -107,8 +107,7 @@ describe('InteractiveCanvasCard', () => {
     await show({ openInteractiveCanvas: async () => ({ inertFallback: true }) });
     await click(t.open);
     expect(release).toHaveBeenCalledWith(ID);
-    expect(container.textContent).toContain(t.inertTitle);
-    expect(container.textContent).toContain(t.refused);
+    expect(container.querySelector('[role="note"]')?.textContent).toBe(t.refused);
     expect(button(t.open)).toBeUndefined();
     executedNothing();
   });
@@ -116,8 +115,7 @@ describe('InteractiveCanvasCard', () => {
   it('in browser Studio shows the inert notice and the source as text, never registering', async () => {
     await show(null);
     expect(container.textContent).toContain(t.banner);
-    expect(container.textContent).toContain(t.inertTitle);
-    expect(container.textContent).toContain(t.desktopOnly);
+    expect(container.querySelector('[role="note"]')?.textContent).toBe(t.desktopOnly);
     expect(button(t.open)).toBeUndefined();
     const source = container.querySelector('details');
     expect(source?.querySelector('summary')?.textContent).toBe(t.source);

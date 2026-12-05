@@ -78,6 +78,9 @@ describe('provenance on a visual block', () => {
       </>,
     );
     expect(badgeOf('Stale')?.getAttribute('style')).toMatch(/f59e0b/);
+    expect(badgeOf('Stale')?.querySelector('.sr-only')?.textContent).toBe(
+      'Stale. Recorded on 9e8d7c6; the target is now 1f3c5e7',
+    );
     expect(badgeOf('Agent summary')?.className).toMatch(/border-dashed/);
   });
 

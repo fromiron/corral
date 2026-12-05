@@ -1,10 +1,11 @@
 import type { ProofProvenance } from '@corral/contracts';
 import { type ReactNode, useId, useState } from 'react';
+import { Provenance } from '../../components/Provenance.tsx';
 import { Button } from '../../components/ui/button.tsx';
 import { fontWeights } from '../../lib/font-weight.ts';
 import type { VisualBlockLabels } from './labels.ts';
-import { ProvenanceBadge, UnavailableNotice } from './Provenance.tsx';
 import { CHART_HEIGHT } from './series.ts';
+import { UnavailableNotice } from './UnavailableNotice.tsx';
 
 export type ChartView = 'picture' | 'table';
 
@@ -47,7 +48,15 @@ export function ChartFrame({
   if (unavailable) body = <UnavailableNotice provenance={provenance} labels={labels} />;
   else if (empty) body = <p className="text-caption text-muted-foreground">{labels.noValues}</p>;
   else if (shown === 'table' && table !== undefined)
-    body = <div className="max-h-60 overflow-auto rounded-lg bg-card px-2 py-1">{table}</div>;
+    body = (
+      <div
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the table scrolls and must be reachable by keyboard
+        tabIndex={0}
+        className="max-h-60 overflow-auto rounded-lg bg-card px-2 py-1"
+      >
+        {table}
+      </div>
+    );
   else if (picture !== undefined)
     body = (
       <>
@@ -74,7 +83,7 @@ export function ChartFrame({
         >
           {title}
         </h3>
-        {unavailable ? null : <ProvenanceBadge provenance={provenance} labels={labels} />}
+        {unavailable ? null : <Provenance provenance={provenance} labels={labels} />}
         {switchable ? (
           <Button
             variant="ghost"

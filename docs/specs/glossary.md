@@ -35,7 +35,8 @@ This is the standard that makes screen text, file names and panel names call one
 | The state groups of a project's conversations tab | Needs attention / 확인 필요, Review / 검토, In progress / 진행 중, No run yet / 실행 전, Completed / 완료, Cancelled / 취소됨, Empty conversation / 빈 대화 | `sessionGroups` | Task status, To do, In review, Done |
 | The list of conditions under which a conversation's work counts as done | Completion criteria / 완료 기준 | `WorkSession.criteria`, run input `criteria` | Definition of done, 체크리스트, 기준 충족; Criteria / 기준 without a qualifier (as a field name in team settings) |
 | The default name of a new template's and a newly added output step | Final result / 최종 결과. From the second one on, a number is added (Final result 2). The step kind's name is Output, as in the palette | `TeamTemplates.labels.output`, `TeamDraft.wording.labels.output` | Output / 출력 as a default name |
-| The request text given to a team run | Request / 요청 | run input `brief`, `TeamEditor.fields.brief` | Brief, Run brief, 브리프, 지시문, 실행 지시문, 요청서 |
+| The request text given to a team run | Request / 요청 | run input `brief`, `TeamEditor.fields.brief` | Brief · 브리프 in this sense (they name the proof view in the next row), Run brief, 지시문, 실행 지시문, 요청서 |
+| The view of a change's proof: completion criteria with their review findings, checks on base and head, before-and-after captures, each with its provenance | Brief / 브리프 (the Changes tab's view, its replay summary and the button that opens it) | `ProofBrief`, address `panel=changes` with `brief`, [Proof Brief](features/proof-brief.md) | Proof Brief as a screen name, 증명 브리프, 요약 |
 | The view of a project's source folder and worktrees | Environment / 환경 | project tab `environment` | 작업 환경 설정 |
 | Finding and opening a file by path | Quick open / 빠른 열기 | `quickOpen` | 파일 검색 (kept apart from content search) |
 | A conversation's record of check commands | Checks / 검사 | `verifications` | 검증됨 (reads like a guarantee of passing) |

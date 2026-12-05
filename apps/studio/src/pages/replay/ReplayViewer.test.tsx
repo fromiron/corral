@@ -83,6 +83,7 @@ async function choose(text: string, name = 'run.json') {
 }
 
 const position = () => container.querySelector('[data-testid="replay-position"]')?.textContent;
+const eventLine = () => container.querySelector('[data-testid="replay-event"]')?.textContent;
 
 describe('the recorded sample', () => {
   it('is a public archive this build opens and steps through', async () => {
@@ -114,7 +115,8 @@ describe('the recorded sample', () => {
     expect(container.textContent).toContain(t.body.redacted);
     await press(t.previous, total - 1);
     expect(position()).toBe(`Event 1 of ${total}`);
-    expect(container.textContent).toContain('run.started');
+    expect(eventLine()).toBe(messages.Events.runStartedMock);
+    expect(container.textContent).not.toContain('run.started');
     expect(results()).toBe(0);
     expect(button(t.previous)?.disabled).toBe(true);
     await press(t.next);

@@ -611,6 +611,13 @@ export function Palette({
           window.location.assign('/demo');
         },
       },
+      {
+        id: 'go:replay',
+        title: t('goReplay'),
+        group: t('groups.go'),
+        keywords: ['replay', 'archive', 'record', '리플레이', '기록'],
+        run: () => navigate({ to: '/replay' }),
+      },
       ...(services.mode === 'server'
         ? [
             {
