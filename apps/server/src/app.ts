@@ -1621,6 +1621,9 @@ async function createCorralServer(
           message: 'Meeting start commands belong to the meeting service.',
         }),
       });
+    const forkFrom = parsed.data.forkFrom;
+    if (forkFrom && 'files' in forkFrom && !coordinator.hasStartCommand(parsed.data.commandId))
+      return startStepStartFork(parsed.data, forkFrom, reply);
     const resend = coordinator.hasStartCommand(parsed.data.commandId);
     // a run joins a session of its Corral's project only.
     if (parsed.data.sessionId && !resend) {
@@ -1661,6 +1664,60 @@ async function createCorralServer(
     const status = result.receipt.error ? STATUS[result.receipt.error.code] : resend ? 200 : 201;
     return reply.code(status).send(result);
   });
+  async function startStepStartFork(
+    body: CreateRunRequest,
+    fork: { runId: string; nodeId: string; title: string },
+    reply: FastifyReply,
+  ) {
+    const refuse = (error: CommandError) =>
+      reply.code(STATUS[error.code]).send({ runId: null, receipt: refusedStart(body, error) });
+    const originId = body.sessionId;
+    const origin = originId ? await corrals.getSession(originId) : null;
+    const corral = await corrals.get(body.corralId);
+    if (!originId || !origin || origin.meeting || (corral && corral.projectId !== origin.projectId))
+      return refuse({ code: 'TARGET_NOT_FOUND', message: 'no such session in this project' });
+    const checked = coordinator.stepStartFork(body);
+    if ('error' in checked) return refuse(checked.error);
+    if (!(await files.stepStartResolves(originId, checked.files)))
+      return refuse({
+        code: 'TARGET_NOT_FOUND',
+        message: 'the files from when the step started are no longer kept',
+      });
+    let sessionId: string;
+    try {
+      ({ sessionId } = await openSubSession(
+        db,
+        clock,
+        files,
+        originId,
+        { commandId: `fork:${body.commandId}`, title: fork.title },
+        { runId: fork.runId, files: checked.files },
+      ));
+    } catch (error) {
+      return workspaceFail(reply, error);
+    }
+    const setup = files.setupHolder(sessionId);
+    if (setup)
+      return reply.code(409).send({
+        runId: null,
+        sessionId,
+        receipt: refusedStart(body, {
+          code: 'RUN_ALREADY_ACTIVE',
+          message: 'this working copy is being set up',
+          owner: setup,
+        }),
+      });
+    const startTree = await files.currentTree(sessionId);
+    const result = coordinator.startRun(body, undefined, {
+      runId: fork.runId,
+      nodeId: fork.nodeId,
+      sessionId,
+    });
+    if (result.runId && startTree) await trackRunFiles(result.runId, sessionId, startTree);
+    return reply
+      .code(result.receipt.error ? STATUS[result.receipt.error.code] : 201)
+      .send({ ...result, sessionId });
+  }
   // A question about a result: its own one-agent run, in the asking session.
   app.post('/api/v1/runs/explain', async (request, reply) => {
     const body = parse(ExplainRequest, request, reply);

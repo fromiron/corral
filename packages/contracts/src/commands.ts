@@ -11,7 +11,7 @@ import { ContentHash, ExtensionUiValue, HarnessOverrides, PermissionMode } from 
 import { Identifier, SchemaVersion } from './ids.ts';
 import { MeetingRunOrigin } from './meeting.ts';
 import { ReasoningPolicy, RoleRunOverrides } from './reasoning.ts';
-import { ConversationSource } from './session-continuity.ts';
+import { ConversationSource, SESSION_TITLE_MAX } from './session-continuity.ts';
 import { UserAnswers } from './user-input.ts';
 
 // Commands from contracts/command.schema.json. A command is an intent; the Coordinator
@@ -236,6 +236,15 @@ export type StartFrom = z.infer<typeof StartFrom>;
 export const ForkFrom = z.strictObject({ runId: Identifier, nodeId: Identifier });
 export type ForkFrom = z.infer<typeof ForkFrom>;
 
+export const ForkRequest = z.union([
+  ForkFrom,
+  ForkFrom.extend({
+    files: z.literal('step_start'),
+    title: z.string().trim().min(1).max(SESSION_TITLE_MAX),
+  }),
+]);
+export type ForkRequest = z.infer<typeof ForkRequest>;
+
 /** A path inside the work folder: relative, no `..`, no drive or leading slash. */
 const ReferencePath = z
   .string()
@@ -294,7 +303,7 @@ export const StartRunRequest = z.strictObject({
   references: RunReferences.optional(),
   harnessOverrides: HarnessOverrides.optional(),
   roleOverrides: RoleRunOverrides.optional(),
-  forkFrom: ForkFrom.optional(),
+  forkFrom: ForkRequest.optional(),
   breakpoints: Breakpoints.optional(),
   /** The auto choice this run's definition came from; set by the runtime's starter. */
   autoRoute: AutoRoute.optional(),
@@ -331,7 +340,7 @@ export const CreateRunRequest = z.strictObject({
   references: RunReferences.optional(),
   harnessOverrides: HarnessOverrides.optional(),
   roleOverrides: RoleRunOverrides.optional(),
-  forkFrom: ForkFrom.optional(),
+  forkFrom: ForkRequest.optional(),
   breakpoints: Breakpoints.optional(),
 });
 export type CreateRunRequest = z.infer<typeof CreateRunRequest>;

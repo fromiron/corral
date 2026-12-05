@@ -6360,7 +6360,12 @@ export class WorkspaceService implements FileTools {
     });
   }
 
-  async branchFromCopy(parentId: string, sessionId: string, branchTitle: string): Promise<string> {
+  async branchFromCopy(
+    parentId: string,
+    sessionId: string,
+    branchTitle: string,
+    from?: { head: string; tree: string },
+  ): Promise<string> {
     const checkpointId = `sub_${sessionId}`;
     const session = this.db
       .prepare('SELECT project_id FROM work_sessions WHERE id=?')
@@ -6375,6 +6380,7 @@ export class WorkspaceService implements FileTools {
     const started = this.subSessionStart(sessionId);
     if (started && this.worktree(sessionId)?.base_tree === started) return started;
     if (started) return this.seedCopy(sessionId, { ...seed, head: '', tree: started });
+    if (from) return this.seedCopy(sessionId, { ...seed, head: from.head, tree: from.tree });
     const parent = this.worktree(parentId);
     if (!parent)
       throw new WorkspaceError('CAPABILITY_DENIED', 'the parent session has no working copy');

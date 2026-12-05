@@ -717,6 +717,20 @@ function paddock(
 const created = (events: RunEvent[]) =>
   events.flatMap((e) => (e.type === 'execution.created' ? [e.payload] : []));
 
+const filesFork = (runId: string, nodeId: string) => ({
+  forkFrom: { runId, nodeId, files: 'step_start' as const, title: 'Run 1 · b again' },
+});
+
+const filesForkBody = (corralId: string, runId: string, nodeId: string, sessionId = SESSION) => ({
+  schemaVersion: '0.1' as const,
+  commandId: commandId(),
+  corralId,
+  definitionRevision: 1,
+  mode: 'mock' as const,
+  sessionId,
+  ...filesFork(runId, nodeId),
+});
+
 describe('step start record', () => {
   it('records on each top-level step the inputs it received and the files it started with', async () => {
     const p = paddock();
@@ -838,5 +852,88 @@ describe('step start record', () => {
     r.submit(runId, { type: 'cancel', payload: { scope: { kind: 'run' }, reason: 'test' } });
     expect((await r.wait(runId, finished)).status).toBe('cancelled');
     expect(created(r.events(runId))).toEqual([]);
+  });
+});
+
+describe('fork with the files from then', () => {
+  it('is refused without the branch conversation its server opens', async () => {
+    const r = runtime({ files: paddock().files });
+    r.save('abc', 1, abc());
+    const source = await r.run('abc', 1);
+    await r.wait(source, finished);
+    const runs = r.coordinator.listRuns().length;
+    const { runId, receipt } = await r.start('abc', 1, filesFork(source, 'b'));
+    expect(runId).toBeNull();
+    expect(receipt.error?.code).toBe('CAPABILITY_DENIED');
+    expect(r.coordinator.listRuns()).toHaveLength(runs);
+  });
+
+  it('starts in the bound branch conversation with copies of the versions the step received', async () => {
+    const r = runtime({ files: paddock().files });
+    r.save('abc', 1, abc());
+    const source = await r.run('abc', 1);
+    const done = await r.wait(source, finished);
+    const [b] = done.nodeExecutions.b ?? [];
+    const start = done.executions[b ?? '']?.start;
+    const received = start?.inputs[0]?.artifactVersionIds ?? [];
+    expect(received).toHaveLength(1);
+    const body = filesForkBody('abc', source, 'b');
+    expect(r.coordinator.stepStartFork(body)).toEqual({ files: start?.files });
+    const branch = { runId: source, nodeId: 'b', sessionId: 'session_branch' };
+    const started = r.coordinator.startRun(body, undefined, branch);
+    expect(started.sessionId).toBe('session_branch');
+    const fork = started.runId ?? '';
+    expect((await r.wait(fork, finished)).status).toBe('succeeded');
+    expect(r.store.getRun(fork)?.sessionId).toBe('session_branch');
+    expect(r.nodesStarted(fork)).toEqual(['b', 'c']);
+    const copy = r.inputOf(fork, 'b')?.inputs.find((i) => i.name === 'previous');
+    expect(copy?.text).toBe(r.store.getArtifactText(source, received[0] ?? ''));
+    expect(forkedFrom(r.events(fork))).toEqual({
+      runId: source,
+      nodeId: 'b',
+      carried: [{ nodeId: 'a', artifactVersionIds: [copy?.artifactVersionId] }],
+      files: { checkpointId: start?.files?.checkpointId, tree: TREE },
+    });
+    expect(r.coordinator.startRun(body, undefined, branch)).toMatchObject({
+      runId: fork,
+      sessionId: 'session_branch',
+    });
+  });
+
+  it('refuses a step without a file record, a Loop step and a released input, starting no run', async () => {
+    const bare = runtime();
+    bare.save('abc', 1, abc());
+    const plain = await bare.run('abc', 1);
+    await bare.wait(plain, finished);
+    expect(bare.coordinator.stepStartFork(filesForkBody('abc', plain, 'b'))).toMatchObject({
+      error: { code: 'TARGET_NOT_FOUND' },
+    });
+
+    const r = runtime({ files: paddock().files, decisions: { decide: async () => 'pass' } });
+    r.save('looped', 1, looped());
+    r.save('abc', 1, abc());
+    const loopRun = await r.run('looped', 1);
+    await r.wait(loopRun, finished);
+    const loopBody = filesForkBody('looped', loopRun, 'loop');
+    expect(r.coordinator.stepStartFork(loopBody)).toMatchObject({
+      error: { code: 'TARGET_NOT_FOUND' },
+    });
+    const runs = r.coordinator.listRuns().length;
+    const loopStart = r.coordinator.startRun(loopBody, undefined, {
+      runId: loopRun,
+      nodeId: 'loop',
+      sessionId: 'session_branch',
+    });
+    expect(loopStart.runId).toBeNull();
+    expect(loopStart.receipt.error?.code).toBe('TARGET_NOT_FOUND');
+    expect(r.coordinator.listRuns()).toHaveLength(runs);
+
+    const source = await r.run('abc', 1, { sessionId: 'session_release' });
+    await r.wait(source, finished);
+    const later = await r.run('abc', 1, { sessionId: 'session_release' });
+    expect((await r.wait(later, finished)).status).toBe('succeeded');
+    expect(
+      r.coordinator.stepStartFork(filesForkBody('abc', source, 'b', 'session_release')),
+    ).toMatchObject({ error: { code: 'TARGET_NOT_FOUND' } });
   });
 });

@@ -263,6 +263,13 @@ type EventDraft = {
 export interface StartRunResult {
   runId: string | null;
   receipt: Receipt;
+  sessionId?: string;
+}
+
+export interface ForkBranch {
+  runId: string;
+  nodeId: string;
+  sessionId: string;
 }
 
 /** Resolves saved Corral revisions for `CreateRunRequest` (the server's repository). */
@@ -1726,8 +1733,9 @@ export class Coordinator {
   startRun(
     raw: StartRunRequest | CreateRunRequest,
     preparedModels?: Record<string, ModelProfileSnapshot>,
+    forkBranch?: ForkBranch,
   ): StartRunResult {
-    return this.startRunWithRecovery(raw, undefined, undefined, preparedModels);
+    return this.startRunWithRecovery(raw, undefined, undefined, preparedModels, forkBranch);
   }
 
   /** Reuse only a completed, matching participant context. Otherwise the meeting sends its full posted history. */
@@ -1777,14 +1785,22 @@ export class Coordinator {
     recovery?: ReturnType<Coordinator['loadRuntimeCheckpoint']> & { requestHash: string },
     branch?: ReturnType<Coordinator['prepareMessageBranch']> & { requestHash: string },
     preparedModels?: Record<string, ModelProfileSnapshot>,
+    forkBranch?: ForkBranch,
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
     if (!parsed.success) {
       return { runId: null, receipt: rejected(raw.commandId, 'none', schemaError(parsed.error)) };
     }
-    const request = parsed.data;
-    const payloadHash = recovery?.requestHash ?? branch?.requestHash ?? hashOf(request);
+    const sent = parsed.data;
+    const payloadHash = recovery?.requestHash ?? branch?.requestHash ?? hashOf(sent);
+    const withFiles = !!sent.forkFrom && 'files' in sent.forkFrom;
+    const bound =
+      withFiles &&
+      forkBranch?.runId === sent.forkFrom?.runId &&
+      forkBranch?.nodeId === sent.forkFrom?.nodeId;
+    const request = bound && forkBranch ? { ...sent, sessionId: forkBranch.sessionId } : sent;
+
     const originalRequestHash =
       'definition' in request
         ? (request.autoRoute?.requestHash ?? request.autoRequestHash)
@@ -1798,7 +1814,11 @@ export class Coordinator {
       if (!cancelled && previous.payloadHash !== payloadHash) {
         return { runId: null, receipt: conflict(request.commandId, previous.receipt.runId) };
       }
-      return { runId: previous.runId, receipt: previous.receipt };
+      return {
+        runId: previous.runId,
+        receipt: previous.receipt,
+        ...this.forkBranchSession(previous.runId),
+      };
     }
     if (this.storageError) {
       return { runId: null, receipt: unavailable(request.commandId, 'none', this.storageError) };
@@ -1832,6 +1852,12 @@ export class Coordinator {
       });
     const resolved = this.resolveDefinition(request);
     if ('error' in resolved) return refuse(resolved.error);
+    if (withFiles && !bound)
+      return refuse({
+        code: 'CAPABILITY_DENIED',
+        message:
+          'a fork with the files from then starts in the branch conversation its server opens',
+      });
     // A fork takes its request and criteria from the finished run of this session it forks.
     const forkFrom = 'forkFrom' in request ? request.forkFrom : undefined;
     const forkSource = forkFrom ? this.store.getRun(forkFrom.runId) : null;
@@ -1848,7 +1874,7 @@ export class Coordinator {
       if (
         !forkSource ||
         !TERMINAL_RUN_STATUSES.has(forkSource.projection.status) ||
-        (forkSource.sessionId ?? null) !== (request.sessionId ?? null)
+        (forkSource.sessionId ?? null) !== (sent.sessionId ?? null)
       )
         return refuse({
           code: 'TARGET_NOT_FOUND',
@@ -1984,8 +2010,17 @@ export class Coordinator {
     const breakpoints = [...new Set(request.breakpoints ?? [])];
     const breakpointError = this.breakpointError(planned.definition, breakpoints);
     if (breakpointError) return refuse({ code: 'TARGET_NOT_FOUND', message: breakpointError });
+    const start =
+      withFiles && forkSource ? stepStartOf(forkSource.projection, forkFrom?.nodeId) : null;
+    if (withFiles && !start?.files)
+      return refuse({
+        code: 'TARGET_NOT_FOUND',
+        message: `run ${forkFrom?.runId} keeps no files from when ${forkFrom?.nodeId} started`,
+      });
     const fork =
-      forkFrom && forkSource ? this.forkCopies(planned, forkSource, forkFrom.nodeId) : null;
+      forkFrom && forkSource
+        ? this.forkCopies(planned, forkSource, forkFrom.nodeId, start ?? undefined)
+        : null;
     if (fork && 'error' in fork) return refuse(fork.error);
     const overCaps = limitViolations(planned.definition.limits, this.policy);
     if (overCaps.length > 0) return refuse({ code: 'GRAPH_INVALID', message: overCaps.join('; ') });
@@ -2448,11 +2483,15 @@ export class Coordinator {
           ...(forkFrom && carried
             ? {
                 forkedFrom: {
-                  ...forkFrom,
+                  runId: forkFrom.runId,
+                  nodeId: forkFrom.nodeId,
                   carried: carried.map(({ nodeId, artifactVersionIds }) => ({
                     nodeId,
                     artifactVersionIds,
                   })),
+                  ...(start?.files
+                    ? { files: { checkpointId: start.files.checkpointId, tree: start.files.tree } }
+                    : {}),
                 },
               }
             : {}),
@@ -2551,7 +2590,61 @@ export class Coordinator {
       await this.files?.prepareRun?.(runId);
       if (!TERMINAL_RUN_STATUSES.has(run.projection.status)) await this.drive(run);
     });
-    return { runId, receipt };
+    return { runId, receipt, ...this.forkBranchSession(runId) };
+  }
+
+  stepStartFork(
+    raw: CreateRunRequest,
+  ): { files: NonNullable<StepStart['files']> } | { error: CommandError } {
+    const parsed = CreateRunRequest.safeParse(raw);
+    if (!parsed.success) return { error: schemaError(parsed.error) };
+    const request = parsed.data;
+    const fork = request.forkFrom;
+    if (!fork || !('files' in fork) || !request.sessionId)
+      return { error: { code: 'SCHEMA_INVALID', message: 'not a fork with the files from then' } };
+    if (
+      request.input !== undefined ||
+      request.startFrom !== undefined ||
+      request.references?.length
+    )
+      return {
+        error: {
+          code: 'SCHEMA_INVALID',
+          message: 'a fork takes its request from the run it forks',
+        },
+      };
+    const source = this.store.getRun(fork.runId);
+    if (
+      !source ||
+      !TERMINAL_RUN_STATUSES.has(source.projection.status) ||
+      source.sessionId !== request.sessionId
+    )
+      return {
+        error: {
+          code: 'TARGET_NOT_FOUND',
+          message: `no finished run ${fork.runId} in this session`,
+        },
+      };
+    const start = stepStartOf(source.projection, fork.nodeId);
+    if (!start?.files)
+      return {
+        error: {
+          code: 'TARGET_NOT_FOUND',
+          message: `run ${fork.runId} keeps no files from when ${fork.nodeId} started`,
+        },
+      };
+    const resolved = this.resolveDefinition(request);
+    if ('error' in resolved) return resolved;
+    const corrals = this.corrals;
+    const planned = planRun(
+      { ...(resolved.definition as CorralDefinition), input: source.snapshot.definition.input },
+      corrals
+        ? { resolveTeam: (id: string, revision: number) => corrals.getDefinition(id, revision) }
+        : {},
+    );
+    if (!planned.ok) return { error: { code: 'GRAPH_INVALID', message: 'the team cannot run' } };
+    const copies = this.forkCopies(planned, source, fork.nodeId, start);
+    return 'error' in copies ? copies : { files: start.files };
   }
 
   /**
@@ -2562,6 +2655,7 @@ export class Coordinator {
     planned: Extract<RunPlan, { ok: true }>,
     source: StoredRun,
     nodeId: string,
+    start?: StepStart,
   ):
     | { carried: { nodeId: string; texts: string[] }[]; reached: Set<string> }
     | { error: CommandError } {
@@ -2578,7 +2672,12 @@ export class Coordinator {
       planned.plan,
       steps.reached,
     )) {
-      const ids = stepResult(source.projection, sourceNodeId);
+      const received = start?.inputs.filter(
+        (input) => input.kind === 'task_output' && input.sourceNodeId === sourceNodeId,
+      );
+      const ids = received?.length
+        ? [...new Set(received.flatMap((input) => input.artifactVersionIds))]
+        : stepResult(source.projection, sourceNodeId);
       const texts = ids.map((id) => this.getArtifactText(source.runId, id));
       if (!ids.length || texts.some((text) => text === null)) {
         if (!required) continue;
@@ -4636,7 +4735,18 @@ export class Coordinator {
       if (hashOf(replay) !== previous.payloadHash)
         return { runId: null, receipt: conflict(commandId, previous.receipt.runId) };
     }
-    return previous ? { runId: previous.runId, receipt: previous.receipt } : null;
+    return previous
+      ? {
+          runId: previous.runId,
+          receipt: previous.receipt,
+          ...this.forkBranchSession(previous.runId),
+        }
+      : null;
+  }
+
+  private forkBranchSession(runId: string | null): { sessionId?: string } {
+    const run = runId ? this.store.getRun(runId) : null;
+    return run?.sessionId && run.projection.forkedFrom?.files ? { sessionId: run.sessionId } : {};
   }
 
   getReceipt(runId: string, commandId: string): Receipt | null {
