@@ -34,6 +34,16 @@ export const argvOf = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
+const provenWrite = (agent: ExternalAgent) =>
+  agent.accessLevel === 'brokered_write' &&
+  agent.writeCheckPassed &&
+  agent.writeCheckPassed.version === agent.detectedVersion
+    ? agent.writeCheckPassed
+    : null;
+
+const shownAccess = (agent: ExternalAgent): ExternalAgent['accessLevel'] =>
+  agent.accessLevel === 'brokered_write' && !provenWrite(agent) ? 'read_only' : agent.accessLevel;
+
 export function ExternalAgentsSettings() {
   const t = useTranslations('ExternalAgents');
   const tc = useTranslations('Connections');
@@ -76,7 +86,7 @@ export function ExternalAgentsSettings() {
   const rows: Connection[] = list.agents.map((agent) => {
     const cause = runnerCause(agent);
     const working = busy.has(agent.agentId);
-    const access = t(`access.${ACCESS[agent.accessLevel]}`);
+    const access = t(`access.${ACCESS[shownAccess(agent)]}`);
     const label = t(agent.probeState === 'not_checked' ? 'check' : 'checkAgain');
     return {
       id: agent.agentId,
@@ -178,12 +188,8 @@ function AgentDetails({
   const tc = useTranslations('Connections');
   const tr = useTranslations('Refusal');
   const format = useFormatter();
-  const written =
-    agent.accessLevel === 'brokered_write' &&
-    agent.writeCheckPassed &&
-    agent.writeCheckPassed.version === agent.detectedVersion
-      ? agent.writeCheckPassed
-      : null;
+  const written = provenWrite(agent);
+  const runnable = runnerCause(agent) === null;
   const detail =
     agent.accessLevel === 'write_denied'
       ? t('accessDetail.denied')
@@ -197,10 +203,12 @@ function AgentDetails({
           : t('accessDetail.read');
   return (
     <div className="grid gap-3" aria-busy={busy || undefined} data-external-agent={agent.agentId}>
-      <div className="flex flex-wrap items-center gap-2">
-        <ExternalAccess level={agent.accessLevel} />
-        <p className="m-0 min-w-0 text-caption text-muted-foreground">{detail}</p>
-      </div>
+      {runnable ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <ExternalAccess level={shownAccess(agent)} />
+          <p className="m-0 min-w-0 text-caption text-muted-foreground">{detail}</p>
+        </div>
+      ) : null}
       <p className="m-0 text-caption text-muted-foreground">{t('unobserved')}</p>
       <div className="flex min-w-0 flex-col gap-0.5">
         <code className="break-all text-caption">{agent.command.join(' ')}</code>

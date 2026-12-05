@@ -83,6 +83,9 @@ export function SharedConfigReview({
           </p>
         ) : null}
       </div>
+      <p data-shared-config-hint className="text-body text-muted-foreground">
+        {t('dialog.hint')}
+      </p>
       {SHARED_KINDS.map((kind) => {
         const items = status.items.filter((item) => kindOf(item.kind, item.path) === kind);
         const gone = removed.filter((item) => kindOf(item.kind, item.path) === kind);
@@ -132,7 +135,6 @@ export function SharedConfigReview({
           <p className="text-caption text-muted-foreground">{t('dialog.noCommands')}</p>
         )}
       </section>
-      <p className="text-body text-muted-foreground">{t('dialog.hint')}</p>
     </SettingsFormDialog>
   );
 }

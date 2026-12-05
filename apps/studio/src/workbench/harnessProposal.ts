@@ -94,14 +94,20 @@ export function targetChoices({
       disabled: null,
     });
   }
-  const worktreeTarget: ProposalTarget = { kind: 'worktree', path: WORKTREE_INSTRUCTIONS };
-  choices.push({
-    key: targetKey(worktreeTarget),
-    target: worktreeTarget,
-    label: labels.worktree(WORKTREE_INSTRUCTIONS),
-    name: WORKTREE_INSTRUCTIONS,
-    disabled: worktree ? null : labels.noWorktree,
-  });
+  const sharedSkills = (shared?.items ?? []).filter((item) => item.kind === 'skill');
+  for (const path of [
+    WORKTREE_INSTRUCTIONS,
+    ...sharedSkills.map((item) => `.corral/${item.path}`),
+  ]) {
+    const target: ProposalTarget = { kind: 'worktree', path };
+    choices.push({
+      key: targetKey(target),
+      target,
+      label: labels.worktree(path),
+      name: path,
+      disabled: worktree ? null : labels.noWorktree,
+    });
+  }
   return choices;
 }
 

@@ -100,6 +100,15 @@ it('trusts only from the review dialog, with the version the person read', async
   await act(async () => button(messages.SharedConfig.review)?.click());
   expect(document.body.textContent).toContain(messages.SharedConfig.dialog.commands);
   expect(document.body.textContent).toContain('pnpm test');
+  const dialog = document.querySelector('[role="dialog"]');
+  const hint = dialog?.querySelector('[data-shared-config-hint]');
+  const firstList = dialog?.querySelector(
+    `section[aria-label="${messages.SharedConfig.kinds.checks}"]`,
+  );
+  expect(hint?.textContent).toBe(messages.SharedConfig.dialog.hint);
+  expect(
+    firstList && hint?.compareDocumentPosition(firstList) === Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBe(true);
   await act(async () => button(messages.SharedConfig.dialog.trust)?.click());
   expect(trustSharedConfig).toHaveBeenCalledWith('untrusted', HASH);
 });
@@ -119,6 +128,19 @@ it('asks for a new review when the folder moved after the dialog opened', async 
   await act(async () => button(messages.SharedConfig.dialog.trust)?.click());
   expect(document.body.textContent).toContain(messages.SharedConfig.dialog.moved);
   expect(sharedConfig.mock.calls.length).toBeGreaterThan(reads);
+});
+
+it("shows the server's reason for a conflict when the folder did not change", async () => {
+  await mount('collision', {
+    sharedConfig: async () => status('untrusted'),
+    trustSharedConfig: async () => {
+      throw new ApiError(409, 'REVISION_CONFLICT', 'Check ID unit is already registered');
+    },
+  });
+  await act(async () => button(messages.SharedConfig.review)?.click());
+  await act(async () => button(messages.SharedConfig.dialog.trust)?.click());
+  expect(document.body.textContent).toContain('Check ID unit is already registered');
+  expect(document.body.textContent).not.toContain(messages.SharedConfig.dialog.moved);
 });
 
 it('revokes trust from the trusted list', async () => {

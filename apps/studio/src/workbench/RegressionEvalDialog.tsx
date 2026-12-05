@@ -235,9 +235,16 @@ function EvalFields({
       </div>
       <div className="flex flex-col gap-1">
         <span>{t('wrong')}</span>
-        <blockquote className="m-0 max-h-40 overflow-auto border-l-2 border-border pl-3 text-muted-foreground whitespace-pre-wrap wrap-anywhere">
-          {context.whatWentWrong}
-        </blockquote>
+        <section
+          aria-label={t('wrong')}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a long quote scrolls inside itself and must be reachable by keyboard
+          tabIndex={0}
+          className="max-h-40 overflow-auto"
+        >
+          <blockquote className="m-0 border-l-2 border-border pl-3 text-muted-foreground whitespace-pre-wrap wrap-anywhere">
+            {context.whatWentWrong}
+          </blockquote>
+        </section>
       </div>
       <label htmlFor={expectId} className="flex flex-col gap-1">
         {t('expect')}

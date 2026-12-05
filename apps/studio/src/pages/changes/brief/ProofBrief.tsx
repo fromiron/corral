@@ -87,7 +87,7 @@ export function ProofBrief({
   return (
     <div
       data-testid="proof-brief"
-      className="@container/brief mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-6"
+      className="@container/brief mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-6 **:scroll-mt-20 **:@max-[40rem]/brief:scroll-mb-44"
     >
       <header className="sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-background py-2">
         <p data-testid="brief-verdict" className="m-0 text-body" style={semibold}>

@@ -106,6 +106,50 @@ it('lists an agent that cannot run with its cause and one way to check it again'
   );
 });
 
+const openDetails = async (container: HTMLElement) => {
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[data-connection-row]')?.click(),
+  );
+  return container.querySelector<HTMLElement>('[data-external-agent]');
+};
+
+it('claims no access for an agent that cannot run', async () => {
+  const container = await mount({
+    externalAgents: async () => ({ agents: [agent()], presets }),
+  });
+  const details = await openDetails(container);
+  expect(details?.textContent).toContain('npx @zed-industries/codex-acp');
+  expect(details?.querySelector('[data-access]')).toBeNull();
+  expect(details?.textContent).not.toContain(messages.ExternalAgents.accessDetail.denied);
+});
+
+it('marks a write agent read-only until a write check passed for the version it runs', async () => {
+  const container = await mount({
+    externalAgents: async () => ({
+      agents: [
+        agent({
+          probeState: 'ready',
+          accessLevel: 'brokered_write',
+          detectedVersion: '0.9.2',
+          writeCheckPassed: { version: '0.9.1', checkedAt: '2026-12-01T00:00:00Z' },
+        }),
+      ],
+      presets,
+    }),
+  });
+  expect(container.textContent).toContain(
+    messages.ExternalAgents.summary
+      .replace('{protocol}', 'ACP v1')
+      .replace('{access}', messages.ExternalAgents.access.read),
+  );
+  const details = await openDetails(container);
+  expect(details?.querySelector('[data-access]')?.getAttribute('data-access')).toBe('read_only');
+  expect(details?.textContent).toContain(
+    messages.ExternalAgents.accessDetail.unproven.replace('{version}', '0.9.2'),
+  );
+  expect(details?.textContent).not.toContain(messages.ExternalAgents.access.write);
+});
+
 it('adds a preset agent by its exact command and checks it right away', async () => {
   const agents: ExternalAgent[] = [];
   const registerExternalAgent = vi.fn(async () => {

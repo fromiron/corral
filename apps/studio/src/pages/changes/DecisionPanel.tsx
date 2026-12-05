@@ -25,7 +25,7 @@ const semibold = { fontVariationSettings: fontWeights.semibold };
 const pinnedActions =
   'grid grid-cols-2 gap-2 @min-[40rem]/brief:ml-auto @min-[40rem]/brief:flex @min-[40rem]/brief:flex-wrap @min-[40rem]/brief:items-center';
 const pinnedAction =
-  'h-auto min-h-9 w-full whitespace-normal py-2 text-center @min-[40rem]/brief:h-9 @min-[40rem]/brief:w-auto @min-[40rem]/brief:whitespace-nowrap @min-[40rem]/brief:py-0';
+  'h-auto min-h-9 pointer-coarse:min-h-11 w-full whitespace-normal py-2 text-center @min-[40rem]/brief:h-9 @min-[40rem]/brief:w-auto @min-[40rem]/brief:whitespace-nowrap @min-[40rem]/brief:py-0';
 
 export function DecisionPanel({
   sessionId,

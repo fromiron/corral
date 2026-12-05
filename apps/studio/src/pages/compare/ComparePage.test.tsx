@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { CreateProposal } from '@corral/contracts';
 import { linearCorral } from '@corral/testkit';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -20,6 +21,7 @@ vi.mock('../../router.tsx', () => ({ compareRoute: { useSearch: () => fixture.se
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../prices.ts', () => ({ useModelPrices: () => undefined }));
 vi.mock('../../projects.ts', () => ({ currentProject: () => 'project_current' }));
+vi.mock('../changes/ReviewPage.tsx', () => ({ FileDiff: () => null }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({
     children,
@@ -305,7 +307,19 @@ it('shows where a fork split, what its definition changed, and what each run lef
     tree,
     report: { state: 'completed', verdict },
   });
+  const createHarnessProposal = vi.fn(async (_session: string, input: CreateProposal) => ({
+    ...input,
+    proposalId: 'proposal_1',
+    status: 'draft',
+    text: 'Write the note under notes/.',
+    diff: '',
+  }));
   fixture.services = {
+    mode: 'server',
+    automation: {
+      sharedConfig: async () => ({ state: 'absent', items: [] }),
+      createHarnessProposal,
+    },
     transport: {
       getSnapshot: async (runId: string) => ({
         projection: projectionWith({
@@ -341,6 +355,7 @@ it('shows where a fork split, what its definition changed, and what each run lef
       }),
     },
     workspaces: {
+      worktree: async () => ({ removedAt: null, missing: false }),
       changes: async (sessionId: string) => ({
         from: 'x',
         to: 'y',
@@ -390,6 +405,17 @@ it('shows where a fork split, what its definition changed, and what each run lef
     '/sessions/session_main/review?scope=run&runId=run_origin',
   );
   expect(container.querySelector('table')?.closest('[hidden]')).not.toBeNull();
+  await act(async () =>
+    named(
+      container,
+      messages.Proposals.proposeFrom.definition.replace('{role}', 'writer'),
+    )?.click(),
+  );
+  await settle();
+  expect(createHarnessProposal).toHaveBeenCalledWith('session_branch', {
+    source: { kind: 'fork', runId: 'run_fork', roleId: 'writer_role' },
+    target: { kind: 'worktree', path: 'AGENTS.md' },
+  });
 });
 
 it('puts the original first for a request run again and says how it was run again', async () => {

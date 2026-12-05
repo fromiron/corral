@@ -227,7 +227,7 @@ export function DefinitionProposals({
           onClick={() =>
             proposal.begin(async () => ({
               sessionId,
-              source: { kind: 'fork', runId },
+              source: { kind: 'fork', runId, roleId: role.id },
               runNumber: await runNumber(transport, runId),
               roleName: role.name,
               verbatim: false,

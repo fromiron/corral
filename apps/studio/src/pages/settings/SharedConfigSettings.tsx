@@ -164,8 +164,10 @@ export function SharedConfigSettings({ projectId }: { projectId: string }) {
               again();
               return 'trusted';
             } catch (failure) {
-              if (conflictCode(failure) === 'REVISION_CONFLICT') return 'moved';
-              throw failure;
+              if (conflictCode(failure) !== 'REVISION_CONFLICT') throw failure;
+              const fresh = await automation.sharedConfig(projectId).catch(() => null);
+              if (!fresh || fresh.diskHash === expectedHash) throw failure;
+              return 'moved';
             }
           }}
         />

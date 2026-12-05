@@ -227,6 +227,55 @@ it('says when the text is already there and does not offer to apply it', async (
   expect(button(messages.Proposals.applyWorktree)?.disabled).toBe(true);
 });
 
+it("targets a shared skill's file in the worktree, never a Crew file", async () => {
+  const createHarnessProposal = vi.fn(async (_session: string, input: CreateProposal) =>
+    proposal(input),
+  );
+  const applyHarnessProposal = vi.fn(async () =>
+    proposal(
+      {
+        source: context.source,
+        target: { kind: 'worktree', path: '.corral/skills/review/SKILL.md' },
+      },
+      { status: 'applied' },
+    ),
+  );
+  await open(
+    {
+      createHarnessProposal,
+      applyHarnessProposal,
+      dismissHarnessProposal: vi.fn(async () => proposal({ source: context.source } as never)),
+      sharedConfig: async () =>
+        ({
+          state: 'trusted',
+          items: [
+            { kind: 'crew', path: 'crews/docs.json', definition: { id: 'crew_other' } },
+            { kind: 'skill', path: 'skills/review/SKILL.md', name: 'review', content: '' },
+          ],
+          trustedItems: [],
+        }) as never,
+    },
+    'propose',
+    { ...context, team: null },
+  );
+  await act(async () => document.querySelector<HTMLElement>('[role="combobox"]')?.click());
+  const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  expect(options.map((option) => option.textContent?.trim())).toEqual([
+    'AGENTS.md · worktree',
+    '.corral/skills/review/SKILL.md · worktree',
+  ]);
+  await act(async () => options[1]?.click());
+  expect(createHarnessProposal).toHaveBeenLastCalledWith('session', {
+    source: context.source,
+    target: { kind: 'worktree', path: '.corral/skills/review/SKILL.md' },
+  });
+  await act(async () => button(messages.Proposals.applyWorktree)?.click());
+  expect(applyHarnessProposal).toHaveBeenCalledTimes(1);
+  expect(document.body.textContent).toContain(
+    messages.Proposals.applied.worktree.replace('{path}', '.corral/skills/review/SKILL.md'),
+  );
+});
+
 it('saves a regression eval that has not been run', async () => {
   const createRegressionEval = vi.fn(
     async (
@@ -242,7 +291,11 @@ it('saves a regression eval that has not been run', async () => {
       }) as RegressionEval,
   );
   await open({ createRegressionEval }, 'eval');
-  expect(document.body.textContent).toContain(evalContext.whatWentWrong);
+  const wrong = document.querySelector<HTMLElement>(
+    `section[aria-label="${messages.Evals.wrong}"]`,
+  );
+  expect(wrong?.textContent).toBe(evalContext.whatWentWrong);
+  expect(wrong?.tabIndex).toBe(0);
   await act(async () => button(messages.Evals.save)?.click());
   expect(createRegressionEval).toHaveBeenCalledWith('session', {
     id: 'keeps-tests-green',
