@@ -6904,7 +6904,7 @@
     "group": {
       "instructions": "Instructions",
       "skills": "Skills",
-      "material": "Material",
+      "material": "Referenced material",
       "corral": "Added by Corral",
       "size": "Size"
     },
@@ -6969,7 +6969,6 @@
     "sent": "Sent {size}",
     "provider": "Provider counted {count} input tokens ({cached} from cache)",
     "request": "Request text",
-    "materialNote": "The record lists these references; it does not say their full text is still in the messages.",
     "purpose": {
       "compaction": "Compaction",
       "retry": "Retry",

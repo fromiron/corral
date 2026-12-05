@@ -294,9 +294,6 @@ export function RequestCarried({
           {material.conversationTurns ? (
             <Row quiet={later} name={t('conversation', { count: material.conversationTurns })} />
           ) : null}
-          {material.versions.length + material.toolResults.length ? (
-            <li className="text-muted-foreground">{t('materialNote')}</li>
-          ) : null}
         </Group>
       ) : null}
       {inputs.corral.length ? (

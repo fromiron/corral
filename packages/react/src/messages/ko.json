@@ -6904,7 +6904,7 @@
     "group": {
       "instructions": "지시",
       "skills": "스킬",
-      "material": "자료",
+      "material": "참조한 자료",
       "corral": "Corral이 더한 것",
       "size": "크기"
     },
@@ -6969,7 +6969,6 @@
     "sent": "보낸 요청 {size}",
     "provider": "공급자가 센 입력 {count} 토큰(캐시 {cached})",
     "request": "요청 글",
-    "materialNote": "기록은 이 참조들을 적습니다. 본문이 메시지에 다 남아 있는지는 적지 않습니다.",
     "purpose": {
       "compaction": "압축",
       "retry": "재시도",
