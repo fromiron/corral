@@ -90,6 +90,9 @@ const panels: Record<string, string[]> = {
   ],
   meeting: [
     'apps/studio/src/pages/meeting/MeetingPage.tsx',
+    'apps/studio/src/pages/meeting/MeetingActions.tsx',
+    'apps/studio/src/pages/meeting/MeetingMessage.tsx',
+    'apps/studio/src/pages/meeting/AnswerCard.tsx',
     'apps/studio/src/workbench/session/composer/meeting.tsx',
     'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
     'apps/studio/src/workbench/MeetingRecords.tsx',
@@ -172,8 +175,8 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // view switch compact, and the pair matches the zoom controls it shares the stage with.
   { file: 'packages/react/src/components/RunCanvas.tsx', near: /onDisplayChange\(option\)/ },
   // The meeting's top bar actions: the kit path bar keeps its actions compact.
-  { file: 'apps/studio/src/pages/meeting/MeetingPage.tsx', near: /ref=\{recordsToggle\}/ },
-  { file: 'apps/studio/src/pages/meeting/MeetingPage.tsx', near: /'sessionActions'/ },
+  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /ref=\{recordsToggle\}/ },
+  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /'sessionActions'/ },
   // The meeting composer's action row: the kit composer's slot controls are compact.
   { file: 'apps/studio/src/workbench/session/composer/meeting.tsx', near: /'attachmentActions'/ },
   {
