@@ -713,6 +713,7 @@ export function ExecutionTree({
             streams={streams}
             compact={compact || priorRound}
             watching={watching}
+            nameOf={nameOf}
           />
         </>
       ),
@@ -824,11 +825,13 @@ function ExecutionDetail({
   streams,
   compact,
   watching = false,
+  nameOf,
 }: {
   id: string;
   projection: RunProjection;
   streams: Record<string, StreamText>;
   compact: boolean;
+  nameOf: (nodeId: string) => string;
   /** An advisor between reviews: its state already says it watches, so no wait line. */
   watching?: boolean;
 }) {
@@ -857,8 +860,9 @@ function ExecutionDetail({
             <span key={target}>
               {i > 0 ? ', ' : ''}
               {projection.executions[target] ? (
-                <a href={`#execution-${target}`} className="font-mono underline">
-                  {target}
+                <a href={`#execution-${target}`} title={target} className="underline">
+                  {projection.tasks[projection.executions[target].taskId]?.label ??
+                    nameOf(projection.executions[target].nodeId)}
                 </a>
               ) : (
                 <span className="font-mono">{target}</span>

@@ -613,6 +613,8 @@ describe('delegated task names', () => {
     expect(labelled.className).toContain('truncate');
     const other = screen.getByTestId('execution-exec_first');
     expect(other.textContent).not.toContain('Sources');
-    expect(screen.getByTestId('execution-exec_lead').textContent).not.toContain(name);
+    // The lead names the task only where it says what it waits for, never as its own line.
+    const lead = screen.getByTestId('execution-exec_lead');
+    expect(within(lead).getByText(name).closest('[data-testid="waiting-on"]')).not.toBeNull();
   });
 });
