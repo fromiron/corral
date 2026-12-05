@@ -300,7 +300,10 @@ export function TurnProcess({
     [given, events, projection, label],
   );
   const summary = events.length ? process : { ...process, ...turnSummary(projection) };
-  const criteria = useMemo(() => criteriaVersions(events, definition), [events, definition]);
+  const criteria = useMemo(
+    () => criteriaVersions(projection, definition),
+    [projection, definition],
+  );
   // The lead's open ask waits on the person, not on the tool. The composer's notice and the top
   // bar's pill say so; its row names no tool state that would read as work going on.
   const lead = projection.executionOrder[0];

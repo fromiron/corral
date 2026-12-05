@@ -52,7 +52,7 @@ function Issues({
                 type="button"
                 onClick={() => onOpenReview(issue.reviewVersionId)}
                 className={cn(
-                  'w-full rounded-sm text-left wrap-anywhere hover:underline',
+                  'line-clamp-3 w-full rounded-sm text-left wrap-anywhere hover:underline',
                   issue.latest && issue.severity === 'required'
                     ? 'text-warning'
                     : 'text-muted-foreground',
@@ -80,14 +80,14 @@ function Issues({
                 type="button"
                 onClick={() => onOpenAdvice(item.targetExecutionId)}
                 className={cn(
-                  'w-full rounded-sm text-left text-muted-foreground wrap-anywhere hover:underline',
+                  'line-clamp-2 w-full rounded-sm text-left text-muted-foreground wrap-anywhere hover:underline',
                   focusRing,
                 )}
               >
                 <bdi>{text}</bdi>
               </button>
             ) : (
-              <bdi className="text-muted-foreground wrap-anywhere">{text}</bdi>
+              <bdi className="line-clamp-2 text-muted-foreground wrap-anywhere">{text}</bdi>
             )}
           </li>
         );

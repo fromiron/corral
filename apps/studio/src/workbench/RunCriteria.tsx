@@ -27,7 +27,6 @@ export function RunCriteria({
   const t = useTranslations('Criteria');
   const { meetingHandoffs } = useServices();
   const projection = useRunDisplay(session, (s) => s.projection);
-  const events = useRunDisplay(session, (s) => s.events);
   const definition = useStore(session, (s) => s.definition);
   const runId = projection?.runId;
   const nameOf = useAgentName(definition);
@@ -51,7 +50,6 @@ export function RunCriteria({
     };
   }, [meetingHandoffs, sessionId, runId]);
   const board = criteriaBoard(
-    events,
     projection,
     definition,
     found && found.runId === runId ? found.receipt : null,

@@ -58,7 +58,10 @@ export function ArtifactViewer({
   const madeFrom = lineage?.inputArtifactVersionIds;
   const definition = useStore(session, (s) => s.definition);
   const events = useRunDisplay(session, (s) => s.events);
-  const criteria = useMemo(() => criteriaVersions(events, definition), [events, definition]);
+  const criteria = useMemo(
+    () => criteriaVersions(currentProjection, definition),
+    [currentProjection, definition],
+  );
   const author = useRunDisplay(session, (s) =>
     artifact ? s.projection?.executions[artifact.authorExecutionId] : undefined,
   );

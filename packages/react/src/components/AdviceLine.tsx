@@ -94,7 +94,7 @@ export function AdviceSummary({
       {severity ? (
         <span className={cn('shrink-0', TONE[severity])}>{severityName(severity)}</span>
       ) : null}
-      {about?.kind === 'line' ? (
+      {about?.kind === 'line' && !open ? (
         <>
           <MetaDot />
           <span className="shrink-0">{tc('line', { no: about.no })}</span>

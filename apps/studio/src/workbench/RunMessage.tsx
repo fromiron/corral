@@ -348,8 +348,8 @@ export function RunMessage({
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
   const criteria = useMemo(
-    () => criteriaVersions(state.events, state.definition),
-    [state.events, state.definition],
+    () => criteriaVersions(state.projection, state.definition),
+    [state.projection, state.definition],
   );
   // The turn's observed work steps; the conversation's process lists them.
   const process = useMemo(

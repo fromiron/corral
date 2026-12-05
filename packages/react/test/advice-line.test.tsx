@@ -369,13 +369,13 @@ describe('the line', () => {
       ...item('No source for the claim.', 'concern'),
       criterion: { criterionId, criteriaVersionId: 'crit_1' },
     });
-    const view = (entry: ReturnType<typeof item>) =>
+    const view = (entry: ReturnType<typeof item>, open = true) =>
       wrap(
         <>
           <AdviceSummary
             name="Reviewer"
             items={[entry]}
-            open
+            open={open}
             controls="w"
             onToggle={() => {}}
             criteria={criteria}
@@ -383,10 +383,12 @@ describe('the line', () => {
           <AdviceText id="w" open items={[entry]} nameOf={() => ''} criteria={criteria} />
         </>,
       );
-    const { rerender } = render(view(named('c2')));
+    const { rerender } = render(view(named('c2'), false));
     expect(document.querySelector('[data-advice-line]')?.textContent).toBe(
-      'Reviewer·Concern·Criterion 2',
+      'Reviewer·Concern·Criterion 2·No source for the claim.',
     );
+    rerender(view(named('c2')));
+    expect(document.querySelector('[data-advice-line]')?.textContent).toBe('Reviewer·Concern');
     expect(document.querySelector('[data-advice-text]')?.textContent).toBe(
       'Criterion 2 · One page.No source for the claim.',
     );

@@ -1,4 +1,4 @@
-import type { AdviceSeverity, CorralDefinition, RunEvent } from '@corral/contracts';
+import type { AdviceSeverity, CorralDefinition } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 
 export interface CriteriaVersion {
@@ -55,27 +55,38 @@ const version = (criteriaVersionId: string, lines: readonly string[]): CriteriaV
   numbered: lines.every((line) => !line.includes('\n')),
 });
 
+const criteriaPatches = (projection: RunProjection) =>
+  Object.values(projection.patches).flatMap((patch) => {
+    if (patch.kind !== 'criteria') return [];
+    const { criteriaVersionId, criteria } = patch.after;
+    return typeof criteriaVersionId === 'string' &&
+      Array.isArray(criteria) &&
+      criteria.every((line) => typeof line === 'string')
+      ? [
+          {
+            before: patch.before.criteriaVersionId,
+            criteriaVersionId,
+            criteria: criteria as string[],
+          },
+        ]
+      : [];
+  });
+
+const startCriteriaVersionId = (projection: RunProjection): string | null => {
+  const first = criteriaPatches(projection)[0]?.before;
+  return typeof first === 'string' ? first : projection.currentCriteriaVersionId;
+};
+
 export function criteriaVersions(
-  events: readonly RunEvent[],
+  projection: RunProjection | null,
   definition: CorralDefinition | null,
 ): Map<string, CriteriaVersion> {
   const versions = new Map<string, CriteriaVersion>();
-  for (const event of events) {
-    if (event.type === 'run.started' && event.payload.criteriaVersionId && definition)
-      versions.set(
-        event.payload.criteriaVersionId,
-        version(event.payload.criteriaVersionId, definition.input.criteria),
-      );
-    if (event.type === 'patch.committed' && event.payload.kind === 'criteria') {
-      const { criteriaVersionId, criteria } = event.payload.after;
-      if (
-        typeof criteriaVersionId === 'string' &&
-        Array.isArray(criteria) &&
-        criteria.every((line) => typeof line === 'string')
-      )
-        versions.set(criteriaVersionId, version(criteriaVersionId, criteria));
-    }
-  }
+  if (!projection) return versions;
+  const startId = startCriteriaVersionId(projection);
+  if (startId && definition) versions.set(startId, version(startId, definition.input.criteria));
+  for (const patch of criteriaPatches(projection))
+    versions.set(patch.criteriaVersionId, version(patch.criteriaVersionId, patch.criteria));
   return versions;
 }
 
@@ -95,15 +106,14 @@ export function criterionRef(
 }
 
 export function criteriaBoard(
-  events: readonly RunEvent[],
   projection: RunProjection | null,
   definition: CorralDefinition | null,
   handoff: HandoffCriteria | null,
 ): CriteriaBoard | null {
-  const versions = criteriaVersions(events, definition);
+  const versions = criteriaVersions(projection, definition);
   const current = versions.get(projection?.currentCriteriaVersionId ?? '');
   if (!projection || !definition || !current) return null;
-  const startId = events.find((event) => event.type === 'run.started')?.payload.criteriaVersionId;
+  const startId = startCriteriaVersionId(projection);
   const start = versions.get(startId ?? '');
   const roundOf = (reviewVersionId: string) => {
     const author = projection.artifacts[reviewVersionId]?.authorExecutionId;

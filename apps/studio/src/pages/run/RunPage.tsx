@@ -1371,7 +1371,7 @@ function RunHeader({
             title={title}
             tabIndex={-1}
             data-run-title
-            className="line-clamp-2 min-w-[16ch] shrink text-subtitle outline-none [overflow-wrap:anywhere]"
+            className="line-clamp-2 min-w-[16ch] shrink whitespace-pre-line text-subtitle outline-none [overflow-wrap:anywhere]"
             style={{ fontVariationSettings: fontWeights.semibold }}
           >
             {title}
@@ -1515,7 +1515,11 @@ function RunFacts({
   const marks = toolMarks(calls.map((call) => call.name));
   return (
     <div data-testid="run-facts" className="grid gap-3 text-caption text-muted-foreground">
-      {request ? <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{request}</p> : null}
+      {request ? (
+        <p title={request} className="line-clamp-6 whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {request}
+        </p>
+      ) : null}
       <p data-run-meta className="flex flex-wrap items-center gap-2">
         <span>{team}</span>
         {projection.startedAt ? (

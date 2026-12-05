@@ -73,7 +73,10 @@ export function ExecutionTranscript({
     [events, projection, definition, executionId],
   );
   const labelOf = useAgentName(definition);
-  const criteria = useMemo(() => criteriaVersions(events, definition), [events, definition]);
+  const criteria = useMemo(
+    () => criteriaVersions(projection, definition),
+    [projection, definition],
+  );
   const tm = useTranslations('Sessions.meta');
   const ta = useTranslations('Advice');
   // The advice this execution was given: delivered or on its way, by its directive, and what it

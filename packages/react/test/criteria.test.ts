@@ -22,7 +22,6 @@ const definition = (criteria: string[], review = true) =>
     input: { brief: 'Do it', criteria },
   }) as unknown as CorralDefinition;
 
-const started = ev('run.started', { criteriaVersionId: 'crit_1' });
 const patched = ev('patch.committed', {
   patchId: 'patch_1',
   kind: 'criteria',
@@ -54,9 +53,10 @@ const review = (
   round,
 });
 
-function projection(reviews: ReturnType<typeof review>[], current = 'crit_1') {
+function projection(reviews: ReturnType<typeof review>[], current: string | null = 'crit_1') {
   return {
     currentCriteriaVersionId: current,
+    patches: current === 'crit_2' ? { patch_1: patched.payload } : {},
     reviews: Object.fromEntries(reviews.map((r) => [r.reviewVersionId, r])),
     artifacts: Object.fromEntries(
       reviews.map((r) => [r.reviewVersionId, { authorExecutionId: `exec_${r.reviewVersionId}` }]),
@@ -71,8 +71,18 @@ function projection(reviews: ReturnType<typeof review>[], current = 'crit_1') {
   } as unknown as RunProjection;
 }
 
+describe('criteriaVersions', () => {
+  it('reads the versions from the projection, which a conversation holds without the run’s events', () => {
+    const versions = criteriaVersions(projection([], 'crit_2'), definition(['A', 'B']));
+    expect([...versions.keys()]).toEqual(['crit_1', 'crit_2']);
+    expect(versions.get('crit_1')?.lines).toEqual(['A', 'B']);
+    expect(versions.get('crit_2')?.lines).toEqual(['A2', 'B2', 'C2']);
+    expect([...criteriaVersions(projection([]), definition(['A'])).keys()]).toEqual(['crit_1']);
+  });
+});
+
 describe('criterionRef', () => {
-  const versions = criteriaVersions([started, patched], definition(['A', 'B']));
+  const versions = criteriaVersions(projection([], 'crit_2'), definition(['A', 'B']));
 
   it('resolves a numbered id against the version the review read, not the current one', () => {
     expect(criterionRef(versions, 'crit_1', 'c2')).toEqual({ kind: 'line', no: 2, text: 'B' });
@@ -92,7 +102,7 @@ describe('criterionRef', () => {
   });
 
   it('links no number when a criterion holds a line break, since the reviewer counted lines', () => {
-    const broken = criteriaVersions([started], definition(['A\nmore', 'B']));
+    const broken = criteriaVersions(projection([]), definition(['A\nmore', 'B']));
     expect(criterionRef(broken, 'crit_1', 'c2')).toEqual({ kind: 'none', id: 'c2' });
   });
 });
@@ -100,7 +110,6 @@ describe('criterionRef', () => {
 describe('criteriaBoard', () => {
   it('puts each issue under the line it names, the latest review first, and the verdict once', () => {
     const board = criteriaBoard(
-      [started],
       projection([
         review(
           'rev_1',
@@ -161,7 +170,6 @@ describe('criteriaBoard', () => {
       acceptedSeq: Number(adviceId.at(-1)),
     });
     const board = criteriaBoard(
-      [started, patched],
       {
         ...projection([], 'crit_2'),
         advice: {
@@ -196,7 +204,7 @@ describe('criteriaBoard', () => {
   });
 
   it('says nobody judges the criteria in a team without a review step', () => {
-    const board = criteriaBoard([started], projection([]), definition(['A'], false), null);
+    const board = criteriaBoard(projection([]), definition(['A'], false), null);
     expect(board?.judged).toBe(false);
     expect(board?.last).toBeNull();
     expect(board?.lines).toEqual([{ no: 1, text: 'A', issues: [], advice: [] }]);
@@ -204,7 +212,6 @@ describe('criteriaBoard', () => {
 
   it('shows the criteria in force and only counts reviews of an earlier version', () => {
     const board = criteriaBoard(
-      [started, patched],
       projection([review('rev_1', 'crit_1', 'revise', [['c1', 'Old.']], 1)], 'crit_2'),
       definition(['A', 'B']),
       null,
@@ -223,15 +230,15 @@ describe('criteriaBoard', () => {
       sourceDeleted: false,
       criteria: ['A', 'B'],
     };
-    const same = criteriaBoard([started], projection([]), definition(['A', 'B']), handoff);
+    const same = criteriaBoard(projection([]), definition(['A', 'B']), handoff);
     expect(same?.decision).toEqual({
       sourceSessionId: 'session_meeting',
       title: 'Checkout meeting',
       deleted: false,
     });
-    const other = criteriaBoard([started], projection([]), definition(['A', 'B ']), handoff);
+    const other = criteriaBoard(projection([]), definition(['A', 'B ']), handoff);
     expect(other?.decision).toBeNull();
-    const none = criteriaBoard([started], projection([]), definition(['A', 'B']), {
+    const none = criteriaBoard(projection([]), definition(['A', 'B']), {
       ...handoff,
       criteria: undefined,
     });
@@ -239,6 +246,6 @@ describe('criteriaBoard', () => {
   });
 
   it('has no board without criteria on record', () => {
-    expect(criteriaBoard([], projection([]), definition(['A']), null)).toBeNull();
+    expect(criteriaBoard(projection([], null), definition(['A']), null)).toBeNull();
   });
 });
