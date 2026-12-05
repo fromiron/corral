@@ -1156,6 +1156,23 @@ describe('the first delegation of a run this visit sent (features/delegation-vie
     expect(reducePanel(opened, { type: 'toggle' }, ctx()).declined).toBe(true);
   });
 
+  it('goes back to a closed panel when that tab is closed while selected', () => {
+    const alone = reducePanel(EMPTY_PANEL, delegated(), ctx()).state;
+    const undone = reducePanel(alone, { type: 'close', key: 'run:run_2' }, ctx());
+    expect(shape(undone.state)).toEqual(EMPTY);
+    expect(undone.address).toEqual({ compose: true });
+
+    const among = reducePanel(withTabs('closed', { selected: 'files' }), delegated(), ctx()).state;
+    const hidden = reducePanel(among, { type: 'close', key: 'run:run_2' }, ctx()).state;
+    expect(ids(hidden)).toEqual([files, run('run_1')]);
+    expect(hidden.presentation).toBe('closed');
+
+    const inUse = steps(among, [{ type: 'select', key: 'files' }]).state;
+    const kept = reducePanel(inUse, { type: 'close', key: 'run:run_2' }, ctx()).state;
+    expect(kept.presentation).toBe('beside');
+    expect(kept.selected).toBe('files');
+  });
+
   it('is not turned down by anything else', () => {
     const opened = steps(EMPTY_PANEL, [delegated(), way({ panel: 'files' })]).state;
     for (const event of [

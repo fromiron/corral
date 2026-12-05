@@ -439,6 +439,7 @@ function WorkSessionPage() {
       onDelegated: () => {
         if (pageNow.current.sessionId !== sessionId) return;
         const wasClosed = panelNow.current.presentation === 'closed';
+        if (wasClosed) rememberOpener();
         const { state: next } = frame.dispatch({
           type: 'delegated',
           runId,
