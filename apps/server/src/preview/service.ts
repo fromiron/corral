@@ -47,6 +47,11 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const HOST = '127.0.0.2';
 
 /** No origin is granted because it is loopback: every lease owns its listener and path key. */
+interface PreviewRunOwner {
+  runId: string;
+  authorizeTarget?: ((leaseId: string) => void) | undefined;
+}
+
 export class PreviewService {
   private readonly leases = new Map<
     string,
@@ -99,7 +104,11 @@ export class PreviewService {
       .map(({ view }) => ({ ...view }));
   }
 
-  async start(sessionId: string, input: StartPreviewInput): Promise<WorkspacePreview> {
+  async start(
+    sessionId: string,
+    input: StartPreviewInput,
+    owner?: PreviewRunOwner,
+  ): Promise<WorkspacePreview> {
     if (this.closed) throw new Error('preview service stopped');
     const pending = this.pendingStarts.get(sessionId) ?? 0;
     if (this.list(sessionId).filter((item) => item.state === 'ready').length + pending >= 8)
@@ -115,7 +124,7 @@ export class PreviewService {
     this.pendingStarts.set(sessionId, pending + 1);
     try {
       return 'operationId' in input
-        ? await this.startService(sessionId, input)
+        ? await this.startService(sessionId, input, owner)
         : await this.startFile(sessionId, input);
     } finally {
       const remaining = (this.pendingStarts.get(sessionId) ?? 1) - 1;
@@ -262,6 +271,7 @@ export class PreviewService {
   private async startService(
     sessionId: string,
     input: Extract<StartPreviewInput, { operationId: string }>,
+    owner?: PreviewRunOwner,
   ): Promise<WorkspacePreview> {
     const attestConnection = this.attest;
     const operationRun = this.operationRun;
@@ -270,6 +280,7 @@ export class PreviewService {
     if (!Number.isSafeInteger(input.port) || input.port < 1024 || input.port > 65535)
       throw new Error('invalid service port');
     const runId = await operationRun(sessionId, input.operationId);
+    if (owner && owner.runId !== runId) throw new Error('preview target is outside this run');
     const root = await this.resolveRoot(sessionId, runId);
     const attest = (operationId: string, port: number, peerPort: number) =>
       attestConnection(sessionId, operationId, port, peerPort);
@@ -341,6 +352,7 @@ export class PreviewService {
       state: 'ready',
       createdAt: new Date().toISOString(),
     };
+    owner?.authorizeTarget?.(view.leaseId);
     const liveAttest = async (operationId: string, port: number, peerPort: number) =>
       view.state === 'ready' &&
       (await attest(operationId, port, peerPort)) &&

@@ -31,6 +31,7 @@ export interface RunSnapshot {
   requiredReviewSources?: Record<string, string[]>;
   imageProfiles?: Record<string, ImageGenerationProfile>;
   permissionMode?: PermissionMode;
+  trustedCheckFingerprints?: string[];
   resumedFrom?: ResumedFrom;
   branchedFrom?: BranchedFrom;
   /** The definition as run, with the run input applied. Later edits never reach it. */

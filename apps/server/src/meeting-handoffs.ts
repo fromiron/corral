@@ -32,6 +32,7 @@ export interface MeetingHandoffStart {
   brief: string;
   criteria: string[];
   mode: 'mock' | 'live';
+  permissionMode?: MeetingHandoffRequest['permissionMode'];
   execution: MeetingHandoffRequest['execution'];
   definition?: CorralDefinition;
   definitionRevision: number | null;
@@ -322,10 +323,14 @@ export class MeetingHandoffService {
         const draft = request.action === 'draft' || request.targetHasDraft || active || pending;
         const startCommandId = `meeting_start_${key}`;
         const entryId = `entry_handoff_${key}`;
+        const permissions = request.permissionMode
+          ? { permissionMode: request.permissionMode }
+          : {};
         const saved = planSessionEntry(
           target,
           target.sessionId,
           {
+            ...permissions,
             intent: 'next',
             text: brief,
             state: 'undelivered',
@@ -341,6 +346,7 @@ export class MeetingHandoffService {
         sessionOrThrow(this.repository.saveSession(saved));
         const receipt: MeetingHandoffReceipt = {
           commandId: request.commandId,
+          ...permissions,
           startCommandId,
           sourceSessionId,
           decisionVersionId: request.decisionVersionId,
@@ -367,6 +373,7 @@ export class MeetingHandoffService {
           receipt,
           hash,
           start: {
+            ...permissions,
             commandId: startCommandId,
             sessionId: target.sessionId,
             brief,

@@ -1919,6 +1919,7 @@ async function createCorralServer(
               sessionId: input.sessionId,
               brief: input.brief,
               criteria: input.criteria,
+              ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
               mode: input.mode,
               choice: input.execution.choice,
             },
@@ -1946,6 +1947,7 @@ async function createCorralServer(
             commandId: input.commandId,
             sessionId: input.sessionId,
             mode: input.mode,
+            ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
             definition: {
               ...input.definition,
               input: { ...input.definition.input, brief: input.brief, criteria: input.criteria },

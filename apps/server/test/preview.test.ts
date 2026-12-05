@@ -231,7 +231,20 @@ server.listen(0,'127.0.0.1',()=>fs.writeFileSync('port.json',JSON.stringify(serv
     await expect(
       service.start('another_session', { operationId: 'preview_app', port }),
     ).rejects.toThrow();
-    const lease = await service.start('session_1', { operationId: 'preview_app', port });
+    const args = { operationId: 'preview_app', port };
+    const authorized: string[] = [];
+    await expect(
+      service.start('session_1', args, {
+        runId: 'other_run',
+        authorizeTarget: (id) => authorized.push(id),
+      }),
+    ).rejects.toThrow('outside this run');
+    expect(authorized).toEqual([]);
+    const lease = await service.start('session_1', args, {
+      runId: 'run_1',
+      authorizeTarget: (id) => authorized.push(id),
+    });
+    expect(authorized).toEqual([lease.leaseId]);
     const target = await service.desktopTarget('session_1', lease.leaseId);
     if (!target) throw new Error('owned service unavailable');
     expect((await fetch(target.url)).status).toBe(403);

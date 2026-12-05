@@ -2757,8 +2757,16 @@
               "enum": [
                 "ask",
                 "accept_edits",
+                "accept_checks",
                 "auto"
               ]
+            },
+            "trustedCheckFingerprints": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
             },
             "imageProfiles": {
               "type": "object",
@@ -10344,32 +10352,74 @@
           "const": "tool.authorized"
         },
         "payload": {
-          "type": "object",
-          "properties": {
-            "executionId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "executionId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "toolCallId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "approvalId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                }
+              },
+              "required": [
+                "executionId",
+                "toolCallId",
+                "fingerprint",
+                "approvalId"
+              ],
+              "additionalProperties": false
             },
-            "toolCallId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            },
-            "approvalId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            },
-            "fingerprint": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            {
+              "type": "object",
+              "properties": {
+                "executionId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "toolCallId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "mode": {
+                  "type": "string",
+                  "const": "accept_checks"
+                },
+                "configRevision": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "targetLease": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                }
+              },
+              "required": [
+                "executionId",
+                "toolCallId",
+                "fingerprint",
+                "mode",
+                "targetLease"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "executionId",
-            "toolCallId",
-            "approvalId",
-            "fingerprint"
-          ],
-          "additionalProperties": false
+          ]
         }
       },
       "required": [

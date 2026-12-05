@@ -123,7 +123,12 @@ async function setup(path = ':memory:') {
 
 it('hands off only the adopted brief and preserves session execution defaults', async () => {
   const f = await setup();
-  const receipt = await f.service.send(f.source.sessionId, f.request);
+  const receipt = await f.service.send(f.source.sessionId, {
+    ...f.request,
+    permissionMode: 'accept_checks',
+  });
+  expect(receipt.permissionMode).toBe('accept_checks');
+  expect(f.start.mock.calls[0]?.[0].permissionMode).toBe('accept_checks');
   expect(receipt).toMatchObject({
     state: 'started',
     runId: 'run_1',
@@ -140,6 +145,7 @@ it('hands off only the adopted brief and preserves session execution defaults', 
     state: 'started',
     runId: 'run_1',
     commandId: receipt.startCommandId,
+    permissionMode: 'accept_checks',
   });
   expect(target?.entries[0]?.meetingHandoff).toMatchObject({
     sourceSessionId: f.source.sessionId,
@@ -307,6 +313,8 @@ it('explicitly launches a draft once using its pinned request and original entry
   const drafted = await f.service.send(f.source.sessionId, { ...f.request, action: 'draft' });
   const request = { commandId: 'launch_1', targetHasDraft: false };
   const started = await f.service.startDraft(f.source.sessionId, f.request.commandId, request);
+  expect(started).not.toHaveProperty('permissionMode');
+  expect(f.start.mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
   expect(started).toMatchObject({
     state: 'started',
     entryId: drafted.entryId,
@@ -389,6 +397,7 @@ it('pins a chosen Corral revision across later edits and draft launch', async ()
     ...f.request,
     action: 'draft',
     execution: { kind: 'corral', corralId: saved.record.corralId },
+    permissionMode: 'accept_checks',
   });
   await f.repository.save({
     definition: { ...saved.record.definition, name: 'Edited team' },
@@ -399,7 +408,11 @@ it('pins a chosen Corral revision across later edits and draft launch', async ()
     targetHasDraft: false,
   });
   expect(f.start).toHaveBeenCalledWith(
-    expect.objectContaining({ definitionRevision: 1, definition: saved.record.definition }),
+    expect.objectContaining({
+      definitionRevision: 1,
+      definition: saved.record.definition,
+      permissionMode: 'accept_checks',
+    }),
   );
   expect(draft.definitionRevision).toBe(1);
   expect((await f.repository.getSession(f.target.sessionId))?.corralId).toBeNull();

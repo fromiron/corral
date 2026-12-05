@@ -12,7 +12,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function picker(value: Parameters<typeof PermissionModePicker>[0]['value']) {
+async function picker(
+  value: Parameters<typeof PermissionModePicker>[0]['value'],
+  variant: 'field' | 'chip' = 'chip',
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div');
   document.body.append(container);
@@ -24,7 +27,7 @@ async function picker(value: Parameters<typeof PermissionModePicker>[0]['value']
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages}>
-        <PermissionModePicker value={value} onChange={() => {}} />
+        <PermissionModePicker variant={variant} value={value} onChange={() => {}} />
       </IntlProvider>,
     ),
   );
@@ -43,7 +46,7 @@ it('the default policy carries the mark it folds to, and says its name and value
   expect(chip.hasAttribute('data-folds')).toBe(true);
 });
 
-it.each(['ask', 'accept_edits', 'auto'] as const)(
+it.each(['ask', 'accept_edits', 'accept_checks', 'auto'] as const)(
   'a chosen policy (%s) has no mark to fold to',
   async (mode) => {
     const chip = await picker(mode);
@@ -52,3 +55,9 @@ it.each(['ask', 'accept_edits', 'auto'] as const)(
     expect(chip.textContent).toContain(messages.Composer.permissionMode[mode]);
   },
 );
+
+it('keeps the default visible and labels the permission field', async () => {
+  const field = await picker(undefined, 'field');
+  expect(field.getAttribute('aria-label')).toBe('Permissions');
+  expect(field.hasAttribute('data-folds')).toBe(false);
+});

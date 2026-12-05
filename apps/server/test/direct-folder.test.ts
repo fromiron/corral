@@ -199,8 +199,18 @@ describe('direct folder file access', () => {
       await expect(s.service.runCommand(input, plan, null, live())).rejects.toMatchObject({
         code: 'CAPABILITY_DENIED',
       });
+      s.db
+        .prepare('UPDATE runs SET snapshot_json=? WHERE id=?')
+        .run(JSON.stringify({ permissionMode: 'accept_checks' }), input.runId);
+      expect(s.service.ownedWorktree(input.runId)).toBeNull();
+      expect(() => s.service.resolvePreviewService(input.runId, 'web')).toThrow(
+        'owned working copy',
+      );
+      await expect(s.service.runCommand(input, plan, null, live())).rejects.toMatchObject({
+        code: 'CAPABILITY_DENIED',
+      });
       expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('needle\n');
-      // In ask mode, only the approved launch fingerprint lets the command run.
+      // In this mode, only the approved launch fingerprint lets the command run.
       const asked = command('run_1', 'effect_asked', 'touch asked');
       const askedPlan = await s.service.planCommand(asked, live());
       await expect(

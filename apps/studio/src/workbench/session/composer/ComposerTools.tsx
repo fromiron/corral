@@ -297,6 +297,8 @@ export function RequestTools({
   onAutoChange,
   permissionMode,
   onPermissionMode,
+  projectId,
+  harnesses,
 }: {
   intent: SessionIntent;
   /** The session runs auto or with a saved team. */
@@ -308,6 +310,8 @@ export function RequestTools({
   modelOpen: boolean;
   onModelOpenChange: (open: boolean) => void;
   onAutoChange: (value: AutoModelChoice) => void;
+  projectId: string;
+  harnesses: import('@corral/client').HarnessApi | null;
   permissionMode: PermissionMode | undefined;
   onPermissionMode: (value: PermissionMode | undefined) => void;
 }) {
@@ -347,7 +351,14 @@ export function RequestTools({
         )
       ) : null}
       {intent === 'next' || intent === 'queue' ? (
-        <PermissionModePicker value={permissionMode} onChange={onPermissionMode} disabled={busy} />
+        <PermissionModePicker
+          variant="chip"
+          projectId={projectId}
+          harnesses={harnesses}
+          value={permissionMode}
+          onChange={onPermissionMode}
+          disabled={busy}
+        />
       ) : null}
     </>
   );

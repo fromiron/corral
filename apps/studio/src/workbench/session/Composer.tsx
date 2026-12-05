@@ -596,6 +596,8 @@ function SessionComposer({
   );
   const slashCommands = useRegisteredCommands();
   const requestTools = {
+    projectId: session.projectId,
+    harnesses: services.harnesses,
     intent,
     showModel: Boolean(isAuto || team) && !teamFlow,
     browserMode: services.mode === 'browser',

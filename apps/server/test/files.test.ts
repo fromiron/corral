@@ -1330,6 +1330,25 @@ describe('file broker', () => {
       );
       const trusted = await service.planCheck(context, cancellation);
       expect(trusted.trusted).toBe(true);
+      service.acquireRun(context.runId, 'session_1', true);
+      await service.prepareRun(context.runId);
+      const targetLease = service.ownedWorktree(context.runId);
+      if (!targetLease) throw new Error('no worktree lease');
+      expect(service.trustedCheckFingerprints(selection)).toContain(trusted.fingerprint);
+      const runTrusted = (effectId: string) =>
+        service.runCheck({ ...context, effectId, targetLease }, trusted, null, cancellation);
+      expect(await runTrusted('trusted_effect')).toMatchObject({
+        verdict: 'pass',
+        tree: trusted.tree,
+        configRevision: config.revision,
+      });
+      const { checks, lspServers } = config;
+      service.configureProjectTools(selection.projectId, config.revision, { checks, lspServers });
+      expect(await runTrusted('changed_revision')).toMatchObject({
+        state: 'error',
+        verdict: 'inconclusive',
+        exitCode: null,
+      });
       service.projectTools.setTrust(
         { projectId: 'default', kind: 'check', id: 'ok', fingerprint: plan.fingerprint },
         false,

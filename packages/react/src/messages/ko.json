@@ -1323,6 +1323,7 @@
     "rawReply": "모델 호출 {no} · 응답 원문",
     "streaming": "아직 받는 중입니다. 요청이 끝나야 최종입니다.",
     "gap": "스트림 일부를 놓쳤습니다. 최종 답이 이를 대신합니다.",
+    "allowedByMode": "모드로 허용",
     "allowedForRun": "이 실행 동안 허용됨",
     "tool": {
       "requested": "요청됨",
@@ -1403,6 +1404,7 @@
     "effectSettled": "작업 종료({outcome})",
     "toolRequested": "{node}이(가) {name} 호출",
     "toolAllowed": "도구 호출 허용",
+    "allowedByMode": "모드로 허용",
     "toolAuthorized": "이 실행 동안 허용된 도구 호출",
     "toolBlocked": "도구 호출 거절: {reason}",
     "toolStarted": "도구 실행 중",
@@ -2958,6 +2960,10 @@
     "unsupportedReasoning": "미지원",
     "reasoningUnsupportedHint": "이 모델은 요청한 추론 방식을 지원하지 않습니다. 새 요청을 보내려면 지원되는 추론 방식을 선택하세요.",
     "permissionMode": {
+      "emptyHint": "신뢰한 등록 검사나 미리보기가 없어 편집 허용과 같이 확인합니다.",
+      "accept_checksHint": "허용된 파일 편집에 더해, 신뢰한 등록 검사와 이 대화 워크트리의 미리보기를 묻지 않고 실행합니다. 그 밖의 명령은 실행 전에 확인합니다.",
+      "accept_checks": "편집·검사 허용",
+      "fieldLabel": "권한",
       "label": "다음 요청의 권한",
       "defaultTip": "다음 요청의 권한: 기본 정책",
       "legacy": "기본 정책",
@@ -2967,7 +2973,7 @@
       "legacyHint": "저장된 승인 규칙을 사용합니다. 진행 중인 실행의 권한은 바뀌지 않습니다.",
       "askHint": "편집과 명령 실행 전에 확인합니다.",
       "accept_editsHint": "허용된 파일 편집은 진행하고 명령 실행 전에 확인합니다.",
-      "autoHint": "기존 도구 정책 안에서 실행합니다."
+      "autoHint": "도구 정책이 허용하는 모든 동작을 명령까지 묻지 않고 실행합니다."
     },
     "autoHarnessDefault": "기본값 사용 · 프로젝트가 개인보다 우선",
     "requestOptions": "요청 옵션",
@@ -5659,6 +5665,7 @@
     "requestFinished": "응답 완료",
     "requestUnconfirmed": "응답 완료 기록 없음",
     "stepDetails": "{step} 상세",
+    "allowedByMode": "모드로 허용",
     "allowedForRun": "이 실행 동안 허용됨",
     "steps": "{count}단계",
     "failedCount": "실패 {count}",

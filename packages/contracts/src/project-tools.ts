@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RegisteredPreviewService } from './command-execution.ts';
 import { RegisteredDeployment } from './deployment.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
@@ -109,13 +110,18 @@ export const ProjectToolConfig = z
     checks: z.array(RegisteredCheck).max(64),
     lspServers: z.array(RegisteredLspServer).max(16),
     mcpServers: z.array(RegisteredMcpServer).max(16).optional(),
+    previewServices: z.array(RegisteredPreviewService).max(16).optional(),
     deployments: z.array(RegisteredDeployment).max(16).optional(),
   })
   .refine(
     (config) =>
-      [config.checks, config.lspServers, config.mcpServers ?? [], config.deployments ?? []].every(
-        (items) => new Set(items.map((item) => item.id)).size === items.length,
-      ),
+      [
+        config.checks,
+        config.lspServers,
+        config.mcpServers ?? [],
+        config.deployments ?? [],
+        config.previewServices ?? [],
+      ].every((items) => new Set(items.map((item) => item.id)).size === items.length),
     'duplicate tool ID',
   );
 export type ProjectToolConfig = z.infer<typeof ProjectToolConfig>;

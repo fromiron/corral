@@ -1,5 +1,6 @@
 import {
   type AgentStartInput,
+  CommandProposalArgs,
   type ErrorCode,
   FILE_TOOLS,
   GenerateImageArgs,
@@ -11,7 +12,6 @@ import {
   PreviewAppArgs,
   PreviewFileArgs,
   ResourcePath,
-  RunCommandArgs,
   type RunEvent,
   type RunLimits,
   TERMINAL_EXECUTION_STATUSES,
@@ -350,7 +350,7 @@ const roleAllowlist: Gate<ToolGateView> = {
         input.taskBrief?.taskScope === 'review_only'
       )
         return denied('role may not launch trusted worktree commands');
-      return RunCommandArgs.safeParse(args).success
+      return CommandProposalArgs.safeParse(args).success
         ? allow
         : refuse('SCHEMA_INVALID', 'invalid worktree command');
     }

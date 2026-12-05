@@ -158,7 +158,7 @@ describe('fork', () => {
   it('starts a new run at a middle step with the edited team and copies earlier results', async () => {
     const r = runtime();
     r.save('abc', 1, abc());
-    const source = await r.run('abc', 1);
+    const source = await r.run('abc', 1, { permissionMode: 'accept_checks' });
     const done = await r.wait(source, finished);
     expect(done.status).toBe('succeeded');
     const sourceEvents = r.events(source);
@@ -189,6 +189,7 @@ describe('fork', () => {
     });
     // The request and criteria come from the source run.
     const snapshot = r.coordinator.getRunSnapshot(fork);
+    expect(snapshot?.permissionMode).toBe('accept_checks');
     expect(snapshot?.definition.input).toEqual(
       r.coordinator.getRunSnapshot(source)?.definition.input,
     );

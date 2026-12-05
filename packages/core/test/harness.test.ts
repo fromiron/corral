@@ -192,7 +192,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     mode: PermissionMode,
     reviewOnly = false,
     strict = false,
-    service?: { stop: () => Promise<void> },
+    service?: { stop: () => Promise<void>; denyResolved?: boolean },
   ) {
     const acquireRun = vi.fn<NonNullable<FileTools['acquireRun']>>(() => {});
     const runCommand = vi.fn<NonNullable<FileTools['runCommand']>>(async () => ({
@@ -208,6 +208,23 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       ...snapshot,
       policy: strict ? ('strict' as const) : ('trusted-native' as const),
       resources: [],
+      ...(service?.denyResolved
+        ? {
+            permissionPolicies: [
+              {
+                default: 'ask' as const,
+                rules: [
+                  {
+                    tool: 'run_command',
+                    action: 'allow' as const,
+                    descriptorHash: hash(commandDescriptor),
+                  },
+                  { tool: 'run_command', arguments: { command: 'serve' }, action: 'deny' as const },
+                ],
+              },
+            ],
+          }
+        : {}),
       allowedTools: service ? ['run_command', 'write_artifact', 'submit_result'] : ['run_command'],
     };
     const s = setup(true, selected, {
@@ -216,6 +233,14 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       reviewOnly,
       files: {
         acquireRun,
+        ownedWorktree: () => 'copy_one',
+        resolvePreviewService: (_runId, id) => ({
+          id,
+          configRevision: 3,
+          request: { command: 'serve', mode: 'service' },
+        }),
+        runPreviewService: async (command, plan, _registration, approved, cancellation) =>
+          runCommand(command, plan, approved, cancellation),
         available: () => true,
         execute: async () => ({}),
         planCommand: async () => ({ ...plan, mode: service ? 'service' : 'foreground' }),
@@ -223,6 +248,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         ...(service ? { stopRunServices: service.stop } : {}),
       },
     });
+    if (!s.result.runId) throw new Error(s.result.receipt.error?.message);
     await s.started.wait();
     await s.host().reportHarness!({
       ok: true,
@@ -240,6 +266,34 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     });
     return { ...s, runCommand, acquireRun };
   }
+  it.each([false, true])(
+    'registered preview service applies policy to its resolved command (deny=%s)',
+    async (denyResolved) => {
+      const s = await commandSetup('accept_checks', false, false, {
+        stop: async () => {},
+        denyResolved,
+      });
+      const outcome = await s
+        .host()
+        .invokeTool({ name: 'run_command', args: { previewServiceId: 'web' } });
+      expect(outcome.ok).toBe(!denyResolved);
+      expect(s.runCommand).toHaveBeenCalledTimes(denyResolved ? 0 : 1);
+      if (!denyResolved)
+        expect(s.events()).toContainEqual(
+          expect.objectContaining({
+            type: 'tool.authorized',
+            payload: expect.objectContaining({
+              mode: 'accept_checks',
+              configRevision: 3,
+              targetLease: 'copy_one',
+              fingerprint: plan.fingerprint,
+            }),
+          }),
+        );
+      s.done.open();
+    },
+  );
+
   it('cancellation does not finish before run-owned services confirm cleanup', async () => {
     const stopped = new Gate();
     const stop = vi.fn(() => stopped.wait());
@@ -417,63 +471,67 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     expect(s.events().filter((e) => e.type === 'approval.requested')).toHaveLength(0);
     s.done.open();
   });
-  it('cancellation closes the pending launch and a late approval cannot execute it', async () => {
-    const s = await commandSetup('accept_edits');
-    const auth = await s
-      .host()
-      .authorizeTool({ name: 'run_command', args: { command: 'echo hello' } });
-    const pending = s.host().executeTool(auth.toolCallId);
-    await vi.waitFor(() =>
-      expect(s.events().some((e) => e.type === 'approval.requested')).toBe(true),
-    );
-    const event = s.events().find((e) => e.type === 'approval.requested');
-    if (!event || event.type !== 'approval.requested') throw new Error('missing approval');
-    s.coordinator.submit({
-      schemaVersion: '0.1',
-      commandId: 'cancel_command',
-      runId: s.input().runId,
-      type: 'cancel',
-      payload: { scope: { kind: 'run' }, reason: 'cancel launch' },
-    });
-    expect((await pending).ok).toBe(false);
-    expect(s.runCommand).not.toHaveBeenCalled();
-    const finished = s
-      .events()
-      .find(
-        (event) => event.type === 'tool.finished' && event.payload.toolCallId === auth.toolCallId,
+  it.each(['accept_edits', 'accept_checks'] as const)(
+    'cancellation closes the pending %s launch and a late approval cannot execute it',
+    async (mode) => {
+      const s = await commandSetup(mode);
+      const auth = await s
+        .host()
+        .authorizeTool({ name: 'run_command', args: { command: 'echo hello' } });
+      const pending = s.host().executeTool(auth.toolCallId);
+      await vi.waitFor(() =>
+        expect(s.events().some((e) => e.type === 'approval.requested')).toBe(true),
       );
-    expect(finished?.payload).toMatchObject({ error: null });
-    const started = s
-      .events()
-      .find(
-        (event) => event.type === 'tool.started' && event.payload.toolCallId === auth.toolCallId,
-      );
-    if (!started || started.type !== 'tool.started') throw new Error('missing command effect');
-    expect(
-      s
+      const event = s.events().find((e) => e.type === 'approval.requested');
+      if (!event || event.type !== 'approval.requested') throw new Error('missing approval');
+      s.coordinator.submit({
+        schemaVersion: '0.1',
+        commandId: 'cancel_command',
+        runId: s.input().runId,
+        type: 'cancel',
+        payload: { scope: { kind: 'run' }, reason: 'cancel launch' },
+      });
+      expect((await pending).ok).toBe(false);
+      expect(s.runCommand).not.toHaveBeenCalled();
+      const finished = s
         .events()
         .find(
-          (event) =>
-            event.type === 'effect.settled' && event.payload.effectId === started.payload.effectId,
-        )?.payload,
-    ).toMatchObject({ outcome: 'cancelled' });
-    const late = s.coordinator.submit({
-      schemaVersion: '0.1',
-      commandId: 'late_command',
-      runId: s.input().runId,
-      type: 'resolve_approval',
-      expectedControlRevision: s.coordinator.getSnapshot(s.input().runId).projection
-        .controlRevision,
-      payload: {
-        approvalId: event.payload.approvalId,
-        decision: 'approve',
-        subjectVersionId: event.payload.subjectVersionIds[0]!,
-      },
-    });
-    expect(late.status).toBe('rejected');
-    expect(s.runCommand).not.toHaveBeenCalled();
-    s.done.open();
-  });
+          (event) => event.type === 'tool.finished' && event.payload.toolCallId === auth.toolCallId,
+        );
+      expect(finished?.payload).toMatchObject({ error: null });
+      const started = s
+        .events()
+        .find(
+          (event) => event.type === 'tool.started' && event.payload.toolCallId === auth.toolCallId,
+        );
+      if (!started || started.type !== 'tool.started') throw new Error('missing command effect');
+      expect(
+        s
+          .events()
+          .find(
+            (event) =>
+              event.type === 'effect.settled' &&
+              event.payload.effectId === started.payload.effectId,
+          )?.payload,
+      ).toMatchObject({ outcome: 'cancelled' });
+      const late = s.coordinator.submit({
+        schemaVersion: '0.1',
+        commandId: 'late_command',
+        runId: s.input().runId,
+        type: 'resolve_approval',
+        expectedControlRevision: s.coordinator.getSnapshot(s.input().runId).projection
+          .controlRevision,
+        payload: {
+          approvalId: event.payload.approvalId,
+          decision: 'approve',
+          subjectVersionId: event.payload.subjectVersionIds[0]!,
+        },
+      });
+      expect(late.status).toBe('rejected');
+      expect(s.runCommand).not.toHaveBeenCalled();
+      s.done.open();
+    },
+  );
   it.each([
     ['cancelled', true, false, 'cancelled'],
     ['failed', true, false, 'failed'],
@@ -1239,7 +1297,10 @@ describe('Coordinator harness boundary (H2)', () => {
     let currentTree = plan.tree;
     const s = setup(true, selected, {
       plans: true,
+      permissionMode: 'accept_checks',
       files: {
+        ownedWorktree: () => 'copy_1',
+        trustedCheckFingerprints: () => [plan.fingerprint],
         available: () => true,
         execute: async () => ({}),
         planCheck: async () => plan,
@@ -1316,6 +1377,20 @@ describe('Coordinator harness boundary (H2)', () => {
     expect(() =>
       openRunArchive(exportRunArchive(s.store, s.input().runId, { privateTranscript: true })),
     ).not.toThrow();
+    plan.trusted = true;
+    const trusted = await s.host().invokeTool({ name: 'run_check', args: { commandId: 'types' } });
+    expect(trusted.ok).toBe(true);
+    expect(s.events()).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.authorized',
+        payload: expect.objectContaining({
+          toolCallId: trusted.toolCallId,
+          mode: 'accept_checks',
+          fingerprint: plan.fingerprint,
+          configRevision: 1,
+        }),
+      }),
+    );
     // The plan is a plain checklist: it is not checked against the check's result, and a
     // later change of the working copy does not hold it back.
     const update = {
@@ -1345,6 +1420,32 @@ describe('Coordinator harness boundary (H2)', () => {
     expect(
       s.coordinator.getSnapshot(s.input().runId).projection.tasks[s.input().taskId]?.status,
     ).not.toBe('completed');
+    plan.fingerprint = '9'.repeat(64);
+    const changed = s.host().invokeTool({ name: 'run_check', args: { commandId: 'types' } });
+    await vi.waitFor(() =>
+      expect(s.events().filter((e) => e.type === 'approval.requested')).toHaveLength(2),
+    );
+    const second = s
+      .events()
+      .filter((e) => e.type === 'approval.requested')
+      .at(-1)!;
+    expect(second.payload.tool).toMatchObject({
+      fingerprint: plan.fingerprint,
+      targetTree: plan.tree,
+    });
+    s.coordinator.submit({
+      ...answer,
+      commandId: 'decline_changed',
+      expectedControlRevision: s.coordinator.getSnapshot(s.input().runId).projection
+        .controlRevision,
+      payload: {
+        decision: 'reject',
+        approvalId: second.payload.approvalId,
+        subjectVersionId: second.payload.subjectVersionIds[0]!,
+      },
+    });
+    expect((await changed).ok).toBe(false);
+    expect(runCheck).toHaveBeenCalledTimes(2);
     s.done.open();
   });
 

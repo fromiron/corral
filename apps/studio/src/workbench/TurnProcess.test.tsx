@@ -126,6 +126,20 @@ it.each(['en', 'ko'] as const)(
     const events = [
       ...lifecycle('call_first', false),
       ...lifecycle('call_again', true),
+      ...lifecycle('call_mode', true).map((event) =>
+        event.type === 'tool.authorized'
+          ? {
+              ...event,
+              payload: {
+                executionId: 'lead',
+                toolCallId: 'call_mode',
+                mode: 'accept_checks',
+                fingerprint: 'a'.repeat(64),
+                configRevision: 2,
+              },
+            }
+          : event,
+      ),
     ] as unknown as RunEvent[];
     const messages = locale === 'en' ? en : ko;
     const container = document.createElement('div');
@@ -145,7 +159,8 @@ it.each(['en', 'ko'] as const)(
       (row) => row.textContent ?? '',
     );
     const done = messages.Transcript.tool.finished;
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
+    expect(rows[2]).toContain(locale === 'en' ? 'Allowed by mode' : '모드로 허용');
     expect(rows[0]).toContain(`npm test · ${done}`);
     expect(rows[0]).not.toContain(messages.Turn.allowedForRun);
     // The agent's own words for why, first on the line, when it gave them (llm-runtime.md).

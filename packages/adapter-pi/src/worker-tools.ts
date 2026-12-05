@@ -2,6 +2,7 @@ import {
   type DeliveredDirective,
   GenerateImageArgs,
   HashlineEditInput,
+  Identifier,
   type ParentQuestionMessage,
   PreviewActionArgs,
   PreviewAppArgs,
@@ -28,7 +29,7 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
   generate_image:
     'Generate an image with the configured image profile through Corral. This is a billed external operation subject to approval and the run budget. Returns an immutable image artifactVersionId; submit that version with submit_result. For reference-based generation, supply authorized generated image artifactVersionIds in references; never supply arbitrary URLs or filesystem paths. Use read_artifact to inspect generated pixels when your model supports image input. Do not substitute URLs, prose, or base64 text for an actual generated artifact.',
   run_command:
-    'Execute a shell command in the session working copy through Corral. cwd is relative to that copy, never an arbitrary host path. Corral checks the exact command, shell and cwd and may require approval. Use mode foreground for commands that finish, or mode service for a long-running run-owned server. A service report with state running confirms startup, not successful completion or verification; it is stopped when its run pauses, is cancelled, or ends, and the person can stop it from process controls. Read state, exitCode, timedOut and cleanupConfirmed in the returned report; a failed or cancelled command is not successful verification. Use run_check for registered frozen-copy checks.',
+    'Execute a shell command in the session working copy through Corral. cwd is relative to that copy, never an arbitrary host path. Corral checks the exact command, shell and cwd and may require approval. To start a registered preview service, supply only its previewServiceId. Use mode foreground for commands that finish, or mode service for a long-running run-owned server. A service report with state running confirms startup, not successful completion or verification; it is stopped when its run pauses, is cancelled, or ends, and the person can stop it from process controls. Read state, exitCode, timedOut and cleanupConfirmed in the returned report; a failed or cancelled command is not successful verification. Use run_check for registered frozen-copy checks.',
   read_hashline:
     'Read a UTF-8 working-copy file with its version-1 Hashline tag and numbered lines. offset and limit use one-based lines. A truncated result supplies nextOffset; read subsequent ranges before editing unseen lines. Pass the exact returned tag to edit_hashline. Read again after every edit or external file change.',
   edit_hashline:
@@ -83,7 +84,14 @@ export function parametersOf(
     case 'generate_image':
       return Type.Unsafe(z.toJSONSchema(GenerateImageArgs, { target: 'draft-07', io: 'input' }));
     case 'run_command':
-      return Type.Unsafe(z.toJSONSchema(RunCommandArgs, { target: 'draft-07', io: 'input' }));
+      return Type.Unsafe(
+        z.toJSONSchema(
+          RunCommandArgs.partial({ command: true }).extend({
+            previewServiceId: Identifier.optional(),
+          }),
+          { target: 'draft-07', io: 'input' },
+        ),
+      );
     case 'edit_hashline':
       return Type.Unsafe(z.toJSONSchema(HashlineEditInput, { target: 'draft-07', io: 'input' }));
     case 'read_hashline':

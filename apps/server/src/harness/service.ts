@@ -563,6 +563,7 @@ export class HarnessService {
         return {
           checks: config?.checks ?? [],
           lspServers: config?.lspServers ?? [],
+          ...(config?.previewServices ? { previewServices: config.previewServices } : {}),
           ...(config?.deployments ? { deployments: config.deployments } : {}),
           mcpServers: [
             ...(config?.mcpServers ?? []).filter((item) => item.id !== server.id),
@@ -644,6 +645,7 @@ export class HarnessService {
         return {
           checks: config?.checks ?? [],
           lspServers: config?.lspServers ?? [],
+          ...(config?.previewServices ? { previewServices: config.previewServices } : {}),
           ...(config?.deployments ? { deployments: config.deployments } : {}),
           mcpServers: servers,
         };

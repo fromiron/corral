@@ -18,6 +18,7 @@ import {
   type CommandError,
   type CommandExecution,
   CommandPlan,
+  CommandProposalArgs,
   CommandReport,
   type CompactContextCommand,
   CompactionReport,
@@ -59,6 +60,7 @@ import {
   matchesRoleMcpSelection,
   type OutputNode,
   type ParentQuestionMessage,
+  type PreviewServiceRegistration,
   type PreviewToolName,
   ProtectedContext,
   ProviderPayloadRecord,
@@ -77,7 +79,6 @@ import {
   RoleHarnessResolutionError,
   RoleMcpToolProblemReason,
   RunCommand,
-  RunCommandArgs,
   RunEvent,
   type RunEventType,
   type RunLimits,
@@ -207,7 +208,12 @@ import {
   type StoredConversationTurn,
   type StoredRun,
 } from './store/run-store.ts';
-import { commandGrantFingerprint, toolPermission, toolPermissionPlan } from './tool-policy.ts';
+import {
+  acceptsOwnedTool,
+  commandGrantFingerprint,
+  toolPermission,
+  toolPermissionPlan,
+} from './tool-policy.ts';
 import {
   applyUsageRecord,
   FALLBACK_OUTPUT_TOKENS,
@@ -339,6 +345,18 @@ export interface FileTools {
   unsafeWorktreeOwner?(sessionId: string): CommandError['owner'];
   /** This host shares the Paddock (workbench.md 공유 개발 모드). */
   readonly sharedDevelopment?: boolean;
+  trustedCheckFingerprints?(
+    selection: NonNullable<EffectiveHarnessSnapshot['projectTools']>,
+  ): string[];
+  ownedWorktree?(runId: string): string | null;
+  resolvePreviewService?(runId: string, id: string): PreviewServiceRegistration;
+  runPreviewService?(
+    input: CommandExecution,
+    plan: CommandPlan,
+    registration: PreviewServiceRegistration,
+    approvedFingerprint: string | null,
+    cancellation: ToolCancellation,
+  ): Promise<CommandReport>;
   planCommand?(input: CommandExecution, cancellation: ToolCancellation): Promise<CommandPlan>;
   runCommand?(
     input: CommandExecution,
@@ -420,6 +438,7 @@ export interface CoordinatorDeps {
         args: Record<string, unknown>;
       },
       cancellation: ToolCancellation,
+      authorizeTarget?: (leaseId: string) => void,
     ): Promise<Record<string, unknown>>;
   };
   imageGeneration?: {
@@ -909,6 +928,8 @@ interface PreparedExecution {
 /** The opening and closing events every executed tool call commits. */
 interface ToolFrame {
   descriptor?: ToolDescriptor;
+  modeLease?: string;
+  askCheckPlan?: boolean;
   stillAuthorized?: () => boolean;
   parentCancellation?: ToolCancellation;
   effectId: string;
@@ -1917,6 +1938,7 @@ export class Coordinator {
         input: forkSource.snapshot.definition.input,
       };
     }
+    const permissionMode = forkSource ? forkSource.snapshot.permissionMode : request.permissionMode;
     const meeting = 'meeting' in request ? request.meeting : undefined;
     let meetingContext: RuntimeCheckpointState | undefined;
     if (meeting) {
@@ -2402,7 +2424,18 @@ export class Coordinator {
           Boolean(harness.projectTools?.checkIds?.length) ||
           harness.allowedTools.includes('codemode'),
       );
+    let trustedCheckFingerprints: string[] = [];
     try {
+      if (permissionMode === 'accept_checks') {
+        const selections = [checks, ...Object.values(harnesses).map((h) => h.projectTools)];
+        trustedCheckFingerprints = [
+          ...new Set(
+            selections.flatMap((s) =>
+              s?.checkIds.length ? (this.files?.trustedCheckFingerprints?.(s) ?? []) : [],
+            ),
+          ),
+        ];
+      }
       this.files?.acquireRun?.(runId, request.sessionId, writesFiles);
     } catch (error) {
       return refuse(
@@ -2416,6 +2449,7 @@ export class Coordinator {
       );
     }
     const snapshot: RunSnapshot = {
+      ...(trustedCheckFingerprints.length ? { trustedCheckFingerprints } : {}),
       ...(sharedOutriderNodeIds?.length ? { sharedOutriderNodeIds } : {}),
       ...(artifactReviewNodeIds?.length ? { artifactReviewNodeIds } : {}),
       ...(Object.keys(requiredReviewSources).length ? { requiredReviewSources } : {}),
@@ -2455,7 +2489,7 @@ export class Coordinator {
           : null,
       criteriaVersionId: this.ids.next('criteria_version'),
       mode: request.mode,
-      ...(request.permissionMode ? { permissionMode: request.permissionMode } : {}),
+      ...(permissionMode ? { permissionMode } : {}),
       models,
       ...(Object.keys(harnesses).length ? { harnesses } : {}),
       ...(checks ? { checks } : {}),
@@ -2521,6 +2555,9 @@ export class Coordinator {
           definitionHash: snapshot.definitionHash,
           inputHash: hashOf(definition.input),
           mode: request.mode,
+          ...(snapshot.trustedCheckFingerprints
+            ? { trustedCheckFingerprints: snapshot.trustedCheckFingerprints }
+            : {}),
           ...(snapshot.permissionMode ? { permissionMode: snapshot.permissionMode } : {}),
           modelProfiles: Object.values(models),
           limits: run.limits,
@@ -9311,7 +9348,11 @@ export class Coordinator {
     const permissionDescriptor = (name: string) =>
       descriptors.get(name) ??
       advisorStyle?.tools.find((tool) => tool.name === name && tool.source === 'corral');
-    const permissionDecision = (proposal: ToolProposal) => {
+    const modeLease = (name: string) =>
+      run.snapshot.permissionMode === 'accept_checks' && acceptsOwnedTool(name)
+        ? this.files?.ownedWorktree?.(run.runId)
+        : null;
+    const permissionDecision = (proposal: ToolProposal, lease = modeLease(proposal.name)) => {
       const descriptor = permissionDescriptor(proposal.name);
       const decision = toolPermission(
         permissionPolicies,
@@ -9319,6 +9360,7 @@ export class Coordinator {
         descriptor ? hashOf(descriptor) : undefined,
         run.snapshot.permissionMode,
         descriptor,
+        lease ? 'owned_worktree' : undefined,
       );
       return advisor && decision === 'ask' ? 'deny' : decision;
     };
@@ -9594,14 +9636,19 @@ export class Coordinator {
         );
       if (refusal)
         return { ok: false, toolCallId, error: { code: refusal.code, message: refusal.message } };
-      const permission = permissionDecision(call.proposal);
+      const lease = modeLease(call.proposal.name);
+      const permission = permissionDecision(call.proposal, lease);
       if (permission === 'deny')
         return {
           ok: false,
           toolCallId,
           error: { code: 'CAPABILITY_DENIED', message: 'tool permission denied' },
         };
-      if (permission === 'ask' && call.proposal.name !== 'run_command') {
+      const askCheckPlan =
+        permission === 'ask' &&
+        call.proposal.name === 'run_check' &&
+        run.snapshot.permissionMode === 'accept_checks';
+      if (permission === 'ask' && call.proposal.name !== 'run_command' && !askCheckPlan) {
         call.claimed = true;
         if (!(await permissionApproval(toolCallId, call.proposal)))
           return {
@@ -9670,6 +9717,8 @@ export class Coordinator {
               },
             ];
       const tool: ToolFrame = {
+        askCheckPlan,
+        ...(lease && permission === 'allow' ? { modeLease: lease } : {}),
         opening,
         closing,
         toolCallId,
@@ -11937,6 +11986,30 @@ export class Coordinator {
         proposal.name === 'read_hashline' ||
         proposal.name === 'edit_hashline' ||
         proposal.name === 'write';
+      const recordMode = (targetLease: string, fingerprint: string, configRevision?: number) => {
+        this.commit(run, [
+          {
+            type: 'tool.authorized',
+            executionId,
+            payload: {
+              executionId,
+              toolCallId: tool.toolCallId,
+              mode: 'accept_checks',
+              targetLease,
+              fingerprint,
+              ...(configRevision !== undefined ? { configRevision } : {}),
+            },
+          },
+        ]);
+      };
+      const callFingerprint = (lease: string) =>
+        hashOf({
+          runId: input.runId,
+          lease,
+          proposal,
+          descriptor: tool.descriptor ?? null,
+          snapshot: input.harness?.snapshotHash ?? null,
+        });
       let result: Record<string, unknown>;
       if (['preview_file', 'preview_app', 'preview_action'].includes(proposal.name)) {
         if (!this.previewTools)
@@ -11952,6 +12025,17 @@ export class Coordinator {
             args: proposal.args,
           },
           cancellation,
+          tool.modeLease
+            ? (leaseId) => {
+                if (
+                  cancellation.aborted ||
+                  this.files?.ownedWorktree?.(input.runId) !== tool.modeLease ||
+                  !tool.stillAuthorized?.()
+                )
+                  throw new ToolRefusal('CAPABILITY_DENIED', 'preview target changed');
+                recordMode(leaseId, callFingerprint(leaseId));
+              }
+            : undefined,
         );
       } else if (proposal.name === 'run_command') {
         const files = this.files;
@@ -11959,25 +12043,45 @@ export class Coordinator {
         const descriptor = tool.descriptor;
         if (!files?.planCommand || !files.runCommand || !harness || !descriptor)
           throw new ToolRefusal('CAPABILITY_DENIED', 'worktree command runner unavailable');
+        const args = CommandProposalArgs.parse(proposal.args);
+        const registration =
+          'previewServiceId' in args
+            ? files.resolvePreviewService?.(input.runId, args.previewServiceId)
+            : undefined;
+        if ('previewServiceId' in args && (!registration || !files.runPreviewService))
+          throw new ToolRefusal('CAPABILITY_DENIED', 'registered preview service unavailable');
         const command: CommandExecution = {
           runId: input.runId,
           executionId,
           attemptNo: input.attemptNo,
           effectId: tool.effectId,
-          request: RunCommandArgs.parse(proposal.args),
+          request: 'command' in args ? args : registration!.request,
         };
         const plan = CommandPlan.parse(await files.planCommand(command, cancellation));
         if (plan.mode === 'service' && !files.stopRunServices)
           throw new ToolRefusal('CAPABILITY_DENIED', 'run-owned service cleanup is unavailable');
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
         cancelTimer();
-        const decision = toolPermission(
-          harness.permissionPolicies,
+        const lease = registration && this.files?.ownedWorktree?.(input.runId);
+        const preset = run.snapshot.permissionMode ?? 'ask';
+        const decisions = [
           proposal,
-          hashOf(descriptor),
-          run.snapshot.permissionMode ?? 'ask',
-          descriptor,
+          ...(registration ? [{ ...proposal, args: command.request }] : []),
+        ].map((call) =>
+          toolPermission(
+            harness.permissionPolicies,
+            call,
+            hashOf(descriptor),
+            preset,
+            descriptor,
+            lease ? 'registered_preview' : undefined,
+          ),
         );
+        const decision = decisions.includes('deny')
+          ? 'deny'
+          : decisions.includes('ask')
+            ? 'ask'
+            : 'allow';
         if (decision === 'deny')
           throw new ToolRefusal('CAPABILITY_DENIED', 'command permission denied');
         let approved: string | null = null;
@@ -12018,7 +12122,13 @@ export class Coordinator {
           this.serviceRuns.add(run);
         }
         launchDispatched = true;
-        result = CommandReport.parse(await files.runCommand(command, plan, approved, cancellation));
+        if (registration && lease && !approved && run.snapshot.permissionMode === 'accept_checks')
+          recordMode(lease, plan.fingerprint, registration.configRevision);
+        result = CommandReport.parse(
+          registration
+            ? await files.runPreviewService!(command, plan, registration, approved, cancellation)
+            : await files.runCommand(command, plan, approved, cancellation),
+        );
       } else if (proposal.name === 'run_check' || proposal.name === 'lsp_query') {
         const files = this.files,
           selection =
@@ -12038,9 +12148,9 @@ export class Coordinator {
         if (proposal.name === 'run_check') {
           if (!files.planCheck || !files.runCheck)
             throw new ToolRefusal('CAPABILITY_DENIED', 'check runner unavailable');
-          const recipe = this.recipeForExecution(run, executionId)?.state;
           const check = {
             ...owner,
+            ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
             commandId: String(proposal.args.commandId),
           };
           plan = CheckPlan.parse(await files.planCheck(check, cancellation));
@@ -12057,7 +12167,11 @@ export class Coordinator {
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
         cancelTimer();
         let approved: string | null = null;
-        if (!plan.trusted) {
+        const modeCheck = tool.modeLease && proposal.name === 'run_check';
+        const pinnedTrust =
+          plan.trusted &&
+          (!modeCheck || run.snapshot.trustedCheckFingerprints?.includes(plan.fingerprint));
+        if (!pinnedTrust || tool.askCheckPlan) {
           if (!(await this.requestToolApproval(run, input, tool, plan, cancellation))) {
             if (cancellation.aborted)
               throw new ToolRefusal('TARGET_TERMINAL', 'tool launch cancelled');
@@ -12067,6 +12181,16 @@ export class Coordinator {
         }
         await this.boundary(run, executionId);
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
+        if (tool.modeLease && modeCheck && pinnedTrust) {
+          if (
+            this.files?.ownedWorktree?.(input.runId) !== tool.modeLease ||
+            !tool.stillAuthorized?.() ||
+            plan.configRevision !== selection.revision ||
+            plan.commandId !== proposal.args.commandId
+          )
+            throw new ToolRefusal('REVISION_CONFLICT', 'check authorization changed');
+          recordMode(tool.modeLease, plan.fingerprint, plan.configRevision);
+        }
         cancelTimer = this.timers.after(plan.timeoutMs + 120000, timeout);
         launchDispatched = true;
         result = await execute(approved);
@@ -12099,6 +12223,7 @@ export class Coordinator {
       } else if (fileTool) {
         const files = this.files;
         if (!files) throw new ToolRefusal('CAPABILITY_DENIED', 'no worktree for this run');
+        if (tool.modeLease) recordMode(tool.modeLease, callFingerprint(tool.modeLease));
         result = await files.execute(
           {
             name: proposal.name as BrokerFileToolName,

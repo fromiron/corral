@@ -117,6 +117,8 @@ function ToolLine({
           }
           settings={
             <RequestTools
+              projectId="demo"
+              harnesses={null}
               intent="next"
               showModel
               browserMode={false}

@@ -68,6 +68,8 @@ interface ToolCall {
   error?: string;
   /** Host status word beside the glyph and in the announcement (`refused`); defaults to the lifecycle word. */
   statusLabel?: string;
+  badge?: ReactNode;
+  detailContent?: ReactNode;
   /** Rendered under Result in place of the JSON, e.g. a link to a stored result. */
   resultContent?: ReactNode;
 }
@@ -498,6 +500,7 @@ const ToolCallCardBody = forwardRef<HTMLDivElement, Omit<ToolCallCardProps, 'siz
                 <AgentStatusIcon status={statusGlyph[call.status]} size={14} />
               </motion.span>
             </AnimatePresence>
+            {call.badge}
             {call.statusLabel !== undefined ? (
               <span>{call.statusLabel}</span>
             ) : call.status === 'error' && !time ? (
@@ -516,6 +519,7 @@ const ToolCallCardBody = forwardRef<HTMLDivElement, Omit<ToolCallCardProps, 'siz
                 : 'grid gap-3.5 border-t border-border px-3.5 pt-3 pb-3.5'
             }
           >
+            {call.detailContent}
             {argsText !== undefined && (
               <div className="grid gap-1.5">
                 <SectionHead label={labels.arguments} copyText={argsText} />

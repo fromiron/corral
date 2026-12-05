@@ -69,6 +69,12 @@ export type TranscriptEntry =
       args: Record<string, unknown>;
       /** It passed without asking on an earlier approval of this run for the same call. */
       allowedForRun?: true;
+      modeAuthorization?: {
+        mode: 'accept_checks';
+        fingerprint: string;
+        targetLease: string;
+        configRevision?: number | undefined;
+      };
       intent?: string;
     }
   | {
@@ -272,7 +278,10 @@ function updateTool(tool: ToolEntry, event: ToolUpdate): void {
       tool.status = 'allowed';
       return;
     case 'tool.authorized':
-      tool.allowedForRun = true;
+      if ('mode' in event.payload) {
+        const { mode, fingerprint, targetLease, configRevision } = event.payload;
+        tool.modeAuthorization = { mode, fingerprint, targetLease, configRevision };
+      } else tool.allowedForRun = true;
       return;
     case 'tool.blocked':
       tool.status = 'blocked';

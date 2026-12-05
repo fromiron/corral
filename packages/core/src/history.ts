@@ -2,6 +2,7 @@ import {
   AutoRoute,
   BinaryArtifact,
   BranchedFrom,
+  ContentHash,
   ContinuedConversation,
   ConversationTurn,
   CorralDefinition,
@@ -38,6 +39,8 @@ const Snapshot = z.strictObject({
   requiredReviewSources: z.record(Identifier, z.array(Identifier)).optional(),
   meeting: MeetingRunOrigin.optional(),
   permissionMode: PermissionMode.optional(),
+  trustedCheckFingerprints: z.array(ContentHash).optional(),
+  checks: EffectiveHarnessSnapshot.shape.projectTools,
   imageProfiles: z.record(Identifier, ImageGenerationProfile).optional(),
   resumedFrom: ResumedFrom.optional(),
   branchedFrom: BranchedFrom.optional(),
@@ -218,6 +221,9 @@ export function openRunArchive(input: unknown) {
     first.payload.corralId !== snapshot.definition.id ||
     first.payload.mode !== snapshot.mode ||
     first.payload.permissionMode !== snapshot.permissionMode ||
+    canonicalJson(first.payload.trustedCheckFingerprints ?? []) !==
+      canonicalJson(snapshot.trustedCheckFingerprints ?? []) ||
+    canonicalJson(first.payload.checks ?? null) !== canonicalJson(snapshot.checks ?? null) ||
     canonicalJson(first.payload.imageProfiles ?? null) !==
       canonicalJson(snapshot.imageProfiles ?? null) ||
     canonicalJson(first.payload.autoRoute ?? null) !== canonicalJson(snapshot.autoRoute ?? null) ||

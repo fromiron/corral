@@ -20,6 +20,7 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  Badge,
   Button,
   ChatMessage,
   fontWeights,
@@ -254,6 +255,20 @@ function useToolCalls(
             .filter(Boolean)
             .join(' · '),
     args: tool.args,
+    ...(tool.modeAuthorization
+      ? {
+          badge: (
+            <Badge size="compact" color="gray">
+              {t('allowedByMode')}
+            </Badge>
+          ),
+          detailContent: (
+            <pre className="whitespace-pre-wrap break-all">
+              {JSON.stringify(tool.modeAuthorization, null, 2)}
+            </pre>
+          ),
+        }
+      : {}),
     ...(tool.detail ? { error: tool.detail } : {}),
     ...(tool.resultRef
       ? {

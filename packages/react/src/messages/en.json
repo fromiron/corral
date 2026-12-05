@@ -1323,6 +1323,7 @@
     "rawReply": "Model call {no} · response text",
     "streaming": "Still streaming. Not final until the request finishes.",
     "gap": "Part of the stream was lost; the final reply replaces it.",
+    "allowedByMode": "Allowed by mode",
     "allowedForRun": "Allowed for this run",
     "tool": {
       "requested": "Requested",
@@ -1403,6 +1404,7 @@
     "effectSettled": "Work ended ({outcome})",
     "toolRequested": "{node} called {name}",
     "toolAllowed": "Tool call allowed",
+    "allowedByMode": "Allowed by mode",
     "toolAuthorized": "Tool call allowed for this run",
     "toolBlocked": "Tool call refused: {reason}",
     "toolStarted": "Tool running",
@@ -2958,6 +2960,10 @@
     "unsupportedReasoning": "Unsupported",
     "reasoningUnsupportedHint": "This model does not support the requested reasoning policy. Choose a supported effort before sending a new request.",
     "permissionMode": {
+      "emptyHint": "No trusted check or preview is registered, so this asks like Accept edits.",
+      "accept_checksHint": "Also runs trusted registered checks and this conversation's worktree preview without asking. Asks before any other command.",
+      "accept_checks": "Accept edits & checks",
+      "fieldLabel": "Permissions",
       "label": "Permissions for next request",
       "defaultTip": "Permissions for next request: default policy",
       "legacy": "Default policy",
@@ -2967,7 +2973,7 @@
       "legacyHint": "Use the saved approval policy. Existing runs keep their permissions.",
       "askHint": "Ask before edits and commands.",
       "accept_editsHint": "Allow permitted file edits; ask before commands.",
-      "autoHint": "Allow actions within the existing tool policy."
+      "autoHint": "Runs every action the tool policy permits, commands included, without asking."
     },
     "autoHarnessDefault": "Use defaults · project over personal",
     "requestOptions": "Request options",
@@ -5659,6 +5665,7 @@
     "requestFinished": "Response complete",
     "requestUnconfirmed": "Response completion not recorded",
     "stepDetails": "Details of {step}",
+    "allowedByMode": "Allowed by mode",
     "allowedForRun": "Allowed for this run",
     "steps": "{count, plural, one {# step} other {# steps}}",
     "failedCount": "{count} failed",

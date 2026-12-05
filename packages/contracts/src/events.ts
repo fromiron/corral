@@ -94,6 +94,7 @@ export const RunStarted = event(
   'run.started',
   z.strictObject({
     permissionMode: PermissionMode.optional(),
+    trustedCheckFingerprints: z.array(ContentHash).optional(),
     imageProfiles: z.record(Identifier, ImageGenerationProfile).optional(),
     corralId: Identifier,
     definitionHash: Sha256Hex,
@@ -676,18 +677,21 @@ export const ToolAllowed = event(
       .optional(),
   }),
 );
-/**
- * A call passed without asking because a tool approval of this Run with `scope: run` covers its
- * exact fingerprint; `approvalId` is that approval.
- */
+const authorization = z.strictObject({
+  executionId: Identifier,
+  toolCallId: Identifier,
+  fingerprint: ContentHash,
+});
 export const ToolAuthorized = event(
   'tool.authorized',
-  z.strictObject({
-    executionId: Identifier,
-    toolCallId: Identifier,
-    approvalId: Identifier,
-    fingerprint: ContentHash,
-  }),
+  z.union([
+    authorization.extend({ approvalId: Identifier }),
+    authorization.extend({
+      mode: z.literal('accept_checks'),
+      configRevision: z.int().positive().optional(),
+      targetLease: Identifier,
+    }),
+  ]),
 );
 export const ToolBlocked = event(
   'tool.blocked',

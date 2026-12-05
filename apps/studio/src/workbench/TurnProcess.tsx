@@ -20,6 +20,7 @@ import {
 import {
   AdviceSummary,
   AdviceText,
+  Badge,
   Collapse,
   cn,
   DisclosureChevron,
@@ -553,6 +554,11 @@ export function TurnProcess({
                       <ExecutionToolGroup tools={[row]} activityState={activityState(row.active)} />
                     </StepDetails>
                   )}
+                  {row.modeAuthorization ? (
+                    <Badge size="compact" color="gray">
+                      {t('allowedByMode')}
+                    </Badge>
+                  ) : null}
                   <Sources sources={row.sources} />
                 </ThinkingStep>
               );

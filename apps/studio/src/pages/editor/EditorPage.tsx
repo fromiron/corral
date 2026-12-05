@@ -1,4 +1,9 @@
-import type { HarnessOverrides, HarnessPreviewRole, RoleRunOverrides } from '@corral/contracts';
+import type {
+  HarnessOverrides,
+  HarnessPreviewRole,
+  PermissionMode,
+  RoleRunOverrides,
+} from '@corral/contracts';
 import type { CorralRecord, ProjectSummary } from '@corral/core';
 import {
   compileDraft,
@@ -83,6 +88,7 @@ import {
   settingsOnlyTransition,
   useSettingsNavigation,
 } from '../../workbench/navigation.ts';
+import { PermissionModePicker } from '../../workbench/PermissionModePicker.tsx';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import { RoleSkills, useSkillLabel } from '../../workbench/RoleSkills.tsx';
 import { RoleTools } from '../../workbench/RoleTools.tsx';
@@ -1072,7 +1078,7 @@ function RunSide({
   const navigation = useSettingsNavigation();
   const headingId = useId();
   const { session, editor } = useStudioStores();
-  const { mode, repository, transport } = useServices();
+  const { mode, repository, transport, harnesses } = useServices();
   const readTeam = useCallback(
     async (runId: string) => {
       const source = await transport.getRunSource?.(runId);
@@ -1084,6 +1090,7 @@ function RunSide({
   const runMode = useRunMode(projectId, 'corral', definition.id);
   const profiles = useModelProfiles();
   const [roleOverrides, setRoleOverrides] = useState<RoleRunOverrides>({});
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>();
   const [breakpoints, setBreakpoints] = useState<string[]>([]);
   const roles = definition.roles.map((role) => ({
     roleId: role.id,
@@ -1168,6 +1175,17 @@ function RunSide({
       </details>
       {runMode.error ? <p role="alert">{t('modeSaveFailed')}</p> : null}
       <RunControls
+        permissionMode={permissionMode}
+        permissionPicker={
+          <PermissionModePicker
+            variant="chip"
+            projectId={projectId}
+            harnesses={harnesses}
+            value={permissionMode}
+            onChange={setPermissionMode}
+            disabled={startDisabled}
+          />
+        }
         startMock={startMock}
         onOpen={onOpen}
         modelConnections={
@@ -1194,6 +1212,7 @@ function RunSide({
           setSelection(null);
           setRoleOverrides({});
           setBreakpoints([]);
+          setPermissionMode(undefined);
           setViewing(null);
           setStartFrom(null);
         }}

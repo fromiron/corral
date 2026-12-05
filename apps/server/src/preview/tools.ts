@@ -50,7 +50,11 @@ export class PreviewToolsBroker {
     this.unsubscribe = previews.onStop((leaseId) => this.closeBrowser(leaseId));
   }
 
-  execute(input: Execution, cancellation: ToolCancellation): Promise<Record<string, unknown>> {
+  execute(
+    input: Execution,
+    cancellation: ToolCancellation,
+    authorizeTarget?: (leaseId: string) => void,
+  ): Promise<Record<string, unknown>> {
     const key = `${input.runId}:${input.executionId}:${input.attemptNo}:${input.effectId}`;
     const signature = canonicalJson(input);
     const existing = this.effects.get(key);
@@ -63,8 +67,8 @@ export class PreviewToolsBroker {
     const result = leaseKey
       ? (this.actionTails.get(leaseKey) ?? Promise.resolve())
           .catch(() => {})
-          .then(() => this.perform(input, cancellation))
-      : this.perform(input, cancellation);
+          .then(() => this.perform(input, cancellation, authorizeTarget))
+      : this.perform(input, cancellation, authorizeTarget);
     if (leaseKey)
       this.actionTails.set(
         leaseKey,
@@ -80,6 +84,7 @@ export class PreviewToolsBroker {
   private async perform(
     input: Execution,
     cancellation: ToolCancellation,
+    authorizeTarget?: (leaseId: string) => void,
   ): Promise<Record<string, unknown>> {
     const sessionId = this.options.sessionOfRun(input.runId);
     if (!sessionId || cancellation.aborted)
@@ -94,6 +99,7 @@ export class PreviewToolsBroker {
               port: Number(input.args.port),
               ...(input.args.entryPath ? { entryPath: String(input.args.entryPath) } : {}),
             },
+        { runId: input.runId, authorizeTarget },
       );
       if (cancellation.aborted || lease.runId !== input.runId) {
         await this.previews.stop(sessionId, lease.leaseId);
@@ -128,6 +134,7 @@ export class PreviewToolsBroker {
       ['filename', 'paths', 'time'].some((name) => name in args)
     )
       throw new ToolRefusal('CAPABILITY_DENIED', 'preview action is not available');
+    authorizeTarget?.(leaseId);
     const cancel = cancellation.onCancel(() => {
       void this.previews.stop(sessionId, leaseId).catch(() => {});
     });

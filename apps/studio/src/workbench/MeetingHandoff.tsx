@@ -21,6 +21,7 @@ import {
   autoReasoningUnsupported,
   sessionRunMode,
 } from './autoChoice.ts';
+import { PermissionModePicker } from './PermissionModePicker.tsx';
 import { watchRefresh } from './refresh.ts';
 import { reveal } from './reviewNavigation.ts';
 import { readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
@@ -83,6 +84,7 @@ export function MeetingHandoff({
   const profiles = useModelProfiles();
   const key = pendingKey(session.sessionId, decision.versionId);
   const [pending, setPending] = useState(() => loadPending(key));
+  const [permissionMode, setPermissionMode] = useState(pending?.permissionMode);
   const [open, setOpen] = useState(!!pending);
   const [targets, setTargets] = useState<WorkSession[]>([]);
   const format = useFormatter();
@@ -200,6 +202,7 @@ export function MeetingHandoff({
           ? { kind: 'auto', choice, ...(outrider ? { advisor: outrider } : {}) }
           : { kind: 'corral', corralId: execution },
       mode,
+      ...(permissionMode ? { permissionMode } : {}),
       targetHasDraft: target !== 'new' && hasUnsentInput(target),
     };
     setBusy(true);
@@ -339,6 +342,14 @@ export function MeetingHandoff({
                 ) : null}
               </div>
             ) : null}
+            <PermissionModePicker
+              variant="field"
+              projectId={session.projectId}
+              harnesses={services.harnesses}
+              value={permissionMode}
+              onChange={setPermissionMode}
+              disabled={busy || !!pending}
+            />
           </fieldset>
           <p className="text-muted-foreground">{t('draftHint')}</p>
           {autoBlocked ? (

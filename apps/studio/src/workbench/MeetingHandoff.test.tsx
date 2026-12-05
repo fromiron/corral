@@ -209,7 +209,12 @@ it('lost response reads its receipt first and retries only the original command'
   f.api.send.mockRejectedValueOnce(new Error('connection lost'));
   f.api.receipt.mockRejectedValueOnce(new Error('offline'));
   await act(async () => f.button('open').click());
+  await f.select('fieldLabel', 'accept_checks');
   await act(async () => f.button('draft').click());
+  expect(f.api.send.mock.calls[0]?.[1].permissionMode).toBe('accept_checks');
+  expect(
+    f.container.querySelector<HTMLSelectElement>('select[aria-label="fieldLabel"]')?.disabled,
+  ).toBe(true);
   const first = f.api.send.mock.calls[0]![1];
   expect(f.api.receipt).toHaveBeenCalledWith('meeting', first.commandId);
   await act(async () => f.button('retry').click());

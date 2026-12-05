@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AutoModelChoice, AutoRoute } from './auto-team.ts';
+import { PermissionMode } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { SESSION_TITLE_MAX } from './session-continuity.ts';
 
@@ -38,6 +39,7 @@ export const MeetingHandoffRequest = z.strictObject({
   ]),
   action: z.enum(['draft', 'start']),
   execution: MeetingHandoffExecution,
+  permissionMode: PermissionMode.optional(),
   mode: z.enum(['mock', 'live']),
   /** The requesting client must check the target's local composer before requesting a start. */
   targetHasDraft: z.boolean(),
@@ -56,6 +58,7 @@ export const MeetingHandoffReceipt = z.strictObject({
   autoRoute: AutoRoute.nullable().optional(),
   /** The exact saved Corral revision selected for this request, never the session default. */
   definitionRevision: z.int().min(1).nullable(),
+  permissionMode: PermissionMode.optional(),
   mode: z.enum(['mock', 'live']),
   brief: z.string().min(1).max(20000),
   criteria: z.array(z.string()).max(100).optional(),

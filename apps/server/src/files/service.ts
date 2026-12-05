@@ -90,6 +90,7 @@ import {
   LspReport,
   PiEditInput,
   PiWriteInput,
+  type PreviewServiceRegistration,
   ProjectToolConfig,
   type RegisteredCheck,
   type RegisteredMcpServer,
@@ -864,6 +865,7 @@ export class WorkspaceService implements FileTools {
           checks: change.verifyCommands,
           lspServers: previous?.lspServers ?? [],
           ...(previous?.mcpServers ? { mcpServers: previous.mcpServers } : {}),
+          ...(previous?.previewServices ? { previewServices: previous.previewServices } : {}),
           ...(previous?.deployments ? { deployments: previous.deployments } : {}),
         });
       }
@@ -5045,6 +5047,18 @@ export class WorkspaceService implements FileTools {
       cancellation,
       approvedFingerprint,
       input.isolation,
+      () => {
+        const checked = this.checkContext(input);
+        if (
+          checked.row.copy_generation !== row.copy_generation ||
+          checked.config.revision !== plan.configRevision ||
+          canonicalJson(checked.command) !== canonicalJson(command) ||
+          (input.targetLease &&
+            (this.ownedWorktree(input.runId) !== input.targetLease ||
+              this.projectTools.latest(config.projectId)?.revision !== plan.configRevision))
+        )
+          throw new Error('check target or registration changed');
+      },
     );
     const report = await this.waitVerification(id);
     return {
@@ -5068,6 +5082,7 @@ export class WorkspaceService implements FileTools {
     parentCancellation?: ToolCancellation,
     approvedFingerprint?: string | null,
     isolation?: 'linux-bwrap',
+    revalidate?: () => void,
   ): string {
     const id = this.newVerificationId();
     this.db
@@ -5108,6 +5123,7 @@ export class WorkspaceService implements FileTools {
               command,
               isolation,
             );
+            revalidate?.();
             if (current.fingerprint !== fingerprint) throw new Error('launch fingerprint changed');
             if (
               owner.kind === 'execution' &&
@@ -5386,14 +5402,53 @@ export class WorkspaceService implements FileTools {
     });
   }
 
+  resolvePreviewService(runId: string, id: string): PreviewServiceRegistration {
+    const found = this.worktreeOfRun(runId);
+    const project = found && this.bindingOfSession(found.sessionId);
+    if (!project || !this.ownedWorktree(runId))
+      throw new ToolRefusal('CAPABILITY_DENIED', 'preview service requires an owned working copy');
+    const config = this.projectTools.latest(project.project_id);
+    const registration = config?.previewServices?.find((item) => item.id === id);
+    if (!config || !registration)
+      throw new ToolRefusal('TARGET_NOT_FOUND', 'preview service is not registered');
+    const { id: serviceId, ...request } = registration;
+    return {
+      id: serviceId,
+      configRevision: config.revision,
+      request: { ...request, mode: 'service' },
+    };
+  }
+
+  runPreviewService(
+    input: CommandExecution,
+    plan: CommandPlan,
+    registration: PreviewServiceRegistration,
+    approvedFingerprint: string | null,
+    cancellation: ToolCancellation,
+  ) {
+    return this.launchCommand(input, plan, approvedFingerprint, cancellation, registration);
+  }
+
   runCommand(
+    input: CommandExecution,
+    plan: CommandPlan,
+    approvedFingerprint: string | null,
+    cancellation: ToolCancellation,
+  ) {
+    return this.launchCommand(input, plan, approvedFingerprint, cancellation);
+  }
+
+  private launchCommand(
     input: CommandExecution,
     rawPlan: CommandPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    registration?: PreviewServiceRegistration,
   ): Promise<CommandReport> {
     const plan = CommandPlan.parse(rawPlan);
-    const requestHash = sha256(Buffer.from(canonicalJson(input)));
+    const requestHash = sha256(
+      Buffer.from(canonicalJson(registration ? { input, registration } : input)),
+    );
     const saved = this.db
       .prepare('SELECT request_hash FROM command_operations WHERE id=?')
       .get(plan.operationId) as { request_hash: string } | undefined;
@@ -5421,14 +5476,26 @@ export class WorkspaceService implements FileTools {
     };
     const completion = this.lease(row.worktree_path, async () => {
       if (folderKey) this.assertFolderFree(folderKey);
+      const beforeTree = plan.tree ?? (await this.commandTree(row.worktree_path, gitSnapshot));
       const current = await this.commandPlanAt(input);
+      if (
+        registration &&
+        (canonicalJson(registration) !==
+          canonicalJson(this.resolvePreviewService(input.runId, registration.id)) ||
+          canonicalJson(input.request) !== canonicalJson(registration.request))
+      )
+        throw new ToolRefusal('REVISION_CONFLICT', 'registered service launch changed');
       if (canonicalJson(current) !== canonicalJson(plan))
         throw new ToolRefusal('REVISION_CONFLICT', 'command target or launch identity changed');
       if (approvedFingerprint !== plan.fingerprint) {
         const run = this.db
           .prepare('SELECT snapshot_json FROM runs WHERE id=?')
           .get(input.runId) as { snapshot_json: string };
-        if (approvedFingerprint !== null || JSON.parse(run.snapshot_json).permissionMode !== 'auto')
+        const mode = JSON.parse(run.snapshot_json).permissionMode;
+        if (
+          approvedFingerprint !== null ||
+          !(mode === 'auto' || (registration && mode === 'accept_checks'))
+        )
           throw new ToolRefusal('CAPABILITY_DENIED', 'command requires exact launch approval');
       }
       if (
@@ -5437,8 +5504,6 @@ export class WorkspaceService implements FileTools {
         epoch !== (this.commandEpochs.get(input.runId) ?? 0)
       )
         throw new ToolRefusal('TARGET_TERMINAL', 'command cancelled');
-      // The tree the command starts from: its plan's, or a shared copy's as it launches.
-      const beforeTree = plan.tree ?? (await this.commandTree(row.worktree_path, gitSnapshot));
       if (folderKey && folderOwner) {
         this.assertFolderFree(folderKey);
         this.workspaceAccess.acquire(folderOwner, sessionId, row.worktree_path, true, 1);
@@ -5935,6 +6000,38 @@ export class WorkspaceService implements FileTools {
     if (!sessionId) return null;
     const row = this.worktree(sessionId);
     return row ? { row, sessionId } : null;
+  }
+
+  trustedCheckFingerprints(selection: CheckExecution['selection']): string[] {
+    const trusted = this.db
+      .prepare(
+        "SELECT fingerprint FROM project_tool_trust WHERE project_id=? AND kind='check' AND tool_id IN (SELECT value FROM json_each(?)) AND trusted_at IS NOT NULL",
+      )
+      .all(selection.projectId, JSON.stringify(selection.checkIds)) as { fingerprint: string }[];
+    return trusted.map((item) => item.fingerprint);
+  }
+
+  ownedWorktree(runId: string): string | null {
+    const access = this.runAccess.get(runId);
+    const found = this.worktreeOfRun(runId);
+    if (
+      !found ||
+      !access ||
+      access.state !== 'active' ||
+      access.session_id !== found.sessionId ||
+      access.copy_generation !== found.row.copy_generation ||
+      access.worktree_key !== accessKey(found.row.worktree_path) ||
+      !this.bindingOfSession(found.sessionId)?.trusted
+    )
+      return null;
+    return (
+      'copy_' +
+      sha256(
+        Buffer.from(
+          canonicalJson([runId, found.sessionId, access.worktree_key, access.copy_generation]),
+        ),
+      )
+    );
   }
 
   available(runId: string): boolean {

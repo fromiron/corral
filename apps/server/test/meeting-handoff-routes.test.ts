@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
@@ -104,6 +104,7 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     view = (await (await call('GET', path)).json()) as MeetingView;
     const request = {
       commandId: 'handoff_1',
+      permissionMode: 'accept_checks',
       decisionVersionId: view.decisions?.[0]?.versionId,
       target: { kind: 'new', title: 'Work' },
       action: 'start',
@@ -115,6 +116,7 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     expect(sent.status).toBe(200);
     const { handoff } = (await sent.json()) as { handoff: MeetingHandoffReceipt };
     expect(handoff).toMatchObject({ state: 'started', execution: request.execution });
+    expect(server.coordinator.getRunSnapshot(handoff.runId!)?.permissionMode).toBe('accept_checks');
     expect(handoff.autoRoute?.modelProfile).toBe('model-a');
     const replay = (await (await call('POST', `${path}/handoffs`, request)).json()) as {
       handoff: MeetingHandoffReceipt;
@@ -129,6 +131,23 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     ).json()) as { entries: unknown[]; corralId: null; auto: null };
     expect(target).toMatchObject({ corralId: null, auto: null });
     expect(target.entries).toHaveLength(1);
+    expect(target.entries[0]).toMatchObject({ permissionMode: 'accept_checks' });
+    const team = await call('POST', '/api/v1/corrals', {
+      definition: linearCorral(['writer']),
+      projectId: 'default',
+    });
+    expect(team.status).toBe(201);
+    const { record } = await team.json();
+    const saved = await call('POST', `${path}/handoffs`, {
+      ...request,
+      commandId: 'handoff_saved',
+      execution: { kind: 'corral', corralId: record.corralId },
+    });
+    expect(saved.status).toBe(200);
+    const savedReceipt = (await saved.json()).handoff;
+    expect(server.coordinator.getRunSnapshot(savedReceipt.runId)?.permissionMode).toBe(
+      'accept_checks',
+    );
     const links = (await (
       await call('GET', `/api/v1/sessions/${handoff.targetSessionId}/meeting-handoffs`)
     ).json()) as { handoffs: MeetingHandoffReceipt[] };

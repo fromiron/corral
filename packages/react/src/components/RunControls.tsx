@@ -1,4 +1,4 @@
-import type { CorralDefinition, RoleRunOverrides } from '@corral/contracts';
+import type { CorralDefinition, PermissionMode, RoleRunOverrides } from '@corral/contracts';
 import { type HarnessOverrides, type StartFrom, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { type ReactNode, type Ref, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -14,6 +14,8 @@ import { Button, Select } from './index.ts';
  */
 export function RunControls({
   startMock,
+  permissionMode,
+  permissionPicker,
   onOpen,
   modelConnections,
   onStarted,
@@ -32,6 +34,8 @@ export function RunControls({
   startDisabled = false,
 }: {
   /** The header always requests a mock run, independently of the panel's prepared mode. */
+  permissionMode?: PermissionMode | undefined;
+  permissionPicker?: ReactNode;
   startMock?: Ref<() => void>;
   onOpen?: () => void;
   modelConnections?: ReactNode;
@@ -112,6 +116,7 @@ export function RunControls({
           harnessOverrides,
           roleOverrides,
           breakpoints,
+          permissionMode,
         );
       const runId = session.getState().runId;
       if (runId) onStarted?.(runId);
@@ -125,6 +130,7 @@ export function RunControls({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-2">
+        {permissionPicker}
         <Button
           type="button"
           onClick={() => void start(mode)}

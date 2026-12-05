@@ -81,6 +81,7 @@ function renderControls(definition: CorralDefinition, live = false, available = 
         session={sessionStore({ start })}
       >
         <RunControls
+          permissionMode="accept_checks"
           mode={live ? 'live' : 'mock'}
           liveAvailable={available}
           roleOverrides={{ writer_role: { modelProfile: 'override' } }}
@@ -125,6 +126,7 @@ describe('test run controls', () => {
         undefined,
         { writer_role: { modelProfile: 'override' } },
         ['writer'],
+        'accept_checks',
       ),
     );
   });
