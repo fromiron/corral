@@ -10,7 +10,7 @@ import {
 } from '../run/advisor.ts';
 import { criteriaVersions } from '../run/criteria.ts';
 import { useRunDisplay } from '../run/display.tsx';
-import { type RequestInputs, requestInputs } from '../run/request-inputs.ts';
+import { externalTurnsOf, type RequestInputs, requestInputs } from '../run/request-inputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
 import { AdviceBlock } from './AdviceLine.tsx';
@@ -28,7 +28,7 @@ import {
   ToolCallGroup,
   type ToolCallLabels,
 } from './index.ts';
-import { type ReadSkillBody, RequestLine } from './RequestInputs.tsx';
+import { ExternalTurns, type ReadSkillBody, RequestLine } from './RequestInputs.tsx';
 import { ReviewVersion } from './ReviewVersion.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 
@@ -72,6 +72,10 @@ export function ExecutionTranscript({
         ]),
       ),
     [events, projection, definition, executionId],
+  );
+  const external = useMemo(
+    () => externalTurnsOf(projection, executionId),
+    [projection, executionId],
   );
   const labelOf = useAgentName(definition);
   const criteria = useMemo(
@@ -129,7 +133,10 @@ export function ExecutionTranscript({
       }}
       className="flex min-h-0 flex-col gap-4 overflow-auto p-4 text-body"
     >
-      {entries.length === 0 ? <p className="text-muted-foreground">{t('empty')}</p> : null}
+      <ExternalTurns turns={external} />
+      {entries.length === 0 && external.length === 0 ? (
+        <p className="text-muted-foreground">{t('empty')}</p>
+      ) : null}
       {groupTools(entries).map((entry) =>
         !Array.isArray(entry) && entry.kind === 'advice' ? (
           // An advice's line where it was accepted; one its target never read is at the end.

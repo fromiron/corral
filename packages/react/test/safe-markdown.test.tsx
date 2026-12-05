@@ -1,10 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'use-intl';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { type AnswerHost, AnswerHostContext } from '../src/components/answerHost.ts';
 import { SafeMarkdown } from '../src/components/SafeMarkdown.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
+import ko from '../src/messages/ko.json' with { type: 'json' };
+
+vi.mock('../src/artifacts/diagrams/render.ts', async (original) => ({
+  ...(await original<typeof import('../src/artifacts/diagrams/render.ts')>()),
+  renderWithMermaid: async () => '<svg viewBox="0 0 10 10"></svg>',
+}));
 
 const show = (text: string) =>
   render(
@@ -110,4 +118,113 @@ it('colors code through the syntax tokens, whose defaults are the code block’s
   ])
     expect(theme).toContain(`--syntax-${role}: var(--${before});`);
   expect(theme).toMatch(/--color-syntax-keyword:\s*var\(--syntax-keyword\)/);
+});
+
+describe('visual blocks in an answer (chat-widgets-contract §2.1, VIS-07/08)', () => {
+  const observedChart = {
+    kind: 'data_chart',
+    title: 'Build seconds',
+    provenance: {
+      kind: 'observed',
+      tree: '1f3c5e7a9b2d4f6081a3c5e7f9b1d3f5a7c9e1b3',
+      sourceKind: 'verification_report',
+      sourceId: 'ver_1',
+      recordedAt: '2026-12-05T10:00:00.000Z',
+    },
+    series: [
+      {
+        name: 'Build',
+        points: [
+          { label: 'Mon', value: 41 },
+          { label: 'Tue', value: 38 },
+        ],
+      },
+    ],
+  };
+  const diagram = {
+    kind: 'diagram_diff',
+    title: 'Modules touched',
+    provenance: { kind: 'agent_summary' },
+    nodes: [
+      { nodeId: 'a', label: 'parser', change: 'changed' },
+      { nodeId: 'b', label: 'lexer', change: 'unchanged' },
+    ],
+    edges: [{ from: 'a', to: 'b' }],
+    fileBindings: [{ nodeId: 'a', path: 'src/parser.ts', line: 12 }],
+  };
+  const fence = (value: unknown, info = 'corral-visual') =>
+    `\`\`\`${info}\n${JSON.stringify(value)}\n\`\`\``;
+  const shown = (text: string, host: AnswerHost = {}, locale: 'en' | 'ko' = 'en') =>
+    render(
+      <IntlProvider locale={locale} messages={locale === 'en' ? messages : ko} timeZone="UTC">
+        <AnswerHostContext.Provider value={host}>
+          <SafeMarkdown text={text} size="chat" />
+        </AnswerHostContext.Provider>
+      </IntlProvider>,
+    );
+
+  it('draws a block from the answer as an agent summary, whatever source it claims', async () => {
+    const view = shown(`Before.\n\n${fence(observedChart)}\n\nAfter.`);
+    expect(await view.findByRole('heading', { name: 'Build seconds' })).toBeInTheDocument();
+    expect(view.container.querySelector('[data-provenance="agent_summary"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-provenance="observed"]')).toBeNull();
+    expect(view.getByText('Before.')).toBeInTheDocument();
+    expect(view.getByText('After.')).toBeInTheDocument();
+    expect(view.container.querySelector('pre code')).toBeNull();
+  });
+
+  it('keeps a fence that does not fit the schema, or sits inside another code block, as code', async () => {
+    const broken = fence({ kind: 'data_chart', title: 'No series' });
+    const nested = `\`\`\`\`markdown\n${fence(observedChart)}\n\`\`\`\``;
+    const view = shown(`${broken}\n\n${nested}`);
+    const codes = [...view.container.querySelectorAll('pre code')].map((code) => code.textContent);
+    expect(codes).toHaveLength(2);
+    expect(codes[0]).toContain('"No series"');
+    expect(codes[1]).toContain('corral-visual');
+    expect(view.queryByRole('heading', { name: 'Build seconds' })).toBeNull();
+  });
+
+  it('folds the fourth and later of consecutive blocks', async () => {
+    const blocks = [1, 2, 3, 4, 5].map((n) => ({ ...observedChart, title: `Chart ${n}` }));
+    const view = shown(blocks.map((block) => fence(block)).join('\n\n'));
+    expect(await view.findByRole('heading', { name: 'Chart 3' })).toBeVisible();
+    expect(view.getByText('Show 2 more')).toBeInTheDocument();
+    expect(view.getByRole('heading', { name: 'Chart 4', hidden: true })).not.toBeVisible();
+  });
+
+  it('speaks the reader’s language', async () => {
+    const view = shown(fence(observedChart), {}, 'ko');
+    expect(await view.findByText(ko.VisualBlocks.agentSummary)).toBeInTheDocument();
+    expect(view.getByRole('button', { name: ko.VisualBlocks.viewAsTable })).toBeInTheDocument();
+  });
+
+  it('opens a bound file through the host, at its line, and says when the host cannot', async () => {
+    const openFile = vi.fn(async (path: string) => {
+      if (path === 'src/parser.ts') throw new Error('missing');
+    });
+    const view = shown(fence(diagram), { openFile });
+    await userEvent.click(await view.findByRole('button', { name: /src\/parser\.ts:12/ }));
+    expect(openFile).toHaveBeenCalledWith('src/parser.ts', 12);
+    expect(await view.findByRole('alert')).toHaveTextContent('Couldn’t open src/parser.ts.');
+  });
+
+  it('offers no way to a file where the host cannot open one', async () => {
+    const view = shown(fence(diagram));
+    expect(await view.findByRole('heading', { name: 'Modules touched' })).toBeInTheDocument();
+    expect(view.queryByText(messages.VisualBlocks.filesInDiagram)).toBeNull();
+    expect(view.queryByRole('button', { name: /src\/parser\.ts/ })).toBeNull();
+  });
+
+  it('hands a canvas fence to the host, and leaves it as code without one', () => {
+    const html = '<p>Hi</p><script>alert(1)</script>';
+    const canvas = vi.fn((source: string) => <output data-testid="canvas">{source}</output>);
+    const hosted = shown(`\`\`\`corral-canvas\n${html}\n\`\`\``, { canvas });
+    expect(canvas).toHaveBeenCalledWith(html);
+    expect(hosted.getByTestId('canvas')).toHaveTextContent(html);
+    expect(hosted.container.querySelector('script')).toBeNull();
+    hosted.unmount();
+    const bare = shown(`\`\`\`corral-canvas\n${html}\n\`\`\``);
+    expect(bare.container.querySelector('pre code')?.textContent).toContain('<script>');
+    expect(bare.container.querySelector('script')).toBeNull();
+  });
 });

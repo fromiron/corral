@@ -91,6 +91,7 @@ import { projectOfRun, setCurrentProject } from '../../projects.ts';
 import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { ExecutionEvidence } from '../../workbench/ExecutionEvidence.tsx';
+import { ExportReplayButton } from '../../workbench/ExportReplayButton.tsx';
 import { useRunHeadCarriesControls } from '../../workbench/panel/runHeadControls.ts';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { RunDetailSearch } from '../../workbench/panels/routes.ts';
@@ -1434,6 +1435,9 @@ function RunHeader({
         </div>
         {failure}
         <div className={cn('ml-auto flex shrink-0 items-center gap-1', HEAD_ACTIONS)}>
+          {TERMINAL_RUN_STATUSES.has(projection.status) ? (
+            <ExportReplayButton runId={projection.runId} size="compact" />
+          ) : null}
           <RunActions session={session} compact narrowIcons receiptsOnly={receiptsOnly} />
         </div>
       </div>

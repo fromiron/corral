@@ -7,6 +7,7 @@ compatibility: "Designed for Corral."
 
 Emit a visual block only where the host accepts one, as data that fits the schema below. Corral draws it. Never write chart code, HTML, SVG or Mermaid text. Where the host accepts no block, give the values in a sentence or a table.
 Use a block only when a picture shows what text would hide: a trend, a comparison across several items, or a change in structure. A single number, a yes-or-no answer or two values belong in a sentence. One block answers one question.
+In a conversation answer or a result body, put the block in a fenced code block whose info string is `corral-visual`, holding the JSON of one block or an array of blocks. Start the fence at the line's start and keep the JSON valid; anything else is shown as code. Corral draws every block written this way as an agent summary. Three blocks in a row are shown and the rest fold, so put the one that matters first.
 
 Catalog:
 - `data_chart`: `title` and `series`, each `{ name, points }` with points `{ label, value }`. Every series uses the same labels in the same order. Only five series are drawn, so put the ones that matter first. Values share one unit; name it in the title.

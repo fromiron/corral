@@ -1035,6 +1035,7 @@ function SessionList({
   archived: boolean;
 }) {
   const t = useTranslations('Sessions');
+  const replay = useTranslations('ReplayArchive');
   const navigation = useSettingsNavigation();
   const { mode, live, models } = useServices();
   const profiles = useModelProfiles();
@@ -1168,9 +1169,14 @@ function SessionList({
             <EmptyState title={t('emptyTitle')} />
           </div>
           {needsModel && !archived ? (
-            <Button variant="tertiary" render={<Link {...navigation.link('models')} />}>
-              {t('connectModel')}
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button variant="tertiary" render={<Link {...navigation.link('models')} />}>
+                {t('connectModel')}
+              </Button>
+              <Button variant="ghost" render={<Link to="/replay" search={{ sample: true }} />}>
+                {replay('sampleEntry')}
+              </Button>
+            </div>
           ) : null}
         </div>
       ) : groups.length === 0 ? (

@@ -1,6 +1,8 @@
 import { ApiError } from '@corral/client';
 import type { ProjectSummary } from '@corral/core';
 import {
+  type AnswerHost,
+  AnswerHostContext,
   Banner,
   BannerTitle,
   Button,
@@ -38,6 +40,7 @@ import {
   newEditorName,
   subscribeEditorCopies,
 } from '../../workbench/editorDraft.ts';
+import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
 import { NEW_MEETING, NewMeetingHost } from '../../workbench/NewMeeting.tsx';
 import {
   SettingsNavigationContext,
@@ -65,10 +68,14 @@ import { TopbarBar, TopbarFit, TopbarSlotContext } from '../../workbench/TopbarS
 import { appliedAppearance, applyAppearance } from '../../workbench/themes/appearance.ts';
 import { personalThemes } from '../../workbench/themes/storage.ts';
 
+const ROOT_ANSWER_HOST: AnswerHost = { canvas: renderCanvas };
+
 export function RootLayout() {
   return (
     <SettingsLifecycle>
-      <RootFrame />
+      <AnswerHostContext.Provider value={ROOT_ANSWER_HOST}>
+        <RootFrame />
+      </AnswerHostContext.Provider>
     </SettingsLifecycle>
   );
 }

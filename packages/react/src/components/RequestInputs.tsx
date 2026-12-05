@@ -1,6 +1,7 @@
+import type { ExternalTurnView } from '@corral/contracts';
 import { canReadArtifactBody, type RunProjection } from '@corral/core';
 import { type ReactNode, useId, useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 import type { RequestInputs, RequestSkill } from '../run/request-inputs.ts';
 import type { TranscriptEntry } from '../run/transcript.ts';
 import { Badge, Button, Collapse, cn, DisclosureChevron, focusRing, fontWeights } from './index.ts';
@@ -47,6 +48,48 @@ const PART_FILL: Record<string, string> = {
   memory_files: 'bg-warning',
   other: 'bg-foreground/20',
 };
+
+export function ExternalTurns({ turns }: { turns: readonly ExternalTurnView[] }) {
+  const r = useTranslations('RequestInputs');
+  const format = useFormatter();
+  const tokens = (value: number | null) =>
+    value === null ? r('external.notReported') : format.number(value);
+  return turns.map((turn) => (
+    // biome-ignore lint/a11y/useSemanticElements: A read-only group of reported facts, not form fields.
+    <section
+      key={`${turn.executionId}:${turn.attemptNo}`}
+      role="group"
+      aria-label={r('external.label')}
+      data-external-turn={turn.attemptNo}
+      className="flex flex-col gap-1 border-l border-dashed border-border pl-3 text-caption"
+    >
+      <p className="flex flex-wrap items-center gap-2">
+        <span className="text-foreground" style={{ fontVariationSettings: fontWeights.semibold }}>
+          {r('external.label')}
+        </span>
+        <span className="text-muted-foreground">
+          {r('external.attempt', { attempt: turn.attemptNo })}
+        </span>
+      </p>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-muted-foreground">
+        <dt>{r('external.notObserved')}</dt>
+        <dd>
+          <ul className="flex flex-wrap gap-x-2">
+            {turn.unobserved.map((part) => (
+              <li key={part}>{r(`external.unobserved.${part}`)}</li>
+            ))}
+          </ul>
+        </dd>
+        <dt>{r('external.input')}</dt>
+        <dd className="tabular-nums">{tokens(turn.inputTokens)}</dd>
+        <dt>{r('external.output')}</dt>
+        <dd className="tabular-nums">{tokens(turn.outputTokens)}</dd>
+        <dt>{r('external.total')}</dt>
+        <dd className="tabular-nums">{tokens(turn.totalTokens)}</dd>
+      </dl>
+    </section>
+  ));
+}
 
 export function RequestLine({
   entry,

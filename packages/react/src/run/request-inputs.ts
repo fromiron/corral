@@ -2,10 +2,11 @@ import type {
   ContextUsageSnapshot,
   CorralDefinition,
   EventPayload,
+  ExternalTurnView,
   NormalizedUsage,
   RunEvent,
 } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import { externalTurnViews, type RunProjection } from '@corral/core';
 
 export type SkillState = 'sent' | 'read_absent' | 'read' | 'listed' | 'unlisted';
 export type DirectiveState = 'first' | 'carried' | 'absent';
@@ -66,6 +67,14 @@ type Prepared = EventPayload<'model.request_prepared'>;
 const bytesOf = (text: string) => new TextEncoder().encode(text).length;
 
 const OWN_SECTIONS = new Set(['corral_identity', 'corral_step_instruction']);
+
+export function externalTurnsOf(
+  projection: RunProjection | null | undefined,
+  executionId: string,
+): ExternalTurnView[] {
+  if (!projection) return [];
+  return externalTurnViews(projection.usage).filter((turn) => turn.executionId === executionId);
+}
 
 export function requestUsage(
   assembled: ContextUsageSnapshot | undefined,

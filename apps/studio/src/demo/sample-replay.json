@@ -1,0 +1,2871 @@
+{
+  "format": "corral-history",
+  "formatVersion": 1,
+  "visibility": "public",
+  "inertFallback": true,
+  "status": "succeeded",
+  "lastSeq": 122,
+  "events": [
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_cae5a2eba9a283acc44689aa",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 1,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "user",
+        "id": "ref_29c8d2387b3ef2b306855ab1"
+      },
+      "commandId": "ref_0dba3670dadd92923888ec28",
+      "causedByEventIds": [],
+      "type": "run.started",
+      "payload": {
+        "corralId": "ref_81f3527278593a59dec07576",
+        "definitionHash": "a115e919fa54efb4cfcd962249ebdcdc556e7298e7b952dc1a1b73a43b50081f",
+        "inputHash": "4237a422509c8f62cb01ee7444c8abb77a92baaf40791928b008294ce1f7d69f",
+        "mode": "mock",
+        "modelProfiles": [
+          {
+            "profile": "ref_73f95cf180a19624e4be9a71",
+            "provider": null,
+            "modelId": null,
+            "auth": "mock"
+          },
+          {
+            "profile": "ref_af30308345d789145d9087a8",
+            "provider": null,
+            "modelId": null,
+            "auth": "mock"
+          }
+        ],
+        "limits": {
+          "maxDelegationDepth": 2,
+          "maxModelConcurrency": 6,
+          "maxSpawns": 12,
+          "maxQuestions": 6,
+          "questionTimeoutMs": 120000
+        },
+        "criteriaVersionId": "ref_98040dce6af64b75672202d0",
+        "forkedFrom": {
+          "runId": "ref_dcfff6e73b6a84833262a4de",
+          "nodeId": "ref_3ea014f34d84200e42dfb44e",
+          "carried": [
+            {
+              "nodeId": "ref_64879f7d6b960a01909762d9",
+              "artifactVersionIds": ["ref_4654686b5329e48b3a6c9c9c"]
+            }
+          ]
+        },
+        "meetingHandoff": {
+          "criteriaItemMap": [
+            {
+              "position": 1,
+              "itemId": "ref_39902b023b026df0cedaaa00"
+            },
+            {
+              "position": 2,
+              "itemId": "ref_a3f48252ce09317eaf2e5106"
+            }
+          ],
+          "leftOutCriteria": [
+            {
+              "itemId": "ref_c11c17de6b6cc16974f23a94",
+              "text": "redacted"
+            }
+          ],
+          "sourceSessionId": "ref_d9373bbf8499335cf812808a",
+          "commandId": "ref_4fea10fcd27245c9917abe98",
+          "decisionVersionId": "ref_307d16059a25fe8c641cb00f"
+        }
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_a105de450b8b7b38415c9ddd",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 2,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "run.state_changed",
+      "payload": {
+        "from": "created",
+        "to": "validating",
+        "reasonCode": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_ef1cb8cc5efb6664228ae991",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 3,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "run.state_changed",
+      "payload": {
+        "from": "validating",
+        "to": "running",
+        "reasonCode": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_8e7a83a3874326c43e5dbf8e",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 4,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "loop.iteration_started",
+      "payload": {
+        "loopNodeId": "ref_3ea014f34d84200e42dfb44e",
+        "iterationId": "ref_2677a994f25811e6e04a5b9e",
+        "parentIterationId": null,
+        "no": 1,
+        "pinnedCarryInputs": [],
+        "start": {
+          "inputs": [
+            {
+              "name": "redacted",
+              "kind": "previous_iteration_output",
+              "sourceNodeId": "ref_10fd874b68dad080ed706762",
+              "artifactVersionIds": []
+            },
+            {
+              "name": "redacted",
+              "kind": "previous_iteration_output",
+              "sourceNodeId": "ref_c97ace4c8fef2cee8fa0f3c9",
+              "artifactVersionIds": []
+            }
+          ],
+          "files": null
+        },
+        "criteriaVersionId": "ref_98040dce6af64b75672202d0"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_64ca581dd942d349b570600d",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 5,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "taskId": "ref_c488a99c910c3fa475a6add5",
+      "causedByEventIds": [],
+      "type": "task.created",
+      "payload": {
+        "taskId": "ref_c488a99c910c3fa475a6add5",
+        "nodeId": "ref_10fd874b68dad080ed706762",
+        "roleId": "ref_b93006774cbdd4b299389a03",
+        "contract": "draft",
+        "dependsOnTaskIds": []
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_deadc190e112c9f7adbf9ea1",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 6,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "taskId": "ref_c488a99c910c3fa475a6add5",
+      "causedByEventIds": [],
+      "type": "execution.created",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "parentExecutionId": null,
+        "nodeId": "ref_10fd874b68dad080ed706762",
+        "taskId": "ref_c488a99c910c3fa475a6add5",
+        "attemptNo": 1,
+        "depth": 0,
+        "iterationId": "ref_2677a994f25811e6e04a5b9e",
+        "modelProfile": "ref_73f95cf180a19624e4be9a71",
+        "configRevision": 0,
+        "criteriaVersionId": "ref_98040dce6af64b75672202d0"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_c3245f590f2a0cf253a7be32",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 7,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "taskId": "ref_c488a99c910c3fa475a6add5",
+      "causedByEventIds": [],
+      "type": "task.attempt_assigned",
+      "payload": {
+        "taskId": "ref_c488a99c910c3fa475a6add5",
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "attemptNo": 1
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_d7f352514b54990387ee75b7",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 8,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_9a32bc32b36fe65885b0561a",
+        "kind": "spawn",
+        "scope": "ref_acb9915f198452019ad9bb8a",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_8e2104316aef831ec31b80d6",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 9,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "execution.state_changed",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "from": "queued",
+        "to": "active",
+        "activity": "model",
+        "waitingOn": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_0823c549626d94feefb753b4",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 10,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "model.request_prepared",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "modelCallId": "ref_1f423fbd854ceda810451456",
+        "contextSnapshotId": "ref_572341aaee51f2574a2a2f29",
+        "profile": "ref_73f95cf180a19624e4be9a71",
+        "configRevision": 0,
+        "directiveIds": [],
+        "inputArtifactVersionIds": ["ref_fdf92e2abe014b6015ab58c2", "ref_4654686b5329e48b3a6c9c9c"]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_6ea40bff9482865051ac2bdb",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 11,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_db3dbbc7c057bdac6aa1e256",
+        "kind": "model_request",
+        "scope": "ref_acb9915f198452019ad9bb8a",
+        "epoch": 1,
+        "modelCallId": "ref_1f423fbd854ceda810451456"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_1fa3eb31cda53b9508affd5a",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 12,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "effect.dispatch_observed",
+      "payload": {
+        "effectId": "ref_db3dbbc7c057bdac6aa1e256",
+        "providerRequestId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_dc5933e5c07a97899582f5c3",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 13,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_acb9915f198452019ad9bb8a"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "model.finished",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "modelCallId": "ref_1f423fbd854ceda810451456",
+        "responseRef": "ref_840068c02998131d2de66ebd",
+        "rawUsage": null,
+        "normalizedUsage": {
+          "inputTokens": null,
+          "outputTokens": 80,
+          "cachedInputTokens": null,
+          "reasoningTokens": null
+        },
+        "certainty": "reported"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_d298493d68ee46a1f8ad41a4",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 14,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_db3dbbc7c057bdac6aa1e256",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_fb4fa8c7c3b55afc3e012288",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 15,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_acb9915f198452019ad9bb8a"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "tool.requested",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "toolCallId": "ref_873dd2abffd3e3bbabc95f7b",
+        "name": "redacted",
+        "validatedArgs": {}
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_c7bcfe24dcbaf72c2a7f79ba",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 16,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "tool.allowed",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "toolCallId": "ref_873dd2abffd3e3bbabc95f7b",
+        "policyVersion": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_bcd6226fbbf4116db656ef1c",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 17,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_fd524ede57347a297be0d7e2",
+        "kind": "tool",
+        "scope": "ref_acb9915f198452019ad9bb8a",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_28b1b5650cbe721bd378e870",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 18,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "tool.started",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "toolCallId": "ref_873dd2abffd3e3bbabc95f7b",
+        "effectId": "ref_fd524ede57347a297be0d7e2"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_6a3e0b65c0ca36e3ac8c57a7",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 19,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_acb9915f198452019ad9bb8a"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "taskId": "ref_c488a99c910c3fa475a6add5",
+      "causedByEventIds": [],
+      "type": "artifact.version_created",
+      "payload": {
+        "artifactId": "ref_0e6edb64c477b7226725c18f",
+        "version": 1,
+        "artifactVersionId": "ref_6dd201bb3331d0d5fedc6cd8",
+        "parentVersionId": null,
+        "name": "redacted",
+        "contract": "draft",
+        "contentHash": "bfcb61855fc4608e381885e3c129bb54f8a05b51e0858247db0a0b7016e3d856",
+        "byteLength": 80,
+        "authorExecutionId": "ref_acb9915f198452019ad9bb8a",
+        "modelCallId": "ref_1f423fbd854ceda810451456",
+        "contextSnapshotId": "ref_572341aaee51f2574a2a2f29"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_baee6c077442ebbb362cc9d6",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 20,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "tool.finished",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "toolCallId": "ref_873dd2abffd3e3bbabc95f7b",
+        "resultRef": "ref_6dd201bb3331d0d5fedc6cd8",
+        "error": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_bb5886cc36998c44db1bc6b4",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 21,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_fd524ede57347a297be0d7e2",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_bd44281d4bfbc04b8b834862",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 22,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_acb9915f198452019ad9bb8a"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "tool.requested",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "toolCallId": "ref_de39036bce4cf1284cb5e65f",
+        "name": "redacted",
+        "validatedArgs": {}
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_67404afda189b3cb76227cb5",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 23,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "tool.allowed",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "toolCallId": "ref_de39036bce4cf1284cb5e65f",
+        "policyVersion": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_3ef3886fa1f093f38f8e63f4",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 24,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_031bcb97c3930c7fde203286",
+        "kind": "tool",
+        "scope": "ref_acb9915f198452019ad9bb8a",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_0f70d1be5f9e6f5b86e2f182",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 25,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "tool.started",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "toolCallId": "ref_de39036bce4cf1284cb5e65f",
+        "effectId": "ref_031bcb97c3930c7fde203286"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_280068da913287727ae2a72b",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 26,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_acb9915f198452019ad9bb8a"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "taskId": "ref_c488a99c910c3fa475a6add5",
+      "causedByEventIds": [],
+      "type": "task.submitted",
+      "payload": {
+        "taskId": "ref_c488a99c910c3fa475a6add5",
+        "artifactVersionIds": ["ref_6dd201bb3331d0d5fedc6cd8"]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_639853393977f61f8f4e373e",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 27,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "taskId": "ref_c488a99c910c3fa475a6add5",
+      "causedByEventIds": [],
+      "type": "task.completed",
+      "payload": {
+        "taskId": "ref_c488a99c910c3fa475a6add5",
+        "completionEvidence": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_89cb1954b2e41f3b9bddd9ee",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 28,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "tool.finished",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "toolCallId": "ref_de39036bce4cf1284cb5e65f",
+        "resultRef": null,
+        "error": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_ce61925f50026e7e9cb7e826",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 29,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_031bcb97c3930c7fde203286",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_b5b4bd9fbb02c981c816a667",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 30,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "execution.settled",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "outcome": "succeeded",
+        "terminationMode": "normal"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_ec0bf41d65bb6187deefcfe2",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 31,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_9a32bc32b36fe65885b0561a",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_c111c98d96d5212f6927a824",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 32,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "taskId": "ref_9c7db02e8dad39722b5a90bf",
+      "causedByEventIds": [],
+      "type": "task.created",
+      "payload": {
+        "taskId": "ref_9c7db02e8dad39722b5a90bf",
+        "nodeId": "ref_c97ace4c8fef2cee8fa0f3c9",
+        "roleId": "ref_2d70999ae1805e4bcef9b4ab",
+        "contract": "review",
+        "dependsOnTaskIds": []
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_43027ec39315b517ad9d7be7",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 33,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "taskId": "ref_9c7db02e8dad39722b5a90bf",
+      "causedByEventIds": [],
+      "type": "execution.created",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "parentExecutionId": null,
+        "nodeId": "ref_c97ace4c8fef2cee8fa0f3c9",
+        "taskId": "ref_9c7db02e8dad39722b5a90bf",
+        "attemptNo": 1,
+        "depth": 0,
+        "iterationId": "ref_2677a994f25811e6e04a5b9e",
+        "modelProfile": "ref_af30308345d789145d9087a8",
+        "configRevision": 0,
+        "criteriaVersionId": "ref_98040dce6af64b75672202d0"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_c0851fecbfcf53300dee5969",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 34,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "taskId": "ref_9c7db02e8dad39722b5a90bf",
+      "causedByEventIds": [],
+      "type": "task.attempt_assigned",
+      "payload": {
+        "taskId": "ref_9c7db02e8dad39722b5a90bf",
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "attemptNo": 1
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_be42c1b03d081e2916f8c291",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 35,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_20ab798b42c3840539a1badb",
+        "kind": "spawn",
+        "scope": "ref_d74d57fcd09e5adb922c4b4f",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_dc6feb79531d3fc2b593bd28",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 36,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "execution.state_changed",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "from": "queued",
+        "to": "active",
+        "activity": "model",
+        "waitingOn": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_daafff46d7d5ad1759c545e5",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 37,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "model.request_prepared",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "modelCallId": "ref_3e4a6837e54edc939ceef322",
+        "contextSnapshotId": "ref_b02a03fb9088ea4e947f0997",
+        "profile": "ref_af30308345d789145d9087a8",
+        "configRevision": 0,
+        "directiveIds": [],
+        "inputArtifactVersionIds": ["ref_6dd201bb3331d0d5fedc6cd8", "ref_cf90ba565b44345620f1242d"]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_1a1a4078b8a3cbf4a0a81485",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 38,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_423723c4245693470b9a5af0",
+        "kind": "model_request",
+        "scope": "ref_d74d57fcd09e5adb922c4b4f",
+        "epoch": 1,
+        "modelCallId": "ref_3e4a6837e54edc939ceef322"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_6cc3d5d83901c5edb0c2c814",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 39,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "effect.dispatch_observed",
+      "payload": {
+        "effectId": "ref_423723c4245693470b9a5af0",
+        "providerRequestId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_a7758078b571af37cee99705",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 40,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_d74d57fcd09e5adb922c4b4f"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "model.finished",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "modelCallId": "ref_3e4a6837e54edc939ceef322",
+        "responseRef": "ref_b7bbbb14efd181d56ce1096c",
+        "rawUsage": null,
+        "normalizedUsage": {
+          "inputTokens": null,
+          "outputTokens": 84,
+          "cachedInputTokens": null,
+          "reasoningTokens": null
+        },
+        "certainty": "reported"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_9b6a8e60fb000be527a555e1",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 41,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_423723c4245693470b9a5af0",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_9c0191413ad96d935ff49ecd",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 42,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_d74d57fcd09e5adb922c4b4f"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "tool.requested",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "toolCallId": "ref_1d231671d609a706672d1723",
+        "name": "redacted",
+        "validatedArgs": {}
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_f8ff43592c330ef38b58f354",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 43,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "tool.allowed",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "toolCallId": "ref_1d231671d609a706672d1723",
+        "policyVersion": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_4f9db7abd9a19e4af8c66c9b",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 44,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_f7d0c50e395a40d5e88a6737",
+        "kind": "tool",
+        "scope": "ref_d74d57fcd09e5adb922c4b4f",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_d50e72ab959e9707479474ea",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 45,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "tool.started",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "toolCallId": "ref_1d231671d609a706672d1723",
+        "effectId": "ref_f7d0c50e395a40d5e88a6737"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_40e3afdb34d85441ce42badb",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 46,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_d74d57fcd09e5adb922c4b4f"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "taskId": "ref_9c7db02e8dad39722b5a90bf",
+      "causedByEventIds": [],
+      "type": "artifact.version_created",
+      "payload": {
+        "artifactId": "ref_b9bd4515e3232a4b564be066",
+        "version": 1,
+        "artifactVersionId": "ref_e660b7503aab46cbaea45f22",
+        "parentVersionId": null,
+        "name": "redacted",
+        "contract": "review",
+        "contentHash": "cd349e307f8a6cebe7c021da19521cfa5363993f2fe2a7ad9a800228ed419c16",
+        "byteLength": 233,
+        "authorExecutionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "modelCallId": "ref_3e4a6837e54edc939ceef322",
+        "contextSnapshotId": "ref_b02a03fb9088ea4e947f0997"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_2504a6b4816f8b8c8028d43a",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 47,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "tool.finished",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "toolCallId": "ref_1d231671d609a706672d1723",
+        "resultRef": "ref_e660b7503aab46cbaea45f22",
+        "error": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_6cb33b74db5f72a0364d0f67",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 48,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_f7d0c50e395a40d5e88a6737",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_a474e86ca8e579e0a3fcbba7",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 49,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_d74d57fcd09e5adb922c4b4f"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "tool.requested",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "toolCallId": "ref_317ac2422bb8511b4637be04",
+        "name": "redacted",
+        "validatedArgs": {}
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_eeae03eb8b4fd9220b897459",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 50,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "tool.allowed",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "toolCallId": "ref_317ac2422bb8511b4637be04",
+        "policyVersion": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_f02a8edc6f922543a0d3f526",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 51,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_610c05f7fc7244ecfb91517f",
+        "kind": "tool",
+        "scope": "ref_d74d57fcd09e5adb922c4b4f",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_359cc6c7720fd30361464b3b",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 52,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "tool.started",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "toolCallId": "ref_317ac2422bb8511b4637be04",
+        "effectId": "ref_610c05f7fc7244ecfb91517f"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_b80a57aec20be844224aa8ba",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 53,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_d74d57fcd09e5adb922c4b4f"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "taskId": "ref_9c7db02e8dad39722b5a90bf",
+      "causedByEventIds": [],
+      "type": "task.submitted",
+      "payload": {
+        "taskId": "ref_9c7db02e8dad39722b5a90bf",
+        "artifactVersionIds": ["ref_e660b7503aab46cbaea45f22"]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_c828561a46e9a6caa76a0ac2",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 54,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "taskId": "ref_9c7db02e8dad39722b5a90bf",
+      "causedByEventIds": [],
+      "type": "task.completed",
+      "payload": {
+        "taskId": "ref_9c7db02e8dad39722b5a90bf",
+        "completionEvidence": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_d7a53051f1d3889abe60b5e5",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 55,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "tool.finished",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "toolCallId": "ref_317ac2422bb8511b4637be04",
+        "resultRef": null,
+        "error": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_123f671b77bb9bcf2b3d980c",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 56,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_610c05f7fc7244ecfb91517f",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_25852c9e4906a583c24693c4",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 57,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "execution.settled",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "outcome": "succeeded",
+        "terminationMode": "normal"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_633651cf346a508cbbc3611d",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 58,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_20ab798b42c3840539a1badb",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_9590f9c597810de0697566d6",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 59,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "review.recorded",
+      "payload": {
+        "reviewVersionId": "ref_e660b7503aab46cbaea45f22",
+        "targetVersionId": "ref_6dd201bb3331d0d5fedc6cd8",
+        "criteriaVersionId": "ref_98040dce6af64b75672202d0",
+        "verdict": "revise",
+        "issues": [
+          {
+            "criterionId": "ref_d0f631ca1ddba8db3bcfcb9e",
+            "reason": "redacted",
+            "severity": "required",
+            "evidenceRefs": []
+          }
+        ]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_55b6dd62694face8cc064f93",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 60,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "workflow.branch_selected",
+      "payload": {
+        "nodeId": "ref_e6ffb8a70abae14da3318508",
+        "mode": "review",
+        "iterationId": "ref_2677a994f25811e6e04a5b9e",
+        "configRevision": 0,
+        "selectedPort": "redacted",
+        "targetNodeId": "ref_3ea014f34d84200e42dfb44e",
+        "targetPort": "repeat",
+        "reasonCode": "review_verdict",
+        "evidenceRefs": [
+          {
+            "kind": "review",
+            "id": "ref_e660b7503aab46cbaea45f22"
+          },
+          {
+            "kind": "artifact",
+            "id": "ref_6dd201bb3331d0d5fedc6cd8"
+          }
+        ],
+        "executionRefs": [
+          {
+            "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+            "attemptNo": 1
+          },
+          {
+            "executionId": "ref_acb9915f198452019ad9bb8a",
+            "attemptNo": 1
+          }
+        ]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_d701da73f924a0c7be0e0105",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 61,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "loop.iteration_finished",
+      "payload": {
+        "loopNodeId": "ref_3ea014f34d84200e42dfb44e",
+        "iterationId": "ref_2677a994f25811e6e04a5b9e",
+        "outcome": "revise",
+        "submittedVersionIds": ["ref_6dd201bb3331d0d5fedc6cd8", "ref_e660b7503aab46cbaea45f22"]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_040483451c913fa80f9f5da0",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 62,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "loop.iteration_started",
+      "payload": {
+        "loopNodeId": "ref_3ea014f34d84200e42dfb44e",
+        "iterationId": "ref_710e11943fd97f645b382c60",
+        "parentIterationId": null,
+        "no": 2,
+        "pinnedCarryInputs": ["ref_6dd201bb3331d0d5fedc6cd8", "ref_e660b7503aab46cbaea45f22"],
+        "start": {
+          "inputs": [
+            {
+              "name": "redacted",
+              "kind": "previous_iteration_output",
+              "sourceNodeId": "ref_10fd874b68dad080ed706762",
+              "artifactVersionIds": ["ref_6dd201bb3331d0d5fedc6cd8"]
+            },
+            {
+              "name": "redacted",
+              "kind": "previous_iteration_output",
+              "sourceNodeId": "ref_c97ace4c8fef2cee8fa0f3c9",
+              "artifactVersionIds": ["ref_e660b7503aab46cbaea45f22"]
+            }
+          ],
+          "files": null
+        },
+        "criteriaVersionId": "ref_98040dce6af64b75672202d0"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_db4e9778040a7b4cd914e1cb",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 63,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "taskId": "ref_5729f2298404af58740165e1",
+      "causedByEventIds": [],
+      "type": "task.created",
+      "payload": {
+        "taskId": "ref_5729f2298404af58740165e1",
+        "nodeId": "ref_10fd874b68dad080ed706762",
+        "roleId": "ref_b93006774cbdd4b299389a03",
+        "contract": "draft",
+        "dependsOnTaskIds": []
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_7a3b94d725ce71897883a855",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 64,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "taskId": "ref_5729f2298404af58740165e1",
+      "causedByEventIds": [],
+      "type": "execution.created",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "parentExecutionId": null,
+        "nodeId": "ref_10fd874b68dad080ed706762",
+        "taskId": "ref_5729f2298404af58740165e1",
+        "attemptNo": 1,
+        "depth": 0,
+        "iterationId": "ref_710e11943fd97f645b382c60",
+        "modelProfile": "ref_73f95cf180a19624e4be9a71",
+        "configRevision": 0,
+        "criteriaVersionId": "ref_98040dce6af64b75672202d0"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_d2929d7a4b1d32a3f13882b5",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 65,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "taskId": "ref_5729f2298404af58740165e1",
+      "causedByEventIds": [],
+      "type": "task.attempt_assigned",
+      "payload": {
+        "taskId": "ref_5729f2298404af58740165e1",
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "attemptNo": 1
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_05cc363a1ee677a60216efc3",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 66,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_a52888d84d4b70e485bb2b08",
+        "kind": "spawn",
+        "scope": "ref_bc41537c2bd95b6b134d64a1",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_91212bf91a3bbc43a16d509c",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 67,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "execution.state_changed",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "from": "queued",
+        "to": "active",
+        "activity": "model",
+        "waitingOn": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_9d9a158423cc936fd0537f03",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 68,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "model.request_prepared",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "modelCallId": "ref_646be5d74e0c7ab0a132034d",
+        "contextSnapshotId": "ref_f4dee108b18c32bc6eca4140",
+        "profile": "ref_73f95cf180a19624e4be9a71",
+        "configRevision": 0,
+        "directiveIds": [],
+        "inputArtifactVersionIds": [
+          "ref_fdf92e2abe014b6015ab58c2",
+          "ref_4654686b5329e48b3a6c9c9c",
+          "ref_6dd201bb3331d0d5fedc6cd8",
+          "ref_e660b7503aab46cbaea45f22"
+        ]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_e4f8dd821cb4070547ee6ec7",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 69,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_3118ecee3e73f0f10415528a",
+        "kind": "model_request",
+        "scope": "ref_bc41537c2bd95b6b134d64a1",
+        "epoch": 1,
+        "modelCallId": "ref_646be5d74e0c7ab0a132034d"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_a2ea77ca41b52e9494157114",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 70,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "effect.dispatch_observed",
+      "payload": {
+        "effectId": "ref_3118ecee3e73f0f10415528a",
+        "providerRequestId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_f15596b5ba4a3396c14ad331",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 71,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_bc41537c2bd95b6b134d64a1"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "model.finished",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "modelCallId": "ref_646be5d74e0c7ab0a132034d",
+        "responseRef": "ref_c694e623e488164c4c754c04",
+        "rawUsage": null,
+        "normalizedUsage": {
+          "inputTokens": null,
+          "outputTokens": 115,
+          "cachedInputTokens": null,
+          "reasoningTokens": null
+        },
+        "certainty": "reported"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_f341e937f789da94fbe77d5b",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 72,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_3118ecee3e73f0f10415528a",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_cdc196c7e17de9ee4a4b56aa",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 73,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_bc41537c2bd95b6b134d64a1"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "tool.requested",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "toolCallId": "ref_c4e2230edbf80bd5aa3b63e0",
+        "name": "redacted",
+        "validatedArgs": {}
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_6994a5dd76eef3873f7f3308",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 74,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "tool.allowed",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "toolCallId": "ref_c4e2230edbf80bd5aa3b63e0",
+        "policyVersion": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_fe4e9f9ba0da6b069b39e698",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 75,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_821abe3371f51195e0386a36",
+        "kind": "tool",
+        "scope": "ref_bc41537c2bd95b6b134d64a1",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_d0ef0333ed0b51227c55d2ec",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 76,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "tool.started",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "toolCallId": "ref_c4e2230edbf80bd5aa3b63e0",
+        "effectId": "ref_821abe3371f51195e0386a36"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_d28cda20b6499911f3246ea6",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 77,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_bc41537c2bd95b6b134d64a1"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "taskId": "ref_5729f2298404af58740165e1",
+      "causedByEventIds": [],
+      "type": "artifact.version_created",
+      "payload": {
+        "artifactId": "ref_0e6edb64c477b7226725c18f",
+        "version": 2,
+        "artifactVersionId": "ref_3b22581d9535a15413761e20",
+        "parentVersionId": "ref_6dd201bb3331d0d5fedc6cd8",
+        "name": "redacted",
+        "contract": "draft",
+        "contentHash": "28997a0c038aef267d83ae0fe8e03410e94a743410c11c9f652f335814302273",
+        "byteLength": 115,
+        "authorExecutionId": "ref_bc41537c2bd95b6b134d64a1",
+        "modelCallId": "ref_646be5d74e0c7ab0a132034d",
+        "contextSnapshotId": "ref_f4dee108b18c32bc6eca4140"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_da20324436410d94ec794d49",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 78,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "tool.finished",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "toolCallId": "ref_c4e2230edbf80bd5aa3b63e0",
+        "resultRef": "ref_3b22581d9535a15413761e20",
+        "error": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_cb104ab3666e238e26779cc8",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 79,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_821abe3371f51195e0386a36",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_7795c6bc298c999063c1977d",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 80,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_bc41537c2bd95b6b134d64a1"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "tool.requested",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "toolCallId": "ref_56630e70855cf397348596d7",
+        "name": "redacted",
+        "validatedArgs": {}
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_79a2ace6893e5b87b9d6ae3a",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 81,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "tool.allowed",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "toolCallId": "ref_56630e70855cf397348596d7",
+        "policyVersion": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_6d75572321bc41a4febedbc6",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 82,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_60e947792bf6ce354be992e1",
+        "kind": "tool",
+        "scope": "ref_bc41537c2bd95b6b134d64a1",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_3e408784dececa8e4a93200f",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 83,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "tool.started",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "toolCallId": "ref_56630e70855cf397348596d7",
+        "effectId": "ref_60e947792bf6ce354be992e1"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_b8079d172ed3e753ba58e096",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 84,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_bc41537c2bd95b6b134d64a1"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "taskId": "ref_5729f2298404af58740165e1",
+      "causedByEventIds": [],
+      "type": "task.submitted",
+      "payload": {
+        "taskId": "ref_5729f2298404af58740165e1",
+        "artifactVersionIds": ["ref_3b22581d9535a15413761e20"]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_e2f973241efaf3ccca75dfd7",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 85,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "taskId": "ref_5729f2298404af58740165e1",
+      "causedByEventIds": [],
+      "type": "task.completed",
+      "payload": {
+        "taskId": "ref_5729f2298404af58740165e1",
+        "completionEvidence": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_0dcc30afe92ba3b031e287af",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 86,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "tool.finished",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "toolCallId": "ref_56630e70855cf397348596d7",
+        "resultRef": null,
+        "error": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_5b2300a359f60609188a6beb",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 87,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_60e947792bf6ce354be992e1",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_4e31b623eaebeae59b761107",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 88,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "execution.settled",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "outcome": "succeeded",
+        "terminationMode": "normal"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_cb5cfd2e26e7e58adedf33c1",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 89,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_a52888d84d4b70e485bb2b08",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_3a0d9f0a4e12ef630939ea0f",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 90,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "taskId": "ref_f931217b5b5388e17788eecc",
+      "causedByEventIds": [],
+      "type": "task.created",
+      "payload": {
+        "taskId": "ref_f931217b5b5388e17788eecc",
+        "nodeId": "ref_c97ace4c8fef2cee8fa0f3c9",
+        "roleId": "ref_2d70999ae1805e4bcef9b4ab",
+        "contract": "review",
+        "dependsOnTaskIds": []
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_1190601534f9d39d01e84cbe",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 91,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "taskId": "ref_f931217b5b5388e17788eecc",
+      "causedByEventIds": [],
+      "type": "execution.created",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "parentExecutionId": null,
+        "nodeId": "ref_c97ace4c8fef2cee8fa0f3c9",
+        "taskId": "ref_f931217b5b5388e17788eecc",
+        "attemptNo": 1,
+        "depth": 0,
+        "iterationId": "ref_710e11943fd97f645b382c60",
+        "modelProfile": "ref_af30308345d789145d9087a8",
+        "configRevision": 0,
+        "criteriaVersionId": "ref_98040dce6af64b75672202d0"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_85a300bf13b2daf2a3cdb8bc",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 92,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "taskId": "ref_f931217b5b5388e17788eecc",
+      "causedByEventIds": [],
+      "type": "task.attempt_assigned",
+      "payload": {
+        "taskId": "ref_f931217b5b5388e17788eecc",
+        "executionId": "ref_0971a213507154167c058d38",
+        "attemptNo": 1
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_e8e496eed29930cd263c1243",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 93,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_e50ae6712ac5cfb3ca131bb1",
+        "kind": "spawn",
+        "scope": "ref_0971a213507154167c058d38",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_abdc48736451f48165dd73fb",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 94,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "execution.state_changed",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "from": "queued",
+        "to": "active",
+        "activity": "model",
+        "waitingOn": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_8fcb004dea991126af355813",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 95,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "model.request_prepared",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "modelCallId": "ref_8f41574dd5111fcdf13d3296",
+        "contextSnapshotId": "ref_885c52ded9fa5af452f60da0",
+        "profile": "ref_af30308345d789145d9087a8",
+        "configRevision": 0,
+        "directiveIds": [],
+        "inputArtifactVersionIds": ["ref_3b22581d9535a15413761e20", "ref_cf90ba565b44345620f1242d"]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_aacec455fa9109d48038ad1e",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 96,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_3040ec7b243e7299c13c36ab",
+        "kind": "model_request",
+        "scope": "ref_0971a213507154167c058d38",
+        "epoch": 1,
+        "modelCallId": "ref_8f41574dd5111fcdf13d3296"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_4340e60940730828f46c36b4",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 97,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "effect.dispatch_observed",
+      "payload": {
+        "effectId": "ref_3040ec7b243e7299c13c36ab",
+        "providerRequestId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_e4bc0648776df772fc1ad22c",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 98,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_0971a213507154167c058d38"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "model.finished",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "modelCallId": "ref_8f41574dd5111fcdf13d3296",
+        "responseRef": "ref_f4bc3c27301a303524b3204f",
+        "rawUsage": null,
+        "normalizedUsage": {
+          "inputTokens": null,
+          "outputTokens": 84,
+          "cachedInputTokens": null,
+          "reasoningTokens": null
+        },
+        "certainty": "reported"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_333b93b40e4d128097fa5e9c",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 99,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_3040ec7b243e7299c13c36ab",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_e900a2cd9c7f1c8b77218b5c",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 100,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_0971a213507154167c058d38"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "tool.requested",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "toolCallId": "ref_f907a9029841d4ed383d45b2",
+        "name": "redacted",
+        "validatedArgs": {}
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_1fadf16b50579415d57af1b2",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 101,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "tool.allowed",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "toolCallId": "ref_f907a9029841d4ed383d45b2",
+        "policyVersion": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_763291d2878907e70690f075",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 102,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_68892ea691c3052fa6913b1f",
+        "kind": "tool",
+        "scope": "ref_0971a213507154167c058d38",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_b7cb030aa71c016261f41bb8",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 103,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "tool.started",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "toolCallId": "ref_f907a9029841d4ed383d45b2",
+        "effectId": "ref_68892ea691c3052fa6913b1f"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_72a0ee278164686ef371f439",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 104,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_0971a213507154167c058d38"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "taskId": "ref_f931217b5b5388e17788eecc",
+      "causedByEventIds": [],
+      "type": "artifact.version_created",
+      "payload": {
+        "artifactId": "ref_b9bd4515e3232a4b564be066",
+        "version": 2,
+        "artifactVersionId": "ref_4123fa924a9c831f499e6e49",
+        "parentVersionId": "ref_e660b7503aab46cbaea45f22",
+        "name": "redacted",
+        "contract": "review",
+        "contentHash": "dc48d4983f464175d0d61abf6061da7cf731814e3a8a0b5ce68e647e14073464",
+        "byteLength": 118,
+        "authorExecutionId": "ref_0971a213507154167c058d38",
+        "modelCallId": "ref_8f41574dd5111fcdf13d3296",
+        "contextSnapshotId": "ref_885c52ded9fa5af452f60da0"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_bb6eec16f7cae4405c8fe206",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 105,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "tool.finished",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "toolCallId": "ref_f907a9029841d4ed383d45b2",
+        "resultRef": "ref_4123fa924a9c831f499e6e49",
+        "error": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_cd328a586b8c3bdaa87d3e4e",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 106,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_68892ea691c3052fa6913b1f",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_6a2dd5ad69ee1fd166abc754",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 107,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_0971a213507154167c058d38"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "tool.requested",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "toolCallId": "ref_896af5b32d42b6d59950dc40",
+        "name": "redacted",
+        "validatedArgs": {}
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_fbe2ea70d70b293847866e3d",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 108,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "tool.allowed",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "toolCallId": "ref_896af5b32d42b6d59950dc40",
+        "policyVersion": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_7679c9d6153a4f665f8a1aae",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 109,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "effect.admitted",
+      "payload": {
+        "effectId": "ref_b0112a24580288da30ed49ef",
+        "kind": "tool",
+        "scope": "ref_0971a213507154167c058d38",
+        "epoch": 1,
+        "modelCallId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_86418f974c526ef4e521bfa0",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 110,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "tool.started",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "toolCallId": "ref_896af5b32d42b6d59950dc40",
+        "effectId": "ref_b0112a24580288da30ed49ef"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_e373c820017ed540724a8adc",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 111,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "ref_0971a213507154167c058d38"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "taskId": "ref_f931217b5b5388e17788eecc",
+      "causedByEventIds": [],
+      "type": "task.submitted",
+      "payload": {
+        "taskId": "ref_f931217b5b5388e17788eecc",
+        "artifactVersionIds": ["ref_4123fa924a9c831f499e6e49"]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_6113018ef5e190ee37ea089e",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 112,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "taskId": "ref_f931217b5b5388e17788eecc",
+      "causedByEventIds": [],
+      "type": "task.completed",
+      "payload": {
+        "taskId": "ref_f931217b5b5388e17788eecc",
+        "completionEvidence": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_dcbe2fecc1c45f7de3cceda2",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 113,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "tool.finished",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "toolCallId": "ref_896af5b32d42b6d59950dc40",
+        "resultRef": null,
+        "error": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_15f15c03a0282a0bb85923ff",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 114,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_b0112a24580288da30ed49ef",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_fbbd580c5468f02ac724d2b3",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 115,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "execution.settled",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "outcome": "succeeded",
+        "terminationMode": "normal"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_dfb98b6a20f1613e7362e9b5",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 116,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "effect.settled",
+      "payload": {
+        "effectId": "ref_e50ae6712ac5cfb3ca131bb1",
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_2fb2a976831613a893d062aa",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 117,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "review.recorded",
+      "payload": {
+        "reviewVersionId": "ref_4123fa924a9c831f499e6e49",
+        "targetVersionId": "ref_3b22581d9535a15413761e20",
+        "criteriaVersionId": "ref_98040dce6af64b75672202d0",
+        "verdict": "pass",
+        "issues": []
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_4ac9d094d96f6e456932f3d5",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 118,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "workflow.branch_selected",
+      "payload": {
+        "nodeId": "ref_e6ffb8a70abae14da3318508",
+        "mode": "review",
+        "iterationId": "ref_710e11943fd97f645b382c60",
+        "configRevision": 0,
+        "selectedPort": "redacted",
+        "targetNodeId": "ref_3ea014f34d84200e42dfb44e",
+        "targetPort": "exit",
+        "reasonCode": "review_verdict",
+        "evidenceRefs": [
+          {
+            "kind": "review",
+            "id": "ref_4123fa924a9c831f499e6e49"
+          },
+          {
+            "kind": "artifact",
+            "id": "ref_3b22581d9535a15413761e20"
+          }
+        ],
+        "executionRefs": [
+          {
+            "executionId": "ref_0971a213507154167c058d38",
+            "attemptNo": 1
+          },
+          {
+            "executionId": "ref_bc41537c2bd95b6b134d64a1",
+            "attemptNo": 1
+          }
+        ]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_a76c37a15062cf852d2b138a",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 119,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "loop.iteration_finished",
+      "payload": {
+        "loopNodeId": "ref_3ea014f34d84200e42dfb44e",
+        "iterationId": "ref_710e11943fd97f645b382c60",
+        "outcome": "pass",
+        "submittedVersionIds": ["ref_3b22581d9535a15413761e20", "ref_4123fa924a9c831f499e6e49"]
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_188527c8f4cbcdd03a4ae854",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 120,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "output.finalized",
+      "payload": {
+        "nodeId": "ref_e0ee8bb50685e05fa0f47ed0",
+        "artifactVersionIds": ["ref_3b22581d9535a15413761e20"],
+        "approvalId": null
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_93594347415cf8d81dbf652d",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 121,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "run.state_changed",
+      "payload": {
+        "from": "running",
+        "to": "succeeded",
+        "reasonCode": "redacted"
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_da179bff05631067c9249595",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 122,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "causedByEventIds": [],
+      "type": "artifact.content_released",
+      "payload": {
+        "artifactVersionIds": ["ref_6dd201bb3331d0d5fedc6cd8", "ref_e660b7503aab46cbaea45f22"],
+        "reason": "run_settled"
+      }
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "ref_6dd201bb3331d0d5fedc6cd8",
+      "body": "cleared"
+    },
+    {
+      "id": "ref_e660b7503aab46cbaea45f22",
+      "body": "cleared"
+    },
+    {
+      "id": "ref_3b22581d9535a15413761e20",
+      "body": "redacted"
+    },
+    {
+      "id": "ref_4123fa924a9c831f499e6e49",
+      "body": "redacted"
+    }
+  ],
+  "proofBrief": {
+    "sessionId": "session_sample",
+    "baseTree": "4b1d8e0c2a6f9b3e5d7c1a0f8e6d4c2b9a7f5e3d",
+    "headTree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
+    "latestVerdict": "pass",
+    "overallProvenance": {
+      "kind": "observed",
+      "tree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
+      "sourceKind": "review_record",
+      "sourceId": "review_round_2",
+      "recordedAt": "2026-12-01T09:30:00.000Z"
+    },
+    "criteriaMatrix": {
+      "kind": "criteria_matrix",
+      "rows": [
+        {
+          "index": 1,
+          "text": "Retries stop once the budget for the request is spent.",
+          "meetingItemId": "item_budget",
+          "reviewFindings": [
+            {
+              "runId": "run_0002",
+              "executionId": "exec_0006",
+              "round": 1,
+              "text": "The budget resets on every redirect, so a redirect loop retries forever.",
+              "severity": "required"
+            }
+          ],
+          "counterFindings": [],
+          "linkedChecks": [
+            {
+              "commandId": "check_unit",
+              "name": "Unit tests",
+              "verificationId": "verification_head_unit",
+              "verdict": "pass",
+              "provenance": {
+                "kind": "observed",
+                "tree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
+                "sourceKind": "verification_report",
+                "sourceId": "verification_head_unit",
+                "recordedAt": "2026-12-01T09:30:00.000Z"
+              }
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "text": "A 429 response waits for its Retry-After before the next attempt.",
+          "meetingItemId": "item_retry_after",
+          "reviewFindings": [],
+          "counterFindings": [],
+          "linkedChecks": []
+        }
+      ],
+      "unlinkedChecks": [
+        {
+          "commandId": "check_lint",
+          "name": "Lint",
+          "verificationId": "verification_head_lint",
+          "verdict": "pass",
+          "provenance": {
+            "kind": "observed",
+            "tree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
+            "sourceKind": "verification_report",
+            "sourceId": "verification_head_lint",
+            "recordedAt": "2026-12-01T09:30:00.000Z"
+          }
+        }
+      ],
+      "latestVerdict": "pass",
+      "provenance": {
+        "kind": "observed",
+        "tree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
+        "sourceKind": "review_record",
+        "sourceId": "review_round_2",
+        "recordedAt": "2026-12-01T09:30:00.000Z"
+      }
+    },
+    "checksCompare": {
+      "kind": "checks_compare",
+      "rows": [
+        {
+          "commandId": "check_unit",
+          "name": "Unit tests",
+          "base": {
+            "verdict": "fail",
+            "provenance": {
+              "kind": "observed",
+              "tree": "4b1d8e0c2a6f9b3e5d7c1a0f8e6d4c2b9a7f5e3d",
+              "sourceKind": "verification_report",
+              "sourceId": "verification_base_unit",
+              "recordedAt": "2026-12-01T09:30:00.000Z"
+            }
+          },
+          "head": {
+            "verdict": "pass",
+            "provenance": {
+              "kind": "observed",
+              "tree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
+              "sourceKind": "verification_report",
+              "sourceId": "verification_head_unit",
+              "recordedAt": "2026-12-01T09:30:00.000Z"
+            }
+          },
+          "change": "fixed"
+        },
+        {
+          "commandId": "check_lint",
+          "name": "Lint",
+          "base": {
+            "verdict": "pass",
+            "provenance": {
+              "kind": "observed",
+              "tree": "4b1d8e0c2a6f9b3e5d7c1a0f8e6d4c2b9a7f5e3d",
+              "sourceKind": "verification_report",
+              "sourceId": "verification_base_lint",
+              "recordedAt": "2026-12-01T09:30:00.000Z"
+            }
+          },
+          "head": {
+            "verdict": "pass",
+            "provenance": {
+              "kind": "observed",
+              "tree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
+              "sourceKind": "verification_report",
+              "sourceId": "verification_head_lint",
+              "recordedAt": "2026-12-01T09:30:00.000Z"
+            }
+          },
+          "change": "unchanged"
+        }
+      ],
+      "provenance": {
+        "kind": "observed",
+        "tree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
+        "sourceKind": "verification_report",
+        "sourceId": "verification_head_unit",
+        "recordedAt": "2026-12-01T09:30:00.000Z"
+      }
+    },
+    "visualCompare": {
+      "kind": "visual_compare",
+      "pairs": [],
+      "provenance": {
+        "kind": "unavailable",
+        "reason": "scenario_not_configured"
+      }
+    },
+    "extraBlocks": [
+      {
+        "title": "Attempts against a failing upstream",
+        "provenance": {
+          "kind": "agent_summary"
+        },
+        "kind": "metric_compare",
+        "metrics": [
+          {
+            "name": "Attempts per request",
+            "unit": "count",
+            "base": 11,
+            "head": 3
+          },
+          {
+            "name": "Time to give up",
+            "unit": "s",
+            "base": 64,
+            "head": 7
+          }
+        ]
+      },
+      {
+        "title": "Modules the change touched",
+        "provenance": {
+          "kind": "agent_summary"
+        },
+        "kind": "diagram_diff",
+        "nodes": [
+          {
+            "nodeId": "client",
+            "label": "http client",
+            "change": "changed"
+          },
+          {
+            "nodeId": "budget",
+            "label": "retry budget",
+            "change": "added"
+          },
+          {
+            "nodeId": "backoff",
+            "label": "backoff",
+            "change": "unchanged"
+          }
+        ],
+        "edges": [
+          {
+            "from": "client",
+            "to": "budget"
+          },
+          {
+            "from": "budget",
+            "to": "backoff"
+          }
+        ],
+        "fileBindings": []
+      }
+    ]
+  },
+  "meetingDecision": {
+    "decisionVersionHash": "307d16059a25fe8c641cb00fb0e7a8c42ab63df5bf049eef34a7c89ed978832d",
+    "linkedCriteria": 2,
+    "leftOut": 1
+  },
+  "counts": {
+    "executions": 4,
+    "artifacts": 4,
+    "modelCalls": 4
+  }
+}

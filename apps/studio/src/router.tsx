@@ -19,6 +19,7 @@ import { LibraryPage, validateLibrarySearch } from './pages/library/LibraryPage.
 import { ModelSettingsPage } from './pages/models/ModelSettingsPage.tsx';
 import { ProjectsPage } from './pages/projects/ProjectsPage.tsx';
 import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
+import { ReplayPage } from './pages/replay/ReplayPage.tsx';
 import { RunPage } from './pages/run/RunPage.tsx';
 import { SessionPage } from './pages/session/SessionPage.tsx';
 import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
@@ -465,6 +466,14 @@ export const compareRoute = createRoute({
   component: ComparePage,
 });
 
+export const replayRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/replay',
+  validateSearch: (search: Record<string, unknown>): { sample?: true } =>
+    search.sample === true || search.sample === 1 || search.sample === '1' ? { sample: true } : {},
+  component: ReplayPage,
+});
+
 function createPerformanceRoute() {
   const PerformancePage = lazy(() => import('./pages/performance/PerformancePage.tsx'));
   return createRoute({
@@ -508,6 +517,7 @@ export function createStudioRouter(
       mcpSettingsRoute,
       settingsRoute,
       compareRoute,
+      replayRoute,
       ...(import.meta.env.MODE === 'performance' ? [createPerformanceRoute()] : []),
     ]),
     context: { services, runLookupMs },

@@ -3,6 +3,8 @@ import { TERMINAL_RUN_STATUSES, type TextAttachmentProvenance } from '@corral/co
 import type { RunSummary, WorkSession } from '@corral/core';
 import { askCancelConfirmation } from '@corral/react';
 import {
+  type AnswerHost,
+  AnswerHostContext,
   Button,
   SidePanelFrame,
   type TabsClosableHandle,
@@ -38,6 +40,7 @@ import {
   type AdviceRequest,
   useAdviceArrivalRequest,
 } from '../../workbench/adviceArrival.ts';
+import { openAnswerFile } from '../../workbench/answerHost.ts';
 import {
   BrowserAnnotateProvider,
   BrowserAnnouncer,
@@ -66,6 +69,7 @@ import {
   type OpenDocumentRequest,
 } from '../../workbench/FilePanel.tsx';
 import { forgetTreeState } from '../../workbench/fileTreeState.ts';
+import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
 import { ProblemsPanel } from '../../workbench/ProblemsPanel.tsx';
 import { watchFirstDelegation } from '../../workbench/panel/firstDelegation.ts';
 import { deviceStorage, selfOpenDeclined } from '../../workbench/panel/memory.ts';
@@ -1030,6 +1034,26 @@ function WorkSessionPage() {
     );
     return true;
   };
+  const openDocumentNow = useRef(openDocument);
+  openDocumentNow.current = openDocument;
+  const answerHost = useMemo<AnswerHost>(
+    () => ({
+      canvas: renderCanvas,
+      ...(documents
+        ? {
+            openFile: (path: string, line?: number) =>
+              openAnswerFile(
+                documents,
+                session.sessionId,
+                (target, file, range) => openDocumentNow.current({ target, path: file }, range),
+                path,
+                line,
+              ),
+          }
+        : {}),
+    }),
+    [documents, session.sessionId],
+  );
   const linkedRunIds = session.entries.flatMap((entry) => (entry.runId ? [entry.runId] : []));
   const sessionRuns = runs.filter(
     (run) => run.sessionId === session.sessionId || linkedRunIds.includes(run.runId),
@@ -1388,7 +1412,7 @@ function WorkSessionPage() {
           },
         }}
       >
-        <ComposerAnnotateContext.Provider value={composerAnnotate}>
+        <SessionContexts answerHost={answerHost} composerAnnotate={composerAnnotate}>
           <BrowserAnnotateProvider value={annotate}>
             <BrowserAnnouncer annotate={annotate} />
             <p className="sr-only" role="status" aria-live="polite" data-self-opened="">
@@ -1525,7 +1549,7 @@ function WorkSessionPage() {
               </PendingTrayContext.Provider>
             </ChatWidgetProvider>
           </BrowserAnnotateProvider>
-        </ComposerAnnotateContext.Provider>
+        </SessionContexts>
       </SourceNavigationContext.Provider>
     </OpenTerminalContext.Provider>
   );
@@ -1577,6 +1601,24 @@ function RunTab({
         onOpenRun={onOpenRun}
       />
     </RunHeadControlsContext.Provider>
+  );
+}
+
+function SessionContexts({
+  answerHost,
+  composerAnnotate,
+  children,
+}: {
+  answerHost: AnswerHost;
+  composerAnnotate: ComposerAnnotateRegistry;
+  children: ReactNode;
+}) {
+  return (
+    <AnswerHostContext.Provider value={answerHost}>
+      <ComposerAnnotateContext.Provider value={composerAnnotate}>
+        {children}
+      </ComposerAnnotateContext.Provider>
+    </AnswerHostContext.Provider>
   );
 }
 

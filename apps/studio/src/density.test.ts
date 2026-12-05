@@ -162,6 +162,7 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /ref=\{detailsButton\}/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /run-respond/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
+  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /<ExportReplayButton/ },
   // The line above a past run's header leads to the run going with the header's own size.
   { file: 'apps/studio/src/workbench/session/SessionPanels.tsx', near: /onShowActiveRun/ },
   // An approval's decision row: the kit permission card and the kit AgentRun side panel's

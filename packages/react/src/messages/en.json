@@ -346,6 +346,19 @@
       "recipeOnly": "A Loop with a review recipe ends at the recipe’s attempts."
     }
   },
+  "InteractiveCanvas": {
+    "banner": "Generated interactive preview (not verification evidence)",
+    "badge": "Generated preview",
+    "open": "Open preview",
+    "opening": "Opening…",
+    "opened": "Opened in a separate, isolated window.",
+    "close": "Close preview",
+    "failed": "Couldn’t open the preview.",
+    "inertTitle": "This preview doesn’t run here",
+    "desktopOnly": "Generated pages run only in the desktop app, in an isolated window.",
+    "refused": "The isolated window couldn’t start on this computer, so the page was not run.",
+    "source": "View source"
+  },
   "Validation": {
     "schema": {
       "nodes": "Add an agent and an Output.",
@@ -413,6 +426,48 @@
       "UNREACHABLE": "The flow never reaches this node."
     },
     "giveCriteria": "Add a criteria input"
+  },
+  "VisualBlocks": {
+    "observed": "Observed · {tree}",
+    "stale": "Stale",
+    "agentSummary": "Agent summary",
+    "unavailable": "Comparison unavailable",
+    "unavailableReasons": {
+      "scenario_not_configured": "No scenario is set up",
+      "browser_unavailable": "No browser was available",
+      "build_failed": "The build failed",
+      "readiness_failed": "The page never became ready",
+      "fixture_mismatch": "The fixtures did not match",
+      "cleanup_unconfirmed": "Cleanup could not be confirmed",
+      "source_drift": "The source changed during the comparison",
+      "not_run": "Not run"
+    },
+    "viewAsTable": "View as table",
+    "viewAsChart": "View as chart",
+    "noValues": "No values to show.",
+    "item": "Item",
+    "moreSeries": "{count} more series in the table",
+    "chartSummary": "{title}: {series} series over {items, plural, one {# item} other {# items}}",
+    "metric": "Metric",
+    "base": "Base",
+    "head": "Head",
+    "change": "Change",
+    "notMeasured": "Not measured",
+    "notCompared": "Not compared",
+    "noChange": "No change",
+    "metricSummary": "{title}: base and head for {metrics, plural, one {# metric} other {# metrics}}",
+    "showMore": "Show {count} more",
+    "filesInDiagram": "Files in this diagram",
+    "openFile": "Open {path}",
+    "openFailed": "Couldn’t open {path}.",
+    "diagramFailed": "This diagram could not be drawn.",
+    "diagramSummary": "{title}: {changes}",
+    "changes": {
+      "added": "{count} added",
+      "changed": "{count} changed",
+      "removed": "{count} removed",
+      "unchanged": "{count} unchanged"
+    }
   },
   "Run": {
     "permissionSettings": "Tool rules for future runs",
@@ -569,6 +624,51 @@
       "interrupted": "Interrupted",
       "queuedAnnouncement": "Waiting for the next request: {text}",
       "interruptAnnouncement": "Interrupting now: {text}"
+    }
+  },
+  "ReplayArchive": {
+    "title": "Replay",
+    "openFile": "Open a replay file",
+    "empty": "Open a run record exported from Corral.",
+    "sampleBadge": "Recorded sample",
+    "sampleTitle": "Meeting decision to Proof Brief",
+    "sampleNote": "A scripted run recorded without a model. Not a live run.",
+    "sampleEntry": "Explore a recorded sample",
+    "position": "Event {seq} of {total}",
+    "slider": "Point in the record",
+    "previous": "Previous event",
+    "next": "Next event",
+    "steps": "Steps",
+    "step": "Step {number}",
+    "results": "Results",
+    "noResults": "No results yet at this point.",
+    "version": "v{version}",
+    "result": "Step {number} · v{version}",
+    "body": {
+      "cleared": "Body cleared",
+      "redacted": "Body not in this file"
+    },
+    "requests": "{count, plural, one {# model request} other {# model requests}}",
+    "forked": "Forked from an earlier run{round, select, none {} other { at round {round}}}",
+    "meeting": "Meeting decision",
+    "meetingLine": "Decision {hash} · {linked, plural, one {# criterion} other {# criteria}} linked · {leftOut} left out",
+    "proof": "Proof Brief",
+    "verdict": {
+      "pass": "Latest review: pass",
+      "revise": "Latest review: revise",
+      "inconclusive": "Latest review: inconclusive",
+      "none": "No review yet"
+    },
+    "checks": "Checks: {newlyFailing} newly failing · {fixed} fixed · {unchanged} unchanged",
+    "criteria": "{count, plural, one {# criterion} other {# criteria}} · {findings, plural, one {# required finding} other {# required findings}}",
+    "captures": "{count, plural, =0 {No visual comparison} one {# visual comparison} other {# visual comparisons}}",
+    "export": "Export replay",
+    "exportFailed": "Couldn’t export this run.",
+    "errors": {
+      "unsupportedVersion": "This file uses replay format {version}, which this Corral can’t open.",
+      "private": "This is a private record. Replays open public records only.",
+      "invalid": "This file isn’t a Corral replay.",
+      "timelineOnly": "This file holds event names only, so there is nothing to step through."
     }
   },
   "Status": {
@@ -6907,6 +7007,21 @@
     }
   },
   "RequestInputs": {
+    "external": {
+      "label": "External agent unobserved area",
+      "attempt": "Attempt {attempt}",
+      "notObserved": "Not observed",
+      "unobserved": {
+        "model_request_payload": "Model request payload",
+        "provider_cost": "Provider cost",
+        "per_call_permits": "Per-call permits"
+      },
+      "tokens": "Reported tokens",
+      "input": "Input",
+      "output": "Output",
+      "total": "Total",
+      "notReported": "Not reported"
+    },
     "tokens": "~{count} tokens",
     "skillBodies": "{count, plural, one {# skill body} other {# skill bodies}}",
     "noRecord": {

@@ -36,6 +36,8 @@ export function createDemoWorkspaces(
   };
   return {
     exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
+    registerInteractiveCanvas: noTasks,
+    releaseInteractiveCanvas: async () => undefined,
     proofBrief: noGit,
     captureProofBrief: async () => ({
       kind: 'visual_compare',

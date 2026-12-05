@@ -2404,6 +2404,14 @@ export class WorkspacesApi {
   exportRunArchive(runId: string): Promise<Extract<RunArchive, { visibility: 'public' }>> {
     return this.send(`/runs/${encodeURIComponent(runId)}/export`);
   }
+  registerInteractiveCanvas(registration: {
+    html: string;
+  }): Promise<import('@corral/contracts').InteractiveCanvas> {
+    return this.send('/interactive-canvases', 'POST', registration);
+  }
+  releaseInteractiveCanvas(id: string): Promise<void> {
+    return this.send(`/interactive-canvases/${encodeURIComponent(id)}`, 'DELETE');
+  }
   proofBrief(sessionId: string): Promise<import('@corral/contracts').ProofBriefView> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief`);
   }

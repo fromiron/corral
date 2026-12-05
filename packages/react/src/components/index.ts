@@ -163,6 +163,7 @@ export {
   type ToolCallStatus,
 } from './agent/tool-call-card.tsx';
 export { executionAgentStatus, runAgentStatus } from './agentStatus.ts';
+export { type AnswerHost, AnswerHostContext } from './answerHost.ts';
 export {
   EmptyState,
   Page,
