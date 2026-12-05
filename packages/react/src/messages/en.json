@@ -3794,6 +3794,27 @@
       "addKinds": "Add resources"
     }
   },
+  "LoopRounds": {
+    "view": "Rounds",
+    "entry": "Entry {count}",
+    "within": "In round {round} of {loop}",
+    "again": "Raised again in round {round}",
+    "notAgain": "Not raised in round {round}",
+    "waiting": "{loop} round {round} · {what}",
+    "left": "{time} left",
+    "fork": {
+      "label": "Fork from Round {round} (files from then)",
+      "detail": "Opens a branch conversation with this round's files and the results it was given",
+      "checking": "Checking…",
+      "round_start_missing": "No record from when this round began",
+      "files_unavailable": "The files from when this round began are not kept",
+      "input_unavailable": "The earlier round's results this round was given are not kept",
+      "unavailable": "This round can't be forked now",
+      "title": "Again from round {round} of {loop} (run #{number})",
+      "titleUnnumbered": "Again from round {round} of {loop}"
+    },
+    "origin": "Forked at round {round} of {step}, with the files from then"
+  },
   "Navigation": {
     "app": "App",
     "agents": "Agent configuration",

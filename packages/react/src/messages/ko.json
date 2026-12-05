@@ -3794,6 +3794,27 @@
       "addKinds": "리소스 추가"
     }
   },
+  "LoopRounds": {
+    "view": "회차",
+    "entry": "{count}번째 진입",
+    "within": "{loop} {round}회차 안",
+    "again": "{round}회차에 다시 지적됨",
+    "notAgain": "{round}회차에 지적 없음",
+    "waiting": "{loop} {round}회차 · {what}",
+    "left": "{time} 남음",
+    "fork": {
+      "label": "{round}회차에서 갈라 실행 (그때 파일로)",
+      "detail": "이 회차의 파일과 이 회차가 받은 결과로 가지 대화를 엽니다",
+      "checking": "확인하는 중…",
+      "round_start_missing": "이 회차가 시작할 때의 기록이 없습니다",
+      "files_unavailable": "이 회차가 시작할 때의 파일이 남아 있지 않습니다",
+      "input_unavailable": "이 회차가 받은 직전 회차 결과가 남아 있지 않습니다",
+      "unavailable": "지금은 이 회차에서 가를 수 없습니다",
+      "title": "{loop} {round}회차에서 다시 (실행 #{number})",
+      "titleUnnumbered": "{loop} {round}회차에서 다시"
+    },
+    "origin": "{step} {round}회차에서 그때 파일로 갈라 나옴"
+  },
   "Navigation": {
     "app": "앱",
     "agents": "에이전트 구성",

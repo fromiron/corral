@@ -73,6 +73,7 @@ import {
 import { Check, Copy, GitBranch, Info, Pencil, Play, X } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
+  type ComponentProps,
   Fragment,
   type ReactElement,
   type ReactNode,
@@ -108,6 +109,7 @@ import { useContainerAtLeast } from '../../workbench/useContainerAtLeast.ts';
 import { failedExecutionId } from '../../workbench/widgets/selectors.ts';
 import { markRunReviewed } from '../GettingStarted.tsx';
 import { RunForkOrigin } from './RunForkOrigin.tsx';
+import { loopRounds, type RoundForkPreview, RunRounds, roundWaits } from './RunRounds.tsx';
 import { RunTimePoint } from './RunTimePoint.tsx';
 
 export type { RunDetailSearch } from '../../workbench/panels/routes.ts';
@@ -280,6 +282,7 @@ function RunWorkspace({
 }) {
   const t = useTranslations('RunPage');
   const m = useTranslations('RunMonitor');
+  const lr = useTranslations('LoopRounds');
   const tp = useTranslations('Presence');
   const harness = useTranslations('Harness');
   const nameOf = useAgentName(definition);
@@ -299,6 +302,14 @@ function RunWorkspace({
   const shownEvents = past ? past.snapshot.events : events;
   // The work flow's tree and decisions show the same inspected Loop rounds.
   const rounds = useRoundInspection(shown, execution ?? null);
+  const hasRounds = useMemo(
+    () => loopRounds(projection, definition).length > 0,
+    [projection, definition],
+  );
+  const waits = useMemo(
+    () => (past ? [] : roundWaits(projection, definition)),
+    [past, projection, definition],
+  );
   // Why the selected execution failed, as recorded; the detail leads its failure with it.
   const selectedExecution = execution ? shown?.executions[execution] : undefined;
   const failedError =
@@ -433,6 +444,14 @@ function RunWorkspace({
   // The response area beside the run is on screen: it is the one way to respond there, so the
   // header's state names the wait without a second Respond.
   const responseShown = sideShown && panel === 'approval' && responding;
+  const roundsRespond =
+    hasRounds &&
+    view === 'rounds' &&
+    waits.length > 0 &&
+    !responseShown &&
+    !documentOpen &&
+    !steeringOpen &&
+    (wide || !sideShown);
   useEffect(() => {
     if (hasOutput) markRunReviewed();
   }, [hasOutput]);
@@ -654,6 +673,17 @@ function RunWorkspace({
       <span className="@max-[36rem]/run-views:sr-only">{m('runInfo')}</span>
     </Button>
   );
+  const respond = () => {
+    if (respondElsewhere) {
+      respondElsewhere();
+      return;
+    }
+    rememberTrigger();
+    setSteeringOpen(false);
+    setSearch({ artifact: undefined, result: undefined, view: undefined });
+    setPanel('approval');
+    requestAnimationFrame(() => response.current?.focus({ preventScroll: true }));
+  };
   return (
     <div ref={root} className="@container flex h-full min-h-0 flex-col" data-testid="run-monitor">
       {notice}
@@ -663,18 +693,8 @@ function RunWorkspace({
         request={request}
         lead={lead}
         operable={operable}
-        waiting={responseShown ? 0 : pending}
-        onRespond={() => {
-          if (respondElsewhere) {
-            respondElsewhere();
-            return;
-          }
-          rememberTrigger();
-          setSteeringOpen(false);
-          setSearch({ artifact: undefined, result: undefined, view: undefined });
-          setPanel('approval');
-          requestAnimationFrame(() => response.current?.focus({ preventScroll: true }));
-        }}
+        waiting={responseShown || roundsRespond ? 0 : pending}
+        onRespond={respond}
         onOpenExecution={(id) => {
           setSteeringOpen(false);
           chooseExecution(id);
@@ -687,6 +707,7 @@ function RunWorkspace({
           originRunId={projection.forkedFrom.runId}
           step={nameOf(projection.forkedFrom.nodeId)}
           filesFromThen={!!projection.forkedFrom.files}
+          round={projection.forkedFrom.round ?? null}
         />
       ) : projection?.branchedFrom?.artifactVersionId === null ? (
         <RunForkOrigin
@@ -694,6 +715,7 @@ function RunWorkspace({
           originRunId={projection.branchedFrom.runId}
           step={null}
           filesFromThen={projection.branchedFrom.kind === 'checkpoint'}
+          round={null}
         />
       ) : null}
       {past && search.atSeq !== undefined ? (
@@ -809,6 +831,29 @@ function RunWorkspace({
                       </div>
                     ),
                   },
+                  ...(hasRounds
+                    ? [
+                        {
+                          id: 'rounds',
+                          label: lr('view'),
+                          testId: 'run-rounds-tab',
+                          render: () => (
+                            <RoundsView
+                              session={session}
+                              definition={definition}
+                              hostSessionId={sessionId ?? null}
+                              projection={shown}
+                              current={projection}
+                              waits={waits}
+                              respond={responseShown ? null : respond}
+                              respondCount={pending}
+                              onOpenArtifact={(id) => openArtifact(id)}
+                              onOpenExecution={(id) => chooseExecution(id)}
+                            />
+                          ),
+                        },
+                      ]
+                    : []),
                   {
                     id: 'graph',
                     label: m('graph'),
@@ -1686,7 +1731,8 @@ function useStepRunOptions(
   hostSessionId: string | null,
 ) {
   const t = useTranslations('RunPage');
-  const { repository, transport, mode } = useServices();
+  const rounds = useTranslations('LoopRounds');
+  const { repository, transport, mode, workspaces } = useServices();
   const navigate = useNavigate();
   const projection = useStore(session, (s) => s.projection);
   const savedTeam = useSavedTeam(definition.sourceTeam?.corralId ?? projection?.corralId);
@@ -1729,40 +1775,81 @@ function useStepRunOptions(
     const first = projection?.nodeExecutions[nodeId]?.[0];
     return !!first && !!projection?.executions[first]?.start?.files;
   };
-  const fork = async (nodeId: string, files?: 'step_start') => {
+  const forkRequest = async (
+    corralId: string,
+    projection: RunProjection,
+    nodeId: string,
+    files?: 'step_start',
+    round?: number,
+  ) => {
+    const [record, runs] = await Promise.all([repository.get(corralId), transport.listRuns()]);
+    if (!record) throw new Error(t('unsavedTeam'));
+    const sessionId = runs.find((run) => run.runId === projection.runId)?.sessionId;
+    const number =
+      runs
+        .filter((run) => run.sessionId === sessionId)
+        .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))
+        .findIndex((run) => run.runId === projection.runId) + 1;
+    const step = definition.nodes.find((node) => node.id === nodeId)?.label ?? nodeId;
+    const title = round
+      ? number
+        ? rounds('fork.title', { loop: step, round, number })
+        : rounds('fork.titleUnnumbered', { loop: step, round })
+      : number
+        ? t('forkTitle', { number, step })
+        : t('forkTitleUnnumbered', { step });
+    const held = [nodeId, files, round, record.definitionRevision, projection.mode, title].join(
+      ':',
+    );
+    const commandId = heldCommands.current.get(held) ?? `cmd_${globalThis.crypto.randomUUID()}`;
+    const base = {
+      schemaVersion: '0.1' as const,
+      commandId,
+      mode: projection.mode ?? 'mock',
+      ...(sessionId ? { sessionId } : {}),
+      forkFrom: files
+        ? {
+            runId: projection.runId,
+            nodeId,
+            ...(round ? { round } : {}),
+            files,
+            title: title.slice(0, SESSION_TITLE_MAX),
+          }
+        : { runId: projection.runId, nodeId },
+    };
+    const saved = { ...base, corralId, definitionRevision: record.definitionRevision };
+    return {
+      sessionId,
+      held,
+      commandId,
+      saved,
+      start: mode === 'browser' ? { ...base, definition: record.definition } : saved,
+    };
+  };
+  const preview = async (nodeId: string, round: number): Promise<RoundForkPreview> => {
+    if (!corralId || !projection) throw new Error(t('unsavedTeam'));
+    const request = await forkRequest(corralId, projection, nodeId, 'step_start', round);
+    if (!workspaces || !request.sessionId)
+      return {
+        eligible: false,
+        error: {
+          code: 'TARGET_NOT_FOUND',
+          forkReason: 'files_unavailable',
+          message: t('forkThen.none'),
+        },
+      };
+    return workspaces.stepStartForkPreview(request.saved);
+  };
+  const fork = async (nodeId: string, files?: 'step_start', round?: number) => {
     if (!corralId || !projection) return;
     const asked = viewedPlace();
     setBusy(true);
     setError(null);
     try {
-      const [record, runs] = await Promise.all([repository.get(corralId), transport.listRuns()]);
-      if (!record) throw new Error(t('unsavedTeam'));
-      const sessionId = runs.find((run) => run.runId === projection.runId)?.sessionId;
-      if (files && !sessionId) throw new Error(t('forkThen.none'));
-      const number =
-        runs
-          .filter((run) => run.sessionId === sessionId)
-          .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))
-          .findIndex((run) => run.runId === projection.runId) + 1;
-      const step = definition.nodes.find((node) => node.id === nodeId)?.label ?? nodeId;
-      const title = number ? t('forkTitle', { number, step }) : t('forkTitleUnnumbered', { step });
-      const held = [nodeId, files, record.definitionRevision, projection.mode, title].join(':');
-      const commandId = heldCommands.current.get(held) ?? `cmd_${globalThis.crypto.randomUUID()}`;
-      const base = {
-        schemaVersion: '0.1' as const,
-        commandId,
-        mode: projection.mode ?? 'mock',
-        ...(sessionId ? { sessionId } : {}),
-        forkFrom: files
-          ? { runId: projection.runId, nodeId, files, title: title.slice(0, SESSION_TITLE_MAX) }
-          : { runId: projection.runId, nodeId },
-      };
-      const start = () =>
-        transport.startRun(
-          mode === 'browser'
-            ? { ...base, definition: record.definition }
-            : { ...base, corralId, definitionRevision: record.definitionRevision },
-        );
+      const request = await forkRequest(corralId, projection, nodeId, files, round);
+      if (files && !request.sessionId) throw new Error(t('forkThen.none'));
+      const { held, commandId } = request;
+      const start = () => transport.startRun(request.start);
       let started = await start();
       const copyBeingSetUp = () =>
         !started.runId &&
@@ -1809,6 +1896,7 @@ function useStepRunOptions(
     breakpoints,
     toggle,
     fork,
+    preview,
     editTeam,
     busy,
     settingUp,
@@ -1872,6 +1960,33 @@ function ForkMenu({
 
 const SETUP_RETRY_MS = 2000;
 const SETUP_WAIT_MS = 300_000;
+
+function RoundsView({
+  session,
+  definition,
+  hostSessionId,
+  ...view
+}: Omit<ComponentProps<typeof RunRounds>, 'fork'> & {
+  session: RunSessionStore;
+  hostSessionId: string | null;
+}) {
+  const options = useStepRunOptions(session, definition, hostSessionId);
+  return (
+    <RunRounds
+      {...view}
+      definition={definition}
+      fork={{
+        offered: options.forkable,
+        preview: options.preview,
+        start: (loopId, round) => options.fork(loopId, 'step_start', round),
+        editTeam: options.editTeam,
+        busy: options.busy,
+        settingUp: options.settingUp,
+        error: options.error,
+      }}
+    />
+  );
+}
 
 function ForkNotes({ options }: { options: ReturnType<typeof useStepRunOptions> }) {
   const t = useTranslations('RunPage');

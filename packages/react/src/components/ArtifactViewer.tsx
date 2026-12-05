@@ -341,12 +341,14 @@ export function ReviewSummary({
   criteria,
   artifactLink,
   evidenceLink,
+  issueNote,
 }: {
   review: RunProjection['reviews'][string];
   target: ReactNode;
   criteria?: ReadonlyMap<string, CriteriaVersion> | undefined;
   artifactLink?: (id: string) => ReactNode;
   evidenceLink?: (id: string) => ReactNode | null;
+  issueNote?: (issue: RunProjection['reviews'][string]['issues'][number]) => ReactNode;
 }) {
   const t = useTranslations('Artifact');
   const c = useTranslations('Criteria');
@@ -426,6 +428,7 @@ export function ReviewSummary({
                     ))}
                   </p>
                 ) : null}
+                {issueNote?.(issue)}
               </li>
             ))}
           </ul>
