@@ -689,6 +689,7 @@ function RunWorkspace({
             className="min-h-0 flex-1"
           >
             <RunViews
+              runId={runId}
               visible={!documentOpen && !steeringOpen && (wide || !sideShown)}
               trailing={runInfo}
               // A result or a step result is read under the view row, Results shown as chosen;

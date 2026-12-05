@@ -131,6 +131,7 @@ import {
   useSessionDockArea,
 } from '../../workbench/session/useSessionDockArea.tsx';
 import { useUnsavedTabs } from '../../workbench/session/useUnsavedTabs.ts';
+import { RunTabShownContext } from '../../workbench/shownRunView.ts';
 import { OpenTerminalContext } from '../../workbench/TerminalWriterNotice.tsx';
 import { terminalStore } from '../../workbench/terminals/store.ts';
 import { TerminalScreen } from '../../workbench/terminals/TerminalScreen.tsx';
@@ -455,6 +456,14 @@ function WorkSessionPage() {
   };
   const operable = conversationOperable(state.presentation);
   const onScreen = panelOnScreen(state.presentation);
+  const runViewsShown =
+    onScreen &&
+    state.selected?.startsWith('run:') &&
+    search.view !== 'results' &&
+    search.result === undefined &&
+    search.artifact === undefined
+      ? state.selected.slice('run:'.length)
+      : null;
   // Dragging the splitter, a browser tab's page is a picture until it is let go.
   const splitterDrag = usePageHoldSwitch();
   const browserTabs = useBrowserTabs({
@@ -1434,31 +1443,33 @@ function WorkSessionPage() {
                         <ChangesTabShownContext.Provider
                           value={state.selected === 'changes' && onScreen}
                         >
-                          <SessionChat
-                            key={panelKey(services, {
-                              kind: 'chat',
-                              projectId: session.projectId,
-                              sessionId: session.sessionId,
-                            })}
-                            connection={{ lost, retry: refresh }}
-                            session={session}
-                            team={team}
-                            corrals={corrals}
-                            runs={runs}
-                            active={active}
-                            liveRunId={liveRunId}
-                            conversationInoperable={!operable}
-                            onChange={refresh}
-                            sessionReads={sessionReads}
-                            runsListed={listed}
-                            reference={reference}
-                            onReferenceUsed={() => setReference(null)}
-                            onPanel={(value, run) => open({ ...run, panel: value })}
-                            // The conversation's place only: no history entry, no other view.
-                            onPlace={(message) => frame.writeTab({ message }, { replace: true })}
-                            seenAtEntry={frame.entered ? frame.seenAtEntry : undefined}
-                            onRunStarted={watchDelegation}
-                          />
+                          <RunTabShownContext.Provider value={runViewsShown}>
+                            <SessionChat
+                              key={panelKey(services, {
+                                kind: 'chat',
+                                projectId: session.projectId,
+                                sessionId: session.sessionId,
+                              })}
+                              connection={{ lost, retry: refresh }}
+                              session={session}
+                              team={team}
+                              corrals={corrals}
+                              runs={runs}
+                              active={active}
+                              liveRunId={liveRunId}
+                              conversationInoperable={!operable}
+                              onChange={refresh}
+                              sessionReads={sessionReads}
+                              runsListed={listed}
+                              reference={reference}
+                              onReferenceUsed={() => setReference(null)}
+                              onPanel={(value, run) => open({ ...run, panel: value })}
+                              // The conversation's place only: no history entry, no other view.
+                              onPlace={(message) => frame.writeTab({ message }, { replace: true })}
+                              seenAtEntry={frame.entered ? frame.seenAtEntry : undefined}
+                              onRunStarted={watchDelegation}
+                            />
+                          </RunTabShownContext.Provider>
                         </ChangesTabShownContext.Provider>
                       </AdviceArrival.Provider>
                     }

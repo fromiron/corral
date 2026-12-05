@@ -5,6 +5,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { RunViews } from './RunViews.tsx';
+import { shownRunView } from './shownRunView.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -169,4 +170,54 @@ it('opens on its first view, and shows the view of a document read from an addre
   expect(chosen()).toMatch(/^Workflow/);
   await draw({ view: 'results', pane: null, onLeave: () => {} });
   expect(chosen()).toMatch(/^Results/);
+});
+
+it('a chosen view is the one the conversation reads for that run, until its tab is gone', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const views = [
+    { id: 'flow', label: 'Workflow', render: () => <p>flow</p> },
+    { id: 'graph', label: 'Graph', render: () => <p>graph</p> },
+  ];
+  const mount = async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const dispose = async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    };
+    cleanup.push(dispose);
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <RunViews runId="run_kept" visible views={views} />
+        </IntlProvider>,
+      ),
+    );
+    return { container, dispose };
+  };
+  const tab = (container: HTMLElement, name: string) =>
+    [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((item) =>
+      item.textContent?.includes(name),
+    );
+  const chosen = (container: HTMLElement, name: string) =>
+    tab(container, name)?.getAttribute('aria-selected');
+  const first = await mount();
+  expect(shownRunView('run_kept')).toBeNull();
+  expect(chosen(first.container, 'Workflow')).toBe('true');
+  await act(async () => tab(first.container, 'Graph')?.click());
+  expect(chosen(first.container, 'Graph')).toBe('true');
+  expect(shownRunView('run_kept')).toBe('graph');
+  await first.dispose();
+  expect(shownRunView('run_kept')).toBeNull();
+  const again = await mount();
+  expect(chosen(again.container, 'Workflow')).toBe('true');
 });

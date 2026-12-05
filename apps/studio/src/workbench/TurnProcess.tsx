@@ -34,7 +34,9 @@ import {
 } from '@corral/react/components';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { PresenceMark } from './PresenceMark.tsx';
 import { MetaLine, RunHead } from './RunRow.tsx';
+import { useWorkFlowShownBeside } from './shownRunView.ts';
 
 type IconName = 'brain' | 'search' | 'pencil' | 'play' | 'users' | 'message-circle' | 'dot' | 'x';
 const ICONS: Record<string, IconName> = {
@@ -92,6 +94,7 @@ function StepDetails({
   description,
   detail,
   target,
+  mark,
   children,
 }: {
   step: string;
@@ -100,6 +103,7 @@ function StepDetails({
   detail?: string;
   /** What the description's state words speak of, when they name a state. */
   target?: `execution:${string}`;
+  mark?: ReactNode;
   children: ReactNode;
 }) {
   const t = useTranslations('Turn');
@@ -122,7 +126,12 @@ function StepDetails({
           focusRing,
         )}
       >
-        {description ? (
+        {mark ? (
+          <span className="inline-flex min-w-0 items-center gap-1">
+            {mark}
+            {detail}
+          </span>
+        ) : description ? (
           <span className="min-w-0">
             <span data-presence-label={target}>{description}</span>
             {detail ? ` · ${detail}` : null}
@@ -252,6 +261,7 @@ export function TurnProcess({
   const tt = useTranslations('Transcript');
   // A bare status's presence; an execution's, when the status is one, knows whether it is an
   // advisor (its wait for a message is watching).
+  const saidBeside = useWorkFlowShownBeside(projection.runId);
   const presenceOf = (status: string, executionId?: string) => {
     const parsed = ExecutionStatus.safeParse(status);
     if (!parsed.success) return statusPresence(status);
@@ -516,6 +526,8 @@ export function TurnProcess({
             const rowKind = rowPresence?.kind;
             const target = `execution:${row.id}` as const;
             const error = projection.executions[row.id]?.error;
+            const mark =
+              saidBeside && rowPresence ? <PresenceMark presence={rowPresence} /> : undefined;
             return (
               <div key={`agent:${row.id}`} data-chat-part={`role:${row.id}`}>
                 <ThinkingStep
@@ -531,6 +543,7 @@ export function TurnProcess({
                       description={state}
                       detail={rowDetail}
                       target={target}
+                      mark={mark}
                     >
                       <ExecutionToolGroup
                         tools={row.tools}
@@ -538,9 +551,15 @@ export function TurnProcess({
                       />
                     </StepDetails>
                   ) : (
-                    <span className={cn(size.type.body, 'text-muted-foreground')}>
-                      <span data-presence-label={target}>{state}</span>
-                      {rowDetail ? ` · ${rowDetail}` : null}
+                    <span
+                      className={cn(
+                        size.type.body,
+                        'text-muted-foreground',
+                        mark && 'inline-flex items-center gap-1',
+                      )}
+                    >
+                      {mark ?? <span data-presence-label={target}>{state}</span>}
+                      {mark ? rowDetail : rowDetail ? ` · ${rowDetail}` : null}
                     </span>
                   )}
                   {error ? (

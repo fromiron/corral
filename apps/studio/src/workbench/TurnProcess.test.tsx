@@ -6,6 +6,7 @@ import { IntlProvider } from 'use-intl';
 import { expect, it } from 'vitest';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
+import { RunTabShownContext, showRunView } from './shownRunView.ts';
 import { TurnProcess } from './TurnProcess.tsx';
 
 it.each(['en', 'ko'] as const)(
@@ -452,3 +453,51 @@ it.each(['en', 'ko'] as const)(
     expect(header).toBe(locale === 'en' ? '5s' : '5초');
   },
 );
+
+function teamLog(shownRunId: string | null) {
+  const projection = emptyProjection('run_team');
+  projection.status = 'running';
+  projection.executionOrder = ['lead', 'helper'];
+  for (const id of ['lead', 'helper'])
+    projection.executions[id] = {
+      executionId: id,
+      nodeId: id,
+      status: 'running',
+    } as unknown as (typeof projection.executions)[string];
+  const container = document.createElement('div');
+  container.innerHTML = renderToStaticMarkup(
+    <IntlProvider locale="en" messages={en}>
+      <RunTabShownContext.Provider value={shownRunId}>
+        <TurnProcess
+          events={[]}
+          projection={projection}
+          streams={{}}
+          label={(id) => id}
+          open
+          onOpenChange={() => {}}
+        />
+      </RunTabShownContext.Provider>
+    </IntlProvider>,
+  );
+  const row = container.querySelector('[data-chat-part="role:helper"]');
+  return {
+    word: row?.querySelector('[data-presence-label="execution:helper"]')?.textContent ?? null,
+    mark: row?.querySelector('[data-presence]')?.getAttribute('aria-label') ?? null,
+  };
+}
+
+it('a role row says its state in words while no panel says it', () => {
+  expect(teamLog(null)).toEqual({ word: 'Working', mark: null });
+  expect(teamLog('run_other')).toEqual({ word: 'Working', mark: null });
+});
+
+it('a role row yields its state word to the work flow shown beside it, keeping the mark', () => {
+  expect(teamLog('run_team')).toEqual({ word: null, mark: 'Working' });
+});
+
+it('a role row says its state again when the panel shows another view of the run', () => {
+  showRunView('run_team', 'graph');
+  expect(teamLog('run_team')).toEqual({ word: 'Working', mark: null });
+  showRunView('run_team', 'flow');
+  expect(teamLog('run_team')).toEqual({ word: null, mark: 'Working' });
+});

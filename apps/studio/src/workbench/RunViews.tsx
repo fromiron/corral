@@ -6,8 +6,9 @@ import {
   tabStripItem,
   tabStripList,
 } from '@corral/react/components';
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { forgetRunView, showRunView } from './shownRunView.ts';
 
 export interface RunWorkspaceView {
   id: string;
@@ -22,11 +23,13 @@ export interface RunWorkspaceView {
  * views' content, the row showing the view it belongs to; choosing any view leaves it.
  */
 export function RunViews({
+  runId,
   views,
   visible,
   reading,
   trailing,
 }: {
+  runId?: string;
   views: RunWorkspaceView[];
   visible: boolean;
   /** At the row's end, after the views: the run's own details (Run info). */
@@ -42,11 +45,18 @@ export function RunViews({
 }) {
   const t = useTranslations('RunMonitor');
   const [selected, setSelected] = useState(() => views[0]?.id ?? '');
+  const forgetWhenGone = useCallback(
+    () => () => {
+      if (runId) forgetRunView(runId);
+    },
+    [runId],
+  );
   const [visited, setVisited] = useState<Set<string>>(() => new Set());
   const viewport = useRef<HTMLDivElement>(null);
   const readingView = reading?.view ?? null;
   const choose = (id: string) => {
     setSelected(id);
+    if (runId) showRunView(runId, id);
     if (readingView !== null) reading?.onLeave();
   };
   useLayoutEffect(() => {
@@ -71,6 +81,7 @@ export function RunViews({
       className="flex h-full min-h-0 flex-col"
     >
       <div
+        ref={forgetWhenGone}
         data-run-view-row=""
         className="@container/run-views flex shrink-0 items-center gap-2 border-b border-border px-4 py-2"
       >
