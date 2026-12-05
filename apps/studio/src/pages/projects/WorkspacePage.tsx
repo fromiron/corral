@@ -85,6 +85,7 @@ import { ProjectMaterials } from '../../workbench/ProjectMaterials.tsx';
 import { isSendKey, usePreferences } from '../../workbench/preferences.ts';
 import { RunList } from '../../workbench/RunList.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
+import { SharedConfigEcho } from '../../workbench/SharedConfigEcho.tsx';
 import { readCriteria } from '../../workbench/sessionCriteria.ts';
 import { writeDraft } from '../../workbench/sessionDraft.ts';
 import {
@@ -944,6 +945,7 @@ function EnvironmentPanel({
             {tf('settings')}
           </Button>
         </div>
+        <SharedConfigEcho projectId={projectId} />
       </section>
       <section aria-label={t('copies')} className="flex flex-col gap-3">
         {/* The tab's one place for the Worktree term (glossary.md): after the list's label. */}

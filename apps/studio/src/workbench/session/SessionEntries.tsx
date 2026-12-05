@@ -19,6 +19,7 @@ import { ProofBriefHero } from '../../pages/changes/ReviewPage.tsx';
 import { useServices } from '../../services.tsx';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
+import { InstructionHarnessActions } from '../HarnessActions.tsx';
 import { ImageAttachmentList } from '../ImageAttachments.tsx';
 import { MessageBranch } from '../MessageBranch.tsx';
 import type { SessionPanel } from '../panels/registry.ts';
@@ -217,6 +218,13 @@ export function EntryCard({
                   runId={request.runId}
                   request={request.text}
                   disabled={!TERMINAL_RUN_STATUSES.has(requestRun.status)}
+                />
+              ) : null}
+              {entry.intent === 'steer' && entry.runId && record ? (
+                <InstructionHarnessActions
+                  sessionId={sessionId}
+                  runId={entry.runId}
+                  directive={record.directive}
                 />
               ) : null}
               {auto ? (

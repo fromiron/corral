@@ -37,6 +37,8 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/pages/changes/brief/ChecksCompare.tsx',
     'apps/studio/src/pages/changes/brief/VisualCompare.tsx',
     'apps/studio/src/pages/review/BriefReviewPage.tsx',
+    'apps/studio/src/workbench/HarnessProposalDialog.tsx',
+    'apps/studio/src/workbench/RegressionEvalDialog.tsx',
   ],
   files: [
     'apps/studio/src/workbench/FilePanel.tsx',
@@ -146,6 +148,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/ProjectMaterials.tsx',
     'apps/studio/src/workbench/TerminalWriterNotice.tsx',
     'packages/react/src/components/CopyTextButton.tsx',
+    'apps/studio/src/workbench/HarnessActions.tsx',
   ],
 };
 

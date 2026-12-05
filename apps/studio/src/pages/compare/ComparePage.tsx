@@ -17,6 +17,8 @@ import { useModelPrices } from '../../prices.ts';
 import { currentProject } from '../../projects.ts';
 import { compareRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
+import { DefinitionProposals } from '../../workbench/HarnessActions.tsx';
+import { changedInstructions, parentRunOf } from '../../workbench/harnessProposal.ts';
 import { runIdentity } from '../../workbench/runIdentity.ts';
 
 type Compared = ComparedRun & { sessionId: string | null };
@@ -24,6 +26,27 @@ type Read =
   | { state: 'loading' }
   | { state: 'ready'; runs: [Compared, Compared] }
   | { state: 'refused'; missing: string[]; failed: boolean };
+
+function CompareProposals({ runs }: { runs: readonly [Compared, Compared] }) {
+  const [first, second] = runs;
+  const derived =
+    parentRunOf(second.projection) === first.projection.runId
+      ? second
+      : parentRunOf(first.projection) === second.projection.runId
+        ? first
+        : null;
+  if (!derived?.sessionId) return null;
+  const original = derived === second ? first : second;
+  const definition = derived.definition ?? null;
+  return (
+    <DefinitionProposals
+      sessionId={derived.sessionId}
+      runId={derived.projection.runId}
+      roles={changedInstructions(original.definition ?? null, definition)}
+      definition={definition}
+    />
+  );
+}
 
 /** `/compare?a=&b=`: two runs side by side. Reads only; nothing is started. */
 export function ComparePage() {
@@ -185,47 +208,54 @@ export function ComparePage() {
           </div>
         </div>
       ) : read.state === 'ready' ? (
-        <RunComparison
-          a={read.runs[0]}
-          b={read.runs[1]}
-          prices={prices}
-          nameAs={(run, name) => (
-            <Link to="/runs/$runId" params={{ runId: run.projection.runId }} className="underline">
-              {name}
-            </Link>
-          )}
-          changesAction={(run) => {
-            const sessionId = sessionOf(run);
-            return sessionId ? (
+        <>
+          <RunComparison
+            a={read.runs[0]}
+            b={read.runs[1]}
+            prices={prices}
+            nameAs={(run, name) => (
               <Link
-                to="/sessions/$sessionId/review"
-                params={{ sessionId }}
-                search={{ scope: 'run', runId: run.projection.runId }}
-                className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
+                to="/runs/$runId"
+                params={{ runId: run.projection.runId }}
+                className="underline"
               >
-                {t('viewChanges')}
-                <ChevronRight aria-hidden="true" className="size-3.5" />
+                {name}
               </Link>
-            ) : null;
-          }}
-          checkAs={(run, verdict, label) => {
-            const sessionId = sessionOf(run);
-            return sessionId ? (
-              <Link
-                to="/sessions/$sessionId"
-                params={{ sessionId }}
-                search={{ panel: 'checks' }}
-                aria-label={label}
-                className={`inline-flex min-h-7 items-center gap-1 rounded-full pointer-coarse:min-h-11 ${focusRing}`}
-              >
-                {verdict}
-                <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
-              </Link>
-            ) : (
-              verdict
-            );
-          }}
-        />
+            )}
+            changesAction={(run) => {
+              const sessionId = sessionOf(run);
+              return sessionId ? (
+                <Link
+                  to="/sessions/$sessionId/review"
+                  params={{ sessionId }}
+                  search={{ scope: 'run', runId: run.projection.runId }}
+                  className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
+                >
+                  {t('viewChanges')}
+                  <ChevronRight aria-hidden="true" className="size-3.5" />
+                </Link>
+              ) : null;
+            }}
+            checkAs={(run, verdict, label) => {
+              const sessionId = sessionOf(run);
+              return sessionId ? (
+                <Link
+                  to="/sessions/$sessionId"
+                  params={{ sessionId }}
+                  search={{ panel: 'checks' }}
+                  aria-label={label}
+                  className={`inline-flex min-h-7 items-center gap-1 rounded-full pointer-coarse:min-h-11 ${focusRing}`}
+                >
+                  {verdict}
+                  <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                </Link>
+              ) : (
+                verdict
+              );
+            }}
+          />
+          <CompareProposals runs={read.runs} />
+        </>
       ) : (
         <ThinkingIndicator labels={{ status: t('loading'), words: [t('loading')] }} />
       )}

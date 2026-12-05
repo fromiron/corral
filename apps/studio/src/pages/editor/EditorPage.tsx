@@ -48,6 +48,7 @@ import { Activity, ChevronDown, Ellipsis, Play, Redo2, Undo2, X } from '@corral/
 import { Link, Outlet, useBlocker, useNavigate, useRouter } from '@tanstack/react-router';
 import {
   type ComponentProps,
+  Fragment,
   type ReactNode,
   type Ref,
   useCallback,
@@ -93,6 +94,7 @@ import { panelKey } from '../../workbench/panels/registry.ts';
 import { RoleSkills, useSkillLabel } from '../../workbench/RoleSkills.tsx';
 import { RoleTools } from '../../workbench/RoleTools.tsx';
 import { RunBreakpoints } from '../../workbench/RunBreakpoints.tsx';
+import { RunBySetting } from '../../workbench/RunBySetting.tsx';
 import { RunHarnessOverrides } from '../../workbench/RunHarnessOverrides.tsx';
 import { RunRoleOverrides } from '../../workbench/RunRoleOverrides.tsx';
 import { RunSetupSummary } from '../../workbench/RunSetupSummary.tsx';
@@ -912,12 +914,26 @@ function Editor({
                 />
               )}
               roleSettings={(role, nodeId) => (
-                <HarnessRoleSettings
-                  key={nodeId}
-                  role={role}
-                  nodeId={nodeId}
-                  projectId={projectId}
-                />
+                <Fragment key={nodeId}>
+                  <RunBySetting
+                    role={role}
+                    onChange={(externalAgentId) => {
+                      const { draft, applyDraft } = editor.getState();
+                      applyDraft({
+                        ...draft,
+                        definition: {
+                          ...draft.definition,
+                          roles: draft.definition.roles.map((other) => {
+                            if (other.id !== role.id) return other;
+                            const { externalAgentId: _previous, ...rest } = other;
+                            return externalAgentId ? { ...rest, externalAgentId } : rest;
+                          }),
+                        },
+                      });
+                    }}
+                  />
+                  <HarnessRoleSettings role={role} nodeId={nodeId} projectId={projectId} />
+                </Fragment>
               )}
             />
           </div>

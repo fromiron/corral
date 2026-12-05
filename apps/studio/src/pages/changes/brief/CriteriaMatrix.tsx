@@ -25,27 +25,35 @@ type Finding = CriterionRow['counterFindings'][number] & {
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 
+const findingsOf = (row: CriterionRow) => row.reviewFindings.length + row.counterFindings.length;
+
 export function CriteriaMatrix({
   block,
   sessionId,
   meetings = [],
   renderCriterionEnd,
+  criterionActions,
 }: {
   block: CriteriaMatrixBlock;
   sessionId: string;
   meetings?: readonly MeetingHandoffReceipt[];
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
+  criterionActions?: ((row: CriterionRow) => ReactNode) | undefined;
 }) {
   const t = useTranslations('ProofBrief.criteria');
+  const tp = useTranslations('Projects.column');
   const end = (row: CriterionRow) =>
     renderCriterionEnd ? (
       renderCriterionEnd(row)
     ) : (
-      <MeetingOrigin row={row} receipt={originOf(row, meetings)} />
+      <>
+        <MeetingOrigin row={row} receipt={originOf(row, meetings)} />
+        {criterionActions && findingsOf(row) ? criterionActions(row) : null}
+      </>
     );
-  const ended = block.rows.some(
-    (row) => renderCriterionEnd || (row.meetingItemId && originOf(row, meetings)),
-  );
+  const linked = block.rows.some((row) => row.meetingItemId && originOf(row, meetings));
+  const ended =
+    linked || block.rows.some((row) => renderCriterionEnd || (criterionActions && findingsOf(row)));
   const columns = [
     { key: 'criterion', label: t('criterion') },
     { key: 'review', label: t('review') },
@@ -90,7 +98,9 @@ export function CriteriaMatrix({
                       ))}
                       {ended ? (
                         <TableHead scope="col">
-                          <span className="sr-only">{t('meeting')}</span>
+                          <span className="sr-only">
+                            {linked || !criterionActions ? t('meeting') : tp('actions')}
+                          </span>
                         </TableHead>
                       ) : null}
                     </TableRow>
@@ -103,7 +113,11 @@ export function CriteriaMatrix({
                             {cell.node}
                           </TableCell>
                         ))}
-                        {ended ? <TableCell className="align-top">{end(row)}</TableCell> : null}
+                        {ended ? (
+                          <TableCell className="align-top">
+                            <div className="flex flex-wrap items-center gap-1">{end(row)}</div>
+                          </TableCell>
+                        ) : null}
                       </TableRow>
                     ))}
                   </TableBody>

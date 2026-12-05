@@ -30,12 +30,16 @@ import { Link } from '@tanstack/react-router';
 import { lazy, type ReactNode, Suspense, useContext, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
+import {
+  CriterionHarnessActions,
+  useHarnessActionsShown,
+} from '../../../workbench/HarnessActions.tsx';
 import { useSettingsNavigation } from '../../../workbench/navigation.ts';
+import { useReading } from '../../../workbench/reading.ts';
 import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
-import { useReading } from './reading.ts';
 import { VisualCompare } from './VisualCompare.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -63,6 +67,7 @@ export function ProofBrief({
   onCapture,
   setupAction,
   renderCriterionEnd,
+  criterionActions,
 }: {
   brief: ProofBriefView;
   reports?: ReadonlyMap<string, VerificationResultView>;
@@ -72,6 +77,7 @@ export function ProofBrief({
   onCapture?: (scenarioId: string) => Promise<unknown>;
   setupAction?: ReactNode;
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
+  criterionActions?: ((row: CriterionRow) => ReactNode) | undefined;
 }) {
   const { openFile } = useContext(AnswerHostContext);
   const t = useTranslations('ProofBrief');
@@ -111,6 +117,7 @@ export function ProofBrief({
         sessionId={brief.sessionId}
         {...(meetings ? { meetings } : {})}
         {...(renderCriterionEnd ? { renderCriterionEnd } : {})}
+        criterionActions={criterionActions}
       />
       <ChecksCompare
         block={brief.checksCompare}
@@ -145,6 +152,7 @@ export function ProofBrief({
       ) : null}
       {brief.externalTurns?.length ? (
         <div data-testid="brief-external" className="flex min-w-0 flex-col gap-3">
+          <Provenance provenance={{ kind: 'unobserved' }} className="self-start" />
           <ExternalTurns turns={brief.externalTurns} />
         </div>
       ) : null}
@@ -206,6 +214,7 @@ export function ProofBriefPanel({
   const tk = useTranslations('Checks');
   const services = useServices();
   const navigation = useSettingsNavigation();
+  const harnessShown = useHarnessActionsShown();
   const { binding, failed: folderFailed } = useBinding(session.projectId);
   const [tick, setTick] = useState(0);
   const [seen, setSeen] = useState(shown);
@@ -267,6 +276,11 @@ export function ProofBriefPanel({
                   await workspaces?.captureProofBrief(session.sessionId, scenarioId);
                   again();
                 }
+              : undefined
+          }
+          criterionActions={
+            harnessShown && !readOnly
+              ? (row) => <CriterionHarnessActions sessionId={session.sessionId} row={row} />
               : undefined
           }
           setupAction={

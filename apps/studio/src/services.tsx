@@ -11,6 +11,7 @@ import {
   ModelsApi,
   openSession,
   type PathEngineStatus,
+  ProjectAutomationApi,
   probeServer,
   RestAgentLibrary,
   RestCorralRepository,
@@ -37,12 +38,14 @@ import {
 } from '@corral/core';
 import { AdviceSeenProvider, type RunSessionStore } from '@corral/react';
 import { createContext, type ReactNode, useContext } from 'react';
+import { createDemoAutomation } from './demo/automation-client.ts';
 import { createDemoWorkspaces, type WorkspacesClient } from './demo/workspaces-client.ts';
 import { demoStartAuto } from './demoAutoContext.ts';
 import type {} from './desktop.tsx';
 import { createRunSessions } from './runSessions.ts';
 import { createDemoRuntime } from './runtime.ts';
 import { sessionFetch } from './sessionConnection.ts';
+import type { ProjectAutomationClient } from './workbench/automation.ts';
 import { showDefaultTitles } from './workbench/defaultTitle.ts';
 
 // App-wide services. Studio served by the local server talks to it (saved Corrals, persistent
@@ -96,6 +99,7 @@ export interface StudioServices {
   cancelAuto?: (request: AutoCancelRequest) => Promise<AutoCancelResult>;
   /** Work folders and file changes; the browser demo has an in-memory one. */
   workspaces: WorkspacesClient | null;
+  automation?: ProjectAutomationClient;
   /** Session deletion exists on the local server. The browser demo has no delete. */
   sessionDeletion: {
     preview(sessionId: string): Promise<SessionDeletionSummary>;
@@ -212,6 +216,7 @@ export async function createStudioServices(): Promise<StudioServices> {
       startAuto: (request, signal) => transport.startAuto(request, signal),
       cancelAuto: (request) => transport.cancelAuto(request),
       workspaces: new WorkspacesApi(http),
+      automation: new ProjectAutomationApi(http),
       meetings: new MeetingsApi(http),
       meetingHandoffs: new MeetingHandoffsApi(http),
       terminals: new TerminalsApi(http),
@@ -278,6 +283,7 @@ export async function createStudioServices(): Promise<StudioServices> {
     saveRunMode: async () => {},
     // An in-memory example folder in the demo worker.
     workspaces,
+    automation: createDemoAutomation(),
     meetings: {
       view: (id) => meetings.view(id),
       send: (id, request) => meetings.send(id, request),
