@@ -9,7 +9,7 @@ import { expect, test } from './harness.ts';
 // docs/specs/features/fork-and-breakpoints.md, "그때 파일로 포크": a wrong handoff is read in a
 // step's execution, the step runs again from the files it started with in a branch conversation,
 // and the two runs are compared with the original left as it was.
-test('a step runs again with the files from then in a branch conversation, and is compared with the original', async ({
+test('a step and a request run again with the files from then in branch conversations, and are compared with the original', async ({
   page,
   corral,
 }) => {
@@ -95,6 +95,48 @@ test('a step runs again with the files from then in a branch conversation, and i
     await expect(page).toHaveURL(new RegExp(`/compare\\?a=${started.runId}&b=${forked}`));
     await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'View changes', exact: true })).toHaveCount(2);
+
+    // "요청 다시 실행": the same request runs again from the conversation, with the files its
+    // run began with, in another branch conversation.
+    await page.evaluate(async ({ sessionId, runId }) => {
+      const { csrfToken } = await (await fetch('/api/v1/session')).json();
+      const response = await fetch(`/api/v1/sessions/${sessionId}/entries`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify({
+          intent: 'next',
+          state: 'started',
+          text: 'Summarize the notes.',
+          runId,
+          commandId: 'fork-from-then-origin',
+        }),
+      });
+      if (!response.ok) throw new Error(`entry: ${response.status}`);
+    }, started);
+    await corral.open(`/sessions/${started.sessionId}`);
+    const again = page
+      .getByTestId('chat-timeline')
+      .getByRole('button', { name: 'Run this request again' })
+      .first();
+    await again.hover({ force: true });
+    await again.click();
+    await page.getByRole('menuitem', { name: /^With the files from then/ }).click();
+    await expect
+      .poll(() => new URL(page.url()).pathname)
+      .not.toBe(`/sessions/${started.sessionId}`);
+    const rerunUrl = new URL(page.url());
+    const rerunBranch = rerunUrl.pathname.split('/')[2] as string;
+    expect(rerunBranch).toMatch(/^session_sub_/);
+    expect(rerunBranch).not.toBe(branch);
+    await expect(page.getByTestId('run-fork-origin')).toContainText(
+      'The same request, run again with the files from then',
+    );
+    await expect.poll(() => status(rerunUrl.searchParams.get('run') as string)).toBe('succeeded');
+    expect(readFileSync(join(copyOf(rerunBranch), 'notes.md'), 'utf8')).toBe('first draft\n');
+    expect(readFileSync(join(copyOf(started.sessionId), 'notes.md'), 'utf8')).toBe(
+      'first draft\nedited after the run\n',
+    );
+    await expect(page.getByTestId('chat-timeline')).toContainText('Summarize the notes.');
     expect(corral.errors).toEqual([]);
   } finally {
     await rm(source, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
