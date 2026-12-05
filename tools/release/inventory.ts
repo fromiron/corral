@@ -8,6 +8,7 @@ import {
   assertSpdxDocument,
   createInventory,
   type LicensedPackage,
+  reviewedLicense,
   SOURCE_PORTS,
 } from './policy.ts';
 
@@ -54,8 +55,11 @@ for (const [license, packages] of Object.entries(licenses)) {
           texts.add(readFileSync(join(path, file.name), 'utf8'));
       }
     }
+    const declared = new Set(
+      pkg.versions.map((version) => reviewedLicense(pkg.name, version, license)),
+    );
     notices.push(
-      `## ${pkg.name} ${pkg.versions.join(', ')} (${license})\n\n${[...texts].join('\n\n') || 'No top-level notice shipped; see package source and declared license.'}`,
+      `## ${pkg.name} ${pkg.versions.join(', ')} (${[...declared].join(', ')})\n\n${[...texts].join('\n\n') || 'No top-level notice shipped; see package source and declared license.'}`,
     );
   }
 }

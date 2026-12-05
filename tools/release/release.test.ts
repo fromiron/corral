@@ -45,6 +45,25 @@ test('unknown or unreviewed licenses fail closed', () => {
   }
 });
 
+test('inventory recognizes the reviewed diagram dependencies only at their pinned versions', () => {
+  const reviewed = [
+    ['elkjs', '0.12.2', 'EPL-2.0 OR GPL-3.0-or-later', 'EPL-2.0 OR GPL-3.0-or-later'],
+    ['khroma', '2.1.0', 'Unknown', 'MIT'],
+    ['victory-vendor', '38.1.1', 'MIT AND ISC AND BSD-3-Clause', 'MIT AND ISC AND BSD-3-Clause'],
+  ] as const;
+  for (const [name, version, reported, declared] of reviewed) {
+    const inventory = (name: string, version: string) =>
+      createInventory(
+        { [reported]: [{ name, versions: [version] }] },
+        'fixture',
+        '2026-12-01T00:00:00Z',
+      );
+    assert.equal(inventory(name, version).packages[0]?.licenseDeclared, declared);
+    assert.throws(() => inventory(name, '99.0.0'), /Unreviewed license/);
+    assert.throws(() => inventory('another-package', version), /Unreviewed license/);
+  }
+});
+
 test('the pinned LGPL port is reviewed without allowing other LGPL packages', () => {
   const inventory = createInventory(
     { 'LGPL-3.0-only': [{ name: '@corral/pi-runtime-port', versions: ['0.0.0'] }] },
@@ -277,3 +296,48 @@ linkTest(
     assert.equal(hash(), linked);
   },
 );
+
+test('feed generation hashes final artifacts before replacing a channel descriptor', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { createHash } = await import('node:crypto');
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'corral-release-feed-'));
+  const run = () =>
+    execFileSync(
+      process.execPath,
+      ['apps/desktop/scripts/update-manifest.ts', root, '1.0.0', '3', '4'],
+      {
+        env: {
+          ...process.env,
+          CORRAL_UPDATE_URL: 'https://owner.invalid/feed/',
+          CORRAL_UPDATE_CHANNEL: 'latest',
+          CORRAL_UPDATE_PUBLISHER: 'Release Owner',
+        },
+        stdio: 'pipe',
+      },
+    );
+  try {
+    const latest = join(root, 'latest.yml');
+    writeFileSync(latest, 'previous');
+    writeFileSync(join(root, 'Corral-1.0.0-x64-setup.exe'), Buffer.from([0, 254, 255]));
+    writeFileSync(join(root, 'Corral-1.0.0-x86_64.AppImage'), 'linux');
+    assert.throws(run, /ENOENT/);
+    assert.equal(readFileSync(latest, 'utf8'), 'previous');
+    writeFileSync(join(root, 'Corral-1.0.0-arm64.zip'), 'mac');
+    run();
+    const { files } = JSON.parse(readFileSync(latest, 'utf8'));
+    assert.deepEqual(files, [
+      {
+        url: 'Corral-1.0.0-x64-setup.exe',
+        size: 3,
+        sha512: createHash('sha512')
+          .update(Buffer.from([0, 254, 255]))
+          .digest('base64'),
+      },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

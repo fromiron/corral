@@ -3,26 +3,39 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 import { updateChannel } from '../src/update-policy.ts';
-import { assertRelocatableRuntime, assertRuntimeIdentity, runtimeTarget } from './packaging.ts';
+import {
+  assertRelocatableRuntime,
+  assertRuntimeIdentity,
+  macSigningOptions,
+  runtimeTarget,
+} from './packaging.ts';
 
 const desktop = resolve(import.meta.dirname, '..');
 const target = runtimeTarget(process.platform, process.arch);
+const { values } = parseArgs({ options: { arch: { type: 'string' }, dir: { type: 'boolean' } } });
+assert(
+  values.arch === undefined || values.arch === target.arch,
+  'Package on the target architecture.',
+);
 assertRelocatableRuntime(join(desktop, 'staging'));
 assertRuntimeIdentity(
   JSON.parse(readFileSync(join(desktop, 'staging/runtime.json'), 'utf8')),
   target.platform,
   target.arch,
 );
-// No target overrides: a cross-build would silently ship the build host's native modules.
-const args = process.argv.slice(2);
-assert(
-  args.length === 0 || (args.length === 1 && args[0] === '--dir'),
-  'Only --dir is supported; package on the target OS and architecture.',
-);
 const platform = { win32: '--win', darwin: '--mac', linux: '--linux' }[target.platform];
 assert(platform);
 const config = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')).build;
+const builderEnv = { ...process.env };
+if (target.platform === 'darwin') {
+  Object.assign(config.mac, macSigningOptions(builderEnv));
+  if (!builderEnv.CSC_LINK) {
+    delete builderEnv.CSC_LINK;
+    builderEnv.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+  }
+}
 const channelFile = join(desktop, 'staging/update-channel.json');
 const configured = Array.isArray(config.publish) ? config.publish[0] : config.publish;
 const configuredPublisher = config.win?.signtoolOptions?.publisherName;
@@ -63,7 +76,7 @@ execFileSync(
     configFile,
     '--publish',
     'never',
-    ...args,
+    ...(values.dir ? ['--dir'] : []),
   ],
-  { cwd: desktop, stdio: 'inherit', windowsHide: true },
+  { cwd: desktop, env: builderEnv, stdio: 'inherit', windowsHide: true },
 );
