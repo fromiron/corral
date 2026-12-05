@@ -13,15 +13,7 @@ export const ModelRequestIntent = z.strictObject({
   requestId: z.string().min(1).max(256),
   retryIndex: z.int().min(0).max(2).optional(),
   owner: ModelRequestOwner,
-  purpose: z.enum([
-    'turn',
-    'retry',
-    'compaction',
-    'extension',
-    'chooser',
-    'draft',
-    'image',
-  ]),
+  purpose: z.enum(['turn', 'retry', 'compaction', 'extension', 'chooser', 'draft', 'image']),
   revision: z.int().nonnegative(),
 });
 export type ModelRequestIntent = z.infer<typeof ModelRequestIntent>;
