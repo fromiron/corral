@@ -6335,8 +6335,10 @@ export class WorkspaceService implements FileTools {
       (checkpoint.target ?? 'working_copy') !== 'working_copy' ||
       (await gitText(row.worktree_path, [
         'rev-parse',
+        '--verify',
+        '--quiet',
         this.checkpointRef(source.sessionId, reference.checkpointId),
-      ])) !== reference.tree
+      ]).catch(() => null)) !== reference.tree
     )
       throw new WorkspaceError('REVISION_CONFLICT', 'the source checkpoint changed');
     return { head: row.base_commit, tree: reference.tree };

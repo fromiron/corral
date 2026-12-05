@@ -626,6 +626,34 @@ describe('fork with the files from then', () => {
     expect(await s.children()).toHaveLength(0);
   });
 
+  it('says the source checkpoint changed when its files are no longer kept', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    s.stopWriting();
+    const point = { sourceRunId: origin.runId, requestStart: true as const };
+    const preview = await s.workspaces.branchPreview(point);
+    const p = s.copy(s.parent);
+    const refs = git(p, 'for-each-ref', '--format=%(refname) %(objectname)')
+      .split('\n')
+      .filter((line) => line.endsWith(` ${preview.tree}`))
+      .map((line) => line.split(' ')[0] ?? '');
+    expect(refs.length).toBeGreaterThan(0);
+    for (const ref of refs) git(p, 'update-ref', '-d', ref);
+
+    await expect(
+      s.workspaces.branchMessage({
+        ...point,
+        commandId: 'again_gone',
+        expectedHash: preview.hash,
+      }),
+    ).rejects.toMatchObject({
+      code: 'REVISION_CONFLICT',
+      message: 'the source checkpoint changed',
+    });
+    expect(await s.children()).toHaveLength(0);
+  });
+
   it('runs a request again with the current files: the branch conversation starts from the Paddock as it is now', async () => {
     const s = await forkSetup();
     await s.workspaces.createWorktree(s.parent);
