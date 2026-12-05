@@ -1601,6 +1601,12 @@ async function createCorralServer(
       };
     },
   );
+  const flowHarness = (sessionId: string | undefined, mode: 'mock' | 'live' | undefined) => ({
+    sessionHarness:
+      mode === 'live' && sessionId && files.sessionFiles(sessionId).mode !== 'none'
+        ? harnesses.sessionDefault()
+        : null,
+  });
   app.post('/api/v1/runs', async (request, reply) => {
     const parsed = CreateRunRequest.safeParse(request.body);
     if (!parsed.success) {
@@ -1655,7 +1661,12 @@ async function createCorralServer(
       });
     const startTree =
       parsed.data.sessionId && !resend ? await files.currentTree(parsed.data.sessionId) : null;
-    const result = coordinator.startRun(parsed.data);
+    const result = coordinator.startRun(
+      parsed.data,
+      undefined,
+      undefined,
+      flowHarness(parsed.data.sessionId, parsed.data.mode),
+    );
     if (result.runId && startTree && parsed.data.sessionId)
       await trackRunFiles(result.runId, parsed.data.sessionId, startTree);
     const status = result.receipt.error ? STATUS[result.receipt.error.code] : resend ? 200 : 201;
@@ -1718,11 +1729,12 @@ async function createCorralServer(
           message: 'the files of the branch conversation changed after they were set from then',
         }),
       });
-    const result = coordinator.startRun(body, undefined, {
-      runId: fork.runId,
-      nodeId: fork.nodeId,
-      sessionId,
-    });
+    const result = coordinator.startRun(
+      body,
+      undefined,
+      { runId: fork.runId, nodeId: fork.nodeId, sessionId },
+      flowHarness(sessionId, body.mode),
+    );
     if (result.runId && startTree) await trackRunFiles(result.runId, sessionId, startTree);
     return reply
       .code(result.receipt.error ? STATUS[result.receipt.error.code] : 201)
@@ -1931,16 +1943,21 @@ async function createCorralServer(
             }),
           };
         if (!input.definition) throw new Error('The pinned Corral definition is missing.');
-        const result = coordinator.startRun({
-          schemaVersion: SCHEMA_VERSION,
-          commandId: input.commandId,
-          sessionId: input.sessionId,
-          mode: input.mode,
-          definition: {
-            ...input.definition,
-            input: { ...input.definition.input, brief: input.brief, criteria: input.criteria },
+        const result = coordinator.startRun(
+          {
+            schemaVersion: SCHEMA_VERSION,
+            commandId: input.commandId,
+            sessionId: input.sessionId,
+            mode: input.mode,
+            definition: {
+              ...input.definition,
+              input: { ...input.definition.input, brief: input.brief, criteria: input.criteria },
+            },
           },
-        });
+          undefined,
+          undefined,
+          flowHarness(input.sessionId, input.mode),
+        );
         if (result.runId && startTree)
           await trackRunFiles(result.runId, input.sessionId, startTree);
         return result;

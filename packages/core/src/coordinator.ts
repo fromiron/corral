@@ -150,7 +150,7 @@ import {
   textAttachmentSource,
   validTextAttachments,
 } from './attachments.ts';
-import { type AutoStart, autoDefinition } from './auto-team.ts';
+import { type AutoStart, autoDefinition, withSessionHarness } from './auto-team.ts';
 import { canonicalJson } from './canonical-json.ts';
 import { BuiltInCheckRunner, CHECK_ROLE_ID, CHECKS_INPUT, checkRole } from './check-runner.ts';
 import type { AdvisorPlan, CompiledPlan } from './compiler/index.ts';
@@ -1750,8 +1750,16 @@ export class Coordinator {
     raw: StartRunRequest | CreateRunRequest,
     preparedModels?: Record<string, ModelProfileSnapshot>,
     forkBranch?: ForkBranch,
+    flow?: { sessionHarness?: HarnessBindingRef | null },
   ): StartRunResult {
-    return this.startRunWithRecovery(raw, undefined, undefined, preparedModels, forkBranch);
+    return this.startRunWithRecovery(
+      raw,
+      undefined,
+      undefined,
+      preparedModels,
+      forkBranch,
+      flow?.sessionHarness ?? undefined,
+    );
   }
 
   /** Reuse only a completed, matching participant context. Otherwise the meeting sends its full posted history. */
@@ -1802,6 +1810,7 @@ export class Coordinator {
     branch?: ReturnType<Coordinator['prepareMessageBranch']> & { requestHash: string },
     preparedModels?: Record<string, ModelProfileSnapshot>,
     forkBranch?: ForkBranch,
+    sessionHarness?: HarnessBindingRef,
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
@@ -1901,6 +1910,10 @@ export class Coordinator {
         ...(resolved.definition as CorralDefinition),
         input: forkSource.snapshot.definition.input,
       };
+    }
+    if (sessionHarness && request.mode === 'live') {
+      const flow = CorralDefinition.safeParse(resolved.definition);
+      if (flow.success) resolved.definition = withSessionHarness(flow.data, sessionHarness);
     }
     const meeting = 'meeting' in request ? request.meeting : undefined;
     let meetingContext: RuntimeCheckpointState | undefined;
