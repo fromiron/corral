@@ -3,13 +3,16 @@ import {
   AgentIdentity,
   type AgentStatus,
   AgentStatusLabel,
+  Badge,
   Button,
   CopyTextButton,
   FailureNotice,
   SafeMarkdown,
+  Tooltip,
 } from '@corral/react/components';
-import { PanelRight } from '@corral/react/icons';
+import { EyeOff, FileText, PanelRight, Pin } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { MeetingDiagnostics } from '../../workbench/MeetingDiagnostics.tsx';
@@ -30,14 +33,37 @@ export function AnswerCard({
   name,
   stopped,
   onOpenMinutes,
+  anchor,
+  blind = false,
+  onOpenFile,
+  onPin,
 }: {
   answer: MeetingAnswerView;
   name: string;
   stopped: boolean;
   onOpenMinutes?: (() => void) | undefined;
+  anchor?: string;
+  blind?: boolean;
+  onOpenFile?: ((path: string) => void) | undefined;
+  onPin?: ((text: string) => Promise<boolean>) | undefined;
 }) {
   const t = useTranslations('Meetings');
+  const tb = useTranslations('MeetingBoard');
   const tp = useTranslations('Presence');
+  const body = useRef<HTMLDivElement>(null);
+  const [pinNote, setPinNote] = useState('');
+  const pin = async () => {
+    const selection = window.getSelection();
+    const text = selection?.toString().trim() ?? '';
+    const inside = selection?.anchorNode && body.current?.contains(selection.anchorNode);
+    if (!text || !inside || !onPin) {
+      setPinNote(tb('pinFromAnswer'));
+      return;
+    }
+    setPinNote('');
+    if (await onPin(text)) selection?.removeAllRanges();
+  };
+  const read = answer.readFiles ?? [];
   const detailed = useStore(preferences, (state) => state.chatDensity === 'detailed');
   const failed = FAILED_ANSWER.has(answer.status);
   const httpStatus = /\b(?:HTTP|status)\s*:?\s*(\d{3})\b/i.exec(answer.detail ?? '')?.[1];
@@ -45,7 +71,9 @@ export function AnswerCard({
   return (
     <article
       aria-label={name}
-      className="chat-turn turn-actions-scope flex min-w-0 flex-col gap-1.5 wrap-anywhere"
+      data-meeting-answer={anchor}
+      tabIndex={anchor ? -1 : undefined}
+      className="chat-turn turn-actions-scope flex min-w-0 flex-col gap-1.5 wrap-anywhere outline-none"
     >
       <header>
         <AgentIdentity
@@ -53,6 +81,12 @@ export function AnswerCard({
           avatarSize={20}
           trailing={
             <>
+              {blind ? (
+                <Badge color="violet">
+                  <EyeOff aria-hidden="true" className="size-3" />
+                  {tb('blind')}
+                </Badge>
+              ) : null}
               {answer.status !== 'answered' ? (
                 <AgentStatusLabel
                   data-presence-label={
@@ -91,7 +125,9 @@ export function AnswerCard({
           </Button>
         </div>
       ) : answer.text ? (
-        <SafeMarkdown text={answer.text} size="chat" />
+        <div ref={body}>
+          <SafeMarkdown text={answer.text} size="chat" />
+        </div>
       ) : answer.status === 'answered' ? (
         <p className="text-body text-muted-foreground">{t('answerNotKept')}</p>
       ) : answer.status === 'running' && answer.runId && answer.participantId !== SECRETARY_ID ? (
@@ -115,22 +151,80 @@ export function AnswerCard({
           {answer.usage.unknown ? ` · ${t('usageUnknown')}` : ''}
         </p>
       ) : null}
+      {read.length && answer.status === 'answered' ? (
+        <details data-read-files className="text-caption text-muted-foreground">
+          <summary>
+            <FileText aria-hidden="true" className="size-3.5" />
+            {tb('readFiles', { count: read.length })}
+          </summary>
+          <ul className="mt-1 flex flex-col items-start gap-0.5 ps-5">
+            {read.map((path) => (
+              <li key={path} className="max-w-full min-w-0">
+                {onOpenFile ? (
+                  <Button
+                    variant="ghost"
+                    data-read-path={path}
+                    className="h-auto max-w-full justify-start px-1.5 py-0.5 font-mono text-caption"
+                    onClick={() => onOpenFile(path)}
+                  >
+                    <span className="truncate">{path}</span>
+                  </Button>
+                ) : (
+                  <span className="font-mono wrap-anywhere">{path}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
       {answer.text && !minutes ? (
         <TurnActions>
           <CopyTextButton text={answer.text} />
+          {onPin ? (
+            <Tooltip content={tb('pin')}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={tb('pin')}
+                data-pin-passage
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => void pin()}
+              >
+                <Pin />
+              </Button>
+            </Tooltip>
+          ) : null}
         </TurnActions>
+      ) : null}
+      {pinNote ? (
+        <p role="status" className="text-caption text-muted-foreground">
+          {pinNote}
+        </p>
       ) : null}
     </article>
   );
 }
 
 function StreamingAnswer({ runId }: { runId: string }) {
+  const tb = useTranslations('MeetingBoard');
   const { state } = useCorralRun(runId, true, false);
+  const reading = Object.values(state.projection?.toolCalls ?? {})
+    .flatMap((call) => (call.readPath ? [call.readPath] : []))
+    .at(-1);
   const text = Object.entries(state.streams)
     .filter(([id, stream]) => {
       const call = state.projection?.modelCalls[id];
       return call && !call.finished && !stream.broken && !stream.completed;
     })
     .at(-1)?.[1].text;
-  return text ? <SafeMarkdown text={text} size="chat" /> : null;
+  return (
+    <>
+      {reading ? (
+        <p data-reading className="shimmer-text text-caption wrap-anywhere">
+          {tb('reading', { path: reading })}
+        </p>
+      ) : null}
+      {text ? <SafeMarkdown text={text} size="chat" /> : null}
+    </>
+  );
 }

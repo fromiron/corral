@@ -1,5 +1,11 @@
-import type { MeetingDecisionContent, MeetingView } from '@corral/contracts';
-import { activeMeetingDecision, type WorkSession } from '@corral/core';
+import type {
+  MeetingAnswerReference,
+  MeetingBoardState,
+  MeetingDecisionContent,
+  MeetingDecisionItemMeta,
+  MeetingView,
+} from '@corral/contracts';
+import { activeMeetingDecision, meetingBoardDraft, type WorkSession } from '@corral/core';
 import { Button, fontWeights, Textarea } from '@corral/react/components';
 import { useEffect, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -24,11 +30,19 @@ const fields = [
   'actions',
   'rejectedAlternatives',
 ] as const;
+type Field = (typeof fields)[number];
+type BoardItem = {
+  boardCardId: string;
+  field: Field;
+  text: string;
+  sourceRefs: MeetingAnswerReference[];
+};
 type Draft = {
   minutesId: string;
   candidateId: string;
   content: MeetingDecisionContent;
   supersedesVersionId?: string;
+  boardItems?: BoardItem[];
 };
 type Withdrawal = { versionId: string; reason: string };
 interface DecisionEdit {
@@ -36,6 +50,7 @@ interface DecisionEdit {
   withdrawal: Withdrawal | null;
   /** The command that saves this exact body, reused when its response was lost. */
   command: { key: string; id: string } | null;
+  reveal?: HTMLElement | null;
 }
 
 /**
@@ -55,15 +70,113 @@ function changeEdit(sessionId: string, change: Partial<DecisionEdit>) {
   }, true);
 }
 
+function boardDraft(
+  content: MeetingDecisionContent,
+  board: MeetingBoardState | undefined,
+  prior: readonly MeetingDecisionItemMeta[] = [],
+) {
+  if (!board) return { content, boardItems: [] };
+  const known = new Set(prior.map((item) => item.itemId));
+  const projected = meetingBoardDraft(content, {
+    ...board,
+    cardDispositions: board.cardDispositions.filter((d) => !known.has(d.itemId)),
+  });
+  return {
+    content: projected.content,
+    boardItems: projected.itemMetadata.map((item) => ({
+      boardCardId: item.boardCardId ?? '',
+      field: item.field,
+      text: projected.content[item.field][item.index] ?? '',
+      sourceRefs: item.sourceRefs ?? [],
+    })),
+  };
+}
+
+export function openCandidateDraft(
+  view: MeetingView,
+  minutesId: string,
+  candidate: { candidateId: string; content: MeetingDecisionContent },
+  opener: HTMLElement,
+) {
+  changeEdit(view.sessionId, {
+    draft: {
+      minutesId,
+      candidateId: candidate.candidateId,
+      ...boardDraft(candidate.content, view.board),
+    },
+    withdrawal: null,
+    reveal: opener,
+  });
+}
+
+export function applyBoardDisposition(
+  sessionId: string,
+  card: MeetingBoardState['cards'][number],
+  field: Field,
+) {
+  const draft = meetingDecisionEdits.getState()[sessionId]?.draft;
+  if (!draft) return;
+  const items = draft.boardItems ?? [];
+  const previous = items.find((item) => item.boardCardId === card.cardId);
+  const content = { ...draft.content };
+  if (previous) {
+    const lines = [...content[previous.field]];
+    const at = lines.indexOf(previous.text);
+    if (at >= 0) lines.splice(at, 1);
+    content[previous.field] = lines;
+  }
+  content[field] = [...content[field], card.text];
+  changeEdit(sessionId, {
+    draft: {
+      ...draft,
+      content,
+      boardItems: [
+        ...items.filter((item) => item.boardCardId !== card.cardId),
+        { boardCardId: card.cardId, field, text: card.text, sourceRefs: card.sourceRefs },
+      ],
+    },
+  });
+}
+
+function claimedItems(
+  content: MeetingDecisionContent,
+  items: readonly BoardItem[],
+  board: MeetingBoardState | undefined,
+): MeetingDecisionItemMeta[] {
+  const taken = new Set<string>();
+  return items.flatMap((item) => {
+    const disposition = board?.cardDispositions.find((d) => d.cardId === item.boardCardId);
+    if (!disposition) return [];
+    const field =
+      disposition.disposition === 'rejected' ? 'rejectedAlternatives' : disposition.field;
+    const index = content[field].findIndex(
+      (line, i) => line === item.text.trim() && !taken.has(`${field}:${i}`),
+    );
+    if (field !== item.field || index < 0) return [];
+    taken.add(`${field}:${index}`);
+    return [
+      {
+        itemId: disposition.itemId,
+        field,
+        index,
+        boardCardId: item.boardCardId,
+        ...(item.sourceRefs.length ? { sourceRefs: item.sourceRefs } : {}),
+      },
+    ];
+  });
+}
+
 /** Candidates stay proposals until the person saves an immutable decision version. */
 export function MeetingDecisions({
   session,
   view,
   onChange,
+  typed = false,
 }: {
   session: WorkSession;
   view: MeetingView;
   onChange(): Promise<void>;
+  typed?: boolean;
 }) {
   const t = useTranslations('MeetingsDecisions');
   const format = useFormatter();
@@ -72,6 +185,7 @@ export function MeetingDecisions({
   const draft = useStore(meetingDecisionEdits, (all) => all[sessionId]?.draft ?? null);
   const setDraft = (next: Draft | null) => changeEdit(sessionId, { draft: next });
   const withdrawal = useStore(meetingDecisionEdits, (all) => all[sessionId]?.withdrawal ?? null);
+  const revealFrom = useStore(meetingDecisionEdits, (all) => all[sessionId]?.reveal ?? null);
   const setWithdrawal = (next: Withdrawal | null) => changeEdit(sessionId, { withdrawal: next });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -91,13 +205,17 @@ export function MeetingDecisions({
     if (opener.current?.isConnected) opener.current.focus();
   };
   useEffect(() => {
-    if (!draft || !bringForm.current) return;
+    if (!draft || !(bringForm.current || revealFrom)) return;
+    if (revealFrom) {
+      opener.current = revealFrom;
+      changeEdit(sessionId, { reveal: null });
+    }
     bringForm.current = false;
     reveal(form.current);
     form.current
       ?.querySelector<HTMLTextAreaElement>('textarea[name="goal"]')
       ?.focus({ preventScroll: true });
-  }, [draft]);
+  }, [draft, revealFrom, sessionId]);
   // The decision a candidate became, by its version number; none until one is adopted from it.
   const adoptedAs = (minutesId: string, candidateId: string) => {
     const index =
@@ -131,9 +249,24 @@ export function MeetingDecisions({
     setBusy(true);
     setError('');
     try {
+      const adoption = cleanedDraft && {
+        minutesId: cleanedDraft.minutesId,
+        candidateId: cleanedDraft.candidateId,
+        content: cleanedDraft.content,
+        ...(cleanedDraft.supersedesVersionId
+          ? { supersedesVersionId: cleanedDraft.supersedesVersionId }
+          : {}),
+      };
+      const claims = cleanedDraft?.boardItems?.length
+        ? claimedItems(cleanedDraft.content, cleanedDraft.boardItems, view.board)
+        : [];
       const result =
-        kind === 'adopt' && cleanedDraft
-          ? await meetings.adopt(sessionId, { ...cleanedDraft, commandId })
+        kind === 'adopt' && adoption
+          ? await meetings.adopt(sessionId, {
+              ...adoption,
+              ...(claims.length ? { itemMetadata: claims } : {}),
+              commandId,
+            })
           : withdrawal
             ? await meetings.withdraw(sessionId, { ...withdrawal, commandId })
             : null;
@@ -169,6 +302,7 @@ export function MeetingDecisions({
               )
               .map((answer) => ({ roundId: round.roundId, ...answer })),
           );
+        if (typed && doc && !minutes.error && !nonresponses.length) return null;
         return (
           <article
             key={minutes.minutesId}
@@ -190,27 +324,31 @@ export function MeetingDecisions({
             ) : null}
             {doc ? (
               <>
-                <TextList title={t('issues')} values={doc.issues} />
-                <TextList
-                  title={t('claims')}
-                  values={doc.claims.map(
-                    (claim) => `${nameOf(claim.participantId)}: ${claim.text}`,
-                  )}
-                />
-                <TextList
-                  title={t('agreements')}
-                  values={doc.agreements.map(
-                    (agreement) =>
-                      `${agreement.text} (${agreement.supporters.map((p) => nameOf(p.participantId)).join(', ')})`,
-                  )}
-                />
-                <TextList
-                  title={t('remainingDissent')}
-                  values={doc.remainingDissent.map(
-                    (claim) => `${nameOf(claim.participantId)}: ${claim.text}`,
-                  )}
-                />
-                <TextList title={t('unverifiedFacts')} values={doc.unverifiedFacts} />
+                {typed ? null : (
+                  <>
+                    <TextList title={t('issues')} values={doc.issues} />
+                    <TextList
+                      title={t('claims')}
+                      values={doc.claims.map(
+                        (claim) => `${nameOf(claim.participantId)}: ${claim.text}`,
+                      )}
+                    />
+                    <TextList
+                      title={t('agreements')}
+                      values={doc.agreements.map(
+                        (agreement) =>
+                          `${agreement.text} (${agreement.supporters.map((p) => nameOf(p.participantId)).join(', ')})`,
+                      )}
+                    />
+                    <TextList
+                      title={t('remainingDissent')}
+                      values={doc.remainingDissent.map(
+                        (claim) => `${nameOf(claim.participantId)}: ${claim.text}`,
+                      )}
+                    />
+                    <TextList title={t('unverifiedFacts')} values={doc.unverifiedFacts} />
+                  </>
+                )}
                 {nonresponses.length ? (
                   <div>
                     <h4 style={semibold}>{t('nonresponse')}</h4>
@@ -227,7 +365,7 @@ export function MeetingDecisions({
                     </ul>
                   </div>
                 ) : null}
-                {doc.candidates.map((candidate) => {
+                {(typed ? [] : doc.candidates).map((candidate) => {
                   const body = (
                     <>
                       <DecisionContent content={candidate.content} />
@@ -240,7 +378,7 @@ export function MeetingDecisions({
                               {
                                 minutesId: minutes.minutesId,
                                 candidateId: candidate.candidateId,
-                                content: candidate.content,
+                                ...boardDraft(candidate.content, view.board),
                               },
                               event.currentTarget,
                             )
@@ -381,7 +519,7 @@ export function MeetingDecisions({
                         {
                           minutesId: decision.minutesId,
                           candidateId: decision.candidateId,
-                          content: decision.content,
+                          ...boardDraft(decision.content, view.board, decision.itemMetadata),
                           supersedesVersionId: decision.versionId,
                         },
                         event.currentTarget,

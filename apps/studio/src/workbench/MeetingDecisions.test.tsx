@@ -104,7 +104,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   meetingDecisionEdits.setState({}, true);
 });
-async function mount(current = view) {
+async function mount(current = view, typed = false) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000000');
   const adopt = vi.fn(async (_sessionId: string, _request: { commandId: string }) => ({
@@ -125,6 +125,7 @@ async function mount(current = view) {
         session={{ sessionId: 'meeting', projectId: 'project' } as WorkSession}
         view={current}
         onChange={onChange}
+        typed={typed}
       />,
     ),
   );
@@ -384,4 +385,61 @@ it('hangs the minutes lists: a wrapped item continues under its text, not under 
     expect(list.className).toMatch(/\bpl-\d/);
     expect(list.className).not.toMatch(/\blist-inside\b/);
   }
+});
+
+it('board choices fill the candidate draft and adopt with their item identity', async () => {
+  const board = {
+    cards: [
+      {
+        cardId: 'card_web',
+        kind: 'claim',
+        text: 'Ship web first',
+        sourceRefs: [{ roundId: 'round_1', participantId: 'p1' }],
+      },
+      { cardId: 'card_rewrite', kind: 'issue', text: 'Full rewrite', sourceRefs: [] },
+    ],
+    alternativeGroups: [],
+    challenges: [],
+    cardDispositions: [
+      { disposition: 'adopted', cardId: 'card_web', itemId: 'item_web', field: 'scope' },
+      { disposition: 'rejected', cardId: 'card_rewrite', itemId: 'item_rewrite' },
+    ],
+    commands: [],
+  };
+  const f = await mount({ ...view, board } as unknown as MeetingView);
+  expect(f.container.textContent).toContain('release');
+  await act(async () => f.button('editCandidate').click());
+  expect(f.container.querySelector<HTMLTextAreaElement>('textarea[name="scope"]')?.value).toBe(
+    'web\nShip web first',
+  );
+  await act(async () => f.button('adopt').click());
+  expect(f.adopt.mock.calls[0]?.[1]).toMatchObject({
+    content: {
+      scope: ['web', 'Ship web first'],
+      rejectedAlternatives: ['rewrite', 'Full rewrite'],
+    },
+    itemMetadata: [
+      {
+        itemId: 'item_web',
+        field: 'scope',
+        index: 1,
+        boardCardId: 'card_web',
+        sourceRefs: [{ roundId: 'round_1', participantId: 'p1' }],
+      },
+      {
+        itemId: 'item_rewrite',
+        field: 'rejectedAlternatives',
+        index: 1,
+        boardCardId: 'card_rewrite',
+      },
+    ],
+  });
+  expect(f.adopt.mock.calls[0]?.[1]).not.toHaveProperty('boardItems');
+});
+
+it('typed records leave the minutes to the board and keep who did not answer', async () => {
+  const f = await mount(view, true);
+  expect(f.container.textContent).not.toContain('release');
+  expect(f.container.querySelector('[data-candidate]')).toBeNull();
+  expect(f.container.textContent).toContain('nonresponse');
 });

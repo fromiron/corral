@@ -24,11 +24,20 @@ type Selection = NonNullable<RoundView['selection']>;
  */
 export function MeetingRoundStatus({ round, config }: { round: RoundView; config: MeetingConfig }) {
   const t = useTranslations('Meetings');
+  const tb = useTranslations('MeetingBoard');
   const nameIn = (id: string) =>
     id === SECRETARY_ID
       ? t('secretary')
       : config.participants.find((person) => person.participantId === id)?.name;
-  const meta = roundMeta(round, nameIn);
+  const meta = round.blind ? null : roundMeta(round, nameIn);
+  if (round.blind)
+    return (
+      <SizeScope size="compact">
+        <span data-testid="round-status" className="flex min-w-0 flex-nowrap items-center">
+          <Words>{tb('blindTo')}</Words>
+        </span>
+      </SizeScope>
+    );
   if (!meta) return null;
   return (
     <SizeScope size="compact">

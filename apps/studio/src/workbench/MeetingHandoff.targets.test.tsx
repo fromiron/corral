@@ -78,9 +78,10 @@ async function targetOptions(locale: 'en' | 'ko', sessions: Partial<WorkSession>
         <MeetingHandoff
           session={{ sessionId: 'meeting', projectId: 'project' } as WorkSession}
           decision={
-            { versionId: 'v1', content: { goal: 'Do work' } } as NonNullable<
-              MeetingView['decisions']
-            >[number]
+            {
+              versionId: 'v1',
+              content: { goal: 'Do work', acceptanceCriteria: [] as string[] },
+            } as NonNullable<MeetingView['decisions']>[number]
           }
           onChange={async () => {}}
         />

@@ -51,12 +51,16 @@ export function RecipientChips({
   onChange,
   onPointerPress,
   trailing,
+  auto = true,
+  reason,
 }: {
   id?: string;
   value: Recipients;
   people: readonly { id: string; name: string }[];
   alone?: string;
   disabled: boolean;
+  auto?: boolean;
+  reason?: string;
   onChange: (next: Recipients) => void;
   onPointerPress?: () => void;
   trailing?: ReactNode;
@@ -76,7 +80,7 @@ export function RecipientChips({
       : person === alone
         ? [person]
         : [...chosen.filter((item) => item !== alone), person];
-    return next.length ? next : 'auto';
+    return next.length || !auto ? next : 'auto';
   };
   const press = (next: Recipients) => (event: MouseEvent) => {
     onChange(next);
@@ -85,7 +89,7 @@ export function RecipientChips({
   return (
     <fieldset
       id={id}
-      aria-label={t('recipients.label', { name: said })}
+      aria-label={[t('recipients.label', { name: said }), reason].filter(Boolean).join('. ')}
       data-slot="recipient-chips"
       className="flex min-w-0 items-start gap-1"
     >
@@ -93,13 +97,15 @@ export function RecipientChips({
         <ArrowRight className="size-3 text-muted-foreground" />
       </span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-        <Chip
-          recipient="auto"
-          name={t('recipients.auto')}
-          pressed={value === 'auto'}
-          disabled={disabled}
-          onPress={press('auto')}
-        />
+        {auto ? (
+          <Chip
+            recipient="auto"
+            name={t('recipients.auto')}
+            pressed={value === 'auto'}
+            disabled={disabled}
+            onPress={press('auto')}
+          />
+        ) : null}
         {people.map((person) => (
           <Chip
             key={person.id}

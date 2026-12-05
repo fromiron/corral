@@ -39,6 +39,7 @@ vi.mock('../../workbench/ChatView.tsx', () => ({
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: any) => <a href="#run">{children}</a>,
   useRouter: () => ({ invalidate: async () => {} }),
+  useSearch: () => ({}),
 }));
 vi.mock('@corral/react/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@corral/react/components')>()),

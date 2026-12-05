@@ -101,6 +101,8 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/MeetingHandoff.tsx',
     'apps/studio/src/workbench/MeetingParticipants.tsx',
     'apps/studio/src/workbench/MeetingDiagnostics.tsx',
+    'apps/studio/src/pages/meeting/board/MeetingBoard.tsx',
+    'apps/studio/src/workbench/plan/PlanOptionsPanel.tsx',
   ],
   // The browser tab's annotation overlay (its own page over the page area).
   annotate: [
@@ -190,6 +192,11 @@ const keptSmall: { file: string; near: RegExp }[] = [
     near: /data-recipient=\{recipient\}/,
   },
   { file: 'apps/studio/src/workbench/MeetingParticipants.tsx', near: /'participants'/ },
+  // The blind round toggle beside it is the same slot control, an icon when narrow.
+  {
+    file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
+    near: /aria-pressed=\{blind\}/,
+  },
   // Narrow, the plan request is the kit composer's icon slot control.
   {
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',

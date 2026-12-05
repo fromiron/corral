@@ -1,6 +1,14 @@
-import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
+import { type MeetingAnswerReference, type MeetingView, SECRETARY_ID } from '@corral/contracts';
 import type { MeetingResult, WorkSession } from '@corral/core';
-import { Button, cn, fontWeights } from '@corral/react/components';
+import {
+  Button,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  fontWeights,
+} from '@corral/react/components';
+import { useSearch } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -22,15 +30,25 @@ import {
   startedAnswer,
   stopLines,
 } from '../../workbench/meetingTimeline.ts';
+import { reveal } from '../../workbench/reviewNavigation.ts';
 import { Composer } from '../../workbench/session/Composer.tsx';
 import { nameOf } from '../../workbench/session/composer/meeting.tsx';
+import { OriginalDocumentTab } from '../../workbench/session/OriginalDocumentTab.tsx';
+import { carryAnswerToDraft } from '../../workbench/sessionDraft.ts';
+import { useFolderAccess } from '../../workbench/WorkFolderNotice.tsx';
 import { useRemembered } from '../Workbench.tsx';
 import { AnswerCard } from './AnswerCard.tsx';
+import { MeetingBoard } from './board/MeetingBoard.tsx';
+import { useBoardCommand } from './board/useBoardCommand.ts';
 import { MeetingActions } from './MeetingActions.tsx';
 import { MeetingMessage } from './MeetingMessage.tsx';
 
 const lastContinue = (view: MeetingView) =>
   view.rounds.findLast((round) => round.continued)?.commandId;
+
+const UNSETTLED = new Set(['waiting', 'running']);
+const sealed = (round: MeetingView['rounds'][number]) =>
+  Boolean(round.blind) && round.answers.some((answer) => UNSETTLED.has(answer.status));
 
 export function MeetingPage({ session }: { session: WorkSession }) {
   const services = useServices();
@@ -49,7 +67,16 @@ export function MeetingPage({ session }: { session: WorkSession }) {
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [widened, setWidened] = useState(false);
-  const recordsOpen = narrow ? drawerOpen : panelOpen === true;
+  const search = useSearch({ strict: false }) as { card?: string; item?: string };
+  const link = search.card ?? search.item ?? null;
+  const [linkSeen, setLinkSeen] = useState<string | null>(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  if (link && link !== linkSeen) {
+    setLinkSeen(link);
+    if (narrow) setDrawerOpen(true);
+    else setLinkOpen(true);
+  }
+  const recordsOpen = narrow ? drawerOpen : panelOpen === true || linkOpen;
   // Once opened, the side panel stays mounted while closed so a decision draft survives.
   const [panelKept, setPanelKept] = useState(false);
   if (!narrow && recordsOpen && !panelKept) setPanelKept(true);
@@ -57,7 +84,10 @@ export function MeetingPage({ session }: { session: WorkSession }) {
   const recordsToggle = useRef<HTMLButtonElement>(null);
   const focusRecords = useRef(false);
   const showRecords = (open: boolean) => {
-    if (!open) setWidened(false);
+    if (!open) {
+      setWidened(false);
+      setLinkOpen(false);
+    }
     if (narrow) setDrawerOpen(open);
     else rememberPanel(open);
   };
@@ -93,6 +123,25 @@ export function MeetingPage({ session }: { session: WorkSession }) {
     };
   }, [refresh]);
   const busy = Boolean(view?.rounds.some((round) => round.active) || view?.queued);
+  const pinCommand = useBoardCommand(sessionId, view?.revision ?? 1, refresh);
+  const folder = useFolderAccess(sessionId, session.projectId, '');
+  const [openFile, setOpenFile] = useState<string | null>(null);
+  const showAnswer = (ref: MeetingAnswerReference) => {
+    if (narrow) setDrawerOpen(false);
+    setWidened(false);
+    requestAnimationFrame(() => {
+      const answer = document.querySelector<HTMLElement>(
+        `[data-meeting-answer="${CSS.escape(`${ref.roundId}:${ref.participantId}`)}"]`,
+      );
+      reveal(answer);
+      answer?.focus({ preventScroll: true });
+    });
+  };
+  const pinPassage = async (source: MeetingAnswerReference, text: string) => {
+    const pinned = await pinCommand.send({ kind: 'pin_passage', source, text });
+    if (pinned) openRecords();
+    return pinned;
+  };
   useEffect(() => {
     if (!busy) return;
     let mounted = true;
@@ -135,7 +184,19 @@ export function MeetingPage({ session }: { session: WorkSession }) {
   const recordsWide = !narrow && recordsOpen && widened;
   const records = (
     <div className="flex min-w-0 flex-col gap-4">
-      <MeetingDecisions session={session} view={view} onChange={refresh} />
+      <MeetingBoard
+        view={view}
+        mode={mode}
+        focus={link}
+        onChanged={refresh}
+        onShowAnswer={showAnswer}
+      />
+      <MeetingDecisions
+        session={session}
+        view={view}
+        onChange={refresh}
+        typed={Boolean(view.board?.cards.length)}
+      />
       <MeetingHandoffLinks sessionId={sessionId} meeting={view} onRediscuss={refresh} />
     </div>
   );
@@ -182,7 +243,7 @@ export function MeetingPage({ session }: { session: WorkSession }) {
                       },
                     ]),
                 ...round.answers.flatMap((answer, n) =>
-                  !startedAnswer(answer)
+                  !startedAnswer(answer) || sealed(round)
                     ? []
                     : [
                         {
@@ -193,6 +254,25 @@ export function MeetingPage({ session }: { session: WorkSession }) {
                               answer={answer}
                               stopped={round.stoppedAt !== null}
                               name={nameOf(view.config, answer.participantId, t('secretary'))}
+                              anchor={`${round.roundId}:${answer.participantId}`}
+                              blind={Boolean(round.blind)}
+                              onOpenFile={
+                                folder.access === 'direct' || folder.access === 'copy'
+                                  ? setOpenFile
+                                  : undefined
+                              }
+                              onPin={
+                                answer.participantId !== SECRETARY_ID && pinCommand.available
+                                  ? (text) =>
+                                      pinPassage(
+                                        {
+                                          roundId: round.roundId,
+                                          participantId: answer.participantId,
+                                        },
+                                        text,
+                                      )
+                                  : undefined
+                              }
                               onOpenMinutes={
                                 answer.participantId === SECRETARY_ID &&
                                 view.minutes?.some(
@@ -239,7 +319,7 @@ export function MeetingPage({ session }: { session: WorkSession }) {
                   projectId: session.projectId,
                   view,
                   mode,
-                  error: error || loadError,
+                  error: error || loadError || pinCommand.error,
                   onStop: active
                     ? () => act(() => meetings.stop(sessionId, active.roundId))
                     : undefined,
@@ -286,6 +366,31 @@ export function MeetingPage({ session }: { session: WorkSession }) {
           {records}
         </MeetingRecordsDrawer>
       ) : null}
+      <Dialog
+        open={openFile !== null}
+        onOpenChange={(open) => {
+          if (!open) setOpenFile(null);
+        }}
+      >
+        <DialogContent size="xl" className="flex h-[80vh] flex-col gap-0 overflow-hidden p-0">
+          <DialogTitle className="sr-only">{openFile}</DialogTitle>
+          {openFile ? (
+            <OriginalDocumentTab
+              projectId={session.projectId}
+              sessionId={sessionId}
+              path={openFile}
+              noCopy={folder.access === 'direct'}
+              onReference={(reference) => {
+                carryAnswerToDraft(
+                  sessionId,
+                  `${reference.path}:${reference.start}-${reference.end}`,
+                );
+                setOpenFile(null);
+              }}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

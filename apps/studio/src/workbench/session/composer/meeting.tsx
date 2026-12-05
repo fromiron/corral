@@ -26,7 +26,7 @@ import {
   Textarea,
   Tooltip,
 } from '@corral/react/components';
-import { FileText, ListChecks, Plus, X } from '@corral/react/icons';
+import { EyeOff, FileText, ListChecks, Plus, X } from '@corral/react/icons';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import { newCommandId } from '../../../sessionActions.ts';
@@ -130,8 +130,12 @@ export function MeetingSend({
   editQueued,
 }: MeetingComposerProps) {
   const t = useTranslations('Meetings');
+  const tb = useTranslations('MeetingBoard');
   const { sendKey } = usePreferences();
   const compact = useSyncExternalStore(onCompactChange, compactNow, () => false);
+  const [blind, setBlind] = useState(false);
+  const everyone = view.config.participants.map((participant) => participant.participantId);
+  const blindOpen = view.rounds.some((round) => round.blind && round.active);
   const recipientsId = useId();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
   const [text, setText] = useState(restored.text);
@@ -197,7 +201,7 @@ export function MeetingSend({
     const result = await dispatch({
       kind: 'message',
       text: trimmed,
-      ...(recipients === 'auto' ? {} : { mentions: [...recipients] }),
+      ...(blind ? { blind: true } : recipients === 'auto' ? {} : { mentions: [...recipients] }),
       ...(attachments.length ? { attachments } : {}),
     });
     if (result?.ok) clearSentComposerDraft(view.sessionId, submittedRevision);
@@ -264,10 +268,11 @@ export function MeetingSend({
       <div className="pb-1.5">
         <RecipientChips
           id={recipientsId}
-          value={recipients}
+          value={blind ? everyone : recipients}
           people={recipientsOf(view.config, t('secretary'))}
           alone={SECRETARY_ID}
-          disabled={sending}
+          disabled={sending || blind}
+          {...(blind ? { reason: tb('blindLocked') } : {})}
           onChange={setRecipients}
           onPointerPress={() => input.current?.focus()}
           trailing={<MeetingParticipants view={view} />}
@@ -351,28 +356,43 @@ export function MeetingSend({
         // The secretary's plan comes before the keys, as a conversation's request settings do:
         // the key hint stays right beside Send. Narrow, it is an icon with its name.
         settings={
-          compact ? (
-            <Tooltip content={t('summarise')}>
+          <>
+            <Tooltip content={tb('blindHint')}>
               <Button
-                size="icon-compact"
                 variant="ghost"
-                aria-label={t('summarise')}
-                disabled={held || view.rounds.length === 0}
-                onClick={requestPlan}
+                size={compact ? 'icon-compact' : 'compact'}
+                active={blind}
+                aria-pressed={blind}
+                {...(compact ? { 'aria-label': tb('blindRound') } : {})}
+                disabled={sending}
+                onClick={() => setBlind(!blind)}
               >
-                <ListChecks aria-hidden />
+                {compact ? <EyeOff aria-hidden /> : tb('blindRound')}
               </Button>
             </Tooltip>
-          ) : (
-            <Button
-              size="compact"
-              variant="ghost"
-              disabled={held || view.rounds.length === 0}
-              onClick={requestPlan}
-            >
-              {t('summarise')}
-            </Button>
-          )
+            {compact ? (
+              <Tooltip content={t('summarise')}>
+                <Button
+                  size="icon-compact"
+                  variant="ghost"
+                  aria-label={t('summarise')}
+                  disabled={held || blindOpen || view.rounds.length === 0}
+                  onClick={requestPlan}
+                >
+                  <ListChecks aria-hidden />
+                </Button>
+              </Tooltip>
+            ) : (
+              <Button
+                size="compact"
+                variant="ghost"
+                disabled={held || blindOpen || view.rounds.length === 0}
+                onClick={requestPlan}
+              >
+                {t('summarise')}
+              </Button>
+            )}
+          </>
         }
       />
       {error ? (

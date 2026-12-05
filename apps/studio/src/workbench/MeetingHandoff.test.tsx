@@ -146,9 +146,10 @@ async function mount(links = false, savedReceipt = receipt, source = false) {
         <MeetingHandoff
           session={session}
           decision={
-            { versionId: 'v1', content: { goal: 'Do work' } } as NonNullable<
-              MeetingView['decisions']
-            >[number]
+            {
+              versionId: 'v1',
+              content: { goal: 'Do work', acceptanceCriteria: [] as string[] },
+            } as NonNullable<MeetingView['decisions']>[number]
           }
           onChange={async () => {}}
         />
