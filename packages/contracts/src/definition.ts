@@ -119,6 +119,7 @@ export const RoleMcpToolRef = z
 export type RoleMcpToolRef = z.infer<typeof RoleMcpToolRef>;
 
 export const AgentRole = z.strictObject({
+  externalAgentId: Identifier.optional(),
   id: Identifier,
   name: z.string().min(1),
   /**

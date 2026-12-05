@@ -1,0 +1,66 @@
+import { z } from 'zod';
+import { ResourcePath } from './harness.ts';
+import { Identifier } from './ids.ts';
+import { TreeHash } from './proof-brief.ts';
+import { SkillKey } from './skill-quality.ts';
+export const ProposalSource = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('intervention'), runId: Identifier, directiveId: Identifier }),
+  z.strictObject({
+    kind: z.literal('finding'),
+    runId: Identifier,
+    reviewVersionId: Identifier,
+    criterionId: Identifier,
+  }),
+  z.strictObject({ kind: z.literal('fork'), runId: Identifier }),
+]);
+export const ProposalTarget = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('worktree'), path: ResourcePath }),
+  z.strictObject({ kind: z.literal('shared_config'), path: ResourcePath }),
+  z.strictObject({ kind: z.literal('skill'), key: SkillKey }),
+  z.strictObject({ kind: z.literal('crew'), corralId: Identifier, roleId: Identifier }),
+]);
+export const CreateProposal = z.strictObject({ source: ProposalSource, target: ProposalTarget });
+export type CreateProposal = z.infer<typeof CreateProposal>;
+export const EditProposal = z.strictObject({
+  text: z
+    .string()
+    .max(65536)
+    .refine((text) => !text.includes('\0')),
+});
+export const ApplyProposal = z.strictObject({ clientRequestId: Identifier });
+export interface HarnessProposal extends CreateProposal {
+  proposalId: string;
+  sessionId: string;
+  createdAt: string;
+  baseContentHash: string | null;
+  baseRevision: number | null;
+  text: string;
+  diff: string;
+  alreadyPresent: boolean;
+  status: 'draft' | 'applied' | 'dismissed';
+  resultRevision: string | number | null;
+}
+export const CreateRegressionEval = z.strictObject({
+  id: z
+    .string()
+    .min(1)
+    .max(100)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  name: z.string().trim().min(1).max(200),
+  source: z.strictObject({
+    runId: Identifier,
+    stepId: Identifier.optional(),
+    baseTree: TreeHash.optional(),
+    observedSha: TreeHash.optional(),
+  }),
+  whatWentWrong: z.string().trim().min(1).max(10000),
+  passesWhen: z.string().trim().min(1).max(10000),
+});
+export type CreateRegressionEval = z.infer<typeof CreateRegressionEval>;
+export const RegressionEval = CreateRegressionEval.extend({
+  schemaVersion: z.literal(1),
+  source: CreateRegressionEval.shape.source.extend({ sessionId: Identifier }),
+  status: z.literal('not_run'),
+  createdAt: z.iso.datetime(),
+});
+export type RegressionEval = z.infer<typeof RegressionEval>;

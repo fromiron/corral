@@ -276,6 +276,10 @@
       "items": {
         "type": "object",
         "properties": {
+          "externalAgentId": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+          },
           "id": {
             "type": "string",
             "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"

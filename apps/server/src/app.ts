@@ -113,6 +113,9 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import packageJson from '../package.json' with { type: 'json' };
+import type { AgentProber } from './acp-registry/probe.ts';
+import { registerExternalAgents } from './acp-registry/routes.ts';
+import { AgentRegistry } from './acp-registry/service.ts';
 import { clientErrorHandler } from './client-errors.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
@@ -126,6 +129,8 @@ import { registerHarnessRoutes } from './harness/routes.ts';
 import { HarnessService } from './harness/service.ts';
 import { SkillQualityService } from './harness/skill-quality.ts';
 import { registerSkillQualityRoutes } from './harness/skill-quality-routes.ts';
+import { registerHarnessDiff } from './harness-diff/routes.ts';
+import { HarnessProposals } from './harness-diff/service.ts';
 import { ImageRefusal, ImageStore } from './images.ts';
 import { ImageProfileStore } from './images-generation/profiles.ts';
 import { ImageGenerationService } from './images-generation/service.ts';
@@ -160,6 +165,8 @@ import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/p
 import { PullRequestService } from './pull-requests/service.ts';
 import { PullRequestWatcher } from './pull-requests/watch.ts';
 import { drainRejectedBody } from './rejected-body.ts';
+import { FeatureError, missing, registerSharedConfig } from './repo-config/routes.ts';
+import { SharedConfig } from './repo-config/service.ts';
 import { onceResourceCleanup } from './resource-cleanup.ts';
 import { RandomIdFactory, systemClock, systemTimers } from './runtime.ts';
 import { InputError } from './safe-http.ts';
@@ -200,6 +207,7 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral', 'worktrees');
 }
 export interface ServerOptions {
+  externalAgentProber?: AgentProber;
   workspace: string;
   /** The local AI engine for meeting analysis; the server closes it on shutdown. */
   localIntelligence?: LocalIntelligence;
@@ -262,10 +270,19 @@ export interface LiveModels {
 function routeByMode(
   mock: AgentAdapter,
   live: AgentAdapter | null,
+  externalAgents: AgentRegistry,
   binding?: AcpBinding,
 ): AgentAdapter {
   return {
     start: async (input, host) => {
+      if (input.role.externalAgentId) {
+        externalAgents.admit(input.role, true);
+        throw new FeatureError(
+          403,
+          'CAPABILITY_DENIED',
+          'No runtime adapter is bound to this external agent registration',
+        );
+      }
       if (input.mode === 'mock') {
         if (input.harness) {
           if (!host.simulateHarness) throw new Error('harness simulation is unavailable');
@@ -636,6 +653,9 @@ async function createCorralServer(
   imageGeneration.cleanupOrphans();
   // Bound once the auto start path exists; runs cannot end before the server is ready.
   let sessionQueue: ReturnType<typeof createSessionQueue> | null = null;
+  const now = () => clock.nowIso();
+  const newFeatureId = () => ids.next('artifact');
+  const externalAgents = new AgentRegistry(db, newFeatureId, now, options.externalAgentProber);
   const acpPaths = [...(options.acpReviewer?.snapshotPaths ?? [])];
   const coordinator = new Coordinator({
     onRunEnded: (runId) => {
@@ -682,6 +702,7 @@ async function createCorralServer(
       registry && options.live
         ? options.live.agents(registry, harnesses, workerLeaseDirectory)
         : null,
+      externalAgents,
       options.acpReviewer
         ? {
             ...options.acpReviewer,
@@ -939,6 +960,22 @@ async function createCorralServer(
     return null;
   };
 
+  function externalRoleRefusal(
+    roles: readonly import('@corral/contracts').AgentRole[],
+    requireReady: boolean,
+  ) {
+    try {
+      for (const role of roles) {
+        const agent = externalAgents.admit(role, requireReady);
+        if (agent && requireReady)
+          return 'No runtime adapter is bound to this external agent registration';
+      }
+      return null;
+    } catch (e) {
+      if (e instanceof FeatureError) return e.message;
+      throw e;
+    }
+  }
   app.get('/api/v1/corrals', async () => corrals.list());
   app.post('/api/v1/corrals', async (request, reply) => {
     const body = parse(CreateCorral, request, reply);
@@ -946,6 +983,8 @@ async function createCorralServer(
     if (body.createId !== undefined && body.createId !== body.definition.id) {
       return fail(reply, 'SCHEMA_INVALID', 'createId does not match definition.id');
     }
+    const refusal = externalRoleRefusal(body.definition.roles, false);
+    if (refusal) return fail(reply, 'CAPABILITY_DENIED', refusal);
     const result = await corrals.save({ ...body, expectedDefinitionRevision: null });
     return saveReply(reply, result, true);
   });
@@ -984,6 +1023,8 @@ async function createCorralServer(
     if (body.definition.id !== request.params.corralId) {
       return fail(reply, 'SCHEMA_INVALID', 'definition.id does not match the address');
     }
+    const refusal = externalRoleRefusal(body.definition.roles, false);
+    if (refusal) return fail(reply, 'CAPABILITY_DENIED', refusal);
     const result = await corrals.save({ ...body, expectedDefinitionRevision } as never);
     return saveReply(reply, result, false);
   });
@@ -1054,6 +1095,10 @@ async function createCorralServer(
       corrals.getDefinition(corralId, revision) ?? undefined;
     const compiled = compileDefinition(body.definition, { resolveTeam });
     const runnable = compiled.ok ? planRun(compiled.definition, { resolveTeam }) : null;
+    if (compiled.ok) {
+      const refusal = externalRoleRefusal(compiled.definition.roles, false);
+      if (refusal) return fail(reply, 'CAPABILITY_DENIED', refusal);
+    }
     return {
       diagnostics: compiled.diagnostics,
       runnable: runnable?.ok ?? false,
@@ -1102,6 +1147,42 @@ async function createCorralServer(
     }
   });
 
+  const sharedConfig = new SharedConfig(db, files.projectTools);
+  registerSharedConfig(app, sharedConfig, (id) => {
+    const row = db
+      .prepare(
+        'SELECT b.root_path FROM projects p LEFT JOIN workspace_bindings b ON b.project_id=p.id WHERE p.id=?',
+      )
+      .get(id) as { root_path: string | null } | undefined;
+    if (!row) throw missing('No such project');
+    return row.root_path;
+  });
+  registerExternalAgents(app, externalAgents);
+  registerHarnessDiff(
+    app,
+    new HarnessProposals({
+      db,
+      now,
+      id: newFeatureId,
+      corrals,
+      harness: harnesses,
+      sharedItem: (session, path) => sharedConfig.sessionItem(session, path),
+      worktree: (id) => files.copyOf(id)?.worktree ?? null,
+      assertWritable: (id) => {
+        if (!files.sessionTrusted(id))
+          throw new FeatureError(
+            403,
+            'CAPABILITY_DENIED',
+            'Trust the linked folder before writing a working copy',
+          );
+        if (files.hasUnsafeWorktreeOwner(id))
+          throw new FeatureError(409, 'REVISION_CONFLICT', 'A writer holds this working copy');
+      },
+      run: (id) => store.getRun(id),
+    }),
+    now,
+    (id) => !!db.prepare('SELECT 1 FROM work_sessions WHERE id=?').get(id),
+  );
   registerHarnessRoutes(app, harnesses, files);
   const skillQuality = new SkillQualityService({
     db,
@@ -1649,6 +1730,18 @@ async function createCorralServer(
           message: 'Meeting start commands belong to the meeting service.',
         }),
       });
+    if (!coordinator.hasStartCommand(parsed.data.commandId)) {
+      const definition = corrals.getDefinition(
+        parsed.data.corralId,
+        parsed.data.definitionRevision,
+      );
+      const refusal = definition && externalRoleRefusal(definition.roles, true);
+      if (refusal)
+        return reply.code(403).send({
+          runId: null,
+          receipt: refusedStart(request.body, { code: 'CAPABILITY_DENIED', message: refusal }),
+        });
+    }
     const forkFrom = parsed.data.forkFrom;
     if (forkFrom && 'files' in forkFrom && !coordinator.hasStartCommand(parsed.data.commandId))
       return startStepStartFork(parsed.data, forkFrom, reply);
@@ -3029,6 +3122,9 @@ async function createCorralServer(
       const cancel = () => controller.abort();
       reply.raw.once('close', cancel);
       try {
+        const launch = sharedConfig.scenarioLaunch(session.projectId, body.scenarioId);
+        if (launch && !launch.trusted)
+          return fail(reply, 'CAPABILITY_DENIED', 'Trust this scenario launch before capture');
         return await proofBriefs.capture(
           session.sessionId,
           session.projectId,

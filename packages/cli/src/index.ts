@@ -17,6 +17,7 @@ import {
 } from '@corral/core';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { executeOnce, loadSuite, runSuite, summaryTable } from './exec.ts';
+import { headless } from './headless.ts';
 import { CliError, readInput, readJson } from './input.ts';
 
 const terminal = (p: RunProjection) =>
@@ -147,6 +148,10 @@ export interface CliIO {
 const usage = [
   'Usage:',
   '  corral dev [--demo] [--port <number>] [--workspace <dir>]',
+  '  corral config inspect <dir> [--json]',
+  '  corral verify <dir> (--list | --check <id> --trust-hash <hash>)',
+  '  corral proof <runId> --db <path> [--json]',
+  '  corral eval list <dir> [--json]',
   '  corral validate <file>',
   '  corral run <file> [--input <file> | --text <brief>] [--watch] [--demo] [--port <number>]',
   '  corral inspect <run-id> | corral inspect --archive <file>',
@@ -168,6 +173,10 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       args,
       allowPositionals: true,
       options: {
+        db: { type: 'string' },
+        check: { type: 'string' },
+        list: { type: 'boolean' },
+        'trust-hash': { type: 'string' },
         demo: { type: 'boolean', default: false },
         watch: { type: 'boolean', default: false },
         input: { type: 'string' },
@@ -194,6 +203,11 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       io.write(usage);
       return 0;
     }
+    if (
+      ['proof', 'config', 'verify'].includes(command) ||
+      (command === 'eval' && target === 'list')
+    )
+      return await headless(positionals, values, io);
     if (
       extra ||
       !['dev', 'validate', 'run', 'inspect', 'export', 'local-ai', 'exec', 'eval'].includes(command)

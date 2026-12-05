@@ -3,6 +3,8 @@ import type {
   CheckpointRestorePlan,
   ContentSearch,
   ContentSearchResult,
+  CreateProposal,
+  CreateRegressionEval,
   DeploymentAction,
   DeploymentInspect,
   DeploymentList,
@@ -11,6 +13,8 @@ import type {
   DeploymentView,
   DocumentCommand,
   DocumentOperation,
+  ExternalAgent,
+  ExternalAgentList,
   FileCheckpoint,
   FileDocument,
   FileEditApply,
@@ -36,6 +40,7 @@ import type {
   GitSequenceState,
   GitStatus,
   GitWriteCommand,
+  HarnessProposal,
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
   MeetingContinueRequest,
@@ -56,7 +61,10 @@ import type {
   PullRequestView,
   QueuedMeetingMessage,
   ReasoningCapabilities,
+  RegisterExternalAgent,
+  RegressionEval,
   RestoreCheckpoint,
+  SharedConfigStatus,
   SkillAdoption,
   SkillAdoptRequest,
   SkillEvaluationRequest,
@@ -270,15 +278,16 @@ export interface HttpOptions {
   fetch?: typeof fetch;
 }
 
+type ApiErrorCode = ErrorCode | 'SHARED_CONFIG_READ_ONLY' | 'WORKTREE_REQUIRED' | 'UNKNOWN';
 export class ApiError extends Error {
   readonly status: number;
-  readonly code: ErrorCode | 'UNKNOWN';
+  readonly code: ApiErrorCode;
   readonly retryAfterMs?: number;
   readonly owner?: CommandError['owner'];
 
   constructor(
     status: number,
-    code: ErrorCode | 'UNKNOWN',
+    code: ApiErrorCode,
     message: string,
     options: { retryAfterMs?: number; owner?: CommandError['owner'] } = {},
   ) {
@@ -339,7 +348,7 @@ function retryAfterMs(response: Response): number | undefined {
 async function apiError(response: Response): Promise<ApiError> {
   try {
     const body = (await response.json()) as {
-      error?: { code?: ErrorCode; message?: string; owner?: unknown };
+      error?: { code?: ApiErrorCode; message?: string; owner?: unknown };
       receipt?: { error?: { code?: ErrorCode; message?: string; owner?: unknown } };
     };
     const error = body.error ?? body.receipt?.error;
@@ -2392,6 +2401,106 @@ export interface WorktreeCommandView {
   command: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export class ProjectAutomationApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  private send<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+    return this.http.json(path, {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  }
+  sharedConfig(projectId: string): Promise<SharedConfigStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config`);
+  }
+  trustSharedConfig(projectId: string, expectedHash: string): Promise<SharedConfigStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config/trust`, 'POST', {
+      expectedHash,
+    });
+  }
+  revokeSharedConfig(projectId: string): Promise<SharedConfigStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config/revoke`, 'POST', {});
+  }
+  harnessProposals(sessionId: string): Promise<HarnessProposal[]> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/harness-proposals`);
+  }
+  createHarnessProposal(sessionId: string, input: CreateProposal): Promise<HarnessProposal> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/harness-proposals`, 'POST', input);
+  }
+  editHarnessProposal(
+    sessionId: string,
+    proposalId: string,
+    text: string,
+  ): Promise<HarnessProposal> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/harness-proposals/${encodeURIComponent(proposalId)}`,
+      'PATCH',
+      { text },
+    );
+  }
+  applyHarnessProposal(
+    sessionId: string,
+    proposalId: string,
+    clientRequestId: string,
+  ): Promise<HarnessProposal> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/harness-proposals/${encodeURIComponent(proposalId)}/apply`,
+      'POST',
+      { clientRequestId },
+    );
+  }
+  dismissHarnessProposal(sessionId: string, proposalId: string): Promise<HarnessProposal> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/harness-proposals/${encodeURIComponent(proposalId)}/dismiss`,
+      'POST',
+      {},
+    );
+  }
+  regressionEvals(sessionId: string): Promise<RegressionEval[]> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/regression-evals`);
+  }
+  createRegressionEval(sessionId: string, input: CreateRegressionEval): Promise<RegressionEval> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/regression-evals`, 'POST', input);
+  }
+  externalAgents(): Promise<ExternalAgentList> {
+    return this.send(`/external-agents`);
+  }
+  registerExternalAgent(input: RegisterExternalAgent): Promise<ExternalAgent> {
+    return this.send(`/external-agents`, 'POST', input);
+  }
+  updateExternalAgent(agentId: string, command: string[]): Promise<ExternalAgent> {
+    return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'PATCH', { command });
+  }
+  removeExternalAgent(agentId: string): Promise<{ removed: boolean }> {
+    return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'DELETE');
+  }
+  checkExternalAgent(agentId: string): Promise<ExternalAgent> {
+    return this.send(`/external-agents/${encodeURIComponent(agentId)}/check`, 'POST', {});
+  }
+  sharedScenarioLaunch(
+    projectId: string,
+    scenarioId: string,
+  ): Promise<import('@corral/contracts').SharedScenarioLaunch | null> {
+    return this.send(
+      `/projects/${encodeURIComponent(projectId)}/shared-config/scenarios/${encodeURIComponent(scenarioId)}/launch`,
+    );
+  }
+  setSharedScenarioTrust(
+    projectId: string,
+    scenarioId: string,
+    fingerprint: string,
+    trusted: boolean,
+  ): Promise<import('@corral/contracts').SharedScenarioLaunch> {
+    return this.send(
+      `/projects/${encodeURIComponent(projectId)}/shared-config/scenarios/${encodeURIComponent(scenarioId)}/launch`,
+      'POST',
+      { fingerprint, trusted },
+    );
+  }
 }
 
 /** Folders, working copies, changes and checks on the local server. */

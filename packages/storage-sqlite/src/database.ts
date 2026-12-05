@@ -893,6 +893,31 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     ) STRICT;
     CREATE INDEX IF NOT EXISTS run_public_proof_latest ON run_public_proofs(run_id,id DESC);`,
   },
+  {
+    name: '0058_shared_config_harness_external_agents',
+    sql: `CREATE TABLE IF NOT EXISTS shared_config_trust (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      version_hash TEXT NOT NULL,
+      snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)),
+      PRIMARY KEY(project_id,version_hash)
+    ) STRICT;
+    CREATE TRIGGER IF NOT EXISTS shared_config_snapshot_immutable BEFORE UPDATE ON shared_config_trust
+      BEGIN SELECT RAISE(ABORT,'shared config snapshots are immutable'); END;
+    CREATE TABLE IF NOT EXISTS shared_config_pins (
+      project_id TEXT PRIMARY KEY,
+      version_hash TEXT NOT NULL,
+      FOREIGN KEY(project_id,version_hash) REFERENCES shared_config_trust(project_id,version_hash) ON DELETE CASCADE
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS harness_proposals (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      proposal_id TEXT NOT NULL,
+      document_json TEXT NOT NULL CHECK(json_valid(document_json)),
+      PRIMARY KEY(session_id,proposal_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS external_agents (
+      agent_id TEXT PRIMARY KEY, agent_json TEXT NOT NULL CHECK(json_valid(agent_json))
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */
