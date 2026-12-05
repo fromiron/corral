@@ -1636,6 +1636,12 @@ function ExecutionIdentity({
  * The run options of a run's steps (docs/specs/features/fork-and-breakpoints.md): breakpoints on
  * scheduled Agents and Decisions while it runs, a fork from a top-level step once it has ended.
  */
+function viewedPlace() {
+  const { pathname, search } = globalThis.location;
+  const at = new URLSearchParams(search);
+  return [pathname, at.get('panel'), at.get('run'), at.get('settings')].join('\n');
+}
+
 function useStepRunOptions(
   session: RunSessionStore,
   definition: CorralDefinition,
@@ -1686,6 +1692,7 @@ function useStepRunOptions(
   };
   const fork = async (nodeId: string, files?: 'step_start') => {
     if (!corralId || !projection) return;
+    const asked = viewedPlace();
     setBusy(true);
     setError(null);
     try {
@@ -1717,7 +1724,6 @@ function useStepRunOptions(
             ? { ...base, definition: record.definition }
             : { ...base, corralId, definitionRevision: record.definitionRevision },
         );
-      const asked = globalThis.location.pathname;
       let started = await start();
       const copyBeingSetUp = () =>
         !started.runId &&
@@ -1732,7 +1738,7 @@ function useStepRunOptions(
       else heldCommands.current.delete(held);
       const { runId, receipt, sessionId: branch } = started;
       if (!runId) throw new Error(receipt.error?.message ?? receipt.status);
-      if (globalThis.location.pathname !== asked) return;
+      if (viewedPlace() !== asked) return;
       if (branch)
         void navigate({
           to: '/sessions/$sessionId',

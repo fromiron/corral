@@ -2233,14 +2233,44 @@ it('forks with the files a step began with into a branch conversation, and goes 
   expect(container.textContent).not.toContain(messages.RunPage.forkSetup);
 
   // Gone elsewhere while the copy was set up: the run still starts, the screen stays.
+  const here = globalThis.location.pathname + globalThis.location.search;
+  for (const elsewhere of ['/elsewhere', `${globalThis.location.pathname}?panel=files`]) {
+    routed.mockClear();
+    const away = vi
+      .fn()
+      .mockResolvedValueOnce(settingUp)
+      .mockResolvedValueOnce({ runId: 'run_away', sessionId: 'session_branch', receipt: {} });
+    transport.startRun = away;
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const rows = await forkRows(
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+          (button) => button.textContent === 'Run again from here',
+        ),
+      );
+      await act(async () => rowNamed(rows, messages.RunPage.forkThen.label)?.click());
+      globalThis.history.pushState({}, '', elsewhere);
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+    } finally {
+      vi.useRealTimers();
+      globalThis.history.pushState({}, '', here);
+    }
+    expect(away).toHaveBeenCalledTimes(2);
+    expect(routed).not.toHaveBeenCalled();
+  }
+
+  // Settings opened over the run while its record was still being read: the dialog stays.
   routed.mockClear();
-  const away = vi
+  const listed = transport.listRuns as () => Promise<unknown[]>;
+  let release = () => {};
+  transport.listRuns = () =>
+    new Promise((resolve) => {
+      release = () => void listed().then(resolve);
+    });
+  const direct = vi
     .fn()
-    .mockResolvedValueOnce(settingUp)
-    .mockResolvedValueOnce({ runId: 'run_away', sessionId: 'session_branch', receipt: {} });
-  transport.startRun = away;
-  const here = globalThis.location.pathname;
-  vi.useFakeTimers({ toFake: ['setTimeout'] });
+    .mockResolvedValue({ runId: 'run_direct', sessionId: 'session_branch', receipt: {} });
+  transport.startRun = direct;
   try {
     const rows = await forkRows(
       [...container.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -2248,13 +2278,13 @@ it('forks with the files a step began with into a branch conversation, and goes 
       ),
     );
     await act(async () => rowNamed(rows, messages.RunPage.forkThen.label)?.click());
-    globalThis.history.pushState({}, '', '/elsewhere');
-    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    globalThis.history.pushState({}, '', `${globalThis.location.pathname}?settings=general`);
+    await act(async () => release());
+    await vi.waitFor(() => expect(direct).toHaveBeenCalledTimes(1));
   } finally {
-    vi.useRealTimers();
+    transport.listRuns = listed;
     globalThis.history.pushState({}, '', here);
   }
-  expect(away).toHaveBeenCalledTimes(2);
   expect(routed).not.toHaveBeenCalled();
 });
 
