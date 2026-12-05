@@ -1,6 +1,7 @@
 import type { ProofProvenance } from '@corral/contracts';
 import { type ReactNode, useId, useState } from 'react';
 import { Button } from '../../components/ui/button.tsx';
+import { fontWeights } from '../../lib/font-weight.ts';
 import type { VisualBlockLabels } from './labels.ts';
 import { ProvenanceBadge, UnavailableNotice } from './Provenance.tsx';
 import { CHART_HEIGHT } from './series.ts';
@@ -66,7 +67,11 @@ export function ChartFrame({
   return (
     <section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-2 fill-group p-3">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <h3 id={titleId} className="min-w-0 flex-1 truncate font-medium text-subtitle">
+        <h3
+          id={titleId}
+          className="min-w-0 flex-1 truncate text-subtitle"
+          style={{ fontVariationSettings: fontWeights.semibold }}
+        >
           {title}
         </h3>
         {unavailable ? null : <ProvenanceBadge provenance={provenance} labels={labels} />}

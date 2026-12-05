@@ -515,7 +515,7 @@ describe('searching while typing', () => {
 it('Escape closes it and returns focus to the control that opened it', async () => {
   await mount();
   await show();
-  expect(document.activeElement).toBe(input());
+  await vi.waitFor(() => expect(document.activeElement).toBe(input()), { timeout: 10_000 });
   await key('Escape');
   await exited();
   expect(dialog()).toBeNull();

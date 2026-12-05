@@ -1,7 +1,14 @@
 import type { DataChartBlock, MetricCompareBlock, ProofProvenance } from '@corral/contracts';
 import type { VisualBlockLabels } from './labels.ts';
 
-export const MAX_SERIES = 5;
+const SERIES_COLORS = [
+  'var(--chart-1)',
+  'var(--chart-2)',
+  'var(--chart-3)',
+  'var(--chart-4)',
+  'var(--chart-5)',
+] as const;
+export const MAX_SERIES = SERIES_COLORS.length;
 export const CHART_HEIGHT = 240;
 export const DIAGRAM_MAX_HEIGHT = 360;
 export const SHOWN_BLOCKS = 3;
@@ -12,7 +19,7 @@ type Series = DataChartBlock['series'];
 type Metric = MetricCompareBlock['metrics'][number];
 
 export const seriesKey = (index: number) => `s${index}`;
-export const seriesColor = (index: number) => `var(--chart-${(index % MAX_SERIES) + 1})`;
+export const seriesColor = (index: number): string => SERIES_COLORS[index % MAX_SERIES] as string;
 
 export function chartItems(series: Series): string[] {
   const items = new Set<string>();

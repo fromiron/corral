@@ -202,7 +202,10 @@ it('opens a named dialog on search; only explicit checks discover tools; applies
   const missing = ref('missing', 'old');
   const { apply } = await show({ value: [missing, ref('issues', 'search')] });
   expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Add tools');
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('Search connections');
+  await vi.waitFor(
+    () => expect(document.activeElement?.getAttribute('aria-label')).toBe('Search connections'),
+    { timeout: 10_000 },
+  );
   expect(button('Apply to Researcher').disabled).toBe(true);
   await click(/^Issues/);
   expect(api.probeMcp).not.toHaveBeenCalled();

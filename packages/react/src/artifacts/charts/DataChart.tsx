@@ -24,6 +24,7 @@ import {
   TableRow,
 } from '../../components/ui/table.tsx';
 import { Elevated } from '../../lib/elevated.tsx';
+import { fontWeights } from '../../lib/font-weight.ts';
 import { ChartFrame } from './ChartFrame.tsx';
 import { type VisualBlockLabels, visualBlockLabels } from './labels.ts';
 import {
@@ -132,7 +133,9 @@ export function ChartTooltip({ active, payload, label }: Partial<TooltipContentP
   if (!active || !payload?.length) return null;
   return (
     <Elevated offset={2} className="flex min-w-32 flex-col gap-1 rounded-xl px-3 py-2 text-caption">
-      <p className="font-medium text-foreground">{label}</p>
+      <p className="text-foreground" style={{ fontVariationSettings: fontWeights.semibold }}>
+        {label}
+      </p>
       {payload.map((entry) => (
         <p key={String(entry.dataKey)} className="flex items-center gap-2">
           <span
