@@ -2995,7 +2995,8 @@
       "references": "참조",
       "images": "이미지",
       "attachments": "텍스트 첨부",
-      "scope": "검사 범위"
+      "scope": "검사 범위",
+      "worktree": "워크트리"
     },
     "teamLabel": "코랄",
     "teamNone": "코랄 없음",
@@ -3008,6 +3009,22 @@
     "teamUseRolesHint": "어시스턴트가 이끌며 역할을 불러 씁니다",
     "teamUseFlow": "흐름",
     "teamUseFlowHint": "코랄이 정한 순서·회차·판정대로 실행합니다",
+    "workPlace": {
+      "label": "실행이 일하는 곳",
+      "worktree": "워크트리",
+      "worktreeHint": "보낼 때 워크트리를 만듭니다. 프로젝트 원본 폴더는 그대로입니다.",
+      "setup": "준비 명령을 먼저 실행합니다",
+      "lastTime": "지난번 {duration}",
+      "needsRepo": "신뢰한 Git 저장소가 필요합니다.",
+      "direct": "읽기 전용",
+      "making": "워크트리 만드는 중…",
+      "openOutput": "출력 보기",
+      "tryAgain": "다시 시도",
+      "sendReadOnly": "읽기 전용으로 보내기",
+      "createFailed": "워크트리를 만들지 못했습니다: {message}",
+      "setupFailed": "{reason, select, command_failed {준비 명령이 실패했습니다(종료 코드 {code}).} command_timeout {준비 명령이 30분을 넘겼습니다.} stopped {준비를 멈췄습니다.} trust_revoked {신뢰를 꺼서 준비가 멈췄습니다.} launch_failed {준비 명령을 시작하지 못했습니다.} other {준비가 끝나지 않았습니다.}}",
+      "removeFailed": "워크트리를 지우지 못했습니다: {message}"
+    },
     "attachmentHash": "내용 해시 (SHA-256)",
     "sendAs": {
       "new": "보내기",

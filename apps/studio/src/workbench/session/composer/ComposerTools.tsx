@@ -3,6 +3,7 @@ import type { CorralSummary, SessionIntent } from '@corral/core';
 
 import {
   Button,
+  formatClock,
   Menu,
   MenuItem,
   MenuPopup,
@@ -20,9 +21,7 @@ import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { FOLD_CHIP, FOLD_MARK } from '../../chipFold.ts';
 import { PermissionModePicker } from '../../PermissionModePicker.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
-import { type FolderAccess, FolderAccessNotice } from '../../WorkFolderNotice.tsx';
-
-// The composer's tool row choices: the team, the model and reasoning, and the permission mode.
+import { FolderAccessNotice, type FolderState } from '../../WorkFolderNotice.tsx';
 
 /** The kit home's start suggestions: a saved team picks the team chip, never a prompt. */
 export function StartSuggestions({
@@ -124,20 +123,85 @@ export function AttachMenu({
   );
 }
 
+export type WorkPlace = 'worktree' | 'direct';
+
+export function WorkPlaceChoice({
+  value,
+  git,
+  setup,
+  disabled,
+  onChange,
+}: {
+  value: WorkPlace;
+  git: boolean;
+  setup: FolderState['setup'];
+  disabled: boolean;
+  onChange: (value: WorkPlace) => void;
+}) {
+  const t = useTranslations('Sessions');
+  const tc = useTranslations('Composer');
+  const setupNote = !setup
+    ? null
+    : setup.lastMs === null
+      ? tc('workPlace.setup')
+      : `${tc('workPlace.setup')} · ${tc('workPlace.lastTime', { duration: formatClock(setup.lastMs) })}`;
+  return (
+    <Select
+      variant="chip"
+      label={tc('workPlace.label')}
+      value={git ? value : 'direct'}
+      disabled={disabled}
+      onValueChange={onChange}
+      options={[
+        {
+          value: 'worktree',
+          label: tc('workPlace.worktree'),
+          disabled: !git,
+          hint: git ? (
+            <>
+              <span className="block">{tc('workPlace.worktreeHint')}</span>
+              {setupNote ? <span className="block">{setupNote}</span> : null}
+            </>
+          ) : (
+            tc('workPlace.needsRepo')
+          ),
+        },
+        { value: 'direct', label: tc('workPlace.direct'), hint: t('agentDirect') },
+      ]}
+    />
+  );
+}
+
 /** Whether the agent can work with files, or the entry to set up a work folder. */
 export function WorkFolderEntry({
-  access,
+  folder,
+  place,
+  placeDisabled,
+  onPlace,
   onAction,
   onWorkFolder,
 }: {
-  access: FolderAccess;
+  folder: FolderState;
+  place: WorkPlace;
+  placeDisabled: boolean;
+  onPlace: (value: WorkPlace) => void;
   onAction: (() => void) | undefined;
   onWorkFolder: (() => void) | undefined;
 }) {
   const td = useTranslations('Desktop');
-  if (access !== 'unknown') return <FolderAccessNotice access={access} onAction={onAction} />;
+  if (folder.access === 'direct')
+    return (
+      <WorkPlaceChoice
+        value={place}
+        git={folder.git}
+        setup={folder.setup}
+        disabled={placeDisabled}
+        onChange={onPlace}
+      />
+    );
+  if (folder.access !== 'unknown')
+    return <FolderAccessNotice access={folder.access} onAction={onAction} />;
   if (!onWorkFolder) return null;
-  // The kit home's "work in a folder" entry, while the project has none.
   return (
     <Tooltip content={td('workFolder')}>
       <Button
@@ -223,7 +287,6 @@ export function TeamChoice({
         onValueChange={(value) => {
           const choice = String(value);
           if (choice === 'manage')
-            // The library's teams for this project, coming back to this session.
             void navigate({
               to: '/library/teams',
               search: {
@@ -239,7 +302,6 @@ export function TeamChoice({
         }}
         options={[
           { value: 'none', label: tc('teamNone'), hint: tc('teamNoneHint') },
-          // Corral: the automatic team first, then each saved Corral.
           {
             value: 'auto',
             label: tc('teamAuto'),
@@ -251,7 +313,6 @@ export function TeamChoice({
             label: corral.name,
             hint: `r${corral.definitionRevision} · ${tc('teamCorralHint')}`,
           })),
-          // Creating or editing a Corral happens in the library.
           { value: 'manage', label: tc('manageCorrals') },
         ]}
       />

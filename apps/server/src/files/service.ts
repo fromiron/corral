@@ -210,6 +210,7 @@ export interface BindingView {
   verifyCommands: VerifyCommand[];
   setupCommand: string | null;
   setupRevision: number;
+  lastSetupMs: number | null;
   status: { branch: string | null; head: string | null; changed: number } | null;
   /** The folder is no longer where it was linked. */
   missing: boolean;
@@ -759,6 +760,7 @@ export class WorkspaceService implements FileTools {
       verifyCommands: this.projectTools.latest(projectId)?.checks ?? [],
       setupCommand: row.setup_command,
       setupRevision: row.setup_revision,
+      lastSetupMs: this.setups.lastDuration(row.id, row.setup_command),
       status,
       missing,
     };

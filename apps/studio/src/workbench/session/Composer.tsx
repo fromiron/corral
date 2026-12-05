@@ -5,7 +5,13 @@ import {
   TEXT_ATTACHMENT_MAX_COUNT,
   textAttachmentKey,
 } from '@corral/contracts';
-import type { CorralSummary, RunSummary, SessionEntry, WorkSession } from '@corral/core';
+import type {
+  CorralSummary,
+  RunSummary,
+  SessionEntry,
+  SessionIntent,
+  WorkSession,
+} from '@corral/core';
 import { useCancelConfirmation } from '@corral/react';
 import { useRouter } from '@tanstack/react-router';
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
@@ -27,11 +33,12 @@ import { usePreferences } from '../preferences.ts';
 import { clearSentComposerDraft, readComposerDraft } from '../sessionDraft.ts';
 import { useMentionSearch } from '../useMentionSearch.ts';
 import { useModelProfiles, useTeamRoles } from '../useModels.ts';
-import type { FolderAccess } from '../WorkFolderNotice.tsx';
+import { type FolderState, UNKNOWN_FOLDER } from '../WorkFolderNotice.tsx';
 import { ComposerActivity } from './ComposerActivity.tsx';
 import { ComposerQueue } from './ComposerQueue.tsx';
 import { ComposerHeader, ComposerStatus, PreRun } from './ComposerStatus.tsx';
 import { AdvisorControl, openAdvisorControl } from './composer/AdvisorControl.tsx';
+import { AdmissionFailed, useWorktreeAdmission } from './composer/admission.tsx';
 import { composerAvailability } from './composer/availability.ts';
 import {
   ComposerCard,
@@ -49,6 +56,7 @@ import {
   TeamChoice,
   TeamUse,
   WorkFolderEntry,
+  type WorkPlace,
 } from './composer/ComposerTools.tsx';
 import {
   autoCompaction,
@@ -111,7 +119,7 @@ function SessionComposer({
   conversationInoperable = false,
   home = false,
   onWorkFolder,
-  folderAccess = 'unknown',
+  folder = UNKNOWN_FOLDER,
   onFolderAction,
 }: {
   session: WorkSession;
@@ -140,7 +148,7 @@ function SessionComposer({
   /** Opens file-work setup; given while the project has no work folder yet. */
   onWorkFolder?: () => void;
   /** Whether this session's agent can read and change files. Unknown hides the notice. */
-  folderAccess?: FolderAccess;
+  folder?: FolderState;
   /** The one next step, when the notice has one: link, trust, or check the folder. */
   onFolderAction?: () => void;
 }) {
@@ -227,6 +235,11 @@ function SessionComposer({
     'roles',
   );
   const teamFlow = Boolean(team) && teamUse === 'flow';
+  const [workPlace, setWorkPlace] = useRemembered<WorkPlace>(
+    `corral:work-place:${session.sessionId}`,
+    'worktree',
+  );
+  const admission = useWorktreeAdmission(session.sessionId, mounted);
   const roles = useTeamRoles(team);
   const input = useRef<HTMLTextAreaElement>(null);
   const connectModel = useRef<HTMLButtonElement>(null);
@@ -267,6 +280,11 @@ function SessionComposer({
   const going = ended ? null : ownActive;
   const waitingOn = ended && active?.runId === ownActive?.runId ? null : active;
   const throughRunId = (ended ? ownActive?.runId : lastEnded?.runId) ?? null;
+  const worktreeChosen = folder.access === 'direct' && folder.git && workPlace === 'worktree';
+  const admits = (sendIntent: SessionIntent) =>
+    !going &&
+    (sendIntent === 'next' || sendIntent === 'queue') &&
+    (worktreeChosen || admission.failure !== null);
   const draft = useComposerDraft({
     session,
     team,
@@ -324,6 +342,10 @@ function SessionComposer({
   const { notReady, autoBlocked, autoProfile, reasoningBlocked, ...availability } =
     availableFor(intent);
   const { liveUnavailable, savedRequestUnavailable, unavailable, heldForNew } = availability;
+  const held = [
+    ...heldForNew,
+    ...(going && worktreeChosen && text.trim() ? (['worktree'] as const) : []),
+  ];
 
   const refusalText = useTranslations('Refusal');
   const startDeps = {
@@ -352,7 +374,7 @@ function SessionComposer({
   // A refused or lost send is tried again the way it was sent.
   const lastPick = useRef<{ role: SendKeyRole } | { choice: SendChoice }>({ role: 'send' });
   /** Sends as a key, or a choice in the send menu, says (features/composer-flow.md "전송"). */
-  const send = async (pick: { role: SendKeyRole } | { choice: SendChoice }) => {
+  const send = async (pick: { role: SendKeyRole } | { choice: SendChoice }, readOnly = false) => {
     const typed = valueCommand(text, slashCommands);
     if (typed) {
       onText('');
@@ -363,7 +385,7 @@ function SessionComposer({
     const how = 'role' in pick ? forKey(pick.role) : forChoice(pick.choice);
     const explicitQueue = 'role' in pick ? pick.role === 'queue' : pick.choice === 'queue';
     const now = availableFor(how.intent, explicitQueue);
-    if (!body || busy || autoSaving.current || now.unavailable) {
+    if (!body || busy || admission.busy || autoSaving.current || now.unavailable) {
       if (body && (now.autoBlocked || now.notReady.length)) connectModel.current?.focus();
       return;
     }
@@ -376,6 +398,14 @@ function SessionComposer({
     lastPick.current = pick;
     setLowered(false);
     const revision = draft.submit();
+    if (readOnly || admits(how.intent)) {
+      setBusy(true);
+      const ready = readOnly ? await admission.dropCopy() : await admission.admit();
+      if (!mounted.current) return;
+      setBusy(false);
+      if (!ready) return;
+      if (readOnly) setWorkPlace('direct');
+    }
     const outcome = await sendRequest(
       {
         ...startDeps,
@@ -417,7 +447,7 @@ function SessionComposer({
     sendDeps: () => ({ ...startDeps, team, ownActive, runMode }),
     how: (role) => forKey(role),
     unavailable: (sendIntent, explicitQueue) =>
-      Boolean(availableFor(sendIntent, explicitQueue).unavailable),
+      Boolean(availableFor(sendIntent, explicitQueue).unavailable) || admits(sendIntent),
     steerTarget: () => steerTarget,
     permissionMode: () => permissionMode,
     advisorConfirmed: async () => !advisorUnknown || (await recheckAdvisor()),
@@ -664,35 +694,46 @@ function SessionComposer({
         },
       }}
       notices={
-        <ComposerNotices
-          sessionId={session.sessionId}
-          intent={intent}
-          blocked={blocked}
-          onChooseIntent={(value) => {
-            chooseIntent(value);
-            input.current?.focus();
-          }}
-          notReady={notReady}
-          autoBlockedModel={autoBlocked ? (autoProfile?.label ?? autoChoice.modelProfile) : null}
-          connectRef={connectModel}
-          missingTeam={missingTeam}
-          refusal={refusal}
-          onRetry={() => void send(lastPick.current)}
-          onAdvisor={openAdvisorControl}
-          missingChipCount={missingChips.length}
-          chips={chips}
-          missing={missing}
-          onRemoveChip={(item) => {
-            write(removeMention(text, item, chips));
-            setPicked((list) => list.filter((x) => x.id !== item.id));
-          }}
-          draft={draft}
-          imageFiles={imageFiles}
-          textFiles={textFiles}
-          busy={busy}
-          destinationId={destinationId}
-          destination={destination}
-        />
+        <>
+          {admission.failure ? (
+            <AdmissionFailed
+              failure={admission.failure}
+              disabled={busy}
+              onOutput={admission.openOutput}
+              onRetry={() => void send(lastPick.current)}
+              onReadOnly={() => void send(lastPick.current, true)}
+            />
+          ) : null}
+          <ComposerNotices
+            sessionId={session.sessionId}
+            intent={intent}
+            blocked={blocked}
+            onChooseIntent={(value) => {
+              chooseIntent(value);
+              input.current?.focus();
+            }}
+            notReady={notReady}
+            autoBlockedModel={autoBlocked ? (autoProfile?.label ?? autoChoice.modelProfile) : null}
+            connectRef={connectModel}
+            missingTeam={missingTeam}
+            refusal={refusal}
+            onRetry={() => void send(lastPick.current)}
+            onAdvisor={openAdvisorControl}
+            missingChipCount={missingChips.length}
+            chips={chips}
+            missing={missing}
+            onRemoveChip={(item) => {
+              write(removeMention(text, item, chips));
+              setPicked((list) => list.filter((x) => x.id !== item.id));
+            }}
+            draft={draft}
+            imageFiles={imageFiles}
+            textFiles={textFiles}
+            busy={busy}
+            destinationId={destinationId}
+            destination={destination}
+          />
+        </>
       }
       attach={
         <AttachMenu
@@ -707,7 +748,13 @@ function SessionComposer({
       }
       beforeTarget={
         <WorkFolderEntry
-          access={folderAccess}
+          folder={folder}
+          place={going ? 'direct' : workPlace}
+          placeDisabled={busy || Boolean(going)}
+          onPlace={(value) => {
+            setWorkPlace(value);
+            admission.clear();
+          }}
           onAction={onFolderAction}
           onWorkFolder={onWorkFolder}
         />
@@ -769,6 +816,7 @@ function SessionComposer({
           onViewRun={onViewRun}
           {...(revealRun ? { revealRun } : {})}
           notice={commandFailed?.text ?? null}
+          line={going ? null : admission.line}
           request={
             ownActive
               ? session.entries.find((entry) => entry.runId === ownActive.runId)?.text.slice(0, 80)
@@ -785,14 +833,15 @@ function SessionComposer({
             className="flex min-w-0 flex-nowrap items-center gap-1 px-1.5 empty:hidden"
           >
             <ComposerHeader choosingAuto={choosingAuto} onCancelAuto={cancelAuto} />
-            {heldForNew.length ? (
+            {held.length ? (
               <span role="status" className="min-w-0 truncate px-2 text-caption text-warning">
                 {tc('heldForNew', {
-                  items: format.list(heldForNew.map((item) => tc(`held.${item}`))),
+                  items: format.list(held.map((item) => tc(`held.${item}`))),
                 })}
               </span>
             ) : null}
           </div>
+          {admission.output}
           <PreRun session={session} team={team} isAuto={isAuto} runMode={runMode} intent={intent} />
           <ComposerQueue
             queued={queued}
@@ -809,6 +858,7 @@ function SessionComposer({
         </>
       }
       stop={stop}
+      pending={admission.busy}
     />
   );
   return (

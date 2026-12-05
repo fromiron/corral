@@ -31,7 +31,7 @@ function Row({
   revision: string;
   onAction(): void;
 }) {
-  const access = useFolderAccess(sessionId, projectId, revision);
+  const { access } = useFolderAccess(sessionId, projectId, revision);
   return <FolderAccessNotice access={access} onAction={onAction} />;
 }
 

@@ -125,11 +125,12 @@ export function WorkTab({
   // Nothing asked and nothing run: the conversation is the kit home composition.
   const home = session.entries.length === 0 && loose.length === 0;
   const [sent, setSent] = useState(0);
-  const folderAccess = useFolderAccess(
+  const folder = useFolderAccess(
     session.sessionId,
     session.projectId,
     runs.map((run) => `${run.runId}:${run.status}`).join(','),
   );
+  const folderAccess = folder.access;
   const folderAction =
     folderAccess === 'unlinked' || folderAccess === 'untrusted' || folderAccess === 'missing';
   const rowOf = (runId: string) => runRow(session.entries, loose, runId);
@@ -287,7 +288,7 @@ export function WorkTab({
               reference={reference}
               onReferenceUsed={onReferenceUsed}
               home={home}
-              folderAccess={folderAccess}
+              folder={folder}
               {...(folderAction
                 ? { onFolderAction: () => onPanel('changes') }
                 : folderAccess === 'unknown' && home && workspaces && binding === null

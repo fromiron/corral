@@ -2200,6 +2200,7 @@ export interface WorkspaceBindingView {
   verifyCommands: VerifyCommand[];
   setupCommand: string | null;
   setupRevision: number;
+  lastSetupMs: number | null;
   status: { branch: string | null; head: string | null; changed: number } | null;
   missing: boolean;
 }

@@ -2995,7 +2995,8 @@
       "references": "references",
       "images": "images",
       "attachments": "text attachments",
-      "scope": "check scope"
+      "scope": "check scope",
+      "worktree": "worktree"
     },
     "teamLabel": "Corral",
     "teamNone": "No Corral",
@@ -3008,6 +3009,22 @@
     "teamUseRolesHint": "The assistant leads and calls on the roles",
     "teamUseFlow": "Flow",
     "teamUseFlowHint": "Runs the Corral's own order, rounds and verdicts",
+    "workPlace": {
+      "label": "Where the run works",
+      "worktree": "Worktree",
+      "worktreeHint": "Makes a worktree when you send. The project source folder stays untouched.",
+      "setup": "Runs the setup command first",
+      "lastTime": "last time {duration}",
+      "needsRepo": "Needs a trusted Git repository.",
+      "direct": "Read only",
+      "making": "Making the worktree…",
+      "openOutput": "Open output",
+      "tryAgain": "Try again",
+      "sendReadOnly": "Send read only",
+      "createFailed": "Couldn't make the worktree: {message}",
+      "setupFailed": "{reason, select, command_failed {The setup command failed (exit {code}).} command_timeout {The setup command ran past 30 minutes.} stopped {Setup was stopped.} trust_revoked {Setup stopped when trust was turned off.} launch_failed {The setup command could not start.} other {Setup did not finish.}}",
+      "removeFailed": "Couldn't take away the worktree: {message}"
+    },
     "attachmentHash": "Content hash (SHA-256)",
     "sendAs": {
       "new": "Send",

@@ -14,6 +14,7 @@ import { appendComposerAttachment, beginAttachmentCapture } from '../context/bri
 import { changePreferences } from '../preferences.ts';
 import { editRequest } from '../RefusalHelp.tsx';
 import { readComposerDraft, writeComposerDraft } from '../sessionDraft.ts';
+import type { FolderState } from '../WorkFolderNotice.tsx';
 import { Composer } from './Composer.tsx';
 import { menuSends } from './composer/SendControls.tsx';
 
@@ -147,7 +148,7 @@ async function mount({
   sendKey,
   mode = 'server',
   runState = {},
-  folderAccess,
+  folder,
   workspaces = null,
   models = null,
 }: {
@@ -159,7 +160,7 @@ async function mount({
   mode?: 'server' | 'browser';
   /** The run's record as the store holds it at first. */
   runState?: Partial<RunState>;
-  folderAccess?: 'copy' | 'unlinked';
+  folder?: FolderState;
   /** The server's files and images; none in a browser demo. */
   workspaces?: Record<string, unknown> | null;
   /** The server's model settings; none unless a test reads them. */
@@ -278,7 +279,7 @@ async function mount({
             onChange={() => {}}
             reference={null}
             onReferenceUsed={() => {}}
-            {...(folderAccess ? { folderAccess } : {})}
+            {...(folder ? { folder } : {})}
           />
         </IntlProvider>,
       ),
@@ -1811,7 +1812,7 @@ describe('what a next request carries', () => {
 });
 
 it('the tool line keeps the folder notice before where a send goes, and Send after it', async () => {
-  const f = await mount({ folderAccess: 'copy' });
+  const f = await mount({ folder: { access: 'copy', git: true, setup: null } });
   // Written, so Send holds its place (while a run goes and nothing is written, Stop does).
   await f.type('Look at session.ts');
   const line = [
@@ -2283,4 +2284,262 @@ it('keeps the text and takes the focus to Connect a model when a send has no con
   expect(startAuto).not.toHaveBeenCalled();
   expect(container.querySelector('textarea')?.value).toBe('Fix the login bug');
   expect(document.activeElement?.textContent).toBe(messages.Composer.models.connect);
+});
+
+describe('where the run works', () => {
+  const repo: FolderState = { access: 'direct', git: true, setup: null };
+  const placeChip = (container: HTMLElement) =>
+    container.querySelector<HTMLButtonElement>(
+      `[aria-label="${messages.Composer.workPlace.label}"]`,
+    );
+  const copy = (setup: Record<string, unknown> | null = null) => ({
+    sessionId: 'session',
+    bindingId: 'binding',
+    copyGeneration: 4,
+    baseCommit: 'a'.repeat(40),
+    createdAt: '2026-11-13T00:00:00Z',
+    removedAt: null,
+    reviewed: false,
+    missing: false,
+    setup,
+  });
+  const setupOf = (state: string, extra: Record<string, unknown> = {}) => ({
+    operationId: 'setup_first',
+    state,
+    reason: null,
+    exitCode: null,
+    startedAt: '2026-11-13T00:00:00Z',
+    endedAt: state === 'running' ? null : '2026-11-13T00:01:00Z',
+    ...extra,
+  });
+  const failedSetup = setupOf('failed', { reason: 'command_failed', exitCode: 2 });
+  const banner = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>('[role="alert"]')].find((node) =>
+      node.querySelector('button'),
+    );
+  const action = (container: HTMLElement, label: string) =>
+    [...(banner(container)?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+      (node) => node.textContent === label,
+    );
+  const openChoice = async (container: HTMLElement) => {
+    await act(async () => placeChip(container)?.click());
+    await vi.waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull());
+    return [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  };
+  const DRAFT = {
+    text: 'Fix the login bug',
+    intent: null,
+    target: null,
+    targetLabel: null,
+    references: [],
+    attachments: [createTextAttachment('notes.md', 'text/markdown', 'notes')],
+    permissionMode: 'accept_edits' as const,
+  };
+
+  it('a trusted Git repository works in a worktree by default: it is made before the run starts', async () => {
+    const order: string[] = [];
+    const workspaces = {
+      worktree: vi.fn(async () => null),
+      createWorktree: vi.fn(async () => {
+        order.push('worktree');
+        return copy();
+      }),
+    };
+    const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
+    f.startAuto.mockImplementation(async () => {
+      order.push('run');
+      return { runId: 'run_new', receipt: { commandId: 'x', accepted: true }, autoRoute: null };
+    });
+    expect(placeChip(f.container)?.textContent).toContain(messages.Composer.workPlace.worktree);
+    expect(f.container.querySelector('[data-testid="folder-access"]')).toBeNull();
+    await f.type('Fix the login bug');
+    await f.press();
+    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    expect(workspaces.createWorktree).toHaveBeenCalledExactlyOnceWith('session');
+    expect(order).toEqual(['worktree', 'run']);
+  });
+
+  it('a folder that is not a Git repository works read only, its worktree choice off with why', async () => {
+    const workspaces = { worktree: vi.fn(async () => null), createWorktree: vi.fn() };
+    const f = await mount({
+      active: null,
+      executions: {},
+      folder: { access: 'direct', git: false, setup: null },
+      workspaces,
+    });
+    expect(placeChip(f.container)?.textContent).toContain(messages.Composer.workPlace.direct);
+    const options = await openChoice(f.container);
+    const worktree = options.find((node) =>
+      node.textContent?.startsWith(messages.Composer.workPlace.worktree),
+    );
+    expect(worktree?.textContent).toContain(messages.Composer.workPlace.needsRepo);
+    expect(worktree?.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    await f.type('Read the README');
+    await f.press();
+    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    expect(workspaces.createWorktree).not.toHaveBeenCalled();
+  });
+
+  it('a worktree that cannot be made sends nothing and keeps the draft; only Send read only goes read only', async () => {
+    writeComposerDraft('session', DRAFT);
+    const workspaces = {
+      worktree: vi.fn(async () => null),
+      createWorktree: vi.fn(async () => {
+        throw new Error('the repository does not contain the requested commit');
+      }),
+    };
+    const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
+    await f.press();
+    await vi.waitFor(() => expect(banner(f.container)).toBeDefined());
+    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(f.box().value).toBe(DRAFT.text);
+    expect(readComposerDraft('session')).toMatchObject({
+      text: DRAFT.text,
+      attachments: DRAFT.attachments,
+      permissionMode: 'accept_edits',
+    });
+    expect(banner(f.container)?.textContent).toContain(
+      'the repository does not contain the requested commit',
+    );
+    expect(action(f.container, messages.Composer.workPlace.openOutput)).toBeUndefined();
+    expect(action(f.container, messages.Composer.workPlace.tryAgain)).toBeDefined();
+    expect(placeChip(f.container)?.textContent).toContain(messages.Composer.workPlace.worktree);
+
+    await act(async () => action(f.container, messages.Composer.workPlace.sendReadOnly)?.click());
+    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
+      brief: DRAFT.text,
+      permissionMode: 'accept_edits',
+      references: DRAFT.attachments,
+    });
+    expect(workspaces.createWorktree).toHaveBeenCalledOnce();
+    expect(banner(f.container)).toBeUndefined();
+    expect(placeChip(f.container)?.textContent).toContain(messages.Composer.workPlace.direct);
+  });
+
+  it('says the setup on the activity line, and a failed setup keeps the request with its output and a retry', async () => {
+    writeComposerDraft('session', DRAFT);
+    let made = false;
+    const reads: unknown[] = [copy(failedSetup)];
+    const workspaces = {
+      worktree: vi.fn(async () =>
+        !made ? null : reads.length ? reads.shift() : copy(failedSetup),
+      ),
+      createWorktree: vi.fn(async () => {
+        made = true;
+        return copy(setupOf('running'));
+      }),
+      setup: vi.fn(async () => ({
+        ...failedSetup,
+        target: { sessionId: 'session', copyGeneration: 4 },
+        output: { text: 'ERR_PNPM_FETCH_404', truncated: false },
+      })),
+      startSetup: vi.fn(async () => setupOf('running', { operationId: 'setup_again' })),
+    };
+    const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
+    await f.press();
+    await vi.waitFor(() =>
+      expect(f.container.querySelector('[data-testid="activity-bar"]')?.textContent).toContain(
+        messages.Files.setupRunning,
+      ),
+    );
+    await vi.waitFor(() => expect(banner(f.container)).toBeDefined(), { timeout: 4000 });
+    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.box().value).toBe(DRAFT.text);
+    expect(banner(f.container)?.textContent).toContain('exit 2');
+
+    await act(async () => action(f.container, messages.Composer.workPlace.openOutput)?.click());
+    await vi.waitFor(() => expect(f.container.textContent).toContain('ERR_PNPM_FETCH_404'));
+
+    reads.push(copy(failedSetup), copy(setupOf('succeeded', { operationId: 'setup_again' })));
+    await act(async () => action(f.container, messages.Composer.workPlace.tryAgain)?.click());
+    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce(), { timeout: 4000 });
+    expect(workspaces.startSetup).toHaveBeenCalledExactlyOnceWith(
+      'session',
+      expect.objectContaining({ target: { sessionId: 'session', copyGeneration: 4 } }),
+    );
+    expect(workspaces.createWorktree).toHaveBeenCalledOnce();
+  });
+
+  it('after a failed setup, Send read only takes away the worktree it made, then sends', async () => {
+    const order: string[] = [];
+    let made = false;
+    const workspaces = {
+      worktree: vi.fn(async () => (made ? copy(failedSetup) : null)),
+      createWorktree: vi.fn(async () => {
+        made = true;
+        return copy(failedSetup);
+      }),
+      removeWorktree: vi.fn(async (_sessionId: string, _generation?: number) => {
+        order.push('remove');
+        return null;
+      }),
+    };
+    const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
+    f.startAuto.mockImplementation(async () => {
+      order.push('run');
+      return { runId: 'run_new', receipt: { commandId: 'x', accepted: true }, autoRoute: null };
+    });
+    await f.type('Fix the login bug');
+    await f.press();
+    await vi.waitFor(() => expect(banner(f.container)).toBeDefined());
+    expect(f.startAuto).not.toHaveBeenCalled();
+    await act(async () => action(f.container, messages.Composer.workPlace.sendReadOnly)?.click());
+    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    expect(workspaces.removeWorktree).toHaveBeenCalledExactlyOnceWith('session', 4);
+    expect(order).toEqual(['remove', 'run']);
+  });
+
+  it('while a run works in the source folder the choice is off and read only; a next request makes no worktree', async () => {
+    const workspaces = { worktree: vi.fn(async () => null), createWorktree: vi.fn() };
+    const f = await mount({ folder: repo, workspaces });
+    const chip = placeChip(f.container);
+    expect(chip?.textContent).toContain(messages.Composer.workPlace.direct);
+    expect(chip?.disabled || chip?.getAttribute('aria-disabled') === 'true').toBe(true);
+    await f.type('Then write the summary');
+    expect(f.container.textContent).toContain(
+      messages.Composer.heldForNew.replace('{items}', messages.Composer.held.worktree),
+    );
+    await f.press({ altKey: true });
+    await vi.waitFor(() =>
+      expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
+        'session',
+        expect.objectContaining({ intent: 'queue', state: 'queued' }),
+      ),
+    );
+    expect(workspaces.createWorktree).not.toHaveBeenCalled();
+  });
+
+  it('a conversation with a worktree keeps its pen folder mark and no choice', async () => {
+    const f = await mount({ active: null, executions: {}, folder: { ...repo, access: 'copy' } });
+    expect(placeChip(f.container)).toBeNull();
+    expect(
+      f.container.querySelector('[data-testid="folder-access"]')?.getAttribute('data-access'),
+    ).toBe('copy');
+  });
+
+  it.each([
+    [
+      84_000,
+      `${messages.Composer.workPlace.setup} · ${messages.Composer.workPlace.lastTime.replace('{duration}', '1:24')}`,
+    ],
+    [null, messages.Composer.workPlace.setup],
+  ])(
+    'says the setup command runs first, with its last time only when one is recorded (%s)',
+    async (lastMs, said) => {
+      const f = await mount({
+        active: null,
+        executions: {},
+        folder: { ...repo, setup: { lastMs } },
+      });
+      const worktree = (await openChoice(f.container)).find((node) =>
+        node.textContent?.startsWith(messages.Composer.workPlace.worktree),
+      );
+      expect(worktree?.textContent).toContain(messages.Composer.workPlace.worktreeHint);
+      expect(worktree?.textContent).toContain(said);
+      if (lastMs === null) expect(worktree?.textContent).not.toContain('1:24');
+    },
+  );
 });

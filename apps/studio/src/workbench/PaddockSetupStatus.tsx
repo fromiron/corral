@@ -1,5 +1,5 @@
 import type { PaddockSetup } from '@corral/client';
-import { Button } from '@corral/react/components';
+import { Button, cn } from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
@@ -18,6 +18,43 @@ const TONE: Record<SetupWord, string> = {
   setupFailed: 'text-destructive',
   setupUncertain: 'text-warning',
 };
+
+export function SetupOutput({
+  text,
+  failure,
+  onRetry,
+  className,
+}: {
+  text: string | null;
+  failure: string | null;
+  onRetry: () => void;
+  className?: string;
+}) {
+  const t = useTranslations('Files');
+  return (
+    <section
+      aria-label={t('setupOutput')}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling output is reached by keyboard
+      tabIndex={0}
+      className={cn('max-h-48 overflow-auto rounded-lg fill-group p-2', className)}
+    >
+      {failure === null ? (
+        <pre className="m-0 whitespace-pre-wrap font-mono text-caption">
+          {text || t('setupNoOutput')}
+        </pre>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="m-0 text-caption text-destructive">
+            {t('setupOutputUnread', { message: failure })}
+          </p>
+          <Button type="button" variant="tertiary" onClick={onRetry}>
+            {t('retry')}
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
 
 export function PaddockSetupStatus({
   sessionId,
@@ -80,27 +117,7 @@ export function PaddockSetupStatus({
               {t(word)}
             </span>
           </summary>
-          <section
-            aria-label={t('setupOutput')}
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling output is reached by keyboard
-            tabIndex={0}
-            className="mt-1 max-h-48 overflow-auto rounded-lg fill-group p-2"
-          >
-            {readFailure === null ? (
-              <pre className="m-0 whitespace-pre-wrap font-mono text-caption">
-                {shown || t('setupNoOutput')}
-              </pre>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <p role="alert" className="m-0 text-caption text-destructive">
-                  {t('setupOutputUnread', { message: readFailure })}
-                </p>
-                <Button type="button" variant="tertiary" onClick={readOutput}>
-                  {t('retry')}
-                </Button>
-              </div>
-            )}
-          </section>
+          <SetupOutput text={shown} failure={readFailure} onRetry={readOutput} className="mt-1" />
         </details>
         <Button
           type="button"

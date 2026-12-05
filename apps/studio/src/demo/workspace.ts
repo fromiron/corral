@@ -150,6 +150,7 @@ export class DemoWorkspace implements FileTools {
       verifyCommands: [],
       setupCommand: null,
       setupRevision: 0,
+      lastSetupMs: null,
       status: { branch: 'main', head: treeId(b.head).slice(0, 7), changed },
       missing: false,
     };

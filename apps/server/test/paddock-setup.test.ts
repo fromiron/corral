@@ -44,10 +44,11 @@ async function setup(
       "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES(?,'default',NULL,'t','',0,1,'x','x','[]')",
     ).run(id);
   const ended: string[] = [];
+  const clock = new FakeClock();
   const make = () =>
     new WorkspaceService({
       db,
-      clock: new FakeClock(),
+      clock,
       worktreeRoot: join(root, 'copies'),
       forbidden: [],
       hostId: 'host-test',
@@ -92,6 +93,7 @@ async function setup(
       service = make();
     },
     db,
+    clock,
     root,
     home,
     original,
@@ -216,6 +218,31 @@ it('runs the setup command once in a new Paddock with the person’s home and th
   // The same automatic setup is never started twice for one copy generation.
   await s.service.setupNewCopy('s1');
   expect(s.service.worktreeView('s1')?.setup?.operationId).toBe(done?.operationId);
+});
+
+it('the folder link says how long the current setup command last took to succeed', async () => {
+  const s = await setup();
+  expect(await s.service.view('default')).toMatchObject({ lastSetupMs: null });
+  await s.command('while [ ! -f go ]; do sleep 0.05; done');
+  expect(await s.service.view('default')).toMatchObject({ lastSetupMs: null });
+  const { path } = await s.copy();
+  s.clock.advance(84_000);
+  writeFileSync(join(path, 'go'), '');
+  expect(await s.settled()).toMatchObject({ state: 'succeeded' });
+  expect(await s.service.view('default')).toMatchObject({ lastSetupMs: 84_000 });
+
+  // A failed setup of the same text is not a setup cost.
+  const second = await s.copy('s2');
+  s.clock.advance(5_000);
+  await s.service.stopSetup('s2', second.view.setup?.operationId ?? '', second.target);
+  expect(await s.settled('s2')).toMatchObject({ state: 'cancelled' });
+  expect(await s.service.view('default')).toMatchObject({ lastSetupMs: 84_000 });
+
+  // Another text has no record yet; nothing is guessed from the old one.
+  await s.command('true');
+  expect(await s.service.view('default')).toMatchObject({ lastSetupMs: null });
+  await s.command('while [ ! -f go ]; do sleep 0.05; done');
+  expect(await s.service.view('default')).toMatchObject({ lastSetupMs: 84_000 });
 });
 
 it('does nothing without a setup command', async () => {

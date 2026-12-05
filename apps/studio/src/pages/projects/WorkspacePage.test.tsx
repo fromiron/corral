@@ -101,6 +101,7 @@ const binding: WorkspaceBindingView = {
   verifyCommands: [],
   setupCommand: null,
   setupRevision: 0,
+  lastSetupMs: null,
   status: { branch: 'main', head: 'abc1234', changed: 2 },
   missing: false,
 };

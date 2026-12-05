@@ -87,6 +87,7 @@ export function ComposerCard({
   activity,
   above,
   stop,
+  pending = false,
 }: {
   /** The region's and the box's name. */
   label: string;
@@ -120,6 +121,7 @@ export function ComposerCard({
   above?: ReactNode;
   /** Send's place while nothing is written: Stop, for as long as this is set. */
   stop?: ComposerStop | null;
+  pending?: boolean;
 }) {
   const framed = activity !== undefined || above !== undefined;
   const stopping = sendPlaceStop(stop, text);
@@ -166,7 +168,12 @@ export function ComposerCard({
             </Tooltip>
           ) : (
             <Tooltip content={target.meaning} shortcut={sendKeyLabel(sendKey)}>
-              {action}
+              {pending
+                ? cloneElement(action, { loading: true, 'aria-busy': true } as Record<
+                    string,
+                    unknown
+                  >)
+                : action}
             </Tooltip>
           )}
           {target.menu}

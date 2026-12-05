@@ -53,6 +53,7 @@ export interface ActivityBarLine {
   state?: ActivityState;
   /** The line's words: what waits, or a role's activity. They give way first. */
   text?: string;
+  shimmer?: boolean;
   /** After the words: the plan count and step, the change summary. Each part says what of it may shrink or leave. */
   parts?: ReactNode;
   /** Elapsed clock (ms epoch); never announced. */
@@ -203,7 +204,7 @@ function LineWords({ line }: { line: ActivityBarLine }) {
           data-activity-text={present ? '' : undefined}
           className={cn('min-w-0 truncate transition-none', line.approval && 'flex-1')}
         >
-          <span className="transition-none">{line.text}</span>
+          <span className={cn('transition-none', line.shimmer && 'shimmer-text')}>{line.text}</span>
         </span>
       ) : null}
     </>
