@@ -1689,6 +1689,36 @@ async function createCorralServer(
     copyOf: (sessionId) => files.copyOf(sessionId),
     gh: options.gh ?? ghRunner({ cwd: pullRequestData }),
     dataDir: pullRequestData,
+    evidence: async (sessionId) => {
+      const session = await corrals.getSession(sessionId);
+      const handoff = meetingHandoffs
+        .list(sessionId)
+        .find((receipt) => receipt.targetSessionId === sessionId && receipt.state === 'started');
+      const source = handoff ? await corrals.getSession(handoff.sourceSessionId) : null;
+      const content = source?.meeting?.decisions?.find(
+        (version) => version.versionId === handoff?.decisionVersionId,
+      )?.content;
+      return {
+        registered: (session
+          ? (files.projectTools.latest(session.projectId)?.checks ?? [])
+          : []
+        ).map((check) => ({ id: check.id, name: check.name })),
+        runsNewestFirst: files.verifications(sessionId, null).map((run) => ({
+          commandId: run.commandId,
+          name: run.name,
+          tree: run.tree,
+          state: run.state,
+          verdict: run.report?.verdict ?? null,
+        })),
+        decision: content
+          ? {
+              goal: content.goal,
+              acceptanceCriteria: content.acceptanceCriteria,
+              rejectedAlternatives: content.rejectedAlternatives,
+            }
+          : null,
+      };
+    },
     draft: async (input, context) => {
       const current = registry;
       if (!current) return null;

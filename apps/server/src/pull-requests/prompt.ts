@@ -13,9 +13,9 @@ export const PULL_REQUEST_SYSTEM_PROMPT = [
   'Return a JSON object with keys: title, body.',
   'Rules:',
   '- title should be concise and specific',
-  "- body must be markdown and include headings '## Summary' and '## Testing'",
+  "- body must be markdown and include the heading '## Summary'",
   '- under Summary, provide short bullet points',
-  "- under Testing, include bullet points with concrete checks or 'Not run' where appropriate",
+  '- do not write a Testing or Decision section; those are added from recorded results',
   '- never copy absolute local paths into the body; reviewers cannot open them',
 ].join('\n');
 

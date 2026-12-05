@@ -9,6 +9,12 @@ import type {
   PullRequestView,
 } from '@corral/contracts';
 import { git, gitText } from '../files/git.ts';
+import {
+  decisionSection,
+  type PullRequestEvidence,
+  testingSection,
+  withoutRecordedSections,
+} from './evidence.ts';
 import { type GhResult, type GhRunner, parseGitHubRemote } from './gh.ts';
 
 export interface PullRequestDraftInput {
@@ -27,6 +33,7 @@ export interface PullRequestDeps {
     context: { signal: AbortSignal; operationId: string; sessionId: string },
   ): Promise<{ title: string; body: string } | null>;
   dataDir: string;
+  evidence?(sessionId: string): Promise<PullRequestEvidence> | PullRequestEvidence;
   observe?(
     sessionId: string,
     context: { branch: string; base: string },
@@ -34,6 +41,8 @@ export interface PullRequestDeps {
     source: 'screen' | 'server',
   ): Promise<void> | void;
 }
+
+export type { PullRequestEvidence } from './evidence.ts';
 
 export type OpenResult =
   | { ok: true; pr: PullRequestSummary }
@@ -204,6 +213,16 @@ export class PullRequestService {
       }
       return out;
     };
+    const evidence = (await this.deps.evidence?.(sessionId)) ?? null;
+    const headTree = (await gitText(local.worktree, ['rev-parse', 'HEAD^{tree}'])).trim();
+    const withRecords = (summary: string) =>
+      relative(
+        [
+          summary,
+          ...(evidence?.decision ? [decisionSection(evidence.decision)] : []),
+          testingSection(evidence, headTree),
+        ].join('\n\n'),
+      );
     const written = await this.deps
       .draft(
         {
@@ -223,14 +242,16 @@ export class PullRequestService {
     if (written && title)
       return {
         title: relative(title),
-        body: relative(written.body.trim()),
+        body: withRecords(withoutRecordedSections(written.body)),
         head,
         base: local.base,
         source: 'model',
       };
     return {
       title: commits[0]?.subject ?? local.branch,
-      body: `## Summary\n\n${commits.map((commit) => `- ${commit.subject}`).join('\n')}\n\n## Testing\n\nNot run`,
+      body: withRecords(
+        `## Summary\n\n${commits.map((commit) => `- ${commit.subject}`).join('\n')}`,
+      ),
       head,
       base: local.base,
       source: 'commits',

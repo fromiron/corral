@@ -96,7 +96,7 @@ it("drafts with the session's chosen model and reads a fenced answer", async () 
   const draft = await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_live' });
   expect(draft).toMatchObject({
     title: 'Reject empty user names at login',
-    body: '## Summary\n\n- Rejects empty names\n\n## Testing\n\n- Not run',
+    body: '## Summary\n\n- Rejects empty names\n\n## Testing\n\nNot run',
     source: 'model',
   });
   const request = fake.seen.hostRequests.at(-1);

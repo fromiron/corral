@@ -106,9 +106,22 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     base: 'main',
     action: 'push_and_open',
   });
+  const tools = await call(`${server.url}/api/v1/harness/projects/default/tools`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      expectedRevision: 0,
+      config: {
+        checks: [{ id: 'types', name: 'Types', argv: ['node', 'check.mjs'], timeoutMs: 10000 }],
+        lspServers: [],
+      },
+    }),
+  });
+  expect(tools.status).toBe(200);
   const draft = await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_1' });
   expect(draft).toMatchObject({
     title: 'Fix the login check',
+    body: '## Summary\n\n- Fix the login check\n\n## Testing\n\nRecorded by Corral for the contents of this commit:\n\n- Types: not run',
     head: { branch, commit: head },
     source: 'commits',
   });
