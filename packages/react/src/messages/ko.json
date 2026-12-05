@@ -899,7 +899,15 @@
     "viewActiveRun": "현재 실행 보기",
     "missingServer": "이 작업공간에는 이 실행이 없습니다.",
     "executionLater": "이 시점에는 아직 시작하지 않은 실행입니다.",
-    "compareOrigin": "원래 실행과 견주기"
+    "compareOrigin": "원래 실행과 견주기",
+    "forkThen": {
+      "label": "그때 파일로",
+      "detail": "가지 대화를 새로 엽니다. 이 대화는 그대로입니다",
+      "none": "이 단계가 시작할 때의 파일 기록이 없습니다"
+    },
+    "forkNow": "지금 파일로",
+    "forkTitle": "실행 #{number} · {step}에서 다시",
+    "forkTitleUnnumbered": "{step}에서 다시"
   },
   "Timeline": {
     "heading": "이벤트",

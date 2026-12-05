@@ -899,7 +899,15 @@
     "viewActiveRun": "View active run",
     "missingServer": "This run is not in this workspace.",
     "executionLater": "This execution had not started at this step.",
-    "compareOrigin": "Compare with the original"
+    "compareOrigin": "Compare with the original",
+    "forkThen": {
+      "label": "With the files from then",
+      "detail": "Opens a branch conversation; this one stays as it is",
+      "none": "No file record from when this step began"
+    },
+    "forkNow": "With the current files",
+    "forkTitle": "Run #{number} · again from {step}",
+    "forkTitleUnnumbered": "Again from {step}"
   },
   "Timeline": {
     "heading": "Events",

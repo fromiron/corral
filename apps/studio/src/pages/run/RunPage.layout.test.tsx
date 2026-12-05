@@ -66,6 +66,7 @@ vi.mock('../../workbench/RunStatusCards.tsx', () => ({
     </details>
   ),
 }));
+const routed = vi.hoisted(() => vi.fn());
 vi.mock('@tanstack/react-router', () => ({
   Link: ({
     children,
@@ -80,7 +81,7 @@ vi.mock('@tanstack/react-router', () => ({
       {children}
     </span>
   ),
-  useNavigate: () => () => {},
+  useNavigate: () => routed,
 }));
 vi.mock('@corral/react/components', async (original) => {
   const module = await original<typeof import('@corral/react/components')>();
@@ -263,6 +264,12 @@ async function mount(
     },
   );
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  Element.prototype.getAnimations ??= () => [];
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   const definition = runDefinition ?? linearCorral(agentIds, corralId);
   const projection = recorded?.projection ?? {
     ...emptyProjection('run_layout'),
@@ -1998,6 +2005,14 @@ it('does not list a cancelled tool as a failed step or choose it as the failure 
   expect(destination).toBe('worker');
 });
 
+/** The rows "Run again from here" offers, once pressed. */
+async function forkRows(trigger: HTMLElement | null | undefined) {
+  await act(async () => trigger?.click());
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+}
+const rowNamed = (rows: HTMLElement[], name: string) =>
+  rows.find((row) => row.textContent?.startsWith(name));
+
 // docs/specs/features/fork-and-breakpoints.md: a step's run options in its quick view.
 it('starts a new run from a step of a finished run of a saved team', async () => {
   const record = {
@@ -2021,7 +2036,14 @@ it('starts a new run from a step of a finished run of a saved team', async () =>
   );
   expect(fork).toBeDefined();
   expect(container.textContent).not.toContain('Pause before this step');
-  await act(async () => fork?.click());
+  const rows = await forkRows(fork);
+  // No file record from the step's start: that way says why and does nothing.
+  const then = rowNamed(rows, messages.RunPage.forkThen.label);
+  expect(then?.getAttribute('aria-disabled')).toBe('true');
+  expect(then?.textContent).toContain(messages.RunPage.forkThen.none);
+  await act(async () => then?.click());
+  expect(startRun).not.toHaveBeenCalled();
+  await act(async () => rowNamed(rows, messages.RunPage.forkNow)?.click());
   expect(startRun).toHaveBeenCalledWith(
     expect.objectContaining({
       corralId: 'saved_team',
@@ -2030,6 +2052,86 @@ it('starts a new run from a step of a finished run of a saved team', async () =>
       forkFrom: { runId: 'run_layout', nodeId: 'reviewer' },
     }),
   );
+  expect(routed).toHaveBeenLastCalledWith({ to: '/runs/$runId', params: { runId: 'run_fork' } });
+});
+
+it('forks with the files a step began with into a branch conversation, and goes there', async () => {
+  const record = {
+    corralId: 'saved_team',
+    definition: linearCorral(['worker', 'reviewer'], 'saved_team'),
+    definitionRevision: 3,
+  } as CorralRecord;
+  const { container, run } = await mountGraph('saved_team', record, {}, undefined, false, [
+    'worker',
+    'reviewer',
+  ]);
+  const projection = run.getState().projection;
+  if (!projection) throw new Error('Missing projection');
+  await act(async () =>
+    run.setState({
+      projection: {
+        ...projection,
+        executions: {
+          exec_review: {
+            ...graphExecution('exec_review', 'reviewer'),
+            status: 'succeeded',
+            start: {
+              inputs: [],
+              files: {
+                checkpointId: 'chk_start',
+                manifestHash: 'a'.repeat(64),
+                tree: 'b'.repeat(40),
+                head: 'c'.repeat(40),
+              },
+            },
+          },
+        },
+        executionOrder: ['exec_review'],
+        nodeExecutions: { reviewer: ['exec_review'] },
+      },
+    }),
+  );
+  const transport = (fixture.services as { transport: Record<string, unknown> }).transport;
+  const startRun = vi.fn(async () => ({
+    runId: 'run_fork',
+    sessionId: 'session_branch',
+    receipt: {},
+  }));
+  transport.startRun = startRun;
+  transport.listRuns = async () => [
+    { runId: 'run_earlier', sessionId: 'session_fork', startedAt: '2026-10-26T08:00:00.000Z' },
+    { runId: 'run_layout', sessionId: 'session_fork', startedAt: '2026-10-26T09:05:00.000Z' },
+  ];
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
+  );
+  const rows = await forkRows(
+    [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'Run again from here',
+    ),
+  );
+  const then = rowNamed(rows, messages.RunPage.forkThen.label);
+  expect(then?.getAttribute('aria-disabled')).not.toBe('true');
+  expect(then?.textContent).toContain(messages.RunPage.forkThen.detail);
+  await act(async () => then?.click());
+  expect(startRun).toHaveBeenCalledWith(
+    expect.objectContaining({
+      corralId: 'saved_team',
+      definitionRevision: 3,
+      sessionId: 'session_fork',
+      forkFrom: {
+        runId: 'run_layout',
+        nodeId: 'reviewer',
+        files: 'step_start',
+        title: 'Run #2 · again from reviewer',
+      },
+    }),
+  );
+  expect(routed).toHaveBeenLastCalledWith({
+    to: '/sessions/$sessionId',
+    params: { sessionId: 'session_branch' },
+    search: { panel: 'run', run: 'run_fork' },
+  });
 });
 
 it('offers no fork once a later run released the step results', async () => {
@@ -2150,7 +2252,7 @@ it('forks a finished run from a top-level Loop listed in Run info', async () => 
   const fork = [...(steps?.querySelectorAll('li') ?? [])]
     .find((row) => row.textContent?.startsWith('Revision'))
     ?.querySelector('button');
-  await act(async () => fork?.click());
+  await act(async () => rowNamed(await forkRows(fork), messages.RunPage.forkNow)?.click());
   expect(startRun).toHaveBeenCalledWith(
     expect.objectContaining({
       corralId: 'saved_team',

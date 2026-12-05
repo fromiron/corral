@@ -1,5 +1,6 @@
 import {
   type CorralDefinition,
+  SESSION_TITLE_MAX,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
@@ -36,6 +37,10 @@ import {
   FailureNotice,
   fontWeights,
   formatClock,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuTrigger,
   MetaDot,
   PresenceBadge,
   primaryWorkPlan,
@@ -64,7 +69,7 @@ import {
   useRunWorkPlan,
   WorkPlanPanel,
 } from '@corral/react/components';
-import { Check, Copy, Info, X } from '@corral/react/icons';
+import { Check, Copy, GitBranch, Info, Play, X } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
   Fragment,
@@ -1662,7 +1667,11 @@ function useStepRunOptions(session: RunSessionStore, definition: CorralDefinitio
           : [...breakpoints, nodeId],
       },
     });
-  const fork = async (nodeId: string) => {
+  const recorded = (nodeId: string) => {
+    const first = projection?.nodeExecutions[nodeId]?.[0];
+    return !!first && !!projection?.executions[first]?.start?.files;
+  };
+  const fork = async (nodeId: string, files?: 'step_start') => {
     if (!corralId || !projection) return;
     setBusy(true);
     setError(null);
@@ -1670,27 +1679,82 @@ function useStepRunOptions(session: RunSessionStore, definition: CorralDefinitio
       const [record, runs] = await Promise.all([repository.get(corralId), transport.listRuns()]);
       if (!record) throw new Error(t('unsavedTeam'));
       const sessionId = runs.find((run) => run.runId === projection.runId)?.sessionId;
+      if (files && !sessionId) throw new Error(t('forkThen.none'));
+      const number =
+        runs
+          .filter((run) => run.sessionId === sessionId)
+          .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))
+          .findIndex((run) => run.runId === projection.runId) + 1;
+      const step = definition.nodes.find((node) => node.id === nodeId)?.label ?? nodeId;
+      const title = number ? t('forkTitle', { number, step }) : t('forkTitleUnnumbered', { step });
       const base = {
         schemaVersion: '0.1' as const,
         commandId: `cmd_${globalThis.crypto.randomUUID()}`,
         mode: projection.mode ?? 'mock',
         ...(sessionId ? { sessionId } : {}),
-        forkFrom: { runId: projection.runId, nodeId },
+        forkFrom: files
+          ? { runId: projection.runId, nodeId, files, title: title.slice(0, SESSION_TITLE_MAX) }
+          : { runId: projection.runId, nodeId },
       };
-      const { runId, receipt } = await transport.startRun(
+      const {
+        runId,
+        receipt,
+        sessionId: branch,
+      } = await transport.startRun(
         mode === 'browser'
           ? { ...base, definition: record.definition }
           : { ...base, corralId, definitionRevision: record.definitionRevision },
       );
       if (!runId) throw new Error(receipt.error?.message ?? receipt.status);
-      void navigate({ to: '/runs/$runId', params: { runId } });
+      if (branch)
+        void navigate({
+          to: '/sessions/$sessionId',
+          params: { sessionId: branch },
+          search: { panel: 'run', run: runId },
+        });
+      else void navigate({ to: '/runs/$runId', params: { runId } });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setBusy(false);
     }
   };
-  return { breakable, forkable, breakpoints, toggle, fork, busy, error };
+  return { breakable, forkable, recorded, breakpoints, toggle, fork, busy, error };
+}
+
+function ForkMenu({
+  options,
+  nodeId,
+  className,
+}: {
+  options: ReturnType<typeof useStepRunOptions>;
+  nodeId: string;
+  className?: string;
+}) {
+  const t = useTranslations('RunPage');
+  const recorded = options.recorded(nodeId);
+  return (
+    <Menu>
+      <MenuTrigger
+        render={<Button variant="secondary" className={className} disabled={options.busy} />}
+      >
+        {t('forkHere')}
+      </MenuTrigger>
+      <MenuPopup align="start" className="w-[300px]">
+        <MenuItem
+          icon={GitBranch}
+          disabled={!recorded}
+          description={t(recorded ? 'forkThen.detail' : 'forkThen.none')}
+          onClick={() => void options.fork(nodeId, 'step_start')}
+        >
+          {t('forkThen.label')}
+        </MenuItem>
+        <MenuItem icon={Play} onClick={() => void options.fork(nodeId)}>
+          {t('forkNow')}
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
 }
 
 /** One step's run options, in its quick view. */
@@ -1717,16 +1781,7 @@ function NodeRunActions({
           onToggle={() => options.toggle(nodeId)}
         />
       ) : null}
-      {forkable ? (
-        <Button
-          variant="secondary"
-          className="justify-start"
-          disabled={options.busy}
-          onClick={() => void options.fork(nodeId)}
-        >
-          {t('forkHere')}
-        </Button>
-      ) : null}
+      {forkable ? <ForkMenu options={options} nodeId={nodeId} className="justify-start" /> : null}
       {options.error ? <p role="alert">{t('forkFailed', { message: options.error })}</p> : null}
     </div>
   );
@@ -1762,13 +1817,7 @@ function RunStepOptions({
               ) : (
                 <>
                   <span className="min-w-0 truncate">{step.label}</span>
-                  <Button
-                    variant="secondary"
-                    disabled={options.busy}
-                    onClick={() => void options.fork(step.id)}
-                  >
-                    {t('forkHere')}
-                  </Button>
+                  <ForkMenu options={options} nodeId={step.id} />
                 </>
               )}
             </li>
