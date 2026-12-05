@@ -101,7 +101,7 @@ export function RequestLine({
           setSeen(true);
         }}
         className={cn(
-          '-mx-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-2 py-1 text-left text-muted-foreground hover:bg-hover',
+          '-mx-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-sm px-2 py-1 text-left text-muted-foreground hover:bg-hover',
           focusRing,
         )}
       >
@@ -426,7 +426,7 @@ function Row({
           setOpen(!open);
         }}
         className={cn(
-          '-mx-1 flex flex-wrap items-baseline gap-x-2 rounded-md px-1 text-left hover:bg-hover',
+          '-mx-1 flex flex-wrap items-baseline gap-x-2 rounded-sm px-1 text-left hover:bg-hover',
           focusRing,
         )}
       >
