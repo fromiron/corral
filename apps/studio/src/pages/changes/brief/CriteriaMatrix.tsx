@@ -240,8 +240,15 @@ function MeetingOrigin({
   const adopted = position ? receipt.criteria?.[position.position - 1] : undefined;
   const changed = adopted !== undefined && adopted !== row.text;
   const dissent = row.meetingDissentCardIds?.length ?? 0;
+  const firstDissent = row.meetingDissentCardIds?.[0];
   const open = t('openMeeting', { n: row.index });
-  const link = <Link to="/sessions/$sessionId" params={{ sessionId: receipt.sourceSessionId }} />;
+  const link = (
+    <Link
+      to="/sessions/$sessionId"
+      params={{ sessionId: receipt.sourceSessionId }}
+      search={firstDissent ? { card: firstDissent } : { item: row.meetingItemId }}
+    />
+  );
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       {receipt.sourceDeleted ? (

@@ -15,6 +15,7 @@ export interface RunDetailSearch {
 }
 export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   review?: true | undefined;
+  brief?: true | undefined;
   message?: string | undefined;
   /** A run whose row's unread advice the conversation opens (features/inbox.md `advice`). */
   advice?: string | undefined;
@@ -92,7 +93,7 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
   if (out.panel === 'changes' && search.review === true) {
     out.review = true;
     Object.assign(out, validateReviewSearch(search));
-  }
+  } else if (out.panel === 'changes' && search.brief === true) out.brief = true;
   // `panel` wins over `compose` (features/session-panel.md 주소와 기억).
   if (search.compose === true && !out.panel) out.compose = true;
   return out;

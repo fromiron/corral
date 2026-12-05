@@ -7,6 +7,7 @@ import {
 } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import {
+  AnswerHostContext,
   Button,
   Card,
   CardAction,
@@ -17,11 +18,12 @@ import {
   CardTitle,
   CopyTextButton,
   cn,
+  ExternalTurns,
   Skeleton,
 } from '@corral/react/components';
 import { ListChecks } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useContext, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
 import { useSettingsNavigation } from '../../../workbench/navigation.ts';
@@ -33,7 +35,9 @@ import { ProvenanceBadge, shortSha } from './ProvenanceBadge.tsx';
 import { useReading } from './reading.ts';
 import { VisualCompare } from './VisualCompare.tsx';
 
-export type ExtraBlocks = ProofBriefView['extraBlocks'];
+const AnswerBlocks = lazy(() =>
+  import('@corral/react/artifacts').then((module) => ({ default: module.AnswerBlocks })),
+);
 
 export function ProofBrief({
   brief,
@@ -44,7 +48,6 @@ export function ProofBrief({
   onCapture,
   setupAction,
   renderCriterionEnd,
-  renderExtraBlocks,
 }: {
   brief: ProofBriefView;
   reports?: ReadonlyMap<string, VerificationResultView>;
@@ -54,8 +57,8 @@ export function ProofBrief({
   onCapture?: (scenarioId: string) => Promise<unknown>;
   setupAction?: ReactNode;
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
-  renderExtraBlocks?: (blocks: ExtraBlocks) => ReactNode;
 }) {
+  const { openFile } = useContext(AnswerHostContext);
   const t = useTranslations('ProofBrief');
   const tc = useTranslations('Criteria');
   const tv = useTranslations('Artifact.verdict');
@@ -97,7 +100,18 @@ export function ProofBrief({
         setupAction={setupAction}
         {...(scenarios ? { scenarios } : {})}
       />
-      {renderExtraBlocks?.(brief.extraBlocks)}
+      {brief.extraBlocks.length ? (
+        <div data-testid="brief-extra" className="min-w-0">
+          <Suspense fallback={null}>
+            <AnswerBlocks blocks={brief.extraBlocks} openFile={openFile} />
+          </Suspense>
+        </div>
+      ) : null}
+      {brief.externalTurns?.length ? (
+        <div data-testid="brief-external" className="flex min-w-0 flex-col gap-3">
+          <ExternalTurns turns={brief.externalTurns} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -142,12 +156,10 @@ export function ProofBriefPanel({
   session,
   shown = true,
   copyChanged,
-  renderExtraBlocks,
 }: {
   session: WorkSession;
   shown?: boolean;
   copyChanged?: string | undefined;
-  renderExtraBlocks?: (blocks: ExtraBlocks) => ReactNode;
 }) {
   const t = useTranslations('ProofBrief');
   const tf = useTranslations('Files');
@@ -221,7 +233,6 @@ export function ProofBriefPanel({
               </Button>
             ) : undefined
           }
-          {...(renderExtraBlocks ? { renderExtraBlocks } : {})}
         />
         <div className="mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-3 empty:hidden">
           <DecisionPanel

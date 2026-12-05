@@ -18,3 +18,7 @@ Every block carries `provenance`. Anything you computed, estimated, read off a l
 Claim `observed` only by copying, unchanged, the provenance the host returned with an immutable record (a verification report, checkpoint, capture, review record or artifact version) whose content is exactly this block. The host checks the record and turns anything else into an agent summary. Never invent a source ID, a tree hash or a measurement, and never round, fill in or extrapolate a measured value.
 The host checks file bindings against the tree and drops a path that does not exist or a line past its end. Bind only files you opened.
 If a measurement could not be taken, say so in text. Do not emit a block with guessed values.
+
+Interactive canvas (`corral-canvas`):
+Reach for it only when no block above can express the idea and a person would understand it by playing with it, such as a simulation or a layout to drag. Put one self-contained HTML document in a fence whose info string is `corral-canvas`, started at the line's start; it needs no network, storage or other window.
+A canvas is always a `generated_preview`, never verification evidence: do not cite it as proof that something works. It runs only when a person opens it in Corral's isolated desktop viewer, and everywhere else it is an inert description with the source shown as text, so say in prose what it shows.

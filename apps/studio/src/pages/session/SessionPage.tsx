@@ -1101,13 +1101,18 @@ function WorkSessionPage() {
                 : undefined
             }
             requestedView={
-              requestedView === 'checks' || requestedView === 'git' ? requestedView : undefined
+              requestedView === 'checks' || requestedView === 'git'
+                ? requestedView
+                : search.brief && selectedKind === 'changes'
+                  ? 'brief'
+                  : undefined
             }
             mergeBranch={search.merge}
             onReviewChange={(review) =>
               frame.writeTab({
                 panel: 'changes',
                 review: review ? true : undefined,
+                brief: undefined,
                 scope: review?.scope,
                 runId: review?.runId,
                 file: review?.file,
@@ -1118,6 +1123,7 @@ function WorkSessionPage() {
               frame.writeTab({
                 panel: view,
                 review: undefined,
+                brief: next === 'brief' ? true : undefined,
                 scope: undefined,
                 runId: undefined,
                 file: undefined,

@@ -508,7 +508,7 @@ it('only the newest finished run offers its brief, as one row that opens the Cha
   expect(heroes[0]?.closest('[data-testid="run-card-run_turn"]')).not.toBeNull();
   expect(heroes[0]?.getAttribute('data-session')).toBe('session_turn');
   await act(async () => heroes[0]?.click());
-  expect(onPanel).toHaveBeenCalledExactlyOnceWith('changes');
+  expect(onPanel).toHaveBeenCalledExactlyOnceWith('changes', { brief: true });
 });
 
 it('a run of a session whose checks are not known offers no brief', async () => {

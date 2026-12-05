@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import type { ExternalTurnView, ProofBriefView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
+import { AnswerHostContext } from '@corral/react/components';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -100,6 +102,46 @@ it('heads the brief with the compared trees, the latest verdict once and the ove
   expect(container.querySelector('header button[aria-label="Copy code"]')).not.toBeNull();
 });
 
+type Extra = ProofBriefView['extraBlocks'][number];
+const chart: Extra = {
+  kind: 'data_chart',
+  title: 'Build seconds',
+  provenance: agentSummary,
+  series: [
+    {
+      name: 'Build',
+      points: [
+        { label: 'Base', value: 41 },
+        { label: 'Head', value: 38 },
+      ],
+    },
+  ],
+};
+const diagram: Extra = {
+  kind: 'diagram_diff',
+  title: 'Modules touched',
+  provenance: agentSummary,
+  nodes: [
+    { nodeId: 'parser', label: 'parser', change: 'changed' },
+    { nodeId: 'lexer', label: 'lexer', change: 'unchanged' },
+  ],
+  edges: [{ from: 'parser', to: 'lexer' }],
+  fileBindings: [{ nodeId: 'parser', path: 'src/parser.ts', line: 12 }],
+};
+
+const parts = (container: HTMLElement) =>
+  [...(container.querySelector('[data-testid="proof-brief"]')?.children ?? [])].map(
+    (item) => item.getAttribute('data-testid') ?? item.tagName.toLowerCase(),
+  );
+
+const drawn = (container: HTMLElement, title: string) =>
+  vi.waitFor(async () => {
+    await act(async () => {});
+    const found = [...container.querySelectorAll('h3')].find((item) => textOf(item) === title);
+    if (!found) throw new Error(`${title} is not drawn yet`);
+    return found;
+  });
+
 it('lays the blocks out in order, each with its own provenance, then the extra blocks', async () => {
   const brief = briefView({
     criteriaMatrix: criteriaBlock({ provenance: agentSummary }),
@@ -108,26 +150,18 @@ it('lays the blocks out in order, each with its own provenance, then the extra b
       { kind: 'metric_compare', title: 'Bundle size', provenance: observed(HEAD), metrics: [] },
     ],
   });
-  const { container } = await render(
-    <ProofBrief
-      brief={brief}
-      imageUrl={imageUrl}
-      renderExtraBlocks={(blocks) =>
-        blocks.map((block) => (
-          <section key={block.title} data-testid="extra">
-            {block.title}
-          </section>
-        ))
-      }
-    />,
-  );
+  const { container } = await render(<ProofBrief brief={brief} imageUrl={imageUrl} />);
+  await drawn(container, 'Bundle size');
   const root = container.querySelector('[data-testid="proof-brief"]');
   expect(root?.className).toContain('max-w-(--chat-content-max-width)');
   expect(root?.className).toContain('gap-6');
-  const order = [...(root?.querySelectorAll(':scope > section') ?? [])].map((item) =>
-    item.getAttribute('data-testid'),
-  );
-  expect(order).toEqual(['brief-criteria', 'brief-checks', 'brief-visual', 'extra']);
+  expect(parts(container)).toEqual([
+    'header',
+    'brief-criteria',
+    'brief-checks',
+    'brief-visual',
+    'brief-extra',
+  ]);
   const badge = (id: string) =>
     container
       .querySelector(`[data-testid="${id}"] > header [data-provenance]`)
@@ -143,6 +177,61 @@ it('lays the blocks out in order, each with its own provenance, then the extra b
     expect(block?.className).toContain('p-3');
     expect(block?.querySelector('h3')?.className).toContain('text-subtitle');
   }
+  expect(
+    container.querySelector('[data-testid="brief-extra"] [data-provenance="observed"]'),
+  ).not.toBeNull();
+});
+
+it('draws a chart and a diagram after the three blocks and opens a bound file at its line', async () => {
+  const openFile = vi.fn();
+  const { container } = await render(
+    <AnswerHostContext.Provider value={{ openFile }}>
+      <ProofBrief brief={briefView({ extraBlocks: [chart, diagram] })} imageUrl={imageUrl} />
+    </AnswerHostContext.Provider>,
+  );
+  const extra = container.querySelector('[data-testid="brief-extra"]');
+  expect(extra?.contains(await drawn(container, 'Build seconds'))).toBe(true);
+  expect(extra?.contains(await drawn(container, 'Modules touched'))).toBe(true);
+  expect(textOf(extra)).toContain('Files in this diagram');
+  await click(
+    [...(extra?.querySelectorAll('button') ?? [])].find(
+      (button) => textOf(button) === 'src/parser.ts:12',
+    ),
+  );
+  expect(openFile).toHaveBeenCalledWith('src/parser.ts', 12);
+});
+
+it('leaves out the extra blocks and the external turns when the brief has none', async () => {
+  const { container } = await render(<ProofBrief brief={briefView()} imageUrl={imageUrl} />);
+  expect(parts(container)).toEqual(['header', 'brief-criteria', 'brief-checks', 'brief-visual']);
+});
+
+it('sets an external agent turn apart and never shows an unreported count as 0', async () => {
+  const turn: ExternalTurnView = {
+    label: 'External agent unobserved area',
+    executionId: 'execution_review',
+    attemptNo: 1,
+    unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
+    inputTokens: 1_200,
+    outputTokens: null,
+    totalTokens: null,
+  };
+  const { container } = await render(
+    <ProofBrief
+      brief={briefView({ extraBlocks: [chart], externalTurns: [turn] })}
+      imageUrl={imageUrl}
+    />,
+  );
+  await drawn(container, 'Build seconds');
+  expect(parts(container).slice(-2)).toEqual(['brief-extra', 'brief-external']);
+  const group = container.querySelector(
+    '[data-testid="brief-external"] [role="group"][aria-label="External agent unobserved area"]',
+  );
+  expect(textOf(group)).toContain('Not observed');
+  expect(textOf(group)).toContain('Model request payload');
+  expect(textOf(group)).toContain('Provider cost');
+  const counts = [...(group?.querySelectorAll('dd.tabular-nums') ?? [])].map(textOf);
+  expect(counts).toEqual(['1,200', 'Not reported', 'Not reported']);
 });
 
 const session = { sessionId: 'session', projectId: 'project' } as WorkSession;

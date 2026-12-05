@@ -34,7 +34,7 @@
     "packages/adapter-pi/src/worker-main.ts": 4,
     "packages/adapter-pi/src/worker-process.ts": 7,
     "packages/adapter-pi/src/worker-tools.ts": 28,
-    "packages/adapter-pi/src/worker.ts": 60
+    "packages/adapter-pi/src/worker.ts": 59
   },
   "cli": {
     "packages/cli/src/exec.ts": 1,
@@ -104,7 +104,7 @@
     "packages/core/src/compiler/required-output-review.ts": 4,
     "packages/core/src/config.ts": 14,
     "packages/core/src/context-checkpoint.ts": 1,
-    "packages/core/src/coordinator.ts": 540,
+    "packages/core/src/coordinator.ts": 539,
     "packages/core/src/definition-hash.ts": 4,
     "packages/core/src/design-review.ts": 2,
     "packages/core/src/directive-carry.ts": 13,

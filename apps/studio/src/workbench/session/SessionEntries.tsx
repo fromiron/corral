@@ -430,7 +430,7 @@ export function RunCard({
         <ProofBriefHero
           sessionId={run.sessionId}
           settled={`${run.runId}\n${run.status}`}
-          onOpen={() => onPanel('changes')}
+          onOpen={() => onPanel('changes', { brief: true })}
         />
       ) : null}
     </section>

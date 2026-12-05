@@ -30,7 +30,7 @@ import { PullRequestRow } from './PullRequestRow.tsx';
 import type { ReviewSearch } from './panels/routes.ts';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
-/** The Changes tab's sub-views. Review and Checks have addresses; Brief, Git and Checkpoints do not. */
+/** The Changes tab's sub-views. All but Checkpoints have addresses. */
 export type ChangesView = 'brief' | 'review' | 'git' | 'checkpoints' | 'checks';
 
 interface CopyState {
@@ -223,7 +223,7 @@ export function SessionChangesPanel({
   copyChanged?: string | undefined;
   /** The review's address; present while the address names the Review sub-view. */
   reviewSearch?: ReviewSearch | undefined;
-  /** A sub-view the address names other than Review (Checks). */
+  /** A sub-view the address names other than Review (Brief, Git or Checks). */
   requestedView?: ChangesView | undefined;
   onReviewChange(search: ReviewSearch | undefined): void;
   /** Moves the address to another sub-view; without it, leaving Review clears the review. */
@@ -244,12 +244,12 @@ export function SessionChangesPanel({
   const [remembered, setRemembered] = useState<ReviewSearch | undefined>(reviewSearch);
   if (reviewSearch && reviewSearch !== remembered) setRemembered(reviewSearch);
   const search = reviewSearch ?? remembered ?? {};
-  // The address picks Review, Git or Checks. Without one the view opens on the Brief (Review
-  // while there is no worktree), and leaving the sub-view the address picked returns there, while
-  // a sub-view chosen here in the meantime stays.
+  // The address picks Brief, Review, Git or Checks. Without one the view opens on the Brief
+  // (Review while there is no worktree), and leaving the sub-view the address picked returns
+  // there, while a sub-view chosen here in the meantime stays.
   const entry: ChangesView | null = reviewing
     ? 'review'
-    : requestedView === 'checks' || requestedView === 'git'
+    : requestedView === 'brief' || requestedView === 'checks' || requestedView === 'git'
       ? requestedView
       : null;
   const [view, setView] = useState<ChangesView | null>(entry);

@@ -629,7 +629,7 @@
   "ReplayArchive": {
     "title": "리플레이",
     "openFile": "리플레이 파일 열기",
-    "empty": "코랄에서 내보낸 실행 기록을 엽니다.",
+    "empty": "Corral에서 내보낸 실행 기록을 엽니다.",
     "sampleBadge": "녹화 샘플",
     "sampleTitle": "회의 결정에서 Proof Brief까지",
     "sampleNote": "모델 없이 대본으로 녹화한 실행입니다. 실제 실행이 아닙니다.",
@@ -665,9 +665,9 @@
     "export": "리플레이 내보내기",
     "exportFailed": "이 실행을 내보내지 못했습니다.",
     "errors": {
-      "unsupportedVersion": "이 파일은 리플레이 형식 {version}이라 이 코랄에서 열 수 없습니다.",
+      "unsupportedVersion": "이 파일은 리플레이 형식 {version}이라 이 Corral에서 열 수 없습니다.",
       "private": "비공개 기록입니다. 리플레이는 공개 기록만 엽니다.",
-      "invalid": "코랄 리플레이 파일이 아닙니다.",
+      "invalid": "Corral 리플레이 파일이 아닙니다.",
       "timelineOnly": "이벤트 이름만 담긴 파일이라 시점을 옮길 수 없습니다."
     }
   },
@@ -5907,7 +5907,7 @@
     "group": "대안으로 묶기",
     "alternatives": "대안 {letters}",
     "challenge": "반론 요청",
-    "challengeTitle": "“{text}”에 누가 반론할까요?",
+    "challengeTitle": "“{text}”에 반론할 참가자를 고르세요",
     "challengeAsked": "반론 요청됨 · {names}",
     "send": "보내기",
     "cancel": "취소",

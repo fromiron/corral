@@ -151,7 +151,7 @@ it('links a criterion back to the meeting that adopted it, with its dissent', as
   );
   const quiet = table(container).querySelector<HTMLAnchorElement>('[data-meeting="item_1"]');
   expect(quiet?.getAttribute('aria-label')).toBe('Open the meeting card for criterion 1');
-  expect(quiet?.getAttribute('href')).toBe('/sessions/meeting_session?');
+  expect(quiet?.getAttribute('href')).toBe('/sessions/meeting_session?item=item_1');
   expect(table(container).querySelector('[data-meeting="item_2"]')).toBeNull();
 });
 
@@ -166,6 +166,7 @@ it('names the dissent, a deleted meeting and a criterion changed during the run'
   );
   const link = table(live.container).querySelector('[data-meeting="item_1"]');
   expect(textOf(link)).toBe('Open the meeting card for criterion 1 Dissent · 2');
+  expect(link?.getAttribute('href')).toBe('/sessions/meeting_session?card=card_a');
   expect(textOf(table(live.container))).toContain('Changed during this run');
 
   const deleted = await render(

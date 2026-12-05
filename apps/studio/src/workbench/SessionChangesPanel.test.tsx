@@ -126,6 +126,7 @@ async function mount(
   routed = false,
 ) {
   const views: ChangesView[] = [];
+  let address: ((view: ChangesView) => void) | undefined;
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -136,6 +137,10 @@ async function mount(
   function Fixture() {
     const [search, setSearch] = useState<ReviewSearch | undefined>(initial.review);
     const [requested, setRequested] = useState<ChangesView | undefined>(initial.requested);
+    address = (view) => {
+      setSearch(undefined);
+      setRequested(view);
+    };
     return (
       <SessionChangesPanel
         session={{ sessionId: 'session', projectId: 'project' } as WorkSession}
@@ -151,7 +156,7 @@ async function mount(
               onViewChange: (view: Exclude<ChangesView, 'review'>) => {
                 views.push(view);
                 setSearch(undefined);
-                setRequested(view === 'checks' ? 'checks' : undefined);
+                setRequested(view === 'checks' || view === 'brief' ? view : undefined);
               },
             }
           : {})}
@@ -171,7 +176,11 @@ async function mount(
     const item = container.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     return item ? tabName(item) : null;
   };
-  return { container, tabs, tab, choose, selected, views };
+  const ask = async (view: ChangesView) => {
+    await act(async () => address?.(view));
+    for (let i = 0; i < 3; i++) await act(async () => {});
+  };
+  return { container, tabs, tab, choose, selected, views, ask };
 }
 
 /** The kit draws each label twice: a hidden bold sizer and the visible text. */
@@ -257,6 +266,20 @@ it('opens Checks when the address asks for it and reports each sub-view it moves
   await view.choose('Checks.title');
   expect(view.views).toEqual(['checkpoints', 'git', 'checks']);
   expect(view.selected()).toBe('Checks.title');
+});
+
+it('opens the Brief whenever the address asks for it, whichever sub-view was chosen before', async () => {
+  const view = await mount({ review: { scope: 'session' } }, true);
+  expect(view.selected()).toBe('Review.tabReview');
+  await view.ask('brief');
+  expect(view.selected()).toBe('ProofBrief.tab');
+  await view.choose('Checkpoints.tab');
+  expect(view.selected()).toBe('Checkpoints.tab');
+  await view.ask('brief');
+  expect(view.selected()).toBe('ProofBrief.tab');
+  await view.choose('Review.tabReview');
+  await view.choose('ProofBrief.tab');
+  expect(view.views).toEqual(['checkpoints', 'brief']);
 });
 
 it('tells Checks when the folder link could not be read', async () => {

@@ -223,6 +223,7 @@ export {
   type RequestRun,
   RequestRunContext,
 } from './RequestCard.tsx';
+export { ExternalTurns } from './RequestInputs.tsx';
 export { RunActions } from './RunActions.tsx';
 export { RunCanvas } from './RunCanvas.tsx';
 export { type ComparedRun, RunComparison, type RunEvidence } from './RunComparison.tsx';

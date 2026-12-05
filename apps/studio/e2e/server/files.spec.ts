@@ -160,15 +160,22 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       /scope=run/,
     );
 
-    // With changes to read, the Changes view opens on its review (workbench.md: "변경 화면은
-    // 검토 보기로 열린다").
+    // With a worktree the Changes view opens on the Brief (workbench.md: "변경 화면은 대화에
+    // Worktree가 있으면 브리프 보기로"), and the review is one tab away.
     await openPanelTab(page, 'Changes');
     const views = page.getByRole('tablist', { name: 'Changes views', exact: true });
+    await expect(views.getByRole('tab', { name: 'Brief', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('proof-brief')).toBeVisible();
+    await expect(page).toHaveURL(new URL(`${sessionPath}?panel=changes`, corral.server.url).href);
+    await views.getByRole('tab', { name: 'Review', exact: true }).click();
     await expect(views.getByRole('tab', { name: 'Review', exact: true })).toHaveAttribute(
       'aria-selected',
       'true',
     );
-    await expect(page).toHaveURL(new URL(`${sessionPath}?panel=changes`, corral.server.url).href);
+    await expect(page).toHaveURL(/[?&]review=true(?:&|$)/);
     const file = (await showReviewFiles(page)).getByRole('button', {
       name: /notes\/team_writer_role\.md/,
     });
