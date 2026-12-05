@@ -39,6 +39,7 @@ export {
   type ModelPrices,
   type RunCostEstimate,
 } from './run/cost.ts';
+export { type RunDelegation, runDelegations } from './run/delegations.ts';
 export {
   awaitsPerson,
   cutBefore,
