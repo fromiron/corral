@@ -2065,6 +2065,7 @@ it('starts a new run from a step of a finished run of a saved team', async () =>
   expect(routed).toHaveBeenLastCalledWith({
     to: '/corrals/$corralId/edit',
     params: { corralId: 'saved_team' },
+    search: {},
   });
 });
 

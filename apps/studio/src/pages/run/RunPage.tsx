@@ -860,6 +860,7 @@ function RunWorkspace({
                                   session={session}
                                   definition={definition}
                                   nodeId={nodeId}
+                                  hostSessionId={sessionId ?? null}
                                   forkElsewhere={
                                     panel === 'selection' && selected?.nodeId === nodeId
                                   }
@@ -1019,7 +1020,12 @@ function RunWorkspace({
                   </Button>
                 ) : null}
                 {selected && panel === 'selection' ? (
-                  <StepFork session={session} definition={definition} nodeId={selected.nodeId} />
+                  <StepFork
+                    session={session}
+                    definition={definition}
+                    nodeId={selected.nodeId}
+                    hostSessionId={sessionId ?? null}
+                  />
                 ) : null}
                 {panel === 'run' ? (
                   <Tabs value={detail} onValueChange={setDetail} className="mt-3">
@@ -1056,7 +1062,11 @@ function RunWorkspace({
                                 <SettingsPatchPanel session={session} />
                               </AccordionContent>
                             </AccordionItem>
-                            <RunStepOptions session={session} definition={definition} />
+                            <RunStepOptions
+                              session={session}
+                              definition={definition}
+                              hostSessionId={sessionId ?? null}
+                            />
                             <RunStatusCards
                               session={session}
                               sessionId={sessionId}
@@ -1626,7 +1636,11 @@ function ExecutionIdentity({
  * The run options of a run's steps (docs/specs/features/fork-and-breakpoints.md): breakpoints on
  * scheduled Agents and Decisions while it runs, a fork from a top-level step once it has ended.
  */
-function useStepRunOptions(session: RunSessionStore, definition: CorralDefinition) {
+function useStepRunOptions(
+  session: RunSessionStore,
+  definition: CorralDefinition,
+  hostSessionId: string | null,
+) {
   const t = useTranslations('RunPage');
   const { repository, transport, mode } = useServices();
   const navigate = useNavigate();
@@ -1732,7 +1746,12 @@ function useStepRunOptions(session: RunSessionStore, definition: CorralDefinitio
     }
   };
   const editTeam = corralId
-    ? () => void navigate({ to: '/corrals/$corralId/edit', params: { corralId } })
+    ? () =>
+        void navigate({
+          to: '/corrals/$corralId/edit',
+          params: { corralId },
+          search: hostSessionId ? { fromSession: hostSessionId } : {},
+        })
     : null;
   return {
     breakable,
@@ -1808,12 +1827,14 @@ function StepFork({
   session,
   definition,
   nodeId,
+  hostSessionId,
 }: {
   session: RunSessionStore;
   definition: CorralDefinition;
   nodeId: string;
+  hostSessionId: string | null;
 }) {
-  const options = useStepRunOptions(session, definition);
+  const options = useStepRunOptions(session, definition, hostSessionId);
   if (!options.forkable(nodeId)) return null;
   return (
     <div className="flex flex-col items-start gap-1 text-caption">
@@ -1828,15 +1849,17 @@ function NodeRunActions({
   session,
   definition,
   nodeId,
+  hostSessionId,
   forkElsewhere,
 }: {
   session: RunSessionStore;
   definition: CorralDefinition;
   nodeId: string;
+  hostSessionId: string | null;
   forkElsewhere: boolean;
 }) {
   const t = useTranslations('RunPage');
-  const options = useStepRunOptions(session, definition);
+  const options = useStepRunOptions(session, definition, hostSessionId);
   const breakable = options.breakable(nodeId);
   const forkable = !forkElsewhere && options.forkable(nodeId);
   if (!breakable && !forkable) return null;
@@ -1859,12 +1882,14 @@ function NodeRunActions({
 function RunStepOptions({
   session,
   definition,
+  hostSessionId,
 }: {
   session: RunSessionStore;
   definition: CorralDefinition;
+  hostSessionId: string | null;
 }) {
   const t = useTranslations('RunPage');
-  const options = useStepRunOptions(session, definition);
+  const options = useStepRunOptions(session, definition, hostSessionId);
   const steps = definition.nodes.filter(
     (node) => options.breakable(node.id) || options.forkable(node.id),
   );
