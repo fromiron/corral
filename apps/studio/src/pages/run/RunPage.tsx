@@ -1717,6 +1717,7 @@ function useStepRunOptions(
             ? { ...base, definition: record.definition }
             : { ...base, corralId, definitionRevision: record.definitionRevision },
         );
+      const asked = globalThis.location.pathname;
       let started = await start();
       const copyBeingSetUp = () =>
         !started.runId &&
@@ -1731,6 +1732,7 @@ function useStepRunOptions(
       else heldCommands.current.delete(held);
       const { runId, receipt, sessionId: branch } = started;
       if (!runId) throw new Error(receipt.error?.message ?? receipt.status);
+      if (globalThis.location.pathname !== asked) return;
       if (branch)
         void navigate({
           to: '/sessions/$sessionId',

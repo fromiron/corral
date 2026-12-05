@@ -2231,6 +2231,31 @@ it('forks with the files a step began with into a branch conversation, and goes 
     search: { panel: 'run', run: 'run_later' },
   });
   expect(container.textContent).not.toContain(messages.RunPage.forkSetup);
+
+  // Gone elsewhere while the copy was set up: the run still starts, the screen stays.
+  routed.mockClear();
+  const away = vi
+    .fn()
+    .mockResolvedValueOnce(settingUp)
+    .mockResolvedValueOnce({ runId: 'run_away', sessionId: 'session_branch', receipt: {} });
+  transport.startRun = away;
+  const here = globalThis.location.pathname;
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  try {
+    const rows = await forkRows(
+      [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === 'Run again from here',
+      ),
+    );
+    await act(async () => rowNamed(rows, messages.RunPage.forkThen.label)?.click());
+    globalThis.history.pushState({}, '', '/elsewhere');
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+  } finally {
+    vi.useRealTimers();
+    globalThis.history.pushState({}, '', here);
+  }
+  expect(away).toHaveBeenCalledTimes(2);
+  expect(routed).not.toHaveBeenCalled();
 });
 
 it('offers no fork once a later run released the step results', async () => {
