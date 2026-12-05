@@ -6,6 +6,7 @@ import {
   RunComparison,
   ThinkingIndicator,
 } from '@corral/react/components';
+import { FileDiff } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -15,9 +16,10 @@ import { compareRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { runIdentity, runIdentityText } from '../../workbench/runIdentity.ts';
 
+type Compared = ComparedRun & { sessionId: string | null };
 type Read =
   | { state: 'loading' }
-  | { state: 'ready'; runs: [ComparedRun, ComparedRun] }
+  | { state: 'ready'; runs: [Compared, Compared] }
   | { state: 'refused'; missing: string[]; failed: boolean };
 
 /** `/compare?a=&b=`: two runs side by side. Reads only; nothing is started. */
@@ -37,11 +39,12 @@ export function ComparePage() {
     if (incomplete) return;
     let active = true;
     const summaries = transport.listRuns().catch(() => []);
-    const load = async (runId: string): Promise<ComparedRun> => {
+    const load = async (runId: string): Promise<Compared> => {
       const { projection } = await transport.getSnapshot(runId);
       const outputId = projection.output?.artifactVersionIds[0];
+      const released = !!outputId && projection.artifacts[outputId]?.bodyAvailable === false;
       const [output, definition, all] = await Promise.all([
-        outputId ? transport.getArtifactText(runId, outputId) : Promise.resolve(null),
+        outputId && !released ? transport.getArtifactText(runId, outputId) : Promise.resolve(null),
         transport.getRunDefinition(runId).catch(() => null),
         summaries,
       ]);
@@ -60,6 +63,8 @@ export function ComparePage() {
       return {
         projection,
         output,
+        released,
+        sessionId: summary.sessionId,
         name: runIdentityText(identity, identityText('unnamed'), (number) =>
           identityText('number', { number }),
         ),
@@ -67,7 +72,7 @@ export function ComparePage() {
     };
     const outcome = (
       runId: string,
-    ): Promise<{ run: ComparedRun } | { missing: string } | { failed: true }> =>
+    ): Promise<{ run: Compared } | { missing: string } | { failed: true }> =>
       load(runId).then(
         (run) => ({ run }),
         async () => {
@@ -135,7 +140,36 @@ export function ComparePage() {
           </div>
         </div>
       ) : read.state === 'ready' ? (
-        <RunComparison a={read.runs[0]} b={read.runs[1]} prices={prices} />
+        <RunComparison
+          a={read.runs[0]}
+          b={read.runs[1]}
+          prices={prices}
+          nameAs={(run, name) => (
+            <Link to="/runs/$runId" params={{ runId: run.projection.runId }} className="underline">
+              {name}
+            </Link>
+          )}
+          outputAction={(run) => {
+            const sessionId = read.runs.find(
+              (item) => item.projection.runId === run.projection.runId,
+            )?.sessionId;
+            return sessionId ? (
+              <Button
+                variant="tertiary"
+                render={
+                  <Link
+                    to="/sessions/$sessionId/review"
+                    params={{ sessionId }}
+                    search={{ scope: 'run', runId: run.projection.runId }}
+                  />
+                }
+              >
+                <FileDiff />
+                {t('viewChanges')}
+              </Button>
+            ) : null;
+          }}
+        />
       ) : (
         <ThinkingIndicator labels={{ status: t('loading'), words: [t('loading')] }} />
       )}

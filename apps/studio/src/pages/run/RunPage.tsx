@@ -1442,6 +1442,14 @@ function RunFacts({
             runId: projection.forkedFrom.runId,
           })}
         </Link>
+        {' · '}
+        <Link
+          to="/compare"
+          search={{ a: projection.forkedFrom.runId, b: projection.runId }}
+          className="underline"
+        >
+          {t('compareOrigin')}
+        </Link>
       </span>
     ) : null,
     projection.statusReason ? (

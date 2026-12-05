@@ -898,7 +898,8 @@
     "sessionLookupFailed": "Could not check which conversation this run belongs to, so it opens on its own page.",
     "viewActiveRun": "View active run",
     "missingServer": "This run is not in this workspace.",
-    "executionLater": "This execution had not started at this step."
+    "executionLater": "This execution had not started at this step.",
+    "compareOrigin": "Compare with the original"
   },
   "Timeline": {
     "heading": "Events",
@@ -2045,7 +2046,9 @@
     "unnamedRun": "Run",
     "loading": "Reading the two runs",
     "readFailed": "The runs could not be read.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "released": "Released",
+    "viewChanges": "View changes"
   },
   "Results": {
     "submittedBy": "Submitted result · {author}",

@@ -67,7 +67,19 @@ vi.mock('../../workbench/RunStatusCards.tsx', () => ({
   ),
 }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
+  Link: ({
+    children,
+    to,
+    search,
+  }: {
+    children: React.ReactNode;
+    to?: string;
+    search?: unknown;
+  }) => (
+    <span data-to={to} data-search={search ? JSON.stringify(search) : undefined}>
+      {children}
+    </span>
+  ),
   useNavigate: () => () => {},
 }));
 vi.mock('@corral/react/components', async (original) => {
@@ -1653,6 +1665,39 @@ it('a saved Corral uses the run snapshot without fetching the saved team', async
     definition: linearCorral(['worker'], 'auto_saved'),
     runId: 'run_layout',
   });
+});
+
+it('a forked run offers the comparison with its origin on the left', async () => {
+  const { container } = await mount(
+    'inline_team',
+    null,
+    {},
+    undefined,
+    false,
+    ['worker'],
+    undefined,
+    undefined,
+    {
+      locale: 'en',
+      projection: {
+        ...emptyProjection('run_layout'),
+        corralId: 'inline_team',
+        status: 'succeeded',
+        startedAt: '2026-10-26T09:05:00.000Z',
+        endedAt: '2026-10-26T09:06:30.000Z',
+        forkedFrom: { runId: 'run_origin', nodeId: 'worker', carried: [] },
+      },
+    },
+  );
+  await act(async () =>
+    [...container.querySelectorAll('button')].find((el) => el.textContent === 'Run info')?.click(),
+  );
+  const compare = [
+    ...container.querySelectorAll<HTMLElement>('[data-testid="run-facts"] [data-to="/compare"]'),
+  ];
+  expect(compare.map((link) => [link.textContent, link.dataset.search])).toEqual([
+    [messages.RunPage.compareOrigin, JSON.stringify({ a: 'run_origin', b: 'run_layout' })],
+  ]);
 });
 
 it('a removed Corral still displays its own snapshot definition', async () => {

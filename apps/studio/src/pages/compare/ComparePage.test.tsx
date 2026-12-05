@@ -26,13 +26,20 @@ vi.mock('@tanstack/react-router', () => ({
     to,
     params,
     hash,
+    search,
   }: {
     children: ReactNode;
     to: string;
-    params?: { projectId: string };
+    params?: Record<string, string>;
     hash?: string;
+    search?: Record<string, string>;
   }) => (
-    <a href={`${to.replace('$projectId', params?.projectId ?? '')}${hash ? `#${hash}` : ''}`}>
+    <a
+      href={`${Object.entries(params ?? {}).reduce(
+        (path, [key, value]) => path.replace(`$${key}`, value),
+        to,
+      )}${search ? `?${new URLSearchParams(search)}` : ''}${hash ? `#${hash}` : ''}`}
+    >
       {children}
     </a>
   ),
@@ -207,5 +214,55 @@ it('says a failed read failed, offers the run picker and Try again, which reads 
     'run_b',
     'run_a',
     'run_b',
+  ]);
+});
+
+it('reads no body for a released result and says so; a run in a conversation links to its changes', async () => {
+  fixture.search = { a: 'run_origin', b: 'run_fork' };
+  const result = (id: string, bodyAvailable: boolean) =>
+    ({ artifactVersionId: id, name: 'report', version: 1, bodyAvailable }) as never;
+  const getArtifactText = vi.fn(async () => 'Fork result');
+  fixture.services = {
+    transport: {
+      getSnapshot: async (runId: string) => ({
+        projection: projectionWith({
+          runId,
+          status: 'succeeded',
+          startedAt: '2026-10-30T01:00:00Z',
+          corralId: 'team',
+          output: { nodeId: 'out', artifactVersionIds: [`artv_${runId}`] },
+          artifacts: { [`artv_${runId}`]: result(`artv_${runId}`, runId === 'run_fork') },
+        }),
+      }),
+      listRuns: async () => [
+        {
+          runId: 'run_fork',
+          status: 'succeeded',
+          corralId: 'team',
+          projectId: 'project_current',
+          startedAt: '2026-10-30T01:00:00Z',
+          sessionId: 'session_branch',
+        },
+      ],
+      getRunDefinition: async () => linearCorral(['writer']),
+      getArtifactText,
+    },
+    repository: { getSession: async () => null },
+  };
+  const container = await renderPage();
+  await settle();
+  expect(getArtifactText.mock.calls).toEqual([['run_fork', 'artv_run_fork']]);
+  expect(container.textContent).toContain(messages.Compare.released);
+  expect(container.textContent).toContain('Fork result');
+  expect(container.textContent).not.toContain(messages.Compare.noOutput);
+  expect(named(container, messages.Compare.showDiff)).toBeUndefined();
+  const links = [...container.querySelectorAll('a')].map(
+    (link) => `${link.textContent} -> ${link.getAttribute('href')}`,
+  );
+  // Each run's name opens that run; only the run that has a conversation offers its changes.
+  expect(links.filter((link) => link.endsWith('/runs/run_origin'))).toHaveLength(2);
+  expect(links.filter((link) => link.endsWith('/runs/run_fork'))).toHaveLength(2);
+  expect(links.filter((link) => link.startsWith(messages.Compare.viewChanges))).toEqual([
+    `${messages.Compare.viewChanges} -> /sessions/session_branch/review?scope=run&runId=run_fork`,
   ]);
 });

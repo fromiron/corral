@@ -56,3 +56,54 @@ it('keeps unknown run names generic and exact identifiers inside the existing di
   expect(screen.queryByRole('heading', { name: 'run_unlabelled_second' })).not.toBeInTheDocument();
   expect(document.querySelector('time[datetime="2026-10-30T01:00:00Z"]')).not.toBeNull();
 });
+
+it('tells a released result from no result, and offers no difference without both bodies', () => {
+  render(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <RunComparison
+        a={{
+          projection: projectionWith({ runId: 'run_released', startedAt: '2026-10-30T01:00:00Z' }),
+          name: 'Original',
+          output: null,
+          released: true,
+        }}
+        b={{
+          projection: projectionWith({ runId: 'run_none', startedAt: '2026-10-30T02:00:00Z' }),
+          name: 'Failed',
+          output: null,
+        }}
+      />
+    </IntlProvider>,
+  );
+  expect(screen.getByText('Released')).toBeInTheDocument();
+  expect(screen.getByText('No output.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Show differences' })).not.toBeInTheDocument();
+  expect(screen.getByRole('table')).toBeInTheDocument();
+});
+
+it('names each run with what the host gives, in the table and above its result', () => {
+  render(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <RunComparison
+        a={{
+          projection: projectionWith({ runId: 'run_first', startedAt: '2026-10-30T01:00:00Z' }),
+          name: 'First',
+          output: 'One',
+        }}
+        b={{
+          projection: projectionWith({ runId: 'run_second', startedAt: '2026-10-30T02:00:00Z' }),
+          name: 'Second',
+          output: 'Two',
+        }}
+        nameAs={(run, name) => <a href={`/runs/${run.projection.runId}`}>{name}</a>}
+        outputAction={(run) => <a href={`/changes/${run.projection.runId}`}>View changes</a>}
+      />
+    </IntlProvider>,
+  );
+  expect(
+    screen.getAllByRole('link', { name: 'First' }).map((link) => link.getAttribute('href')),
+  ).toEqual(['/runs/run_first', '/runs/run_first']);
+  expect(
+    screen.getAllByRole('link', { name: 'View changes' }).map((link) => link.getAttribute('href')),
+  ).toEqual(['/changes/run_first', '/changes/run_second']);
+});

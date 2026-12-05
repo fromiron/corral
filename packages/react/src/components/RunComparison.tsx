@@ -1,5 +1,5 @@
 import type { RunProjection } from '@corral/core';
-import { useId, useMemo, useState } from 'react';
+import { type ReactNode, useId, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { diffLines } from '../artifacts/diff.ts';
 import { type CompareKey, compareRuns } from '../run/compare.ts';
@@ -31,8 +31,9 @@ export interface ComparedRun {
   projection: RunProjection;
   /** The Corral's name, when known. */
   name: string | null;
-  /** The final output text; null when the run produced none. */
+  /** The final output text; null when the run produced none or its body is gone. */
   output: string | null;
+  released?: boolean;
 }
 
 /** Two runs side by side: the eval report's figures and the two outputs. */
@@ -40,10 +41,14 @@ export function RunComparison({
   a,
   b,
   prices,
+  nameAs = (_run, name) => name,
+  outputAction,
 }: {
   a: ComparedRun;
   b: ComparedRun;
   prices?: ModelPrices | undefined;
+  nameAs?: (run: ComparedRun, name: ReactNode) => ReactNode;
+  outputAction?: (run: ComparedRun) => ReactNode;
 }) {
   const t = useTranslations('Compare');
   const tr = useTranslations('Reasoning');
@@ -95,7 +100,7 @@ export function RunComparison({
                 <TableHead className="w-1/3" />
                 {[a, b].map((run) => (
                   <TableHead key={run.projection.runId} scope="col" className="align-top">
-                    <div className="break-words">{run.name ?? t('unnamedRun')}</div>
+                    <div className="break-words">{nameAs(run, run.name ?? t('unnamedRun'))}</div>
                     {run.projection.startedAt ? (
                       <time
                         dateTime={run.projection.startedAt}
@@ -235,13 +240,14 @@ export function RunComparison({
               {[a, b].map((run) => (
                 <Card key={run.projection.runId}>
                   <CardHeader>
-                    <h4>
-                      <CardTitle>{run.name ?? t('unnamedRun')}</CardTitle>
-                    </h4>
+                    <h4>{nameAs(run, <CardTitle>{run.name ?? t('unnamedRun')}</CardTitle>)}</h4>
+                    {outputAction ? <CardAction>{outputAction(run)}</CardAction> : null}
                   </CardHeader>
                   <CardContent className="max-h-[60vh] overflow-auto">
                     {run.output === null ? (
-                      <p className="text-muted-foreground">{t('noOutput')}</p>
+                      <p className="text-muted-foreground">
+                        {run.released ? t('released') : t('noOutput')}
+                      </p>
                     ) : (
                       <SafeMarkdown text={run.output} />
                     )}
