@@ -40,7 +40,7 @@ Corral은 바로 쓸 수 있는 스킬과 에이전트를 함께 싣는다. 템�
 
 | 묶음 | 스킬 |
 |---|---|
-| `core` (Corral 안에서만 뜻이 통하는 절차) | `corral-change-report`, `corral-delegation`, `corral-evidence`, `corral-handoff`, `corral-review`, `corral-verification` |
+| `core` (Corral 안에서만 뜻이 통하는 절차) | `corral-change-report`, `corral-delegation`, `corral-evidence`, `corral-handoff`, `corral-review`, `corral-review-brief`, `corral-verification`, `corral-visual-blocks` |
 | `coding` (어느 도구에서나 쓰는 엔지니어링 절차) | `engineering-principles`, `shape-first`, `smallest-change`, `root-cause`, `failing-test-first`, `prove-it`, `break-it`, `change-impact`, `behavior-pin`, `measure-first`, `trace-the-code`, `ask-the-record`, `plain-prose`, `doc-writing`, `comment-hygiene`, `pick-and-graft` |
 | `design` | 고정한 upstream을 내용 변경 없이 실은 열한 개([NOTICE](../../../apps/server/resources/builtin/design/NOTICE.md)) |
 | `browser` | `corral-browser-verification` |

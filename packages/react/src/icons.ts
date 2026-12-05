@@ -75,6 +75,7 @@ export {
   RefreshCw,
   Repeat2,
   Route,
+  ScanEye,
   Search,
   Send,
   Settings,

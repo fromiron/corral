@@ -854,7 +854,6 @@
     "apps/studio/src/workbench/terminals/store.ts": 3,
     "apps/studio/src/workbench/terminals/useTerminalList.ts": 7,
     "apps/studio/src/workbench/terminals/xterm.ts": 3,
-    "apps/studio/src/workbench/theme-colors.ts": 1,
     "apps/studio/src/workbench/themes/appearance.ts": 20,
     "apps/studio/src/workbench/themes/builtin.ts": 7,
     "apps/studio/src/workbench/themes/code.ts": 19,

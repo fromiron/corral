@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T17:52:04.797Z",
+  "generatedAt": "2026-12-05T18:09:29.880Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@12.26.0",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -876,6 +876,23 @@
       ]
     },
     {
+      "name": "mermaid",
+      "version": "12.4.1",
+      "license": "MIT",
+      "integrity": "sha512-8uCLCSeow+N6CrNzAB54lbNFipC1DOPXZeOTeSlfvJaNUohg0A9eebmJNxs4Ik/OyEDqmF2thvyCzkwkmNnTtg==",
+      "published": "2026-12-01T15:51:37.815Z",
+      "repository": "git+https://github.com/mermaid-js/mermaid.git",
+      "gitHead": null,
+      "engines": {
+        "node": ">=22.12.0"
+      },
+      "peerDependencies": null,
+      "scope": "runtime",
+      "usedBy": [
+        "@corral/react"
+      ]
+    },
+    {
       "name": "monaco-editor",
       "version": "0.58.0",
       "license": "MIT",
@@ -1026,6 +1043,21 @@
       ]
     },
     {
+      "name": "react-is",
+      "version": "19.3.1",
+      "license": "MIT",
+      "integrity": "sha512-RRieF6IyxQBkcK6pP8xOHprLTPW6QjRkbGdImtqNme+/hYVwCZkLQLdlZGOhUqXwkS9IEynaGvPJtv6XB/cz0Q==",
+      "published": "2026-10-14T16:47:50.866Z",
+      "repository": "git+https://github.com/react/react.git",
+      "gitHead": "61aa00df822d0eb76d0362eb8b6fdd3527693efe",
+      "engines": null,
+      "peerDependencies": null,
+      "scope": "runtime",
+      "usedBy": [
+        "@corral/react"
+      ]
+    },
+    {
       "name": "react-markdown",
       "version": "10.1.0",
       "license": "MIT",
@@ -1037,6 +1069,28 @@
       "peerDependencies": {
         "@types/react": ">=18",
         "react": ">=18"
+      },
+      "scope": "runtime",
+      "usedBy": [
+        "@corral/react"
+      ]
+    },
+    {
+      "name": "recharts",
+      "version": "3.11.3",
+      "license": "MIT",
+      "integrity": "sha512-W/ofl60Bw7Catpq1RkAHqHTbYCddYj4zDno/ay4HOy4vYd3rvD+RmwFifNbs3XaU5s8Exbv2w5iLERBeCCrLeQ==",
+      "published": "2026-11-29T12:53:10.340Z",
+      "repository": "git+https://github.com/recharts/recharts.git",
+      "gitHead": null,
+      "engines": {
+        "node": ">=18"
+      },
+      "peerDependencies": {
+        "react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+        "react-is": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+        "react-dom": "^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+        "@types/react": "*"
       },
       "scope": "runtime",
       "usedBy": [

@@ -7,43 +7,57 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
     "name": "corral-change-report",
     "description": "Reports implemented file changes together with their actual verification and application state. Use when finishing an implementation, a fix or rework in Corral and handing back what changed, what was checked and what has not been applied to the original project.",
     "pack": "core",
-    "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+    "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
     "entry": "skills/corral-change-report/SKILL.md"
   },
   {
     "name": "corral-delegation",
     "description": "Delegates a bounded task to another Corral agent with a stated objective, scope, completion criteria and return format. Use when the role has Corral collaboration tools and part of the work can be done independently by someone else.",
     "pack": "core",
-    "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+    "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
     "entry": "skills/corral-delegation/SKILL.md"
   },
   {
     "name": "corral-evidence",
     "description": "Grounds research, analysis and review claims in evidence that is actually available. Use when citing sources, artifacts, checks or measurements in a Corral report, or when separating what was observed from what was inferred.",
     "pack": "core",
-    "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+    "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
     "entry": "skills/corral-evidence/SKILL.md"
   },
   {
     "name": "corral-handoff",
     "description": "Preserves decisions, evidence and open work when a task changes hands. Use when handing off a long or delegated task in Corral, pausing work that will be resumed, or summarizing the state for the next agent.",
     "pack": "core",
-    "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+    "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
     "entry": "skills/corral-handoff/SKILL.md"
   },
   {
     "name": "corral-review",
     "description": "Reviews an immutable output against the current criteria and returns pass, revise or inconclusive without claiming verification that did not happen. Use when a Corral role is asked to review a change, a design or a document, or to submit a review result.",
     "pack": "core",
-    "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+    "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
     "entry": "skills/corral-review/SKILL.md"
+  },
+  {
+    "name": "corral-review-brief",
+    "description": "Assembles a proportional Proof Brief for a finished change, keeping the blocks that let a reviewer decide in about a minute and leaving out the rest. Use when handing a Corral change to a person for review, writing a pull request's evidence or summarizing what a Proof Brief shows.",
+    "pack": "core",
+    "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
+    "entry": "skills/corral-review-brief/SKILL.md"
   },
   {
     "name": "corral-verification",
     "description": "States which check results count in Corral for the current target, and which earlier results went stale after files changed. Use when confirming in Corral that a change meets its criteria, in addition to however you observe the result.",
     "pack": "core",
-    "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+    "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
     "entry": "skills/corral-verification/SKILL.md"
+  },
+  {
+    "name": "corral-visual-blocks",
+    "description": "Chooses and fills Corral's schema-bound visual blocks (data_chart, metric_compare, diagram_diff) and keeps their provenance honest. Use when a Corral answer, report or Proof Brief would show a trend, a before-and-after measurement or a change in structure, and the host accepts visual blocks.",
+    "pack": "core",
+    "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
+    "entry": "skills/corral-visual-blocks/SKILL.md"
   },
   {
     "name": "ask-the-record",
@@ -358,7 +372,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       },
       {
         "name": "corral-change-report",
-        "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+        "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
         "entry": "skills/corral-change-report/SKILL.md"
       }
     ]
@@ -429,7 +443,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       },
       {
         "name": "corral-evidence",
-        "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+        "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
         "entry": "skills/corral-evidence/SKILL.md"
       }
     ]
@@ -489,7 +503,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       },
       {
         "name": "corral-evidence",
-        "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+        "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
         "entry": "skills/corral-evidence/SKILL.md"
       }
     ]
@@ -514,7 +528,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
     "skills": [
       {
         "name": "corral-review",
-        "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+        "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
         "entry": "skills/corral-review/SKILL.md"
       },
       {
@@ -562,12 +576,12 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       },
       {
         "name": "corral-verification",
-        "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+        "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
         "entry": "skills/corral-verification/SKILL.md"
       },
       {
         "name": "corral-review",
-        "resourceHash": "9ccc048466afb914dcfac0468ea871784028918d67cb868b546982e53d1dc4f9",
+        "resourceHash": "ef8211e68d9029be4d335b3d95d3dea5c2d861b899f268a4c11d730d1996e547",
         "entry": "skills/corral-review/SKILL.md"
       }
     ]

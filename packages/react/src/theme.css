@@ -48,6 +48,14 @@
   --syntax-type: var(--foreground);
   --syntax-variable: var(--foreground);
   --syntax-constant: var(--foreground);
+
+  /* Chart series roles, derived so a named or personal theme colors charts with no setting of
+     its own. Better and worse stay on --success and --destructive. */
+  --chart-1: var(--emphasis);
+  --chart-2: var(--foreground);
+  --chart-3: var(--muted-foreground);
+  --chart-4: var(--info);
+  --chart-5: var(--warning);
 }
 
 /* The kit names no monospace font. Geist Mono holds only the box-drawing and block characters
