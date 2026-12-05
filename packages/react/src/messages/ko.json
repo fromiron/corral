@@ -904,7 +904,8 @@
       "none": "이 단계가 시작할 때의 파일 기록이 없습니다"
     },
     "forkNow": "지금 파일로",
-    "forkTitle": "실행 #{number} · {step}에서 다시",
+    "forkTitle": "{step}에서 다시 (실행 #{number})",
+    "forkReleased": "이 단계에 필요한 앞 단계 결과가 남아 있지 않습니다",
     "forkTitleUnnumbered": "{step}에서 다시",
     "forkEdit": {
       "label": "먼저 팀 고치기",

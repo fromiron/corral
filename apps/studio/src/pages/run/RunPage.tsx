@@ -7,10 +7,10 @@ import {
 import {
   canReadArtifactBody,
   compileDefinition,
+  forkResultsKept,
   forkSteps,
   pendingInteractions,
   type RunProjection,
-  stepResultIds,
 } from '@corral/core';
 import {
   executionViewPresence,
@@ -1663,10 +1663,6 @@ function useStepRunOptions(
   const ended = !!projection && TERMINAL_RUN_STATUSES.has(projection.status);
   const live = !!projection && !ended && projection.status !== 'cancelling';
   const corralId = definition.sourceTeam?.corralId ?? projection?.corralId;
-  // Until a later run of the session succeeds, the run keeps the step results a fork copies.
-  const resultsKept =
-    !!projection &&
-    stepResultIds(projection).every((id) => projection.artifacts[id]?.bodyAvailable !== false);
   const breakpoints = projection?.breakpoints ?? [];
   const breakable = (nodeId: string) =>
     live && breakpointSteps(definition.nodes).some((node) => node.id === nodeId);
@@ -1675,8 +1671,9 @@ function useStepRunOptions(
     savedTeam === true &&
     !!corralId &&
     !!plan &&
-    resultsKept &&
     !('error' in forkSteps(definition, plan, nodeId));
+  const kept = (nodeId: string, files?: 'step_start') =>
+    !!projection && !!plan && forkResultsKept(projection, definition, plan, nodeId, files);
   const toggle = (nodeId: string) =>
     void session.getState().sendCommand({
       type: 'set_breakpoints',
@@ -1765,6 +1762,7 @@ function useStepRunOptions(
     breakable,
     forkable,
     recorded,
+    kept,
     breakpoints,
     toggle,
     fork,
@@ -1786,6 +1784,8 @@ function ForkMenu({
 }) {
   const t = useTranslations('RunPage');
   const recorded = options.recorded(nodeId);
+  const thenKept = options.kept(nodeId, 'step_start');
+  const nowKept = options.kept(nodeId);
   return (
     <Menu>
       <MenuTrigger
@@ -1796,13 +1796,20 @@ function ForkMenu({
       <MenuPopup align="start" className="w-[300px]">
         <MenuItem
           icon={GitBranch}
-          disabled={!recorded}
-          description={t(recorded ? 'forkThen.detail' : 'forkThen.none')}
+          disabled={!recorded || !thenKept}
+          description={t(
+            !recorded ? 'forkThen.none' : thenKept ? 'forkThen.detail' : 'forkReleased',
+          )}
           onClick={() => void options.fork(nodeId, 'step_start')}
         >
           {t('forkThen.label')}
         </MenuItem>
-        <MenuItem icon={Play} onClick={() => void options.fork(nodeId)}>
+        <MenuItem
+          icon={Play}
+          disabled={!nowKept}
+          {...(nowKept ? {} : { description: t('forkReleased') })}
+          onClick={() => void options.fork(nodeId)}
+        >
           {t('forkNow')}
         </MenuItem>
         {options.editTeam ? (

@@ -2010,6 +2010,38 @@ it('does not list a cancelled tool as a failed step or choose it as the failure 
   expect(destination).toBe('worker');
 });
 
+/** The worker step's submitted result as a finished run records it: what a later step's fork copies. */
+function withWorkerResult(projection: RunProjection): RunProjection {
+  return {
+    ...projection,
+    executions: {
+      exec_worker: { ...graphExecution('exec_worker', 'worker'), status: 'succeeded' },
+      ...projection.executions,
+    },
+    executionOrder: ['exec_worker', ...projection.executionOrder],
+    nodeExecutions: { worker: ['exec_worker'], ...projection.nodeExecutions },
+    tasks: {
+      ...projection.tasks,
+      task_exec_worker: {
+        status: 'completed',
+        submittedArtifactVersionIds: ['artv_worker'],
+      } as never,
+    },
+    artifacts: {
+      ...projection.artifacts,
+      artv_worker: { artifactVersionId: 'artv_worker', bodyAvailable: true } as never,
+    },
+  };
+}
+async function recordWorkerResult(run: {
+  getState(): { projection: RunProjection | null };
+  setState(patch: { projection: RunProjection }): void;
+}) {
+  const projection = run.getState().projection;
+  if (!projection) throw new Error('Missing projection');
+  await act(async () => run.setState({ projection: withWorkerResult(projection) }));
+}
+
 /** The rows "Run again from here" offers, once pressed. */
 async function forkRows(trigger: HTMLElement | null | undefined) {
   await act(async () => trigger?.click());
@@ -2025,10 +2057,11 @@ it('starts a new run from a step of a finished run of a saved team', async () =>
     definition: linearCorral(['worker', 'reviewer'], 'saved_team'),
     definitionRevision: 3,
   } as CorralRecord;
-  const { container } = await mountGraph('saved_team', record, {}, undefined, false, [
+  const { container, run } = await mountGraph('saved_team', record, {}, undefined, false, [
     'worker',
     'reviewer',
   ]);
+  await recordWorkerResult(run);
   const transport = (fixture.services as { transport: Record<string, unknown> }).transport;
   const startRun = vi.fn(async () => ({ runId: 'run_fork', receipt: {} }));
   transport.startRun = startRun;
@@ -2154,6 +2187,7 @@ it('forks with the files a step began with into a branch conversation, and goes 
       },
     }),
   );
+  await recordWorkerResult(run);
   const transport = (fixture.services as { transport: Record<string, unknown> }).transport;
   const startRun = vi.fn(async () => ({
     runId: 'run_fork',
@@ -2186,7 +2220,7 @@ it('forks with the files a step began with into a branch conversation, and goes 
         runId: 'run_layout',
         nodeId: 'reviewer',
         files: 'step_start',
-        title: 'Run #2 · again from reviewer',
+        title: 'Again from reviewer (run #2)',
       },
     }),
   );
@@ -2288,8 +2322,16 @@ it('forks with the files a step began with into a branch conversation, and goes 
   expect(routed).not.toHaveBeenCalled();
 });
 
-it('offers no fork once a later run released the step results', async () => {
-  const { container, run } = await mountGraph('saved_team', {} as CorralRecord);
+it('keeps the fork menu once a later run released the step results, and says which ways are closed', async () => {
+  const record = {
+    corralId: 'saved_team',
+    definition: linearCorral(['worker', 'reviewer'], 'saved_team'),
+    definitionRevision: 3,
+  } as CorralRecord;
+  const { container, run } = await mountGraph('saved_team', record, {}, undefined, false, [
+    'worker',
+    'reviewer',
+  ]);
   const projection = run.getState().projection;
   if (!projection) throw new Error('Missing projection');
   await act(async () =>
@@ -2297,10 +2339,34 @@ it('offers no fork once a later run released the step results', async () => {
       projection: {
         ...projection,
         executions: {
-          exec_worker: { ...graphExecution('exec_worker', 'worker'), status: 'succeeded' },
+          exec_worker: {
+            ...graphExecution('exec_worker', 'worker'),
+            taskId: 'task_exec_worker',
+            status: 'succeeded',
+          },
+          exec_review: {
+            ...graphExecution('exec_review', 'reviewer'),
+            status: 'succeeded',
+            start: {
+              inputs: [
+                {
+                  name: 'previous',
+                  kind: 'task_output',
+                  sourceNodeId: 'worker',
+                  artifactVersionIds: ['artv_worker'],
+                },
+              ],
+              files: {
+                checkpointId: 'chk_start',
+                manifestHash: 'a'.repeat(64),
+                tree: 'b'.repeat(40),
+                head: 'c'.repeat(40),
+              },
+            },
+          },
         },
-        executionOrder: ['exec_worker'],
-        nodeExecutions: { worker: ['exec_worker'] },
+        executionOrder: ['exec_worker', 'exec_review'],
+        nodeExecutions: { worker: ['exec_worker'], reviewer: ['exec_review'] },
         tasks: {
           task_exec_worker: {
             status: 'completed',
@@ -2313,11 +2379,32 @@ it('offers no fork once a later run released the step results', async () => {
       },
     }),
   );
+  const startRun = vi.fn(async () => ({ runId: 'run_fork', receipt: {} }));
+  (fixture.services as { transport: Record<string, unknown> }).transport.startRun = startRun;
+  const offer = () =>
+    [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'Run again from here',
+    );
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
+  );
+  const closed = await forkRows(offer());
+  for (const name of [messages.RunPage.forkThen.label, messages.RunPage.forkNow]) {
+    const row = rowNamed(closed, name);
+    expect(row?.getAttribute('aria-disabled')).toBe('true');
+    expect(row?.textContent).toContain(messages.RunPage.forkReleased);
+    await act(async () => row?.click());
+  }
+  expect(startRun).not.toHaveBeenCalled();
+  expect(rowNamed(closed, messages.RunPage.forkEdit.label)).toBeDefined();
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+
+  // The first step copies nothing from before it: it runs again whatever was released.
   await act(async () =>
     container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
   );
-  expect(container.querySelector('[data-testid="node-preview"]')).not.toBeNull();
-  expect(container.textContent).not.toContain('Run again from here');
+  const open = await forkRows(offer());
+  expect(rowNamed(open, messages.RunPage.forkNow)?.getAttribute('aria-disabled')).not.toBe('true');
 });
 
 it('sets a breakpoint on a step of a live run', async () => {
@@ -2394,7 +2481,16 @@ async function openSteps(container: HTMLElement) {
 it('forks a finished run from a top-level Loop listed in Run info', async () => {
   const definition = loopTeam('saved_team');
   const record = { corralId: 'saved_team', definition, definitionRevision: 3 } as CorralRecord;
-  const { container } = await mount('saved_team', record, {}, undefined, false, [], definition);
+  const { container, run } = await mount(
+    'saved_team',
+    record,
+    {},
+    undefined,
+    false,
+    [],
+    definition,
+  );
+  await recordWorkerResult(run);
   const transport = (fixture.services as { transport: Record<string, unknown> }).transport;
   const startRun = vi.fn(async () => ({ runId: 'run_fork', receipt: {} }));
   transport.startRun = startRun;

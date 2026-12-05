@@ -904,7 +904,8 @@
       "none": "No file record from when this step began"
     },
     "forkNow": "With the current files",
-    "forkTitle": "Run #{number} · again from {step}",
+    "forkTitle": "Again from {step} (run #{number})",
+    "forkReleased": "The earlier results this step needs are not kept",
     "forkTitleUnnumbered": "Again from {step}",
     "forkEdit": {
       "label": "Edit the team first",
