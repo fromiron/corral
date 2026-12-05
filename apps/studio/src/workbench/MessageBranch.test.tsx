@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
+import { afterEach, expect, it, vi } from 'vitest';
+import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { MessageBranch } from './MessageBranch.tsx';
+
+const fixture = vi.hoisted(() => ({
+  services: {} as Record<string, unknown>,
+  navigate: vi.fn(async () => {}),
+}));
+vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
+vi.mock('../projects.ts', () => ({ projectsChanged: () => {} }));
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => fixture.navigate,
+  useRouter: () => ({ invalidate: async () => {} }),
+}));
+
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0)) await dispose();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const LONG = `${'Make the order list faster and keep every column. '.repeat(4)}\nIt takes two seconds.`;
+
+async function mount(
+  kind: 'checkpoint' | 'context_only' | 'refused',
+  request = 'Make the order list faster.\nIt takes two seconds.',
+) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  Element.prototype.getAnimations ??= () => [];
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const branchPreview = vi.fn(async (point: { contextOnly?: boolean }) => {
+    if (kind === 'refused') throw new Error('the model changed');
+    return {
+      hash: point.contextOnly ? 'hash_now' : 'hash_then',
+      kind: point.contextOnly ? 'context_only' : kind,
+    };
+  });
+  const branchMessage = vi.fn(async () => ({
+    runId: 'run_again',
+    sessionId: 'session_branch',
+    receipt: {},
+  }));
+  fixture.services = { mode: 'server', workspaces: { branchPreview, branchMessage } };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanup.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <MessageBranch runId="run_origin" request={request} disabled={false} />
+      </IntlProvider>,
+    ),
+  );
+  const open = async () => {
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>(
+          `button[aria-label="${messages.MessageBranch.requestOpen}"]`,
+        )
+        ?.click(),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  };
+  const row = (rows: HTMLElement[], name: string) =>
+    rows.find((item) => item.textContent?.startsWith(name));
+  return { open, row, branchPreview, branchMessage };
+}
+
+it('runs a request again with the files from then in a branch conversation named after it, and goes there', async () => {
+  const view = await mount('checkpoint');
+  const rows = await view.open();
+  const then = view.row(rows, messages.MessageBranch.then.label);
+  expect(then?.getAttribute('aria-disabled')).not.toBe('true');
+  expect(then?.textContent).toContain(messages.MessageBranch.then.detail);
+  await act(async () => then?.click());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(view.branchMessage).toHaveBeenCalledWith(
+    expect.objectContaining({
+      sourceRunId: 'run_origin',
+      requestStart: true,
+      contextOnly: false,
+      expectedHash: 'hash_then',
+      title: 'Again: Make the order list faster.',
+    }),
+  );
+  expect(fixture.navigate).toHaveBeenCalledWith({
+    to: '/sessions/$sessionId',
+    params: { sessionId: 'session_branch' },
+    search: { panel: 'run', run: 'run_again', view: 'run' },
+  });
+});
+
+it('says why the files from then are closed when the run kept no file record, and still runs without them', async () => {
+  const view = await mount('context_only');
+  const rows = await view.open();
+  const then = view.row(rows, messages.MessageBranch.then.label);
+  expect(then?.getAttribute('aria-disabled')).toBe('true');
+  expect(then?.textContent).toContain(messages.MessageBranch.then.none);
+  await act(async () => then?.click());
+  expect(view.branchMessage).not.toHaveBeenCalled();
+  await act(async () => view.row(rows, messages.MessageBranch.now.label)?.click());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(view.branchMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ contextOnly: true, expectedHash: 'hash_now' }),
+  );
+});
+
+it('closes both ways with their own reason when the request can no longer be run as it was', async () => {
+  const view = await mount('refused');
+  const rows = await view.open();
+  for (const name of [messages.MessageBranch.then.label, messages.MessageBranch.now.label]) {
+    const item = view.row(rows, name);
+    expect(item?.getAttribute('aria-disabled')).toBe('true');
+    expect(item?.textContent).toContain(messages.MessageBranch.unavailable);
+    expect(item?.textContent).not.toContain(messages.MessageBranch.then.none);
+  }
+});
+
+it('shortens a long first line in the title', async () => {
+  const view = await mount('checkpoint', LONG);
+  const rows = await view.open();
+  await act(async () => view.row(rows, messages.MessageBranch.then.label)?.click());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  const [sent] = view.branchMessage.mock.calls[0] as unknown as [{ title: string }];
+  expect(sent.title).toBe('Again: Make the order list faster and keep every column…');
+});
+
+it('shows the failure where the person acted and lets them try again', async () => {
+  const view = await mount('checkpoint');
+  view.branchMessage.mockRejectedValueOnce(new Error('the copy could not be made'));
+  const rows = await view.open();
+  await act(async () => view.row(rows, messages.MessageBranch.then.label)?.click());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+    'the copy could not be made',
+  );
+  expect(fixture.navigate).not.toHaveBeenCalled();
+  const again = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  await act(async () => view.row(again, messages.MessageBranch.then.label)?.click());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(fixture.navigate).toHaveBeenCalled();
+});

@@ -11,7 +11,7 @@ export function RunForkOrigin({
 }: {
   runId: string;
   originRunId: string;
-  step: string;
+  step: string | null;
   filesFromThen: boolean;
 }) {
   const t = useTranslations('RunPage');
@@ -23,7 +23,11 @@ export function RunForkOrigin({
     >
       <span className="flex min-w-0 items-center gap-1.5">
         <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate">{t(filesFromThen ? 'forkLineThen' : 'forkLine', { step })}</span>
+        <span className="truncate">
+          {step === null
+            ? t(filesFromThen ? 'againLineThen' : 'againLine')
+            : t(filesFromThen ? 'forkLineThen' : 'forkLine', { step })}
+        </span>
         <span className="text-muted-foreground">·</span>
         <Link to="/runs/$runId" params={{ runId: originRunId }} className="shrink-0 underline">
           {t('forkOrigin')}

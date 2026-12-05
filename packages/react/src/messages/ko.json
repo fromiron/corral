@@ -915,6 +915,8 @@
     "forkOriginLabel": "이 실행의 출처",
     "forkLine": "{step}에서 갈라 나옴",
     "forkLineThen": "{step}에서 그때 파일로 갈라 나옴",
+    "againLine": "같은 요청을 다시 실행",
+    "againLineThen": "같은 요청을 그때 파일로 다시 실행",
     "forkOrigin": "원래 실행"
   },
   "Timeline": {
@@ -2068,11 +2070,14 @@
     "split": "갈린 자리",
     "forkedAt": "{step}에서 갈라 나옴",
     "filesFromThen": "그때 파일로",
+    "filesNow": "지금 파일로",
+    "rerun": "같은 요청을 다시 실행",
     "carried": "원래 결과를 그대로 받음",
     "after": "이어서 다시 실행",
     "role": {
       "original": "원래 실행",
-      "fork": "갈라 나온 실행"
+      "fork": "갈라 나온 실행",
+      "again": "다시 실행"
     },
     "definitionChanged": "달라진 정의",
     "roleField": "{role} · {field}",
@@ -4206,23 +4211,23 @@
     "sourceNumber": "출처 {number}"
   },
   "MessageBranch": {
-    "open": "이 메시지에서 분기",
-    "description": "고정된 결과에서 별도 대화와 실행을 시작합니다. 이후 메시지는 원래 분기에 남습니다.",
-    "contextOnly": "메시지 본문만 사용",
-    "checkpoint": "저장된 컨텍스트와 파일 체크포인트에서 이어갑니다.",
-    "context_only": "본문만 분기: 실행 체크포인트 복구 없이 이 결과를 바탕으로 새 요청을 시작합니다.",
-    "point": "원본 이벤트 {sequence}",
-    "tree": "체크포인트 {tree}에서 새 패독을 만듭니다. 추적 파일과 무시되지 않은 파일이 포함됩니다.",
-    "noFiles": "파일은 복원하지 않습니다.",
-    "start": "여기서 새 대화 시작",
-    "siblings": "이 메시지의 다른 분기",
+    "requestOpen": "이 요청 다시 실행",
+    "then": {
+      "label": "그때 파일로",
+      "detail": "가지 대화를 새로 엽니다. 이 대화는 그대로입니다",
+      "none": "이 요청이 시작할 때의 파일 기록이 없습니다"
+    },
+    "now": {
+      "label": "지금 파일로",
+      "detail": "지금 파일 상태에서 가지 대화를 엽니다"
+    },
+    "title": "다시: {request}",
     "source": "원본 실행 열기",
-    "unavailable": "이 체크포인트에서 분기할 수 없습니다. 본문만 사용하거나 원본 실행을 확인하세요.",
-    "requestOpen": "이 요청 전에서 분기",
-    "requestDescription": "원래 코랄과 기준으로 이 요청을 별도 대화와 실행에서 시작합니다.",
-    "requestBoundary": "모델 응답이 만들어지기 전, 원래 요청의 시작 지점에서 분기합니다.",
-    "activeRun": "분기하려면 진행 중인 실행과 정리가 끝나야 합니다. 실행 종료를 확인한 뒤 다시 시도하세요.",
-    "model": "모델 {model}"
+    "checking": "다시 실행할 수 있는지 확인하고 있습니다…",
+    "unavailable": "이 요청은 이제 그때 그대로 다시 실행할 수 없습니다",
+    "setup": "가지 대화의 사본을 준비하고 있습니다…",
+    "failed": "요청을 다시 실행하지 못했습니다: {message}",
+    "activeRun": "요청을 다시 실행하려면 진행 중인 실행과 정리가 끝나야 합니다. 실행 종료를 확인한 뒤 다시 시도하세요."
   },
   "ProfileContext": {
     "contextWindow": "유효 컨텍스트",

@@ -915,6 +915,8 @@
     "forkOriginLabel": "Where this run came from",
     "forkLine": "Forked at {step}",
     "forkLineThen": "Forked at {step}, with the files from then",
+    "againLine": "The same request, run again",
+    "againLineThen": "The same request, run again with the files from then",
     "forkOrigin": "Original run"
   },
   "Timeline": {
@@ -2068,11 +2070,14 @@
     "split": "Where the runs split",
     "forkedAt": "Forked at {step}",
     "filesFromThen": "with the files from then",
+    "filesNow": "with the current files",
+    "rerun": "The same request, run again",
     "carried": "Results kept from the original",
     "after": "Run again after it",
     "role": {
       "original": "Original",
-      "fork": "Fork"
+      "fork": "Fork",
+      "again": "Run again"
     },
     "definitionChanged": "Definition changed",
     "roleField": "{role} · {field}",
@@ -4206,23 +4211,23 @@
     "sourceNumber": "Source {number}"
   },
   "MessageBranch": {
-    "open": "Branch from this message",
-    "description": "Start a separate conversation and Run from this fixed result. Later messages stay in the source branch.",
-    "contextOnly": "Use message context only",
-    "checkpoint": "Continue with the captured context and file checkpoint.",
-    "context_only": "Context-only branch: a new request based on this result, without restoring a runtime checkpoint.",
-    "point": "Source event {sequence}",
-    "tree": "New Paddock from checkpoint {tree}. Tracked and unignored files are included.",
-    "noFiles": "No files are restored.",
-    "start": "Start a new conversation from here",
-    "siblings": "Other branches from this message",
+    "requestOpen": "Run this request again",
+    "then": {
+      "label": "With the files from then",
+      "detail": "Opens a branch conversation; this one stays as it is",
+      "none": "No file record from when this request began"
+    },
+    "now": {
+      "label": "With the current files",
+      "detail": "Opens a branch conversation from the files as they are now"
+    },
+    "title": "Again: {request}",
     "source": "Open the source Run",
-    "unavailable": "This checkpoint cannot be branched. Try context-only or inspect the source Run.",
-    "requestOpen": "Branch before this request",
-    "requestDescription": "Start this original request in a separate conversation and Run, using its original Corral and criteria.",
-    "requestBoundary": "Starts at the original request boundary, before any model response.",
-    "activeRun": "Branching requires the run to be idle and cleanup confirmed. Wait for the run to finish, then try again.",
-    "model": "Model {model}"
+    "checking": "Checking what can be run again…",
+    "unavailable": "This request can no longer be run again as it was",
+    "setup": "Setting up the branch conversation's copy…",
+    "failed": "Could not run the request again: {message}",
+    "activeRun": "Running a request again needs the run to be idle and its cleanup confirmed. Wait for the run to finish, then try again."
   },
   "ProfileContext": {
     "contextWindow": "Effective context",

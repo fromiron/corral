@@ -66,8 +66,8 @@ vi.mock('../navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/settings' }) }),
 }));
 vi.mock('../MessageBranch.tsx', () => ({
-  MessageBranch: ({ icon }: { icon?: boolean }) => (
-    <button type="button" aria-label="Branch before this request" data-icon={String(icon)} />
+  MessageBranch: ({ request }: { request: string }) => (
+    <button type="button" aria-label="Run this request again" data-request={request} />
   ),
 }));
 vi.mock('@tanstack/react-router', () => ({
@@ -213,7 +213,7 @@ it('a sent message is a plain bubble; copy, edit and branch are named icon butto
       text && action ? text.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING : 0,
     ).toBeTruthy();
   }
-  expect(f.button('Branch before this request')?.dataset.icon).toBe('true');
+  expect(f.button('Run this request again')?.dataset.request).toBe(value.text);
   await act(async () => f.button(messages.MessageBody.copyMessage)?.click());
   expect(writeText).toHaveBeenCalledWith(value.text);
   await act(async () => f.button(messages.MessageBody.editAsNew)?.click());

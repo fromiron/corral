@@ -500,6 +500,114 @@ describe('fork with the files from then', () => {
     expect(s.server.coordinator.listRuns()).toHaveLength(2);
   });
 
+  it('runs a request again in a branch conversation under the original, from the files its run began with', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    s.stopWriting();
+    const p = s.copy(s.parent);
+    expect(readFileSync(join(p, 'notes.md'), 'utf8')).toBe('b changed it\n');
+    const point = { sourceRunId: origin.runId, requestStart: true as const };
+    const preview = await s.workspaces.branchPreview(point);
+    expect(preview.kind).toBe('checkpoint');
+    const request = {
+      ...point,
+      commandId: 'again_1',
+      expectedHash: preview.hash,
+      title: '다시: 로그인 고치기',
+    };
+    const again = await s.workspaces.branchMessage(request);
+    const sessionId = again.sessionId ?? '';
+    const runId = again.runId ?? '';
+    const session = await s.repository.getSession(sessionId);
+    expect(session).toMatchObject({ parentSessionId: s.parent, title: '다시: 로그인 고치기' });
+    expect(session?.entries[0]).toMatchObject({
+      runId,
+      text: linearCorral(['a', 'b'], 'ab').input.brief,
+    });
+    const c = s.copy(sessionId);
+    expect(existsSync(join(c, 'notes.md'))).toBe(false);
+    expect(readFileSync(join(c, 'a.txt'), 'utf8')).toBe('a.txt\n');
+    expect(git(c, 'symbolic-ref', '--short', 'HEAD')).toMatch(/^corral\//);
+    const done = await s.finished(runId);
+    expect(done.status).toBe('succeeded');
+    expect(done.branchedFrom).toMatchObject({ runId: origin.runId, kind: 'checkpoint' });
+    expect(readFileSync(join(p, 'notes.md'), 'utf8')).toBe('b changed it\n');
+    expect(sessionId).toMatch(/^session_sub_/);
+    writeFileSync(join(c, 'picked.txt'), 'from the rerun\n');
+    git(c, 'add', 'picked.txt');
+    git(c, 'commit', '-qm', 'picked');
+    expect(await (await s.parentMerge(sessionId)).json()).toMatchObject({
+      parentSessionId: s.parent,
+      branch: expect.stringMatching(/^corral\//),
+      commits: 1,
+      parentPaddock: true,
+    });
+    expect(await s.workspaces.branchMessage(request)).toMatchObject({ runId, sessionId });
+    expect(await s.children()).toHaveLength(1);
+
+    const [answer] = origin.output?.artifactVersionIds ?? [];
+    const body = () => s.server.coordinator.getArtifactText(origin.runId, answer ?? '');
+    await s.runIn(s.parent, 'later_1');
+    expect(typeof body()).toBe('string');
+    const session2 = await s.repository.getSession(sessionId);
+    const removal = await s.repository.deletionPreview(sessionId);
+    await s.repository.deleteSession(sessionId, {
+      expectedRevision: session2?.revision ?? 0,
+      ...(removal.workingCopy ? { copyGeneration: removal.workingCopy.copyGeneration } : {}),
+    });
+    await s.runIn(s.parent, 'later_2');
+    expect(body()).toBeNull();
+  });
+
+  it('runs a request again with the current files: the branch conversation starts from the Paddock as it is now', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    s.stopWriting();
+    const point = { sourceRunId: origin.runId, requestStart: true as const, contextOnly: true };
+    const preview = await s.workspaces.branchPreview(point);
+    expect(preview).toMatchObject({ kind: 'context_only', tree: null });
+    const again = await s.workspaces.branchMessage({
+      ...point,
+      commandId: 'again_now',
+      expectedHash: preview.hash,
+      title: 'Again: now',
+    });
+    const sessionId = again.sessionId ?? '';
+    expect(await s.repository.getSession(sessionId)).toMatchObject({ parentSessionId: s.parent });
+    expect(readFileSync(join(s.copy(sessionId), 'notes.md'), 'utf8')).toBe('b changed it\n');
+    const done = await s.finished(again.runId ?? '');
+    expect(done.status).toBe('succeeded');
+    expect(done.branchedFrom).toMatchObject({ runId: origin.runId, kind: 'context_only' });
+    expect(readFileSync(join(s.copy(s.parent), 'notes.md'), 'utf8')).toBe('b changed it\n');
+  });
+
+  it('runs a request again under a conversation without a Paddock: the branch conversation has none either', async () => {
+    const s = await forkSetup();
+    const origin = await s.runIn(s.parent, 'origin_run');
+    const point = { sourceRunId: origin.runId, requestStart: true as const };
+    const preview = await s.workspaces.branchPreview(point);
+    expect(preview.kind).toBe('context_only');
+    const request = {
+      ...point,
+      commandId: 'again_bare',
+      expectedHash: preview.hash,
+      title: 'Again',
+    };
+    const again = await s.workspaces.branchMessage(request);
+    const sessionId = again.sessionId ?? '';
+    expect(await s.repository.getSession(sessionId)).toMatchObject({ parentSessionId: s.parent });
+    expect(await s.workspaces.worktree(sessionId)).toBeNull();
+    expect((await s.finished(again.runId ?? '')).status).toBe('succeeded');
+    expect(await s.workspaces.branchMessage(request)).toMatchObject({
+      runId: again.runId,
+      sessionId,
+    });
+    expect(await s.children()).toHaveLength(1);
+    expect(git(s.original, 'status', '--porcelain')).toBe('');
+  });
+
   it('keeps the origin bodies while its branch conversation exists, and releases them after it is deleted', async () => {
     const s = await forkSetup();
     await s.workspaces.createWorktree(s.parent);

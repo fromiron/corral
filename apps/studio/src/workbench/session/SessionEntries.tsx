@@ -212,9 +212,8 @@ export function EntryCard({
               requestRun &&
               (request.intent === 'next' || request.intent === 'explain' || request.carriedFrom) ? (
                 <MessageBranch
-                  icon
                   runId={request.runId}
-                  requestStart
+                  request={request.text}
                   disabled={!TERMINAL_RUN_STATUSES.has(requestRun.status)}
                 />
               ) : null}

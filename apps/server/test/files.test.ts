@@ -298,15 +298,25 @@ describe('file broker', () => {
           "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_branch','default',NULL,'Branch','',0,1,'x','x',NULL,'[]')",
         )
         .run();
-      expect(await s.service.branchRuntimeFiles('run_1', reference, 'session_branch')).toBe(
-        reference.tree,
-      );
+      expect(
+        await s.service.branchFromCopy(
+          'session_1',
+          'session_branch',
+          'Branch',
+          await s.service.runStartPoint('run_1', reference),
+        ),
+      ).toBe(reference.tree);
       const branchRoot = s.service.copyOf('session_branch')!.worktree;
       expect(readFileSync(join(branchRoot, 'a.txt'), 'utf8')).toBe('one\n');
       expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('Changed after boundary');
-      expect(await s.service.branchRuntimeFiles('run_1', reference, 'session_branch')).toBe(
-        reference.tree,
-      );
+      expect(
+        await s.service.branchFromCopy(
+          'session_1',
+          'session_branch',
+          'Branch',
+          await s.service.runStartPoint('run_1', reference),
+        ),
+      ).toBe(reference.tree);
       expect(
         (await s.service.changes('session_branch', { kind: 'session' }, () => true)).files,
       ).toEqual([]);

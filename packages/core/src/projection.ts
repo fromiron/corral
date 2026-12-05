@@ -248,6 +248,7 @@ export interface RunProjection {
   startedFrom: { runId: string; artifactVersionId: string } | null;
   /** The finished run and step this run forked from, with the results it copied; null otherwise. */
   forkedFrom: NonNullable<EventPayload<'run.started'>['forkedFrom']> | null;
+  branchedFrom: NonNullable<EventPayload<'run.started'>['branchedFrom']> | null;
   /** Steps that wait before they start (scheduled Agents and Decisions). */
   breakpoints: string[];
   runId: string;
@@ -376,6 +377,7 @@ export function emptyProjection(runId: string): RunProjection {
     output: null,
     startedFrom: null,
     forkedFrom: null,
+    branchedFrom: null,
     breakpoints: [],
     modelProfiles: {},
     startedAt: null,
@@ -412,6 +414,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         mode: event.payload.mode,
         startedFrom: event.payload.startedFrom ?? null,
         forkedFrom: event.payload.forkedFrom ?? null,
+        branchedFrom: event.payload.branchedFrom ?? null,
         startedAt: event.recordedAt,
         modelProfiles: Object.fromEntries(event.payload.modelProfiles.map((m) => [m.profile, m])),
         limits: event.payload.limits,

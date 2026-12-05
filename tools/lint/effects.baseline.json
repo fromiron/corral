@@ -145,7 +145,6 @@
     "apps/studio/src/workbench/MeetingDecisions.tsx": 1,
     "apps/studio/src/workbench/MeetingEvidence.tsx": 1,
     "apps/studio/src/workbench/MeetingHandoff.tsx": 3,
-    "apps/studio/src/workbench/MessageBranch.tsx": 1,
     "apps/studio/src/workbench/NewMeeting.tsx": 1,
     "apps/studio/src/workbench/PierreCode.tsx": 2,
     "apps/studio/src/workbench/PreviewFeedback.tsx": 1,

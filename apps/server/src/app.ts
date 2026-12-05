@@ -3602,13 +3602,23 @@ async function createCorralServer(
     const sessionId = result.runId ? store.getRun(result.runId)?.sessionId : null;
     if (result.runId && sessionId) {
       if (!resend) {
-        const tree = coordinator.getRunSnapshot(result.runId)?.branchedFrom?.tree;
+        const tree =
+          coordinator.getRunSnapshot(result.runId)?.branchedFrom?.tree ??
+          (await files.currentTree(sessionId));
         if (tree) await trackRunFiles(result.runId, sessionId, tree);
       }
+      const source = store.getRun(body.sourceRunId);
+      const asked = source?.sessionId
+        ? (await corrals.getSession(source.sessionId))?.entries.find(
+            (entry) => entry.runId === body.sourceRunId && entry.intent !== 'steer',
+          )?.text
+        : undefined;
       const saved = await corrals.addSessionEntry(sessionId, {
         intent: 'next',
         state: 'started',
-        text: 'Continue from the selected message',
+        text:
+          (body.requestStart && (asked || source?.snapshot.definition.input.brief)) ||
+          'Continue from the selected message',
         runId: result.runId,
         commandId: body.commandId,
       });

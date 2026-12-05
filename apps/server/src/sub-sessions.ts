@@ -1,18 +1,14 @@
 import { createHash } from 'node:crypto';
-import {
-  type Clock,
-  canonicalJson,
-  type StepStart,
-  type SubSessionRequest,
-} from '@corral/contracts';
+import { type Clock, canonicalJson, type SubSessionRequest } from '@corral/contracts';
 import { planSessionCreate } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { WorkspaceError, type WorkspaceService } from './files/service.ts';
 
 interface ForkOrigin {
   runId: string;
-  files: NonNullable<StepStart['files']>;
+  files: { head: string; tree: string } | null;
   start: string;
+  paddock?: 'as_parent';
 }
 
 interface Parent {
@@ -48,7 +44,9 @@ export async function openSubSession(
     )
     .get(parentId) as Parent | undefined;
   if (!parent) throw new WorkspaceError('TARGET_NOT_FOUND', 'the parent session is unavailable');
-  if (!prior) {
+  const bare = fork?.paddock === 'as_parent' && !fork.files && !files.worktreeView(parentId);
+  if (prior && bare) return { sessionId: prior.session_id, created: false };
+  if (!prior && !bare) {
     const copy = files.worktreeView(parentId);
     if (!copy) throw new WorkspaceError('CAPABILITY_DENIED', 'the parent session has no Paddock');
     if (copy.missing)
@@ -56,7 +54,8 @@ export async function openSubSession(
   }
   const sessionId =
     prior?.session_id ?? insert(db, clock, parentId, parent, request, requestHash, fork);
-  if (fork) await files.branchFromCopy(parentId, sessionId, request.title, fork.files);
+  if (bare) return { sessionId, created: true };
+  if (fork) await files.branchFromCopy(parentId, sessionId, request.title, fork.files ?? undefined);
   else await files.branchFromCopy(parentId, sessionId, parent.title);
   return { sessionId, created: !prior };
 }

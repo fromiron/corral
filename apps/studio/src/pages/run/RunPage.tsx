@@ -687,6 +687,13 @@ function RunWorkspace({
           step={nameOf(projection.forkedFrom.nodeId)}
           filesFromThen={!!projection.forkedFrom.files}
         />
+      ) : projection?.branchedFrom?.artifactVersionId === null ? (
+        <RunForkOrigin
+          runId={projection.runId}
+          originRunId={projection.branchedFrom.runId}
+          step={null}
+          filesFromThen={projection.branchedFrom.kind === 'checkpoint'}
+        />
       ) : null}
       {past && search.atSeq !== undefined ? (
         <RunTimePoint

@@ -79,7 +79,7 @@ export function RunStatusCards({
   const failedLoads = events.filter((event) => event.type === 'harness.load_failed');
   return (
     <>
-      {lineage?.branchedFrom || lineage?.resumedFrom ? (
+      {lineage?.branchedFrom?.artifactVersionId || lineage?.resumedFrom ? (
         <p className="px-3 py-1 text-caption">
           <Link
             to="/runs/$runId"

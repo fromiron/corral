@@ -140,6 +140,87 @@ describe('session conversation continuity', () => {
     expect(later?.conversation?.turns[0]).toEqual(input?.conversation?.turns[0]);
   });
 
+  it('a request run again from its start carries the turns the original began with, and no later ones', async () => {
+    const s = setup();
+    const first = await turn(s, 'cmd_one', 'First question');
+    const second = await turn(s, 'cmd_two', 'Second question', {
+      conversation: { throughRunId: first.runId },
+    });
+    await turn(s, 'cmd_three', 'Third question', { conversation: { throughRunId: second.runId } });
+    const point = { sourceRunId: second.runId, requestStart: true as const };
+    const preview = s.coordinator.branchPreview(point);
+    const again = await s.coordinator.branchRun(
+      { ...point, commandId: 'cmd_again', expectedHash: preview.hash },
+      async () => ({ sessionId: 'session_again' }),
+    );
+    if (!again.runId) throw new Error(again.receipt.error?.message ?? 'the rerun did not start');
+    const projection = await waitForProjection(s.transport, again.runId, (p) => ended(p.status));
+    const [original] = startOf(s, second.runId);
+    const [rerun] = startOf(s, again.runId);
+    expect(briefOf(rerun)).toBe('Second question');
+    expect(rerun?.conversation).toEqual(original?.conversation);
+    expect(rerun?.conversation?.turns.map((t) => t.request)).toEqual(['First question']);
+    expect(started(s, again.runId).conversation).toEqual(started(s, second.runId).conversation);
+    expect(projection.branchedFrom).toMatchObject({
+      runId: second.runId,
+      artifactVersionId: null,
+      kind: 'context_only',
+    });
+
+    const alone = s.coordinator.branchPreview({ sourceRunId: first.runId, requestStart: true });
+    const firstAgain = await s.coordinator.branchRun(
+      {
+        sourceRunId: first.runId,
+        requestStart: true,
+        commandId: 'cmd_first_again',
+        expectedHash: alone.hash,
+      },
+      async () => ({ sessionId: 'session_first_again' }),
+    );
+    if (!firstAgain.runId) throw new Error('the first request did not start again');
+    await waitForProjection(s.transport, firstAgain.runId, (p) => ended(p.status));
+    expect(startOf(s, firstAgain.runId)[0]?.conversation).toBeUndefined();
+
+    const followUp = await turn(s, 'cmd_follow', 'And then?', {
+      sessionId: 'session_again',
+      conversation: { throughRunId: again.runId },
+    });
+    expect(startOf(s, followUp.runId)[0]?.conversation?.turns.map((t) => t.request)).toEqual([
+      'First question',
+      'Second question',
+    ]);
+  });
+
+  it('refuses to run a request again when its records no longer give back the turns it began with', async () => {
+    const s = setup();
+    const first = await turn(s, 'cmd_one', 'First question');
+    const second = await turn(s, 'cmd_two', 'Second question', {
+      conversation: { throughRunId: first.runId },
+    });
+    const tighter = setup({ maxArtifactBytes: 8, namespace: 'tight' }, s.store);
+    expect(() =>
+      tighter.coordinator.branchPreview({ sourceRunId: second.runId, requestStart: true }),
+    ).toThrow(/began with/);
+    expect(
+      s.coordinator.branchPreview({ sourceRunId: second.runId, requestStart: true }).kind,
+    ).toBe('context_only');
+  });
+
+  it('a fork of the first step carries the turns its origin began with', async () => {
+    const s = setup();
+    const first = await turn(s, 'cmd_one', 'First question');
+    const second = await turn(s, 'cmd_two', 'Second question', {
+      conversation: { throughRunId: first.runId },
+    });
+    const fork = await turn(s, 'cmd_fork', 'Second question', {
+      forkFrom: { runId: second.runId, nodeId: 'writer' },
+    });
+    expect(fork.projection?.status).toBe('succeeded');
+    expect(startOf(s, fork.runId)[0]?.conversation).toEqual(
+      startOf(s, second.runId)[0]?.conversation,
+    );
+  });
+
   it('the recorded request of an earlier start-from run is sent without its copied start point', async () => {
     const s = setup();
     const first = await turn(s, 'cmd_a', 'Write a haiku.');

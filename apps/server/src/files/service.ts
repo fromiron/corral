@@ -6315,11 +6315,10 @@ export class WorkspaceService implements FileTools {
       : null;
   }
 
-  async branchRuntimeFiles(
+  async runStartPoint(
     sourceRunId: string,
     reference: import('@corral/contracts').RuntimeFiles,
-    sessionId: string,
-  ): Promise<string> {
+  ): Promise<{ head: string; tree: string }> {
     const source = this.worktreeOfRun(sourceRunId);
     if (!source)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'the source working copy is unavailable');
@@ -6340,24 +6339,7 @@ export class WorkspaceService implements FileTools {
       ])) !== reference.tree
     )
       throw new WorkspaceError('REVISION_CONFLICT', 'the source checkpoint changed');
-    const binding = this.db
-      .prepare('SELECT project_id FROM workspace_bindings WHERE id=?')
-      .get(row.binding_id) as { project_id: string };
-    const target = this.db
-      .prepare('SELECT project_id FROM work_sessions WHERE id=?')
-      .get(sessionId) as { project_id: string } | undefined;
-    if (!target || target.project_id !== binding.project_id || sessionId === source.sessionId)
-      throw new WorkspaceError(
-        'CAPABILITY_DENIED',
-        'a branch requires a separate session in the same project',
-      );
-    return this.seedCopy(sessionId, {
-      projectId: binding.project_id,
-      head: row.base_commit,
-      tree: reference.tree,
-      checkpointId: `branch_${reference.checkpointId}`,
-      label: 'Message branch baseline',
-    });
+    return { head: row.base_commit, tree: reference.tree };
   }
 
   async branchFromCopy(

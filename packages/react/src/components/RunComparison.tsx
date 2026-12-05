@@ -113,10 +113,15 @@ export function RunComparison({
   const evidenceId = useId();
   const [showDiff, setShowDiff] = useState(false);
 
-  const reversed = a.projection.forkedFrom?.runId === b.projection.runId;
+  const rerunOf = (run: ComparedRun) =>
+    run.projection.branchedFrom?.artifactVersionId === null ? run.projection.branchedFrom : null;
+  const originOf = (run: ComparedRun) => run.projection.forkedFrom?.runId ?? rerunOf(run)?.runId;
+  const reversed = originOf(a) === b.projection.runId;
   const [left, right] = reversed ? [b, a] : [a, b];
   const runs = [left, right] as const;
   const forked = right.projection.forkedFrom?.runId === left.projection.runId;
+  const rerun = !forked && rerunOf(right)?.runId === left.projection.runId ? rerunOf(right) : null;
+  const derived = forked || !!rerun;
   const shape = forked && right.definition ? forkShape(right.projection, right.definition) : null;
   const differences =
     forked && left.definition && right.definition
@@ -125,7 +130,7 @@ export function RunComparison({
   const stepName = (nodeId: string) => agentName(right.definition, nodeId, ta('advisor'));
   const nameOf = (run: ComparedRun) => run.name ?? t('unnamedRun');
   const tagOf = (run: ComparedRun) =>
-    forked ? t(run === left ? 'role.original' : 'role.fork') : nameOf(run);
+    derived ? t(run === left ? 'role.original' : forked ? 'role.fork' : 'role.again') : nameOf(run);
   const sharedRequest = left.request && left.request === right.request ? left.request : null;
   const withEvidence = runs.some((run) => run.evidence);
   const checkRows = [
@@ -230,6 +235,19 @@ export function RunComparison({
             </div>
           </div>
         ) : null}
+        {rerun ? (
+          <div data-part="split" className={`${ROW} border-t-0 pt-0`}>
+            <div className={LABEL}>{t('split')}</div>
+            <p
+              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-title md:col-span-2"
+              style={{ fontVariationSettings: fontWeights.semibold }}
+            >
+              <GitBranch aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              {t('rerun')}
+              <Badge>{t(rerun.kind === 'checkpoint' ? 'filesFromThen' : 'filesNow')}</Badge>
+            </p>
+          </div>
+        ) : null}
         {differences && (differences.roles.length || differences.other) ? (
           <div data-part="definition" className={ROW}>
             <div className={LABEL}>{t('definitionChanged')}</div>
@@ -297,7 +315,7 @@ export function RunComparison({
               data-run={run.projection.runId}
               className="flex min-w-0 flex-col gap-0.5 max-md:py-1"
             >
-              {forked ? <span className={LABEL}>{tagOf(run)}</span> : null}
+              {derived ? <span className={LABEL}>{tagOf(run)}</span> : null}
               <h4
                 className="break-words text-body"
                 style={{ fontVariationSettings: fontWeights.semibold }}
@@ -455,7 +473,7 @@ export function RunComparison({
         )}
       </section>
 
-      <Accordion className="w-full" defaultValue={forked ? '' : 'figures'}>
+      <Accordion className="w-full" defaultValue={derived ? '' : 'figures'}>
         <AccordionItem value="figures" highlight="trigger">
           <AccordionTrigger>
             <span id={tableId}>{t('figures')}</span>

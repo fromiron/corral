@@ -392,6 +392,76 @@ it('shows where a fork split, what its definition changed, and what each run lef
   expect(container.querySelector('table')?.closest('[hidden]')).not.toBeNull();
 });
 
+it('puts the original first for a request run again and says how it was run again', async () => {
+  const summary = (runId: string, sessionId: string) => ({
+    runId,
+    sessionId,
+    status: 'succeeded',
+    corralId: 'team',
+    projectId: 'project_current',
+    startedAt: '2026-10-30T01:00:00Z',
+  });
+  fixture.services = {
+    transport: {
+      getSnapshot: async (runId: string) => ({
+        projection: projectionWith({
+          runId,
+          status: 'succeeded',
+          startedAt: '2026-10-30T01:00:00Z',
+          corralId: 'team',
+          ...(runId === 'run_again'
+            ? {
+                branchedFrom: {
+                  runId: 'run_origin',
+                  artifactVersionId: null,
+                  sourceSeq: 1,
+                  kind: 'checkpoint',
+                  checkpointId: 'before_run_1',
+                  manifestHash: 'm'.repeat(64),
+                  tree: 'c'.repeat(40),
+                  contextRef: null,
+                  contextHash: null,
+                },
+              }
+            : {}),
+        }),
+      }),
+      listRuns: async () => [
+        summary('run_again', 'session_branch'),
+        summary('run_origin', 'session_main'),
+      ],
+      getRunDefinition: async () => linearCorral(['writer'], 'team'),
+      getArtifactText: async () => null,
+    },
+    repository: {
+      getSession: async (sessionId: string) => ({
+        sessionId,
+        title: sessionId === 'session_main' ? 'Orders' : 'Again: Make the order list faster.',
+        entries: [],
+      }),
+    },
+    workspaces: {
+      changes: async () => ({ from: 'x', to: 'y', unavailable: null, files: [] }),
+      runSnapshots: async () => [],
+      verifications: async () => [],
+      binding: async () => ({ verifyCommands: [] }),
+    },
+  };
+  fixture.search = { a: 'run_again', b: 'run_origin' };
+  const container = await renderPage();
+  await settle();
+  const split = container.querySelector('[data-part="split"]');
+  expect(split?.textContent).toContain(messages.Compare.rerun);
+  expect(split?.textContent).toContain(messages.Compare.filesFromThen);
+  expect(split?.textContent).not.toContain(messages.Compare.filesNow);
+  expect(split?.textContent).not.toContain(messages.Compare.carried);
+  const heads = [...container.querySelectorAll('[data-part="run"]')].map((cell) =>
+    cell.getAttribute('data-run'),
+  );
+  expect(heads).toEqual(['run_origin', 'run_again']);
+  expect(container.querySelector('[data-part="definition"]')).toBeNull();
+});
+
 it('says no record, not no changes, when a run in a conversation has no file record to compare', async () => {
   fixture.search = { a: 'run_a', b: 'run_b' };
   fixture.services = {

@@ -1712,6 +1712,49 @@ it('a forked run offers the comparison with its origin on the left', async () =>
   expect(line?.contains(compare[0] ?? null)).toBe(true);
 });
 
+it('a request run again says so where a fork would, and offers the comparison with the original', async () => {
+  const { container } = await mount(
+    'inline_team',
+    null,
+    {},
+    undefined,
+    false,
+    ['worker'],
+    undefined,
+    undefined,
+    {
+      locale: 'en',
+      projection: {
+        ...emptyProjection('run_layout'),
+        corralId: 'inline_team',
+        status: 'succeeded',
+        startedAt: '2026-10-26T09:05:00.000Z',
+        endedAt: '2026-10-26T09:06:30.000Z',
+        branchedFrom: {
+          runId: 'run_origin',
+          artifactVersionId: null,
+          sourceSeq: 1,
+          kind: 'checkpoint',
+          checkpointId: 'before_run_1',
+          manifestHash: 'm'.repeat(64),
+          tree: 'c'.repeat(40),
+          contextRef: null,
+          contextHash: null,
+        },
+      },
+    },
+  );
+  const line = container.querySelector<HTMLElement>('[data-testid="run-fork-origin"]');
+  expect(line?.textContent).toContain(messages.RunPage.againLineThen);
+  const links = [...container.querySelectorAll<HTMLElement>('[data-to="/runs/$runId"]')];
+  expect(links.map((link) => link.textContent)).toEqual([messages.RunPage.forkOrigin]);
+  expect(
+    [...container.querySelectorAll<HTMLElement>('[data-to="/compare"]')].map(
+      (link) => link.dataset.search,
+    ),
+  ).toEqual([JSON.stringify({ a: 'run_origin', b: 'run_layout' })]);
+});
+
 it('a removed Corral still displays its own snapshot definition', async () => {
   const { repository, container } = await mount('removed_corral', null);
   await openGraph(container);
