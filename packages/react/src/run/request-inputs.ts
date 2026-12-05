@@ -53,7 +53,7 @@ export interface RequestInputs {
     sentBytes: number | null;
     provider: NormalizedUsage | null;
   };
-  fresh: { skillBodies: number };
+  fresh: { skillBodies: number; versions: string[]; toolResults: number };
   changed: { messagesDelta: number | null; sections: string[] } | null;
 }
 
@@ -86,7 +86,6 @@ const messagesOf = (measured: ReturnType<typeof usageOf>) =>
     ? (measured.usage.parts.find((part) => part.category === 'messages')?.tokens ?? null)
     : null;
 
-/** docs/specs/features/request-inputs.md */
 export function requestInputs(
   events: readonly RunEvent[],
   projection: RunProjection | null,
@@ -176,7 +175,7 @@ export function requestInputs(
   );
   const firstAt = new Map<string, number>();
   const out: RequestInputs[] = [];
-  let last: { record: Recorded; payload: Payload | undefined } | null = null;
+  let last: { record: Recorded; payload: Payload | undefined; refs: Set<string> } | null = null;
   prepared.forEach((request, index) => {
     const no = index + 1;
     const record = recorded.get(request.modelCallId);
@@ -308,6 +307,10 @@ export function requestInputs(
       },
       fresh: {
         skillBodies: [...sent.keys()].filter((name) => !before.has(name)).length,
+        versions: last
+          ? refs.filter((id) => !!projection?.artifacts[id] && !last?.refs.has(id))
+          : [],
+        toolResults: last ? refs.filter((id) => toolOf.has(id) && !last?.refs.has(id)).length : 0,
       },
       changed:
         record && last
@@ -317,7 +320,7 @@ export function requestInputs(
             }
           : null,
     });
-    if (record) last = { record, payload };
+    if (record) last = { record, payload, refs: new Set(refs) };
   });
   return out;
 }

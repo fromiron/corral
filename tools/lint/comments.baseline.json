@@ -221,7 +221,7 @@
     "packages/react/src/components/DecisionInbox.stories.tsx": 7,
     "packages/react/src/components/EmptyView.tsx": 9,
     "packages/react/src/components/ExecutionSteering.tsx": 12,
-    "packages/react/src/components/ExecutionTranscript.tsx": 19,
+    "packages/react/src/components/ExecutionTranscript.tsx": 18,
     "packages/react/src/components/ExecutionTree.stories.tsx": 4,
     "packages/react/src/components/FailureNotice.tsx": 8,
     "packages/react/src/components/FirstRow.tsx": 6,

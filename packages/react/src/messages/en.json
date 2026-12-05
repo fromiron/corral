@@ -6893,5 +6893,81 @@
       "moved": "The branch moved since this opened. Close it and open again.",
       "checking": "Checking whether the pull request opened…"
     }
+  },
+  "RequestInputs": {
+    "tokens": "~{count} tokens",
+    "skillBodies": "{count, plural, one {# skill body} other {# skill bodies}}",
+    "noRecord": {
+      "mock": "A mock run calls no model, so nothing records what a request carried.",
+      "runtime": "This runtime does not report what its requests carried."
+    },
+    "group": {
+      "instructions": "Instructions",
+      "skills": "Skills",
+      "material": "Material",
+      "corral": "Added by Corral",
+      "size": "Size"
+    },
+    "role": "Role instructions",
+    "step": "Step instruction",
+    "criteria": "{count, plural, one {# completion criterion} other {# completion criteria}}",
+    "criteriaChanged": "Completion criteria, changed during the run",
+    "advice": "Advice",
+    "directive": {
+      "first": "first carried in this request",
+      "carried": "carried since request {no}",
+      "absent": "not in this request's messages · carried in request {no}"
+    },
+    "skill": {
+      "sent": "body carried",
+      "read_absent": "read, but its body is not in this request",
+      "read": "read · no record of what was sent",
+      "listed": "listed only",
+      "unlisted": "not listed · carried only when a request names it"
+    },
+    "otherSkills": "{count, plural, one {# other usable skill} other {# other usable skills}}",
+    "listSize": "listed only · list {size}",
+    "skillList": "Skill list",
+    "body": {
+      "loading": "Opening…",
+      "unavailable": "The text from then cannot be opened: the skill bundle was removed or changed after the run."
+    },
+    "version": "{name} v{version}",
+    "released": "body released",
+    "toolResults": "{count, plural, one {# tool result} other {# tool results}}",
+    "texts": "{count, plural, one {# text input} other {# text inputs}}",
+    "otherRefs": "{count, plural, one {# other reference} other {# other references}}",
+    "conversation": "{count, plural, one {# earlier turn of the conversation} other {# earlier turns of the conversation}}",
+    "sections": "{count, plural, one {# section} other {# sections}}",
+    "sectionsNote": "Corral keeps the size and hash of these sections, not their text.",
+    "stateCarries": "criteria, mid-run instructions, the assignment, usable resources",
+    "section": {
+      "corral_operating_rules": "Operating rules",
+      "corral_tools_policy": "Tool policy",
+      "corral_safety": "Safety",
+      "corral_project_context": "Project context",
+      "corral_mandatory_skills": "Required skills",
+      "corral_assignment": "Assignment",
+      "corral_output_contract": "Output format",
+      "corral_state": "Current state",
+      "preamble": "Runtime preamble",
+      "cwd": "Working folder"
+    },
+    "changed": {
+      "line": "Since request {no}: {parts}",
+      "none": "Nothing recorded differs from request {no}.",
+      "directives": "{count, plural, one {# new instruction} other {# new instructions}}",
+      "versions": "{count, plural, one {# new result} other {# new results}}",
+      "toolResults": "{count, plural, one {# new tool result} other {# new tool results}}",
+      "messages": "messages {delta} tokens",
+      "section": "{name} changed"
+    },
+    "measured": {
+      "assembled": "The estimate was taken before sending and covers part of the request.",
+      "partial": "The estimate covers part of the request."
+    },
+    "assembled": "Assembled {size}",
+    "sent": "Sent {size}",
+    "provider": "Provider counted {count} input tokens ({cached} from cache)"
   }
 }

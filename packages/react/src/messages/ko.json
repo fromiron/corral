@@ -6893,5 +6893,81 @@
       "moved": "이 창을 연 뒤 브랜치가 바뀌었습니다. 닫고 다시 여세요.",
       "checking": "PR이 열렸는지 확인하는 중…"
     }
+  },
+  "RequestInputs": {
+    "tokens": "약 {count} 토큰",
+    "skillBodies": "스킬 본문 {count}개",
+    "noRecord": {
+      "mock": "모의 실행은 모델을 부르지 않아 요청에 실린 것의 기록이 없습니다.",
+      "runtime": "이 런타임은 요청에 실린 것을 알리지 않습니다."
+    },
+    "group": {
+      "instructions": "지시",
+      "skills": "스킬",
+      "material": "자료",
+      "corral": "Corral이 더한 것",
+      "size": "크기"
+    },
+    "role": "역할 지시",
+    "step": "단계 지시",
+    "criteria": "완료 기준 {count}개",
+    "criteriaChanged": "완료 기준, 실행 중에 바뀜",
+    "advice": "조언",
+    "directive": {
+      "first": "이 요청에 처음 실림",
+      "carried": "요청 {no}부터 실려 있음",
+      "absent": "이 요청의 메시지에는 없음 · 요청 {no}에 실림"
+    },
+    "skill": {
+      "sent": "본문이 실림",
+      "read_absent": "읽었지만 이 요청에는 본문이 없음",
+      "read": "읽음 · 보낸 기록 없음",
+      "listed": "목록에만 있음",
+      "unlisted": "목록에 없음 · 요청 글이 이름으로 부를 때만 실림"
+    },
+    "otherSkills": "그 밖에 쓸 수 있는 스킬 {count}개",
+    "listSize": "목록에만 있음 · 목록 {size}",
+    "skillList": "스킬 목록",
+    "body": {
+      "loading": "여는 중…",
+      "unavailable": "그때의 글을 열 수 없습니다. 스킬 묶음이 지워졌거나 실행 뒤에 바뀌었습니다."
+    },
+    "version": "{name} v{version}",
+    "released": "본문 해제됨",
+    "toolResults": "도구 결과 {count}건",
+    "texts": "글로 받은 입력 {count}건",
+    "otherRefs": "그 밖의 참조 {count}건",
+    "conversation": "앞선 대화 {count}차례",
+    "sections": "구획 {count}개",
+    "sectionsNote": "이 구획들은 본문을 기록하지 않고 크기와 해시만 남깁니다.",
+    "stateCarries": "기준, 실행 중 지시, 맡은 일, 쓸 수 있는 자원 목록",
+    "section": {
+      "corral_operating_rules": "작업 규칙",
+      "corral_tools_policy": "도구 정책",
+      "corral_safety": "안전",
+      "corral_project_context": "프로젝트 맥락",
+      "corral_mandatory_skills": "필수 스킬",
+      "corral_assignment": "맡은 일",
+      "corral_output_contract": "출력 형식",
+      "corral_state": "현재 상태",
+      "preamble": "런타임 머리말",
+      "cwd": "작업 폴더"
+    },
+    "changed": {
+      "line": "요청 {no}에서 달라진 것: {parts}",
+      "none": "기록으로는 요청 {no}와 달라진 것이 없습니다.",
+      "directives": "새 지시 {count}건",
+      "versions": "새 결과 {count}건",
+      "toolResults": "새 도구 결과 {count}건",
+      "messages": "메시지 {delta} 토큰",
+      "section": "{name} 바뀜"
+    },
+    "measured": {
+      "assembled": "추정은 보내기 전에 잰 값이고 요청의 일부만 잽니다.",
+      "partial": "추정은 요청의 일부만 잽니다."
+    },
+    "assembled": "조립한 요청 {size}",
+    "sent": "보낸 요청 {size}",
+    "provider": "공급자가 센 입력 {count} 토큰(캐시 {cached})"
   }
 }

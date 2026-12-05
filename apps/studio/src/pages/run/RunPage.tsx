@@ -290,7 +290,7 @@ function RunWorkspace({
   // needed-now tray is the one place it is answered, and Respond goes there (workbench.md).
   const conversationResponds = useRespondInConversation();
   const respondElsewhere = embedded && (sessionId || conversation) ? conversationResponds : null;
-  const { previewUrl, workspaces } = useServices();
+  const { previewUrl, workspaces, harnesses } = useServices();
   const projection = useStore(session, (s) => s.projection);
   const events = useStore(session, (s) => s.events);
   const past = useRunPast(session, search.atSeq);
@@ -1130,6 +1130,14 @@ function RunWorkspace({
                         executionId={selected.executionId}
                         onOpenArtifact={openArtifact}
                         failureShown={Boolean(failedError)}
+                        {...(harnesses
+                          ? {
+                              readSkillBody: (key) =>
+                                harnesses
+                                  .readEntry({ ...key, kind: 'skill' })
+                                  .then((entry) => entry.content),
+                            }
+                          : {})}
                       />
                     </section>
                   </div>
