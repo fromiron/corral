@@ -147,6 +147,7 @@ afterEach(() => {
   host?.remove();
   meetingDecisionEdits.setState({}, true);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function mount(props: { current?: MeetingView; focus?: string | null } = {}) {
@@ -357,11 +358,35 @@ it('adopting or rejecting a card edits only the open draft; adoption stays a sep
   expect(f.meetings.adopt).not.toHaveBeenCalled();
 });
 
-it('a deep link focuses its card by card or decision item ID', () => {
-  mount({ focus: 'c_issue' });
-  expect(document.activeElement).toBe(card('c_issue'));
-  act(() => root?.unmount());
-  host.remove();
-  mount({ focus: 'item_dissent' });
-  expect(document.activeElement).toBe(card('c_dissent'));
+it.each([
+  ['a card ID', 'c_issue', 'c_issue'],
+  ['a disposed item ID', 'item_dissent', 'c_dissent'],
+  ['an adopted decision item ID', 'item_agree', 'c_agree'],
+])('a deep link by %s reveals, focuses and marks only its card', (_link, focus, target) => {
+  const decided = {
+    ...view,
+    decisions: [
+      {
+        itemMetadata: [{ itemId: 'item_agree', field: 'scope', index: 0, boardCardId: 'c_agree' }],
+      },
+    ],
+  } as unknown as MeetingView;
+  const revealed: Element[] = [];
+  vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+    revealed.push(this);
+  });
+  mount({ current: decided, focus });
+  expect(revealed).toEqual([card(target)]);
+  expect(document.activeElement).toBe(card(target));
+  expect(
+    [...host.querySelectorAll<HTMLElement>('[data-board-linked]')].map(
+      (linked) => `${linked.dataset.boardCard}:${linked.dataset.boardLinked}`,
+    ),
+  ).toEqual([`${target}:true`]);
+});
+
+it('a link that names no card marks nothing and leaves focus alone', () => {
+  mount({ focus: 'item_unknown' });
+  expect(host.querySelector('[data-board-linked]')).toBeNull();
+  expect(document.activeElement).toBe(document.body);
 });

@@ -289,20 +289,22 @@ export function MeetingBoard({
     const disposition = board.cardDispositions.find((d) => d.cardId === card.cardId);
     const challenges = board.challenges.filter((c) => c.cardId === card.cardId);
     const selected = selection.includes(card.cardId);
+    const isLinked = card.cardId === linked;
     const target = targetsOf(card.cardId);
     return (
       <Card
         key={card.cardId}
         ref={(node) => {
-          if (!node || card.cardId !== linked || focused.current === focus) return;
+          if (!node || !isLinked || focused.current === focus) return;
           focused.current = focus;
           reveal(node);
           node.focus({ preventScroll: true });
         }}
         tabIndex={-1}
         data-board-card={card.cardId}
+        data-board-linked={isLinked || undefined}
         selected={selected}
-        className={cn('gap-1', focusRing)}
+        className={cn('gap-1', isLinked && 'border-emphasis', focusRing)}
       >
         <div className="flex min-h-9 min-w-0 items-center gap-2 ps-3 pe-1 pt-1">
           {mark ? (
