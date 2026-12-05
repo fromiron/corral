@@ -888,8 +888,6 @@
       "toolCalls": "도구 호출 {count}회",
       "modelRequests": "모델 요청 {count}회"
     },
-    "forkedFrom": "갈라진 곳",
-    "forkedFromLink": "{runId} 실행의 {step}",
     "pauseBefore": "이 단계 전에 멈춤",
     "forkHere": "여기서 다시 실행",
     "steps": "단계",
@@ -912,7 +910,11 @@
       "label": "먼저 팀 고치기",
       "detail": "다시 실행은 지금 저장된 팀으로 돕니다"
     },
-    "forkSetup": "가지 대화의 사본을 준비하고 있습니다…"
+    "forkSetup": "가지 대화의 사본을 준비하고 있습니다…",
+    "forkOriginLabel": "이 실행의 출처",
+    "forkLine": "{step}에서 갈라 나옴",
+    "forkLineThen": "{step}에서 그때 파일로 갈라 나옴",
+    "forkOrigin": "원래 실행"
   },
   "Timeline": {
     "heading": "이벤트",

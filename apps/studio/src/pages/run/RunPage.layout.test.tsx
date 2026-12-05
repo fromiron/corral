@@ -1696,15 +1696,20 @@ it('a forked run offers the comparison with its origin on the left', async () =>
       },
     },
   );
+  const line = container.querySelector<HTMLElement>('[data-testid="run-fork-origin"]');
+  expect(line?.textContent).toContain('Forked at worker');
+  expect(line?.querySelector<HTMLElement>('[data-to="/runs/$runId"]')?.textContent).toBe(
+    messages.RunPage.forkOrigin,
+  );
   await act(async () =>
     [...container.querySelectorAll('button')].find((el) => el.textContent === 'Run info')?.click(),
   );
-  const compare = [
-    ...container.querySelectorAll<HTMLElement>('[data-testid="run-facts"] [data-to="/compare"]'),
-  ];
+  // Once on the screen: the line under the head, not again in Run info.
+  const compare = [...container.querySelectorAll<HTMLElement>('[data-to="/compare"]')];
   expect(compare.map((link) => [link.textContent, link.dataset.search])).toEqual([
     [messages.RunPage.compareOrigin, JSON.stringify({ a: 'run_origin', b: 'run_layout' })],
   ]);
+  expect(line?.contains(compare[0] ?? null)).toBe(true);
 });
 
 it('a removed Corral still displays its own snapshot definition', async () => {
@@ -2053,6 +2058,63 @@ it('starts a new run from a step of a finished run of a saved team', async () =>
     }),
   );
   expect(routed).toHaveBeenLastCalledWith({ to: '/runs/$runId', params: { runId: 'run_fork' } });
+
+  // A rerun uses the team as saved now, so the menu also leads to its editor.
+  const reopened = await forkRows(fork);
+  await act(async () => rowNamed(reopened, messages.RunPage.forkEdit.label)?.click());
+  expect(routed).toHaveBeenLastCalledWith({
+    to: '/corrals/$corralId/edit',
+    params: { corralId: 'saved_team' },
+  });
+});
+
+it("offers Run again from here where a top-level step's execution is read, once, and not for a called role", async () => {
+  const record = {
+    corralId: 'saved_team',
+    definition: linearCorral(['worker', 'reviewer'], 'saved_team'),
+    definitionRevision: 3,
+  } as CorralRecord;
+  const { container, run, navigate } = await mountGraph(
+    'saved_team',
+    record,
+    { execution: 'exec_review' },
+    undefined,
+    false,
+    ['worker', 'reviewer'],
+  );
+  const projection = run.getState().projection;
+  if (!projection) throw new Error('Missing projection');
+  await act(async () =>
+    run.setState({
+      projection: {
+        ...projection,
+        executions: {
+          exec_review: { ...graphExecution('exec_review', 'reviewer'), status: 'succeeded' },
+          exec_called: { ...graphExecution('exec_called', 'called'), status: 'succeeded' },
+        },
+        executionOrder: ['exec_review', 'exec_called'],
+        nodeExecutions: { reviewer: ['exec_review'], called: ['exec_called'] },
+      },
+    }),
+  );
+  const side = container.querySelector('[data-testid="run-side"]');
+  const offers = (root: ParentNode | null) =>
+    [...(root?.querySelectorAll('button') ?? [])].filter(
+      (button) => button.textContent === 'Run again from here',
+    );
+  expect(offers(side)).toHaveLength(1);
+  const rows = await forkRows(offers(side)[0]);
+  expect(rowNamed(rows, messages.RunPage.forkThen.label)).toBeDefined();
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+
+  // The step's quick view beside its open detail does not offer it a second time.
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
+  );
+  expect(offers(document)).toHaveLength(1);
+
+  await navigate({ execution: 'exec_called' });
+  expect(offers(side)).toHaveLength(0);
 });
 
 it('forks with the files a step began with into a branch conversation, and goes there', async () => {

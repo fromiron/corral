@@ -106,6 +106,7 @@ import { toolMarks } from '../../workbench/toolMarks.ts';
 import { useContainerAtLeast } from '../../workbench/useContainerAtLeast.ts';
 import { failedExecutionId } from '../../workbench/widgets/selectors.ts';
 import { markRunReviewed } from '../GettingStarted.tsx';
+import { RunForkOrigin } from './RunForkOrigin.tsx';
 import { RunTimePoint } from './RunTimePoint.tsx';
 
 export type { RunDetailSearch } from '../../workbench/panels/routes.ts';
@@ -618,6 +619,7 @@ function RunWorkspace({
   const selected = selectedExecution
     ? {
         executionId: selectedExecution.executionId,
+        nodeId: selectedExecution.nodeId,
         nodeLabel: nameOf(selectedExecution.nodeId),
         finished: TERMINAL_EXECUTION_STATUSES.has(selectedExecution.status),
       }
@@ -678,6 +680,14 @@ function RunWorkspace({
         }}
         onOpenArtifact={(id) => openArtifact(id)}
       />
+      {projection?.forkedFrom ? (
+        <RunForkOrigin
+          runId={projection.runId}
+          originRunId={projection.forkedFrom.runId}
+          step={nameOf(projection.forkedFrom.nodeId)}
+          filesFromThen={!!projection.forkedFrom.files}
+        />
+      ) : null}
       {past && search.atSeq !== undefined ? (
         <RunTimePoint
           session={session}
@@ -850,6 +860,9 @@ function RunWorkspace({
                                   session={session}
                                   definition={definition}
                                   nodeId={nodeId}
+                                  forkElsewhere={
+                                    panel === 'selection' && selected?.nodeId === nodeId
+                                  }
                                 />
                               )}
                             </>
@@ -1004,6 +1017,9 @@ function RunWorkspace({
                   <Button variant="primary" onClick={() => openSteering(selected.executionId)}>
                     {m('steer')}
                   </Button>
+                ) : null}
+                {selected && panel === 'selection' ? (
+                  <StepFork session={session} definition={definition} nodeId={selected.nodeId} />
                 ) : null}
                 {panel === 'run' ? (
                   <Tabs value={detail} onValueChange={setDetail} className="mt-3">
@@ -1436,29 +1452,6 @@ function RunFacts({
         </Link>
       </span>
     ) : null,
-    projection.forkedFrom ? (
-      <span key="forked">
-        {t('forkedFrom')}:{' '}
-        <Link
-          to="/runs/$runId"
-          params={{ runId: projection.forkedFrom.runId }}
-          className="underline"
-        >
-          {t('forkedFromLink', {
-            step: labelOf(projection.forkedFrom.nodeId),
-            runId: projection.forkedFrom.runId,
-          })}
-        </Link>
-        {' · '}
-        <Link
-          to="/compare"
-          search={{ a: projection.forkedFrom.runId, b: projection.runId }}
-          className="underline"
-        >
-          {t('compareOrigin')}
-        </Link>
-      </span>
-    ) : null,
     projection.statusReason ? (
       <span key="reason">
         {tr('reasonPrefix')} <RunReason code={projection.statusReason} nodeLabel={labelOf} />
@@ -1801,8 +1794,17 @@ function ForkMenu({
 const SETUP_RETRY_MS = 2000;
 const SETUP_WAIT_MS = 300_000;
 
-/** One step's run options, in its quick view. */
-function NodeRunActions({
+function ForkNotes({ options }: { options: ReturnType<typeof useStepRunOptions> }) {
+  const t = useTranslations('RunPage');
+  return (
+    <>
+      {options.settingUp ? <p role="status">{t('forkSetup')}</p> : null}
+      {options.error ? <p role="alert">{t('forkFailed', { message: options.error })}</p> : null}
+    </>
+  );
+}
+
+function StepFork({
   session,
   definition,
   nodeId,
@@ -1811,10 +1813,32 @@ function NodeRunActions({
   definition: CorralDefinition;
   nodeId: string;
 }) {
+  const options = useStepRunOptions(session, definition);
+  if (!options.forkable(nodeId)) return null;
+  return (
+    <div className="flex flex-col items-start gap-1 text-caption">
+      <ForkMenu options={options} nodeId={nodeId} />
+      <ForkNotes options={options} />
+    </div>
+  );
+}
+
+/** One step's run options, in its quick view. */
+function NodeRunActions({
+  session,
+  definition,
+  nodeId,
+  forkElsewhere,
+}: {
+  session: RunSessionStore;
+  definition: CorralDefinition;
+  nodeId: string;
+  forkElsewhere: boolean;
+}) {
   const t = useTranslations('RunPage');
   const options = useStepRunOptions(session, definition);
   const breakable = options.breakable(nodeId);
-  const forkable = options.forkable(nodeId);
+  const forkable = !forkElsewhere && options.forkable(nodeId);
   if (!breakable && !forkable) return null;
   return (
     <div className="flex flex-col gap-1 border-t border-border pt-2 text-caption">
@@ -1826,8 +1850,7 @@ function NodeRunActions({
         />
       ) : null}
       {forkable ? <ForkMenu options={options} nodeId={nodeId} className="justify-start" /> : null}
-      {options.settingUp ? <p role="status">{t('forkSetup')}</p> : null}
-      {options.error ? <p role="alert">{t('forkFailed', { message: options.error })}</p> : null}
+      <ForkNotes options={options} />
     </div>
   );
 }

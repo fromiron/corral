@@ -888,8 +888,6 @@
       "toolCalls": "{count, plural, one {# tool call} other {# tool calls}}",
       "modelRequests": "{count, plural, one {# model request} other {# model requests}}"
     },
-    "forkedFrom": "Forked from",
-    "forkedFromLink": "{step} of run {runId}",
     "pauseBefore": "Pause before this step",
     "forkHere": "Run again from here",
     "steps": "Steps",
@@ -912,7 +910,11 @@
       "label": "Edit the team first",
       "detail": "A rerun uses the team as it is saved now"
     },
-    "forkSetup": "Setting up the branch conversation's copy…"
+    "forkSetup": "Setting up the branch conversation's copy…",
+    "forkOriginLabel": "Where this run came from",
+    "forkLine": "Forked at {step}",
+    "forkLineThen": "Forked at {step}, with the files from then",
+    "forkOrigin": "Original run"
   },
   "Timeline": {
     "heading": "Events",
