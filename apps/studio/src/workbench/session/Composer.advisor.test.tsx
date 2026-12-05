@@ -177,7 +177,6 @@ async function mount({
     live: true,
     workspaceId: 'host',
     workspaces: null,
-    voice: null,
     startAuto,
   };
   const container = document.createElement('div');

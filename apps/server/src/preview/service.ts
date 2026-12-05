@@ -58,7 +58,6 @@ export class PreviewService {
       pending: boolean;
       prefix?: string;
       sockets: Set<Duplex>;
-      delegations: Map<string, { token: string; expiresAt: number }>;
       service?: { operationId: string; port: number };
     }
   >();
@@ -73,7 +72,6 @@ export class PreviewService {
     runId: string,
     path: string,
   ) => Promise<Buffer | null>;
-  private readonly now: () => number;
   private readonly pendingStarts = new Map<string, number>();
   private closed = false;
   private readonly stopListeners = new Set<(leaseId: string) => Promise<void>>();
@@ -88,13 +86,11 @@ export class PreviewService {
     attestConnection?: SessionConnectionAttestation;
     operationRun?: (sessionId: string, operationId: string) => Promise<string | undefined>;
     readSnapshot?: (sessionId: string, runId: string, path: string) => Promise<Buffer | null>;
-    now?: () => number;
   }) {
     this.resolveRoot = options.resolveRoot;
     this.attest = options.attestConnection;
     this.operationRun = options.operationRun;
     this.readSnapshot = options.readSnapshot;
-    this.now = options.now ?? Date.now;
   }
 
   list(sessionId: string): WorkspacePreview[] {
@@ -163,9 +159,7 @@ export class PreviewService {
       response.setHeader('cache-control', 'no-store');
       response.setHeader('referrer-policy', 'no-referrer');
       response.setHeader('x-content-type-options', 'nosniff');
-      const interactive =
-        request.headers['x-corral-preview'] === secret ||
-        this.delegated(view.leaseId, request.headers['x-corral-preview']);
+      const interactive = request.headers['x-corral-preview'] === secret;
       response.setHeader(
         'content-security-policy',
         [
@@ -247,7 +241,6 @@ export class PreviewService {
       pending: true,
       prefix,
       sockets: new Set(),
-      delegations: new Map(),
     });
     if (this.closed) {
       await this.stop(sessionId, view.leaseId);
@@ -357,8 +350,7 @@ export class PreviewService {
       if (
         view.state !== 'ready' ||
         request.headers.host !== new URL(view.origin).host ||
-        (request.headers['x-corral-preview'] !== secret &&
-          !this.delegated(view.leaseId, request.headers['x-corral-preview'])) ||
+        request.headers['x-corral-preview'] !== secret ||
         new URL(request.url ?? '/', view.origin).origin !== view.origin ||
         (await this.resolveRoot(sessionId, runId)) !== root ||
         (await operationRun(sessionId, input.operationId)) !== runId
@@ -424,7 +416,6 @@ export class PreviewService {
       secret,
       pending: true,
       sockets,
-      delegations: new Map(),
       service: { operationId: input.operationId, port: input.port },
     });
     if (this.closed) {
@@ -487,42 +478,6 @@ export class PreviewService {
     } catch {
       return null;
     }
-  }
-
-  private delegated(leaseId: string, token: string | string[] | undefined): boolean {
-    if (typeof token !== 'string') return false;
-    const lease = this.leases.get(leaseId);
-    return (
-      !!lease &&
-      lease.view.state === 'ready' &&
-      [...lease.delegations.values()].some(
-        (entry) => entry.token === token && entry.expiresAt > this.now(),
-      )
-    );
-  }
-
-  /** Authenticated remote Desktop delegation; the ordinary lease view never carries credentials. */
-  async delegate(sessionId: string, leaseId: string, delegationId?: string) {
-    const target = await this.desktopTarget(sessionId, leaseId);
-    const lease = this.leases.get(leaseId);
-    if (!target || !lease || lease.view.state !== 'ready')
-      throw new Error('preview lease unavailable');
-    for (const [id, entry] of lease.delegations)
-      if (entry.expiresAt <= this.now()) lease.delegations.delete(id);
-    const id = delegationId ?? `delegation_${randomUUID().replaceAll('-', '')}`;
-    const existing = lease.delegations.get(id);
-    if (delegationId && !existing) throw new Error('preview delegation expired');
-    if (!existing && lease.delegations.size >= 32) throw new Error('too many preview delegates');
-    const entry = {
-      token: existing?.token ?? randomBytes(32).toString('base64url'),
-      expiresAt: this.now() + 60_000,
-    };
-    lease.delegations.set(id, entry);
-    return {
-      delegationId: id,
-      expiresAt: new Date(entry.expiresAt).toISOString(),
-      target: { ...target, headers: { 'x-corral-preview': entry.token } },
-    };
   }
 
   async stop(sessionId: string, leaseId: string): Promise<void> {

@@ -4,7 +4,7 @@
 
 ## Request ownership and transport
 
-Core and SDK use the host ModelRegistry → ModelRequestRuntime path in normal and isolated workers. Intent identifies the logical request, owner, purpose and revision; each physical retry gets a separate attempt and retains the logical ID. Coordinator alone accepts task completion, revisions and file effects. Chooser/draft have operation ownership without synthetic Runs. The SQLite attempt/event ledger also receives image operation and voice call observations.
+Core and SDK use the host ModelRegistry → ModelRequestRuntime path in normal and isolated workers. Intent identifies the logical request, owner, purpose and revision; each physical retry gets a separate attempt and retains the logical ID. Coordinator alone accepts task completion, revisions and file effects. Chooser/draft have operation ownership without synthetic Runs. The SQLite attempt/event ledger also receives image operation observations.
 
 Workers measure for compaction; the execution broker's host meter uses actual sent context and reported usage for the final output allowance. Bridge enforces permit/model ceilings without replacing that measurement with a separate density estimate. Broker lifetime isolates anchors between executions.
 

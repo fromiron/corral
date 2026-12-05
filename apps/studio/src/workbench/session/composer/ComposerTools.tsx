@@ -1,4 +1,3 @@
-import type { VoiceTranscript, VoiceTranscriptReceipt } from '@corral/client';
 import type { AutoModelChoice, PermissionMode } from '@corral/contracts';
 import type { CorralSummary, SessionIntent } from '@corral/core';
 
@@ -19,13 +18,11 @@ import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { FOLD_CHIP, FOLD_MARK } from '../../chipFold.ts';
-import { LiveVoice } from '../../LiveVoice.tsx';
 import { PermissionModePicker } from '../../PermissionModePicker.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
 import { type FolderAccess, FolderAccessNotice } from '../../WorkFolderNotice.tsx';
 
-// The composer's tool row choices: the team, the model and reasoning, the permission mode and
-// live voice.
+// The composer's tool row choices: the team, the model and reasoning, and the permission mode.
 
 /** The kit home's start suggestions: a saved team picks the team chip, never a prompt. */
 export function StartSuggestions({
@@ -262,12 +259,8 @@ export function TeamChoice({
   );
 }
 
-/**
- * The model chip, the permission mode and live voice. `only` renders the request's settings
- * (model and permission) or the voice alone, so the key hint can sit between them.
- */
+/** The request's settings: the model chip and the permission mode. */
 export function RequestTools({
-  only,
   intent,
   showModel,
   browserMode,
@@ -279,12 +272,7 @@ export function RequestTools({
   onAutoChange,
   permissionMode,
   onPermissionMode,
-  voice,
-  voiceTarget,
-  voiceLabel,
-  onTranscript,
 }: {
-  only?: 'settings' | 'voice';
   intent: SessionIntent;
   /** The session runs auto or with a saved team. */
   showModel: boolean;
@@ -297,20 +285,12 @@ export function RequestTools({
   onAutoChange: (value: AutoModelChoice) => void;
   permissionMode: PermissionMode | undefined;
   onPermissionMode: (value: PermissionMode | undefined) => void;
-  voice: Parameters<typeof LiveVoice>[0]['api'];
-  voiceTarget: Parameters<typeof LiveVoice>[0]['target'];
-  voiceLabel: string;
-  onTranscript: (utterance: VoiceTranscript) => Promise<VoiceTranscriptReceipt>;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
-  const settings = only !== 'voice';
   return (
     <>
-      {settings &&
-      showModel &&
-      (intent === 'next' || intent === 'queue') &&
-      (profiles || browserMode) ? (
+      {showModel && (intent === 'next' || intent === 'queue') && (profiles || browserMode) ? (
         profiles ? (
           <AutoModelMenu
             value={autoChoice}
@@ -341,16 +321,8 @@ export function RequestTools({
           />
         )
       ) : null}
-      {settings && (intent === 'next' || intent === 'queue') ? (
+      {intent === 'next' || intent === 'queue' ? (
         <PermissionModePicker value={permissionMode} onChange={onPermissionMode} disabled={busy} />
-      ) : null}
-      {only !== 'settings' ? (
-        <LiveVoice
-          api={voice}
-          target={voiceTarget}
-          targetLabel={voiceLabel}
-          onTranscript={onTranscript}
-        />
       ) : null}
     </>
   );

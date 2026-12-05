@@ -191,12 +191,9 @@ test('without a model: edit, task, preview, check, review, stage, commit and pus
   const preview = await api('/previews', { operationId: serve?.operationId, port });
   expect(preview.status()).toBe(201);
   const lease = (await preview.json()) as { leaseId: string };
-  const delegation = (await (await api(`/previews/${lease.leaseId}/delegations`)).json()) as {
-    target: { url: string; headers: Record<string, string> };
-  };
-  const served = await page.request.get(delegation.target.url, {
-    headers: delegation.target.headers,
-  });
+  const target = await corral.server.desktopPreviewTarget(sessionId, lease.leaseId);
+  if (!target) throw new Error('The ready preview has no desktop target.');
+  const served = await page.request.get(target.url, { headers: target.headers });
   expect(await served.text()).toContain('hello from alpha');
   await tasks.getByRole('button', { name: 'Stop serve', exact: true }).click();
   await expect(tasks.getByRole('button', { name: 'Run serve', exact: true })).toBeVisible();

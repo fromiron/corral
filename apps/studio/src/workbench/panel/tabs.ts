@@ -153,7 +153,7 @@ export interface PanelContext {
    */
   readonly front?: PanelFronts | undefined;
   /**
-   * The desktop app's browser tab is here (not web mode, not a remote host's window): the "+"
+   * The desktop app's browser tab is here (not web mode): the "+"
    * list ends with 브라우저 and `panel=browser` opens a tab.
    */
   readonly browser?: boolean | undefined;

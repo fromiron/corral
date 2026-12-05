@@ -129,7 +129,6 @@ import { registerHarnessRoutes } from './harness/routes.ts';
 import { HarnessService } from './harness/service.ts';
 import { SkillQualityService } from './harness/skill-quality.ts';
 import { registerSkillQualityRoutes } from './harness/skill-quality-routes.ts';
-import { createHarnessVaultAdapters } from './harness/vault.ts';
 import { ImageRefusal, ImageStore } from './images.ts';
 import { ImageProfileStore } from './images-generation/profiles.ts';
 import { ImageGenerationService } from './images-generation/service.ts';
@@ -157,7 +156,6 @@ import { PreviewToolsBroker } from './preview/tools.ts';
 import { PTY_INTERACTIVE_ROUTES, registerTerminalRoutes } from './processes/pty-routes.ts';
 import { registerAgentLibraryRoutes } from './projects/agent-library-routes.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
-import { materialsVaultAdapters } from './projects/vault.ts';
 import { type GhRunner, ghRunner } from './pull-requests/gh.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
 import { PullRequestService } from './pull-requests/service.ts';
@@ -169,7 +167,6 @@ import { InputError } from './safe-http.ts';
 import { registerScheduleRoutes } from './schedules/routes.ts';
 import { ScheduleService } from './schedules/service.ts';
 import { ScheduleStore } from './schedules/store.ts';
-import { scheduleVaultAdapter } from './schedules/vault.ts';
 import {
   assertLoopback,
   boundaryFor,
@@ -186,11 +183,6 @@ import { SessionSearch } from './session-search.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
 import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
 import { openSubSession } from './sub-sessions.ts';
-import { providersVaultAdapter } from './vault/providers.ts';
-import { registerVaultRoutes } from './vault/routes.ts';
-import { VaultService } from './vault/service.ts';
-import { createSubagentsVaultAdapter } from './vault/subagents.ts';
-import { registerVoiceRoutes } from './voice/routes.ts';
 import {
   configRevision,
   openWorkspaceDatabase,
@@ -1429,13 +1421,7 @@ async function createCorralServer(
     catalog: modelCatalog,
   });
   registerPreviewRoutes(app, previews, previewTools);
-  const projectServices = registerProjectRoutes(app, { root: workspace.root, repository: corrals });
-  registerVoiceRoutes(app, {
-    registry,
-    usageStore: modelAttempts,
-    hasSession: async (id) => Boolean(await corrals.getSession(id)),
-    hasRun: async (sessionId, runId) => files.sessionOfRun(runId) === sessionId,
-  });
+  registerProjectRoutes(app, { root: workspace.root, repository: corrals });
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/processes',
     async (request, reply) => {
@@ -1980,44 +1966,6 @@ async function createCorralServer(
   registerScheduleRoutes(app, schedules);
   app.addHook('onReady', () => schedules.start());
   resources.defer(() => schedules.stop());
-  const vaultDirectory = join(
-    mcpConfigDir,
-    'vault',
-    createHash('sha256').update(workspace.root).digest('hex'),
-  );
-  const vault = new VaultService({
-    directory: vaultDirectory,
-    adapters: (bindings) => ({
-      automation: scheduleVaultAdapter(schedules),
-      ...createHarnessVaultAdapters({
-        harness: harnesses,
-        ...(bindings.mcp?.projectId ? { projectId: bindings.mcp.projectId } : {}),
-      }),
-      ...materialsVaultAdapters(projectServices.materials, corrals),
-      ...(registry && options.live
-        ? { providers: providersVaultAdapter({ workspace, registry, live: options.live }) }
-        : {}),
-      ...(bindings.subagents?.corralId
-        ? {
-            subagents: createSubagentsVaultAdapter({
-              repository: corrals,
-              corralId: bindings.subagents.corralId,
-              profiles: async () =>
-                (registry?.profilesView() ?? []).map((profile) => ({
-                  profileId: profile.profileId,
-                  available:
-                    profile.available &&
-                    profile.method !== null &&
-                    !(profile.method === 'oauth' && profile.subscriptionSupported === false),
-                })),
-              resolveHarness: async (binding, projectId) =>
-                harnesses.preview(binding, projectId).snapshot,
-            }),
-          }
-        : {}),
-    }),
-  });
-  registerVaultRoutes(app, { vault, directory: vaultDirectory });
   type AutoRunBody = z.infer<typeof AutoRunRequest>;
   /**
    * Admits one auto request the way `POST /runs/auto` does; the server queue calls it too.

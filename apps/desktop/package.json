@@ -61,7 +61,7 @@
     "mac": {
       "icon": "build/icon.png",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Corral uses your microphone for live voice only when you start a call."
+        "NSMicrophoneUsageDescription": "Corral uses your microphone only when a page in its browser tab asks and you allow it."
       },
       "target": [
         "dmg",

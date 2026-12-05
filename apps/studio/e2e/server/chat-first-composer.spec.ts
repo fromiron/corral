@@ -66,7 +66,6 @@ test('a default chat starts with no team, one conversation turn and keeps its an
   await expect(
     page.getByRole('combobox', { name: 'Permissions for next request', exact: true }),
   ).toContainText('Default policy');
-  await expect(page.getByRole('button', { name: 'Live voice', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   for (const label of ['Check scope']) {
     await expect(page.getByRole('combobox', { name: label, exact: true })).toBeHidden();

@@ -101,15 +101,10 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
   expect(view.state).toBe('ready');
   // The proxy answers only the preview's own credential, as the Studio frame sends it.
   expect((await fetch(view.url)).status).toBe(403);
-  const delegation = (await (
-    await call(`${server.url}/api/v1/sessions/${sessionId}/previews/${view.leaseId}/delegations`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: '{}',
-    })
-  ).json()) as { target: { url: string; headers: Record<string, string> } };
-  expect(
-    await (await fetch(delegation.target.url, { headers: delegation.target.headers })).text(),
-  ).toContain('hello from task');
+  const target = await server.desktopPreviewTarget(sessionId, view.leaseId);
+  if (!target) throw new Error('The ready preview has no desktop target.');
+  expect(await (await fetch(target.url, { headers: target.headers })).text()).toContain(
+    'hello from task',
+  );
   expect(await workspaces.stopTask(sessionId, 'task_http')).toMatchObject({ state: 'cancelled' });
 });

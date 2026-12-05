@@ -42,10 +42,8 @@ import {
   trayRunState,
 } from './lifecycle.ts';
 import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.ts';
-import { installStudioMicrophone } from './microphone.ts';
 import { DesktopPreviews } from './preview.ts';
 import { withoutPageAddresses } from './quiet-warnings.ts';
-import { RemoteHostController } from './remote-host-controller.ts';
 import {
   type DesktopCommand,
   desktopAccelerators,
@@ -151,7 +149,6 @@ let allowQuit = false;
 let discardEdits = false;
 let generation = 0;
 let tray: Tray | null = null;
-let remoteHosts: RemoteHostController | null = null;
 /** The session panel's browser tabs (features/browser-tab.md); made once the window exists. */
 let browserTabs: BrowserTabs | null = null;
 let updater: DesktopUpdater | null = null;
@@ -590,19 +587,6 @@ async function quit() {
     discardEdits = false;
     return;
   }
-  try {
-    await remoteHosts?.dispose();
-  } catch {
-    closing = false;
-    discardEdits = false;
-    await startServer();
-    showWindow();
-    dialog.showErrorBox(
-      'Corral',
-      'Remote connection cleanup is still pending. Local work has been reopened; try quitting again after cleanup completes.',
-    );
-    return;
-  }
   if (activityTimer) clearInterval(activityTimer);
   awake.dispose();
   tray?.destroy();
@@ -778,7 +762,6 @@ function buildMenu() {
             enabled: recent.length > 0,
             submenu: recent.length ? recent : [{ label: '—', enabled: false }],
           },
-          ...(remoteHosts ? [remoteHosts.menuItem()] : []),
           {
             label: say('Show update backups', '업데이트 전 백업 보기'),
             click: () => {
@@ -1063,7 +1046,10 @@ else {
         dialog.showErrorBox('Corral could not recover', 'Restart Corral to reopen this workspace.');
       });
     });
-    installStudioMicrophone(contents.session, () => ({ window, origin }));
+    contents.session.setPermissionCheckHandler(() => false);
+    contents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
+      callback(false),
+    );
     contents.on('will-attach-webview', (event) => event.preventDefault());
     contents.setWindowOpenHandler(({ url }) => {
       const safe = externalUrl(url);
@@ -1247,14 +1233,6 @@ else {
     } catch {
       // Some desktop sessions have no notification area; closing continues to quit.
     }
-    try {
-      remoteHosts = new RemoteHostController(() => window, korean);
-    } catch {
-      dialog.showErrorBox(
-        'Corral · Remote hosts',
-        'Remote host registrations could not be opened. Local work remains available.',
-      );
-    }
     updater = new DesktopUpdater({
       parent: () => window,
       runtime,
@@ -1285,8 +1263,6 @@ else {
           }
           previews.closeAll();
           browserTabs?.closeAll();
-          await remoteHosts?.dispose();
-          remoteHosts = null;
           awake.dispose();
           allowQuit = true;
           return true;
@@ -1300,7 +1276,6 @@ else {
         closing = false;
         allowQuit = false;
         for (const item of BrowserWindow.getAllWindows()) item.setEnabled(true);
-        if (!remoteHosts) remoteHosts = new RemoteHostController(() => window, korean);
         await startServer();
         buildMenu();
       },

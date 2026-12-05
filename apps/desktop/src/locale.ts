@@ -1,4 +1,4 @@
-// The language of native surfaces (menus, dialogs, the remote hosts window). The app's own
+// The language of native surfaces (menus, dialogs). The app's own
 // language choice wins; without one they follow the operating system (#84 SET-S13).
 
 export type DesktopLocale = 'en' | 'ko';

@@ -117,7 +117,6 @@ function ToolLine({
           }
           settings={
             <RequestTools
-              only="settings"
               intent="next"
               showModel
               browserMode={false}
@@ -129,10 +128,6 @@ function ToolLine({
               onAutoChange={setChoice}
               permissionMode={policy}
               onPermissionMode={() => {}}
-              voice={null as never}
-              voiceTarget={null as never}
-              voiceLabel=""
-              onTranscript={async () => ({}) as never}
             />
           }
         />

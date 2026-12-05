@@ -824,6 +824,23 @@ CREATE TABLE IF NOT EXISTS pull_request_watches (
         );
     },
   },
+  {
+    name: '0051_vault_operations_removed',
+    sql: 'DROP TABLE IF EXISTS corral_operations;\nDROP TABLE IF EXISTS schedule_import_operations;',
+  },
+  {
+    name: '0052_voice_attempts_removed',
+    sql: `
+DROP TRIGGER model_attempt_events_no_delete;
+DELETE FROM model_attempt_events WHERE attempt_id IN
+  (SELECT attempt_id FROM model_attempts WHERE json_extract(record_json, '$.intent.purpose') = 'voice'
+    OR json_extract(record_json, '$.intent.owner.kind') = 'voice');
+DELETE FROM model_attempts WHERE json_extract(record_json, '$.intent.purpose') = 'voice'
+  OR json_extract(record_json, '$.intent.owner.kind') = 'voice';
+CREATE TRIGGER model_attempt_events_no_delete BEFORE DELETE ON model_attempt_events
+BEGIN SELECT RAISE(ABORT, 'model_attempt_events rows are immutable'); END;
+`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

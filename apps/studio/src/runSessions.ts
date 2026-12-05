@@ -1,8 +1,8 @@
 import type { RuntimeTransport } from '@corral/core';
-import { createRunSession, type RunRecovery, type RunSessionStore } from '@corral/react';
+import { createRunSession, type RunSessionStore } from '@corral/react';
 
 /** Each services instance belongs to one host transport. Never retarget a run's store. */
-export function createRunSessions(transport: RuntimeTransport, recovery?: RunRecovery) {
+export function createRunSessions(transport: RuntimeTransport) {
   const runs = new Map<string, RunSessionStore>();
   const drafts = new Map<string, RunSessionStore>();
   const references = new Map<string, number>();
@@ -16,7 +16,7 @@ export function createRunSessions(transport: RuntimeTransport, recovery?: RunRec
     runFor(runId: string) {
       let store = runs.get(runId);
       if (!store) {
-        store = createRunSession(transport, undefined, recovery);
+        store = createRunSession(transport);
         runs.set(runId, store);
       }
       return store;
@@ -24,7 +24,7 @@ export function createRunSessions(transport: RuntimeTransport, recovery?: RunRec
     sessionFor(sessionId: string) {
       let store = drafts.get(sessionId);
       if (!store) {
-        store = createRunSession(transport, undefined, recovery);
+        store = createRunSession(transport);
         drafts.set(sessionId, store);
       }
       return store;

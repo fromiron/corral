@@ -25,7 +25,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 브라우저 탭의 주석·요소 고르기·스타일 바꿔 보기·모아 두기 | [features/browser-annotate.md](features/browser-annotate.md) |
 | Outrider 역할과 조언 | [팀 공통 자문](features/shared-outrider.md), [자동 관찰](features/advisor.md) |
 | 채팅 위젯·현황 카드·Todo | [chat-widgets-contract.md](chat-widgets-contract.md) |
-| Desktop·명령·preview·host·음성 | [desktop-contract.md](desktop-contract.md) |
+| Desktop·명령·preview | [desktop-contract.md](desktop-contract.md) |
 | 개인 하네스·Skill·MCP·확장 | [harness-contract.md](harness-contract.md) |
 | 모델·추론·리소스 | [models-and-resources.md](models-and-resources.md) |
 | 공급자 연결·자동 모델 목록·엔드포인트 모델 가져오기 | [features/model-connections.md](features/model-connections.md) |
