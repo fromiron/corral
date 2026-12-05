@@ -457,6 +457,29 @@ describe('fork with the files from then', () => {
     ).toHaveLength(0);
   });
 
+  it('a retry that changed the request does not start in the branch conversation the first one opened', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    s.stopWriting();
+    const lost = vi.spyOn(s.server.coordinator, 'startRun').mockImplementationOnce(() => {
+      throw new Error('the response was lost');
+    });
+    expect((await s.post(s.forkBody('fork_edited', origin.runId))).status).toBe(500);
+    lost.mockRestore();
+
+    const changed = await s.post({ ...s.forkBody('fork_edited', origin.runId), mode: 'live' });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(409);
+    const [child] = await s.children();
+    expect(
+      s.server.coordinator.listRuns().filter((r) => r.sessionId === child?.sessionId),
+    ).toHaveLength(0);
+    const same = await s.post(s.forkBody('fork_edited', origin.runId));
+    expect(same.status, JSON.stringify(same.body)).toBe(201);
+    expect(same.body.sessionId).toBe(child?.sessionId);
+    expect(await s.children()).toHaveLength(1);
+  });
+
   it('refuses a run without file records and a record whose ref no longer resolves, creating nothing', async () => {
     const s = await forkSetup();
     const bare = await s.runIn(s.parent, 'bare_run');

@@ -1691,7 +1691,11 @@ async function createCorralServer(
         files,
         originId,
         { commandId: `fork:${body.commandId}`, title: fork.title },
-        { runId: fork.runId, files: checked.files },
+        {
+          runId: fork.runId,
+          files: checked.files,
+          start: createHash('sha256').update(canonicalJson(body)).digest('hex'),
+        },
       ));
     } catch (error) {
       return workspaceFail(reply, error);

@@ -1700,7 +1700,7 @@ function useStepRunOptions(
           .findIndex((run) => run.runId === projection.runId) + 1;
       const step = definition.nodes.find((node) => node.id === nodeId)?.label ?? nodeId;
       const title = number ? t('forkTitle', { number, step }) : t('forkTitleUnnumbered', { step });
-      const held = `${nodeId}:${files ?? ''}`;
+      const held = [nodeId, files, record.definitionRevision, projection.mode, title].join(':');
       const commandId = heldCommands.current.get(held) ?? `cmd_${globalThis.crypto.randomUUID()}`;
       const base = {
         schemaVersion: '0.1' as const,

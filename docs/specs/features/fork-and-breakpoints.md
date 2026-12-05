@@ -36,7 +36,7 @@
 
 - 최상위(상자 밖)이고 병렬 분기 밖인 scheduled Agent가 첫 시도로 시작할 때 `execution.created`는 `start`를 갖는다: `{ inputs, files }`.
 - `inputs`는 그 실행이 실제로 받은 입력이다: 바인딩 순서대로 `{ name, kind, sourceNodeId?, artifactVersionIds }`. `run_input`은 버전 없이 이름과 종류만 남는다.
-- `files`는 그 순간의 Paddock 파일이다: `{ checkpointId, manifestHash, tree, head }`. tree는 추적 파일과 무시되지 않은 파일의 git tree이고 `head`는 그때의 HEAD 커밋이다. 이 체크포인트는 종류가 `step_start`이고 정리에서 지워지지 않는다. 포크를 위한 기록이므로 되돌릴 체크포인트 목록에는 나오지 않는다. Paddock 사본이 없으면(직접 모드, 세션 없는 Run) `null`이고, Run이 시작한 뒤에 만든 사본은 그 Run의 단계 기록이 되지 않는다. 같은 이름의 입력이 둘이면 각 기록은 자기 `sourceNodeId`가 낸 버전만 가진다.
+- `files`는 그 순간의 Paddock 파일이다: `{ checkpointId, manifestHash, tree, head }`. tree는 추적 파일과 무시되지 않은 파일의 git tree이고 `head`는 그때의 HEAD 커밋이다. 이 체크포인트는 종류가 `step_start`이고 정리에서 지워지지 않는다. 포크를 위한 기록이므로 되돌릴 체크포인트 목록에는 나오지 않는다. Paddock 사본이 없으면(직접 모드, 세션 없는 Run) `null`이고, Run이 시작한 뒤에 만든 사본은 그 Run의 단계 기록이 되지 않는다. 받은 버전은 입력 바인딩마다 그 바인딩이 풀린 자리에서 적으므로, 같은 이름의 입력이 둘이어도 각 기록은 자기 것만 가진다.
 - 파일 기록은 실행을 막지 않는다. 잡는 데 실패하거나 5초를 넘기면 `files: null`로 시작한다. 잡는 사이 Run이 취소되면 기록 없이 취소를 따른다.
 - 재시도, Loop 회차, 상자 안이나 병렬 분기 안의 실행, callable·advisor 실행은 `start`를 갖지 않는다.
 - 기록은 그 단계가 승인된 순간의 파일이다. 그 뒤 사람이나 터미널이 Paddock을 고친 것은 담기지 않는다.
@@ -46,8 +46,8 @@
 - `POST /runs`의 `forkFrom: { runId, nodeId, files: 'step_start', title }`. `sessionId`는 원래 Run의 세션이고 `title`은 새 가지 대화의 제목이다. 응답은 새 Run과 함께 새로 연 가지 대화의 `sessionId`를 돌려준다.
 - 원래 Run에서 그 단계의 첫 시도가 `start.files`를 갖고, 그 체크포인트의 ref가 기록한 tree로 풀려야 한다. 아니면 `TARGET_NOT_FOUND`로 거절하고 아무것도 만들지 않는다. 그 밖의 조건(끝난 Run, 포크할 수 있는 단계, 팀 버전, 요청과 기준)은 지금 파일로 포크와 같다.
 - 서버는 원래 세션의 서브세션을 하나 열고, 그 Paddock을 기록한 `head`에서 가지를 내어 기록한 tree를 작업 상태로 놓는다. 가지 대화의 제목은 요청의 `title`이다(Studio는 원래 Run의 번호와 단계 이름으로 짓는다). 그 다음 그 서브세션에서 Run을 시작한다. Coordinator는 서버가 확인한 이 묶음(원래 Run, 단계, 서브세션)일 때만 다른 세션의 Run에서 갈라지는 것을 받는다. 그 밖에는 같은 세션 규칙이 그대로다.
-- 다시 돌지 않는 단계의 결과는 그 단계가 실제로 받은 것을 복사한다: 포크 단계가 `task_output`으로 읽는 노드는 `start.inputs`에 적힌 버전을 그대로, 포크 단계는 읽지 않고 뒤 단계만 읽는 노드는 지금 파일로 포크의 규칙(마지막 완료 제출)을 따른다. 적힌 버전의 본문이 해제되었고 바인딩이 optional이 아니면 `TARGET_NOT_FOUND`.
-- 가지 대화의 사본이 준비 명령을 도는 동안에는 `RUN_ALREADY_ACTIVE`(409)와 그 `sessionId`를 돌려주고 Run을 시작하지 않는다. 같은 commandId의 재시도가 그 가지 대화를 잇는다.
+- 다시 돌지 않는 단계의 결과는 그 단계가 실제로 받은 것을 복사한다: 포크 단계가 `task_output`으로 읽는 노드는 `start.inputs`에 적힌 버전을 그대로, 포크 단계는 읽지 않고 뒤 단계만 읽는 노드는 지금 파일로 포크의 규칙(마지막 완료 제출)을 따른다. 그 뒤에 팀을 고쳐 포크 단계에 새 입력을 더했으면 그 입력에는 받은 버전이 없으므로 같은 규칙(마지막 완료 제출)이다. 실패를 이어받는 단계가 받았던 실패 알림은 기록에 없고 포크에서 다시 주지 않는다. 적힌 버전의 본문이 해제되었고 바인딩이 optional이 아니면 `TARGET_NOT_FOUND`.
+- 가지 대화의 사본이 준비 명령을 도는 동안에는 `RUN_ALREADY_ACTIVE`(409)와 그 `sessionId`를 돌려주고 Run을 시작하지 않는다. 같은 commandId의 재시도가 그 가지 대화를 잇는다. 가지 대화를 연 명령은 요청 본문 전체에 묶인다: 같은 commandId로 본문(팀 버전, 실행 방식 등)을 바꿔 다시 보내면 `REVISION_CONFLICT`이고, 팀을 고친 뒤의 포크는 새 명령으로 새 가지 대화를 연다.
 - Run을 시작하기 직전에 가지 대화의 파일이 기록한 tree와 같은지 본다. 준비 명령이나 사람이 그 사이에 파일을 바꿨으면 `REVISION_CONFLICT`(409)와 그 `sessionId`를 돌려주고 Run을 시작하지 않는다: "그때 파일로"가 참이 아닌 Run은 내지 않는다.
 - 가지 대화를 연 뒤에 Run 시작이 거절되면(모델·하네스·한도) 그 가지 대화는 빈 채로 남고 거절은 그 commandId에 기록된다. 원래 세션의 사본이 지워졌으면 기록한 tree를 확인할 수 없으므로 `TARGET_NOT_FOUND`다.
 - 같은 commandId와 본문의 재시도는 같은 가지 대화와 같은 Run을 돌려준다. 가지 대화를 연 뒤 Run을 시작하기 전에 끊겼으면 재시도가 그 가지 대화를 이어받아 Run 하나만 시작한다.

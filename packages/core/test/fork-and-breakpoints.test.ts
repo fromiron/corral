@@ -927,6 +927,40 @@ describe('fork with the files from then', () => {
     });
   });
 
+  it('a fork keeps two inputs of the same name apart, and so does a fork of that fork', async () => {
+    const r = runtime({ files: paddock().files });
+    const twice = abc();
+    const c = twice.nodes.find((node) => node.id === 'c');
+    if (!c || !('inputBindings' in c) || !c.inputBindings) throw new Error('no c');
+    c.inputBindings.push({ kind: 'task_output', name: 'previous', sourceNodeId: 'a' });
+    r.save('abc', 1, twice);
+    const source = await r.run('abc', 1);
+    const done = await r.wait(source, finished);
+    const texts = ['b', 'a'].map((nodeId) => [
+      nodeId,
+      [r.store.getArtifactText(source, submitted(done, nodeId)[0] ?? '')],
+    ]);
+    let origin = source;
+    for (const sessionId of ['session_branch', 'session_branch_2']) {
+      const started = r.coordinator.startRun(
+        filesForkBody('abc', origin, 'c', r.store.getRun(origin)?.sessionId ?? SESSION),
+        undefined,
+        { runId: origin, nodeId: 'c', sessionId },
+      );
+      const fork = started.runId ?? '';
+      expect(started.receipt.error ?? null).toBeNull();
+      expect((await r.wait(fork, finished)).status).toBe('succeeded');
+      const start = created(r.events(fork)).find((e) => e.nodeId === 'c')?.start;
+      expect(
+        start?.inputs.map((input) => [
+          input.sourceNodeId,
+          input.artifactVersionIds.map((id) => r.store.getArtifactText(fork, id)),
+        ]),
+      ).toEqual(texts);
+      origin = fork;
+    }
+  });
+
   it('reads the conversation it carries from the origin session', async () => {
     const r = runtime({ files: paddock().files });
     r.save('abc', 1, abc());

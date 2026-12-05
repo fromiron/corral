@@ -6177,6 +6177,11 @@ export class Coordinator {
           requiredSources.add(source);
       }
     }
+    const perBinding = spec.inputs
+      ? []
+      : (item ? [{ kind: 'run_input' as const, name: 'criteria' }] : bindings).map((binding) =>
+          this.resolveInputs(run, spec.nodeId, [binding], spec.iterationId, requiredSources),
+        );
     const input: AgentStartInput = {
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
       ...(conversation ? { conversation } : {}),
@@ -6241,13 +6246,7 @@ export class Coordinator {
           text: `Image ${image.name} · ${image.mime} · ${image.width}x${image.height} · SHA-256 ${image.sha256}`,
         })),
         ...spec.given,
-        ...this.resolveInputs(
-          run,
-          spec.nodeId,
-          item ? [{ kind: 'run_input', name: 'criteria' }] : bindings,
-          spec.iterationId,
-          requiredSources,
-        ),
+        ...perBinding.flat(),
       ],
     };
     if (requiredSources.size) {
@@ -6382,7 +6381,7 @@ export class Coordinator {
           ...(spec.startFiles !== undefined
             ? {
                 start: {
-                  inputs: receivedInputs(bindings, input.inputs, run.projection),
+                  inputs: receivedInputs(bindings, item ? [] : perBinding),
                   files: spec.startFiles,
                 },
               }
@@ -12253,26 +12252,17 @@ export function recordedIntent(proposal: ToolProposal, withheld: boolean): strin
 
 function receivedInputs(
   bindings: InputBinding[],
-  inputs: ResolvedInput[],
-  projection: RunProjection,
+  resolved: ResolvedInput[][],
 ): StepStart['inputs'] {
-  const author = (versionId: string) =>
-    projection.executions[projection.artifacts[versionId]?.authorExecutionId ?? '']?.nodeId;
-  return bindings.map((binding) => ({
+  return bindings.map((binding, index) => ({
     name: binding.name,
     kind: binding.kind,
     ...(binding.sourceNodeId ? { sourceNodeId: binding.sourceNodeId } : {}),
     artifactVersionIds:
       binding.kind === 'run_input'
         ? []
-        : inputs.flatMap((input) =>
-            input.name === binding.name &&
-            input.kind === binding.kind &&
-            input.artifactVersionId &&
-            (!binding.sourceNodeId ||
-              (author(input.artifactVersionId) ?? binding.sourceNodeId) === binding.sourceNodeId)
-              ? [input.artifactVersionId]
-              : [],
+        : (resolved[index] ?? []).flatMap((input) =>
+            input.artifactVersionId ? [input.artifactVersionId] : [],
           ),
   }));
 }

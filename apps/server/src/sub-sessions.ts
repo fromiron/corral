@@ -12,6 +12,7 @@ import { WorkspaceError, type WorkspaceService } from './files/service.ts';
 interface ForkOrigin {
   runId: string;
   files: NonNullable<StepStart['files']>;
+  start: string;
 }
 
 interface Parent {
