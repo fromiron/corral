@@ -1,7 +1,6 @@
 {
   "adapter-pi": {
     "packages/adapter-pi/src/adapter.ts": 27,
-    "packages/adapter-pi/src/browser-launcher.ts": 3,
     "packages/adapter-pi/src/browser-policy.ts": 2,
     "packages/adapter-pi/src/channel.ts": 16,
     "packages/adapter-pi/src/context-usage.ts": 13,
@@ -13,7 +12,7 @@
     "packages/adapter-pi/src/mcp-probe-failure.ts": 1,
     "packages/adapter-pi/src/mcp-probe-worker.ts": 1,
     "packages/adapter-pi/src/mcp-probe.ts": 1,
-    "packages/adapter-pi/src/mcp-transport.ts": 7,
+    "packages/adapter-pi/src/mcp-transport.ts": 5,
     "packages/adapter-pi/src/model-bridge.ts": 6,
     "packages/adapter-pi/src/packages.ts": 2,
     "packages/adapter-pi/src/processes/capacity.ts": 10,
@@ -476,7 +475,6 @@
     "apps/server/src/preview/proxy.ts": 5,
     "apps/server/src/preview/routes.ts": 1,
     "apps/server/src/preview/service.ts": 6,
-    "apps/server/src/preview/tools.ts": 2,
     "apps/server/src/private-files.ts": 6,
     "apps/server/src/processes/connection-owner.ts": 3,
     "apps/server/src/processes/pty-foreground.ts": 6,
