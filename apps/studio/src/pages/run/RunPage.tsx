@@ -869,7 +869,10 @@ function RunWorkspace({
                                   nodeId={nodeId}
                                   hostSessionId={sessionId ?? null}
                                   forkElsewhere={
-                                    panel === 'selection' && selected?.nodeId === nodeId
+                                    panel === 'selection' &&
+                                    !!selected &&
+                                    topLevelOf(definition, selected.nodeId)?.id ===
+                                      topLevelOf(definition, nodeId)?.id
                                   }
                                 />
                               )}
@@ -1643,6 +1646,15 @@ function ExecutionIdentity({
  * The run options of a run's steps (docs/specs/features/fork-and-breakpoints.md): breakpoints on
  * scheduled Agents and Decisions while it runs, a fork from a top-level step once it has ended.
  */
+function topLevelOf(definition: CorralDefinition, nodeId: string) {
+  let node = definition.nodes.find((item) => item.id === nodeId);
+  while (node && 'parentId' in node && node.parentId) {
+    const parentId = node.parentId;
+    node = definition.nodes.find((item) => item.id === parentId);
+  }
+  return node;
+}
+
 function viewedPlace() {
   const { pathname, search } = globalThis.location;
   const at = new URLSearchParams(search);
@@ -1680,11 +1692,7 @@ function useStepRunOptions(
     !!plan &&
     !('error' in forkSteps(definition, plan, nodeId));
   const forkTarget = (nodeId: string) => {
-    let node = definition.nodes.find((item) => item.id === nodeId);
-    while (node && 'parentId' in node && node.parentId) {
-      const parentId = node.parentId;
-      node = definition.nodes.find((item) => item.id === parentId);
-    }
+    const node = topLevelOf(definition, nodeId);
     return node && forkable(node.id) ? node : null;
   };
   const kept = (nodeId: string, files?: 'step_start') =>

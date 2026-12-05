@@ -2798,6 +2798,20 @@ export class Coordinator {
       turns: turns.map(({ artifactVersionId: _id, ...turn }) => turn),
       omittedTurns: began.omittedTurns,
     };
+    const bytes = conversation.turns.reduce(
+      (sum, turn) =>
+        sum +
+        utf8ToBytes(turn.request).length +
+        (turn.answer ? utf8ToBytes(turn.answer).length : 0),
+      0,
+    );
+    if (bytes > this.policy.maxArtifactBytes)
+      return {
+        error: {
+          code: 'CAPABILITY_DENIED',
+          message: `the conversation run ${source.runId} began with is larger than this installation's ${this.policy.maxArtifactBytes} byte artifact cap`,
+        },
+      };
     if (!missing && hashOf(conversation) === began.contextHash)
       return { conversation, provenance: began };
     return {

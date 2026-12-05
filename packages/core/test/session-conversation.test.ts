@@ -282,6 +282,21 @@ describe('session conversation continuity', () => {
     expect(() => later.coordinator.branchPreview(point)).toThrow(/began with/);
   });
 
+  it('refuses to run a request again when the conversation it began with is larger than the cap now', async () => {
+    const s = setup();
+    const first = await turn(s, 'cmd_one', 'First question');
+    const second = await turn(s, 'cmd_two', 'Second question', {
+      conversation: { throughRunId: first.runId },
+    });
+    const tighter = setup({ maxArtifactBytes: 8, namespace: 'tight' }, s.store);
+    expect(() =>
+      tighter.coordinator.branchPreview({ sourceRunId: second.runId, requestStart: true }),
+    ).toThrow(/larger than/);
+    expect(
+      s.coordinator.branchPreview({ sourceRunId: second.runId, requestStart: true }).kind,
+    ).toBe('context_only');
+  });
+
   it('a fork of the first step carries the turns its origin began with', async () => {
     const s = setup();
     const first = await turn(s, 'cmd_one', 'First question');
