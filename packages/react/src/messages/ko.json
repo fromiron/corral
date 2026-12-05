@@ -6988,6 +6988,7 @@
     "decisionChanged": "회의 「{title}」에서 채택 · 실행 중에 바뀜",
     "decisionDeleted": "지워진 회의 「{title}」에서 채택",
     "changed": "실행 중에 바뀜",
+    "pending": "바뀐 기준은 다음 회차부터 적용",
     "untitled": "제목 없는 회의"
   }
 }

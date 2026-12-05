@@ -45,6 +45,7 @@ export interface CriteriaBoard {
   last: { reviewVersionId: string; verdict: string; round: number | null } | null;
   earlier: number;
   changed: boolean;
+  pending: boolean;
   judged: boolean;
   decision: { sourceSessionId: string; title: string; deleted: boolean } | null;
 }
@@ -65,6 +66,7 @@ const criteriaPatches = (projection: RunProjection) =>
       ? [
           {
             before: patch.before.criteriaVersionId,
+            active: patch.iterationIds.length + patch.executionIds.length > 0,
             criteriaVersionId,
             criteria: criteria as string[],
           },
@@ -111,10 +113,13 @@ export function criteriaBoard(
   definition: CorralDefinition | null,
   handoff: HandoffCriteria | null,
 ): CriteriaBoard | null {
+  if (!projection || !definition) return null;
   const versions = criteriaVersions(projection, definition);
-  const current = versions.get(projection?.currentCriteriaVersionId ?? '');
-  if (!projection || !definition || !current) return null;
   const startId = startCriteriaVersionId(projection);
+  const running =
+    criteriaPatches(projection).findLast((patch) => patch.active)?.criteriaVersionId ?? startId;
+  const current = versions.get(running ?? '');
+  if (!current) return null;
   const start = versions.get(startId ?? '');
   const roundOf = (reviewVersionId: string) => {
     const author = projection.artifacts[reviewVersionId]?.authorExecutionId;
@@ -189,6 +194,7 @@ export function criteriaBoard(
       : null,
     earlier: reviews.length - inForce.length,
     changed: current.criteriaVersionId !== startId,
+    pending: projection.currentCriteriaVersionId !== current.criteriaVersionId,
     judged: definition.nodes.some(
       (node) =>
         (node.type === 'agent' && roles.get(node.roleId)?.outputContract === 'review') ||

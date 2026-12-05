@@ -6988,6 +6988,7 @@
     "decisionChanged": "Adopted in {title} · changed during this run",
     "decisionDeleted": "Adopted in {title} (deleted)",
     "changed": "Changed during this run",
+    "pending": "Changed criteria apply from the next round",
     "untitled": "an untitled meeting"
   }
 }

@@ -56,7 +56,10 @@ const review = (
 function projection(reviews: ReturnType<typeof review>[], current: string | null = 'crit_1') {
   return {
     currentCriteriaVersionId: current,
-    patches: current === 'crit_2' ? { patch_1: patched.payload } : {},
+    patches:
+      current === 'crit_2'
+        ? { patch_1: { ...patched.payload, executionIds: [], iterationIds: ['iter_2'] } }
+        : {},
     reviews: Object.fromEntries(reviews.map((r) => [r.reviewVersionId, r])),
     artifacts: Object.fromEntries(
       reviews.map((r) => [r.reviewVersionId, { authorExecutionId: `exec_${r.reviewVersionId}` }]),
@@ -84,7 +87,9 @@ describe('criteriaVersions', () => {
 it('leaves the starting version unknown when a criteria patch does not say what it replaced', () => {
   const lost = {
     ...projection([], 'crit_2'),
-    patches: { patch_1: { ...patched.payload, before: {} } },
+    patches: {
+      patch_1: { ...patched.payload, before: {}, executionIds: [], iterationIds: ['iter_2'] },
+    },
   } as unknown as RunProjection;
   const versions = criteriaVersions(lost, definition(['A', 'B']));
   expect([...versions.keys()]).toEqual(['crit_2']);
@@ -231,6 +236,19 @@ describe('criteriaBoard', () => {
     expect(board?.earlier).toBe(1);
     expect(board?.changed).toBe(true);
     expect(board?.last).toBeNull();
+  });
+
+  it('stays on the version the round runs under until changed criteria take effect', () => {
+    const waiting = {
+      ...projection([review('rev_1', 'crit_1', 'revise', [['c1', 'Old.']], 1)], 'crit_2'),
+      patches: { patch_1: { ...patched.payload, executionIds: [], iterationIds: [] } },
+    } as unknown as RunProjection;
+    const board = criteriaBoard(waiting, definition(['A', 'B']), null);
+    expect(board?.lines.map((line) => line.text)).toEqual(['A', 'B']);
+    expect(board?.lines[0]?.issues.map((issue) => issue.reason)).toEqual(['Old.']);
+    expect(board?.pending).toBe(true);
+    expect(board?.changed).toBe(false);
+    expect(board?.earlier).toBe(0);
   });
 
   it('names the decision only when the run started with the very lines the handoff passed', () => {

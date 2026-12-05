@@ -1,13 +1,13 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { firstLine, useSeverityName } from '../run/advisor.ts';
+import { firstLine, gravest, useSeverityName } from '../run/advisor.ts';
 import type {
   CriteriaBoard as Board,
   BoardAdvice,
   BoardIssue,
   CriterionRef,
 } from '../run/criteria.ts';
-import { cn, focusRing, fontWeights } from './index.ts';
+import { cn, DisclosureChevron, focusRing, fontWeights } from './index.ts';
 
 export function CriterionLabel({ criterion }: { criterion: CriterionRef }) {
   const t = useTranslations('Criteria');
@@ -20,6 +20,96 @@ export function CriterionLabel({ criterion }: { criterion: CriterionRef }) {
       {t('line', { no: criterion.no })} · {criterion.text}
     </>
   );
+}
+
+const adviceText = 'line-clamp-2 w-full rounded-sm text-left text-muted-foreground wrap-anywhere';
+
+function AdviceItem({
+  item,
+  name,
+  onOpenAdvice,
+}: {
+  item: BoardAdvice;
+  name?: string | undefined;
+  onOpenAdvice?: ((targetExecutionId: string) => void) | undefined;
+}) {
+  const severityName = useSeverityName();
+  const text = [...(name ? [name] : []), severityName(item.severity), firstLine(item.text)].join(
+    ' · ',
+  );
+  return onOpenAdvice ? (
+    <button
+      type="button"
+      onClick={() => onOpenAdvice(item.targetExecutionId)}
+      className={cn(adviceText, 'hover:underline', focusRing)}
+    >
+      <bdi>{text}</bdi>
+    </button>
+  ) : (
+    <bdi className={adviceText}>{text}</bdi>
+  );
+}
+
+function AdviceGroup({
+  name,
+  items,
+  onOpenAdvice,
+}: {
+  name?: string | undefined;
+  items: BoardAdvice[];
+  onOpenAdvice?: ((targetExecutionId: string) => void) | undefined;
+}) {
+  const t = useTranslations('Advice');
+  const severityName = useSeverityName();
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const [sole] = items;
+  if (items.length === 1 && sole)
+    return (
+      <li data-board-advice>
+        <AdviceItem item={sole} name={name} onOpenAdvice={onOpenAdvice} />
+      </li>
+    );
+  const severity = gravest(items);
+  return (
+    <li data-board-advice>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+        className={cn(
+          'flex max-w-full items-center gap-1 rounded-sm text-left text-muted-foreground hover:underline',
+          focusRing,
+        )}
+      >
+        <bdi className="min-w-0 truncate">
+          {[
+            ...(name ? [name] : []),
+            ...(severity ? [severityName(severity)] : []),
+            t('count', { count: items.length }),
+          ].join(' · ')}
+        </bdi>
+        <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
+      </button>
+      {open ? (
+        <ul id={id} className="mt-0.5 grid gap-0.5 border-l border-border pl-3">
+          {items.map((item) => (
+            <li key={item.adviceId}>
+              <AdviceItem item={item} onOpenAdvice={onOpenAdvice} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+function byAdviser(advice: BoardAdvice[]): [string, BoardAdvice[]][] {
+  const groups = new Map<string, BoardAdvice[]>();
+  for (const item of advice)
+    groups.set(item.observerExecutionId, [...(groups.get(item.observerExecutionId) ?? []), item]);
+  return [...groups];
 }
 
 function Issues({
@@ -36,7 +126,6 @@ function Issues({
   onOpenAdvice?: ((targetExecutionId: string) => void) | undefined;
 }) {
   const t = useTranslations('Criteria');
-  const severityName = useSeverityName();
   return (
     <ul className="mt-1 grid gap-0.5 border-l border-border pl-3">
       {issues.map((issue) => {
@@ -67,31 +156,14 @@ function Issues({
           </li>
         );
       })}
-      {advice.map((item) => {
-        const text = [
-          ...(adviser ? [adviser(item.observerExecutionId)] : []),
-          severityName(item.severity),
-          firstLine(item.text),
-        ].join(' · ');
-        return (
-          <li key={item.adviceId} data-board-advice>
-            {onOpenAdvice ? (
-              <button
-                type="button"
-                onClick={() => onOpenAdvice(item.targetExecutionId)}
-                className={cn(
-                  'line-clamp-2 w-full rounded-sm text-left text-muted-foreground wrap-anywhere hover:underline',
-                  focusRing,
-                )}
-              >
-                <bdi>{text}</bdi>
-              </button>
-            ) : (
-              <bdi className="line-clamp-2 text-muted-foreground wrap-anywhere">{text}</bdi>
-            )}
-          </li>
-        );
-      })}
+      {byAdviser(advice).map(([observer, items]) => (
+        <AdviceGroup
+          key={observer}
+          name={adviser?.(observer)}
+          items={items}
+          onOpenAdvice={onOpenAdvice}
+        />
+      ))}
     </ul>
   );
 }
@@ -177,6 +249,7 @@ export function CriteriaBoard({
               : t('lastRound', { verdict: verdict(last.verdict as 'pass'), no: last.round })
             : t('notReviewed')}
       </p>
+      {board.pending ? <p className="text-muted-foreground">{t('pending')}</p> : null}
       {board.earlier ? (
         <p className="text-muted-foreground">{t('earlier', { count: board.earlier })}</p>
       ) : null}
