@@ -12,6 +12,7 @@ import {
 } from './address.ts';
 import { historyActionOf, travelled } from './historyActions.ts';
 import {
+  declineSelfOpen,
   deviceStorage,
   readPanelMemory,
   readSeenMemory,
@@ -273,6 +274,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
       setHeld(next);
       if (result.state !== before || event.type === 'enter')
         writePanelMemory(deviceStorage(), now.sessionId, result.state);
+      if (result.declined) declineSelfOpen(deviceStorage(), now.sessionId);
       for (const key of [...tabStates.current.keys()])
         if (!result.state.tabs.some((tab) => tabKey(tab) === key)) tabStates.current.delete(key);
       // A closed tab's front goes with its state: opened again, it starts at its own first view.
@@ -465,6 +467,7 @@ function unchanged(state: PanelState): PanelResult {
     history: null,
     bringForward: false,
     dropHeadConfirmation: false,
+    declined: false,
   };
 }
 

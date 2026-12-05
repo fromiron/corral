@@ -5008,6 +5008,8 @@
     "label": "패널",
     "sourceFolderSuffix": "프로젝트 원본 폴더",
     "opened": "{name} 열림",
+    "selfOpened": "실행 #{number}을 대화 옆에 열었습니다",
+    "selfOpenedUnnumbered": "실행을 대화 옆에 열었습니다",
     "tabs": "패널 탭",
     "toggle": "패널 여닫기",
     "add": "패널에 열기",

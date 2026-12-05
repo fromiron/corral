@@ -67,7 +67,8 @@ import {
 } from '../../workbench/FilePanel.tsx';
 import { forgetTreeState } from '../../workbench/fileTreeState.ts';
 import { ProblemsPanel } from '../../workbench/ProblemsPanel.tsx';
-import { deviceStorage } from '../../workbench/panel/memory.ts';
+import { watchFirstDelegation } from '../../workbench/panel/firstDelegation.ts';
+import { deviceStorage, selfOpenDeclined } from '../../workbench/panel/memory.ts';
 import {
   conversationOperable,
   DOCUMENT_LIMIT,
@@ -424,6 +425,33 @@ function WorkSessionPage() {
   // The panel as it stands now, for the steps that go on after a wait (a terminal's fresh read).
   const panelNow = useRef(state);
   panelNow.current = state;
+  const pageNow = useRef({ sessionId: session.sessionId, runs });
+  pageNow.current = { sessionId: session.sessionId, runs };
+  const delegationWatch = useRef<(() => void) | null>(null);
+  const [selfOpened, setSelfOpened] = useState<{ sessionId: string; number: number } | null>(null);
+  const watchDelegation = (runId: string) => {
+    const sessionId = session.sessionId;
+    delegationWatch.current?.();
+    delegationWatch.current = watchFirstDelegation({
+      runId,
+      store: services.runFor(runId),
+      retain: services.retainRun,
+      onDelegated: () => {
+        if (pageNow.current.sessionId !== sessionId) return;
+        const wasClosed = panelNow.current.presentation === 'closed';
+        const { state: next } = frame.dispatch({
+          type: 'delegated',
+          runId,
+          declined: selfOpenDeclined(deviceStorage(), sessionId),
+        });
+        if (wasClosed && next.presentation === 'beside')
+          setSelfOpened({
+            sessionId,
+            number: pageNow.current.runs.findIndex((run) => run.runId === runId) + 1,
+          });
+      },
+    });
+  };
   const operable = conversationOperable(state.presentation);
   const onScreen = panelOnScreen(state.presentation);
   // Dragging the splitter, a browser tab's page is a picture until it is let go.
@@ -644,7 +672,11 @@ function WorkSessionPage() {
   }, []);
   useEffect(() => {
     const left = session.sessionId;
-    return () => stopPlaceWait(left);
+    return () => {
+      stopPlaceWait(left);
+      delegationWatch.current?.();
+      delegationWatch.current = null;
+    };
   }, [session.sessionId, stopPlaceWait]);
   const focusPlace = (tab: TabKey, find: (content: HTMLElement) => HTMLElement | null) => {
     stopPlaceWait();
@@ -1347,6 +1379,13 @@ function WorkSessionPage() {
         <ComposerAnnotateContext.Provider value={composerAnnotate}>
           <BrowserAnnotateProvider value={annotate}>
             <BrowserAnnouncer annotate={annotate} />
+            <p className="sr-only" role="status" aria-live="polite" data-self-opened="">
+              {selfOpened?.sessionId !== session.sessionId
+                ? ''
+                : selfOpened.number > 0
+                  ? tpanel('selfOpened', { number: selfOpened.number })
+                  : tpanel('selfOpenedUnnumbered')}
+            </p>
             <ChatWidgetProvider
               sessionId={session.sessionId}
               presentationRunId={presentationRunId}
@@ -1417,6 +1456,7 @@ function WorkSessionPage() {
                             // The conversation's place only: no history entry, no other view.
                             onPlace={(message) => frame.writeTab({ message }, { replace: true })}
                             seenAtEntry={frame.entered ? frame.seenAtEntry : undefined}
+                            onRunStarted={watchDelegation}
                           />
                         </ChangesTabShownContext.Provider>
                       </AdviceArrival.Provider>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { files, panel, run } from './fixtures.ts';
 import {
+  declineSelfOpen,
   forgetPanelMemory,
   type PanelStorage,
   panelMemoryKey,
@@ -9,6 +10,7 @@ import {
   readSeenMemory,
   rememberedPanel,
   seenMemoryKey,
+  selfOpenDeclined,
   serializePanelMemory,
   writePanelMemory,
   writeSeenMemory,
@@ -185,6 +187,26 @@ describe('writing memory', () => {
     forgetPanelMemory(storage, 'session_a');
     expect(storage.items.size).toBe(0);
     expect(() => forgetPanelMemory(throwing, 'session_a')).not.toThrow();
+  });
+});
+
+describe('an automatic opening turned down (features/delegation-view.md)', () => {
+  it('is kept apart from the tabs, for that conversation alone, until it is deleted', () => {
+    const storage = memoryStorage();
+    expect(selfOpenDeclined(storage, 'session_a')).toBe(false);
+    declineSelfOpen(storage, 'session_a');
+    writePanelMemory(storage, 'session_a', { ...state, presentation: 'closed' });
+    expect(selfOpenDeclined(storage, 'session_a')).toBe(true);
+    expect(selfOpenDeclined(storage, 'session_b')).toBe(false);
+    forgetPanelMemory(storage, 'session_a');
+    expect(selfOpenDeclined(storage, 'session_a')).toBe(false);
+    expect(storage.items.size).toBe(0);
+  });
+
+  it('reads as not turned down when storage throws or is missing (failure)', () => {
+    expect(selfOpenDeclined(throwing, 'session_a')).toBe(false);
+    expect(selfOpenDeclined(null, 'session_a')).toBe(false);
+    expect(() => declineSelfOpen(throwing, 'session_a')).not.toThrow();
   });
 });
 

@@ -119,6 +119,7 @@ export interface PanelState {
   readonly nextInstance: number;
   /** The 문서 tab chosen last, for a wide panel's ways to 파일; never remembered. */
   readonly lastDocument?: TabKey | null;
+  readonly selfOpened?: { readonly key: TabKey; readonly instance: number };
 }
 
 export const EMPTY_PANEL: PanelState = {
@@ -170,9 +171,9 @@ export function tabOf(tab: PanelTab): PanelTab {
 export type EntryVia = 'link' | 'address' | 'history';
 
 /**
- * A user's step, the address, or the context changing. There is deliberately no event for a
- * run event, a run record response or a command receipt: none of them can change tabs,
- * selection or presentation. The run list reaches the model only through `ctx.runIds`.
+ * A user's step, the address, or the context changing. A run record response or a command
+ * receipt has no event, and a run event only one: `delegated` (features/delegation-view.md).
+ * Nothing else can change tabs, selection or presentation; the run list comes as `ctx.runIds`.
  */
 export type PanelEvent =
   | {
@@ -226,6 +227,7 @@ export type PanelEvent =
   | { readonly type: 'browserAt'; readonly browserId: string; readonly at: PageAt | null }
   /** The person picked an inner tab inside 작업, or its first read put 미리보기 in front. */
   | { readonly type: 'toolsView'; readonly view: ToolsView }
+  | { readonly type: 'delegated'; readonly runId: string; readonly declined: boolean }
   /** The room or the run list in `ctx` changed. */
   | { readonly type: 'context' };
 
@@ -242,12 +244,16 @@ export interface PanelResult {
   readonly history: 'push' | 'replace' | null;
   readonly bringForward: boolean;
   readonly dropHeadConfirmation: boolean;
+  readonly declined: boolean;
 }
 
 export function reducePanel(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelResult {
-  const next = settle(touched(step(state, event, ctx), event), ctx);
+  const stepped = settle(touched(step(state, event, ctx), event), ctx);
+  const declined = turnedDown(state, stepped, event);
+  const next = ownOpening(stepped, declined);
   return {
     state: next,
+    declined,
     address: panelAddress(next, fronts(ctx.front, event)),
     history: historyOf(state, next, event, ctx),
     bringForward: asksForward(event),
@@ -255,6 +261,39 @@ export function reducePanel(state: PanelState, event: PanelEvent, ctx: PanelCont
       runTabHeadRun(state) !== null &&
       (event.type === 'enter' || runTabHeadRun(next) !== runTabHeadRun(state)),
   };
+}
+
+const selfOpenedTab = (state: PanelState) =>
+  state.selfOpened
+    ? state.tabs.find(
+        (tab) =>
+          tabKey(tab) === state.selfOpened?.key && tab.instance === state.selfOpened.instance,
+      )
+    : undefined;
+
+function turnedDown(before: PanelState, next: PanelState, event: PanelEvent): boolean {
+  const own = before.selfOpened;
+  if (!own || !selfOpenedTab(before)) return false;
+  if (event.type === 'close') return event.key === own.key;
+  return (
+    event.type === 'toggle' &&
+    before.selected === own.key &&
+    panelOnScreen(before.presentation) &&
+    next.presentation === 'closed'
+  );
+}
+
+function ownOpening(state: PanelState, declined: boolean): PanelState {
+  if (!state.selfOpened || (!declined && selfOpenedTab(state))) return state;
+  const { selfOpened: _gone, ...rest } = state;
+  return rest;
+}
+
+function selfOpen(state: PanelState, runId: string, declined: boolean, room: boolean): PanelState {
+  if (declined || !room || state.presentation !== 'closed' || state.awaiting?.newest) return state;
+  const next = opened(state, { kind: 'run', runId }, 'beside');
+  const tab = next.tabs.find((open) => tabKey(open) === next.selected);
+  return tab ? { ...next, selfOpened: { key: tabKey(tab), instance: tab.instance } } : next;
 }
 
 /** The panel is on screen (옆, 넓힘, 서랍): the toggle shows as pressed. */
@@ -742,6 +781,8 @@ function step(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelSta
           : targetTab(event.target, ctx.runIds);
       return tab ? opened(state, tab, byOpening(state.presentation, ctx.room)) : state;
     }
+    case 'delegated':
+      return selfOpen(state, event.runId, event.declined, ctx.room);
     case 'select':
       return hasTab(state, event.key) && state.selected !== event.key
         ? { ...state, selected: event.key }

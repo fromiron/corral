@@ -283,7 +283,7 @@ it('puts Completion criteria after Rename in the session menu, and none of the a
   ];
   expect(names.filter((name) => actions.includes(name ?? ''))).toEqual(actions);
   await act(async () => f.actionsMenu?.click());
-  await settle(10);
+  for (let i = 0; i < 1000 && menuItems().length > 0; i++) await settle(10);
   await act(async () => f.pathMenu?.click());
   // The path's menu only chooses a conversation.
   expect(menuItems().map(visibleText)).toEqual([]);

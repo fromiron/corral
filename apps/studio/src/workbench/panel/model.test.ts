@@ -1096,6 +1096,94 @@ describe('nothing changes by itself', () => {
   });
 });
 
+describe('the first delegation of a run this visit sent (features/delegation-view.md)', () => {
+  const delegated = (runId = 'run_2', declined = false): PanelEvent => ({
+    type: 'delegated',
+    runId,
+    declined,
+  });
+
+  it('opens that run beside a closed panel, seen, rewriting the address', () => {
+    const result = reducePanel(EMPTY_PANEL, delegated(), ctx());
+    expect(shape(result.state)).toEqual({
+      tabs: [run('run_2')],
+      selected: 'run:run_2',
+      presentation: 'beside',
+    });
+    expect(result.state.tabs[0]?.seen).toBe(true);
+    expect(result.history).toBe('replace');
+    expect(result.declined).toBe(false);
+  });
+
+  it('shows the run among tabs the person had hidden', () => {
+    const { state } = reducePanel(withTabs('closed', { selected: 'files' }), delegated(), ctx());
+    expect(ids(state)).toEqual([files, run('run_1'), run('run_2')]);
+    expect(state.selected).toBe('run:run_2');
+    expect(state.presentation).toBe('beside');
+  });
+
+  it.each<[string, PanelState, PanelContext, boolean]>([
+    ['without room', EMPTY_PANEL, narrow(), false],
+    ['with the panel in use', withTabs('beside', { selected: 'files' }), ctx(), false],
+    ['with the panel maximized', withTabs('maximized'), ctx(), false],
+    ['with the panel open on its list', panel({ presentation: 'beside' }), ctx(), false],
+    ['with a withdrawn panel', withTabs('withdrawn'), narrow(), false],
+    ['in a conversation that turned it down', EMPTY_PANEL, ctx(), true],
+  ])('changes nothing %s', (_name, state, context, declined) => {
+    const result = reducePanel(state, delegated('run_2', declined), context);
+    expect(result.state).toBe(state);
+    expect(result.history).toBeNull();
+  });
+
+  it('leaves an address still waiting for the newest run to decide', () => {
+    const waiting = reducePanel(EMPTY_PANEL, enter({ panel: 'run' }, null, 'address'), unlisted());
+    const result = reducePanel(waiting.state, delegated(), unlisted());
+    expect(result.state).toBe(waiting.state);
+    expect(result.state.awaiting?.newest).toBe('address');
+  });
+
+  it('opens once: the same record again, or a second delegation, moves nothing (duplicate)', () => {
+    const opened = reducePanel(EMPTY_PANEL, delegated(), ctx()).state;
+    const elsewhere = steps(opened, [way({ panel: 'files' })]).state;
+    expect(reducePanel(elsewhere, delegated(), ctx()).state).toBe(elsewhere);
+    const hidden = reducePanel(elsewhere, { type: 'toggle' }, ctx());
+    expect(hidden.declined).toBe(false);
+  });
+
+  it('is turned down by closing that tab, or hiding the panel while it is selected', () => {
+    const opened = reducePanel(EMPTY_PANEL, delegated(), ctx()).state;
+    expect(reducePanel(opened, { type: 'close', key: 'run:run_2' }, ctx()).declined).toBe(true);
+    expect(reducePanel(opened, { type: 'toggle' }, ctx()).declined).toBe(true);
+  });
+
+  it('is not turned down by anything else', () => {
+    const opened = steps(EMPTY_PANEL, [delegated(), way({ panel: 'files' })]).state;
+    for (const event of [
+      { type: 'close', key: 'files' },
+      { type: 'select', key: 'run:run_2' },
+      { type: 'maximize' },
+      { type: 'history', search: {} },
+      context,
+    ] satisfies PanelEvent[])
+      expect(reducePanel(opened, event, ctx()).declined).toBe(false);
+    expect(reducePanel(opened, context, narrow()).declined).toBe(false);
+    const byPerson = steps(EMPTY_PANEL, [runLink('run_2')]).state;
+    expect(reducePanel(byPerson, { type: 'close', key: 'run:run_2' }, ctx()).declined).toBe(false);
+  });
+
+  it('counts a tab opened again by the person as the person’s', () => {
+    const again = steps(EMPTY_PANEL, [
+      delegated(),
+      way({ panel: 'files' }),
+      { type: 'history', search: { panel: 'files' } },
+    ]).state;
+    const closed = reducePanel(again, { type: 'close', key: 'run:run_2' }, ctx());
+    expect(closed.declined).toBe(true);
+    const reopened = reducePanel(closed.state, runLink('run_2'), ctx()).state;
+    expect(reducePanel(reopened, { type: 'close', key: 'run:run_2' }, ctx()).declined).toBe(false);
+  });
+});
+
 describe('dropping a confirmation the run tab head asked', () => {
   it('tells the frame when the head loses its controls, and not otherwise', () => {
     const head = withTabs('maximized');

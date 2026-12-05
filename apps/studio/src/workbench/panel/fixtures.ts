@@ -55,6 +55,7 @@ export const steps = (state: PanelState, events: readonly PanelEvent[], context 
     history: null,
     bringForward: false,
     dropHeadConfirmation: false,
+    declined: false,
   });
 
 export const way = (target: PanelTarget): PanelEvent => ({ type: 'open', target, from: 'way' });

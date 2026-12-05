@@ -72,6 +72,7 @@ export function WorkTab({
   onReferenceUsed,
   onPanel,
   onPlace,
+  onRunStarted,
   seenAtEntry,
 }: {
   session: WorkSession;
@@ -97,6 +98,7 @@ export function WorkTab({
    * `undefined` lets the place go. Nothing else on the page changes.
    */
   onPlace?: (message: string | undefined) => void;
+  onRunStarted?: (runId: string) => void;
 }) {
   const t = useTranslations('Sessions');
   const { runFor, sessionFor, retainRun, workspaces, workspaceId } = useServices();
@@ -281,6 +283,7 @@ export function WorkTab({
               queued={queued}
               onChange={onChange}
               onSent={() => setSent((count) => count + 1)}
+              onRunStarted={onRunStarted}
               reference={reference}
               onReferenceUsed={onReferenceUsed}
               home={home}

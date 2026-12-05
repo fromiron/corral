@@ -103,6 +103,7 @@ function SessionComposer({
   queued,
   onChange,
   onSent,
+  onRunStarted,
   reference,
   onReferenceUsed,
   conversationInoperable = false,
@@ -124,6 +125,7 @@ function SessionComposer({
   onChange: () => void;
   /** The person sent. The conversation follows the end again. */
   onSent?: () => void;
+  onRunStarted?: (runId: string) => void;
   reference: FileReference | null;
   onReferenceUsed: () => void;
   /**
@@ -388,7 +390,9 @@ function SessionComposer({
         revision,
       },
     );
-    if (mounted.current) setLowered(outcome.lowered);
+    if (!mounted.current) return;
+    setLowered(outcome.lowered);
+    if (outcome.startedRunId) onRunStarted?.(outcome.startedRunId);
   };
 
   // Browser annotation reads the draft's side (features/browser-annotate.md 계약): its counts

@@ -262,9 +262,33 @@ export function writeSeenMemory(
   }
 }
 
+export const selfOpenDeclinedKey = (sessionId: string) =>
+  `corral:session-self-open-declined:v1:${sessionId}`;
+
+export function selfOpenDeclined(storage: PanelStorage | null, sessionId: string): boolean {
+  try {
+    return storage?.getItem(selfOpenDeclinedKey(sessionId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function declineSelfOpen(storage: PanelStorage | null, sessionId: string): void {
+  try {
+    storage?.setItem(selfOpenDeclinedKey(sessionId), '1');
+  } catch {
+    return;
+  }
+}
+
 /** Deleting a conversation deletes its memory: the panel's, the bottom dock's and the seen record. */
 export function forgetPanelMemory(storage: PanelStorage | null, sessionId: string): void {
-  for (const key of [panelMemoryKey(sessionId), dockMemoryKey(sessionId), seenMemoryKey(sessionId)])
+  for (const key of [
+    panelMemoryKey(sessionId),
+    dockMemoryKey(sessionId),
+    seenMemoryKey(sessionId),
+    selfOpenDeclinedKey(sessionId),
+  ])
     try {
       storage?.removeItem(key);
     } catch {

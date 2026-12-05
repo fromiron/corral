@@ -853,6 +853,7 @@ it('도크에 터미널 1 · 2 · 3 탭이 있고 터미널 2에서 명령이 �
   await chooseFromTabMenu(dockTabs()[0], messages.SessionPanel.closeOthers);
   await until(() => (world.server?.stops.length ?? 0) > 0);
   await settle(20);
+  await until(() => document.activeElement === dockTabs()[0], 10_000);
 
   expect(dockTabNames()).toEqual([W.terminal(1), W.terminal(2)]);
   expect(world.server?.stops).toEqual(['terminal_three']);

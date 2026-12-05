@@ -5008,6 +5008,8 @@
     "label": "Panel",
     "sourceFolderSuffix": "project source folder",
     "opened": "Opened {name}",
+    "selfOpened": "Run #{number} opened beside the conversation",
+    "selfOpenedUnnumbered": "Run opened beside the conversation",
     "tabs": "Panel tabs",
     "toggle": "Show or hide the panel",
     "add": "Open in panel",
