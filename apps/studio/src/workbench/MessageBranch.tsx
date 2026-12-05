@@ -55,7 +55,7 @@ export function MessageBranch({
     const line =
       first.length > TITLE_REQUEST_MAX ? `${first.slice(0, TITLE_REQUEST_MAX).trimEnd()}…` : first;
     const key = `${way}:${preview.hash}`;
-    const place = globalThis.location?.href;
+    const place = globalThis.location?.pathname;
     const send = {
       ...point(way),
       expectedHash: preview.hash,
@@ -86,7 +86,7 @@ export function MessageBranch({
         throw new Error(result.receipt.error?.message ?? t('unavailable'));
       projectsChanged();
       await router.invalidate();
-      if (globalThis.location?.href !== place) return;
+      if (globalThis.location?.pathname !== place) return;
       await navigate({
         to: '/sessions/$sessionId',
         params: { sessionId: result.sessionId },

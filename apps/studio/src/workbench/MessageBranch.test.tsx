@@ -165,6 +165,28 @@ it('sends the same command again after a lost answer, and a new one after a refu
   expect(fresh).not.toBe(retried);
 });
 
+it('does not pull the person back when they moved to another place while the run was starting', async () => {
+  const view = await mount('checkpoint');
+  let answer: (value: { runId: string; sessionId: string; receipt: object }) => void = () => {};
+  view.branchMessage.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  const rows = await view.open();
+  await act(async () => view.row(rows, messages.MessageBranch.then.label)?.click());
+  const before = globalThis.location.pathname;
+  globalThis.history.pushState({}, '', '/sessions/elsewhere');
+  await act(async () => {
+    answer({ runId: 'run_again', sessionId: 'session_branch', receipt: {} });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  globalThis.history.pushState({}, '', before);
+  expect(view.branchMessage).toHaveBeenCalledTimes(1);
+  expect(fixture.navigate).not.toHaveBeenCalled();
+});
+
 it('shows the failure where the person acted and lets them try again', async () => {
   const view = await mount('checkpoint');
   view.branchMessage.mockRejectedValueOnce(new Error('the copy could not be made'));
