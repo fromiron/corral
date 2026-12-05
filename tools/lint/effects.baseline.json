@@ -105,7 +105,7 @@
     "apps/studio/src/pages/performance/PerformancePage.tsx": 1,
     "apps/studio/src/pages/projects/ProjectsPage.tsx": 1,
     "apps/studio/src/pages/projects/WorkspacePage.tsx": 6,
-    "apps/studio/src/pages/run/RunPage.tsx": 13,
+    "apps/studio/src/pages/run/RunPage.tsx": 12,
     "apps/studio/src/pages/schedules/ScheduledPage.tsx": 6,
     "apps/studio/src/pages/session/SessionPage.tsx": 8,
     "apps/studio/src/pages/settings/AppearanceSettings.tsx": 1,

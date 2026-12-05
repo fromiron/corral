@@ -897,7 +897,8 @@
     "runName": "#{number} · {name}",
     "sessionLookupFailed": "Could not check which conversation this run belongs to, so it opens on its own page.",
     "viewActiveRun": "View active run",
-    "missingServer": "This run is not in this workspace."
+    "missingServer": "This run is not in this workspace.",
+    "executionLater": "This execution had not started at this step."
   },
   "Timeline": {
     "heading": "Events",
@@ -919,6 +920,7 @@
     "attempt": "attempt {no}",
     "causes": "Caused by",
     "openExecution": "Open execution",
+    "viewAt": "View the run at this step",
     "payload": "Recorded content"
   },
   "Models": {
@@ -5943,6 +5945,15 @@
       "version": "Version",
       "versionNumber": "v{version}",
       "notKept": "Text no longer kept"
+    },
+    "timePoint": {
+      "label": "A past step of this run",
+      "at": "Event {seq, number} of {total, number}",
+      "loading": "Reading the record: event {seq, number} so far",
+      "gap": "Part of the record is missing. Showing the run up to event {seq, number}.",
+      "previous": "Previous step",
+      "next": "Next step",
+      "live": "Back to live"
     }
   },
   "Failure": {

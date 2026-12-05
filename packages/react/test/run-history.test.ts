@@ -14,8 +14,10 @@ import {
 } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import {
+  eventsThrough,
   executionIntervals,
   historicalStreams,
+  historyStops,
   reconstructRunHistory,
 } from '../src/run/history.ts';
 import type { StreamText } from '../src/run/session.ts';
@@ -367,4 +369,35 @@ it('shows only immutable responses that had already completed at the chosen pref
     ),
   ).toEqual({});
   expect(streams.call_future?.text).toBe('Future answer');
+});
+
+describe('moving along a run record', () => {
+  const records = [
+    created(1),
+    changed(2, 'queued', 'active', 0, 'model'),
+    changed(3, 'active', 'active', 0, 'tool'),
+    event(4, 'execution.settled', {
+      executionId: 'exec_first',
+      outcome: 'succeeded',
+      terminationMode: 'normal',
+    }),
+    changed(5, 'queued', 'active', 0, 'model', 'exec_second'),
+    created(6, 'exec_second', 2),
+  ];
+
+  it('counts the records at or before a sequence without reading past it', () => {
+    expect(eventsThrough(records, 0)).toBe(0);
+    expect(eventsThrough(records, 3)).toBe(3);
+    expect(eventsThrough(records, 6)).toBe(6);
+    expect(eventsThrough(records, 99)).toBe(6);
+    expect(eventsThrough([], 4)).toBe(0);
+  });
+
+  it('steps between the records where the flow changed, skipping activity in between', () => {
+    expect(historyStops(records, 0)).toEqual({ previous: null, next: 1 });
+    expect(historyStops(records, 1)).toEqual({ previous: null, next: 4 });
+    expect(historyStops(records, 2)).toEqual({ previous: 1, next: 4 });
+    expect(historyStops(records, 4)).toEqual({ previous: 1, next: 6 });
+    expect(historyStops(records, 6)).toEqual({ previous: 4, next: null });
+  });
 });

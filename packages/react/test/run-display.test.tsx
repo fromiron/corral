@@ -13,6 +13,7 @@ import { UsageInspector } from '../src/components/UsageInspector.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import { RunDisplayProvider, type RunDisplaySnapshot, useRunDisplay } from '../src/run/display.tsx';
 import { historicalStreams } from '../src/run/history.ts';
+import { type RunPast, useRunPast } from '../src/run/past.ts';
 import { nodeRunStatus } from '../src/run/selectors.ts';
 import { sessionStore } from '../src/stories/fixtures.tsx';
 
@@ -234,4 +235,68 @@ it('a fixed snapshot does not rerender for live token and future projection chan
   );
   expect(screen.getByRole('status')).toHaveTextContent('5');
   expect(renders).toBe(before);
+});
+
+it('a card drawn from the past says its state without claiming the present target', () => {
+  const { session, snapshot } = fixture();
+  const view = render(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <section data-testid="past">
+        <RunDisplayProvider snapshot={snapshot}>
+          <ExecutionTree session={session} onSteer={() => {}} />
+        </RunDisplayProvider>
+      </section>
+      <section data-testid="now">
+        <ExecutionTree session={session} onSteer={() => {}} />
+      </section>
+    </IntlProvider>,
+  );
+  const past = within(screen.getByTestId('past'));
+  expect(past.getByTestId('execution-exec_past')).toHaveTextContent('Working');
+  expect(
+    view.container.querySelectorAll('[data-testid="past"] [data-presence-label]'),
+  ).toHaveLength(0);
+  expect(
+    view.container.querySelectorAll(
+      '[data-testid="now"] [data-presence-label="execution:exec_past"]',
+    ),
+  ).toHaveLength(1);
+});
+
+it('a chosen step is rebuilt once and stays put while the run goes on', () => {
+  const { session } = fixture();
+  const all = session.getState().events;
+  const seen: (RunPast | null)[] = [];
+  function Probe({ at }: { at: number | undefined }) {
+    seen.push(useRunPast(session, at));
+    return null;
+  }
+  act(() => session.setState({ events: all.slice(0, 3) }));
+  const view = render(<Probe at={5} />);
+  expect(seen.at(-1)?.history.status).toBe('loading');
+  expect(seen.at(-1)?.history.projection.lastSeq).toBe(3);
+  act(() => session.setState({ events: all.slice(0, 6) }));
+  const ready = seen.at(-1);
+  expect(ready?.history.status).toBe('ready');
+  expect(ready?.snapshot.events).toHaveLength(5);
+  expect(ready?.snapshot.projection?.executions.exec_future).toBeUndefined();
+  // Later records and tokens leave the step as it is: the same objects, no new rebuild.
+  const renders = seen.length;
+  act(() => session.setState({ events: all }));
+  act(() =>
+    session.setState({
+      streams: {
+        ...session.getState().streams,
+        call_live: { text: 'x', next: 1, broken: false, completed: false },
+      },
+    }),
+  );
+  expect(seen.at(-1)).toBe(ready);
+  expect(seen.length).toBe(renders);
+  expect(Object.keys(ready?.snapshot.streams ?? {})).toEqual(['call_past']);
+  view.rerender(<Probe at={undefined} />);
+  expect(seen.at(-1)).toBeNull();
+  view.rerender(<Probe at={0} />);
+  expect(seen.at(-1)?.history.status).toBe('ready');
+  expect(seen.at(-1)?.snapshot.events).toEqual([]);
 });

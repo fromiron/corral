@@ -46,7 +46,12 @@ export {
   type DeliveryState,
   deliveryState,
 } from './run/delivery.ts';
-export { RunDisplayProvider, type RunDisplaySnapshot, useRunDisplay } from './run/display.tsx';
+export {
+  RunDisplayProvider,
+  type RunDisplaySnapshot,
+  useRunDisplay,
+  useRunDisplayPast,
+} from './run/display.tsx';
 export {
   type FlowEvidenceRef,
   type RunFlowDecision,
@@ -60,12 +65,16 @@ export {
 export {
   type ExecutionInterval,
   type ExecutionSegment,
+  eventsThrough,
   executionIntervals,
   historicalStreams,
+  historyStops,
+  isHistoryStop,
   type ObservedCallDuration,
   type RunHistory,
   reconstructRunHistory,
 } from './run/history.ts';
+export { type RunPast, useRunPast } from './run/past.ts';
 export {
   executionPresence,
   executionWatching,

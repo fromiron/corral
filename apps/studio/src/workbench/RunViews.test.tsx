@@ -172,52 +172,88 @@ it('opens on its first view, and shows the view of a document read from an addre
   expect(chosen()).toMatch(/^Results/);
 });
 
-it('a chosen view is the one the conversation reads for that run, until its tab is gone', async () => {
+it('says which view of a run is really on screen, and nothing once it is covered or gone', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let size = 600;
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => size);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => size);
+  const observers = new Set<() => void>();
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      observe() {}
+      update: () => void;
+      constructor(update: () => void) {
+        this.update = update;
+      }
+      observe() {
+        observers.add(this.update);
+      }
       unobserve() {}
-      disconnect() {}
+      disconnect() {
+        observers.delete(this.update);
+      }
     },
   );
   const views = [
     { id: 'flow', label: 'Workflow', render: () => <p>flow</p> },
     { id: 'graph', label: 'Graph', render: () => <p>graph</p> },
   ];
-  const mount = async () => {
-    const container = document.createElement('div');
-    document.body.append(container);
-    const root = createRoot(container);
-    const dispose = async () => {
-      await act(async () => root.unmount());
-      container.remove();
-    };
-    cleanup.push(dispose);
-    await act(async () =>
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  let mounted = true;
+  const dispose = async () => {
+    if (!mounted) return;
+    mounted = false;
+    await act(async () => root.unmount());
+    container.remove();
+  };
+  cleanup.push(dispose);
+  const render = (visible: boolean, reading = false) =>
+    act(async () =>
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
-          <RunViews runId="run_kept" visible views={views} />
+          <RunViews
+            runId="run_shown"
+            visible={visible}
+            views={views}
+            {...(reading
+              ? { reading: { view: 'results', pane: <p>result</p>, onLeave: () => {} } }
+              : {})}
+          />
         </IntlProvider>,
       ),
     );
-    return { container, dispose };
-  };
-  const tab = (container: HTMLElement, name: string) =>
+  const tab = (name: string) =>
     [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((item) =>
       item.textContent?.includes(name),
     );
-  const chosen = (container: HTMLElement, name: string) =>
-    tab(container, name)?.getAttribute('aria-selected');
-  const first = await mount();
-  expect(shownRunView('run_kept')).toBeNull();
-  expect(chosen(first.container, 'Workflow')).toBe('true');
-  await act(async () => tab(first.container, 'Graph')?.click());
-  expect(chosen(first.container, 'Graph')).toBe('true');
-  expect(shownRunView('run_kept')).toBe('graph');
-  await first.dispose();
-  expect(shownRunView('run_kept')).toBeNull();
-  const again = await mount();
-  expect(chosen(again.container, 'Workflow')).toBe('true');
+  await render(true);
+  expect(shownRunView('run_shown')).toBe('flow');
+  await act(async () => tab('Graph')?.click());
+  expect(shownRunView('run_shown')).toBe('graph');
+  await act(async () => tab('Workflow')?.click());
+  expect(shownRunView('run_shown')).toBe('flow');
+  // A detail or an instruction covers the views.
+  await render(false);
+  expect(shownRunView('run_shown')).toBeNull();
+  await render(true);
+  expect(shownRunView('run_shown')).toBe('flow');
+  // A result is read in the views' place.
+  await render(true, true);
+  expect(shownRunView('run_shown')).toBeNull();
+  await render(true);
+  // The session keeps the workspace mounted under a hidden tab.
+  size = 0;
+  await act(async () => {
+    for (const update of observers) update();
+  });
+  expect(shownRunView('run_shown')).toBeNull();
+  size = 600;
+  await act(async () => {
+    for (const update of observers) update();
+  });
+  expect(shownRunView('run_shown')).toBe('flow');
+  await dispose();
+  expect(shownRunView('run_shown')).toBeNull();
 });

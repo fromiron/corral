@@ -33,7 +33,6 @@ import { RunDetail, type RunDetailSearch } from './RunPage.tsx';
 
 const fixture = vi.hoisted(() => ({
   services: {},
-  replays: 0,
   pending: 0,
   batch: 'a',
   // The zoom the canvas's automatic fit reports while its map shows; null reports none.
@@ -71,16 +70,6 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
   useNavigate: () => () => {},
 }));
-vi.mock('@corral/react', async (original) => {
-  const module = await original<typeof import('@corral/react')>();
-  return {
-    ...module,
-    reconstructRunHistory: (...args: Parameters<typeof module.reconstructRunHistory>) => {
-      fixture.replays++;
-      return module.reconstructRunHistory(...args);
-    },
-  };
-});
 vi.mock('@corral/react/components', async (original) => {
   const module = await original<typeof import('@corral/react/components')>();
   return {
@@ -1023,17 +1012,6 @@ it('returns focus to Run info after closing it even if a node was selected earli
   expect(document.activeElement).toBe(info);
 });
 
-it('normalizes a legacy cursor once while a parent update precedes the route commit', async () => {
-  const { navigations, navigate } = await mount('inline_team', null, { atSeq: 1 }, undefined, true);
-  expect(navigations).toHaveLength(1);
-  // The remembered view can update before the asynchronous router commits the URL.
-  await navigate({});
-  expect(navigations).toHaveLength(1);
-  await navigate({ atSeq: undefined });
-  await navigate({ atSeq: 1 });
-  expect(navigations).toHaveLength(2);
-});
-
 it.each([
   { result: 'artv_result' },
   { artifact: 'artv_evidence' },
@@ -1893,41 +1871,6 @@ it('pending decisions stay reachable and replace the inspector rather than stack
   );
   expect(panel()?.hidden).toBe(false);
   expect(panel()?.querySelector('[data-testid="run-needs-you"]')?.closest('[hidden]')).toBeNull();
-});
-
-it('normalizes an old cursor URL and follows current state without replaying or disabling controls', async () => {
-  const { container, run, navigations } = await mount('inline_team', null, { atSeq: 0 });
-  expect(container.querySelector('[data-testid="run-status"]')?.textContent).toBe('Completed');
-  expect(container.querySelector('fieldset[disabled]')).toBeNull();
-  expect(container.querySelector('[data-testid="history-mode"]')).toBeNull();
-  expect(navigations.at(-1)).toEqual({ patch: { atSeq: undefined }, options: { replace: true } });
-  const event = RunEvent.parse({
-    schemaVersion: '0.1',
-    eventId: 'evt_future',
-    runId: 'run_layout',
-    runSeq: 1,
-    recordedAt: '2026-10-26T00:00:00.000Z',
-    actor: { kind: 'runtime', id: 'runtime' },
-    causedByEventIds: [],
-    type: 'run.state_changed',
-    payload: { from: 'created', to: 'running', reasonCode: 'started' },
-  });
-  const live = applyEvent(emptyProjection('run_layout'), event);
-  await act(async () => run.setState({ projection: live, events: [event] }));
-  const replays = fixture.replays;
-  await act(async () => {
-    for (let i = 0; i < 100; i++)
-      run.setState({
-        streams: {
-          future: { text: String(i), completed: false, broken: false, next: i },
-        },
-      });
-  });
-  expect(fixture.replays).toBe(replays);
-  expect(container.querySelector('[data-testid="run-status"]')?.textContent).toBe('Working');
-  expect(run.getState().projection).toBe(live);
-  expect(container.querySelector('fieldset[disabled]')).toBeNull();
-  expect(container.querySelector('[aria-label="View time"]')).toBeNull();
 });
 
 it('ended requests are not shown in flight', async () => {

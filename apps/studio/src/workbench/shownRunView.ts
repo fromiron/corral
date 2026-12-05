@@ -2,7 +2,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react';
 import { forgetOnReset } from './viewMemory.ts';
 
 const LIMIT = 200;
-const FIRST_VIEW = 'flow';
+const WORK_FLOW = 'flow';
 const views = new Map<string, string>();
 const listeners = new Set<() => void>();
 
@@ -38,9 +38,9 @@ export function forgetRunView(runId: string) {
 
 export function useWorkFlowShownBeside(runId: string): boolean {
   const shown = useContext(RunTabShownContext);
-  const read = () => views.get(runId) ?? FIRST_VIEW;
+  const read = () => views.get(runId) ?? null;
   const view = useSyncExternalStore(subscribe, read, read);
-  return shown === runId && view === FIRST_VIEW;
+  return shown === runId && view === WORK_FLOW;
 }
 
 forgetOnReset(() => views.clear());

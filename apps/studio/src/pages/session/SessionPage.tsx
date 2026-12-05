@@ -457,13 +457,7 @@ function WorkSessionPage() {
   const operable = conversationOperable(state.presentation);
   const onScreen = panelOnScreen(state.presentation);
   const runViewsShown =
-    onScreen &&
-    state.selected?.startsWith('run:') &&
-    search.view !== 'results' &&
-    search.result === undefined &&
-    search.artifact === undefined
-      ? state.selected.slice('run:'.length)
-      : null;
+    onScreen && state.selected?.startsWith('run:') ? state.selected.slice('run:'.length) : null;
   // Dragging the splitter, a browser tab's page is a picture until it is let go.
   const splitterDrag = usePageHoldSwitch();
   const browserTabs = useBrowserTabs({

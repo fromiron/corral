@@ -18,7 +18,7 @@ import { useStore } from 'zustand';
 import { useIcon } from '../lib/icon-context.tsx';
 import { useAgentName } from '../run/advisor.ts';
 import type { ModelPrices } from '../run/cost.ts';
-import { useRunDisplay } from '../run/display.tsx';
+import { useRunDisplay, useRunDisplayPast } from '../run/display.tsx';
 import {
   runFlowExecutionIterationId,
   runFlowExecutionLoopId,
@@ -426,6 +426,7 @@ export function ExecutionTree({
   const adviceText = useTranslations('Advice');
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
+  const past = useRunDisplayPast();
   const definition = useStore(session, (s) => s.definition);
   const nameOf = useAgentName(definition);
   const streams = useRunDisplay(session, (s) => s.streams);
@@ -680,7 +681,7 @@ export function ExecutionTree({
       ...(providerMark(model?.provider) ? { logo: providerMark(model?.provider) } : {}),
       status: executionAgentStatus(execution.status),
       statusLabel: watching ? presenceText('detail.watching') : statusLabel(execution.status),
-      statusLabelProps: { 'data-presence-label': `execution:${id}` },
+      ...(past ? {} : { statusLabelProps: { 'data-presence-label': `execution:${id}` } }),
       ...(task ? { task } : {}),
       ...(interval ? { startedAt: Date.parse(interval.startedAt) } : {}),
       ...(interval?.finished ? { endedAt: Date.parse(interval.endedAt) } : {}),
