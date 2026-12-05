@@ -97,3 +97,14 @@ export function codexReviewer(binding: AcpBinding): AgentAdapter {
     },
   };
 }
+
+export { probeAcpAgent } from './probe.ts';
+export { ACP_PRESETS, type AcpAgent, type ProbeResult, registerAcpAgent } from './provider.ts';
+export {
+  acpWriter,
+  type BrokeredWriteSession,
+  type WriteAudit,
+  type WriterBinding,
+  type WriterLease,
+  type WriterSettlement,
+} from './writer.ts';
