@@ -450,4 +450,35 @@ describe('fork with the files from then', () => {
     expect(await s.children()).toEqual([]);
     expect(s.server.coordinator.listRuns()).toHaveLength(2);
   });
+
+  it('keeps the origin bodies while its branch conversation exists, and releases them after it is deleted', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    s.stopWriting();
+    const [b] = origin.nodeExecutions.b ?? [];
+    const kept = [
+      ...(origin.executions[b ?? '']?.start?.inputs[0]?.artifactVersionIds ?? []),
+      ...(origin.output?.artifactVersionIds ?? []),
+    ];
+    expect(kept.length).toBe(2);
+    const forked = await s.post(s.forkBody('fork_keep', origin.runId));
+    const sessionId = forked.body.sessionId ?? '';
+    await s.finished(forked.body.runId ?? '');
+    const bodies = () => kept.map((id) => s.server.coordinator.getArtifactText(origin.runId, id));
+
+    await s.runIn(s.parent, 'later_1');
+    expect(bodies().every((text) => typeof text === 'string' && text.length > 0)).toBe(true);
+
+    const session = await s.repository.getSession(sessionId);
+    const preview = await s.repository.deletionPreview(sessionId);
+    await s.repository.deleteSession(sessionId, {
+      expectedRevision: session?.revision ?? 0,
+      ...(preview.workingCopy ? { copyGeneration: preview.workingCopy.copyGeneration } : {}),
+    });
+    expect(await s.repository.getSession(sessionId)).toBeNull();
+    expect(bodies().every((text) => typeof text === 'string')).toBe(true);
+    await s.runIn(s.parent, 'later_2');
+    expect(bodies()).toEqual([null, null]);
+  });
 });

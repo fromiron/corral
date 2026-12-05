@@ -4868,7 +4868,8 @@ export class Coordinator {
             );
           })
         : null;
-      const superseded = !!latest && latest.runId !== run.runId;
+      const branched = this.store.hasForkBranch?.(run.runId) === true;
+      const superseded = !branched && !!latest && latest.runId !== run.runId;
       // Step results stay so the run can be forked, until a later run of its session succeeds.
       const later = summaries.slice(
         0,
@@ -4878,11 +4879,12 @@ export class Coordinator {
         ),
       );
       const stepsSuperseded =
-        !!run.snapshot.meeting ||
-        (!!run.sessionId &&
-          later.some(
-            (summary) => summary.sessionId === run.sessionId && summary.status === 'succeeded',
-          ));
+        !branched &&
+        (!!run.snapshot.meeting ||
+          (!!run.sessionId &&
+            later.some(
+              (summary) => summary.sessionId === run.sessionId && summary.status === 'succeeded',
+            )));
       const retained = [
         ...new Set([
           ...(superseded ? [] : (run.projection.output?.artifactVersionIds ?? [])),

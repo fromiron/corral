@@ -936,4 +936,22 @@ describe('fork with the files from then', () => {
       r.coordinator.stepStartFork(filesForkBody('abc', source, 'b', 'session_release')),
     ).toMatchObject({ error: { code: 'TARGET_NOT_FOUND' } });
   });
+
+  it('keeps the origin bodies while a branch conversation forked from it exists', async () => {
+    const r = runtime({ files: paddock().files });
+    r.save('abc', 1, abc());
+    const source = await r.run('abc', 1);
+    const done = await r.wait(source, finished);
+    const kept = [...submitted(done, 'a'), ...(done.output?.artifactVersionIds ?? [])];
+    expect(kept.length).toBeGreaterThan(1);
+    r.store.addForkBranch(source, 'session_branch');
+    const later = await r.run('abc', 1);
+    expect((await r.wait(later, finished)).status).toBe('succeeded');
+    for (const id of kept) expect(r.coordinator.getArtifactText(source, id)).toBeTruthy();
+
+    r.store.deleteForkBranchSession('session_branch');
+    const last = await r.run('abc', 1);
+    expect((await r.wait(last, finished)).status).toBe('succeeded');
+    for (const id of kept) expect(r.coordinator.getArtifactText(source, id)).toBeNull();
+  });
 });
