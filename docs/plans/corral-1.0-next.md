@@ -185,6 +185,6 @@
 
 ## 6. 의도적으로 열어 둔 결정
 
-1. **PR 본문의 스크린샷 호스팅**: 기기 로컬 캡처 이미지를 PR에 외부 호스팅/에셋으로 올릴지(opt-in), PR 본문에는 텍스트·Mermaid·체크 표만 싣고 스크린샷은 로컬 브리프·리플레이 파일에만 둘지는 Sprint 1A 끝에서 확정한다.
-2. **확정된 디자인 결정 (Design Leader 확정 반영)**: 4번째 권한 모드 `accept_checks`(`Accept edits & checks` / `편집·검사 허용`), 저장 팀 `Crew / 크루`, 격리 사본 `Worktree / 워크트리`, 그래프 이동 `Edit flow / 흐름 편집`, `criteria_matrix` 기준별 통과 칸 미표시, `theme.css`의 `--chart-1..5` 파생 토큰.
+1. **PR 본문의 캡처 호스팅 (확정·구현 완료)**: 프로젝트별 3모드 설정(`올리지 않음`(기본) · `이 GitHub 저장소의 브랜치` · `다른 GitHub 저장소`)을 `ProjectToolConfig`·`.corral/` 밖에 독립 저장하고, GitHub `gh api` Git Data API로만 게시한다. PR 열기 대화상자에서 Base/Head 썸네일과 공개/비공개 안내를 보인 뒤 기본 체크 상태로 명시적 동의를 받아 `consentFingerprint`·정확한 캡처 ID 쌍·원격 트리 재대조를 거쳐 업로드하며, `## Proof Brief` 제목을 지우면 업로드하지 않는다. [풀 리퀘스트](../specs/features/pull-requests.md) · [Proof Brief](../specs/features/proof-brief.md)
+2. **확정된 디자인 결정 (Design Leader 확정 반영)**: 4번째 권한 모드 `accept_checks`(`Accept edits & checks` / `편집·검사 허용`), 저장 팀 `Crew / 크루`, 격리 사본 `Worktree / 워크트리`, 그래프 이동 `Edit flow / 흐름 편집`, `criteria_matrix` 기준별 통과 칸 미표시, `theme.css`의 `--chart-1..5` 파생 토큰, 세 번째 ACP 프리셋 표시명 `Antigravity ACP`(`agy-acp` / `agy acp`).
 3. **Sprint 3 첫 ACP 대상 (확정)**: Sprint 0 읽기 스파이크 실측 결과에 따라 **Codex ACP(`@agentclientprotocol/codex-acp`)**를 1차 대상(읽기 전용 반증 역할 기본)으로 확정했다. 쓰기 가능 확장은 별도 쓰기·취소 스파이크 통과 조건부로 유지한다.
