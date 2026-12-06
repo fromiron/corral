@@ -636,7 +636,6 @@
     "apps/studio/src/workbench/MarkdownAgentImport.tsx": 1,
     "apps/studio/src/workbench/MeetingActivity.tsx": 17,
     "apps/studio/src/workbench/MeetingContinue.tsx": 31,
-    "apps/studio/src/workbench/MeetingDecisions.tsx": 16,
     "apps/studio/src/workbench/MeetingEvidence.tsx": 1,
     "apps/studio/src/workbench/MeetingHandoff.tsx": 13,
     "apps/studio/src/workbench/MeetingParticipants.tsx": 5,

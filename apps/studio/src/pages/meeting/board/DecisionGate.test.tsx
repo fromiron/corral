@@ -1,32 +1,46 @@
 // @vitest-environment jsdom
 import { Identifier, type MeetingView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
-import { act } from 'react';
+import { act, cloneElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({ services: {} as any }));
-vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
+vi.mock('../../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('use-intl', () => ({
-  useTranslations: () => (key: string, values?: { number?: number; goal?: string }) =>
-    `${key}${values?.number ?? ''}${values?.goal ?? ''}`,
-  useFormatter: () => ({ dateTime: () => 'local-date' }),
+  useTranslations:
+    () => (key: string, values?: { number?: number; goal?: string; count?: number }) =>
+      `${key}${values?.number ?? ''}${values?.goal ?? ''}${values?.count === undefined ? '' : `:${values.count}`}`,
 }));
-vi.mock('./MeetingHandoff.tsx', () => ({ MeetingHandoff: () => <p>handoff-action</p> }));
+vi.mock('../../../workbench/MeetingHandoff.tsx', () => ({
+  MeetingHandoff: ({ beside }: any) => (
+    <div>
+      <p>handoff-action</p>
+      {beside}
+    </div>
+  ),
+}));
 vi.mock('@corral/react/components', () => ({
   fontWeights: { normal: '', semibold: '', bold: '' },
-  Input: (props: any) => <input {...props} />,
+  useShape: () => ({ container: '' }),
+  Elevated: ({ children, offset: _o, ...props }: any) => <div {...props}>{children}</div>,
+  Badge: ({ children, variant: _v, color: _c, ...props }: any) => (
+    <span {...props}>{children}</span>
+  ),
   Textarea: (props: any) => <textarea {...props} />,
-  Button: ({ children, variant: _v, size: _s, ...props }: any) => (
+  Button: ({ children, variant: _v, size: _s, tone: _t, ...props }: any) => (
     <button {...props}>{children}</button>
   ),
-  Select: ({ label, value, options, onValueChange, ...props }: any) => (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(e) => onValueChange(e.target.value)}
-      {...props}
-    >
+  Menu: ({ children }: any) => <>{children}</>,
+  MenuTrigger: ({ render, children }: any) => cloneElement(render, {}, children),
+  MenuPopup: ({ children }: any) => <div role="menu">{children}</div>,
+  MenuItem: ({ children, variant: _v, ...props }: any) => (
+    <button role="menuitem" {...props}>
+      {children}
+    </button>
+  ),
+  Select: ({ label, value, options, onValueChange }: any) => (
+    <select aria-label={label} value={value} onChange={(e) => onValueChange(e.target.value)}>
       {options.map((o: any) => (
         <option key={o.value} value={o.value}>
           {o.label}
@@ -35,7 +49,8 @@ vi.mock('@corral/react/components', () => ({
     </select>
   ),
 }));
-const { MeetingDecisions, meetingDecisionEdits } = await import('./MeetingDecisions.tsx');
+const { DecisionGate } = await import('./DecisionGate.tsx');
+const { meetingDecisionEdits } = await import('./decisionDraft.ts');
 // jsdom does not scroll; a form that opens asks to be brought into view.
 Element.prototype.scrollIntoView ??= () => {};
 const content = {
@@ -98,13 +113,21 @@ const view = {
   decisions: [],
   decisionWithdrawals: [],
 } as unknown as MeetingView;
+const withCandidates = (...candidates: { candidateId: string; content: typeof content }[]) => {
+  const minutes = view.minutes?.[0];
+  if (!minutes?.document) throw new Error('The minutes fixture is missing');
+  return {
+    ...view,
+    minutes: [{ ...minutes, document: { ...minutes.document, candidates } }],
+  } as MeetingView;
+};
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const f of cleanup.splice(0)) await f();
   vi.restoreAllMocks();
   meetingDecisionEdits.setState({}, true);
 });
-async function mount(current = view, typed = false) {
+async function mount(current = view) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000000');
   const adopt = vi.fn(async (_sessionId: string, _request: { commandId: string }) => ({
@@ -121,11 +144,10 @@ async function mount(current = view, typed = false) {
   const onChange = vi.fn(async () => {});
   await act(async () =>
     root.render(
-      <MeetingDecisions
+      <DecisionGate
         session={{ sessionId: 'meeting', projectId: 'project' } as WorkSession}
         view={current}
         onChange={onChange}
-        typed={typed}
       />,
     ),
   );
@@ -135,23 +157,33 @@ async function mount(current = view, typed = false) {
   });
   const button = (text: string) =>
     [...container.querySelectorAll('button')].find((b) => b.textContent === text)!;
-  return { container, adopt, withdraw, button, onChange };
+  const gate = () => container.querySelector<HTMLElement>('[data-decision-gate]')!;
+  return { container, adopt, withdraw, button, gate, onChange };
 }
-it('shows dissent and failed participants, and adopts only the edited human selection', async () => {
-  const f = await mount();
-  expect(f.container.textContent).toContain('rollout timing');
-  expect(f.container.textContent).toContain('Tester');
-  expect(f.container.textContent).toContain('nonresponse');
-  expect(f.container.textContent).not.toContain('handoff-action');
-  await act(async () => f.button('editCandidate').click());
-  const actions = f.container.querySelector('textarea[name="actions"]')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
-      actions,
-      'verify',
-    );
-    actions.dispatchEvent(new Event('input', { bubbles: true }));
+const type = async (box: Element, text: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
   });
+
+it('with nothing to adopt the gate is one line, with no action and no handoff', async () => {
+  const f = await mount({ ...view, minutes: [] } as unknown as MeetingView);
+  expect(f.gate().dataset.decisionGate).toBe('waiting');
+  expect(f.gate().textContent).toBe('waiting');
+  expect(f.container.querySelector('button')).toBeNull();
+});
+
+it('a candidate stands in the gate with its summary, and adopts only the edited human selection', async () => {
+  const f = await mount();
+  expect(f.gate().dataset.decisionGate).toBe('candidates');
+  expect(f.container.querySelector('[data-gate-state]')?.textContent).toBe('proposed');
+  expect(f.container.querySelector('h3')?.textContent).toBe('Ship safely');
+  expect(f.container.textContent).toContain('tests pass');
+  expect(f.container.textContent).not.toContain('handoff-action');
+  expect(f.container.querySelectorAll('button').length).toBe(1);
+  await act(async () => f.button('editCandidate').click());
+  expect(f.gate().dataset.decisionGate).toBe('draft');
+  await type(f.container.querySelector('textarea[name="actions"]')!, 'verify');
   await act(async () => f.button('adopt').click());
   expect(Identifier.safeParse(f.adopt.mock.calls[0]?.[1].commandId).success).toBe(true);
   expect(f.adopt).toHaveBeenCalledWith(
@@ -166,18 +198,54 @@ it('shows dissent and failed participants, and adopts only the edited human sele
     }),
   );
 });
+
+it('the summary keeps three lines of the criteria and counts the rest; the full content is folded', async () => {
+  const long = {
+    ...content,
+    acceptanceCriteria: ['one', 'two', 'three', 'four', 'five'],
+  };
+  const f = await mount(withCandidates({ candidateId: 'c1', content: long }));
+  const summary = f.container.querySelector('ul');
+  expect([...(summary?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
+    'one',
+    'two',
+    'three',
+  ]);
+  expect(f.container.textContent).toContain('more:2');
+  const full = f.container.querySelector<HTMLDetailsElement>('details[data-gate-content]');
+  expect(full?.open).toBe(false);
+  expect(full?.textContent).toContain('five');
+  expect(full?.textContent).toContain('rollout timing');
+});
+
+it('open dissent and unverified cards are counted as open items, never as a block', async () => {
+  const board = {
+    cards: [
+      { cardId: 'd1', kind: 'dissent', text: 'Too early', sourceRefs: [] },
+      { cardId: 'u1', kind: 'unverified', text: 'Load unknown', sourceRefs: [] },
+      { cardId: 'u2', kind: 'unverified', text: 'Cost unknown', sourceRefs: [] },
+    ],
+    alternativeGroups: [],
+    challenges: [],
+    cardDispositions: [{ disposition: 'rejected', cardId: 'u2', itemId: 'item_u2' }],
+    commands: [],
+  };
+  const f = await mount({ ...view, board } as unknown as MeetingView);
+  expect(f.gate().textContent).toContain('openDissent:1 · openUnverified:1');
+  expect(f.button('editCandidate').disabled).toBe(false);
+});
+
 it('opening a candidate for adoption brings its form into view, focused on the goal', async () => {
   const reveal = vi.spyOn(Element.prototype, 'scrollIntoView');
   const f = await mount();
-  const open = f.button('editCandidate');
-  open.focus();
-  await act(async () => open.click());
+  f.button('editCandidate').focus();
+  await act(async () => f.button('editCandidate').click());
   expect(document.activeElement).toBe(f.container.querySelector('textarea[name="goal"]'));
   expect(reveal).toHaveBeenCalled();
-  // Cancelling returns focus to the button that opened the form.
+  // Cancelling returns focus to the gate's action, which the form had replaced.
   await act(async () => f.button('cancel').click());
   expect(f.container.querySelector('textarea[name="goal"]')).toBeNull();
-  expect(document.activeElement).toBe(open);
+  expect(document.activeElement).toBe(f.button('editCandidate'));
 });
 
 it('a revision form opens in view and focused, and a draft restored on remount takes no focus', async () => {
@@ -186,6 +254,9 @@ it('a revision form opens in view and focused, and a draft restored on remount t
   const first = await mount(decided);
   await act(async () => first.button('revise').click());
   expect(document.activeElement).toBe(first.container.querySelector('textarea[name="goal"]'));
+  await act(async () => first.button('cancel').click());
+  expect(document.activeElement).toBe(first.container.querySelector('[data-gate-menu]'));
+  await act(async () => first.button('revise').click());
   for (const unmount of cleanup.splice(0)) await unmount();
   reveal.mockClear();
   (document.activeElement as HTMLElement | null)?.blur();
@@ -195,45 +266,52 @@ it('a revision form opens in view and focused, and a draft restored on remount t
   expect(reveal).not.toHaveBeenCalled();
 });
 
-it('an adopted candidate reads as one line naming its decision; the decision stays open', async () => {
+it('several candidates are switched in the gate, in the order the secretary wrote them', async () => {
   const other = { candidateId: 'c2', content: { ...content, goal: 'Rewrite later' } };
-  const minutes = view.minutes?.[0];
-  if (!minutes?.document) throw new Error('The minutes fixture is missing');
-  const f = await mount({
-    ...view,
-    minutes: [
-      {
-        ...minutes,
-        document: { ...minutes.document, candidates: [{ candidateId: 'c1', content }, other] },
-      },
-    ],
-    decisions: [decision],
-  } as MeetingView);
-  const adopted = f.container.querySelector<HTMLDetailsElement>('details[data-candidate="c1"]');
-  expect(adopted).not.toBeNull();
-  expect(adopted?.open).toBe(false);
-  expect(adopted?.querySelector('summary')?.textContent).toContain('Ship safely');
-  expect(adopted?.querySelector('summary')?.textContent).toContain('adoptedAs1');
-  // The decision's sections are what stays open: they appear once outside the folded candidate.
-  const openText = [...f.container.querySelectorAll('article')]
-    .filter((item) => !item.closest('details[data-candidate]'))
-    .map((item) => item.textContent ?? '')
-    .join(' ');
-  expect(openText).toContain('decisionLabel1Ship safely');
-  // A candidate that was not adopted stays as it was, ready to edit before adopting.
-  const pending = f.container.querySelector('[data-candidate="c2"]');
-  expect(pending?.tagName).not.toBe('DETAILS');
-  expect(pending?.textContent).toContain('Rewrite later');
-  expect(
-    [...(pending?.querySelectorAll('button') ?? [])].some((b) => b.textContent === 'editCandidate'),
-  ).toBe(true);
-  // The adopted candidate can still be opened and adopted again.
-  expect(
-    [...(adopted?.querySelectorAll('button') ?? [])].some((b) => b.textContent === 'editCandidate'),
-  ).toBe(true);
+  const f = await mount(withCandidates({ candidateId: 'c1', content }, other));
+  expect(f.container.querySelector('h3')?.textContent).toBe('Ship safely');
+  const picker = f.container.querySelector('select');
+  expect([...(picker?.options ?? [])].map((option) => option.textContent)).toEqual([
+    'candidateOf1:2',
+    'candidateOf2:2',
+  ]);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(
+      picker,
+      'm1/c2',
+    );
+    picker?.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(f.container.querySelector('h3')?.textContent).toBe('Rewrite later');
+  await act(async () => f.button('editCandidate').click());
+  await act(async () => f.button('adopt').click());
+  expect(f.adopt.mock.calls[0]?.[1]).toMatchObject({ candidateId: 'c2' });
 });
 
-it('withdrawn and superseded versions cannot hand off', async () => {
+it('an active decision takes the gate with the handoff; other candidates wait in the history', async () => {
+  const other = { candidateId: 'c2', content: { ...content, goal: 'Rewrite later' } };
+  const f = await mount({
+    ...withCandidates({ candidateId: 'c1', content }, other),
+    decisions: [decision],
+  } as MeetingView);
+  expect(f.gate().dataset.decisionGate).toBe('decision');
+  expect(f.container.querySelector('[data-gate-state]')?.textContent).toBe('version1');
+  expect(f.container.querySelector('h3')?.textContent).toBe('Ship safely');
+  expect(f.container.textContent).toContain('handoff-action');
+  const history = f.container.querySelector<HTMLDetailsElement>('details[data-decision-history]');
+  expect(history?.open).toBe(false);
+  expect(history?.querySelector('summary')?.textContent).toBe('history:1');
+  // The adopted candidate is the decision above; only the one not adopted is listed.
+  expect(history?.querySelector('[data-candidate="c1"]')).toBeNull();
+  const pending = history?.querySelector('[data-candidate="c2"]');
+  expect(pending?.textContent).toContain('Rewrite later');
+  await act(async () => pending?.querySelector('button')?.click());
+  expect(f.container.querySelector<HTMLTextAreaElement>('textarea[name="goal"]')?.value).toBe(
+    'Rewrite later',
+  );
+});
+
+it('withdrawn and superseded versions cannot hand off and are kept in the history', async () => {
   const f = await mount({
     ...view,
     decisions: [decision, { ...decision, versionId: 'v2', supersedesVersionId: 'v1' }],
@@ -241,10 +319,22 @@ it('withdrawn and superseded versions cannot hand off', async () => {
       { commandId: 'w', versionId: 'v2', reason: 'Changed mind', createdAt: 'now' },
     ],
   } as MeetingView);
-  expect(f.container.textContent).toContain('superseded');
-  expect(f.container.textContent).toContain('withdrawn');
+  expect(f.gate().dataset.decisionGate).toBe('candidates');
   expect(f.container.textContent).not.toContain('handoff-action');
+  const history = f.container.querySelector('details[data-decision-history]');
+  const labels = [...(history?.querySelectorAll('h4') ?? [])].map((item) => item.textContent);
+  expect(labels).toContain('decisionLabel1Ship safely');
+  expect(labels).toContain('decisionLabel2Ship safely');
+  expect(history?.textContent).toContain('supersededBy2');
+  expect(history?.textContent).toContain('withdrawn: Changed mind');
+  // Internal IDs stay folded in the diagnostics.
+  expect(labels.some((label) => label?.includes(decision.versionId))).toBe(false);
+  const ids = [...(history?.querySelectorAll('details') ?? [])].find((item) =>
+    item.querySelector('pre')?.textContent?.includes(decision.versionId),
+  );
+  expect(ids?.open).toBe(false);
 });
+
 it('a lost adoption response reuses the command ID', async () => {
   const f = await mount();
   f.adopt.mockRejectedValueOnce(new Error('offline'));
@@ -269,13 +359,7 @@ it('an edited decision and its unanswered adoption survive a remount of the reco
   await act(async () => first.button('editCandidate').click());
   const goal = first.container.querySelector<HTMLTextAreaElement>('textarea[name="goal"]');
   if (!goal) throw new Error('The decision form is missing');
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
-      goal,
-      'Ship after review',
-    );
-    goal.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  await type(goal, 'Ship after review');
   await act(async () => first.button('adopt').click());
   // The records close (the drawer, or the panel moving across the breakpoint) and reopen.
   for (const unmount of cleanup.splice(0)) await unmount();
@@ -301,13 +385,7 @@ it('a half-typed withdrawal reason survives a remount until it is withdrawn or c
   await act(async () => first.button('withdraw').click());
   const reason = reasonBox(first.container);
   if (!reason) throw new Error('The withdrawal form is missing');
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
-      reason,
-      'Scope chan',
-    );
-    reason.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  await type(reason, 'Scope chan');
   for (const unmount of cleanup.splice(0)) await unmount();
   const second = await mount(decided);
   expect(reasonBox(second.container)?.value).toBe('Scope chan');
@@ -321,13 +399,7 @@ it('a half-typed withdrawal reason survives a remount until it is withdrawn or c
   await act(async () => third.button('withdraw').click());
   const again = reasonBox(third.container);
   if (!again) throw new Error('The withdrawal form is missing');
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
-      again,
-      'Scope changed',
-    );
-    again.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  await type(again, 'Scope changed');
   await act(async () => third.button('confirmWithdraw').click());
   expect(third.withdraw).toHaveBeenCalledWith(
     'meeting',
@@ -349,13 +421,7 @@ it('revisions name the replaced version and withdrawal requires a human reason',
   await act(async () => f.button('withdraw').click());
   expect(f.button('confirmWithdraw').disabled).toBe(true);
   const reason = f.container.querySelector('textarea') as HTMLTextAreaElement;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
-      reason,
-      'Scope changed',
-    );
-    reason.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  await type(reason, 'Scope changed');
   await act(async () => f.button('confirmWithdraw').click());
   expect(f.withdraw).toHaveBeenCalledWith(
     'meeting',
@@ -364,18 +430,33 @@ it('revisions name the replaced version and withdrawal requires a human reason',
   expect(Identifier.safeParse(f.withdraw.mock.calls[0]?.[1].commandId).success).toBe(true);
 });
 
-it('labels decisions by version and goal, localizes minutes time and folds internal IDs', async () => {
-  const f = await mount({ ...view, decisions: [decision] });
-  expect(f.container.querySelector('time')?.textContent).toBe('local-date');
-  const headings = [...f.container.querySelectorAll('h3')].map((heading) => heading.textContent);
-  expect(headings).toContain('decisionLabel1Ship safely');
-  expect(headings.some((heading) => heading?.includes(decision.versionId))).toBe(false);
-  const ids = [...f.container.querySelectorAll('details')].find((item) =>
-    item.textContent?.includes(decision.versionId),
+it('a decision says what the automatic run will not take and which board rulings it lacks', async () => {
+  const many = {
+    ...content,
+    acceptanceCriteria: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+  };
+  const board = {
+    cards: [{ cardId: 'card_web', kind: 'claim', text: 'Ship web first', sourceRefs: [] }],
+    alternativeGroups: [],
+    challenges: [],
+    cardDispositions: [
+      { disposition: 'adopted', cardId: 'card_web', itemId: 'item_web', field: 'scope' },
+    ],
+    commands: [],
+  };
+  const f = await mount({
+    ...view,
+    board,
+    decisions: [{ ...decision, content: many }],
+  } as unknown as MeetingView);
+  expect(f.container.querySelector('[role="status"].text-warning')?.textContent).toBe(
+    'criteriaLimit',
   );
-  expect(ids?.open).toBe(false);
+  expect(f.gate().textContent).toContain('unfiled:1');
+  expect(f.container.textContent).toContain('handoff-action');
 });
-it('hangs the minutes lists: a wrapped item continues under its text, not under its bullet', async () => {
+
+it('hangs the gate lists: a wrapped item continues under its text, not under its bullet', async () => {
   const f = await mount();
   const lists = [...f.container.querySelectorAll('ul')].filter((list) => list.querySelector('li'));
   expect(lists.length).toBeGreaterThan(0);
@@ -407,7 +488,6 @@ it('board choices fill the candidate draft and adopt with their item identity', 
     commands: [],
   };
   const f = await mount({ ...view, board } as unknown as MeetingView);
-  expect(f.container.textContent).toContain('release');
   await act(async () => f.button('editCandidate').click());
   expect(f.container.querySelector<HTMLTextAreaElement>('textarea[name="scope"]')?.value).toBe(
     'web\nShip web first',
@@ -435,11 +515,4 @@ it('board choices fill the candidate draft and adopt with their item identity', 
     ],
   });
   expect(f.adopt.mock.calls[0]?.[1]).not.toHaveProperty('boardItems');
-});
-
-it('typed records leave the minutes to the board and keep who did not answer', async () => {
-  const f = await mount(view, true);
-  expect(f.container.textContent).not.toContain('release');
-  expect(f.container.querySelector('[data-candidate]')).toBeNull();
-  expect(f.container.textContent).toContain('nonresponse');
 });

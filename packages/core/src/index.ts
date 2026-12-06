@@ -62,7 +62,7 @@ export {
   type MeetingServiceDeps,
   meetingAnswerDefinition,
 } from './meeting.ts';
-export { meetingBoardDraft } from './meeting-board.ts';
+export { meetingBoardDraft, meetingNoteLine } from './meeting-board.ts';
 export { revisedMeetingCriteria } from './meeting-criteria.ts';
 export {
   activeMeetingDecision,
@@ -72,6 +72,11 @@ export {
   meetingDecisionCriteria,
   recordMeetingMinutes,
 } from './meeting-decisions.ts';
+export {
+  type MeetingNotesRequest,
+  readLiveNotes,
+  SECRETARY_LIVE_NOTES_INSTRUCTIONS,
+} from './meeting-live-notes.ts';
 export {
   DEFAULT_MEETING_POLICY,
   fallbackSpeaker,

@@ -16,7 +16,6 @@ import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx
 import { sessionRunMode } from '../../workbench/autoChoice.ts';
 import { ChatView } from '../../workbench/ChatView.tsx';
 import { MeetingContinue } from '../../workbench/MeetingContinue.tsx';
-import { MeetingDecisions } from '../../workbench/MeetingDecisions.tsx';
 import { MeetingHandoffLinks } from '../../workbench/MeetingHandoff.tsx';
 import {
   MeetingRecordsDrawer,
@@ -38,7 +37,10 @@ import { carryAnswerToDraft } from '../../workbench/sessionDraft.ts';
 import { useFolderAccess } from '../../workbench/WorkFolderNotice.tsx';
 import { useRemembered } from '../Workbench.tsx';
 import { AnswerCard } from './AnswerCard.tsx';
-import { MeetingBoard } from './board/MeetingBoard.tsx';
+import { BoardPulse } from './board/BoardPulse.tsx';
+import { cardForLink } from './board/boardModel.ts';
+import { DecisionGate } from './board/DecisionGate.tsx';
+import { type BoardFocus, MeetingBoard } from './board/MeetingBoard.tsx';
 import { useBoardCommand } from './board/useBoardCommand.ts';
 import { MeetingActions } from './MeetingActions.tsx';
 import { MeetingMessage } from './MeetingMessage.tsx';
@@ -71,8 +73,15 @@ export function MeetingPage({ session }: { session: WorkSession }) {
   const link = search.card ?? search.item ?? null;
   const [linkSeen, setLinkSeen] = useState<string | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
+  const [seenCards, rememberSeenCards] = useRemembered<number>(
+    `corral:meeting-board-seen:v1:${sessionId}`,
+    0,
+  );
+  const [freshFrom, setFreshFrom] = useState(seenCards);
+  const [pulseFocus, setPulseFocus] = useState<BoardFocus | null>(null);
   if (link && link !== linkSeen) {
     setLinkSeen(link);
+    setPulseFocus(null);
     if (narrow) setDrawerOpen(true);
     else setLinkOpen(true);
   }
@@ -84,10 +93,12 @@ export function MeetingPage({ session }: { session: WorkSession }) {
   const recordsToggle = useRef<HTMLButtonElement>(null);
   const focusRecords = useRef(false);
   const showRecords = (open: boolean) => {
-    if (!open) {
+    if (open) setFreshFrom(seenCards);
+    else {
       setWidened(false);
       setLinkOpen(false);
     }
+    rememberSeenCards(view?.board?.cards.length ?? seenCards);
     if (narrow) setDrawerOpen(open);
     else rememberPanel(open);
   };
@@ -122,12 +133,17 @@ export function MeetingPage({ session }: { session: WorkSession }) {
       refreshId.current += 1;
     };
   }, [refresh]);
-  const busy = Boolean(view?.rounds.some((round) => round.active) || view?.queued);
+  const busy = Boolean(
+    view?.rounds.some((round) => round.active) || view?.queued || view?.liveNotes?.readingRoundId,
+  );
   const pinCommand = useBoardCommand(sessionId, view?.revision ?? 1, refresh);
   const folder = useFolderAccess(sessionId, session.projectId, '');
   const [openFile, setOpenFile] = useState<string | null>(null);
   const showAnswer = (ref: MeetingAnswerReference) => {
-    if (narrow) setDrawerOpen(false);
+    if (narrow) {
+      setDrawerOpen(false);
+      rememberSeenCards(view?.board?.cards.length ?? seenCards);
+    }
     setWidened(false);
     requestAnimationFrame(() => {
       const answer = document.querySelector<HTMLElement>(
@@ -182,20 +198,20 @@ export function MeetingPage({ session }: { session: WorkSession }) {
   const mode = sessionRunMode(services.mode, services.live);
   const active = view.rounds.find((round) => round.active);
   const recordsWide = !narrow && recordsOpen && widened;
+  const linkFocus: BoardFocus | null = link
+    ? { key: `link:${link}`, card: cardForLink(view, link), lane: null, emphasis: true }
+    : null;
   const records = (
     <div className="flex min-w-0 flex-col gap-4">
+      <DecisionGate session={session} view={view} onChange={refresh} />
       <MeetingBoard
         view={view}
         mode={mode}
-        focus={link}
+        arrangement={recordsWide ? 'lanes' : 'tabs'}
+        focus={pulseFocus ?? linkFocus}
+        seen={freshFrom}
         onChanged={refresh}
         onShowAnswer={showAnswer}
-      />
-      <MeetingDecisions
-        session={session}
-        view={view}
-        onChange={refresh}
-        typed={Boolean(view.board?.cards.length)}
       />
       <MeetingHandoffLinks sessionId={sessionId} meeting={view} onRediscuss={refresh} />
     </div>
@@ -305,18 +321,33 @@ export function MeetingPage({ session }: { session: WorkSession }) {
               })),
             ].sort((a, b) => a.order - b.order)}
             tray={
-              view.hold ? (
-                <div data-pending-tray className="pb-4">
-                  <MeetingContinue
-                    // A hold is where the chain stopped and the continue before it: held again
-                    // at the same place after a continue, it is a new card with a new command.
-                    key={`${view.hold.after}/${lastContinue(view) ?? ''}`}
-                    hold={view.hold}
-                    continueChain={(commandId) => meetings.continueChain(sessionId, { commandId })}
-                    onSettled={refresh}
+              <>
+                {view.hold ? (
+                  <div data-pending-tray className="pb-4">
+                    <MeetingContinue
+                      // A hold is where the chain stopped and the continue before it: held again
+                      // at the same place after a continue, it is a new card with a new command.
+                      key={`${view.hold.after}/${lastContinue(view) ?? ''}`}
+                      hold={view.hold}
+                      continueChain={(commandId) =>
+                        meetings.continueChain(sessionId, { commandId })
+                      }
+                      onSettled={refresh}
+                    />
+                  </div>
+                ) : null}
+                {recordsOpen ? null : (
+                  <BoardPulse
+                    view={view}
+                    seen={seenCards}
+                    onOpen={(target) => {
+                      setPulseFocus({ key: `pulse:${Date.now()}`, ...target });
+                      if (target.card) showRecords(true);
+                      else openRecords();
+                    }}
                   />
-                </div>
-              ) : null
+                )}
+              </>
             }
             composer={
               <Composer

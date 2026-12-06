@@ -8,4 +8,4 @@ export {
   ScriptedAgentAdapter,
   type ScriptedAgentOptions,
 } from './scripted-agent.ts';
-export { simulatedReply } from './simulated-reply.ts';
+export { simulatedMeetingNotes, simulatedReply } from './simulated-reply.ts';

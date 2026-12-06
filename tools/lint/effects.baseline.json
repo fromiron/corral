@@ -143,7 +143,6 @@
     "apps/studio/src/workbench/LoopRecipeSettings.tsx": 1,
     "apps/studio/src/workbench/MarkdownAgentImport.tsx": 2,
     "apps/studio/src/workbench/MeetingContinue.tsx": 3,
-    "apps/studio/src/workbench/MeetingDecisions.tsx": 1,
     "apps/studio/src/workbench/MeetingEvidence.tsx": 1,
     "apps/studio/src/workbench/MeetingHandoff.tsx": 3,
     "apps/studio/src/workbench/NewMeeting.tsx": 1,

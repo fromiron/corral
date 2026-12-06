@@ -30,8 +30,8 @@ export function useNarrowScreen() {
 const headingClass = 'min-w-0 truncate rounded-sm text-subtitle text-foreground';
 
 /**
- * The minutes, decisions and handoff beside the conversation. Closing only hides the panel, so a
- * decision being edited survives; widening gives it the conversation's room above the composer.
+ * The decision board and handoff beside the conversation. Closing only hides the panel, so a
+ * decision being edited survives; widening gives the board the conversation's room, uncapped.
  */
 export function MeetingRecordsPanel({
   open,
@@ -86,11 +86,7 @@ export function MeetingRecordsPanel({
         </Tooltip>
         <CloseRecords onClose={onClose} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
-        <div className={widened ? 'mx-auto w-full max-w-(--chat-content-max-width)' : undefined}>
-          {children}
-        </div>
-      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">{children}</div>
     </aside>
   );
 }

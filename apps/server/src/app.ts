@@ -19,6 +19,7 @@ import {
   CorralDefinitionDraft,
   CreateRunRequest,
   canonicalJson,
+  type DecisionCancellation,
   DocumentCommand,
   type ErrorCode,
   GitDiffRequest,
@@ -77,6 +78,7 @@ import {
   InProcessTransport,
   type InstallationPolicy,
   MeetingDecisionsService,
+  type MeetingNotesRequest,
   type MeetingResult,
   MeetingService,
   modelShownNames,
@@ -217,6 +219,7 @@ export interface ServerOptions {
   workspace: string;
   /** The local AI engine for meeting analysis; the server closes it on shutdown. */
   localIntelligence?: LocalIntelligence;
+  simulatedMeetingNotes?: (request: MeetingNotesRequest) => string;
   host?: string;
   /** 0 picks a free port. */
   port?: number;
@@ -759,6 +762,32 @@ async function createCorralServer(
       const shown = registry?.shownModel(profileId);
       return shown ? modelShownNames(shown) : [];
     },
+    ...(registry || options.simulatedMeetingNotes
+      ? {
+          takeNotes: async (request: MeetingNotesRequest, cancellation: DecisionCancellation) => {
+            if (request.mode !== 'live') return options.simulatedMeetingNotes?.(request) ?? null;
+            if (!registry) return null;
+            const stop = new AbortController();
+            const off = cancellation.onCancel(() => stop.abort());
+            try {
+              const answer = await registry.requestOneText(
+                {
+                  systemPrompt: request.systemPrompt,
+                  content: request.content,
+                  operationId: `meeting_notes_${request.roundId}`,
+                  profileId: request.modelProfile,
+                  exactProfile: true,
+                },
+                stop.signal,
+              );
+              if (!answer.ok) throw new Error(answer.code);
+              return answer.text;
+            } finally {
+              off();
+            }
+          },
+        }
+      : {}),
     random: Math.random,
     repository: corrals,
     transport: new InProcessTransport(coordinator),

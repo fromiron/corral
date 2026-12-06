@@ -3,6 +3,7 @@ import {
   type CorralDefinition,
   canonicalJson,
   DEFAULT_LIMITS,
+  type DecisionCancellation,
   type ImageAttachment,
   type MeetingAnswer,
   type MeetingAnswerView,
@@ -23,11 +24,22 @@ import {
 } from '@corral/contracts';
 import { validTextAttachments } from './attachments.ts';
 import { readMeetingAddress } from './meeting-address.ts';
-import { currentMeetingBoard, editBoard, meetingCommandHash } from './meeting-board.ts';
+import {
+  boardWithLiveNotes,
+  currentMeetingBoard,
+  editBoard,
+  meetingCommandHash,
+} from './meeting-board.ts';
 import { type ModelNames, meetingCallings, SECRETARY_CALLINGS } from './meeting-callings.ts';
 import { recordMeetingMinutes, SECRETARY_MINUTES_INSTRUCTIONS } from './meeting-decisions.ts';
 import { formatMeetingEvidence } from './meeting-evidence.ts';
 import { followsUp } from './meeting-follow-up.ts';
+import {
+  liveNotesRequest,
+  type MeetingNotesRequest,
+  readableRound,
+  readLiveNotes,
+} from './meeting-live-notes.ts';
 import {
   DEFAULT_MEETING_POLICY,
   fallbackSpeaker,
@@ -53,6 +65,7 @@ export interface MeetingServiceDeps {
   /** The selection policy's values; the default when absent. */
   meetingPolicy?: MeetingPolicy;
   modelNames?: ModelNames;
+  takeNotes?(request: MeetingNotesRequest, signal: DecisionCancellation): Promise<string | null>;
   continuation?(
     runId: string,
     sessionId: string,
@@ -85,6 +98,29 @@ const SECRETARY_RULES =
 
 const err = (error: Extract<MeetingResult, { ok: false }>['error'], message: string) =>
   ({ ok: false, error, message }) as const;
+
+type Cancellable = ReturnType<typeof cancellable>;
+function cancellable() {
+  const listeners = new Set<() => void>();
+  let aborted = false;
+  const signal: DecisionCancellation = {
+    get aborted() {
+      return aborted;
+    },
+    onCancel(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+  return {
+    signal,
+    cancel() {
+      if (aborted) return;
+      aborted = true;
+      for (const fn of listeners) fn();
+    },
+  };
+}
 
 /** Mentions written as `@name`: a display name, alias, participant ID, model calling or the secretary. */
 function mentionsIn(
@@ -252,6 +288,9 @@ export class MeetingService {
   /** One serial conversation driver per session; reading history never creates one. */
   private readonly watchers = new Map<string, Promise<void>>();
   private readonly answering = new Set<string>();
+  private readonly notes = new Map<string, Promise<void>>();
+  private readonly noting = new Map<string, { roundId: string; stop: Cancellable }>();
+  private readonly reading = new Map<string, string>();
 
   constructor(deps: MeetingServiceDeps) {
     this.deps = deps;
@@ -287,6 +326,19 @@ export class MeetingService {
       config: session.meeting.config,
       rounds,
       board: currentMeetingBoard(session.meeting),
+      liveNotes: {
+        available: Boolean(this.deps.takeNotes),
+        paused: Boolean(session.meeting.liveNotes?.paused),
+        readingRoundId:
+          this.reading.get(sessionId) ??
+          (this.deps.takeNotes &&
+          !session.meeting.liveNotes?.paused &&
+          this.watchers.has(sessionId) &&
+          !rounds.some((round) => round.active)
+            ? (rounds.at(-1)?.roundId ?? null)
+            : null),
+        readings: session.meeting.liveNotes?.readings ?? [],
+      },
       queued: session.meeting.queued,
       minutes: session.meeting.minutes ?? [],
       decisions: session.meeting.decisions ?? [],
@@ -330,6 +382,15 @@ export class MeetingService {
       const result = editBoard(meeting, request, quote, roundId);
       if (!result.ok) return err('invalid', result.message);
       const updated = { ...meeting, board: result.board };
+      if (action.kind === 'set_live_notes') {
+        const { paused: _paused, ...kept } = meeting.liveNotes ?? { readings: [] };
+        if (action.paused) this.noting.get(sessionId)?.stop.cancel();
+        return this.save(
+          session,
+          { ...updated, liveNotes: action.paused ? { ...kept, paused: true } : kept },
+          { ok: true, outcome: 'updated' },
+        );
+      }
       if (action.kind === 'challenge_card')
         return this.start(
           { ...session, meeting: updated },
@@ -483,6 +544,8 @@ export class MeetingService {
         { ok: true, outcome: 'updated', roundId },
       );
       if (!saved.ok) return saved;
+      const noting = this.noting.get(sessionId);
+      if (active.some((item) => item.roundId === noting?.roundId)) noting?.stop.cancel();
       for (const item of active) await this.cancelAnswers(item.roundId, item.answers);
       return { ok: true, outcome: 'updated', roundId };
     });
@@ -573,7 +636,8 @@ export class MeetingService {
 
   /** Resolves once the rounds this process watches have ended and their waiting message started. */
   async idle(sessionId: string): Promise<void> {
-    while (this.watchers.has(sessionId)) await this.watchers.get(sessionId);
+    while (this.watchers.has(sessionId) || this.notes.has(sessionId))
+      await (this.watchers.get(sessionId) ?? this.notes.get(sessionId));
   }
 
   // ── internals ──────────────────────────────────────────────────────────────
@@ -1171,6 +1235,7 @@ export class MeetingService {
               followed: true,
             });
             if (!recorded.ok) return recorded;
+            this.noteRound(sessionId, completed.round.roundId);
           }
           const pending = await this.startNext(sessionId);
           if (pending.ok && !pending.speaker) {
@@ -1193,6 +1258,85 @@ export class MeetingService {
         }),
       );
     this.watchers.set(sessionId, tracked);
+  }
+
+  private noteRound(sessionId: string, roundId: string) {
+    if (!this.deps.takeNotes) return;
+    const reading = (this.notes.get(sessionId) ?? Promise.resolve())
+      .then(() => this.takeRoundNotes(sessionId, roundId))
+      .catch(() => {})
+      .finally(() => {
+        if (this.notes.get(sessionId) !== reading) return;
+        this.notes.delete(sessionId);
+        this.reading.delete(sessionId);
+      });
+    this.notes.set(sessionId, reading);
+    this.reading.set(sessionId, roundId);
+  }
+
+  private async takeRoundNotes(sessionId: string, roundId: string) {
+    const session = await this.deps.repository.getSession(sessionId);
+    const meeting = session?.meeting;
+    const read = meeting?.liveNotes?.readings ?? [];
+    const index = meeting?.rounds.findIndex((round) => round.roundId === roundId) ?? -1;
+    if (!meeting || meeting.liveNotes?.paused || index < 0) return;
+    if (read.some((reading) => reading.roundId === roundId)) return;
+    const rounds = await Promise.all(
+      meeting.rounds.slice(0, index + 1).map((round) => this.roundView(sessionId, round)),
+    );
+    if (!readableRound(rounds[index]!)) return;
+    const request = liveNotesRequest({
+      sessionId,
+      config: meeting.config,
+      board: currentMeetingBoard(meeting),
+      rounds,
+      coveredRoundIds: new Set(read.filter((r) => !r.error).map((r) => r.roundId)),
+    });
+    const stop = cancellable();
+    this.noting.set(sessionId, { roundId, stop });
+    let text: string | null;
+    let failed = false;
+    try {
+      text = await this.deps.takeNotes!(request, stop.signal);
+    } catch {
+      text = null;
+      failed = true;
+    } finally {
+      this.noting.delete(sessionId);
+    }
+    if (stop.signal.aborted || (text === null && !failed)) return;
+    const document = text === null ? null : readLiveNotes(text, request);
+    await this.locked(sessionId, async () => {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const current = await this.deps.repository.getSession(sessionId);
+        const now = current?.meeting;
+        const round = now?.rounds.find((item) => item.roundId === roundId);
+        const readings = now?.liveNotes?.readings ?? [];
+        if (!current || !now || !round || round.stoppedAt || now.liveNotes?.paused) return;
+        if (readings.some((reading) => reading.roundId === roundId)) return;
+        const added = document ? boardWithLiveNotes(now, roundId, document) : null;
+        const saved = await this.deps.repository.updateSession(sessionId, {
+          expectedRevision: current.revision,
+          meeting: {
+            ...now,
+            ...(added?.cardIds.length ? { board: added.board } : {}),
+            liveNotes: {
+              ...now.liveNotes,
+              readings: [
+                ...readings,
+                {
+                  roundId,
+                  createdAt: this.deps.clock.nowIso(),
+                  cardIds: added?.cardIds ?? [],
+                  error: failed ? 'unavailable' : document ? null : 'unreadable',
+                },
+              ],
+            },
+          },
+        });
+        if (saved.ok || saved.error !== 'revision_conflict') return;
+      }
+    });
   }
 
   private async startQueued(sessionId: string): Promise<MeetingResult> {

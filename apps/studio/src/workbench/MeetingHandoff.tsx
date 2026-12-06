@@ -15,7 +15,7 @@ import {
 } from '@corral/core';
 import { Button, fontWeights, Input, Select, Switch } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
@@ -79,10 +79,14 @@ export function MeetingHandoff({
   session,
   decision,
   onChange,
+  lead = false,
+  beside,
 }: {
   session: WorkSession;
   decision: NonNullable<MeetingView['decisions']>[number];
   onChange(): Promise<void>;
+  lead?: boolean;
+  beside?: ReactNode;
 }) {
   const t = useTranslations('MeetingsHandoff');
   const tc = useTranslations('Composer');
@@ -353,9 +357,9 @@ export function MeetingHandoff({
   );
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Button
-          variant="tertiary"
+          variant={lead && !open ? 'primary' : 'tertiary'}
           ref={toggle}
           onClick={() => {
             bringForm.current = !open;
@@ -367,6 +371,7 @@ export function MeetingHandoff({
         >
           {t('open')}
         </Button>
+        {beside}
       </div>
       {open ? (
         <div ref={form} className="flex min-w-0 flex-col gap-3">

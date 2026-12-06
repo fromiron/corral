@@ -108,11 +108,12 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
     'apps/studio/src/workbench/MeetingRecords.tsx',
     'apps/studio/src/workbench/MeetingEvidence.tsx',
-    'apps/studio/src/workbench/MeetingDecisions.tsx',
     'apps/studio/src/workbench/MeetingHandoff.tsx',
     'apps/studio/src/workbench/MeetingParticipants.tsx',
     'apps/studio/src/workbench/MeetingDiagnostics.tsx',
     'apps/studio/src/pages/meeting/board/MeetingBoard.tsx',
+    'apps/studio/src/pages/meeting/board/DecisionGate.tsx',
+    'apps/studio/src/pages/meeting/board/BoardPulse.tsx',
     'apps/studio/src/workbench/plan/PlanOptionsPanel.tsx',
     'apps/studio/src/workbench/plan/SessionPlanPanel.tsx',
   ],
@@ -183,6 +184,12 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // The meeting records panel's head, as the kit AgentRun side panel's head.
   { file: 'apps/studio/src/workbench/MeetingRecords.tsx', near: /onWiden/ },
   { file: 'apps/studio/src/workbench/MeetingRecords.tsx', near: /'closeRecords'/ },
+  // The decision board's cards: each card ends in its ruling row (Adopt, Reject, Choose), which
+  // the kit permission card keeps compact, and a lane holds many of them side by side.
+  {
+    file: 'apps/studio/src/pages/meeting/board/MeetingBoard.tsx',
+    near: /<SizeScope size="compact">/,
+  },
   // Map zoom controls over the run graph, as the kit canvas screen's zoom controls.
   { file: 'packages/react/src/components/GraphViewport.tsx', near: /labels\.zoomIn/ },
   { file: 'packages/react/src/components/GraphViewport.tsx', near: /labels\.zoomOut/ },

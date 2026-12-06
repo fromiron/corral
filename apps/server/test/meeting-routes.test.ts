@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ImageAttachment, MeetingView } from '@corral/contracts';
 import { createLocalIntelligence } from '@corral/local-intelligence';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { ScriptedAgentAdapter, simulatedMeetingNotes } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
@@ -254,6 +254,12 @@ it('a meeting is created, answers a round over HTTP, and its state only changes 
           ['architect', 'answered', 'Architect: noted'],
           ['builder', 'answered', 'Builder: noted'],
         ]);
+        expect(view.liveNotes).toEqual({
+          available: false,
+          paused: false,
+          readingRoundId: null,
+          readings: [],
+        });
       },
       { timeout: 10_000 },
     );
@@ -277,6 +283,134 @@ it('a meeting is created, answers a round over HTTP, and its state only changes 
       ).status,
     ).toBe(400);
     expect((await call('GET', '/api/v1/sessions/session_missing/meeting')).status).toBe(404);
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('the simulated secretary keeps the whiteboard after a round, and the person rules on it over HTTP', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-meeting-notes-'));
+  const token = 'test-bootstrap-token-0123456789abcdef';
+  const server = await startCorralServer({
+    workspace: root,
+    worktreeRoot: join(root, 'copies'),
+    port: 0,
+    bootstrapToken: token,
+    simulatedMeetingNotes,
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      collaborate: false,
+      appendNotes: false,
+      reply: (_turn, input) => `${input.role.name}: noted`,
+    }),
+  });
+  try {
+    const login = await fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.url },
+      body: JSON.stringify({ token }),
+    });
+    const headers = {
+      cookie: (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '',
+      'content-type': 'application/json',
+      origin: server.url,
+      'x-corral-csrf': login.headers.get('x-corral-csrf') ?? '',
+    };
+    const call = (method: string, path: string, body?: unknown) =>
+      fetch(`${server.url}/api/v1${path}`, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const created = await call('POST', '/sessions', {
+      projectId: 'default',
+      title: 'Review',
+      meeting: {
+        version: 1,
+        participants: [
+          { participantId: 'architect', name: 'Architect', prompt: '', modelProfile: 'model-a' },
+          { participantId: 'builder', name: 'Builder', prompt: '', modelProfile: 'model-b' },
+        ],
+        secretary: { modelProfile: 'model-a' },
+      },
+    });
+    const { session } = (await created.json()) as { session: { sessionId: string } };
+    const path = `/sessions/${session.sessionId}/meeting`;
+    const read = async () => (await (await call('GET', path)).json()) as MeetingView;
+    const send = (commandId: string) =>
+      call('POST', `${path}/rounds`, {
+        kind: 'message',
+        commandId,
+        mode: 'mock',
+        text: 'Ship it?',
+      });
+    expect((await send('c1')).status).toBe(200);
+    const noted = await vi.waitFor(
+      async () => {
+        const view = await read();
+        expect(view.liveNotes?.readings).toHaveLength(1);
+        return view;
+      },
+      { timeout: 10_000 },
+    );
+    const roundId = noted.rounds[0]!.roundId;
+    expect(noted.liveNotes).toMatchObject({
+      available: true,
+      paused: false,
+      readingRoundId: null,
+      readings: [{ roundId, error: null }],
+    });
+    const [group] = noted.board!.alternativeGroups;
+    expect(group).toMatchObject({ proposedBy: 'secretary' });
+    expect(noted.liveNotes!.readings[0]!.cardIds).toEqual(noted.board!.cards.map((c) => c.cardId));
+    expect(noted.board!.cardDispositions).toEqual([]);
+    expect(noted.decisions ?? []).toEqual([]);
+    expect(server.coordinator.listRuns()).toHaveLength(2);
+
+    const board = async (commandId: string, action: unknown, expectedRevision?: number) =>
+      call('POST', `${path}/board`, {
+        commandId,
+        expectedRevision: expectedRevision ?? (await read()).revision,
+        action,
+      });
+    const [chosen, other] = group!.cardIds;
+    const choose = {
+      kind: 'choose_alternative',
+      groupId: group!.groupId,
+      cardId: chosen,
+      field: 'scope',
+    };
+    const before = noted.revision;
+    expect((await board('pick', choose, before)).status).toBe(200);
+    expect((await board('pick', choose, before)).status).toBe(200);
+    expect((await read()).board!.cardDispositions).toEqual([
+      expect.objectContaining({ cardId: chosen, disposition: 'adopted', field: 'scope' }),
+      expect.objectContaining({ cardId: other, disposition: 'rejected' }),
+    ]);
+    expect(
+      (await board('stale', { kind: 'clear_card_disposition', cardIds: [chosen] }, before)).ok,
+    ).toBe(false);
+    expect(
+      (await board('reopen', { kind: 'clear_card_disposition', cardIds: [chosen, other] })).status,
+    ).toBe(200);
+    expect(
+      (await board('ungroup', { kind: 'ungroup_alternatives', groupId: group!.groupId })).status,
+    ).toBe(200);
+    const open = await read();
+    expect(open.board).toMatchObject({ alternativeGroups: [], cardDispositions: [] });
+    expect(open.board!.cards).toHaveLength(noted.board!.cards.length);
+
+    expect((await board('pause', { kind: 'set_live_notes', paused: true })).status).toBe(200);
+    expect((await send('c2')).status).toBe(200);
+    await vi.waitFor(
+      async () =>
+        expect((await read()).rounds[1]?.answers.every((a) => a.status === 'answered')).toBe(true),
+      { timeout: 10_000 },
+    );
+    const paused = await read();
+    expect(paused.liveNotes).toMatchObject({ paused: true, readings: [{ roundId }] });
+    expect(paused.board!.cards).toHaveLength(noted.board!.cards.length);
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });

@@ -182,10 +182,24 @@ interface CheckboxItemProps extends HTMLAttributes<HTMLDivElement> {
   checked: boolean;
   disabled?: boolean;
   onToggle: () => void;
+  iconOnly?: boolean;
 }
 
 const CheckboxItem = forwardRef<HTMLDivElement, CheckboxItemProps>(
-  ({ label, index, checked, disabled = false, onToggle, tabIndex, className, ...props }, ref) => {
+  (
+    {
+      label,
+      index,
+      checked,
+      disabled = false,
+      onToggle,
+      iconOnly = false,
+      tabIndex,
+      className,
+      ...props
+    },
+    ref,
+  ) => {
     const internalRef = useRef<HTMLDivElement>(null);
     const { registerItem, activeIndex } = useCheckboxGroup();
 
@@ -241,7 +255,8 @@ const CheckboxItem = forwardRef<HTMLDivElement, CheckboxItemProps>(
         }}
         className={cn(
           // Fixed height so text-box trim on the label can't shrink the row.
-          `relative z-10 flex ${sizeClasses.control} items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.px} cursor-pointer outline-none`,
+          `relative z-10 flex ${sizeClasses.control} items-center ${sizeClasses.gap} ${shape.item} cursor-pointer outline-none`,
+          iconOnly ? 'aspect-square shrink-0 justify-center' : sizeClasses.px,
           disabled && 'cursor-not-allowed opacity-50',
           className,
         )}
@@ -327,7 +342,7 @@ const CheckboxItem = forwardRef<HTMLDivElement, CheckboxItemProps>(
 
         {/* An invisible semibold sizer reserves width so the row never shifts
             when the label gains weight; both spans share the text-box trim. */}
-        <span className={cn('inline-grid', sizeClasses.text)}>
+        <span className={cn('inline-grid', sizeClasses.text, iconOnly && 'hidden')}>
           <span
             className="col-start-1 row-start-1 invisible [text-box:trim-both_cap_alphabetic]"
             style={{ fontVariationSettings: fontWeights.semibold }}
