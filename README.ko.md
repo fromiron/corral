@@ -13,7 +13,7 @@
 </p>
 
 > [!WARNING]
-> **알파.** 최신 릴리스 `0.0.1-alpha.1`은 아래 흐름의 대부분보다 먼저 나왔습니다. 회의의 블라인드 라운드와 화이트보드, 크루 계획, `편집·검사 허용`, 회차 포크, 브리프, 하네스 업데이트 제안, 공유 구성, 외부 에이전트, 인터랙티브 미리보기, 리플레이는 [소스에서 빌드](#소스에서-빌드)해야 써 볼 수 있습니다. 릴리스에는 업데이트 피드와 게시자 서명이 없습니다(macOS 빌드는 릴리스 담당자가 Apple 자격 증명을 제공할 때만 서명합니다). 다음 알파는 이전 알파가 저장한 자료를 읽지 못할 수 있습니다.
+> **알파.** Corral `0.0.1-alpha.2`는 초기 프리릴리스입니다. 릴리스에는 업데이트 피드와 게시자 서명이 없습니다(macOS 빌드는 릴리스 담당자가 Apple 자격 증명을 제공할 때만 서명합니다). 다음 알파는 이전 알파가 저장한 자료를 읽지 못할 수 있습니다.
 
 ## Corral의 작업 흐름
 
@@ -97,15 +97,16 @@ Corral은 앱의 이름입니다. 몇몇 부분에도 이름을 지어 부르며
 
 ## 내려받기
 
-[Releases](https://github.com/fromiron/corral/releases)에서 내려받습니다. 지금 릴리스는 위 흐름보다 먼저 나온 빌드입니다. 맨 위의 경고를 참고하세요.
+[Releases](https://github.com/fromiron/corral/releases)에서 내려받습니다.
 
 | 시스템 | 파일 | 비고 |
 |---|---|---|
 | Windows x64 | `Corral-<버전>-x64-setup.exe` | 현재 사용자에게 설치합니다 |
 | Windows x64 | `Corral-<버전>-x64-portable.exe` | 설치 없이 실행합니다. 실행할 때마다 압축을 풀어서 설치형보다 늦게 뜹니다 |
 | Linux x64 | `Corral-<버전>-x86_64.AppImage` | 파일 하나로 실행하며 설치가 없습니다 |
+| macOS Apple Silicon (arm64) | `Corral-<버전>-arm64.dmg`, `Corral-<버전>-arm64.zip` | `0.0.1-alpha.2`부터 GitHub macOS 러너에서 빌드합니다. Apple Developer ID와 공증 자격 증명이 없으면 ad hoc 서명만 적용됩니다 |
 
-macOS 릴리스는 아직 없습니다. 이제 릴리스 워크플로가 GitHub의 macOS 러너에서 Apple Silicon용 `Corral-<버전>-arm64.dmg`와 `Corral-<버전>-arm64.zip`도 빌드하므로, `0.0.1-alpha.1` 다음 릴리스부터 두 파일이 함께 올라갑니다. 릴리스 담당자의 Apple Developer ID와 공증 자격 증명이 없으면 ad hoc 서명만 하므로 Gatekeeper가 막을 수 있습니다. 어느 경우인지는 릴리스 노트에 적힙니다. CI 밖의 Apple Silicon Mac에서는 아직 실행해 보지 않았습니다. 각 릴리스의 `SHA256SUMS.txt`에 모든 파일의 체크섬이 있습니다.
+각 릴리스의 `SHA256SUMS.txt`에 모든 파일의 체크섬이 있습니다. macOS arm64 빌드는 CI 밖의 Apple Silicon Mac에서는 아직 실행해 보지 않았으며, Developer ID 서명과 공증이 없으면 Gatekeeper가 막을 수 있습니다(어느 경우인지는 릴리스 노트에 적힙니다).
 
 **Windows.** 서명하지 않은 빌드라 SmartScreen이 "Windows의 PC 보호" 창을 띄웁니다. **추가 정보**를 누른 뒤 **실행**을 누르세요.
 
@@ -133,7 +134,7 @@ AppImage는 FUSE 2(`libfuse2`, Ubuntu 24.04는 `libfuse2t64`)가 필요합니다
 
 ## 알려진 한계
 
-- 릴리스 빌드는 Windows x64와 Linux x64이고, `0.0.1-alpha.1` 다음 릴리스부터 macOS arm64가 더해집니다. macOS x64와 arm64용 Windows·Linux는 해당 시스템에서 소스로 패키징할 수 있지만 검증하지 않았습니다. Windows와 Linux 빌드는 서명하지 않으며, macOS 빌드는 릴리스 담당자가 자격 증명을 제공할 때만 Developer ID로 서명하고 공증합니다.
+- 릴리스 빌드는 Windows x64, Linux x64, macOS arm64(`0.0.1-alpha.2`부터)입니다. macOS x64와 arm64용 Windows·Linux는 해당 시스템에서 소스로 패키징할 수 있지만 검증하지 않았습니다. Windows와 Linux 빌드는 서명하지 않으며, macOS 빌드는 릴리스 담당자가 자격 증명을 제공할 때만 Developer ID로 서명하고 공증합니다.
 - 릴리스에는 업데이트 피드가 없습니다. 새 버전은 Releases에서 내려받으세요. Desktop 앱은 릴리스 담당자가 자신의 HTTPS 피드로 빌드하고 업데이트 manifest를 게시한 경우에만 업데이트를 확인합니다. 방법은 [Desktop 안내](apps/desktop/README.md)와 [출시 절차](docs/guides/release.md)에 있습니다.
 - 한 알파가 저장한 자료를 다음 알파가 열지 못할 수 있습니다.
 - 풀 리퀘스트는 github.com의 저장소에서만, GitHub CLI(`gh`)로 엽니다.

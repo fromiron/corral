@@ -13,7 +13,7 @@
 </p>
 
 > [!WARNING]
-> **Alpha.** The latest release, `0.0.1-alpha.1`, predates most of the workflow below: blind meeting rounds and the board, the Crew plan, `Accept edits & checks`, round forks, the Brief, harness proposals, shared config, external agents, interactive previews and replay. [Build from source](#build-from-source) to try them. Releases ship without an update feed and without a publisher signature (a macOS build is signed only when the release owner supplies Apple credentials). A later alpha may store data in a way an earlier one cannot read.
+> **Alpha.** Corral `0.0.1-alpha.2` is an early prerelease. Releases ship without an update feed and without a publisher signature (a macOS build is signed only when the release owner supplies Apple credentials). A later alpha may store data in a way an earlier one cannot read.
 
 ## How Corral works
 
@@ -97,15 +97,16 @@ Corral is the app's name. It names a few of its own parts too, and the [glossary
 
 ## Download
 
-Download from [Releases](https://github.com/fromiron/corral/releases). The current release predates the workflow above; see the warning at the top.
+Download from [Releases](https://github.com/fromiron/corral/releases).
 
 | System | File | Notes |
 |---|---|---|
 | Windows x64 | `Corral-<version>-x64-setup.exe` | Installs for the current user |
 | Windows x64 | `Corral-<version>-x64-portable.exe` | Runs without installing. It unpacks itself on every launch, so it starts more slowly than the installed app |
 | Linux x64 | `Corral-<version>-x86_64.AppImage` | A single file; nothing to install |
+| macOS Apple Silicon (arm64) | `Corral-<version>-arm64.dmg`, `Corral-<version>-arm64.zip` | Built on GitHub's macOS runners from `0.0.1-alpha.2`; ad hoc signed unless the release owner supplies Apple Developer ID and notarization credentials |
 
-There is no macOS release yet. The release workflow now also builds `Corral-<version>-arm64.dmg` and `Corral-<version>-arm64.zip` for Apple Silicon on GitHub's macOS runners, so releases after `0.0.1-alpha.1` will carry them. Without the release owner's Apple Developer ID and notarization credentials they are signed ad hoc only, and Gatekeeper may block them; the release notes say which applies. They have not yet been tried on an Apple Silicon Mac outside CI. `SHA256SUMS.txt` in each release lists the checksum of every file.
+`SHA256SUMS.txt` in each release lists the checksum of every file. macOS arm64 builds have not yet been tried on an Apple Silicon Mac outside CI; without Developer ID signing and notarization, Gatekeeper may block them (the release notes say which applies).
 
 **Windows.** The builds are unsigned, so SmartScreen shows "Windows protected your PC". Choose **More info**, then **Run anyway**.
 
@@ -133,7 +134,7 @@ The [quickstart](docs/guides/quickstart.md) walks through each step, from a meet
 
 ## Known limits
 
-- Release builds are Windows x64 and Linux x64, joined by macOS arm64 from the release after `0.0.1-alpha.1`. macOS x64 and arm64 Windows and Linux can be packaged from source on that system but are untested. Windows and Linux builds are unsigned; macOS builds are Developer ID signed and notarized only when the release owner supplies those credentials.
+- Release builds are Windows x64, Linux x64 and macOS arm64 (from `0.0.1-alpha.2`). macOS x64 and arm64 Windows and Linux can be packaged from source on that system but are untested. Windows and Linux builds are unsigned; macOS builds are Developer ID signed and notarized only when the release owner supplies those credentials.
 - Releases have no update feed; download new versions from Releases. The desktop app can check for updates only when a release owner builds it against their own HTTPS feed and publishes its update manifests, as the [desktop guide](apps/desktop/README.md) and the [release guide](docs/guides/release.md) describe.
 - Data stored by one alpha may not open in the next.
 - Pull requests work only with repositories on github.com, through the GitHub CLI (`gh`).

@@ -1,6 +1,6 @@
 # Quickstart
 
-This guide follows one change through Corral: connect a model, set up a worktree, decide in a meeting, hand the decision to a Crew, steer the run, read its Brief and open a pull request. Install Corral first: [Download](../../README.md#download) lists the builds, and [Build from source](../../README.md#build-from-source) covers running it from a checkout. The current release, `0.0.1-alpha.1`, predates the blind rounds, whiteboard, Crew plan, `Accept edits & checks`, round forks, Brief, shared config, harness proposals and replay used below, so build from source to follow every step. The words Crew, Worktree, Reins and Brief are explained in the [README](../../README.md#terms).
+This guide follows one change through Corral: connect a model, set up a worktree, decide in a meeting, hand the decision to a Crew, steer the run, read its Brief and open a pull request. Install Corral first: [Download](../../README.md#download) lists the `0.0.1-alpha.2` builds, and [Build from source](../../README.md#build-from-source) covers running it from a checkout. The words Crew, Worktree, Reins and Brief are explained in the [README](../../README.md#terms).
 
 ## 1. Connect a model
 
