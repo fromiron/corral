@@ -1,6 +1,8 @@
 export type { LucideIcon } from 'lucide-react';
 export {
   Activity,
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -54,6 +56,7 @@ export {
   LayoutGrid,
   Link,
   ListChecks,
+  ListEnd,
   ListFilter,
   LoaderCircle,
   Maximize2,
@@ -70,6 +73,7 @@ export {
   Pause,
   Pencil,
   Pin,
+  PinOff,
   Play,
   Plus,
   Quote,
@@ -98,4 +102,5 @@ export {
   UserCheck,
   Users,
   X,
+  Zap,
 } from 'lucide-react';

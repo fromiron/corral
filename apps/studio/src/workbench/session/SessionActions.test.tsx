@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { registeredCommands } from '../../commandRegistry.ts';
 import { SessionMenu } from '../Breadcrumbs.tsx';
 import { TopbarSlotContext } from '../TopbarSlot.tsx';
 import { SessionActions } from './SessionActions.tsx';
@@ -100,6 +101,54 @@ it("leaves the team's name and revision to the session menu, not the top bar", a
     row.textContent?.startsWith(messages.Sessions.chooseTeam),
   );
   expect(line?.textContent).toContain('Research brief · r3');
+});
+
+it('offers /plan to open the Crew plan tab by name, and marks each pane’s `/` command with an icon', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const bar = document.createElement('div');
+  const container = document.createElement('div');
+  document.body.append(bar, container);
+  const root = createRoot(container);
+  cleanup.push(async () => {
+    await act(async () => root.unmount());
+    bar.remove();
+    container.remove();
+  });
+  const onPanel = vi.fn();
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
+          <SessionActions
+            session={{ ...session, criteria: [] }}
+            corrals={[team]}
+            team={team}
+            changes={null}
+            panel={undefined}
+            onPanel={onPanel}
+            panelToggle={null}
+            onEditTeam={() => true}
+          />
+        </TopbarSlotContext.Provider>
+      </IntlProvider>,
+    ),
+  );
+  const commands = registeredCommands();
+  const plan = commands.find((command) => command.slash === 'plan');
+  expect(plan?.title).toBe(
+    messages.Commands.openPanel.replace('{panel}', messages.PlanPanel.heading),
+  );
+  expect(plan?.keywords).toEqual(expect.arrayContaining(['크루 계획']));
+  await act(async () => plan?.run());
+  expect(onPanel).toHaveBeenLastCalledWith('plan');
+  const panes = commands.filter((command) => command.id.startsWith('panel:') && command.slash);
+  expect(panes.length).toBeGreaterThan(1);
+  expect(panes.filter((command) => !command.icon)).toEqual([]);
 });
 
 // The narrowest tier folds nothing (workbench.md 화면 틀, decision 24): the session's tools stay

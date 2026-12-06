@@ -14,7 +14,7 @@ import {
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
-import { Ellipsis, FileDiff, PanelBottom, PanelRight } from '@corral/react/icons';
+import { Copy, Ellipsis, FileDiff, PanelBottom, PanelRight, ScanEye } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -200,6 +200,7 @@ export function SessionActions({
   const panelGroup = tcmd('groups.panel');
   const sessionGroup = tcmd('groups.session');
   const tpanel = useTranslations('SessionPanel');
+  const tplan = useTranslations('PlanPanel');
   const tterm = useTranslations('Terminals');
   useRegisterCommands('session', [
     ...(panelToggle
@@ -232,10 +233,13 @@ export function SessionActions({
     ...PANE_CATALOG.filter((entry) => entry.view !== 'browser' || browser).map(
       (entry): AppCommand => ({
         id: `panel:${entry.view}`,
-        title: tcmd('openPanel', { panel: tdock(entry.view) }),
+        title: tcmd('openPanel', {
+          panel: entry.view === 'plan' ? tplan('heading') : tdock(entry.view),
+        }),
         group: panelGroup,
         keywords: [...entry.aliases, entry.slash],
         slash: entry.slash,
+        icon: entry.icon,
         run: () => onPanel(entry.view),
       }),
     ),
@@ -263,6 +267,7 @@ export function SessionActions({
       title: tcmd('review'),
       group: sessionGroup,
       slash: 'review',
+      icon: ScanEye,
       disabled: !workspaces,
       hint: workspaces ? undefined : tw('serverOnly'),
       run: () =>
@@ -273,6 +278,7 @@ export function SessionActions({
       title: tcmd('makeCopy'),
       group: sessionGroup,
       slash: 'copy',
+      icon: Copy,
       disabled: !workspaces,
       hint: workspaces ? undefined : tw('serverOnly'),
       run: async () => {

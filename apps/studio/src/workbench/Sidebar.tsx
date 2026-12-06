@@ -22,6 +22,7 @@ import {
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
+  SidebarGroupAction,
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
@@ -48,6 +49,7 @@ import {
   MessageCircle,
   PanelLeft,
   Pin,
+  Plus,
   Settings,
   SquarePen,
   Users,
@@ -705,6 +707,14 @@ export const Sidebar = memo(function Sidebar({
           </SidebarGroup>
           <SidebarGroup>
             <SidebarGroupLabel>{tw('sidebarProjects')}</SidebarGroupLabel>
+            <Tooltip content={shell('newProject')}>
+              <SidebarGroupAction
+                aria-label={shell('newProject')}
+                render={<Link to="/projects" hash="new-project" />}
+              >
+                <Plus />
+              </SidebarGroupAction>
+            </Tooltip>
             {/* Whole-list navigation must include rows the virtualizer has not mounted. */}
             <ContextMenu open={contextOpen} onOpenChange={setContextOpen}>
               <ContextMenuTrigger
