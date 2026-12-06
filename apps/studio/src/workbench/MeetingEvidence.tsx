@@ -149,7 +149,7 @@ export function MeetingEvidencePicker(props: {
     return preview || t('evidencePreviewEmpty');
   };
   return (
-    <div className="flex min-w-0 flex-col gap-2 text-body">
+    <div className="flex w-full min-w-0 flex-col gap-2 text-body contain-inline-size">
       {results ? (
         <>
           <div className="flex min-w-0 items-center gap-2">

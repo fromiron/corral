@@ -199,3 +199,154 @@ describe('PDF text extraction', () => {
     ).toBe('too_large');
   });
 });
+
+/** `bytes` with `junk` right after the header, where a scan for object headers meets it first. */
+const withJunk = (bytes: Uint8Array, junk: string) =>
+  new Uint8Array(
+    Buffer.concat([bytes.subarray(0, 16), Buffer.from(junk, 'latin1'), bytes.subarray(16)]),
+  );
+
+const hello = () => onePage({ dict: '<< >>', stream: 'BT /F1 12 Tf 72 720 Td (Hello) Tj ET' });
+
+async function timed(bytes: Uint8Array) {
+  const started = performance.now();
+  const outcome = await pdfText(bytes).then(
+    (text) => ({ text }),
+    (error: unknown) => ({ refused: error instanceof PdfTextError ? error.reason : String(error) }),
+  );
+  return { ...outcome, fast: performance.now() - started < 500 };
+}
+
+describe('PDF text extraction on hostile files', () => {
+  it('stops a form drawn twelve times on each of eight nested levels', async () => {
+    const forms = Array.from({ length: 8 }, (_, level) => ({
+      dict: `<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << /F1 5 0 R >> /XObject << /X ${7 + level} 0 R >> >> >>`,
+      stream: level === 7 ? 'BT /F1 12 Tf (laugh) Tj ET' : '/X Do '.repeat(12),
+    }));
+    const bytes = pdf([
+      { dict: '<< /Type /Catalog /Pages 2 0 R >>' },
+      { dict: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>' },
+      {
+        dict: '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> /XObject << /X 6 0 R >> >> >>',
+      },
+      { dict: '<< >>', stream: '/X Do '.repeat(12) },
+      { dict: HELVETICA },
+      ...forms,
+    ]);
+    expect(await timed(bytes)).toEqual({ refused: 'too_large', fast: true });
+  });
+
+  it('stops a 200,000-item TJ array once its text runs past the attachment limit', async () => {
+    const bytes = onePage({
+      dict: '<< /Filter /FlateDecode >>',
+      stream: flate(`BT /F1 12 Tf 0 0 Td [${'(a) -200 '.repeat(200_000)}] TJ ET`),
+    });
+    expect(await timed(bytes)).toEqual({ refused: 'too_long', fast: true });
+  });
+
+  it('reads past an 80 KB run of digits and a 720 KB comment line of fake object headers', async () => {
+    expect(await timed(withJunk(hello(), `${'1'.repeat(80_000)}\n`))).toEqual({
+      text: 'Hello',
+      fast: true,
+    });
+    expect(
+      await timed(withJunk(hello(), `99 0 obj${' % 99 0 obj'.repeat(72_000)}\nendobj\n`)),
+    ).toEqual({ text: 'Hello', fast: true });
+  });
+
+  it('looks 200,000 codes up in a ToUnicode map of 8,000 ranges', async () => {
+    const hex = (code: number) => code.toString(16).padStart(4, '0');
+    const ranges = Array.from(
+      { length: 8_000 },
+      (_, i) => `<${hex(i * 8)}> <${hex(i * 8 + 7)}> <${i === 7_999 ? '' : '0041'}>`,
+    );
+    const blocks = Array.from(
+      { length: 80 },
+      (_, i) => `100 beginbfrange\n${ranges.slice(i * 100, i * 100 + 100).join('\n')}\nendbfrange`,
+    );
+    const cmap = `begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange\n${blocks.join('\n')}\nendcmap`;
+    const shown = `${hex(7_999 * 8).repeat(200_000)}${hex(0)}${hex(4_000 * 8 + 2)}${hex(7_998 * 8 + 7)}`;
+    const bytes = pdf([
+      { dict: '<< /Type /Catalog /Pages 2 0 R >>' },
+      { dict: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>' },
+      {
+        dict: '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      },
+      { dict: '<< /Filter /FlateDecode >>', stream: flate(`BT /F1 12 Tf <${shown}> Tj ET`) },
+      {
+        dict: '<< /Type /Font /Subtype /Type0 /BaseFont /Noto /Encoding /Identity-H /ToUnicode 6 0 R >>',
+      },
+      { dict: '<< /Filter /FlateDecode >>', stream: flate(cmap) },
+    ]);
+    expect(await timed(bytes)).toEqual({ text: 'ACH', fast: true });
+  });
+
+  it('stops a page that lists one large content stream 100,000 times', async () => {
+    const bytes = pdf([
+      { dict: '<< /Type /Catalog /Pages 2 0 R >>' },
+      { dict: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>' },
+      {
+        dict: `<< /Type /Page /Parent 2 0 R /Contents [${'4 0 R '.repeat(100_000)}] /Resources << /Font << /F1 5 0 R >> >> >>`,
+      },
+      {
+        dict: '<< /Filter /FlateDecode >>',
+        stream: flate(`BT /F1 12 Tf (x) Tj ET ${' '.repeat(1024 * 1024)}`),
+      },
+      { dict: HELVETICA },
+    ]);
+    expect(await timed(bytes)).toEqual({ refused: 'too_large', fast: true });
+  });
+
+  it('reads past nested trailer keywords and object stream entries that share or nest offsets', async () => {
+    const nested = `${'trailer << /K '.repeat(60)}${'>> '.repeat(60)}`;
+    expect(await timed(withJunk(hello(), nested.repeat(4_000)))).toEqual({
+      text: 'Hello',
+      fast: true,
+    });
+    const objectStream = (
+      from: number,
+      count: number,
+      offset: (i: number) => number,
+      body: string,
+    ) => {
+      const header = `${Array.from({ length: count }, (_, i) => `${from + i} ${offset(i)}`).join(' ')} `;
+      return {
+        dict: `<< /Type /ObjStm /N ${count} /First ${header.length} /Filter /FlateDecode >>`,
+        stream: flate(`${header}${body}`),
+      };
+    };
+    const bytes = pdf([
+      { dict: '<< /Type /Catalog /Pages 2 0 R >>' },
+      { dict: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>' },
+      {
+        dict: '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      },
+      { dict: '<< >>', stream: 'BT /F1 12 Tf 72 720 Td (Hello) Tj ET' },
+      { dict: HELVETICA },
+      objectStream(100, 20_000, () => 0, `[${'1 '.repeat(100_000)}]`),
+      objectStream(30_000, 50_000, (i) => i, `${'('.repeat(50_000)}${')'.repeat(50_000)}`),
+    ]);
+    expect(await timed(bytes)).toEqual({ text: 'Hello', fast: true });
+  });
+
+  it('drops byte-order marks and trims a 60,000-space run before a line break', async () => {
+    const cmap = 'begincmap 1 beginbfchar <01> <FEFF0042> endbfchar endcmap';
+    const spaces = ' '.repeat(60_000);
+    const bytes = pdf([
+      { dict: '<< /Type /Catalog /Pages 2 0 R >>' },
+      { dict: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>' },
+      {
+        dict: '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      },
+      {
+        dict: '<< /Filter /FlateDecode >>',
+        stream: flate(`BT /F1 12 Tf 0 0 Td (\\001a${spaces}b${spaces}) Tj 0 -20 Td (c) Tj ET`),
+      },
+      {
+        dict: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode 6 0 R >>',
+      },
+      { dict: '<< >>', stream: cmap },
+    ]);
+    expect(await timed(bytes)).toEqual({ text: `Ba${spaces}b\nc`, fast: true });
+  });
+});

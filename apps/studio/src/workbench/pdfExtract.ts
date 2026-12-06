@@ -1,4 +1,6 @@
-export type PdfRefusal = 'encrypted' | 'no_text' | 'unreadable' | 'too_large';
+import { TEXT_ATTACHMENT_MAX_BYTES } from '@corral/contracts';
+
+export type PdfRefusal = 'encrypted' | 'no_text' | 'unreadable' | 'too_large' | 'too_long';
 
 export class PdfTextError extends Error {
   readonly reason: PdfRefusal;
@@ -10,6 +12,10 @@ export class PdfTextError extends Error {
 
 export const PDF_MAX_BYTES = 10 * 1024 * 1024;
 const INFLATED_MAX_BYTES = 64 * 1024 * 1024;
+const PARSED_MAX_BYTES = 64 * 1024 * 1024;
+const EMITTED_MAX_BYTES = 2 * TEXT_ATTACHMENT_MAX_BYTES;
+const FORM_DRAWS_MAX = 2_048;
+const CMAP_ENTRIES_MAX = 0x20000;
 const NESTING_MAX = 64;
 const FORM_DEPTH_MAX = 8;
 const TJ_WORD_GAP = -180;
@@ -49,16 +55,34 @@ type Token = Value | Op | typeof END | undefined;
 type Lexer = { src: string; pos: number };
 type PdfObject = { value: Value; stream?: string };
 type Decoder = (bytes: string) => string;
-type CodeSpace = { length: number; low: number; high: number };
-type CodeRange = { low: number; high: number; target: string | string[] };
-type CMap = { spaces: CodeSpace[]; single: Map<number, string>; ranges: CodeRange[] };
+type Interval = { low: number; high: number };
+type CodeRange = Interval & { target: string | string[] };
+type CMap = { spaces: Interval[][]; single: Map<number, string>; ranges: CodeRange[] };
+type Shown = { text: string; solid: boolean };
 
 interface Doc {
   objects: Map<number, PdfObject>;
   trailers: Dict[];
-  budget: number;
+  inflated: number;
+  parsed: number;
+  draws: number;
+  emitted: number;
   decoded: WeakMap<PdfObject, Promise<string | null>>;
   fonts: WeakMap<Dict, Promise<Decoder>>;
+}
+
+function spend(doc: Doc, bytes: number) {
+  doc.parsed -= bytes;
+  if (doc.parsed < 0) throw new PdfTextError('too_large');
+}
+
+function utf8Length(text: string) {
+  let bytes = text.length;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0x80) bytes += code < 0x800 || (code >= 0xd800 && code < 0xe000) ? 1 : 2;
+  }
+  return bytes;
 }
 
 const charKind = new Uint8Array(256);
@@ -239,11 +263,14 @@ function parseObjects(src: string): Doc {
   const doc: Doc = {
     objects: new Map(),
     trailers: [],
-    budget: INFLATED_MAX_BYTES,
+    inflated: INFLATED_MAX_BYTES,
+    parsed: PARSED_MAX_BYTES,
+    draws: FORM_DRAWS_MAX,
+    emitted: EMITTED_MAX_BYTES,
     decoded: new WeakMap(),
     fonts: new WeakMap(),
   };
-  const header = /(\d+)\s+\d+\s+obj\b/g;
+  const header = /(?<!\d)(\d{1,10})\s+\d{1,10}\s+obj\b/g;
   for (let match = header.exec(src); match; match = header.exec(src)) {
     const lx = { src, pos: header.lastIndex };
     try {
@@ -271,15 +298,18 @@ function parseObjects(src: string): Doc {
         if (nameOf(dict.get('Type')) === 'XRef') doc.trailers.push(dict);
       }
       doc.objects.set(Number(match[1]), record);
-      header.lastIndex = Math.max(header.lastIndex, lx.pos);
     } catch (error) {
       if (!(error instanceof PdfTextError)) throw error;
+    } finally {
+      header.lastIndex = Math.max(header.lastIndex, lx.pos);
     }
   }
   const trailer = /trailer\s*<</g;
   for (let match = trailer.exec(src); match; match = trailer.exec(src)) {
-    const dict = dictOf(token({ src, pos: match.index + 7 }, true) as Value);
+    const lx = { src, pos: match.index + 7 };
+    const dict = dictOf(token(lx, true) as Value);
     if (dict) doc.trailers.push(dict);
+    trailer.lastIndex = Math.max(trailer.lastIndex, lx.pos);
   }
   return doc;
 }
@@ -295,8 +325,8 @@ async function inflate(doc: Doc, data: string) {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      doc.budget -= value.length;
-      if (doc.budget < 0) {
+      doc.inflated -= value.length;
+      if (doc.inflated < 0) {
         await reader.cancel().catch(() => undefined);
         throw new PdfTextError('too_large');
       }
@@ -343,9 +373,17 @@ async function expandObjectStreams(doc: Doc) {
       if (typeof num !== 'number' || typeof offset !== 'number') break;
       entries.push([num, offset]);
     }
+    const starts = [...new Set(entries.map(([, offset]) => offset))].sort((a, b) => a - b);
+    const ends = new Map(starts.map((offset, i) => [offset, starts[i + 1]]));
+    const values = new Map<number, Token>();
     for (const [num, offset] of entries) {
       if (doc.objects.has(num)) continue;
-      const value = token({ src: data, pos: first + offset }, true);
+      if (!values.has(offset)) {
+        const end = ends.get(offset);
+        const src = data.slice(first + offset, end === undefined ? data.length : first + end);
+        values.set(offset, token({ src, pos: 0 }, true));
+      }
+      const value = values.get(offset);
       if (value !== undefined && value !== END && !(value instanceof Op))
         doc.objects.set(num, { value });
     }
@@ -466,6 +504,19 @@ const codeOf = (bytes: string) => {
   return code;
 };
 
+function find<T extends Interval>(sorted: T[], code: number) {
+  let found: T | undefined;
+  for (let lo = 0, hi = sorted.length - 1; lo <= hi; ) {
+    const mid = (lo + hi) >> 1;
+    const item = sorted[mid] as T;
+    if (item.low <= code) {
+      found = item;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return found && code <= found.high ? found : undefined;
+}
+
 function utf16(bytes: string) {
   let out = '';
   for (let i = 0; i + 1 < bytes.length; i += 2)
@@ -474,9 +525,10 @@ function utf16(bytes: string) {
 }
 
 function parseCMap(text: string): CMap {
-  const cmap: CMap = { spaces: [], single: new Map(), ranges: [] };
+  const cmap: CMap = { spaces: [[], [], [], [], []], single: new Map(), ranges: [] };
   const lx = { src: text, pos: 0 };
   const operands: Value[] = [];
+  let room = CMAP_ENTRIES_MAX;
   for (let next = token(lx, false); next !== undefined; next = token(lx, false)) {
     if (next === END) continue;
     if (!(next instanceof Op)) {
@@ -487,18 +539,14 @@ function parseCMap(text: string): CMap {
       for (let i = 0; i + 1 < operands.length; i += 2) {
         const low = operands[i];
         const high = operands[i + 1];
-        if (low instanceof Bytes && high instanceof Bytes)
-          cmap.spaces.push({
-            length: low.bytes.length,
-            low: codeOf(low.bytes),
-            high: codeOf(high.bytes),
-          });
+        if (low instanceof Bytes && high instanceof Bytes && room-- > 0)
+          cmap.spaces[low.bytes.length]?.push({ low: codeOf(low.bytes), high: codeOf(high.bytes) });
       }
     if (next.op === 'endbfchar')
       for (let i = 0; i + 1 < operands.length; i += 2) {
         const source = operands[i];
         const target = operands[i + 1];
-        if (!(source instanceof Bytes)) continue;
+        if (!(source instanceof Bytes) || room-- <= 0) continue;
         if (target instanceof Bytes) cmap.single.set(codeOf(source.bytes), utf16(target.bytes));
         else if (target instanceof Name) cmap.single.set(codeOf(source.bytes), glyph(target.name));
       }
@@ -507,7 +555,7 @@ function parseCMap(text: string): CMap {
         const low = operands[i];
         const high = operands[i + 1];
         const target = operands[i + 2];
-        if (!(low instanceof Bytes) || !(high instanceof Bytes)) continue;
+        if (!(low instanceof Bytes) || !(high instanceof Bytes) || room-- <= 0) continue;
         if (target instanceof Bytes)
           cmap.ranges.push({
             low: codeOf(low.bytes),
@@ -523,30 +571,29 @@ function parseCMap(text: string): CMap {
       }
     operands.length = 0;
   }
+  for (const sorted of [...cmap.spaces, cmap.ranges]) sorted.sort((a, b) => a.low - b.low);
   return cmap;
 }
 
 function lookup(cmap: CMap, code: number) {
   const single = cmap.single.get(code);
   if (single !== undefined) return single;
-  for (const range of cmap.ranges) {
-    if (code < range.low || code > range.high) continue;
-    const offset = code - range.low;
-    if (Array.isArray(range.target)) return range.target[offset];
-    if (!range.target) return '';
-    const last = range.target.charCodeAt(range.target.length - 1);
-    return range.target.slice(0, -1) + String.fromCharCode(last + offset);
-  }
-  return undefined;
+  const range = find(cmap.ranges, code);
+  if (!range) return undefined;
+  const offset = code - range.low;
+  if (Array.isArray(range.target)) return range.target[offset];
+  if (!range.target) return '';
+  const last = range.target.charCodeAt(range.target.length - 1);
+  return range.target.slice(0, -1) + String.fromCharCode(last + offset);
 }
 
-function splitCodes(bytes: string, spaces: CodeSpace[], fallback: number) {
+function splitCodes(bytes: string, spaces: Interval[][], fallback: number) {
   const codes: number[] = [];
   for (let i = 0; i < bytes.length; ) {
     let length = 0;
-    for (let n = 1; n <= 4 && i + n <= bytes.length && spaces.length; n++) {
-      const code = codeOf(bytes.slice(i, i + n));
-      if (spaces.some((space) => space.length === n && code >= space.low && code <= space.high)) {
+    for (let n = 1, code = 0; n <= 4 && i + n <= bytes.length; n++) {
+      code = code * 256 + bytes.charCodeAt(i + n - 1);
+      if (find(spaces[n] ?? [], code)) {
         length = n;
         break;
       }
@@ -595,6 +642,7 @@ function decoderFor(doc: Doc, value: Value | undefined): Promise<Decoder> {
   if (cached) return cached;
   const pending = (async (): Promise<Decoder> => {
     const text = await decode(doc, recordOf(doc, font.get('ToUnicode')));
+    if (text !== null) spend(doc, text.length);
     const cmap = text === null ? undefined : parseCMap(text);
     const encoding = resolve(doc, font.get('Encoding'));
     if (nameOf(resolve(doc, font.get('Subtype'))) === 'Type0') {
@@ -636,12 +684,14 @@ async function contentText(
   content: string,
   resources: Dict | undefined,
   path: Set<PdfObject>,
-): Promise<string> {
+): Promise<Shown> {
   const lx = { src: content, pos: 0 };
   const fonts = dictOf(resolve(doc, resources?.get('Font')));
   const forms = dictOf(resolve(doc, resources?.get('XObject')));
   const operands: Value[] = [];
-  let out = '';
+  const parts: string[] = [];
+  let last = '';
+  let solid = false;
   let decoder = latin;
   let size = 1;
   let leading = 0;
@@ -650,12 +700,23 @@ async function contentText(
   let moved = true;
   let gap = false;
   let run = { x: 0, y: 0, ems: 0 };
+  const append = (text: string) => {
+    parts.push(text);
+    last = text.at(-1) ?? last;
+  };
+  const emit = (text: string) => {
+    if (!text) return;
+    doc.emitted -= utf8Length(text);
+    if (doc.emitted < 0) throw new PdfTextError('too_long');
+    solid ||= /\S/.test(text);
+    append(text);
+  };
   const newline = () => {
     gap = false;
-    if (out && !out.endsWith('\n')) out += '\n';
+    if (last && last !== '\n') emit('\n');
   };
   const space = () => {
-    gap = Boolean(out) && !/\s$/.test(out);
+    gap = last !== '' && !/\s/.test(last);
   };
   const at = (index: number) => line[index] ?? 0;
   const moveTo = (next: number[]) => {
@@ -682,9 +743,9 @@ async function contentText(
       run = { x: at(4), y: at(5), ems: 0 };
       moved = false;
     }
-    if (gap && text && !/^\s/.test(text)) out += ' ';
+    if (gap && text && !/^\s/.test(text)) emit(' ');
     gap &&= !text;
-    out += text;
+    emit(text);
     run.ems += ems(text);
     shown ||= text.length > 0;
   };
@@ -758,6 +819,8 @@ async function contentText(
           break;
         const data = await decode(doc, form);
         if (data === null) break;
+        if (--doc.draws < 0) throw new PdfTextError('too_large');
+        spend(doc, data.length);
         path.add(form);
         const inner = await contentText(
           doc,
@@ -766,9 +829,10 @@ async function contentText(
           path,
         );
         path.delete(form);
-        if (inner.trim()) {
+        if (inner.solid) {
           newline();
-          out += inner;
+          append(inner.text);
+          solid = true;
           newline();
           shown = true;
           moved = true;
@@ -781,7 +845,7 @@ async function contentText(
     }
     operands.length = 0;
   }
-  return out;
+  return { text: parts.join(''), solid };
 }
 
 function pageList(doc: Doc) {
@@ -814,10 +878,10 @@ function pageList(doc: Doc) {
 
 function cleaned(text: string) {
   return text
-    .replace(/\p{Cc}/gu, (ch) => (ch === '\n' || ch === '\t' || ch === '\r' ? ch : ''))
+    .replace(/\p{Cc}|\uFEFF/gu, (ch) => (ch === '\n' || ch === '\t' || ch === '\r' ? ch : ''))
     .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '')
     .replace(/\r\n?/g, '\n')
-    .replace(/[ \t]+\n/g, '\n')
+    .replace(/(?<![ \t])[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -837,11 +901,14 @@ export async function pdfText(bytes: Uint8Array): Promise<string> {
     const streams: string[] = [];
     for (const part of parts) {
       const data = await decode(doc, recordOf(doc, part));
-      if (data !== null) streams.push(data);
+      if (data === null) continue;
+      spend(doc, data.length + 1);
+      streams.push(data);
     }
-    texts.push(await contentText(doc, streams.join('\n'), resources, new Set()));
+    const shown = await contentText(doc, streams.join('\n'), resources, new Set());
+    if (shown.solid) texts.push(shown.text);
   }
-  const text = cleaned(texts.filter((page) => page.trim()).join('\n\n'));
+  const text = cleaned(texts.join('\n\n'));
   if (!/[\p{L}\p{N}]/u.test(text)) throw new PdfTextError('no_text');
   return text;
 }

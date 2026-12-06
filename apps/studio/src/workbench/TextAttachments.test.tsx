@@ -267,6 +267,11 @@ it.each([
     pdfFile(`BT /F1 12 Tf (${'a'.repeat(70_000)}) Tj ET`),
     'pdfTextTooLong',
   ],
+  [
+    'a PDF whose text runs on far past 64 KiB',
+    pdfFile(`BT /F1 12 Tf (${'a'.repeat(140_000)}) Tj ET`),
+    'pdfTextTooLong',
+  ],
 ])('refuses %s with its reason and attaches nothing', async (_case, file, reason) => {
   const { onChange, alert } = await pick(file);
   expect(onChange).not.toHaveBeenCalled();

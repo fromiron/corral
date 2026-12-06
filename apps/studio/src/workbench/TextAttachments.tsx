@@ -29,6 +29,7 @@ const PDF_PROBLEMS: Record<PdfRefusal, AttachmentProblem> = {
   encrypted: 'pdfEncrypted',
   no_text: 'pdfNoText',
   too_large: 'pdfTooLarge',
+  too_long: 'pdfTextTooLong',
   unreadable: 'pdfUnreadable',
 };
 class AttachmentRefusal extends Error {
