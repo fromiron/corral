@@ -71,7 +71,8 @@ jobs:
           base="release/Corral-$version-arm64"
           hdiutil verify "$base.dmg"
           ditto -x -k "$base.zip" "$RUNNER_TEMP/corral-zip"
-          app="$RUNNER_TEMP/corral-zip/Corral.app"
+          app=$(find "$RUNNER_TEMP/corral-zip" -maxdepth 1 -name '*.app' -print -quit)
+          test -d "$app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
           lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
           codesign --verify --deep --strict "$app"
