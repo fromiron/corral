@@ -60,6 +60,7 @@ export function PermissionModePicker({
             mode === 'accept_checks' && projectId && emptyProject === projectId
               ? t('emptyHint')
               : t(`${mode}Hint`),
+          separatorBefore: mode === 'ask',
         }),
       )}
       {...(folds

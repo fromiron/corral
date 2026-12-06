@@ -308,12 +308,13 @@ export function TeamChoice({
             hint: tc('teamAutoHint'),
           },
           // Each saved team names its revision, so the selected one says which it runs.
-          ...corrals.map((corral) => ({
+          ...corrals.map((corral, index) => ({
             value: `corral:${corral.corralId}`,
             label: corral.name,
             hint: `r${corral.definitionRevision} · ${tc('teamCorralHint')}`,
+            separatorBefore: index === 0,
           })),
-          { value: 'manage', label: tc('manageCorrals') },
+          { value: 'manage', label: tc('manageCorrals'), separatorBefore: true },
         ]}
       />
     </span>

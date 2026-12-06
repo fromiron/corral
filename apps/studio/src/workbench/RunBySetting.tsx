@@ -44,7 +44,7 @@ export function RunBySetting({
   const missing = role.externalAgentId && !selected ? role.externalAgentId : null;
   const options = [
     { value: CORRAL_RUNNER, label: 'Corral' },
-    ...agents.map((agent) => {
+    ...agents.map((agent, index) => {
       const choice = runnerChoice(agent, review);
       const cause = runnerCause(agent);
       return {
@@ -57,9 +57,12 @@ export function RunBySetting({
             : choice.reason === 'reviewOnly'
               ? t('runByReviewOnly')
               : te(`access.${ACCESS[agent.accessLevel]}`),
+        separatorBefore: index === 0,
       };
     }),
-    ...(missing ? [{ value: missing, label: missing, disabled: true }] : []),
+    ...(missing
+      ? [{ value: missing, label: missing, disabled: true, separatorBefore: !agents.length }]
+      : []),
   ];
   const runner = selected?.name ?? missing;
   return (

@@ -61,3 +61,28 @@ it('keeps the default visible and labels the permission field', async () => {
   expect(field.getAttribute('aria-label')).toBe('Permissions');
   expect(field.hasAttribute('data-folds')).toBe(false);
 });
+
+it('sets the inherited policy apart from the four explicit ones, which stay one group', async () => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const chip = await picker('ask');
+  await act(async () => {
+    chip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    chip.click();
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  const rows = [
+    ...document.querySelectorAll('[role="listbox"] :is([role="separator"], [data-value])'),
+  ];
+  expect(rows.map((row) => row.getAttribute('data-value') ?? '—')).toEqual([
+    'legacy',
+    '—',
+    'ask',
+    'accept_edits',
+    'accept_checks',
+    'auto',
+  ]);
+});
