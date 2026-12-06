@@ -713,7 +713,7 @@ const SelectSeparator = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement
     <div
       ref={ref}
       role="separator"
-      className={cn('my-1 -mx-1 h-px shrink-0 bg-border/60', className)}
+      className={cn('mx-2 my-1 h-px shrink-0 bg-border/60', className)}
       {...props}
     />
   ),
@@ -729,6 +729,7 @@ type SelectOption<T extends string> = {
   hint?: ReactNode;
   disabled?: boolean;
   group?: string;
+  separatorBefore?: boolean;
 };
 type SelectOptionsProps<T extends string> = Parameters<typeof OptionsSelect<T>>[0];
 
@@ -774,7 +775,7 @@ function OptionsSelect<T extends string>({
   const groups: { title?: string; options: { option: SelectOption<T>; index: number }[] }[] = [];
   options.forEach((option, index) => {
     const previous = groups.at(-1);
-    if (previous && previous.title === option.group && (option.group || !hasHints))
+    if (previous && previous.title === option.group && !option.separatorBefore)
       previous.options.push({ option, index });
     else groups.push({ title: option.group, options: [{ option, index }] });
   });
@@ -827,8 +828,8 @@ function OptionsSelect<T extends string>({
         {groups.map((group, index) => (
           <Fragment key={group.options[0]?.index}>
             {index > 0 && <SelectSeparator />}
-            {group.title || hasHints ? (
-              <SelectGroup>
+            {group.title || hasHints || groups.length > 1 ? (
+              <SelectGroup className={hasHints ? 'flex flex-col gap-0.5' : undefined}>
                 {group.title && <SelectLabel>{group.title}</SelectLabel>}
                 {group.options.map(renderItem)}
               </SelectGroup>

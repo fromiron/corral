@@ -126,7 +126,7 @@ Background download, install-on-quit, downgrades and web installers are disabled
 updater verifies download hashes and configured publisher signatures. Portable EXEs do not
 offer NSIS updates. Before restarting, native windows stop accepting input, existing
 before-unload handlers reject unsaved edits, and the server atomically refuses shutdown if
-Run/Auto/scheduled work or a mutation request is in flight. No release feed/account was
+Run/Auto work or a mutation request is in flight. No release feed/account was
 supplied for live download/signature/install verification.
 
 After the server has stopped accepting new work, it saves an online SQLite backup and
@@ -140,12 +140,6 @@ Settings → Shortcuts edits the same command IDs used by the palette and native
 Bindings persist per browser/desktop surface; conflicts, reserved editing/OS keys and IME
 composition are rejected. Capture temporarily suspends native accelerators. Reset restores
 the default table.
-
-Live voice requests microphone access only from the trusted Studio main frame. The native
-dialog grants audio capture to that window and origin for its lifetime; camera, embedded
-frames, the host manager and previews stay denied. The remote host has its own consent scope.
-OS microphone privacy settings still apply. Native test runs use Chromium's synthetic device
-rather than recording a person's microphone or opening a paid voice call.
 
 The local application is unsigned. NSIS installation and macOS runtime validation remain
 separate release checks. The older Linux smoke script still contains Linux-specific process
@@ -166,23 +160,3 @@ a fresh in-memory partition under the same lease rules as the preview above. Per
 are Corral's own per-project file in `userData/browser`; a removed project's partition folder is
 deleted at the next start.
 
-**File → Remote hosts…** registers an existing OpenSSH config alias and remote Corral port.
-The same port must be free locally to preserve the server's Host/Origin checks. Supply the
-remote server's bootstrap link for first authentication; it is redeemed in the isolated
-network session and is not saved in the host registry or navigation history. Each registered
-host opens in its own storage partition and has no local desktop preload. Removing it clears
-that local partition, without deleting anything on the remote host.
-
-Only direct key-authenticated SSH hosts with an already verified host key are supported.
-ProxyCommand, ProxyJump, agent forwarding and extra forwarding rules are refused. Disconnecting
-does not cancel remote work. No external host was contacted for implementation verification.
-Remote previews use short-lived server-issued delegation tokens and forward only the owned
-lease's exact loopback port. Tokens renew while the preview is open; expiry, revocation and
-disconnect close the preview. The interactive view uses the same isolated browser policy as
-local previews.
-
-Pending request/command IDs and validated SSE events/cursors are journaled per host and run.
-Reopening a host queries its authoritative receipt before offering an explicit retry; an
-unconfirmed mutation is never automatically resubmitted. Real HTTP response-loss/recreation
-tests cover this path. A successful connection and preview on an actual remote SSH host remain
-unverified because no target host was supplied.

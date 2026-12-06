@@ -7,8 +7,6 @@ import {
   type MeetingHandoffReceipt,
   type MeetingView,
   type ReviewRecipeRevision,
-  type Schedule,
-  type ScheduledOccurrence,
 } from '@corral/contracts';
 import {
   conversationDefinition,
@@ -434,37 +432,6 @@ it('a meeting handoff keeps its adopted criteria; an explain question ignores th
     explainDefinition({ id: 'explain_x', question: 'Why this structure?', modelProfile: 'model-a' })
       .input.criteria,
   );
-});
-
-it('a scheduled request in the session runs with its criteria', async () => {
-  const s = await setup();
-  const session = await s.session(['Scheduled line']);
-  const created = await s.send('POST', '/schedules', {
-    title: 'Review',
-    hostId: 'local',
-    projectId: 'default',
-    sessionId: session.sessionId,
-    timezone: 'Asia/Tokyo',
-    rule: { kind: 'daily', time: '09:00' },
-    enabled: false,
-    request: {
-      brief: 'Summarize the available information.',
-      choice: { modelProfile: 'model-a' },
-      mode: 'mock',
-      permissionMode: 'ask',
-      configRevision: 1,
-    },
-  });
-  expect(created.status).toBeLessThan(300);
-  const schedule = created.body as Schedule;
-  const ran = await s.send('POST', `/schedules/${schedule.id}/run`, {
-    commandId: 'manual_review',
-    expectedRevision: 1,
-  });
-  const occurrence = (ran.body.occurrences as ScheduledOccurrence[])[0];
-  expect(occurrence?.status).toBe('started');
-  await s.settled(occurrence?.runId ?? null);
-  expect(await s.criteriaOf(occurrence?.runId ?? null)).toEqual(['Scheduled line']);
 });
 
 it('the criteria text never reaches the server logs', async () => {

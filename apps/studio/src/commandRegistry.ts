@@ -1,4 +1,5 @@
 import type { RunEvent } from '@corral/contracts';
+import type { LucideIcon } from '@corral/react/icons';
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import type { Command } from './commands.ts';
 import type { ShortcutId } from './shortcuts.ts';
@@ -17,6 +18,7 @@ export interface AppCommand extends Command {
   shortcutId?: ShortcutId;
   /** Shown in the composer's `/` menu under this name, e.g. `pause`. */
   slash?: string;
+  icon?: LucideIcon;
   takesValue?: boolean;
   run(value?: string): void | Promise<void>;
   /** Present but not possible now (the reason is in `hint`); still listed so it is findable. */

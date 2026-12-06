@@ -395,9 +395,18 @@ test('minutes retain dissent and only a human adopts or withdraws a decision', a
     actions: ['Measure latency'],
     remainingDissent: ['Builder requires latency measurements before release.'],
   });
+  // The adopted decision keeps the dissent in its content, and the board still holds the
+  // secretary's dissent card open under what is left to decide.
   await expect(
-    page.getByText('Builder requires latency measurements before release.', { exact: true }),
-  ).toHaveCount(2);
+    page
+      .locator('[data-decision-gate="decision"] details[data-gate-content]')
+      .getByText('Builder requires latency measurements before release.', { exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    page
+      .locator('[data-board-lane="decide"]')
+      .getByText('Measure latency before release.', { exact: true }),
+  ).toBeVisible();
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -407,7 +416,9 @@ test('minutes retain dissent and only a human adopts or withdraws a decision', a
   await expect(
     page.getByRole('dialog', { name: 'Minutes, decisions and handoff', exact: true }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Withdraw decision', exact: true }).click();
+  // Revising and withdrawing sit in the menu beside the gate's one main action.
+  await page.locator('[data-decision-gate] [data-gate-menu]').click();
+  await page.getByRole('menuitem', { name: 'Withdraw decision', exact: true }).click();
   await page
     .getByRole('textbox', { name: 'Reason for withdrawal', exact: true })
     .fill('Need another measurement first');

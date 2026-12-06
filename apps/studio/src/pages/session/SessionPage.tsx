@@ -3,6 +3,8 @@ import { TERMINAL_RUN_STATUSES, type TextAttachmentProvenance } from '@corral/co
 import type { RunSummary, WorkSession } from '@corral/core';
 import { askCancelConfirmation } from '@corral/react';
 import {
+  type AnswerHost,
+  AnswerHostContext,
   Button,
   SidePanelFrame,
   type TabsClosableHandle,
@@ -38,6 +40,7 @@ import {
   type AdviceRequest,
   useAdviceArrivalRequest,
 } from '../../workbench/adviceArrival.ts';
+import { openAnswerFile } from '../../workbench/answerHost.ts';
 import {
   BrowserAnnotateProvider,
   BrowserAnnouncer,
@@ -54,7 +57,6 @@ import {
   appendComposerAttachment,
 } from '../../workbench/context/bridge.ts';
 import { SourceNavigationContext } from '../../workbench/context/SourceAttachments.tsx';
-import { DebuggerPanel } from '../../workbench/DebuggerPanel.tsx';
 import { DocumentCloseDialog } from '../../workbench/documents/DocumentCloseDialog.tsx';
 import {
   type CloseChoice,
@@ -67,8 +69,10 @@ import {
   type OpenDocumentRequest,
 } from '../../workbench/FilePanel.tsx';
 import { forgetTreeState } from '../../workbench/fileTreeState.ts';
+import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
 import { ProblemsPanel } from '../../workbench/ProblemsPanel.tsx';
-import { deviceStorage } from '../../workbench/panel/memory.ts';
+import { watchFirstDelegation } from '../../workbench/panel/firstDelegation.ts';
+import { deviceStorage, selfOpenDeclined } from '../../workbench/panel/memory.ts';
 import {
   conversationOperable,
   DOCUMENT_LIMIT,
@@ -104,6 +108,7 @@ import {
 } from '../../workbench/panel/width.ts';
 import { useGivenWorkAreaWidth } from '../../workbench/panel/workAreaWidth.ts';
 import { sessionRunViews } from '../../workbench/panelRun.ts';
+import { SessionPlanPanel } from '../../workbench/plan/SessionPlanPanel.tsx';
 import { QuickOpen, requestFileReveal } from '../../workbench/QuickOpen.tsx';
 import { SessionChangesPanel } from '../../workbench/SessionChangesPanel.tsx';
 import { ChangesTabShownContext } from '../../workbench/session/ComposerActivity.tsx';
@@ -131,6 +136,7 @@ import {
   useSessionDockArea,
 } from '../../workbench/session/useSessionDockArea.tsx';
 import { useUnsavedTabs } from '../../workbench/session/useUnsavedTabs.ts';
+import { RunTabShownContext } from '../../workbench/shownRunView.ts';
 import { OpenTerminalContext } from '../../workbench/TerminalWriterNotice.tsx';
 import { terminalStore } from '../../workbench/terminals/store.ts';
 import { TerminalScreen } from '../../workbench/terminals/TerminalScreen.tsx';
@@ -368,6 +374,7 @@ function WorkSessionPage() {
     runIds,
     endedRun,
     paddock: Boolean(terminals && terminalList.value?.list?.target),
+    plan: Boolean(session.criteria?.length),
     terminalIds: terminalList.answer.kind === 'answered' ? terminalList.answer.ids : null,
     corralIds: corrals.map((corral) => corral.corralId),
     browser: Boolean(services.browser),
@@ -425,8 +432,38 @@ function WorkSessionPage() {
   // The panel as it stands now, for the steps that go on after a wait (a terminal's fresh read).
   const panelNow = useRef(state);
   panelNow.current = state;
+  const pageNow = useRef({ sessionId: session.sessionId, runs });
+  pageNow.current = { sessionId: session.sessionId, runs };
+  const delegationWatch = useRef<(() => void) | null>(null);
+  const [selfOpened, setSelfOpened] = useState<{ sessionId: string; number: number } | null>(null);
+  const watchDelegation = (runId: string) => {
+    const sessionId = session.sessionId;
+    delegationWatch.current?.();
+    delegationWatch.current = watchFirstDelegation({
+      runId,
+      store: services.runFor(runId),
+      retain: services.retainRun,
+      onDelegated: () => {
+        if (pageNow.current.sessionId !== sessionId) return;
+        const wasClosed = panelNow.current.presentation === 'closed';
+        if (wasClosed) rememberOpener();
+        const { state: next } = frame.dispatch({
+          type: 'delegated',
+          runId,
+          declined: selfOpenDeclined(deviceStorage(), sessionId),
+        });
+        if (wasClosed && next.presentation === 'beside')
+          setSelfOpened({
+            sessionId,
+            number: pageNow.current.runs.findIndex((run) => run.runId === runId) + 1,
+          });
+      },
+    });
+  };
   const operable = conversationOperable(state.presentation);
   const onScreen = panelOnScreen(state.presentation);
+  const runViewsShown =
+    onScreen && state.selected?.startsWith('run:') ? state.selected.slice('run:'.length) : null;
   // Dragging the splitter, a browser tab's page is a picture until it is let go.
   const splitterDrag = usePageHoldSwitch();
   const browserTabs = useBrowserTabs({
@@ -490,7 +527,7 @@ function WorkSessionPage() {
    */
   const open = (
     target: Partial<SessionSearch> & { panel: SessionPanel; lease?: string },
-    from: 'way' | 'plus' | 'debugger' = 'way',
+    from: 'way' | 'plus' = 'way',
     place?: 'tree',
   ): boolean => {
     if (heldByConfirmation()) return false;
@@ -506,11 +543,10 @@ function WorkSessionPage() {
     const { file: _file, target: _source, ...named } = rest;
     const inner = panel === 'document' ? named : rest;
     dockAreaRef.current?.cancelPending();
-    // The debugger, and a terminal whose tab is not in the panel, open in the bottom dock.
+    // A terminal whose tab is not in the panel opens in the bottom dock.
     if (
-      panel === 'debug' ||
-      (panel === 'terminal' &&
-        !(terminal && panelNow.current.tabs.some((tab) => tabKey(tab) === `terminal:${terminal}`)))
+      panel === 'terminal' &&
+      !(terminal && panelNow.current.tabs.some((tab) => tabKey(tab) === `terminal:${terminal}`))
     ) {
       dockAreaRef.current?.openAddressed({ panel, terminal }, true);
       return false;
@@ -543,11 +579,6 @@ function WorkSessionPage() {
       next.tabs.some(
         (tab) => tab.kind === 'browser' && tab.lease === lease && tabKey(tab) === next.selected,
       );
-    // The debugger keeps the focus to go on stepping (features/session-panel.md 디버그와 문서).
-    if (from === 'debugger') {
-      focusNext.current = null;
-      return leaseTab;
-    }
     // A new browser tab has only its head: the focus goes to its address field
     // (features/browser-tab.md 여는 곳).
     const fresh = next.tabs.find(
@@ -651,7 +682,11 @@ function WorkSessionPage() {
   }, []);
   useEffect(() => {
     const left = session.sessionId;
-    return () => stopPlaceWait(left);
+    return () => {
+      stopPlaceWait(left);
+      delegationWatch.current?.();
+      delegationWatch.current = null;
+    };
   }, [session.sessionId, stopPlaceWait]);
   const focusPlace = (tab: TabKey, find: (content: HTMLElement) => HTMLElement | null) => {
     stopPlaceWait();
@@ -967,7 +1002,7 @@ function WorkSessionPage() {
   const openDocument = (
     request: Pick<OpenDocumentRequest, 'target' | 'path'> | { source: 'original'; path: string },
     range?: TextRange,
-    options: { from?: 'debugger'; place?: 'tree' } = {},
+    options: { place?: 'tree' } = {},
   ) => {
     const { path } = request;
     const original = 'source' in request;
@@ -987,24 +1022,38 @@ function WorkSessionPage() {
     if (documentLimitReached(panelNow.current, wanted)) {
       // No tab opens; the panel says why, shown as the way would have shown the file.
       setLimited(session.sessionId);
-      if (options.from !== 'debugger' && !panelOnScreen(panelNow.current.presentation))
-        frame.dispatch({ type: 'toggle' });
+      if (!panelOnScreen(panelNow.current.presentation)) frame.dispatch({ type: 'toggle' });
       return true;
     }
     setLimited(null);
     if (range && !original) setReveal({ sessionId: session.sessionId, key, range });
-    const kept = document.activeElement;
     open(
       { panel: 'document', file: path, ...(original ? { target: 'original' as const } : {}) },
-      options.from ?? 'way',
+      'way',
       options.place,
     );
-    if (options.from === 'debugger')
-      window.setTimeout(() => {
-        if (kept instanceof HTMLElement && kept.isConnected) kept.focus({ preventScroll: true });
-      }, 0);
     return true;
   };
+  const openDocumentNow = useRef(openDocument);
+  openDocumentNow.current = openDocument;
+  const answerHost = useMemo<AnswerHost>(
+    () => ({
+      canvas: renderCanvas,
+      ...(documents
+        ? {
+            openFile: (path: string, line?: number) =>
+              openAnswerFile(
+                documents,
+                session.sessionId,
+                (target, file, range) => openDocumentNow.current({ target, path: file }, range),
+                path,
+                line,
+              ),
+          }
+        : {}),
+    }),
+    [documents, session.sessionId],
+  );
   const linkedRunIds = session.entries.flatMap((entry) => (entry.runId ? [entry.runId] : []));
   const sessionRuns = runs.filter(
     (run) => run.sessionId === session.sessionId || linkedRunIds.includes(run.runId),
@@ -1052,13 +1101,18 @@ function WorkSessionPage() {
                 : undefined
             }
             requestedView={
-              requestedView === 'checks' || requestedView === 'git' ? requestedView : undefined
+              requestedView === 'checks' || requestedView === 'git'
+                ? requestedView
+                : search.brief && selectedKind === 'changes'
+                  ? 'brief'
+                  : undefined
             }
             mergeBranch={search.merge}
             onReviewChange={(review) =>
               frame.writeTab({
                 panel: 'changes',
                 review: review ? true : undefined,
+                brief: undefined,
                 scope: review?.scope,
                 runId: review?.runId,
                 file: review?.file,
@@ -1069,6 +1123,7 @@ function WorkSessionPage() {
               frame.writeTab({
                 panel: view,
                 review: undefined,
+                brief: next === 'brief' ? true : undefined,
                 scope: undefined,
                 runId: undefined,
                 file: undefined,
@@ -1218,6 +1273,12 @@ function WorkSessionPage() {
           />
         </div>
       );
+    if (tab.kind === 'plan')
+      return (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <SessionPlanPanel session={session} />
+        </div>
+      );
     if (tab.kind !== 'run') return null;
     // The address while it names this tab; otherwise what the address last gave it (a link, Back),
     // which it keeps while hidden (features/session-panel.md 닫기와 패널 여닫기).
@@ -1274,27 +1335,12 @@ function WorkSessionPage() {
       remove: (terminalId) => closeTab(`terminal:${terminalId}`),
     },
     runActive,
-    trusted: Boolean(binding?.trusted),
     drawer: state.presentation === 'drawer',
     closeDrawer: () => frame.dispatch({ type: 'closeDrawer' }),
     held: heldByConfirmation,
     openChanges: () => open({ panel: 'changes' }),
     main: mainElement,
     renderTerminal,
-    renderDebug: () => (
-      // A stack frame opens its document in the panel; the focus stays here to keep stepping.
-      <SourceNavigationContext.Provider
-        value={{
-          openDocument: (target, path, range) =>
-            openDocument({ target, path }, range, { from: 'debugger' }),
-          openTerminal: () => {},
-        }}
-      >
-        <div className="min-h-0 flex-1 overflow-auto p-3">
-          <DebuggerPanel sessionId={session.sessionId} projectId={session.projectId} />
-        </div>
-      </SourceNavigationContext.Provider>
-    ),
   });
   dockAreaRef.current = dockArea;
 
@@ -1372,9 +1418,16 @@ function WorkSessionPage() {
           },
         }}
       >
-        <ComposerAnnotateContext.Provider value={composerAnnotate}>
+        <SessionContexts answerHost={answerHost} composerAnnotate={composerAnnotate}>
           <BrowserAnnotateProvider value={annotate}>
             <BrowserAnnouncer annotate={annotate} />
+            <p className="sr-only" role="status" aria-live="polite" data-self-opened="">
+              {selfOpened?.sessionId !== session.sessionId
+                ? ''
+                : selfOpened.number > 0
+                  ? tpanel('selfOpened', { number: selfOpened.number })
+                  : tpanel('selfOpenedUnnumbered')}
+            </p>
             <ChatWidgetProvider
               sessionId={session.sessionId}
               presentationRunId={presentationRunId}
@@ -1422,30 +1475,33 @@ function WorkSessionPage() {
                         <ChangesTabShownContext.Provider
                           value={state.selected === 'changes' && onScreen}
                         >
-                          <SessionChat
-                            key={panelKey(services, {
-                              kind: 'chat',
-                              projectId: session.projectId,
-                              sessionId: session.sessionId,
-                            })}
-                            connection={{ lost, retry: refresh }}
-                            session={session}
-                            team={team}
-                            corrals={corrals}
-                            runs={runs}
-                            active={active}
-                            liveRunId={liveRunId}
-                            conversationInoperable={!operable}
-                            onChange={refresh}
-                            sessionReads={sessionReads}
-                            runsListed={listed}
-                            reference={reference}
-                            onReferenceUsed={() => setReference(null)}
-                            onPanel={(value, run) => open({ ...run, panel: value })}
-                            // The conversation's place only: no history entry, no other view.
-                            onPlace={(message) => frame.writeTab({ message }, { replace: true })}
-                            seenAtEntry={frame.entered ? frame.seenAtEntry : undefined}
-                          />
+                          <RunTabShownContext.Provider value={runViewsShown}>
+                            <SessionChat
+                              key={panelKey(services, {
+                                kind: 'chat',
+                                projectId: session.projectId,
+                                sessionId: session.sessionId,
+                              })}
+                              connection={{ lost, retry: refresh }}
+                              session={session}
+                              team={team}
+                              corrals={corrals}
+                              runs={runs}
+                              active={active}
+                              liveRunId={liveRunId}
+                              conversationInoperable={!operable}
+                              onChange={refresh}
+                              sessionReads={sessionReads}
+                              runsListed={listed}
+                              reference={reference}
+                              onReferenceUsed={() => setReference(null)}
+                              onPanel={(value, run) => open({ ...run, panel: value })}
+                              // The conversation's place only: no history entry, no other view.
+                              onPlace={(message) => frame.writeTab({ message }, { replace: true })}
+                              seenAtEntry={frame.entered ? frame.seenAtEntry : undefined}
+                              onRunStarted={watchDelegation}
+                            />
+                          </RunTabShownContext.Provider>
                         </ChangesTabShownContext.Provider>
                       </AdviceArrival.Provider>
                     }
@@ -1499,7 +1555,7 @@ function WorkSessionPage() {
               </PendingTrayContext.Provider>
             </ChatWidgetProvider>
           </BrowserAnnotateProvider>
-        </ComposerAnnotateContext.Provider>
+        </SessionContexts>
       </SourceNavigationContext.Provider>
     </OpenTerminalContext.Provider>
   );
@@ -1551,6 +1607,24 @@ function RunTab({
         onOpenRun={onOpenRun}
       />
     </RunHeadControlsContext.Provider>
+  );
+}
+
+function SessionContexts({
+  answerHost,
+  composerAnnotate,
+  children,
+}: {
+  answerHost: AnswerHost;
+  composerAnnotate: ComposerAnnotateRegistry;
+  children: ReactNode;
+}) {
+  return (
+    <AnswerHostContext.Provider value={answerHost}>
+      <ComposerAnnotateContext.Provider value={composerAnnotate}>
+        {children}
+      </ComposerAnnotateContext.Provider>
+    </AnswerHostContext.Provider>
   );
 }
 

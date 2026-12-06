@@ -158,8 +158,9 @@ export async function executeStep(
     case 'loop': {
       const loopId = step.nodeId;
       if (port === 'enter') {
-        rounds[loopId] = 1;
-        await callbacks.loopEntered(loopId, 1);
+        const no = loopId === plan.entryNodeId ? (plan.entryRound ?? 1) : 1;
+        rounds[loopId] = no;
+        await callbacks.loopEntered(loopId, no);
         return goTo(step.body, 'body');
       }
       await closeInner(loopId);
@@ -272,11 +273,6 @@ export class BranchStopped extends Error {
   }
 }
 
-/**
- * Walks a plan with parallel branches: every branch moves on its own, and they wait for each
- * other only at a Join (docs/specs/features/team-graph.md, "병렬 실행"). Both runners use it,
- * so they cannot differ in what parallel means. The first branch to end the run ends it.
- */
 export async function walkPlan(
   plan: CompiledPlan,
   callbacks: RunnerCallbacks,
@@ -484,10 +480,6 @@ export async function walkPlan(
   return result;
 }
 
-/**
- * Reference runner: the branch walker over the IR. It defines the expected order for runner
- * parity tests and runs where LangGraph is not wanted.
- */
 export class SequentialPlanRunner implements GraphRunner {
   run(plan: CompiledPlan, callbacks: RunnerCallbacks, signal?: StopSignal): Promise<RunnerResult> {
     return walkPlan(plan, callbacks, signal);

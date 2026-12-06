@@ -43,7 +43,7 @@ test('the blank team keeps its request and lets you edit it from the narrow test
 }) => {
   await page.goto('/');
   await openLibrary(page, 'Teams');
-  await page.getByRole('link', { name: 'New Corral', exact: true }).click();
+  await page.getByRole('link', { name: 'New Crew', exact: true }).click();
   await collapseTeamAssistant(page);
   await page
     .getByRole('list', { name: 'Team composition' })

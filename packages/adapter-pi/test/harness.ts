@@ -7,7 +7,7 @@ import type {
   ToolOutcome,
   ToolProposal,
 } from '@corral/contracts';
-import { Coordinator, InProcessTransport, type ModelResolver } from '@corral/core';
+import { Coordinator, type FileTools, InProcessTransport, type ModelResolver } from '@corral/core';
 import { FakeClock, SequentialIdFactory } from '@corral/testkit';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 import { createFauxCore, type FauxResponseStep } from '@earendil-works/pi-ai';
@@ -28,6 +28,7 @@ export const liveModels: ModelResolver = {
 export function liveRuntime(
   responses: FauxResponseStep[],
   options: {
+    files?: FileTools;
     tokensPerSecond?: number;
     contextPolicy?: ProfileContextPolicy;
     /** Wraps the faux stream, e.g. to see each request's signal. */
@@ -66,6 +67,7 @@ export function liveRuntime(
       ...(options.retryAfterMs ? { timers: clock } : {}),
       ids: new SequentialIdFactory(),
       agents: adapter,
+      files: options.files,
       models: {
         ...(options.contextPolicy
           ? {

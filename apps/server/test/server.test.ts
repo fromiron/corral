@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HttpSseTransport, RestCorralRepository } from '@corral/client';
+import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import {
   type AgentAdapter,
   type AgentStartInput,
@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import { InputRegistry } from '../src/inputs.ts';
+import { recordedRuns, testingSection } from '../src/pull-requests/evidence.ts';
 
 const TOKEN = 'test-bootstrap-token-0123456789abcdef';
 const servers: CorralServer[] = [];
@@ -70,6 +71,39 @@ async function browser(server: CorralServer) {
   return { call, cookie, login };
 }
 
+it.skipIf(process.platform !== 'linux')(
+  'releases a retired editor session from a previous boot and preserves its receipt',
+  async () => {
+    const workspace = tempWorkspace();
+    await mkdir(join(workspace, '.corral'));
+    const db = openDatabase(join(workspace, '.corral/corral.db'));
+    try {
+      const owner = 'legacy_editor';
+      const result = {
+        kind: 'language',
+        identity: { owner, pid: 99, sessionId: 99, startTicks: '1', bootId: 'prior-boot' },
+      };
+      db.prepare(`INSERT INTO workbench_operations
+      (operation_id,request_hash,target_json,kind,state,result_json,created_at,updated_at)
+      VALUES (?,'hash','{}','language','running',?,'x','x')`).run(owner, JSON.stringify(result));
+      db.prepare(`INSERT INTO workspace_access
+      (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state)
+      VALUES ('user',?,'session','/copy',1,0,'active')`).run(owner);
+      await start({ workspace });
+      expect(db.prepare('SELECT state FROM workspace_access WHERE owner_id=?').get(owner)).toEqual({
+        state: 'released',
+      });
+      expect(
+        db
+          .prepare('SELECT state, result_json FROM workbench_operations WHERE operation_id=?')
+          .get(owner),
+      ).toEqual({ state: 'cancelled', result_json: JSON.stringify(result) });
+    } finally {
+      db.close();
+    }
+  },
+);
+
 /** A request with headers fetch() would not send as given (Host). */
 function rawStatus(
   base: string,
@@ -115,6 +149,107 @@ describeTransportContract('HTTP + SSE against the local server', async (agents) 
       };
     },
   };
+});
+
+describe('server plan execution', () => {
+  async function run(definition: CorralDefinition, agents: AgentAdapter) {
+    const server = await start({ agents });
+    const { call } = await browser(server);
+    const record = await saved(server, definition, call);
+    const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
+    const { runId, receipt } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'cmd_plan',
+      corralId: record.corralId,
+      definitionRevision: record.definitionRevision,
+      mode: 'mock',
+    });
+    if (!runId) throw new Error(JSON.stringify(receipt.error));
+    return { transport, runId };
+  }
+
+  it('exports the public run through the authenticated workspace client', async () => {
+    const server = await start();
+    const { call } = await browser(server);
+    const definition = linearCorral(['writer']);
+    definition.input.brief = 'Private user body Authorization: Bearer secret /home/example/private';
+    const row = await saved(server, definition, call);
+    const options = { baseUrl: server.url, fetch: call };
+    const transport = new HttpSseTransport(options);
+    const { runId } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'export_test',
+      corralId: row.corralId,
+      definitionRevision: row.definitionRevision,
+      mode: 'mock',
+    });
+    if (!runId) throw new Error('run required');
+    await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+    const archive = await new WorkspacesApi(options).exportRunArchive(runId);
+    expect(archive).toMatchObject({ formatVersion: 1, visibility: 'public', status: 'succeeded' });
+    expect(JSON.stringify(archive)).not.toMatch(/Private user body|Bearer secret|\/home\/example/);
+    expect((await fetch(`${server.url}/api/v1/runs/${runId}/export`)).ok).toBe(false);
+  });
+
+  it('ends a repeating review loop at its round cap', async () => {
+    const definition = structuredClone(researchTeam) as CorralDefinition;
+    definition.controlEdges = definition.controlEdges.filter((e) => e.sourcePort !== 'exhausted');
+    const { transport, runId } = await run(
+      definition,
+      new ScriptedAgentAdapter({ turns: 1, collaborate: false, review: () => 'revise' }),
+    );
+    const final = await waitForProjection(transport, runId, (p) => p.status !== 'running');
+    expect(final.status).toBe('failed');
+    expect(final.statusReason).toBe('loop_exhausted: review_loop cap_reached');
+    expect(final.loopIterations.review_loop?.map((id) => final.iterations[id]?.outcome)).toEqual([
+      'revise',
+      'cap_reached',
+    ]);
+    expect(final.nodeExecutions.write).toHaveLength(2);
+    expect(final.output).toBeNull();
+  });
+
+  it.each(['all', 'any'] as const)('continues once after an %s Join', async (policy) => {
+    const definition = linearCorral(['split', 'left', 'merge']);
+    const left = definition.nodes.find((node) => node.id === 'left');
+    if (left?.type !== 'agent') throw new Error('expected a left branch');
+    definition.nodes.push(
+      { ...left, id: 'right' },
+      { id: 'join', type: 'join', label: 'Join', policy },
+    );
+    definition.controlEdges = [
+      ...definition.controlEdges.filter((edge) => edge.source !== 'left'),
+      { id: 'fork', source: 'split', sourcePort: 'out', target: 'right', targetPort: 'in' },
+      { id: 'left_join', source: 'left', sourcePort: 'out', target: 'join', targetPort: 'in' },
+      { id: 'right_join', source: 'right', sourcePort: 'out', target: 'join', targetPort: 'in' },
+      { id: 'joined', source: 'join', sourcePort: 'out', target: 'merge', targetPort: 'in' },
+    ];
+    const gate = new Gate();
+    const agents = new ScriptedAgentAdapter({
+      turns: 1,
+      beforeReply: async (_turn, input) => {
+        if (input.nodeId === 'right') await gate.wait();
+      },
+    });
+    const { transport, runId } = await run(definition, agents);
+    try {
+      const halfway = await waitForProjection(transport, runId, (p) =>
+        policy === 'all'
+          ? Object.values(p.executions).some((e) => e.nodeId === 'left' && e.status === 'succeeded')
+          : Boolean(p.nodeExecutions.merge?.length),
+      );
+      expect(halfway.nodeExecutions.right).toHaveLength(1);
+      expect(halfway.nodeExecutions.merge ?? []).toHaveLength(policy === 'all' ? 0 : 1);
+    } finally {
+      gate.open();
+    }
+    const final = await waitForProjection(transport, runId, (p) => p.status !== 'running');
+    expect(final.status).toBe('succeeded');
+    expect(final.nodeExecutions.merge).toHaveLength(1);
+    expect(final.nodeExecutions.right?.map((id) => final.executions[id]?.status)).toEqual([
+      policy === 'all' ? 'succeeded' : 'cancelled',
+    ]);
+  });
 });
 
 describe('project agent library routes', () => {
@@ -1377,7 +1512,7 @@ describe('SSE event stream', () => {
     });
     const stop = replay.subscribe(runId, 0, { onEvent: (event) => received.push(event) });
     try {
-      await expect.poll(() => received.at(-1)?.runSeq).toBe(end);
+      await expect.poll(() => received.at(-1)?.runSeq, { timeout: 5_000 }).toBe(end);
       const patches = received.filter((event) => event.type === 'patch.committed');
       expect(patches).toHaveLength(2);
       expect(patches[1]?.payload.before.prompt).toBe(prompts[0]);
@@ -2068,6 +2203,13 @@ describe('work folders and file changes', () => {
       verdict: 'pass',
       owner: { kind: 'manual', sessionId },
     });
+    // The PR evidence reads these same records: a finished check is this commit's result.
+    const testing = testingSection(
+      { registered: [], runsNewestFirst: recordedRuns(reports), decision: null },
+      reports[0].tree,
+    );
+    expect(testing).toContain('- Exists: passed');
+    expect(testing).toContain('- Fails: failed');
     await json('/projects/default/workspace', 'PATCH', {
       verifyCommands: [
         {

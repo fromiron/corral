@@ -87,6 +87,7 @@ describe('reading the session address (주소와 기억)', () => {
         'atSeq',
         'terminal',
         'review',
+        'brief',
         'scope',
         'runId',
         'file',

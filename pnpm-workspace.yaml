@@ -41,7 +41,6 @@ minimumReleaseAgeExclude:
   - '@earendil-works/pi-schema@1.8.0'
   - '@earendil-works/pi-telemetry@1.8.0'
   - '@earendil-works/pi-tui@1.8.0'
-  - '@langchain/core@1.5.2'
   - '@storybook/addon-a11y@11.0.2'
   - '@storybook/addon-vitest@11.0.2'
   - '@storybook/builder-vite@11.0.2'

@@ -18,7 +18,7 @@ import { useStore } from 'zustand';
 import { useIcon } from '../lib/icon-context.tsx';
 import { useAgentName } from '../run/advisor.ts';
 import type { ModelPrices } from '../run/cost.ts';
-import { useRunDisplay } from '../run/display.tsx';
+import { useRunDisplay, useRunDisplayPast } from '../run/display.tsx';
 import {
   runFlowExecutionIterationId,
   runFlowExecutionLoopId,
@@ -426,6 +426,7 @@ export function ExecutionTree({
   const adviceText = useTranslations('Advice');
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
+  const past = useRunDisplayPast();
   const definition = useStore(session, (s) => s.definition);
   const nameOf = useAgentName(definition);
   const streams = useRunDisplay(session, (s) => s.streams);
@@ -451,6 +452,7 @@ export function ExecutionTree({
     () => new Map(executionIntervals(events).map((row) => [row.executionId, row])),
     [events],
   );
+  const pastAt = past ? events.at(-1)?.recordedAt : undefined;
   const labels = useMemo<Partial<AgentTreeLabels>>(
     () => ({
       // Under its title the bar names the executions once: the eye gets the number alone, a
@@ -659,9 +661,13 @@ export function ExecutionTree({
     // reviews watching, not waiting for an answer (features/advisor.md).
     const watching = executionWatching(execution);
     const readOnly = steers && execution.advisor;
+    const taskName = execution.parentExecutionId
+      ? projection.tasks[execution.taskId]?.label
+      : undefined;
     return {
       id,
       name: labelOf(execution.nodeId),
+      ...(taskName ? { subtitle: taskName } : {}),
       // A team's advisor is its name and the badge; a conversation's advisor is called
       // "advisor" once, by its name alone (features/advisor.md, 보이는 곳).
       ...(execution.advisor
@@ -676,10 +682,14 @@ export function ExecutionTree({
       ...(providerMark(model?.provider) ? { logo: providerMark(model?.provider) } : {}),
       status: executionAgentStatus(execution.status),
       statusLabel: watching ? presenceText('detail.watching') : statusLabel(execution.status),
-      statusLabelProps: { 'data-presence-label': `execution:${id}` },
+      ...(past ? {} : { statusLabelProps: { 'data-presence-label': `execution:${id}` } }),
       ...(task ? { task } : {}),
       ...(interval ? { startedAt: Date.parse(interval.startedAt) } : {}),
-      ...(interval?.finished ? { endedAt: Date.parse(interval.endedAt) } : {}),
+      ...(interval?.finished
+        ? { endedAt: Date.parse(interval.endedAt) }
+        : pastAt
+          ? { endedAt: Date.parse(pastAt) }
+          : {}),
       ...(execution.waitingOn
         ? {
             ask: t(`waiting.${execution.waitingOn.kind}`, {
@@ -709,6 +719,7 @@ export function ExecutionTree({
             streams={streams}
             compact={compact || priorRound}
             watching={watching}
+            nameOf={nameOf}
           />
         </>
       ),
@@ -820,11 +831,13 @@ function ExecutionDetail({
   streams,
   compact,
   watching = false,
+  nameOf,
 }: {
   id: string;
   projection: RunProjection;
   streams: Record<string, StreamText>;
   compact: boolean;
+  nameOf: (nodeId: string) => string;
   /** An advisor between reviews: its state already says it watches, so no wait line. */
   watching?: boolean;
 }) {
@@ -853,8 +866,9 @@ function ExecutionDetail({
             <span key={target}>
               {i > 0 ? ', ' : ''}
               {projection.executions[target] ? (
-                <a href={`#execution-${target}`} className="font-mono underline">
-                  {target}
+                <a href={`#execution-${target}`} title={target} className="underline">
+                  {projection.tasks[projection.executions[target].taskId]?.label ??
+                    nameOf(projection.executions[target].nodeId)}
                 </a>
               ) : (
                 <span className="font-mono">{target}</span>

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const translate = vi.hoisted(() => (key: string) => key);
 const services = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const liveAnswer = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+const search = vi.hoisted(() => ({ current: {} as Record<string, string> }));
 vi.mock('use-intl', () => ({
   useTranslations: () => translate,
   useFormatter: () => ({ dateTime: () => 'local-date' }),
@@ -32,7 +33,7 @@ vi.mock('../../workbench/MeetingEvidence.tsx', () => ({
 vi.mock('../../workbench/ChatView.tsx', () => ({
   useChatDensityRow: () => () => null,
   // The real view hides its timeline while a long header (the widened records) is read.
-  ChatView: ({ items, composer, header, children, expandedHeader, sent }: any) => (
+  ChatView: ({ items, composer, header, children, expandedHeader, sent, tray }: any) => (
     <div data-sent={sent}>
       {header}
       <section data-testid="chat-timeline" hidden={expandedHeader}>
@@ -42,6 +43,7 @@ vi.mock('../../workbench/ChatView.tsx', () => ({
             {item.content}
           </div>
         ))}
+        {tray}
       </section>
       <div data-testid="chat-composer">{composer}</div>
     </div>
@@ -50,6 +52,10 @@ vi.mock('../../workbench/ChatView.tsx', () => ({
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: any) => <a href="#run">{children}</a>,
   useRouter: () => ({ invalidate: async () => {} }),
+  useSearch: () => search.current,
+}));
+vi.mock('../../workbench/session/OriginalDocumentTab.tsx', () => ({
+  OriginalDocumentTab: ({ path }: any) => <p data-testid="original-document">{path}</p>,
 }));
 vi.mock('@corral/react/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@corral/react/components')>()),
@@ -68,7 +74,7 @@ const { writeComposerDraft } = await import('../../workbench/sessionDraft.ts');
 const { preferences } = await import('../../workbench/preferences.ts');
 const { TopbarSlotContext } = await import('../../workbench/TopbarSlot.tsx');
 const { registeredCommands } = await import('../../commandRegistry.ts');
-const { meetingDecisionEdits } = await import('../../workbench/MeetingDecisions.tsx');
+const { meetingDecisionEdits } = await import('./board/decisionDraft.ts');
 
 const config = {
   version: 1 as const,
@@ -159,6 +165,15 @@ const minutesWithCandidate = {
   },
 };
 
+const boardOf = (cards: Record<string, unknown>[]) =>
+  ({
+    cards: cards.map((card) => ({ sourceRefs: [], ...card })),
+    alternativeGroups: [],
+    challenges: [],
+    cardDispositions: [],
+    commands: [],
+  }) as unknown as NonNullable<MeetingView['board']>;
+
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -166,6 +181,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   preferences.setState({ chatDensity: 'basic', sendKey: 'enter' });
   liveAnswer.current = {};
+  search.current = {};
   localStorage.clear();
   meetingDecisionEdits.setState({}, true);
 });
@@ -173,7 +189,11 @@ afterEach(async () => {
 async function mount(
   current: MeetingView,
   sessionChange: Partial<WorkSession> = {},
-  { narrow = false, compact = false }: { narrow?: boolean; compact?: boolean } = {},
+  {
+    narrow = false,
+    compact = false,
+    extra = {},
+  }: { narrow?: boolean; compact?: boolean; extra?: Record<string, unknown> } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   // Under 1024px the records open as a drawer over the conversation; `resize` crosses it.
@@ -215,6 +235,7 @@ async function mount(
     sendQueued: vi.fn(async () => ({ ok: true, outcome: 'started' })),
     dropQueued: vi.fn(async () => ({ ok: true, outcome: 'updated' })),
     editQueued: vi.fn(async () => ({ ok: true, outcome: 'updated' })),
+    board: undefined as undefined | ((...args: any[]) => Promise<unknown>),
   };
   services.current = {
     meetings,
@@ -224,6 +245,7 @@ async function mount(
       getSession: vi.fn(async () => ({ revision: current.revision })),
       updateSession: vi.fn(async () => ({ ok: true })),
     },
+    ...extra,
   };
   // The page's toolbar portals into the top bar, which sits beside the page.
   const container = document.createElement('div');
@@ -293,13 +315,13 @@ async function mount(
     });
     return event.defaultPrevented;
   };
-  /** Opens the composer's add menu and chooses Attach evidence. */
+  /** Opens the composer's add menu and chooses Attach result. */
   const openEvidence = async () => {
     await act(async () => button('attachmentActions')?.click());
     let item: HTMLElement | undefined;
     await vi.waitFor(() => {
       item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (entry) => entry.getAttribute('aria-label') === 'evidence',
+        (entry) => entry.getAttribute('aria-label') === 'evidenceResults',
       );
       expect(item).toBeDefined();
     });
@@ -657,6 +679,63 @@ it('starts with a compact composer; evidence is attached from its add menu and s
   expect(chosen()).toBeNull();
 });
 
+it('the add menu attaches images, files and a result each in one step, and images go with the message', async () => {
+  const image = {
+    kind: 'image_attachment' as const,
+    imageId: 'image_screen',
+    name: 'screen.png',
+    mime: 'image/png' as const,
+    bytes: 3,
+    sha256: 'a'.repeat(64),
+    width: 1,
+    height: 1,
+  };
+  writeComposerDraft('session_1', {
+    text: '',
+    intent: null,
+    target: null,
+    targetLabel: null,
+    references: [],
+    images: [image],
+  });
+  const f = await mount(view(), {}, { extra: { mode: 'server', workspaces: {} } });
+  const picked = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+  cleanups.push(async () => picked.mockRestore());
+  const menuItem = async (label: string) => {
+    if (!document.body.querySelector('[role="menuitem"]'))
+      await act(async () => f.button('attachmentActions')?.click());
+    let found: HTMLElement | undefined;
+    await vi.waitFor(() => {
+      const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      expect(items.map((item) => item.getAttribute('aria-label') ?? item.textContent)).toEqual([
+        'attachImages',
+        'attachText',
+        'evidenceResults',
+      ]);
+      found = items.find((item) => (item.getAttribute('aria-label') ?? item.textContent) === label);
+    });
+    await act(async () => found?.click());
+  };
+  await menuItem('attachText');
+  expect(picked).toHaveBeenCalledOnce();
+  expect((picked.mock.contexts[0] as HTMLInputElement).accept).toContain('.pdf');
+  await menuItem('attachImages');
+  expect(picked).toHaveBeenCalledTimes(2);
+  expect((picked.mock.contexts[1] as HTMLInputElement).accept).toContain('image/gif');
+  await f.openEvidence();
+  expect(f.button('attachEvidence')).toBeDefined();
+  await act(async () => f.button('attachEvidence')?.click());
+  await f.type('What is on this screen?');
+  await act(async () => f.button('send')?.click());
+  expect(f.meetings.send).toHaveBeenLastCalledWith(
+    'session_1',
+    expect.objectContaining({
+      images: [image],
+      attachments: [expect.objectContaining({ name: 'brief.txt' })],
+    }),
+  );
+});
+
 it('names the reviewed minutes once, where the secretary posted them, and not in the composer', async () => {
   const f = await mount(
     view({
@@ -802,6 +881,7 @@ it('parsed secretary minutes open the records panel instead of displaying their 
           },
         },
       ],
+      board: boardOf([{ cardId: 'card_issue', kind: 'issue', text: 'Meeting issue' }]),
     }),
   );
   expect(f.container.querySelector('article[aria-label="secretary"]')?.textContent).not.toContain(
@@ -1197,17 +1277,96 @@ it('the records panel opens and closes from the toolbar, keeping the draft, and 
   expect(f.container.querySelector('textarea')?.value).toBe('Unsent while reading');
 });
 
-it('the records open on the minutes, without a helper sentence, and print a candidate’s goal once', async () => {
-  const f = await mount(view({ minutes: [minutesWithCandidate] }));
+it('the records open on the decision gate, without a helper sentence, and print a candidate’s goal once', async () => {
+  const f = await mount(
+    view({
+      minutes: [minutesWithCandidate],
+      board: boardOf([
+        { cardId: 'card_issue', kind: 'issue', text: 'Whether to ship' },
+        { cardId: 'card_candidate', kind: 'candidate', text: 'Ship the change' },
+      ]),
+    }),
+  );
   await act(async () => f.button('records')?.click());
   const panel = must(records(), 'the records');
   expect(panel.textContent).not.toContain('candidateHint');
   expect(panel.textContent?.split('Ship the change')).toHaveLength(2);
-  // The panel title names the records; each minutes keeps its time, not a second title.
-  const minutes = must(panel.querySelector('article[aria-label="minutes"]'), 'the minutes');
-  expect(minutes.querySelector('h3')).toBeNull();
-  expect(minutes.querySelector('time')).not.toBeNull();
+  // The gate comes first: the one thing closest to a handoff, before the board's lanes.
+  const gate = must(panel.querySelector('[data-decision-gate]'), 'the gate');
+  expect(gate.getAttribute('data-decision-gate')).toBe('candidates');
+  expect(gate.querySelector('h3')?.textContent).toBe('Ship the change');
+  const board = must(panel.querySelector('[data-meeting-board]'), 'the board');
+  expect(gate.compareDocumentPosition(board) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(panel.querySelector('[aria-label="aboutDecisions"]')).toBeNull();
+});
+
+it('the board shows tabs beside the conversation and side-by-side lanes when widened', async () => {
+  const f = await mount(
+    view({ board: boardOf([{ cardId: 'card_fact', kind: 'unverified', text: 'Load unknown' }]) }),
+  );
+  await act(async () => f.button('records')?.click());
+  const board = () => records()?.querySelector<HTMLElement>('[data-meeting-board]');
+  expect(board()?.dataset.meetingBoard).toBe('tabs');
+  expect(board()?.querySelectorAll('[role="tab"]')).toHaveLength(3);
+  await act(async () => f.button('expandRecords')?.click());
+  expect(board()?.dataset.meetingBoard).toBe('lanes');
+  expect(board()?.querySelector('[role="tab"]')).toBeNull();
+  expect(board()?.querySelectorAll('[data-board-lane]')).toHaveLength(3);
+});
+
+it('the live widget counts the board above the composer and opens the records on the lane pressed', async () => {
+  const f = await mount(
+    view({
+      board: boardOf([
+        { cardId: 'card_dissent', kind: 'dissent', text: 'Too early' },
+        { cardId: 'card_fact', kind: 'unverified', text: 'Load unknown' },
+      ]),
+    }),
+  );
+  const pulse = () => document.body.querySelector<HTMLElement>('[data-board-pulse]');
+  const lanes = () =>
+    [...(pulse()?.querySelectorAll<HTMLElement>('[data-pulse-lane]') ?? [])].map(
+      (chip) =>
+        `${chip.dataset.pulseLane}:${chip.querySelector('[data-pulse-fresh]') ? 'new' : 'seen'}`,
+    );
+  expect(timeline()?.contains(pulse())).toBe(true);
+  expect(lanes()).toEqual(['decide:new', 'verify:new']);
+  expect(records()).toBeNull();
+  await act(async () => pulse()?.querySelector<HTMLElement>('[data-pulse-lane="verify"]')?.click());
+  expect(records()?.hidden).toBe(false);
+  // The board is the widget's larger form: while it is open the widget steps aside.
+  expect(pulse()).toBeNull();
+  const selected = records()?.querySelector('[role="tab"][aria-selected="true"]');
+  expect(selected?.textContent).toContain('lanes.verify');
+  expect(document.activeElement).toBe(records()?.querySelector('[data-board-card="card_fact"]'));
+  // What was on the board when it closed is no longer new.
+  await act(async () => f.button('closeRecords')?.click());
+  expect(lanes()).toEqual(['decide:seen', 'verify:seen']);
+});
+
+it('the meeting is read again while the secretary takes its notes, though no answer is running', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const reading = view({
+    liveNotes: { available: true, paused: false, readingRoundId: 'round_1', readings: [] },
+  });
+  const f = await mount(reading);
+  expect(f.meetings.view).toHaveBeenCalledTimes(1);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(f.meetings.view).toHaveBeenCalledTimes(2);
+  f.meetings.view.mockResolvedValue(
+    view({
+      liveNotes: {
+        available: true,
+        paused: false,
+        readingRoundId: null,
+        readings: [{ roundId: 'round_1', createdAt: 'x', cardIds: [], error: null }],
+      },
+    }),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  const settled = f.meetings.view.mock.calls.length;
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(f.meetings.view).toHaveBeenCalledTimes(settled);
 });
 
 it('closing the side records panel returns focus to the toolbar’s records toggle', async () => {
@@ -1713,4 +1872,158 @@ it('an earlier version’s waiting message stands in the conversation’s queue 
   expect(idle.container.textContent).not.toContain('queuedIdle');
   await act(async () => idle.button('sendQueued')?.click());
   expect(idle.meetings.sendQueued).toHaveBeenCalledWith('session_1');
+});
+
+it('a blind round keeps answers sealed until all settle, then shows them together marked Blind', async () => {
+  const blindRound = (answers: ReturnType<typeof answer>[]) =>
+    view({ rounds: [{ ...firstRound(), blind: true, answers }] });
+  await mount(blindRound([answer('p1', 'answered'), answer('p2', 'running')]));
+  expect(document.querySelector('[data-chat-item="round_1:p1"]')).toBeNull();
+  expect(document.querySelector('[data-chat-item="round_1:p2"]')).toBeNull();
+  expect(timeline()?.textContent).not.toContain('p1 says yes');
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  await mount(blindRound([answer('p1', 'answered'), answer('p2', 'answered')]));
+  for (const id of ['round_1:p1', 'round_1:p2'])
+    expect(document.querySelector(`[data-chat-item="${id}"]`)?.textContent).toContain('blind');
+});
+
+it('an answer lists the files it read; paths open only from a trusted folder', async () => {
+  const reading = view({
+    rounds: [
+      {
+        ...firstRound(),
+        answers: [{ ...answer('p1', 'answered'), readFiles: ['src/a.ts', 'docs/b.md'] }],
+      },
+    ],
+  });
+  await mount(reading);
+  const chip = document.querySelector<HTMLDetailsElement>('details[data-read-files]');
+  expect(chip?.open).toBe(false);
+  expect(chip?.querySelector('summary')?.textContent).toBe('readFiles');
+  expect(chip?.textContent).toContain('src/a.ts');
+  expect(chip?.querySelector('[data-read-path]')).toBeNull();
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  await mount(
+    reading,
+    {},
+    {
+      extra: {
+        mode: 'server',
+        workspaces: {
+          binding: vi.fn(async () => ({ trusted: true, missing: false, isGit: true })),
+          worktree: vi.fn(async () => null),
+        },
+      },
+    },
+  );
+  const path = await vi.waitFor(() =>
+    must(document.querySelector<HTMLElement>('[data-read-path="docs/b.md"]'), 'the path button'),
+  );
+  await act(async () => path.click());
+  expect(document.querySelector('[data-testid="original-document"]')?.textContent).toBe(
+    'docs/b.md',
+  );
+});
+
+it('a running answer says which file it read last, in the shimmer that stops for reduced motion', async () => {
+  liveAnswer.current = {
+    projection: { toolCalls: { call_1: { name: 'read_file', readPath: 'src/main.ts' } } },
+  };
+  await mount(
+    view({ rounds: [{ ...firstRound(), active: true, answers: [answer('p1', 'running')] }] }),
+  );
+  const line = document.querySelector('[data-reading]');
+  expect(line?.textContent).toBe('reading');
+  expect(line?.classList.contains('shimmer-text')).toBe(true);
+});
+
+it('pins words selected in an answer to the board', async () => {
+  const f = await mount(view());
+  const board = vi.fn(async () => ({ ok: true, outcome: 'updated' }));
+  f.meetings.board = board;
+  await f.hide();
+  await f.show();
+  const text = must(
+    [...document.querySelectorAll('[data-chat-item="round_1:p1"] p')].find(
+      (node) => node.textContent === 'p1 says yes',
+    ),
+    'the answer text',
+  );
+  const range = document.createRange();
+  range.setStart(must(text.firstChild, 'the text node'), 3);
+  range.setEnd(must(text.firstChild, 'the text node'), 11);
+  window.getSelection()?.removeAllRanges();
+  window.getSelection()?.addRange(range);
+  await act(async () =>
+    document
+      .querySelector<HTMLElement>('[data-chat-item="round_1:p1"] [data-pin-passage]')
+      ?.click(),
+  );
+  expect(board).toHaveBeenCalledWith(
+    'session_1',
+    expect.objectContaining({
+      expectedRevision: 2,
+      action: {
+        kind: 'pin_passage',
+        source: { roundId: 'round_1', participantId: 'p1' },
+        text: 'says yes',
+      },
+    }),
+  );
+});
+
+it('a link to a board card opens the records and focuses that card', async () => {
+  search.current = { card: 'card_ship' };
+  await mount(
+    view({
+      minutes: [minutesWithCandidate],
+      board: {
+        cards: [{ cardId: 'card_ship', kind: 'issue', text: 'Whether to ship', sourceRefs: [] }],
+        alternativeGroups: [],
+        challenges: [],
+        cardDispositions: [],
+        commands: [],
+      },
+    }),
+  );
+  expect(records()).not.toBeNull();
+  expect(document.activeElement?.getAttribute('data-board-card')).toBe('card_ship');
+});
+
+it('a blind round goes to every participant: the chips lock, saying why, and the send is marked blind', async () => {
+  const f = await mount(view());
+  await f.chooseRecipient('Builder');
+  const toggle = must(f.button('blindRound'), 'the blind round toggle');
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  expect(f.chosen()).toBe('Architect, Builder');
+  for (const chip of f.recipients()?.querySelectorAll('button[data-recipient]') ?? [])
+    expect((chip as HTMLButtonElement).disabled).toBe(true);
+  expect(f.recipients()?.getAttribute('aria-label')).toContain('blindLocked');
+  await f.type('Each of you, alone: ship it?');
+  await act(async () => f.button('send')?.click());
+  const request = f.meetings.send.mock.calls[0]?.[1];
+  expect(request).toMatchObject({ kind: 'message', blind: true });
+  expect(request).not.toHaveProperty('mentions');
+});
+
+it('while a blind round runs, the bar counts the answers and the live region speaks only its start', async () => {
+  const f = await mount(
+    view({
+      rounds: [
+        {
+          ...firstRound(),
+          blind: true,
+          active: true,
+          answers: [answer('p1', 'answered'), answer('p2', 'running')],
+        },
+      ],
+    }),
+  );
+  const bar = must(f.container.querySelector<HTMLElement>('[data-testid="activity-bar"]'), 'bar');
+  expect(bar.dataset.line).toBe('blind');
+  expect(bar.textContent).toContain('blindProgress');
+  expect(bar.querySelector('[role="status"].sr-only')?.textContent).toBe('blindStarted');
+  expect(f.button('summarise')?.hasAttribute('disabled')).toBe(true);
 });

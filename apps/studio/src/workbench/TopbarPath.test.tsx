@@ -72,9 +72,9 @@ async function render(props: Partial<ComponentProps<typeof TopbarPath>>) {
 it.each([
   ['/inbox', 'Needs you'],
   ['/library/teams', 'Library'],
-  ['/schedules', 'Automation'],
-  ['/preview/pr-review', 'Feature previews'],
   ['/projects', 'All projects'],
+  ['/replay', 'Replay'],
+  ['/review/session_1', 'Brief'],
 ])(
   'starts the path on %s with the page name instead of the project placeholder',
   async (pathname, name) => {

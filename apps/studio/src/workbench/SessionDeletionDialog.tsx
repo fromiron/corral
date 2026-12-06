@@ -138,13 +138,6 @@ export function SessionDeletionDialog({
             {summary.inputImages ? (
               <li>{t('deleteInputImages', { count: summary.inputImages })}</li>
             ) : null}
-            <li>
-              {summary.schedules.length
-                ? t('deleteSchedules', {
-                    titles: summary.schedules.map((item) => item.title).join(', '),
-                  })
-                : t('deleteNoSchedules')}
-            </li>
             <li>{t('deleteHandoffs', { count: summary.handoffs.length })}</li>
             {summary.checkpoints ? (
               <li>{t('deleteCheckpoints', { count: summary.checkpoints })}</li>

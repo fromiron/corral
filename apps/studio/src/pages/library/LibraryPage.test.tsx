@@ -325,10 +325,10 @@ it.each(LIBRARY_VIEWS)('frames the %s view with the library title and its tab', 
   );
   const tabs = [...container.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')];
   const name = (tab: HTMLElement) => tab.querySelector('span > span:last-child')?.textContent;
-  expect(tabs.map(name)).toEqual(['Corrals', 'Agents', 'Skills', 'Templates', 'Resources']);
+  expect(tabs.map(name)).toEqual(['Crews', 'Agents', 'Skills', 'Templates', 'Resources']);
   expect(
     name(tabs.find((tab) => tab.getAttribute('aria-selected') === 'true') as HTMLElement),
-  ).toBe(view === 'teams' ? 'Corrals' : view[0]?.toUpperCase() + view.slice(1));
+  ).toBe(view === 'teams' ? 'Crews' : view[0]?.toUpperCase() + view.slice(1));
   if (view === 'skills') {
     expect(container.querySelector('table')?.textContent).toContain('Code review');
     expect(byText(container, 'button', 'Create skill')).toBeTruthy();
@@ -366,7 +366,7 @@ it('opens an unsaved new team in the filtered project without changing the list'
   const { container, router } = await render('/library/teams?project=project_1');
   expect(container.textContent).toContain('Alpha reviewers');
   expect(container.textContent).not.toContain('Beta writers');
-  const create = byText(container, 'a', 'New Corral');
+  const create = byText(container, 'a', 'New Crew');
   expect(create).toBeTruthy();
   await act(async () => create?.click());
   await settle();
@@ -412,7 +412,7 @@ it('opens a team detail with a conversation, the editor and a duplicate', async 
   const { container, router } = await render('/library/teams?project=project_1');
   const name = byText(container, 'button', 'Alpha reviewers');
   await act(async () => name?.click());
-  const detail = container.querySelector<HTMLElement>('[aria-label="Corral details"]');
+  const detail = container.querySelector<HTMLElement>('[aria-label="Crew details"]');
   expect(detail).toBeTruthy();
   expect(detail?.querySelector(`a[href="/corrals/${id}/edit"]`)?.textContent).toBe('Edit');
   const duplicate = byText(detail as HTMLElement, 'button', 'Duplicate');
@@ -420,11 +420,11 @@ it('opens a team detail with a conversation, the editor and a duplicate', async 
   await settle();
   expect((await repository.list()).map((item) => item.name)).toContain('Alpha reviewers copy');
   // The copy is shown next; the original is one click away.
-  expect(container.querySelector('[aria-label="Corral details"] h2')?.textContent).toContain(
+  expect(container.querySelector('[aria-label="Crew details"] h2')?.textContent).toContain(
     'Alpha reviewers copy',
   );
   await act(async () => byText(container, 'button', 'Alpha reviewers')?.click());
-  const start = byText(container, 'button', 'New conversation with this Corral');
+  const start = byText(container, 'button', 'New conversation with this Crew');
   await act(async () => start?.click());
   await settle();
   expect(router.state.location.pathname).toMatch(/^\/sessions\/session_1$/);
@@ -441,7 +441,7 @@ it('moves a team from its Move to… button and menu of projects, beside Edit an
   Element.prototype.getAnimations ??= () => [];
   const id = await team(repository, 'Alpha reviewers', 'project_1');
   const { container } = await render('/library/teams?project=project_1');
-  const detail = container.querySelector<HTMLElement>('[aria-label="Corral details"]');
+  const detail = container.querySelector<HTMLElement>('[aria-label="Crew details"]');
   // A button like Edit and Duplicate, never a select showing its placeholder.
   expect(detail?.querySelector('[data-slot="select-trigger"]')).toBeNull();
   expect(detail?.textContent).not.toContain('Select…');
@@ -639,24 +639,24 @@ it('lists only the groups that have items or failed, and keeps the others one cl
   expect(settingsItemOf(router.state.location.state)).toBeUndefined();
 });
 
-it('puts New Corral inside the empty box and Import at the end of the tab row, with no button to the templates', async () => {
+it('puts New Crew inside the empty box and Import at the end of the tab row, with no button to the templates', async () => {
   const { container } = await render('/library/teams?project=project_1');
   const panel = container.querySelector<HTMLElement>('[role="tabpanel"]') as HTMLElement;
   const state = panel.querySelector<HTMLElement>('[data-slot="empty-state"]') as HTMLElement;
   expect(panel.querySelectorAll('.border-dashed')).toHaveLength(1);
   // No pointer to templates "below": they are on their own tab.
   expect(panel.textContent).not.toMatch(/below/i);
-  expect(byText(state, 'a', 'New Corral')?.getAttribute('href')).toBe(
+  expect(byText(state, 'a', 'New Crew')?.getAttribute('href')).toBe(
     '/corrals/new/edit?project=project_1',
   );
   // The box holds the panel's one action, and nothing stands under the box.
   expect([...panel.querySelectorAll('button, a')].map((item) => item.textContent)).toEqual([
-    'New Corral',
+    'New Crew',
   ]);
   expect(panel.querySelectorAll('input[type="file"]')).toHaveLength(0);
   // The storage note is not a sentence under the list.
   expect(panel.textContent).not.toContain('saved in this app data folder');
-  // Import stands where it does beside a list of teams, on the tab row, and New Corral is on
+  // Import stands where it does beside a list of teams, on the tab row, and New Crew is on
   // screen once.
   const importJson = byText(container, 'button', 'Import JSON') as HTMLElement;
   let row = container.querySelector<HTMLElement>('[role="tablist"]')?.parentElement;
@@ -670,7 +670,7 @@ it('puts New Corral inside the empty box and Import at the end of the tab row, w
 // The empty Corral list keeps to its one title line and its one action; no second line explains
 // or urges.
 it.each(['en', 'ko'] as const)(
-  'heads an empty Corral list with its title and New Corral alone, no line under it (%s)',
+  'heads an empty Crew list with its title and New Crew alone, no line under it (%s)',
   async (locale) => {
     const text = locale === 'ko' ? ko : messages;
     const { container } = await render('/library/teams?project=project_1', undefined, locale);
@@ -682,7 +682,7 @@ it.each(['en', 'ko'] as const)(
   },
 );
 
-it('shows the eleven templates in order, each with a picture of its team, and marks the ones that change nothing', async () => {
+it('shows the twelve templates in order, each with a picture of its team, and marks the ones that change nothing', async () => {
   const { container } = await render('/library/templates?project=project_1');
   const cards = [...container.querySelectorAll<HTMLElement>('[data-library-view] article')];
   const title = (card: HTMLElement) =>
@@ -694,6 +694,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
     'Bug fix',
     'Refactoring',
     'Performance',
+    'Build and break',
     'Adversarial review',
     'Technical decision',
     'Code investigation',
@@ -727,6 +728,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
     ['Cause investigation', loop('Fix', 'Verification')],
     ['Behavior pin', loop('Restructuring', 'Verification')],
     ['Baseline', loop('Improvement', 'Re-measurement')],
+    [{ loop: 'Repeats up to 3 rounds', steps: ['Build', 'Break', 'Verdict'] }],
     ['Scope', { 'At the same time': ['Challenge A', 'Challenge B'] }, 'Verdict'],
     ['Framing', { 'At the same time': ['Option A research', 'Option B research'] }, 'Decision'],
     ['Scope', { 'At the same time': ['Trace', 'History'] }, 'Writing'],
@@ -736,7 +738,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
   // The rounds are on the loop for the eye too; a role's name is in its card once.
   expect(cards[2]?.querySelector('[data-shape="loop"] > [aria-hidden]')?.textContent).toBe('2');
   expect(cards[2]?.textContent?.split('Implementation')).toHaveLength(2);
-  expect(cards[9]?.textContent?.split('Research Helper')).toHaveLength(2);
+  expect(cards[10]?.textContent?.split('Research Helper')).toHaveLength(2);
   const readOnly = (card: HTMLElement) =>
     [...card.querySelectorAll('[data-slot="card-action"]')].some(
       (mark) => mark.textContent === 'Read-only',
@@ -745,6 +747,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
   // nothing; the adversarial review and the code investigation run commands.
   expect(cards.map(readOnly)).toEqual([
     true,
+    false,
     false,
     false,
     false,
@@ -764,6 +767,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
     'bug-fix',
     'refactor',
     'performance',
+    'build-and-break',
     'adversarial-review',
     'tech-decision',
     'code-investigation',
@@ -785,7 +789,7 @@ it('shows the eleven templates in order, each with a picture of its team, and ma
     cards.map((card, index) => {
       const name = title(card);
       const edit = ['Edit a copy', `Edit a copy of ${name}`];
-      return index === 10 ? [edit] : [['New conversation', `New conversation with ${name}`], edit];
+      return index === 11 ? [edit] : [['New conversation', `New conversation with ${name}`], edit];
     }),
   );
   // Neither is the screen's primary button: tertiary, then ghost.
@@ -845,12 +849,14 @@ it('names every template’s roles in Korean on a Korean screen', async () => {
     ].map((step) => step.textContent);
   expect(roles(cards[0] as HTMLElement)).toEqual(['에이전트 1']);
   expect(roles(cards[2] as HTMLElement)).toEqual(['설계', '구현', '검증']);
-  expect(roles(cards[6] as HTMLElement)).toEqual(['범위 정리', '반증 A', '반증 B', '심사']);
-  expect(roles(cards[9] as HTMLElement)).toEqual(['조사자', '조사 보조', '작성자', '검토자']);
+  expect(roles(cards[6] as HTMLElement)).toEqual(['구현', '반증', '판정']);
+  expect(roles(cards[7] as HTMLElement)).toEqual(['범위 정리', '반증 A', '반증 B', '심사']);
+  expect(roles(cards[10] as HTMLElement)).toEqual(['조사자', '조사 보조', '작성자', '검토자']);
   // The picture's own names are Korean too.
   expect(cards[2]?.querySelector('ol[aria-label="최대 2회 반복"]')).not.toBeNull();
-  expect(cards[6]?.querySelector('ul[aria-label="동시에"]')).not.toBeNull();
-  expect(cards[9]?.querySelector('ul[aria-label="불러 쓰는 역할"]')).not.toBeNull();
+  expect(cards[6]?.querySelector('ol[aria-label="최대 3회 반복"]')).not.toBeNull();
+  expect(cards[7]?.querySelector('ul[aria-label="동시에"]')).not.toBeNull();
+  expect(cards[10]?.querySelector('ul[aria-label="불러 쓰는 역할"]')).not.toBeNull();
   for (const card of cards)
     for (const step of roles(card))
       expect([step, /[A-Za-z]{2,}/.test(step ?? '')]).toEqual([step, false]);
@@ -898,13 +904,13 @@ it("counts the project's teams on the Teams tab and names the list nowhere else"
   const { container } = await render('/library/teams?project=project_1');
   const tabs = [...container.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')];
   const name = (tab: HTMLElement) => tab.querySelector('span > span:last-child')?.textContent;
-  expect(tabs.map(name)).toEqual(['Corrals 2', 'Agents', 'Skills', 'Templates', 'Resources']);
+  expect(tabs.map(name)).toEqual(['Crews 2', 'Agents', 'Skills', 'Templates', 'Resources']);
   const panel = container.querySelector<HTMLElement>('[role="tabpanel"]') as HTMLElement;
   expect(panel.textContent).not.toContain(messages.Library.teams.list);
   expect(panel.querySelector('h2:not(section h2)')).toBeNull();
   // Where teams are kept stays one click away, with the list's actions at the end of the tab row.
-  const storage = container.querySelector('button[aria-label="Where Corrals are saved"]');
-  const create = byText(container, 'a', 'New Corral');
+  const storage = container.querySelector('button[aria-label="Where Crews are saved"]');
+  const create = byText(container, 'a', 'New Crew');
   expect(storage).not.toBeNull();
   expect(storage?.parentElement?.parentElement?.contains(create ?? null)).toBe(true);
   expect(panel.contains(storage)).toBe(false);
@@ -913,7 +919,7 @@ it("counts the project's teams on the Teams tab and names the list nowhere else"
 it("heads the chosen team's detail with its name and leaves the row's details to the row", async () => {
   await team(repository, 'Alpha reviewers', 'project_1');
   const { container } = await render('/library/teams?project=project_1');
-  const detail = container.querySelector<HTMLElement>('section[aria-label="Corral details"]');
+  const detail = container.querySelector<HTMLElement>('section[aria-label="Crew details"]');
   expect(detail?.querySelector('h2')?.textContent).toContain('Alpha reviewers');
   const row = container.querySelector('tbody tr');
   expect(row?.textContent).toContain('Version 1');
@@ -976,7 +982,7 @@ const described = (element: Element | null | undefined) =>
 // glossary.md, "Terms with an explanation": the Corral tab's tooltip explains the term; its name, its
 // selection and the other tabs stay as they were, and the screen has no Corral icon.
 it.each(['en', 'ko'] as const)(
-  'explains Corral in the tooltip of the Corral tab only (%s)',
+  'explains Crew in the tooltip of the Crew tab only (%s)',
   async (locale) => {
     const text = locale === 'ko' ? ko : messages;
     await team(repository, 'Alpha writers', 'project_1');

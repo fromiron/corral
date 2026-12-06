@@ -42,8 +42,15 @@ vi.mock('../pages/Workbench.tsx', () => ({
 }));
 vi.mock('../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children, ...props }: { children?: ReactNode; 'aria-label'?: string }) => (
-    <a href="#link" aria-label={props['aria-label']}>
+  Link: ({
+    children,
+    ...props
+  }: {
+    children?: ReactNode;
+    'aria-label'?: string;
+    search?: Record<string, unknown>;
+  }) => (
+    <a href="#link" aria-label={props['aria-label']} data-search={JSON.stringify(props.search)}>
       {children}
     </a>
   ),
@@ -1394,4 +1401,142 @@ it('the log names the lead’s failure by its execution while the run goes on', 
   const label = team?.querySelector('[data-presence-label]');
   expect(label?.getAttribute('data-presence-label')).toBe('execution:lead');
   expect(f.container.querySelectorAll('[data-presence-label="execution:lead"]')).toHaveLength(1);
+});
+
+// docs/specs/features/delegation-view.md 위임 줄: under the head line, one line a delegated task.
+const delegated = (
+  projection: RunProjection,
+  executionId: string,
+  nodeId: string,
+  patch: Partial<ExecutionView> & { label?: string } = {},
+) => {
+  const { label, ...change } = patch;
+  projection.executions[executionId] = execution(executionId, {
+    nodeId,
+    parentExecutionId: 'lead',
+    depth: 1,
+    ...change,
+  });
+  projection.executionOrder.push(executionId);
+  const taskId = projection.executions[executionId]?.taskId ?? `task_${executionId}`;
+  projection.tasks[taskId] = {
+    taskId,
+    nodeId,
+    roleId: nodeId,
+    contract: 'notes',
+    status: 'in_progress',
+    activeExecutionId: executionId,
+    attemptCount: 1,
+    submittedArtifactVersionIds: [],
+    ...(label ? { label } : {}),
+  };
+  return projection;
+};
+const delegationLines = (container: HTMLElement) => [
+  ...container.querySelectorAll<HTMLElement>('[data-chat-part^="delegation:"]'),
+];
+const lineName = (giver: string, receiver: string, task: string | null, state: string) =>
+  [
+    task === null ? receiver : `${receiver}: ${task}`,
+    messages.Turn.delegatedBy.replace('{giver}', giver),
+    state,
+  ].join(' · ');
+
+it('shows a line a delegated task under the head, in order, with the mark, the role and the task name', async () => {
+  const projection = running();
+  delegated(projection, 'd1', 'Helper', { label: 'Sources for part 1' });
+  delegated(projection, 'd2', 'Helper', { label: 'Sources for part 2', status: 'queued' });
+  const f = await show(projection);
+  expect(parts(f.container)).toEqual([
+    'head',
+    'delegation:task_d1',
+    'delegation:task_d2',
+    'body',
+    'tail',
+  ]);
+  const lines = delegationLines(f.container);
+  for (const [line, id, label, state] of [
+    [lines[0], 'd1', 'Sources for part 1', messages.Presence.state.working],
+    [lines[1], 'd2', 'Sources for part 2', messages.Presence.state.starting],
+  ] as const) {
+    expect(line?.textContent).toBe(`Helper ${label}`);
+    expect(line?.querySelector('[data-presence]')).not.toBeNull();
+    // The state is the mark's: no status words, so each state is said once on the screen.
+    expect(line?.querySelector('[data-presence-label]')).toBeNull();
+    const link = line?.querySelector('a');
+    expect(link?.getAttribute('aria-label')).toBe(lineName('writer', 'Helper', label, state));
+    expect(JSON.parse(link?.dataset.search ?? '{}')).toMatchObject({
+      panel: 'run',
+      run: RUN,
+      execution: id,
+    });
+  }
+  // The wait no longer names the role at work: the lines say who works.
+  const pending = f.container.querySelector('[data-testid="reply-pending"]');
+  expect(pending?.textContent ?? '').not.toContain('Helper');
+});
+
+it('keeps five lines and one more for the rest on a folded finished turn read without its events', async () => {
+  const projection = answered(running());
+  projection.executionOrder = ['lead'];
+  for (const no of [1, 2, 3, 4, 5, 6])
+    delegated(projection, `d${no}`, 'Helper', {
+      status: 'succeeded',
+      ...(no === 3 ? {} : { label: `Part ${no}` }),
+    });
+  const f = await show(projection);
+  await f.draw(false);
+  const lines = delegationLines(f.container);
+  expect(lines.map((line) => line.dataset.chatPart)).toEqual(
+    [1, 2, 3, 4, 5].map((no) => `delegation:task_d${no}`),
+  );
+  // A task with no recorded name: the mark and the role, nothing made up.
+  expect(lines[2]?.textContent).toBe('Helper');
+  expect(lines[2]?.querySelector('a')?.getAttribute('aria-label')).toBe(
+    lineName('writer', 'Helper', null, messages.Presence.state.succeeded),
+  );
+  const more = part(f.container, 'delegation-more');
+  expect(more?.textContent).toBe(messages.Turn.delegationsMore.replace('{count}', '1'));
+  expect(JSON.parse(more?.querySelector('a')?.dataset.search ?? '{}')).toMatchObject({
+    panel: 'run',
+    run: RUN,
+  });
+  expect(parts(f.container).slice(-2)).toEqual(['body', 'tail']);
+  await act(async () => toggle(f.container)?.click());
+  for (const no of [1, 2, 3, 4, 5, 6])
+    expect(f.container.querySelectorAll(`[data-presence-label="execution:d${no}"]`)).toHaveLength(
+      1,
+    );
+});
+
+it('names who gave the task when the receiving role passed it on', async () => {
+  const projection = running();
+  delegated(projection, 'd1', 'Helper', { label: 'Find sources', status: 'waiting_children' });
+  delegated(projection, 'd2', 'Researcher', {
+    label: 'Read the paper',
+    parentExecutionId: 'd1',
+    depth: 2,
+  });
+  const f = await show(projection);
+  const [first, second] = delegationLines(f.container);
+  expect(first?.textContent).toBe('Helper Find sources');
+  expect(second?.textContent).toBe('Helper → Researcher Read the paper');
+  expect(second?.querySelector('a')?.getAttribute('aria-label')).toBe(
+    `Helper → Researcher: Read the paper · ${messages.Presence.state.working}`,
+  );
+});
+
+it('a run that delegated nothing keeps its row as it was', async () => {
+  const projection = running();
+  projection.executions.helper = execution('helper', { nodeId: 'Helper' });
+  projection.executions.watcher = execution('watcher', {
+    nodeId: 'Watcher',
+    parentExecutionId: 'lead',
+    advisor: true as const,
+    status: 'waiting_message',
+  });
+  projection.executionOrder = ['lead', 'helper', 'watcher'];
+  const f = await show(projection);
+  expect(parts(f.container)).toEqual(['head', 'body', 'tail']);
+  expect(f.container.querySelector('[data-chat-part^="delegation"]')).toBeNull();
 });

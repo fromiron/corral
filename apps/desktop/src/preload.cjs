@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld(
     pickFolder: () => ipcRenderer.invoke('desktop:pick-folder'),
     openWorkspace: () => ipcRenderer.invoke('desktop:open-workspace'),
     shortcuts: (bindings) => ipcRenderer.invoke('desktop:shortcuts', bindings),
+    openInteractiveCanvas: (id) => ipcRenderer.invoke('desktop:open-interactive-canvas', id),
     openPreview: (sessionId, leaseId) =>
       ipcRenderer.invoke('desktop:open-preview', sessionId, leaseId),
     capturePreview: (sessionId, leaseId, options) =>

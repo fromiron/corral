@@ -39,7 +39,7 @@ async function savedCorrals(page: Page): Promise<CorralSummary[]> {
 const teamChip = (page: Page) =>
   page
     .getByRole('region', { name: 'Request', exact: true })
-    .getByRole('combobox', { name: 'Corral', exact: true });
+    .getByRole('combobox', { name: 'Crew', exact: true });
 
 async function chooseTeam(page: Page, name: string) {
   await teamChip(page).click();
@@ -57,7 +57,7 @@ test('a default chat starts with no team, one conversation turn and keeps its an
   expect((await session(page)).autoTitle).toBe(true);
 
   await expect(page.getByRole('button', { name: 'Request options', exact: true })).toHaveCount(0);
-  await expect(teamChip(page)).toContainText('No Corral');
+  await expect(teamChip(page)).toContainText('No Crew');
   await expect(page.getByRole('button', { name: 'Attachments', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Model(: .+)?$/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Model(: .+)?$/ })).not.toContainText(
@@ -66,7 +66,6 @@ test('a default chat starts with no team, one conversation turn and keeps its an
   await expect(
     page.getByRole('combobox', { name: 'Permissions for next request', exact: true }),
   ).toContainText('Default policy');
-  await expect(page.getByRole('button', { name: 'Live voice', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   for (const label of ['Check scope']) {
     await expect(page.getByRole('combobox', { name: label, exact: true })).toBeHidden();
@@ -144,7 +143,7 @@ test('the auto team survives reload and gives the lead its roster for the next t
   await page.setViewportSize({ width: 390, height: 844 });
   await teamChip(page).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('option', { name: /^No Corral/ })).toBeInViewport();
+  await expect(page.getByRole('option', { name: /^No Crew/ })).toBeInViewport();
   await page.keyboard.press('Escape');
   await expect(teamChip(page)).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -169,7 +168,7 @@ test('the auto team survives reload and gives the lead its roster for the next t
   expect(corral.errors).toEqual([]);
 });
 
-test('a saved Corral is an optional choice that can be cleared back to a normal chat', async ({
+test('a saved Crew is an optional choice that can be cleared back to a normal chat', async ({
   page,
   corral,
 }) => {
@@ -178,7 +177,7 @@ test('a saved Corral is an optional choice that can be cleared back to a normal 
   const saved = await savedCorrals(page);
   expect(saved).toHaveLength(1);
   const custom = saved[0];
-  if (!custom) throw new Error('Creating a Corral from the template must persist it');
+  if (!custom) throw new Error('Creating a Crew from the template must persist it');
   await openProject(page);
   await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
@@ -189,7 +188,7 @@ test('a saved Corral is an optional choice that can be cleared back to a normal 
   await page.reload();
   await expect(teamChip(page)).toContainText(custom.name);
   expect((await session(page)).corralId).toBe(custom.corralId);
-  await chooseTeam(page, 'No Corral');
+  await chooseTeam(page, 'No Crew');
   await expect.poll(async () => (await session(page)).corralId).toBeNull();
   await expect(page.getByRole('button', { name: /^Model(: .+)?$/ })).toBeVisible();
 
@@ -313,7 +312,7 @@ test('the activity bar tells of a waiting question only while its tray is out of
 
 // features/composer-flow.md "화면 틀": beside an open panel the conversation is 560px, and there
 // what was not chosen gives its name up for a mark so the model's name shows whole.
-test('on a narrow composer the default policy leaves its mark, and a chosen policy keeps its name while “No Corral” leaves its mark', async ({
+test('on a narrow composer the default policy leaves its mark, and a chosen policy keeps its name while “No Crew” leaves its mark', async ({
   page,
   corral,
 }) => {
@@ -336,14 +335,14 @@ test('on a narrow composer the default policy leaves its mark, and a chosen poli
   await openPanelTab(page, 'Results');
   await expect(policy.getByText('Default policy', { exact: true })).toBeHidden();
   await expect(policy.locator('[data-policy-mark]')).toBeVisible();
-  await expect(teamChip(page).getByText('No Corral', { exact: true })).toBeVisible();
+  await expect(teamChip(page).getByText('No Crew', { exact: true })).toBeVisible();
   expect(await nameWhole()).toBe(true);
 
   await policy.click();
-  await page.getByRole('option', { name: /^Accept edits/ }).click();
+  await page.getByRole('option', { name: /^Accept edits(?! &)/ }).click();
   await expect(policy.getByText('Accept edits', { exact: true })).toBeVisible();
   await expect(policy.locator('[data-policy-mark]')).toHaveCount(0);
-  await expect(teamChip(page).getByText('No Corral', { exact: true })).toBeHidden();
+  await expect(teamChip(page).getByText('No Crew', { exact: true })).toBeHidden();
   await expect(teamChip(page).locator('[data-team-mark]')).toBeVisible();
   expect(await nameWhole()).toBe(true);
   expect(corral.errors).toEqual([]);

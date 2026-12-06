@@ -395,6 +395,18 @@ export function useFluidHover<T extends HTMLElement>(
       if (!target) return;
       for (const element of itemsRef.current.values()) {
         if (element.contains(target)) return;
+        if (isItemDisabled?.(element)) {
+          const r = element.getBoundingClientRect();
+          if (
+            r.width > 0 &&
+            r.height > 0 &&
+            e.clientX >= r.left &&
+            e.clientX <= r.right &&
+            e.clientY >= r.top &&
+            e.clientY <= r.bottom
+          )
+            return;
+        }
       }
       // A row that unmounted while its own click bubbled already handled it.
       if (!target.isConnected) return;

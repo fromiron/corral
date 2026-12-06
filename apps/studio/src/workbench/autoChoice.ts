@@ -74,6 +74,6 @@ export function reasoningValue(policy: AutoReasoning | undefined): string {
 
 export function reasoningFrom(value: string): AutoReasoning | undefined {
   if (!value) return undefined;
-  if (value === 'auto' || value === 'provider_default' || value === 'route') return { mode: value };
+  if (value === 'provider_default' || value === 'route') return { mode: value };
   return { mode: 'fixed', level: ReasoningLevel.parse(value) };
 }

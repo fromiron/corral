@@ -14,6 +14,9 @@ const panels: Record<string, string[]> = {
   changes: [
     'apps/studio/src/workbench/SessionChangesPanel.tsx',
     'apps/studio/src/pages/changes/ReviewPage.tsx',
+    'apps/studio/src/pages/changes/FileDiff.tsx',
+    'apps/studio/src/pages/changes/CommentsPanel.tsx',
+    'apps/studio/src/pages/changes/DecisionPanel.tsx',
     'apps/studio/src/workbench/GitPanel.tsx',
     'apps/studio/src/workbench/GitConflicts.tsx',
     'apps/studio/src/workbench/GitHunks.tsx',
@@ -27,6 +30,17 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/pages/changes/LspProposals.tsx',
     'apps/studio/src/workbench/EditProposalReview.tsx',
     'apps/studio/src/pages/FilesViews.tsx',
+    'apps/studio/src/pages/changes/brief/ProofBrief.tsx',
+    'apps/studio/src/pages/changes/brief/BriefBlock.tsx',
+    'packages/react/src/components/Provenance.tsx',
+    'apps/studio/src/pages/changes/brief/CriteriaMatrix.tsx',
+    'apps/studio/src/pages/changes/brief/ChecksCompare.tsx',
+    'apps/studio/src/pages/changes/brief/VisualCompare.tsx',
+    'apps/studio/src/pages/review/BriefReviewPage.tsx',
+    'apps/studio/src/workbench/HarnessProposalDialog.tsx',
+    'apps/studio/src/workbench/RegressionEvalDialog.tsx',
+    'apps/studio/src/workbench/PullRequestRow.tsx',
+    'apps/studio/src/workbench/PullRequestCaptures.tsx',
   ],
   files: [
     'apps/studio/src/workbench/FilePanel.tsx',
@@ -38,8 +52,6 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/QuickOpen.tsx',
     'apps/studio/src/workbench/ContentSearch.tsx',
     'apps/studio/src/workbench/documents/WriterHeld.tsx',
-    'apps/studio/src/workbench/language/RefactorActions.tsx',
-    'apps/studio/src/workbench/LanguageSupport.tsx',
     'apps/studio/src/workbench/session/DocumentTab.tsx',
     'apps/studio/src/workbench/session/OriginalDocumentTab.tsx',
   ],
@@ -54,7 +66,6 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/PreviewLeases.tsx',
     'apps/studio/src/workbench/ServicePreview.tsx',
     'apps/studio/src/workbench/ProblemsPanel.tsx',
-    'apps/studio/src/workbench/debug/DebugControls.tsx',
     'apps/studio/src/workbench/WorktreeCommandPanel.tsx',
   ],
   runs: [
@@ -90,14 +101,21 @@ const panels: Record<string, string[]> = {
   ],
   meeting: [
     'apps/studio/src/pages/meeting/MeetingPage.tsx',
+    'apps/studio/src/pages/meeting/MeetingActions.tsx',
+    'apps/studio/src/pages/meeting/MeetingMessage.tsx',
+    'apps/studio/src/pages/meeting/AnswerCard.tsx',
     'apps/studio/src/workbench/session/composer/meeting.tsx',
     'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
     'apps/studio/src/workbench/MeetingRecords.tsx',
     'apps/studio/src/workbench/MeetingEvidence.tsx',
-    'apps/studio/src/workbench/MeetingDecisions.tsx',
     'apps/studio/src/workbench/MeetingHandoff.tsx',
     'apps/studio/src/workbench/MeetingParticipants.tsx',
     'apps/studio/src/workbench/MeetingDiagnostics.tsx',
+    'apps/studio/src/pages/meeting/board/MeetingBoard.tsx',
+    'apps/studio/src/pages/meeting/board/DecisionGate.tsx',
+    'apps/studio/src/pages/meeting/board/BoardPulse.tsx',
+    'apps/studio/src/workbench/plan/PlanOptionsPanel.tsx',
+    'apps/studio/src/workbench/plan/SessionPlanPanel.tsx',
   ],
   // The browser tab's annotation overlay (its own page over the page area).
   annotate: [
@@ -131,9 +149,9 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/ArchivedSessionNotice.tsx',
     'apps/studio/src/workbench/WorkFolderNotice.tsx',
     'apps/studio/src/workbench/ProjectMaterials.tsx',
-    'apps/studio/src/workbench/LiveVoice.tsx',
     'apps/studio/src/workbench/TerminalWriterNotice.tsx',
     'packages/react/src/components/CopyTextButton.tsx',
+    'apps/studio/src/workbench/HarnessActions.tsx',
   ],
 };
 
@@ -142,10 +160,8 @@ const panels: Record<string, string[]> = {
  * against the control's own JSX element.
  */
 const keptSmall: { file: string; near: RegExp }[] = [
-  // A badge inside a menu row, as the kit puts badges inside buttons.
-  { file: 'apps/studio/src/workbench/SessionChangesPanel.tsx', near: /<Badge size="compact"/ },
   // A file row's provenance badge: the kit DiffReview's file rows carry compact badges.
-  { file: 'apps/studio/src/pages/changes/ReviewPage.tsx', near: /provenance\./ },
+  { file: 'apps/studio/src/pages/changes/FileDiff.tsx', near: /provenance\./ },
   // The target chip in the quick open field: the kit CommandMenu keeps its field chips compact.
   { file: 'apps/studio/src/workbench/QuickOpen.tsx', near: /id=\{targetId\}/ },
   // The run header's actions and the run side panel's close: the kit AgentRun screen keeps its
@@ -154,6 +170,7 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /ref=\{detailsButton\}/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /run-respond/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
+  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /<ExportReplayButton/ },
   // The line above a past run's header leads to the run going with the header's own size.
   { file: 'apps/studio/src/workbench/session/SessionPanels.tsx', near: /onShowActiveRun/ },
   // An approval's decision row: the kit permission card and the kit AgentRun side panel's
@@ -167,6 +184,12 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // The meeting records panel's head, as the kit AgentRun side panel's head.
   { file: 'apps/studio/src/workbench/MeetingRecords.tsx', near: /onWiden/ },
   { file: 'apps/studio/src/workbench/MeetingRecords.tsx', near: /'closeRecords'/ },
+  // The decision board's cards: each card ends in its ruling row (Adopt, Reject, Choose), which
+  // the kit permission card keeps compact, and a lane holds many of them side by side.
+  {
+    file: 'apps/studio/src/pages/meeting/board/MeetingBoard.tsx',
+    near: /<SizeScope size="compact">/,
+  },
   // Map zoom controls over the run graph, as the kit canvas screen's zoom controls.
   { file: 'packages/react/src/components/GraphViewport.tsx', near: /labels\.zoomIn/ },
   { file: 'packages/react/src/components/GraphViewport.tsx', near: /labels\.zoomOut/ },
@@ -175,8 +198,14 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // view switch compact, and the pair matches the zoom controls it shares the stage with.
   { file: 'packages/react/src/components/RunCanvas.tsx', near: /onDisplayChange\(option\)/ },
   // The meeting's top bar actions: the kit path bar keeps its actions compact.
-  { file: 'apps/studio/src/pages/meeting/MeetingPage.tsx', near: /ref=\{recordsToggle\}/ },
-  { file: 'apps/studio/src/pages/meeting/MeetingPage.tsx', near: /'sessionActions'/ },
+  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /ref=\{recordsToggle\}/ },
+  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /'sessionActions'/ },
+  // The Brief reader's way back to its conversation is a top bar action, compact as the kit
+  // path bar keeps its actions.
+  {
+    file: 'apps/studio/src/pages/review/BriefReviewPage.tsx',
+    near: /variant="ghost" size="compact" render=\{conversationLink\}/,
+  },
   // The meeting composer's action row: the kit composer's slot controls are compact.
   { file: 'apps/studio/src/workbench/session/composer/meeting.tsx', near: /'attachmentActions'/ },
   {
@@ -190,6 +219,11 @@ const keptSmall: { file: string; near: RegExp }[] = [
     near: /data-recipient=\{recipient\}/,
   },
   { file: 'apps/studio/src/workbench/MeetingParticipants.tsx', near: /'participants'/ },
+  // The blind round toggle beside it is the same slot control, an icon when narrow.
+  {
+    file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
+    near: /aria-pressed=\{blind\}/,
+  },
   // Narrow, the plan request is the kit composer's icon slot control.
   {
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
@@ -215,7 +249,6 @@ const keptSmall: { file: string; near: RegExp }[] = [
   },
   { file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx', near: /'workFolder'/ },
   { file: 'apps/studio/src/workbench/WorkFolderNotice.tsx', near: /working-copy-chip/ },
-  { file: 'apps/studio/src/workbench/LiveVoice.tsx', near: /ref=\{trigger\}/ },
   // A sent message's meta line is caption-sized: its text buttons are the kit's smallest quiet
   // ones, like the actions in a run row's line, never controls the size of the composer's.
   { file: 'apps/studio/src/workbench/session/EntryStatus.tsx', near: /<SizeScope size="compact">/ },

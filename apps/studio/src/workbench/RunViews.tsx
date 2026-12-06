@@ -8,6 +8,7 @@ import {
 } from '@corral/react/components';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { forgetRunView, showRunView } from './shownRunView.ts';
 
 export interface RunWorkspaceView {
   id: string;
@@ -22,11 +23,17 @@ export interface RunWorkspaceView {
  * views' content, the row showing the view it belongs to; choosing any view leaves it.
  */
 export function RunViews({
+  runId,
   views,
   visible,
   reading,
   trailing,
+  view,
+  onViewChange,
 }: {
+  runId?: string;
+  view?: string | undefined;
+  onViewChange?: (id: string) => void;
   views: RunWorkspaceView[];
   visible: boolean;
   /** At the row's end, after the views: the run's own details (Run info). */
@@ -41,29 +48,40 @@ export function RunViews({
   };
 }) {
   const t = useTranslations('RunMonitor');
-  const [selected, setSelected] = useState('graph');
+  const [own, setOwn] = useState(() => views[0]?.id ?? '');
+  const selected = views.some((item) => item.id === view) && view ? view : own;
   const [visited, setVisited] = useState<Set<string>>(() => new Set());
   const viewport = useRef<HTMLDivElement>(null);
   const readingView = reading?.view ?? null;
   const choose = (id: string) => {
-    setSelected(id);
+    setOwn(id);
+    onViewChange?.(id);
     if (readingView !== null) reading?.onLeave();
   };
   useLayoutEffect(() => {
     const panel = viewport.current;
-    if (!visible || !panel) return;
+    const forget = () => {
+      if (runId) forgetRunView(runId);
+    };
+    if (!visible || !panel) return forget();
     const measure = () => {
       // The session can keep this workspace mounted under a hidden primary tab.
-      if (panel.clientWidth > 0 && panel.clientHeight > 0)
+      const sized = panel.clientWidth > 0 && panel.clientHeight > 0;
+      if (sized)
         setVisited((previous) =>
           previous.has(selected) ? previous : new Set(previous).add(selected),
         );
+      if (runId && sized && readingView === null) showRunView(runId, selected);
+      else forget();
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(panel);
-    return () => observer.disconnect();
-  }, [visible, selected]);
+    return () => {
+      observer.disconnect();
+      forget();
+    };
+  }, [runId, visible, readingView, selected]);
   return (
     <Tabs
       value={readingView ?? selected}

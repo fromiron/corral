@@ -566,6 +566,51 @@ describe('advice', () => {
     expect(receipt).toMatchObject({ status: 'applied', advice: { delivery: 'next_request' } });
   });
 
+  it('an advice may name the criterion it is about: the record keeps the version the advisor read, and the target reads the number', async () => {
+    const s = adviseOnce([
+      { severity: 'concern', note: 'No source for the claim.', criterion: 'c1' },
+      { severity: 'concern', note: 'Outside the list.', criterion: 'c9' },
+      { severity: 'nit', note: 'Shorter.' },
+    ]);
+    await s.ended();
+    expect(s.reviews[0]?.text).toContain('c1. Cite sources.');
+    const criteriaVersionId = s.events().find((e) => e.type === 'run.started')
+      ?.payload.criteriaVersionId;
+    const admitted = s.events().flatMap((e) => (e.type === 'advice.admitted' ? [e.payload] : []));
+    expect(admitted.map((payload) => payload.criterion)).toEqual([
+      { criterionId: 'c1', criteriaVersionId },
+      { criterionId: 'c9', criteriaVersionId },
+      undefined,
+    ]);
+    const read = s.permits.flatMap((p) => p.directives);
+    expect(read.map((d) => d.advice)).toEqual([
+      { severity: 'concern', from: 'Reviewer of claims', criterionId: 'c1' },
+      { severity: 'concern', from: 'Reviewer of claims', criterionId: 'c9' },
+      { severity: 'nit', from: 'Reviewer of claims' },
+    ]);
+    const views = Object.values(s.projection().advice ?? {});
+    expect(views.map((view) => view.criterion?.criterionId ?? null)).toEqual(['c1', 'c9', null]);
+    expect(
+      Object.values(s.projection().directives).map((d) => d.advice?.criterionId ?? null),
+    ).toEqual(['c1', 'c9', null]);
+  });
+
+  it('a criterion that is no number, or not text at all, never costs the advice', async () => {
+    const s = adviseOnce([
+      { severity: 'blocker', note: 'Stop: wrong repo.', criterion: 2 as unknown as string },
+      { severity: 'concern', note: 'No list given.', criterion: { no: 2 } as unknown as string },
+      { severity: 'concern', note: 'Named in words.', criterion: ` the second ${'x'.repeat(60)}` },
+    ]);
+    await s.ended();
+    expect(fates(s)).not.toContain('SCHEMA_INVALID');
+    const admitted = s.events().flatMap((e) => (e.type === 'advice.admitted' ? [e.payload] : []));
+    expect(admitted.map((payload) => payload.criterion?.criterionId)).toEqual([
+      '2',
+      undefined,
+      `the second ${'x'.repeat(29)}`,
+    ]);
+  });
+
   it('a blocker interrupts a target that can be cut', async () => {
     const cut: DeliveredDirective[] = [];
     const s = adviseOnce([{ severity: 'blocker', note: 'Stop: the brief asks for two options.' }], {
@@ -1589,7 +1634,13 @@ describe('the advisor’s tools', () => {
     expect(decide('advise', { severity: 'urgent', note: 'x' })).toBe('SCHEMA_INVALID');
   });
 
-  it('advice takes only a severity and a note', () => {
+  it('advice takes a severity, a note and a criterion number, and nothing else', () => {
+    expect(decide('advise', { severity: 'nit', note: 'x', criterion: 'c2' })).not.toBe(
+      'SCHEMA_INVALID',
+    );
+    expect(decide('advise', { severity: 'nit', note: 'x', criterion: 'general' })).not.toBe(
+      'SCHEMA_INVALID',
+    );
     expect(decide('advise', { severity: 'nit', note: 'x', targetExecutionId: 'exec_1' })).toBe(
       'SCHEMA_INVALID',
     );

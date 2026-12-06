@@ -416,7 +416,7 @@ export function WorkingCopyPanel({
             };
     return (
       <section aria-label={t('copyHeading')} className="flex flex-col gap-2">
-        {/* The pane's one place for the Paddock term (glossary.md): after the empty title. */}
+        {/* The pane's one place for the Worktree term (glossary.md): after the empty title. */}
         <EmptyView
           title={t('noCopyTitle')}
           titleAction={<TermHint term="paddock" firstLine />}
@@ -436,7 +436,7 @@ export function WorkingCopyPanel({
       aria-labelledby="copy-heading"
       className="flex flex-col gap-2 fill-group p-3 text-body"
     >
-      {/* The pane's one place for the Paddock term (glossary.md): after its title. */}
+      {/* The pane's one place for the Worktree term (glossary.md): after its title. */}
       <div className="flex items-center gap-1">
         <h3
           id="copy-heading"

@@ -15,6 +15,7 @@ import {
   type EditorStore,
   emptyDraft,
   type RunSessionStore,
+  type TeamEditorView,
 } from '@corral/react';
 import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { act, type ReactNode } from 'react';
@@ -85,6 +86,8 @@ const m = messages.TeamEditor;
 // pane has a size of its own so its view can fit.
 let hostWidth = 900;
 const RUN_WIDTH = 400;
+/** The view `mount` remembers for its team before opening it; null leaves it never chosen. */
+let remembered: TeamEditorView | null = 'graph';
 const observers = new Set<() => void>();
 function widthOf(element: HTMLElement): number {
   if (element.closest('[hidden]')) return 0;
@@ -110,6 +113,7 @@ const cleanups: (() => Promise<void>)[] = [];
 const animations = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations');
 beforeEach(() => {
   hostWidth = 900;
+  remembered = 'graph';
   vi.stubGlobal('matchMedia', (media: string) => ({
     matches: false,
     media,
@@ -215,7 +219,7 @@ async function savedTeam(
 
 type Host = 'route' | 'session';
 
-/** Mounts the editor in its host at `width` and waits for its canvas to draw. */
+/** Mounts the editor in its host at `width` and waits for its remembered view to draw. */
 async function mount(
   host: Host,
   width: number,
@@ -232,6 +236,7 @@ async function mount(
   const repository = memoryRepository();
   const record = await savedTeam(repository, harness?.binding);
   fixture.record = record;
+  if (remembered) rememberEditorView(record.corralId, remembered);
   fixture.services = {
     mode: 'browser',
     repository,
@@ -257,10 +262,14 @@ async function mount(
     ...configure?.(repository, record),
   };
   await renderPage(host === 'route' ? <EditorPage /> : <TeamDesign corralId={record.corralId} />);
+  const drawn = () =>
+    remembered === 'graph'
+      ? canvasNode('agent_1')
+      : document.querySelector('[data-composition-node="agent_1"]');
   // The session's pane reads the saved team first.
-  for (let i = 0; i < 20 && !canvasNode('agent_1'); i++)
+  for (let i = 0; i < 20 && !drawn(); i++)
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(canvasNode('agent_1'), 'the canvas drew the team').toBeTruthy();
+  expect(drawn(), 'the editor drew the team').toBeTruthy();
   /** The draft the editor is editing, which the session pane and the route share. */
   return () => editorWorkingCopy(repository, record).getState().editor.getState().draft;
 }
@@ -605,7 +614,7 @@ describe('team editor views', () => {
       rememberEditorView('private-team', 'composition');
       expect(readEditorView('private-team')).toBe('composition');
       vi.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse);
-      expect(readEditorView('another-team')).toBe('graph');
+      expect(readEditorView('another-team')).toBe('composition');
       expect(readEditorView('private-team')).toBe('composition');
     } finally {
       vi.restoreAllMocks();
@@ -613,7 +622,44 @@ describe('team editor views', () => {
     }
   });
 
-  it('opens an existing team in Flow graph; arrows switch focus and view, not the working copy', async () => {
+  it.each(['route', 'session'] as const)(
+    'opens a %s team never viewed here in Team composition, and a remembered Flow graph again',
+    async (host) => {
+      remembered = null;
+      const draft = await mount(host, 1280);
+      const original = draft();
+      expect(viewTab('Team composition')?.getAttribute('aria-selected')).toBe('true');
+      expect(shown(region('[data-composition-scroll]'))).toBe(true);
+      expect(shown(canvas())).toBe(false);
+      const corralId = (fixture.record as CorralRecord).corralId;
+      expect(readEditorView(corralId)).toBe('composition');
+      await click(viewTab('Flow graph'));
+      expect(readEditorView(corralId)).toBe('graph');
+      await cleanups.pop()?.();
+      await renderPage(host === 'route' ? <EditorPage /> : <TeamDesign corralId={corralId} />);
+      for (let i = 0; i < 20 && !viewTab('Flow graph'); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(viewTab('Flow graph')?.getAttribute('aria-selected')).toBe('true');
+      expect(draft()).toBe(original);
+    },
+  );
+
+  it('Edit flow focuses the chosen card once the graph, never drawn before, is measured', async () => {
+    remembered = null;
+    const draft = await mount('route', 1280);
+    const original = draft();
+    await click(region('[data-composition-node="agent_1"]'));
+    expect(canvasNode('agent_1')).toBeNull();
+    await click(named(region('[data-composition-scroll]'), m.composition.editFlow));
+    expect(viewTab('Flow graph')?.getAttribute('aria-selected')).toBe('true');
+    resize();
+    expect(document.activeElement).toBe(canvasNode('agent_1'));
+    expect(isSelected('agent_1')).toBe(true);
+    expect(draft()).toBe(original);
+    expect(named(document, m.undo)).toHaveProperty('disabled', true);
+  });
+
+  it('opens an existing team in its remembered Flow graph; arrows switch focus and view, not the working copy', async () => {
     const draft = await mount('route', 390, () => ({
       transport: { getRunStats: vi.fn().mockRejectedValue(Error('unavailable')) },
     }));

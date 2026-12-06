@@ -37,6 +37,9 @@ for (const [width, height] of [
       await page.addInitScript(() => localStorage.setItem('corral:locale', 'ko'));
       await page.reload();
     }
+    await page
+      .getByRole('tab', { name: korean ? '흐름 그래프' : 'Flow graph', exact: true })
+      .click();
     const canvas = page.locator('[data-team-canvas]');
     const author = canvas.locator('[data-node="Author"]');
     await author.click();

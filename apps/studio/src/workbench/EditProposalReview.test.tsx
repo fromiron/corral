@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
-import type {
-  FileEditOperation,
-  FileEditProposal,
-  LanguageState,
-  WorkspaceTarget,
-} from '@corral/contracts';
+import type { FileEditOperation, FileEditProposal, WorkspaceTarget } from '@corral/contracts';
 import { act, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -117,15 +112,6 @@ async function mount(initial: FileEditProposal | null = proposal) {
     ),
     reconcileFileEdits: vi.fn(async (_session: string, input: { operationId: string }) =>
       receipt(input.operationId),
-    ),
-    languageState: vi.fn(
-      async (): Promise<LanguageState> => ({
-        target,
-        available: true,
-        unavailableReason: null,
-        servers: [],
-        session: null,
-      }),
     ),
   };
   const model = { setValue: vi.fn() };
@@ -268,32 +254,6 @@ it('refuses an old language generation and discards a late proposal from another
     },
   };
   const view = await mount(language);
-  view.api.languageState.mockResolvedValueOnce({
-    target,
-    available: true,
-    unavailableReason: null,
-    servers: [],
-    session: {
-      generation: 'new',
-      clientId: 'client',
-      serverId: 'ts',
-      configRevision: 1,
-      fingerprint: 'f'.repeat(64),
-      state: 'running',
-      diagnostics: [],
-      error: null,
-      capabilities: {
-        completion: true,
-        definition: true,
-        references: true,
-        rename: true,
-        codeActions: true,
-        diagnostics: true,
-        diagnosticPull: false,
-        triggerCharacters: [],
-      },
-    },
-  });
   await view.click('apply');
   expect(view.api.applyFileEdits).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('EditProposals.stale');

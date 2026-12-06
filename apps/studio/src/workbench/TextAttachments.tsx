@@ -10,8 +10,47 @@ import { Quote, X } from '@corral/react/icons';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { AttachmentSource } from './context/ContextAttachments.tsx';
+import { PDF_MAX_BYTES, type PdfRefusal, PdfTextError, pdfText } from './pdfExtract.ts';
 
-const sourceFile = /\.(txt|md|markdown|json|csv|ts|tsx|js|jsx|py|css|html|xml|ya?ml|log)$/i;
+const sourceFile =
+  /\.(txt|md|markdown|json|csv|ts|tsx|js|jsx|py|css|html|xml|ya?ml|log|toml|sql|go|rs|java|c|cpp|h|sh)$/i;
+const ACCEPTED_FILES =
+  'text/*,.txt,.md,.json,.csv,.ts,.tsx,.js,.jsx,.py,.css,.html,.xml,.yaml,.yml,.log,.toml,.sql,.go,.rs,.java,.c,.cpp,.h,.sh,.pdf,application/pdf';
+const isPdf = (file: File) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+type AttachmentProblem =
+  | 'attachmentError'
+  | 'pdfEncrypted'
+  | 'pdfNoText'
+  | 'pdfTooLarge'
+  | 'pdfTextTooLong'
+  | 'pdfUnreadable';
+const PDF_PROBLEMS: Record<PdfRefusal, AttachmentProblem> = {
+  encrypted: 'pdfEncrypted',
+  no_text: 'pdfNoText',
+  too_large: 'pdfTooLarge',
+  too_long: 'pdfTextTooLong',
+  unreadable: 'pdfUnreadable',
+};
+class AttachmentRefusal extends Error {
+  readonly problem: AttachmentProblem;
+  constructor(problem: AttachmentProblem) {
+    super(problem);
+    this.problem = problem;
+  }
+}
+
+async function pdfAttachment(file: File) {
+  if (file.size > PDF_MAX_BYTES) throw new AttachmentRefusal('pdfTooLarge');
+  const text = await pdfText(new Uint8Array(await file.arrayBuffer())).catch((error: unknown) => {
+    throw new AttachmentRefusal(
+      error instanceof PdfTextError ? PDF_PROBLEMS[error.reason] : 'pdfUnreadable',
+    );
+  });
+  if (new TextEncoder().encode(text).length > TEXT_ATTACHMENT_MAX_BYTES)
+    throw new AttachmentRefusal('pdfTextTooLong');
+  return createTextAttachment(file.name, 'application/pdf', text);
+}
 
 export function TextAttachmentPicker({
   value,
@@ -36,7 +75,7 @@ export function TextAttachmentPicker({
   const latest = useRef({ value, onChange });
   latest.current = { value, onChange };
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<AttachmentProblem | null>(null);
   useEffect(
     () => () => {
       epoch.current += 1;
@@ -45,7 +84,7 @@ export function TextAttachmentPicker({
   );
   async function attach(files: File[]) {
     const owner = ++epoch.current;
-    setError(false);
+    setError(null);
     setLoading(true);
     onLoading(true);
     try {
@@ -53,6 +92,7 @@ export function TextAttachmentPicker({
         throw new Error('too many files');
       const added = await Promise.all(
         files.map(async (file) => {
+          if (isPdf(file)) return pdfAttachment(file);
           if (
             file.size > TEXT_ATTACHMENT_MAX_BYTES ||
             (!file.type.startsWith('text/') && !sourceFile.test(file.name))
@@ -77,8 +117,9 @@ export function TextAttachmentPicker({
         if (!validTextAttachments(next)) throw new Error('invalid text attachments');
         latest.current.onChange(next);
       }
-    } catch {
-      if (epoch.current === owner) setError(true);
+    } catch (caught) {
+      if (epoch.current === owner)
+        setError(caught instanceof AttachmentRefusal ? caught.problem : 'attachmentError');
     } finally {
       if (epoch.current === owner) {
         setLoading(false);
@@ -92,7 +133,7 @@ export function TextAttachmentPicker({
         ref={inputRef ?? input}
         type="file"
         multiple
-        accept="text/*,.txt,.md,.json,.csv,.ts,.tsx,.js,.jsx,.py,.css,.html,.xml,.yaml,.yml,.log"
+        accept={ACCEPTED_FILES}
         aria-label={t('attachText')}
         className="sr-only"
         tabIndex={-1}
@@ -134,7 +175,7 @@ export function TextAttachmentPicker({
       </div>
       {error ? (
         <p role="alert" className="text-caption text-danger">
-          {t('attachmentError')}
+          {t(error)}
         </p>
       ) : null}
     </div>

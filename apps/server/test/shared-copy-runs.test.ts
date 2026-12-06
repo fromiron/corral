@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { CorralDefinition, ScheduledOccurrence } from '@corral/contracts';
+import type { CorralDefinition } from '@corral/contracts';
 import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -117,35 +117,6 @@ it('refuses a second writing run on the copy, naming the run that writes, and ad
   });
   const reading = await s.launch('reader', s.reader);
   expect(reading.receipt.status).toBe('applied');
-});
-
-it('a schedule firing into a session whose run writes is refused and recorded as refused', async () => {
-  const s = await setupWithWriter();
-  const schedule = await s.json('/schedules', {
-    title: 'Review',
-    hostId: 'local',
-    projectId: 'default',
-    sessionId: s.sessionId,
-    timezone: 'Asia/Tokyo',
-    rule: { kind: 'daily', time: '09:00' },
-    enabled: false,
-    request: {
-      brief: 'Tidy the copy.',
-      choice: { modelProfile: 'simulated' },
-      mode: 'mock',
-      permissionMode: 'ask',
-      configRevision: 1,
-    },
-  });
-  const ran: { occurrences: ScheduledOccurrence[] } = await s.json(
-    `/schedules/${schedule.id}/run`,
-    { commandId: 'scheduled_tidy', expectedRevision: 1 },
-  );
-  expect(ran.occurrences[0]).toMatchObject({ status: 'refused', runId: null });
-  expect(ran.occurrences[0]?.detail).toMatch(/writing/);
-  const session = await s.repository.getSession(s.sessionId);
-  expect(session?.entries.at(-1)).toMatchObject({ text: 'Tidy the copy.', state: 'refused' });
-  expect(s.server.coordinator.listRuns().filter((run) => run.status === 'running')).toHaveLength(1);
 });
 
 it("a queued start that races in past the session's open run is refused, and its entry keeps the owner", async () => {

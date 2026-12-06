@@ -1223,7 +1223,7 @@ describe('SDK worker through the product adapter (H2)', () => {
           return fauxAssistantMessage(
             [
               fauxToolCall('spawn_subagents', {
-                tasks: [{ targetNodeId: 'helper', brief: 'this item only' }],
+                tasks: [{ targetNodeId: 'helper', title: 'One item', brief: 'this item only' }],
               }),
             ],
             { stopReason: 'toolUse' },

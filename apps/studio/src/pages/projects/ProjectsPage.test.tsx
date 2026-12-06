@@ -158,7 +158,7 @@ it('a row’s meta writes only the counts it has, and nothing when both are zero
   const meta = [...container.querySelectorAll('table tbody tr')].map(
     (row) => row.querySelectorAll('td')[1]?.textContent,
   );
-  expect(meta).toEqual(['2 Corrals', '']);
+  expect(meta).toEqual(['2 Crews', '']);
 });
 
 it('New project opens a dialog holding the form, its name focused', async () => {

@@ -61,6 +61,15 @@ export function runtimeTarget(platform: string, arch: string) {
   return { platform, arch, node: platform === 'win32' ? 'node.exe' : 'node' };
 }
 
+export function macSigningOptions(env: NodeJS.ProcessEnv) {
+  if (!env.CSC_LINK) return { identity: '-', timestamp: 'none', notarize: false };
+  return {
+    type: 'distribution',
+    forceCodeSigning: true,
+    notarize: Boolean(env.APPLE_ID && env.APPLE_APP_SPECIFIC_PASSWORD && env.APPLE_TEAM_ID),
+  };
+}
+
 export function assertRuntimeIdentity(value: unknown, platform: string, arch: string) {
   const runtime = value as { platform?: string; arch?: string; version?: string } | null;
   assert(

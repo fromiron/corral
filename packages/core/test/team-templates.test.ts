@@ -187,13 +187,14 @@ describe('role presets', () => {
 });
 
 describe('team templates', () => {
-  it('are the eight built from the agents, in the library’s order', () => {
+  it('are the nine built from the agents, in the library’s order', () => {
     expect([...TEAM_TEMPLATE_IDS]).toEqual([
       'implement-review',
       'feature',
       'bug-fix',
       'refactor',
       'performance',
+      'build-and-break',
       'adversarial-review',
       'tech-decision',
       'code-investigation',
@@ -207,6 +208,7 @@ describe('team templates', () => {
       'bug-fix': { investigate: 'investigator', fix: 'builder', verify: 'verifier' },
       refactor: { pin: 'builder', reshape: 'builder', verify: 'verifier' },
       performance: { baseline: 'investigator', improve: 'builder', measure: 'verifier' },
+      'build-and-break': { build: 'builder', break: 'adversary', judge: 'reviewer' },
       'adversarial-review': {
         scope: 'explainer',
         attack_a: 'adversary',
@@ -244,6 +246,7 @@ describe('team templates', () => {
     ['bug-fix', ['fix'], ['investigate', 'fix', 'verify']],
     ['refactor', ['pin', 'reshape'], ['pin', 'reshape', 'verify']],
     ['performance', ['improve'], ['baseline', 'improve', 'measure']],
+    ['build-and-break', ['build'], ['build', 'break']],
     ['adversarial-review', [], ['scope', 'attack_a', 'attack_b']],
     ['tech-decision', [], []],
     ['code-investigation', [], ['scope', 'trace', 'history']],
@@ -292,11 +295,54 @@ describe('team templates', () => {
     for (const role of definition.roles) expect(role.prompt).not.toContain(`${role.id} part`);
   });
 
-  it('selects each agent’s skills, plus behavior-pin and measure-first where the seat needs them', () => {
+  it('build-and-break sends the built change through the breaker to a reviewing judge, three rounds at most, and carries the last round to both', () => {
+    const definition = build('build-and-break');
+    const node = (id: string) => definition.nodes.find((candidate) => candidate.id === id);
+    const reads = (id: string) => {
+      const found = node(id);
+      return found && 'inputBindings' in found
+        ? (found.inputBindings ?? []).map((input) =>
+            input.kind === 'run_input' ? input.name : `${input.kind}:${input.sourceNodeId}`,
+          )
+        : [];
+    };
+    expect(node('review_loop')).toMatchObject({ type: 'loop', maxIterations: 3 });
+    expect(reads('build')).toEqual([
+      'brief',
+      'previous_iteration_output:build',
+      'previous_iteration_output:break',
+      'previous_iteration_output:judge',
+    ]);
+    expect(reads('break')).toEqual([
+      'task_output:build',
+      'criteria',
+      'brief',
+      'previous_iteration_output:break',
+      'previous_iteration_output:judge',
+    ]);
+    expect(reads('judge')).toEqual(['task_output:build', 'criteria', 'brief', 'task_output:break']);
+    expect(reads('review_decision')).toEqual(['task_output:judge']);
+    expect(definition.roles.find((role) => role.id === 'judge')?.outputContract).toBe('review');
+    expect(
+      definition.controlEdges.map((edge) => `${edge.source}.${edge.sourcePort}>${edge.target}`),
+    ).toEqual([
+      'review_loop.body>build',
+      'build.out>break',
+      'break.out>judge',
+      'judge.out>review_decision',
+      'review_decision.revise>review_loop',
+      'review_decision.pass>review_loop',
+      'review_loop.next>output',
+      'review_loop.exhausted>output',
+    ]);
+  });
+
+  it('selects each agent’s skills, plus the skill a seat cannot do without', () => {
     const extra: Record<string, string[]> = {
       'refactor/pin': ['behavior-pin'],
       'refactor/reshape': ['behavior-pin'],
       'performance/improve': ['measure-first'],
+      'build-and-break/break': ['corral-browser-verification'],
     };
     for (const id of TEAM_TEMPLATE_IDS) {
       const seats = TEAM_TEMPLATE_ROLES[id] as Record<string, RolePresetId>;
@@ -592,6 +638,112 @@ describe('mock runs of the templates', () => {
       );
     },
   );
+
+  it('starts the same scripted providers at round two on a Build and Break fork', async () => {
+    const definition = build('build-and-break');
+    const loop = definition.nodes.find((node) => node.type === 'loop');
+    if (loop?.type !== 'loop') throw new Error('missing loop');
+    loop.maxIterations = 1;
+    loop.limitPolicy = { kind: 'upper_model', modelProfile: 'upper' };
+    const calls: [string, number | null, string | null][] = [];
+    const coordinator = new Coordinator({
+      ids: new SequentialIdFactory(),
+      clock: new FakeClock(),
+      corrals: { getDefinition: () => definition },
+      models: {
+        resolve: (profile) => ({
+          ok: true,
+          snapshot: {
+            profile,
+            modelId: profile,
+            provider:
+              profile === 'upper'
+                ? 'fixture-upper'
+                : profile === 'model-a'
+                  ? 'fixture-a'
+                  : 'fixture-b',
+            auth: 'api_key',
+          },
+        }),
+      },
+      files: {
+        available: () => true,
+        execute: async () => {
+          throw new Error('unexpected file tool');
+        },
+        captureStepStart: async (_runId, checkpointId) => ({
+          checkpointId,
+          manifestHash: 'a'.repeat(64),
+          tree: 'b'.repeat(40),
+          head: 'c'.repeat(40),
+        }),
+      },
+      agents: new ScriptedAgentAdapter({
+        turns: 1,
+        review: () => 'revise',
+        beforeReply: async (_turn, input) => {
+          calls.push([input.nodeId, input.round, input.model.provider]);
+        },
+      }),
+    });
+    const transport = new InProcessTransport(coordinator);
+    const body = {
+      schemaVersion: '0.1' as const,
+      corralId: definition.id,
+      definitionRevision: 1,
+      sessionId: 'parent',
+      commandId: 'origin',
+      mode: 'mock' as const,
+    };
+    const meetingHandoff = {
+      sourceSessionId: 'meeting',
+      commandId: 'handoff',
+      decisionVersionId: 'decision',
+      criteriaItemMap: [{ position: 1, itemId: 'criterion' }],
+    };
+    const source = coordinator.startRun(body, undefined, undefined, { meetingHandoff });
+    expect((await waitForProjection(transport, source.runId!, finished)).status).toBe('succeeded');
+    const expected = calls.filter(([, round]) => round === 2);
+    expect(
+      new Set(calls.filter(([, round]) => round === 1).map(([, , provider]) => provider)).size,
+    ).toBe(2);
+    expect(expected.map(([, , provider]) => provider)).toEqual([
+      'fixture-upper',
+      'fixture-upper',
+      'fixture-upper',
+    ]);
+    expect(calls.some(([, round]) => round === 3)).toBe(false);
+    calls.length = 0;
+    const fork = { runId: source.runId!, nodeId: 'review_loop', round: 2 };
+    const result = coordinator.startRun(
+      { ...body, commandId: 'branch', forkFrom: { ...fork, files: 'step_start', title: 'Retry' } },
+      undefined,
+      { ...fork, sessionId: 'branch' },
+    );
+    expect(result.receipt.error).toBeUndefined();
+    expect((await waitForProjection(transport, result.runId!, finished)).status).toBe('succeeded');
+    expect(coordinator.getRunSnapshot(result.runId!)?.meetingHandoff).toEqual(meetingHandoff);
+    expect(calls).toEqual(expected);
+  });
+
+  it('build-and-break: the breaker tries the change every round before the judge, and a third round without a pass ends with the last candidate', async () => {
+    const definition = build('build-and-break');
+    const fixed = runtime();
+    const sentBack = await start(fixed, definition);
+    const final = await waitForProjection(fixed, sentBack.runId, finished);
+    expect(final.status).toBe('succeeded');
+    expect(rounds(final, loopOf(definition))).toEqual(['revise', 'pass']);
+    for (const seat of ['build', 'break', 'judge'])
+      expect([seat, ran(final, seat)]).toEqual([seat, ['succeeded', 'succeeded']]);
+
+    const never = runtime({}, () => 'revise');
+    const capped = await start(never, definition);
+    const last = await waitForProjection(never, capped.runId, finished);
+    expect(last.status).toBe('succeeded');
+    expect(rounds(last, loopOf(definition))).toEqual(['revise', 'revise', 'cap_reached']);
+    expect(ran(last, 'break')).toHaveLength(3);
+    expect(capped.events.some((e) => e.type === 'approval.requested')).toBe(false);
+  });
 
   it.each([
     ['adversarial-review', 'attack_a', 'attack_b', 'verdict'],

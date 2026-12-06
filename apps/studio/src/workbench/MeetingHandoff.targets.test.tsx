@@ -17,6 +17,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('@corral/react/components', () => ({
   fontWeights: { normal: '', semibold: '', bold: '' },
+  Switch: ({ label }: any) => <button type="button">{label}</button>,
   Input: (props: any) => <input {...props} />,
   Textarea: (props: any) => <textarea {...props} />,
   Button: ({ children, variant: _v, size: _s, ...props }: any) => (
@@ -77,9 +78,10 @@ async function targetOptions(locale: 'en' | 'ko', sessions: Partial<WorkSession>
         <MeetingHandoff
           session={{ sessionId: 'meeting', projectId: 'project' } as WorkSession}
           decision={
-            { versionId: 'v1', content: { goal: 'Do work' } } as NonNullable<
-              MeetingView['decisions']
-            >[number]
+            {
+              versionId: 'v1',
+              content: { goal: 'Do work', acceptanceCriteria: [] as string[] },
+            } as NonNullable<MeetingView['decisions']>[number]
           }
           onChange={async () => {}}
         />

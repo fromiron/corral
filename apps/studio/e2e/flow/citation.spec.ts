@@ -812,7 +812,7 @@ test('a passage not found far away: a person who moved while it was looked for s
   expect(corral.errors).toEqual([]);
 });
 
-test('the quote key bound in settings goes out in an export and comes back, and a browser’s Alt key is refused', async ({
+test('the quote key binds in settings, and a browser’s Alt key is refused', async ({
   page,
   corral,
 }) => {
@@ -831,49 +831,6 @@ test('the quote key bound in settings goes out in an export and comes back, and 
   await expect(row).toContainText('Alt+W');
   const shortcuts = JSON.parse((await stored()) ?? '{}');
   expect(shortcuts['reply.quote']).toMatchObject({ key: 'w', alt: true });
-  const back = await page.evaluate(async (shortcuts) => {
-    const { csrfToken } = await (await fetch('/api/v1/session')).json();
-    const post = async (path: string, body: unknown) => {
-      const response = await fetch(`/api/v1/vault/${path}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-        body: JSON.stringify(body),
-      });
-      if (!response.ok) throw new Error(`${path}: ${response.status}`);
-      return response.json();
-    };
-    const password = 'a long enough password';
-    const application = {
-      version: 1,
-      theme: 'system',
-      locale: 'en',
-      sendKey: 'enter',
-      notify: false,
-      shortcuts,
-    };
-    const { envelope } = await post('export', {
-      password,
-      domains: ['application'],
-      application,
-      bindings: {},
-      includeSecrets: [],
-    });
-    const preview = await post('preview', { envelope, password, application, bindings: {} });
-    const applied = await post('apply', {
-      previewId: preview.previewId,
-      password,
-      domains: ['application'],
-    });
-    const pending = await post('pending', { password });
-    const target = pending.application?.target;
-    const acknowledged = await post('acknowledge', {
-      id: applied.id,
-      password,
-      application: target,
-    });
-    return { shortcuts: target?.shortcuts, status: acknowledged.status };
-  }, shortcuts);
-  expect(back).toEqual({ shortcuts, status: 'committed' });
   expect(corral.errors).toEqual([]);
 });
 

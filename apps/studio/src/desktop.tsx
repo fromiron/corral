@@ -17,6 +17,7 @@ interface DesktopInfo {
   updates: boolean;
 }
 interface PreviewBridge {
+  openInteractiveCanvas?(id: string): Promise<{ inertFallback: boolean }>;
   openPreview(sessionId: string, leaseId: string): Promise<void>;
   capturePreview?(
     sessionId: string,
@@ -52,13 +53,10 @@ interface DesktopBridge extends PreviewBridge {
 declare global {
   interface Window {
     corralDesktop?: DesktopBridge;
-    corralRemote?: PreviewBridge & { readonly hostId: string };
   }
 }
 export const desktop = typeof window === 'undefined' ? undefined : window.corralDesktop;
-/** Remote hosts expose only host-scoped preview, never local filesystem/window capabilities. */
-export const previewDesktop =
-  typeof window === 'undefined' ? undefined : (window.corralDesktop ?? window.corralRemote);
+export const previewDesktop = typeof window === 'undefined' ? undefined : window.corralDesktop;
 
 /**
  * Double-clicking the empty top bar maximizes or restores the window, as a system title bar

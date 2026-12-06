@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import {
   editorSettings,
   expectTeamSaved,
+  openFlowGraph,
   openLibraryTeams,
   openProject,
   openSeatAdvanced,
@@ -84,6 +85,7 @@ test.describe('explicit live selection', () => {
 test('role reasoning survives save, reload and undo', async ({ page, corral }) => {
   await corral.open('/');
   await importTeam(page, 'reasoning-editor');
+  await openFlowGraph(page);
   await teamNode(page, 'writer').click();
   await openSeatAdvanced(page);
   const effort = editorSettings(page).getByRole('combobox', {

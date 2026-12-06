@@ -147,7 +147,7 @@ describe('demo templates', () => {
   it('the starter template keeps the single Agent → Output demo', () => {
     const { id, definition } = demoTemplate('starter');
     expect(id).toBe('starter');
-    expect(definition.name).toBe('Demo Corral');
+    expect(definition.name).toBe('Demo Crew');
     expect(definition.nodes.map((n) => n.type)).toEqual(['agent', 'output']);
     expect(compileDefinition(definition).ok).toBe(true);
   });

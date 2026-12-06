@@ -1,0 +1,371 @@
+// @vitest-environment jsdom
+import type { ExternalTurnView, ProofBriefView } from '@corral/contracts';
+import type { WorkSession } from '@corral/core';
+import { AnswerHostContext, Provenance } from '@corral/react/components';
+import { act } from 'react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { UnavailableNotice } from './BriefBlock.tsx';
+import {
+  agentSummary,
+  BASE,
+  briefView,
+  checksBlock,
+  click,
+  criteriaBlock,
+  HEAD,
+  OLDER,
+  observed,
+  render,
+  stale,
+  textOf,
+  unavailable,
+} from './brief.fixture.tsx';
+import { ProofBrief, ProofBriefHero, ProofBriefPanel } from './ProofBrief.tsx';
+
+const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
+vi.mock('@tanstack/react-router', async () => (await import('./brief.fixture.tsx')).routerMock());
+vi.mock('../../../services.tsx', () => ({ useServices: () => fixture.services }));
+vi.mock('../../../workbench/navigation.ts', () => ({
+  useSettingsNavigation: () => ({ link: () => ({ to: '/projects/project/tools' }) }),
+}));
+vi.mock('../../FilesViews.tsx', () => ({ useBinding: () => ({ binding: null, failed: null }) }));
+vi.mock('../DecisionPanel.tsx', () => ({
+  DecisionPanel: ({ from, to }: { from: string; to: string }) => (
+    <p data-testid="decision">{`${from}..${to}`}</p>
+  ),
+}));
+
+const imageUrl = (captureId: string) => `/captures/${captureId}.png`;
+const short = (tree: string) => tree.slice(0, 7);
+
+beforeEach(() => {
+  fixture.services = {};
+});
+
+it('labels each provenance in words and an icon, never by color alone', async () => {
+  const { container } = await render(
+    <>
+      <Provenance provenance={observed(HEAD)} />
+      <Provenance provenance={stale(OLDER, HEAD)} />
+      <Provenance provenance={agentSummary} />
+      <Provenance provenance={unavailable('browser_unavailable')} />
+    </>,
+  );
+  const [seen, old, agent] = [...container.querySelectorAll('[data-provenance]')];
+  expect(container.querySelectorAll('[data-provenance]')).toHaveLength(3);
+
+  expect(seen?.getAttribute('data-provenance')).toBe('observed');
+  expect(textOf(seen)).toBe(`Observed · ${short(HEAD)}`);
+  expect(seen?.querySelector('.font-mono')?.textContent).toBe(short(HEAD));
+  expect(seen?.className).not.toMatch(/green|success/);
+  expect(seen?.querySelector('svg.lucide-scan-eye')).not.toBeNull();
+
+  expect(textOf(old?.querySelector('[aria-hidden="true"]:not(svg)'))).toBe('Stale');
+  expect(textOf(old?.querySelector('.sr-only'))).toBe(
+    `Stale. Recorded on ${short(OLDER)}; the target is now ${short(HEAD)}`,
+  );
+  expect(old?.querySelector('svg.lucide-history')).not.toBeNull();
+
+  expect(textOf(agent?.querySelector('[aria-hidden="true"]:not(svg)'))).toBe('Agent summary');
+  expect(textOf(agent?.querySelector('.sr-only'))).toBe('Written by an agent, not observed');
+  expect(agent?.className).toContain('border-dashed');
+  expect(agent?.querySelector('svg.lucide-bot')).not.toBeNull();
+});
+
+it('says why a comparison is unavailable and what to do next, in place of the block', async () => {
+  const { container } = await render(
+    <UnavailableNotice provenance={unavailable('source_drift')} block="visual" />,
+  );
+  const note = container.querySelector('[role="note"]');
+  expect(note?.getAttribute('data-reason')).toBe('source_drift');
+  expect(textOf(note)).toContain('Comparison unavailable');
+  expect(textOf(note)).toContain(
+    'The files changed while the pair was captured. Capture again while no run is changing files.',
+  );
+});
+
+it('heads the brief with the compared trees, the latest verdict once and the overall provenance', async () => {
+  const { container } = await render(
+    <ProofBrief
+      brief={briefView({ latestVerdict: 'revise', overallProvenance: stale(OLDER, HEAD) })}
+      imageUrl={imageUrl}
+    />,
+  );
+  expect(textOf(container.querySelector('[data-testid="brief-range"]'))).toBe(
+    `Base ${short(BASE)} → Head ${short(HEAD)}`,
+  );
+  expect(textOf(container.querySelector('[data-testid="brief-verdict"]'))).toBe(
+    'Latest review: Revise',
+  );
+  expect(textOf(container).split('Latest review').length).toBe(2);
+  expect(container.querySelector('header [data-provenance="stale"]')).not.toBeNull();
+  expect(container.querySelector('header button[aria-label="Copy code"]')).not.toBeNull();
+});
+
+it('keeps the verdict first in a header that stays on top and says stale evidence in words', async () => {
+  const { container } = await render(
+    <ProofBrief brief={briefView({ overallProvenance: stale(OLDER, HEAD) })} imageUrl={imageUrl} />,
+  );
+  const header = container.querySelector('[data-testid="proof-brief"] > header');
+  expect(header?.className).toContain('sticky');
+  expect(header?.className).toContain('top-0');
+  const order = [...(header?.children ?? [])].map(
+    (item) =>
+      item.getAttribute('data-testid') ??
+      item.querySelector('[data-testid]')?.getAttribute('data-testid') ??
+      item.getAttribute('data-provenance'),
+  );
+  expect(order.slice(0, 3)).toEqual(['brief-verdict', 'brief-range', 'stale']);
+  expect(textOf(header?.querySelector('[data-testid="brief-stale-detail"]'))).toBe(
+    `Stale evidence. Recorded on ${short(OLDER)}; the target is now ${short(HEAD)}`,
+  );
+});
+
+it('gives no stale line to a brief whose evidence is current', async () => {
+  const { container } = await render(<ProofBrief brief={briefView()} imageUrl={imageUrl} />);
+  expect(container.querySelector('[data-testid="brief-stale-detail"]')).toBeNull();
+});
+
+type Extra = ProofBriefView['extraBlocks'][number];
+const chart: Extra = {
+  kind: 'data_chart',
+  title: 'Build seconds',
+  provenance: agentSummary,
+  series: [
+    {
+      name: 'Build',
+      points: [
+        { label: 'Base', value: 41 },
+        { label: 'Head', value: 38 },
+      ],
+    },
+  ],
+};
+const diagram: Extra = {
+  kind: 'diagram_diff',
+  title: 'Modules touched',
+  provenance: agentSummary,
+  nodes: [
+    { nodeId: 'parser', label: 'parser', change: 'changed' },
+    { nodeId: 'lexer', label: 'lexer', change: 'unchanged' },
+  ],
+  edges: [{ from: 'parser', to: 'lexer' }],
+  fileBindings: [{ nodeId: 'parser', path: 'src/parser.ts', line: 12 }],
+};
+
+const parts = (container: HTMLElement) =>
+  [...(container.querySelector('[data-testid="proof-brief"]')?.children ?? [])].map(
+    (item) => item.getAttribute('data-testid') ?? item.tagName.toLowerCase(),
+  );
+
+const drawn = (container: HTMLElement, title: string) =>
+  vi.waitFor(async () => {
+    await act(async () => {});
+    const found = [...container.querySelectorAll('h3')].find((item) => textOf(item) === title);
+    if (!found) throw new Error(`${title} is not drawn yet`);
+    return found;
+  });
+
+it('lays the blocks out in order, each with its own provenance, then the extra blocks', async () => {
+  const brief = briefView({
+    criteriaMatrix: criteriaBlock({ provenance: agentSummary }),
+    checksCompare: checksBlock({ provenance: observed(HEAD) }),
+    extraBlocks: [
+      { kind: 'metric_compare', title: 'Bundle size', provenance: observed(HEAD), metrics: [] },
+    ],
+  });
+  const { container } = await render(<ProofBrief brief={brief} imageUrl={imageUrl} />);
+  await drawn(container, 'Bundle size');
+  const root = container.querySelector('[data-testid="proof-brief"]');
+  expect(root?.className).toContain('max-w-(--chat-content-max-width)');
+  expect(root?.className).toContain('gap-6');
+  expect(parts(container)).toEqual([
+    'header',
+    'brief-criteria',
+    'brief-checks',
+    'brief-visual',
+    'brief-extra',
+  ]);
+  const badge = (id: string) =>
+    container
+      .querySelector(`[data-testid="${id}"] > header [data-provenance]`)
+      ?.getAttribute('data-provenance');
+  expect(badge('brief-criteria')).toBe('agent_summary');
+  expect(badge('brief-checks')).toBe('observed');
+  expect(
+    container.querySelector('[data-testid="brief-visual"] [data-testid="unavailable-visual"]'),
+  ).not.toBeNull();
+  for (const id of ['brief-criteria', 'brief-checks', 'brief-visual']) {
+    const block = container.querySelector(`[data-testid="${id}"]`);
+    expect(block?.className).toContain('fill-group');
+    expect(block?.className).toContain('p-3');
+    expect(block?.querySelector('h3')?.className).toContain('text-subtitle');
+  }
+  expect(
+    container.querySelector('[data-testid="brief-extra"] [data-provenance="observed"]'),
+  ).not.toBeNull();
+});
+
+it('draws a chart and a diagram after the three blocks and opens a bound file at its line', async () => {
+  const openFile = vi.fn();
+  const { container } = await render(
+    <AnswerHostContext.Provider value={{ openFile }}>
+      <ProofBrief brief={briefView({ extraBlocks: [chart, diagram] })} imageUrl={imageUrl} />
+    </AnswerHostContext.Provider>,
+  );
+  const extra = container.querySelector('[data-testid="brief-extra"]');
+  expect(extra?.contains(await drawn(container, 'Build seconds'))).toBe(true);
+  expect(extra?.contains(await drawn(container, 'Modules touched'))).toBe(true);
+  const regions = [...(extra?.children ?? [])];
+  expect(regions.map((region) => region.getAttribute('aria-label'))).toEqual([
+    'Build seconds, scrolls sideways',
+    'Modules touched, scrolls sideways',
+  ]);
+  for (const region of regions) {
+    expect(region.tagName).toBe('SECTION');
+    expect(region.getAttribute('tabindex')).toBe('0');
+    expect(region.className).toContain('overflow-x-auto');
+  }
+  expect(textOf(extra)).toContain('Files in this diagram');
+  await click(
+    [...(extra?.querySelectorAll('button') ?? [])].find(
+      (button) => textOf(button) === 'src/parser.ts:12',
+    ),
+  );
+  expect(openFile).toHaveBeenCalledWith('src/parser.ts', 12);
+});
+
+it('leaves out the extra blocks and the external turns when the brief has none', async () => {
+  const { container } = await render(<ProofBrief brief={briefView()} imageUrl={imageUrl} />);
+  expect(parts(container)).toEqual(['header', 'brief-criteria', 'brief-checks', 'brief-visual']);
+});
+
+it('sets an external agent turn apart and never shows an unreported count as 0', async () => {
+  const turn: ExternalTurnView = {
+    label: 'External agent unobserved area',
+    executionId: 'execution_review',
+    attemptNo: 1,
+    unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
+    inputTokens: 1_200,
+    outputTokens: null,
+    totalTokens: null,
+  };
+  const { container } = await render(
+    <ProofBrief
+      brief={briefView({ extraBlocks: [chart], externalTurns: [turn] })}
+      imageUrl={imageUrl}
+    />,
+  );
+  await drawn(container, 'Build seconds');
+  expect(parts(container).slice(-2)).toEqual(['brief-extra', 'brief-external']);
+  const group = container.querySelector(
+    '[data-testid="brief-external"] [role="group"][aria-label="External agent unobserved area"]',
+  );
+  expect(textOf(group)).toContain('Not observed');
+  expect(textOf(group)).toContain('Model request payload');
+  expect(textOf(group)).toContain('Provider cost');
+  const counts = [...(group?.querySelectorAll('dd.tabular-nums') ?? [])].map(textOf);
+  expect(counts).toEqual(['1,200', 'Not reported', 'Not reported']);
+});
+
+const session = { sessionId: 'session', projectId: 'project' } as WorkSession;
+
+function services(overrides: Record<string, unknown> = {}) {
+  const workspaces = {
+    proofBrief: vi.fn(async () =>
+      briefView({
+        checksCompare: checksBlock({
+          rows: [
+            {
+              commandId: 'command_unit',
+              name: 'unit',
+              base: { verdict: 'pass', provenance: observed(BASE) },
+              head: {
+                verdict: 'fail',
+                provenance: { ...observed(HEAD), sourceId: 'verification_unit' },
+              },
+              change: 'newly_failing',
+            },
+          ],
+        }),
+      }),
+    ),
+    verifications: vi.fn(async () => [
+      { verificationId: 'verification_unit', durationMs: 4_200, output: 'FAIL' },
+    ]),
+    proofCaptureImageUrl: (_: string, captureId: string) => `/captures/${captureId}.png`,
+    captureProofBrief: vi.fn(async () => ({})),
+    ...overrides,
+  };
+  fixture.services = {
+    mode: 'server',
+    workspaces,
+    transport: { listRuns: vi.fn(async () => []) },
+  };
+  return workspaces;
+}
+
+it('reads the brief for the session with its check reports and the decision bar', async () => {
+  const workspaces = services();
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  expect(workspaces.proofBrief).toHaveBeenCalledWith('session');
+  expect(textOf(container.querySelector('[data-testid="brief-checks"]'))).toContain('4.2s');
+  expect(textOf(container.querySelector('[data-testid="decision"]'))).toBe(`${BASE}..${HEAD}`);
+  expect(container.querySelector('[data-testid="brief-decision"]')?.className).toContain('sticky');
+});
+
+it('says when the brief could not be read and reads it again on request', async () => {
+  const proofBrief = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue(briefView());
+  services({ proofBrief });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  expect(textOf(container.querySelector('[role="alert"]'))).toContain(
+    'The brief could not be read: offline',
+  );
+  await click(
+    [...container.querySelectorAll('button')].find((button) => textOf(button) === 'Try again'),
+  );
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.querySelector('[data-testid="proof-brief"]')).not.toBeNull();
+});
+
+it('reads the brief again when the panel comes back into view', async () => {
+  const workspaces = services();
+  const { rerender } = await render(<ProofBriefPanel session={session} shown />);
+  await rerender(<ProofBriefPanel session={session} shown={false} />);
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(1);
+  await rerender(<ProofBriefPanel session={session} shown />);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
+});
+
+it('heads a finished run with a one-line verdict and a way into the brief', async () => {
+  services();
+  const onOpen = vi.fn();
+  const { container } = await render(
+    <ProofBriefHero sessionId="session" settled="run_1:succeeded" onOpen={onOpen} />,
+  );
+  const hero = container.querySelector('[data-testid="brief-hero"]');
+  const verdict = hero?.querySelector('[data-testid="brief-hero-line"]');
+  expect(verdict?.className).toContain('truncate');
+  expect(textOf(verdict?.lastElementChild)).toBe('Latest review: Revise');
+  expect(textOf(hero?.querySelector('[data-testid="brief-hero-failing"]'))).toBe(
+    '1 check newly failing',
+  );
+  expect(hero?.querySelector('[data-testid="brief-criteria"]')).toBeNull();
+  await click(
+    [...(hero?.querySelectorAll('button') ?? [])].find((button) => textOf(button) === 'Open Brief'),
+  );
+  expect(onOpen).toHaveBeenCalledOnce();
+});
+
+it('leaves no hero behind when the brief cannot be read', async () => {
+  services({ proofBrief: vi.fn(async () => Promise.reject(new Error('no worktree'))) });
+  const { container } = await render(
+    <ProofBriefHero sessionId="session" settled="run_1:failed" onOpen={() => {}} />,
+  );
+  expect(container.querySelector('[data-testid="brief-hero"]')).toBeNull();
+});

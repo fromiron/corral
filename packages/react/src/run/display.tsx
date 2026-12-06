@@ -16,6 +16,10 @@ export function RunDisplayProvider({
   return <RunDisplayContext.Provider value={snapshot}>{children}</RunDisplayContext.Provider>;
 }
 
+export function useRunDisplayPast(): boolean {
+  return useContext(RunDisplayContext) !== null;
+}
+
 export function useRunDisplay<T>(
   session: RunSessionStore,
   selector: (snapshot: RunDisplaySnapshot) => T,

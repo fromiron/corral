@@ -1,12 +1,5 @@
 import type { AdviceSeverity } from './commands.ts';
 import type { AgentRole, InputBindingKind, ItemRef, TaskBrief } from './definition.ts';
-import type {
-  EffortLevel,
-  ReasoningResolution,
-  RequestPreparation,
-  RoutingFallbackReason,
-  SettledBasis,
-} from './effort-routing.ts';
 import type { CommandError } from './errors.ts';
 import type { DirectiveOrigin, ModelProfileSnapshot } from './events.ts';
 import type {
@@ -22,7 +15,9 @@ import type {
   ProviderPayloadRecord,
 } from './harness.ts';
 import type { MeetingRunOrigin } from './meeting.ts';
+import type { RequestPreparation } from './model-requests.ts';
 import type { McpChallenge } from './project-tools.ts';
+import type { ReasoningResolution } from './reasoning.ts';
 import type {
   RuntimeCheckpointRecord,
   RuntimeCheckpointState,
@@ -57,7 +52,6 @@ export type IdKind =
   | 'approval'
   | 'decision'
   | 'preparation'
-  | 'route'
   | 'advice'
   | 'review';
 
@@ -173,7 +167,7 @@ export interface DeliveredDirective {
   /** Who made it; a worker wraps each origin in its own heading (features/reins.md). */
   origin: DirectiveOrigin;
   /** An `advice` directive's severity and the advisor role's name, shown to the model. */
-  advice?: { severity: AdviceSeverity; from: string };
+  advice?: { severity: AdviceSeverity; from: string; criterionId?: string };
 }
 
 /** Agent-originated questions; they never carry human directive or approval authority. */
@@ -194,8 +188,8 @@ export interface RequestPermit {
   /** Directives fixed into this request's snapshot, in delivery order. */
   directives: DeliveredDirective[];
   /**
-   * Open child questions for this execution that the request context does not hold yet. They
-   * were part of the routing input; the worker appends exactly these.
+   * Open child questions for this execution that the request context does not hold yet; the
+   * worker appends exactly these.
    */
   parentQuestions?: ParentQuestionMessage[];
 }
@@ -244,6 +238,11 @@ export interface TextDelta {
 }
 
 export interface AgentHost {
+  reportExternalTurn?(usage: {
+    inputTokens: number | null;
+    outputTokens: number | null;
+    totalTokens: number | null;
+  }): void;
   checkpointContext?(context: RuntimeContext): Promise<RuntimeCheckpointRecord | null>;
   protectedContext?(): ProtectedContext;
   reportCompaction?(report: CompactionReport): Promise<void>;
@@ -308,83 +307,6 @@ export interface AgentHandle {
 
 export interface AgentAdapter {
   start(input: AgentStartInput, host: AgentHost): Promise<AgentHandle>;
-}
-
-// Effort routing engines (features/effort-routing.md). The host owns the deadline and the
-// resolution; an engine only counts, judges once and reports when its work physically ended.
-
-/** The fixed question, with the criteria of the candidate levels only. */
-export interface EffortQuestion {
-  type: 'choice';
-  instructions: string;
-  criteria: Partial<Record<EffortLevel, string>>;
-}
-
-export interface RoutingBackend {
-  readonly kind: 'local' | 'api';
-  /** The engine a judgment would use now; a different one never reuses an earlier result. */
-  identity(): string | null;
-  /** Reserves the engine for one judgment without waiting; a refusal names the fallback reason. */
-  admit(): { ok: true; lease: RoutingLease } | { ok: false; reason: RoutingFallbackReason };
-}
-
-export interface RoutingLease {
-  /** The engine artifact and instance, or the API and its model. */
-  readonly identity: string;
-  readonly frame: 'd1-exact' | 'api-bounded';
-  readonly device: { actual: string | null; host: string | null; threads: number | null } | null;
-  /** Size of a state text in the frame's unit; Local counts with the model's tokenizer. */
-  countState(text: string, signal: DecisionCancellation): Promise<number>;
-  /** Size of the whole engine input for this state and question, in the same unit. */
-  countInput(
-    state: string,
-    question: EffortQuestion,
-    signal: DecisionCancellation,
-  ): Promise<number>;
-  /** Sends the judgment once. The lease ends when the flight settles. */
-  start(request: RouterRequest): RoutingFlight;
-  /** Ends a lease that never started a flight. */
-  release(): void;
-}
-
-export interface RouterRequest {
-  routeId: string;
-  state: string;
-  question: EffortQuestion;
-  candidates: EffortLevel[];
-  /** What is left of the host's deadline; engines never compare clocks across processes. */
-  remainingMs: number;
-  /** The counted engine input; Local refuses a response whose usage differs. */
-  inputUnits: number;
-  /**
-   * Set when the host stops waiting (deadline, cancellation). An API closes its connection; that
-   * does not mean the remote stopped. Local inference runs to its physical end.
-   */
-  signal: DecisionCancellation;
-  /** The run effect an API call belongs to; its call record names it. Set by the host. */
-  owner?: RouterOwner;
-}
-
-export interface RouterOwner {
-  runId: string;
-  executionId: string;
-  attemptNo: number;
-  effectId: string;
-}
-
-/** An engine answer before validation. */
-export interface RouterResponse {
-  choice: string;
-  probabilities?: Record<string, number>;
-  inputTokens: number | null;
-  billableUnits: number | null;
-}
-
-export interface RoutingFlight {
-  /** Rejects with an error whose `reason` names a fallback reason. Settles before `settled`. */
-  result: Promise<RouterResponse>;
-  /** The physical end: a complete native response, the owned child's exit, or a closed remote. */
-  settled: Promise<{ basis: SettledBasis; finishedAtMs: number }>;
 }
 
 /** Set when a pending answer is no longer wanted (timeout, cancelled execution, run ended). */

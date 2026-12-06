@@ -34,6 +34,7 @@ vi.mock('./GitPanel.tsx', () => ({ GitPanel: () => null }));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
   ReviewContent: () => null,
   Checks: () => null,
+  ProofBriefPanel: () => null,
 }));
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -120,7 +121,7 @@ it('a failed setup shows with Run again; a succeeded one shows nothing', async (
   expect(statusText(quiet)).not.toContain('Files.setupFailed');
 });
 
-it('a Paddock that cannot be read says why with Try again, and offers no new Paddock', async () => {
+it('a worktree that cannot be read says why with Try again, and offers no new worktree', async () => {
   let offline = true;
   const container = await render('succeeded', async () => {
     if (offline) throw new Error('offline');

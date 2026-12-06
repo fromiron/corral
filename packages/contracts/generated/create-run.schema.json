@@ -7,6 +7,7 @@
       "enum": [
         "ask",
         "accept_edits",
+        "accept_checks",
         "auto"
       ]
     },
@@ -240,7 +241,8 @@
                   "text/plain",
                   "text/markdown",
                   "application/json",
-                  "text/csv"
+                  "text/csv",
+                  "application/pdf"
                 ]
               },
               "bytes": {
@@ -1025,19 +1027,6 @@
                 "properties": {
                   "mode": {
                     "type": "string",
-                    "const": "auto"
-                  }
-                },
-                "required": [
-                  "mode"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "mode": {
-                    "type": "string",
                     "const": "provider_default"
                   }
                 },
@@ -1053,22 +1042,60 @@
       }
     },
     "forkFrom": {
-      "type": "object",
-      "properties": {
-        "runId": {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "nodeId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            }
+          },
+          "required": [
+            "runId",
+            "nodeId"
+          ],
+          "additionalProperties": false
         },
-        "nodeId": {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "nodeId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "files": {
+              "type": "string",
+              "const": "step_start"
+            },
+            "round": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "runId",
+            "nodeId",
+            "files",
+            "title"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "runId",
-        "nodeId"
-      ],
-      "additionalProperties": false
+      ]
     },
     "breakpoints": {
       "maxItems": 200,

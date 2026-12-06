@@ -6,7 +6,7 @@ import { useServices } from '../services.tsx';
 
 async function normalizedImage(file: File): Promise<Blob> {
   if (
-    !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
+    !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) ||
     file.size > 10 * 1024 * 1024
   )
     throw new Error('image source limit');
@@ -127,7 +127,7 @@ export function ImageAttachmentPicker({
         id={id}
         type="file"
         multiple
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg,image/webp,image/gif"
         aria-label={t('attachImages')}
         className="sr-only"
         disabled={disabled || !enabled || busy}

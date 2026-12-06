@@ -93,6 +93,11 @@ it('parallel reader pins writer input; same tree rejects second writer; other tr
     });
     expect((await service.readPreviewSnapshot('reader', 'a.txt'))?.toString()).toBe('before\n');
     expect(await service.readPreviewSnapshot('writer', 'a.txt')).toBeNull();
+    const readerFiles = await service.reviewSnapshot('reader', ['a.txt']);
+    const writerFiles = await service.reviewSnapshot('writer', ['a.txt']);
+    expect(readerFiles.map((f) => f.data.toString())).toEqual(['before\n']);
+    expect(writerFiles.map((f) => f.data.toString())).toEqual(['intermediate writer bytes\n']);
+    await expect(service.reviewSnapshot('reader', ['../a.txt'])).rejects.toThrow();
     expect(await service.currentTreeForRun('reader')).toBe(await service.startBaseline('writer'));
     const ending = service.snapshotRun('reader', 's1', 'end');
     expect(service.hasPendingProcesses()).toBe(true);

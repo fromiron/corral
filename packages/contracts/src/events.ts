@@ -1,13 +1,8 @@
 import { z } from 'zod';
 import { TextAttachments } from './attachments.ts';
 import { AutoRoute } from './auto-team.ts';
-import { AdviceSeverity, CancelScope, ForkFrom, StartFrom } from './commands.ts';
-import { ItemRef, OutputContract, RunLimits } from './definition.ts';
-import {
-  ReasoningObservedPayload,
-  ReasoningResolution,
-  ReasoningSettledPayload,
-} from './effort-routing.ts';
+import { AdviceCriterionId, AdviceSeverity, CancelScope, ForkFrom, StartFrom } from './commands.ts';
+import { InputBindingKind, ItemRef, OutputContract, RunLimits } from './definition.ts';
 import { ErrorCode } from './errors.ts';
 import {
   CompactionReport,
@@ -21,11 +16,12 @@ import {
 } from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
 import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
-import { MeetingRunOrigin } from './meeting.ts';
-import { ReasoningCapabilities, ReasoningLevel } from './reasoning.ts';
+import { MeetingReadPath, MeetingRunOrigin } from './meeting.ts';
+import { MeetingHandoffOrigin } from './meeting-handoff.ts';
+import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
-import { ResumedFrom, RuntimeCheckpointRecord } from './runtime-checkpoints.ts';
+import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-checkpoints.ts';
 import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
 import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
 
@@ -95,10 +91,12 @@ export const NormalizedUsage = z.strictObject({
 export type NormalizedUsage = z.infer<typeof NormalizedUsage>;
 
 // ── run ──────────────────────────────────────────────────────────────────────
+export const MAX_FORK_SOURCES = 200;
 export const RunStarted = event(
   'run.started',
   z.strictObject({
     permissionMode: PermissionMode.optional(),
+    trustedCheckFingerprints: z.array(ContentHash).optional(),
     imageProfiles: z.record(Identifier, ImageGenerationProfile).optional(),
     corralId: Identifier,
     definitionHash: Sha256Hex,
@@ -113,7 +111,17 @@ export const RunStarted = event(
     startedFrom: StartFrom.optional(),
     /** The finished run and step this run forked from, and the results copied from it. */
     forkedFrom: ForkFrom.extend({
-      carried: z.array(z.strictObject({ nodeId: Identifier, artifactVersionIds: Ids })).max(200),
+      round: z.int().positive().optional(),
+      carried: z
+        .array(
+          z.strictObject({
+            nodeId: Identifier,
+            artifactVersionIds: Ids,
+            previousRound: z.literal(true).optional(),
+          }),
+        )
+        .max(MAX_FORK_SOURCES),
+      files: RuntimeFiles.pick({ checkpointId: true, tree: true }).optional(),
     }).optional(),
     /** The session turns this run carries as conversation. */
     conversation: ContinuedConversation.optional(),
@@ -124,6 +132,7 @@ export const RunStarted = event(
     autoRoute: AutoRoute.optional(),
     /** the meeting answer this Run is; such Runs have no Corral usage limits. */
     meeting: MeetingRunOrigin.optional(),
+    meetingHandoff: MeetingHandoffOrigin.optional(),
   }),
 );
 export const RunStateChanged = event(
@@ -136,6 +145,20 @@ export const RunInterrupted = event(
 );
 
 // ── executions and tasks ─────────────────────────────────────────────────────
+export const StepStart = z.strictObject({
+  inputs: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1),
+        kind: InputBindingKind,
+        sourceNodeId: Identifier.optional(),
+        artifactVersionIds: Ids,
+      }),
+    )
+    .max(200),
+  files: RuntimeFiles.extend({ head: z.string().regex(/^[a-f0-9]{40,64}$/) }).nullable(),
+});
+export type StepStart = z.infer<typeof StepStart>;
 export const ExecutionCreated = event(
   'execution.created',
   z.strictObject({
@@ -153,6 +176,7 @@ export const ExecutionCreated = event(
     criteriaVersionId: Identifier.optional(),
     /** An advisor's execution (features/advisor.md): it watches and does no work of the run. */
     advisor: z.literal(true).optional(),
+    start: StepStart.optional(),
   }),
 );
 export const ExecutionStateChanged = event(
@@ -183,6 +207,7 @@ export const TaskCreated = event(
     roleId: Identifier,
     contract: OutputContract,
     dependsOnTaskIds: Ids,
+    label: z.string().min(1).max(80).optional(),
   }),
 );
 export const TaskAttemptAssigned = event(
@@ -329,6 +354,15 @@ export const RecipeStopped = event(
     candidateVersionId: Identifier.nullable(),
   }),
 );
+export const LoopRoundStart = StepStart.extend({
+  outsideForkScope: z.literal(true).optional(),
+  inputs: z.array(StepStart.shape.inputs.element),
+  previousWork: z.array(ContentHash).optional(),
+  escalation: z
+    .strictObject({ afterRound: z.int().positive(), reason: z.enum(['cap_reached', 'stalled']) })
+    .optional(),
+});
+export type LoopRoundStart = z.infer<typeof LoopRoundStart>;
 export const LoopIterationStarted = event(
   'loop.iteration_started',
   z.strictObject({
@@ -338,6 +372,7 @@ export const LoopIterationStarted = event(
     parentIterationId: Identifier.nullable().optional(),
     no: z.int().min(1),
     pinnedCarryInputs: Ids,
+    start: LoopRoundStart.optional(),
     criteriaVersionId: Identifier,
   }),
 );
@@ -351,6 +386,7 @@ export const LoopIterationFinished = event(
   }),
 );
 const loopEscalation = {
+  afterRound: z.int().positive().optional(),
   loopNodeId: Identifier,
   /** The round that reached the limit; it ends as `revise` and the next round opens. */
   iterationId: Identifier,
@@ -551,6 +587,9 @@ const AdmittedAdvice = {
   observerExecutionId: Identifier,
   targetExecutionId: Identifier,
   severity: AdviceSeverity,
+  criterion: z
+    .strictObject({ criterionId: AdviceCriterionId, criteriaVersionId: Identifier })
+    .optional(),
 };
 /**
  * A delivered advice's text is in its `advice` directive; a preserved one (its target had ended)
@@ -613,7 +652,7 @@ export const EffectAdmitted = event(
   'effect.admitted',
   z.strictObject({
     effectId: Identifier,
-    kind: z.enum(['model_request', 'tool', 'spawn', 'decision']),
+    kind: z.enum(['model_request', 'tool', 'spawn']),
     scope: Identifier,
     epoch: z.int().min(1),
     /** The model call a model_request effect admits; null for every other effect. */
@@ -661,18 +700,21 @@ export const ToolAllowed = event(
       .optional(),
   }),
 );
-/**
- * A call passed without asking because a tool approval of this Run with `scope: run` covers its
- * exact fingerprint; `approvalId` is that approval.
- */
+const authorization = z.strictObject({
+  executionId: Identifier,
+  toolCallId: Identifier,
+  fingerprint: ContentHash,
+});
 export const ToolAuthorized = event(
   'tool.authorized',
-  z.strictObject({
-    executionId: Identifier,
-    toolCallId: Identifier,
-    approvalId: Identifier,
-    fingerprint: ContentHash,
-  }),
+  z.union([
+    authorization.extend({ approvalId: Identifier }),
+    authorization.extend({
+      mode: z.literal('accept_checks'),
+      configRevision: z.int().positive().optional(),
+      targetLease: Identifier,
+    }),
+  ]),
 );
 export const ToolBlocked = event(
   'tool.blocked',
@@ -696,6 +738,7 @@ export const ToolFinished = event(
     error: z.string().min(1).nullable(),
     errorCode: ErrorCode.optional(),
     progressHash: ContentHash.optional(),
+    meetingReadPath: MeetingReadPath.optional(),
   }),
 );
 export const ModelRequestPrepared = event(
@@ -711,8 +754,6 @@ export const ModelRequestPrepared = event(
     inputArtifactVersionIds: Ids,
   }),
 );
-export const ReasoningSettled = event('reasoning.settled', ReasoningSettledPayload);
-export const ReasoningObserved = event('reasoning.observed', ReasoningObservedPayload);
 export const ModelFinished = event(
   'model.finished',
   z.strictObject({
@@ -736,14 +777,31 @@ export const ModelUsageReconciled = event(
  */
 export const UsageRecorded = event(
   'usage.recorded',
-  z.strictObject({
-    usageId: Identifier,
-    kind: z.enum(['auto_route', 'image']),
-    profileId: Identifier.nullable(),
-    inputTokens: Count.nullable(),
-    outputTokens: Count.nullable(),
-    costMicros: Count.nullable(),
-  }),
+  z.discriminatedUnion('kind', [
+    z.strictObject({
+      usageId: Identifier,
+      kind: z.enum(['auto_route', 'image']),
+      profileId: Identifier.nullable(),
+      inputTokens: Count.nullable(),
+      outputTokens: Count.nullable(),
+      costMicros: Count.nullable(),
+    }),
+    z.strictObject({
+      usageId: Identifier,
+      kind: z.literal('external_acp'),
+      profileId: Identifier,
+      attemptNo: z.int().positive(),
+      inputTokens: Count.nullable(),
+      outputTokens: Count.nullable(),
+      totalTokens: Count.nullable(),
+      costMicros: z.null(),
+      unobserved: z.tuple([
+        z.literal('model_request_payload'),
+        z.literal('provider_cost'),
+        z.literal('per_call_permits'),
+      ]),
+    }),
+  ]),
 );
 export const LimitReached = event(
   'limit.reached',
@@ -942,8 +1000,6 @@ export const RunEvent = z.discriminatedUnion('type', [
   ToolStarted,
   ToolFinished,
   ModelRequestPrepared,
-  ReasoningSettled,
-  ReasoningObserved,
   ModelFinished,
   ModelUsageReconciled,
   UsageRecorded,

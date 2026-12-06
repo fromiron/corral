@@ -96,7 +96,17 @@ it("drafts with the session's chosen model and reads a fenced answer", async () 
   const draft = await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_live' });
   expect(draft).toMatchObject({
     title: 'Reject empty user names at login',
-    body: '## Summary\n\n- Rejects empty names\n\n## Testing\n\n- Not run',
+    body: [
+      '## Summary',
+      '- Rejects empty names',
+      '## Testing',
+      'Not run',
+      '## Proof Brief',
+      `Base ${git(original, 'rev-parse', 'HEAD^{tree}')} · Head ${git(copy, 'rev-parse', 'HEAD^{tree}')}`,
+      'Criteria: 0, review findings: 0, counter-findings: 0 (Comparison unavailable: not_run)',
+      'Checks: Not run',
+      'Comparison unavailable: scenario_not_configured',
+    ].join('\n\n'),
     source: 'model',
   });
   const request = fake.seen.hostRequests.at(-1);

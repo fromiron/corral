@@ -23,14 +23,13 @@ describe('the panel tabs (탭)', () => {
       // 작업 carries the previews until 미리보기 is a tab of its own.
       tools: 'tools',
       preview: 'tools',
-      // The bottom dock's debug tab, never the panel's.
-      debug: null,
       changes: 'changes',
       git: 'changes',
       checks: 'changes',
       problems: 'changes',
       run: 'run',
       artifacts: 'artifacts',
+      plan: 'plan',
       browser: 'browser',
     });
   });
@@ -45,7 +44,7 @@ describe('the panel tabs (탭)', () => {
   it('keys 문서 by its source and relative path, 팀 그래프 by its team and 작업 once', () => {
     const copy = { kind: 'document', source: 'copy', path: 'src/a.ts' } as const;
     expect(tabKey(copy)).toBe('document:copy:src/a.ts');
-    // The Paddock it was read from is not its identity: the same file is one tab.
+    // The worktree it was read from is not its identity: the same file is one tab.
     expect(tabKey({ ...copy, copy: { bindingId: 'binding_1', generation: 2 } })).toBe(
       'document:copy:src/a.ts',
     );
@@ -124,7 +123,7 @@ describe('the "+" list', () => {
     expect(plusItems({ folder: false, runIds: [] })).toEqual([]);
   });
 
-  it('lists 작업 last, in a conversation with a Paddock', () => {
+  it('lists 작업 last, in a conversation with a worktree', () => {
     expect(plusItems({ folder: true, runIds: ['run_1'], paddock: true })).toEqual([
       'files',
       'terminal',
@@ -135,6 +134,20 @@ describe('the "+" list', () => {
     ]);
     expect(plusItems({ folder: true, runIds: [], paddock: false })).toEqual(['files', 'changes']);
     expect(plusTarget('tools', { runIds: [] })).toEqual({ panel: 'tools' });
+  });
+
+  it('lists 계획 only in a conversation with completion criteria', () => {
+    expect(plusItems({ folder: true, runIds: ['run_1'], paddock: true, plan: true })).toEqual([
+      'files',
+      'terminal',
+      'changes',
+      'run-history',
+      'artifacts',
+      'plan',
+      'tools',
+    ]);
+    expect(plusItems({ folder: false, runIds: [], plan: false })).toEqual([]);
+    expect(plusTarget('plan', { runIds: [] })).toEqual({ panel: 'plan' });
   });
 
   it('lists the run items only once the run list is known', () => {

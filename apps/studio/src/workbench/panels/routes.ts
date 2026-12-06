@@ -15,6 +15,7 @@ export interface RunDetailSearch {
 }
 export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   review?: true | undefined;
+  brief?: true | undefined;
   message?: string | undefined;
   /** A run whose row's unread advice the conversation opens (features/inbox.md `advice`). */
   advice?: string | undefined;
@@ -29,6 +30,8 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   /** With `panel=browser`: the browser tab's ID, never the page's address. */
   browser?: string | undefined;
   merge?: string | undefined;
+  card?: string | undefined;
+  item?: string | undefined;
 }
 export interface ReviewSearch {
   scope?: 'session' | 'review' | 'run' | 'git';
@@ -74,14 +77,23 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
     out.browser = search.browser;
   if (out.panel === 'run' && search.respond === true) out.respond = true;
   if (search.view === 'results' || search.view === 'run') out.view = search.view;
-  for (const key of ['run', 'execution', 'artifact', 'result', 'message', 'advice'] as const) {
+  for (const key of [
+    'run',
+    'execution',
+    'artifact',
+    'result',
+    'message',
+    'advice',
+    'card',
+    'item',
+  ] as const) {
     const value = text(search[key]);
     if (value) out[key] = value;
   }
   if (out.panel === 'changes' && search.review === true) {
     out.review = true;
     Object.assign(out, validateReviewSearch(search));
-  }
+  } else if (out.panel === 'changes' && search.brief === true) out.brief = true;
   // `panel` wins over `compose` (features/session-panel.md 주소와 기억).
   if (search.compose === true && !out.panel) out.compose = true;
   return out;
@@ -183,7 +195,8 @@ export function sessionPanelDescriptor(
     panel === 'preview' ||
     panel === 'document' ||
     panel === 'graph' ||
-    panel === 'browser'
+    panel === 'browser' ||
+    panel === 'plan'
   )
     return null;
   return { kind: panel, projectId, sessionId };

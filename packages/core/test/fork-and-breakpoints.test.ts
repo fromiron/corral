@@ -6,6 +6,7 @@ import {
   CorralDefinition as Definition,
   type RunCommand,
   type RunEvent,
+  type StepStart,
 } from '@corral/contracts';
 import {
   collaborationCorral,
@@ -15,11 +16,12 @@ import {
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import {
   Coordinator,
   type DecisionPolicy,
+  type FileTools,
   InMemoryRunStore,
   InProcessTransport,
   type RunProjection,
@@ -40,7 +42,14 @@ const commandId = () => `cmd_fb_${++commandNo}`;
  * A runtime with saved teams by `corralId@revision`. Agents named in `held` wait at their gate;
  * every started execution is recorded with the inputs it received.
  */
-function runtime(options: { held?: Record<string, Gate>; decisions?: DecisionPolicy } = {}) {
+function runtime(
+  options: {
+    held?: Record<string, Gate>;
+    decisions?: DecisionPolicy;
+    files?: FileTools;
+    script?: ConstructorParameters<typeof ScriptedAgentAdapter>[0]['script'];
+  } = {},
+) {
   const saved = new Map<string, CorralDefinition>();
   const store = new InMemoryRunStore();
   const started: { runId: string; input: AgentStartInput }[] = [];
@@ -53,9 +62,11 @@ function runtime(options: { held?: Record<string, Gate>; decisions?: DecisionPol
     ids: new SequentialIdFactory(),
     corrals: { getDefinition: (id, revision) => saved.get(`${id}@${revision}`) ?? null },
     ...(options.decisions ? { decisions: options.decisions } : {}),
+    ...(options.files ? { files: options.files } : {}),
     agents: new ScriptedAgentAdapter({
       turns: 1,
       appendNotes: false,
+      ...(options.script ? { script: options.script } : {}),
       beforeReply: async (_turn, input) => {
         started.push({ runId: input.runId, input });
         for (const waiter of [...waiters])
@@ -109,6 +120,7 @@ function runtime(options: { held?: Record<string, Gate>; decisions?: DecisionPol
       ...command,
     } as RunCommand);
   return {
+    clock,
     coordinator,
     transport,
     store,
@@ -146,7 +158,7 @@ describe('fork', () => {
   it('starts a new run at a middle step with the edited team and copies earlier results', async () => {
     const r = runtime();
     r.save('abc', 1, abc());
-    const source = await r.run('abc', 1);
+    const source = await r.run('abc', 1, { permissionMode: 'accept_checks' });
     const done = await r.wait(source, finished);
     expect(done.status).toBe('succeeded');
     const sourceEvents = r.events(source);
@@ -177,6 +189,7 @@ describe('fork', () => {
     });
     // The request and criteria come from the source run.
     const snapshot = r.coordinator.getRunSnapshot(fork);
+    expect(snapshot?.permissionMode).toBe('accept_checks');
     expect(snapshot?.definition.input).toEqual(
       r.coordinator.getRunSnapshot(source)?.definition.input,
     );
@@ -673,3 +686,414 @@ function looped(): CorralDefinition {
     ],
   );
 }
+
+// docs/specs/features/fork-and-breakpoints.md, 단계 시작 기록 and 그때 파일로 포크.
+const TREE = 'a'.repeat(40);
+const HEAD = 'b'.repeat(40);
+const MANIFEST = 'c'.repeat(64);
+
+/** A Paddock whose step-start capture is `capture`, by default an immediate record. */
+function paddock(
+  capture: (checkpointId: string) => Promise<StepStart['files']> = async (checkpointId) => ({
+    checkpointId,
+    manifestHash: MANIFEST,
+    tree: TREE,
+    head: HEAD,
+  }),
+) {
+  const captured: string[] = [];
+  const files: FileTools = {
+    available: () => true,
+    execute: async () => {
+      throw new Error('no file tools here');
+    },
+    captureStepStart: (_runId, checkpointId) => {
+      captured.push(checkpointId);
+      return capture(checkpointId);
+    },
+  };
+  return { files, captured };
+}
+
+const created = (events: RunEvent[]) =>
+  events.flatMap((e) => (e.type === 'execution.created' ? [e.payload] : []));
+
+const filesFork = (runId: string, nodeId: string) => ({
+  forkFrom: { runId, nodeId, files: 'step_start' as const, title: 'Run 1 · b again' },
+});
+
+const filesForkBody = (corralId: string, runId: string, nodeId: string, sessionId = SESSION) => ({
+  schemaVersion: '0.1' as const,
+  commandId: commandId(),
+  corralId,
+  definitionRevision: 1,
+  mode: 'mock' as const,
+  sessionId,
+  ...filesFork(runId, nodeId),
+});
+
+describe('step start record', () => {
+  it('records on each top-level step the inputs it received and the files it started with', async () => {
+    const p = paddock();
+    const r = runtime({ files: p.files });
+    r.save('abc', 1, abc());
+    const runId = await r.run('abc', 1);
+    const done = await r.wait(runId, finished);
+    expect(done.status).toBe('succeeded');
+    const starts = Object.fromEntries(created(r.events(runId)).map((c) => [c.nodeId, c.start]));
+    expect(starts.a).toEqual({
+      inputs: [{ name: 'brief', kind: 'run_input', artifactVersionIds: [] }],
+      files: { checkpointId: p.captured[0], manifestHash: MANIFEST, tree: TREE, head: HEAD },
+    });
+    const received = r.inputOf(runId, 'b')?.inputs.find((i) => i.name === 'previous');
+    expect(received?.artifactVersionId).toBeTruthy();
+    expect(starts.b).toEqual({
+      inputs: [
+        {
+          name: 'previous',
+          kind: 'task_output',
+          sourceNodeId: 'a',
+          artifactVersionIds: [received?.artifactVersionId],
+        },
+      ],
+      files: { checkpointId: p.captured[1], manifestHash: MANIFEST, tree: TREE, head: HEAD },
+    });
+    expect(new Set(p.captured).size).toBe(3);
+    const [b] = done.nodeExecutions.b ?? [];
+    expect(done.executions[b ?? '']?.start).toEqual(starts.b);
+  });
+
+  it('keeps two inputs of the same name apart by the step each came from', async () => {
+    const r = runtime({ files: paddock().files });
+    const twice = abc();
+    const c = twice.nodes.find((node) => node.id === 'c');
+    if (!c || !('inputBindings' in c) || !c.inputBindings) throw new Error('no c');
+    c.inputBindings.push({ kind: 'task_output', name: 'previous', sourceNodeId: 'a' });
+    r.save('abc', 1, twice);
+    const runId = await r.run('abc', 1);
+    const done = await r.wait(runId, finished);
+    expect(done.status).toBe('succeeded');
+    const start = created(r.events(runId)).find((c) => c.nodeId === 'c')?.start;
+    expect(start?.inputs).toEqual([
+      {
+        name: 'previous',
+        kind: 'task_output',
+        sourceNodeId: 'b',
+        artifactVersionIds: submitted(done, 'b').slice(0, 1),
+      },
+      {
+        name: 'previous',
+        kind: 'task_output',
+        sourceNodeId: 'a',
+        artifactVersionIds: submitted(done, 'a').slice(0, 1),
+      },
+    ]);
+  });
+
+  it('a step without a Paddock still records its inputs, with files null', async () => {
+    const r = runtime();
+    r.save('abc', 1, abc());
+    const runId = await r.run('abc', 1);
+    expect((await r.wait(runId, finished)).status).toBe('succeeded');
+    const starts = created(r.events(runId)).map((c) => c.start?.files);
+    expect(starts).toEqual([null, null, null]);
+  });
+
+  it('gives no record to a retry, a Loop round, a parallel branch or a callable Agent', async () => {
+    const p = paddock();
+    const retried = linearCorral(['r'], 'retried');
+    const [first] = retried.nodes;
+    if (first?.type !== 'agent' || first.invocation === 'observer') throw new Error('no agent');
+    first.retry = { maxAttempts: 1 };
+    const r = runtime({
+      files: p.files,
+      decisions: { decide: async () => 'pass' },
+      script: async (input) =>
+        input.nodeId === 'r' && input.attemptNo === 1
+          ? { outcome: 'failed', error: 'Try again.' }
+          : null,
+    });
+    r.save('retried', 1, retried);
+    r.save('looped', 1, looped());
+    r.save('fan', 1, fanOut());
+    r.save('collab', 1, collaborationCorral('collab'));
+    const recorded = async (corralId: string) => {
+      const runId = await r.run(corralId, 1, { sessionId: `session_${corralId}` });
+      expect((await r.wait(runId, finished)).status).toBe('succeeded');
+      return created(r.events(runId)).map(
+        (c) => [c.nodeId, c.attemptNo, c.start !== undefined] as const,
+      );
+    };
+    expect(await recorded('retried')).toEqual([
+      ['r', 1, true],
+      ['r', 2, false],
+    ]);
+    const loop = await recorded('looped');
+    expect(loop.some(([node]) => node === 'w')).toBe(true);
+    expect(loop.filter(([, , has]) => has).map(([node]) => node)).toEqual(['start']);
+    const fan = await recorded('fan');
+    expect(fan.some(([node]) => node === 'x')).toBe(true);
+    expect(fan.filter(([, , has]) => has).map(([node]) => node)).toEqual(['p', 'm']);
+    const callables = collaborationCorral('collab').nodes.flatMap((n) =>
+      n.type === 'agent' && n.invocation === 'callable' ? [n.id] : [],
+    );
+    const collab = await recorded('collab');
+    expect(collab.some(([node]) => callables.includes(node))).toBe(true);
+    expect(collab.filter(([node, , has]) => has && callables.includes(node))).toEqual([]);
+  });
+
+  it('starts the step with files null when the capture fails', async () => {
+    const p = paddock(async () => {
+      throw new Error('disk full');
+    });
+    const r = runtime({ files: p.files });
+    r.save('abc', 1, abc());
+    const runId = await r.run('abc', 1);
+    expect((await r.wait(runId, finished)).status).toBe('succeeded');
+    expect(created(r.events(runId)).map((c) => c.start?.files)).toEqual([null, null, null]);
+  });
+
+  it('starts the step with files null when the capture takes longer than five seconds', async () => {
+    const p = paddock(() => new Promise(() => undefined));
+    const r = runtime({ files: p.files });
+    r.save('one', 1, linearCorral(['a'], 'one'));
+    const runId = await r.run('one', 1);
+    await vi.waitFor(() => expect(p.captured).toHaveLength(1), { timeout: 10_000 });
+    r.clock.advance(4_999);
+    await r.clock.turn();
+    expect(created(r.events(runId))).toEqual([]);
+    r.clock.advance(1);
+    const done = await r.wait(runId, finished);
+    expect(done.status).toBe('succeeded');
+    expect(created(r.events(runId))[0]?.start).toEqual({
+      inputs: [{ name: 'brief', kind: 'run_input', artifactVersionIds: [] }],
+      files: null,
+    });
+  });
+
+  it('a run cancelled while the files are captured ends cancelled and records nothing', async () => {
+    const p = paddock(() => new Promise(() => undefined));
+    const r = runtime({ files: p.files });
+    r.save('abc', 1, abc());
+    const runId = await r.run('abc', 1);
+    await vi.waitFor(() => expect(p.captured).toHaveLength(1), { timeout: 10_000 });
+    r.submit(runId, { type: 'cancel', payload: { scope: { kind: 'run' }, reason: 'test' } });
+    expect((await r.wait(runId, finished)).status).toBe('cancelled');
+    expect(created(r.events(runId))).toEqual([]);
+  });
+});
+
+describe('fork with the files from then', () => {
+  it('refuses a round with a missing recorded previous output, even for an optional binding', async () => {
+    const r = runtime({
+      files: paddock().files,
+      decisions: { decide: async ({ iteration }) => (iteration?.no === 1 ? 'revise' : 'pass') },
+    });
+    r.save('looped', 1, looped());
+    const source = await r.run('looped', 1);
+    const done = await r.wait(source, finished);
+    const second = Object.values(done.iterations).find((i) => i.no === 2);
+    expect(second?.start?.inputs[0]?.artifactVersionIds).toHaveLength(1);
+    r.store.retainArtifactBodies(source, []);
+    const body = filesForkBody('looped', source, 'loop');
+    const request = { ...body, forkFrom: { ...body.forkFrom, round: 2 } };
+    expect(r.coordinator.stepStartFork(request)).toMatchObject({
+      error: { code: 'TARGET_NOT_FOUND', forkReason: 'input_unavailable' },
+    });
+    if (!second) throw new Error('missing second round');
+    const { start: _start, ...oldRound } = second;
+    const historical = {
+      ...done,
+      iterations: { ...done.iterations, [second.iterationId]: oldRound },
+    };
+    r.store.saveProjection(source, historical);
+    expect(r.coordinator.stepStartFork(request)).toMatchObject({
+      error: { code: 'TARGET_NOT_FOUND', forkReason: 'round_start_missing' },
+    });
+  });
+
+  it('is refused without the branch conversation its server opens', async () => {
+    const r = runtime({ files: paddock().files });
+    r.save('abc', 1, abc());
+    const source = await r.run('abc', 1);
+    await r.wait(source, finished);
+    const runs = r.coordinator.listRuns().length;
+    const { runId, receipt } = await r.start('abc', 1, filesFork(source, 'b'));
+    expect(runId).toBeNull();
+    expect(receipt.error?.code).toBe('CAPABILITY_DENIED');
+    expect(r.coordinator.listRuns()).toHaveLength(runs);
+  });
+
+  it('starts in the bound branch conversation with copies of the versions the step received', async () => {
+    const r = runtime({ files: paddock().files });
+    r.save('abc', 1, abc());
+    const source = await r.run('abc', 1);
+    const done = await r.wait(source, finished);
+    const [b] = done.nodeExecutions.b ?? [];
+    const start = done.executions[b ?? '']?.start;
+    const received = start?.inputs[0]?.artifactVersionIds ?? [];
+    expect(received).toHaveLength(1);
+    const body = filesForkBody('abc', source, 'b');
+    expect(r.coordinator.stepStartFork(body)).toEqual({ files: start?.files });
+    const branch = { runId: source, nodeId: 'b', sessionId: 'session_branch' };
+    const started = r.coordinator.startRun(body, undefined, branch);
+    expect(started.sessionId).toBe('session_branch');
+    const fork = started.runId ?? '';
+    expect((await r.wait(fork, finished)).status).toBe('succeeded');
+    expect(r.store.getRun(fork)?.sessionId).toBe('session_branch');
+    expect(r.nodesStarted(fork)).toEqual(['b', 'c']);
+    const copy = r.inputOf(fork, 'b')?.inputs.find((i) => i.name === 'previous');
+    expect(copy?.text).toBe(r.store.getArtifactText(source, received[0] ?? ''));
+    expect(forkedFrom(r.events(fork))).toEqual({
+      runId: source,
+      nodeId: 'b',
+      carried: [{ nodeId: 'a', artifactVersionIds: [copy?.artifactVersionId] }],
+      files: { checkpointId: start?.files?.checkpointId, tree: TREE },
+    });
+    expect(r.coordinator.startRun(body, undefined, branch)).toMatchObject({
+      runId: fork,
+      sessionId: 'session_branch',
+    });
+  });
+
+  it('a fork keeps two inputs of the same name apart, and so does a fork of that fork', async () => {
+    const r = runtime({ files: paddock().files });
+    const twice = abc();
+    const c = twice.nodes.find((node) => node.id === 'c');
+    if (!c || !('inputBindings' in c) || !c.inputBindings) throw new Error('no c');
+    c.inputBindings.push({ kind: 'task_output', name: 'previous', sourceNodeId: 'a' });
+    r.save('abc', 1, twice);
+    const source = await r.run('abc', 1);
+    const done = await r.wait(source, finished);
+    const texts = ['b', 'a'].map((nodeId) => [
+      nodeId,
+      [r.store.getArtifactText(source, submitted(done, nodeId)[0] ?? '')],
+    ]);
+    let origin = source;
+    for (const sessionId of ['session_branch', 'session_branch_2']) {
+      const started = r.coordinator.startRun(
+        filesForkBody('abc', origin, 'c', r.store.getRun(origin)?.sessionId ?? SESSION),
+        undefined,
+        { runId: origin, nodeId: 'c', sessionId },
+      );
+      const fork = started.runId ?? '';
+      expect(started.receipt.error ?? null).toBeNull();
+      expect((await r.wait(fork, finished)).status).toBe('succeeded');
+      const start = created(r.events(fork)).find((e) => e.nodeId === 'c')?.start;
+      expect(
+        start?.inputs.map((input) => [
+          input.sourceNodeId,
+          input.artifactVersionIds.map((id) => r.store.getArtifactText(fork, id)),
+        ]),
+      ).toEqual(texts);
+      origin = fork;
+    }
+  });
+
+  it('takes no conversation of its own: a fork carries the one its origin began with', async () => {
+    const r = runtime({ files: paddock().files });
+    r.save('abc', 1, abc());
+    const source = await r.run('abc', 1);
+    await r.wait(source, finished);
+    const started = r.coordinator.startRun(
+      { ...filesForkBody('abc', source, 'b'), conversation: { throughRunId: source } },
+      undefined,
+      { runId: source, nodeId: 'b', sessionId: 'session_branch' },
+    );
+    expect(started.runId).toBeNull();
+    expect(started.receipt.error?.code).toBe('SCHEMA_INVALID');
+  });
+
+  it('refuses a step without a file record, a Loop step and a released input, starting no run', async () => {
+    const bare = runtime();
+    bare.save('abc', 1, abc());
+    const plain = await bare.run('abc', 1);
+    await bare.wait(plain, finished);
+    expect(bare.coordinator.stepStartFork(filesForkBody('abc', plain, 'b'))).toMatchObject({
+      error: { code: 'TARGET_NOT_FOUND' },
+    });
+
+    const r = runtime({ files: paddock().files, decisions: { decide: async () => 'pass' } });
+    r.save('looped', 1, looped());
+    r.save('abc', 1, abc());
+    const loopRun = await r.run('looped', 1);
+    await r.wait(loopRun, finished);
+    const loopBody = filesForkBody('looped', loopRun, 'loop');
+    expect(r.coordinator.stepStartFork(loopBody)).toMatchObject({
+      error: { code: 'TARGET_NOT_FOUND' },
+    });
+    const runs = r.coordinator.listRuns().length;
+    const loopStart = r.coordinator.startRun(loopBody, undefined, {
+      runId: loopRun,
+      nodeId: 'loop',
+      sessionId: 'session_branch',
+    });
+    expect(loopStart.runId).toBeNull();
+    expect(loopStart.receipt.error?.code).toBe('TARGET_NOT_FOUND');
+    expect(r.coordinator.listRuns()).toHaveLength(runs);
+
+    const source = await r.run('abc', 1, { sessionId: 'session_release' });
+    await r.wait(source, finished);
+    const later = await r.run('abc', 1, { sessionId: 'session_release' });
+    expect((await r.wait(later, finished)).status).toBe('succeeded');
+    expect(
+      r.coordinator.stepStartFork(filesForkBody('abc', source, 'b', 'session_release')),
+    ).toMatchObject({ error: { code: 'TARGET_NOT_FOUND' } });
+  });
+
+  it('keeps the origin bodies while a branch conversation forked from it exists', async () => {
+    const r = runtime({ files: paddock().files });
+    r.save('abc', 1, abc());
+    const source = await r.run('abc', 1);
+    const done = await r.wait(source, finished);
+    const kept = [...submitted(done, 'a'), ...(done.output?.artifactVersionIds ?? [])];
+    expect(kept.length).toBeGreaterThan(1);
+    r.store.addForkBranch(source, 'session_branch');
+    const later = await r.run('abc', 1);
+    expect((await r.wait(later, finished)).status).toBe('succeeded');
+    for (const id of kept) expect(r.coordinator.getArtifactText(source, id)).toBeTruthy();
+
+    r.store.deleteForkBranchSession('session_branch');
+    const last = await r.run('abc', 1);
+    expect((await r.wait(last, finished)).status).toBe('succeeded');
+    for (const id of kept) expect(r.coordinator.getArtifactText(source, id)).toBeNull();
+  });
+});
+
+it('inherits host-recorded meeting lineage on step forks', async () => {
+  const r = runtime();
+  r.save('abc', 1, abc());
+  const meetingHandoff = {
+    sourceSessionId: 'meeting',
+    commandId: 'handoff',
+    decisionVersionId: 'decision',
+    criteriaItemMap: [{ position: 1, itemId: 'criterion' }],
+  };
+  const { runId } = r.coordinator.startRun(
+    {
+      schemaVersion: '0.1',
+      commandId: 'handoff_start',
+      mode: 'mock',
+      corralId: 'abc',
+      definitionRevision: 1,
+      sessionId: SESSION,
+    },
+    undefined,
+    undefined,
+    { meetingHandoff },
+  );
+  await r.wait(runId!, finished);
+  const fork = await r.run('abc', 1, { forkFrom: { runId: runId!, nodeId: 'b' } });
+  expect(r.coordinator.getRunSnapshot(fork)?.meetingHandoff).toEqual(meetingHandoff);
+  expect(r.events(fork).find((e) => e.type === 'run.started')?.payload).toMatchObject({
+    meetingHandoff,
+  });
+  await r.wait(fork, finished);
+  const point = { sourceRunId: runId!, requestStart: true as const };
+  const replay = await r.coordinator.branchRun(
+    { ...point, commandId: 'rerun', expectedHash: r.coordinator.branchPreview(point).hash },
+    async () => ({ sessionId: 'sub' }),
+  );
+  expect(replay.runId, JSON.stringify(replay.receipt.error)).toBeTruthy();
+  expect(r.coordinator.getRunSnapshot(replay.runId!)?.meetingHandoff).toEqual(meetingHandoff);
+});

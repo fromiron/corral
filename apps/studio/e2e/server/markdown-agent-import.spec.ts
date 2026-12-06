@@ -51,7 +51,7 @@ Read the supplied code and report the evidence.`);
   await choose(page, 'Read mapping', 'read_file');
   await choose(page, 'Glob mapping', 'list_files');
   await expect(dialog.getByText('Excluded: handled by parent', { exact: true })).toHaveCount(2);
-  const add = dialog.getByRole('button', { name: 'Add to Corral', exact: true });
+  const add = dialog.getByRole('button', { name: 'Add to Crew', exact: true });
   await expect(add).toBeDisabled();
   await dialog.getByRole('checkbox').check();
   await page.screenshot({ path: testInfo.outputPath('markdown-import-preview.png') });
@@ -137,7 +137,13 @@ Read the supplied code and report the evidence.`);
       const spawned = results('spawn_subagents').at(-1);
       if (!spawned)
         return call('spawn_subagents', {
-          tasks: [{ targetNodeId: child.id, brief: 'Ask which scope to inspect, then report it.' }],
+          tasks: [
+            {
+              targetNodeId: child.id,
+              title: 'Ask the scope',
+              brief: 'Ask which scope to inspect, then report it.',
+            },
+          ],
         });
       const answered = new Set(results('reply').map((result) => result.questionId));
       const waited = results('await_tasks').at(-1);
@@ -220,7 +226,7 @@ Read the current file before applying a bounded edit.`);
   await choose(page, 'Edit mapping', 'write_file + Hashline editing');
   await expect(dialog.getByText(/Edit selects Hashline mode/)).toBeVisible();
   await dialog.getByRole('checkbox').check();
-  await dialog.getByRole('button', { name: 'Add to Corral', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add to Crew', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expectTeamSaved(page);
   await page.reload();
@@ -292,7 +298,7 @@ Use only the command requested by the parent.`);
     dialog.getByText(/Inherited Harness: local-shell-style · r1 · trusted-native/),
   ).toBeVisible();
   await dialog.getByRole('checkbox').check();
-  await dialog.getByRole('button', { name: 'Add to Corral', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add to Crew', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expectTeamSaved(page);
   await page.reload();

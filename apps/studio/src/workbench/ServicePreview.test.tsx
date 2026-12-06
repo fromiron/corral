@@ -15,9 +15,6 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { type PreviewTabs, PreviewTabsContext } from './browser/previewTabs.tsx';
 import { ServicePreview } from './ServicePreview.tsx';
 
-// The session preview pane links to the browser QA feature preview and draws no sample content
-// itself (docs/specs/features/feature-preview.md).
-
 const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
   tabs: null as PreviewTabs | null,
@@ -105,36 +102,6 @@ async function flush() {
     });
 }
 
-function qaLink(container: HTMLElement) {
-  const link = [...container.querySelectorAll<HTMLAnchorElement>('a')].find(
-    (anchor) => anchor.textContent?.trim() === 'Browser QA preview',
-  );
-  if (!link) throw new Error('no Browser QA preview link');
-  return new URL(link.getAttribute('href') ?? '', 'http://corral.local');
-}
-
-it.each([
-  ['an idle server pane', 'server', []],
-  [
-    'a pane with a running command',
-    'server',
-    [{ id: 'cmd_1', state: 'running', command: 'pnpm dev', shellId: 'sh', cwd: '.' }],
-  ],
-  ['the browser runtime', 'browser', []],
-] as const)(
-  'links %s to the browser QA preview and back to this screen',
-  async (_name, mode, commands) => {
-    fixture.workspaces.commands.mockResolvedValue([...commands]);
-    fixture.services = { mode, workspaceId: 'local', workspaces: fixture.workspaces };
-    const { container } = await render('/sessions/session_a?panel=files');
-    const href = qaLink(container);
-    expect(href.pathname).toBe('/preview/browser-qa');
-    expect(href.searchParams.get('returnTo')).toBe('/sessions/session_a?panel=files');
-    // A link only: the real pane shows no sample page, snapshot or screenshot.
-    expect(container.textContent).not.toMatch(/sample data|Simulated|example-shop/i);
-  },
-);
-
 // Where the desktop's browser tab is (features/browser-tab.md 여는 곳, 닫기와 떠나기).
 const SERVICE = {
   leaseId: 'lease_svc',
@@ -191,7 +158,7 @@ it('미리보기 탭이 열리지 않았다(false) → 시작한 lease를 멈춘
   expect(fixture.workspaces.stopPreview).toHaveBeenCalledWith('session_a', 'lease_svc');
 });
 
-it('브라우저 탭이 없는 데스크톱(원격 호스트의 창)에서는 따로 뜨는 창으로 열고, 이 칸이 사라지면 지금처럼 멈춘다 (반례)', async () => {
+it('브라우저 탭이 없는 데스크톱에서는 따로 뜨는 창으로 열고, 이 칸이 사라지면 지금처럼 멈춘다 (반례)', async () => {
   withCommand();
   fixture.desktop = { openPreview: vi.fn(async () => {}) };
   const { container } = await render('/sessions/session_a?panel=preview');

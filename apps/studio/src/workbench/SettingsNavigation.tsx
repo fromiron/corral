@@ -25,7 +25,6 @@ import {
   Keyboard,
   LayoutGrid,
   Settings,
-  Shield,
   Terminal,
   Users,
 } from '@corral/react/icons';
@@ -53,7 +52,6 @@ const SECTION_ICONS = {
   about: Info,
   workspace: FolderOpen,
   models: Bot,
-  vault: Shield,
   harness: Terminal,
   skills: BookOpen,
   hooks: GitBranch,
@@ -170,21 +168,18 @@ export function useSettingsSectionLabel() {
   const td = useTranslations('Desktop');
   const h = useTranslations('Harness');
   const r = useTranslations('Resources');
-  const v = useTranslations('Vault');
   return (key: SettingsSection) =>
-    key === 'vault'
-      ? v('heading')
-      : key === 'project-defaults'
-        ? t('projectDefaults')
-        : key === 'defaults'
-          ? t('personalDefaults')
-          : key === 'harness'
-            ? h('heading')
-            : key === 'workspace'
-              ? t('projectFolder')
-              : key === 'skills' || key === 'hooks' || key === 'mcp'
-                ? r(key)
-                : td(key);
+    key === 'project-defaults'
+      ? t('projectDefaults')
+      : key === 'defaults'
+        ? t('personalDefaults')
+        : key === 'harness'
+          ? h('heading')
+          : key === 'workspace'
+            ? t('projectFolder')
+            : key === 'skills' || key === 'hooks' || key === 'mcp'
+              ? r(key)
+              : td(key);
 }
 
 /**

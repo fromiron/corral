@@ -3,14 +3,22 @@
 import { rankFuzzy } from '@corral/core';
 import { fontWeights, type InputMessageInputProps, Kbd } from '@corral/react/components';
 import {
+  Archive,
+  ArchiveRestore,
   Bot,
+  Command,
   File,
   FileText,
   Folder,
   History,
+  Keyboard,
   type LucideIcon,
+  Pencil,
+  Pin,
+  PinOff,
   RefreshCw,
-  Slash,
+  SquarePen,
+  Trash2,
 } from '@corral/react/icons';
 import {
   type KeyboardEvent,
@@ -46,6 +54,20 @@ const ICON: Record<MentionKind, LucideIcon> = {
   run: History,
   role: Bot,
 };
+
+const NAMED_COMMAND_ICON: Readonly<Record<string, LucideIcon>> = {
+  new: SquarePen,
+  help: Keyboard,
+  rename: Pencil,
+  pin: Pin,
+  unpin: PinOff,
+  archive: Archive,
+  restore: ArchiveRestore,
+  delete: Trash2,
+};
+
+const commandIcon = (command: AppCommand): LucideIcon =>
+  command.icon ?? (command.source ? undefined : NAMED_COMMAND_ICON[command.slash ?? '']) ?? Command;
 
 type Row =
   | { kind: 'command'; id: string; command: AppCommand }
@@ -266,7 +288,8 @@ export function ComposerInput({
                   {group.rows.map((row) => {
                     position += 1;
                     const at = position;
-                    const Icon = row.kind === 'command' ? Slash : ICON[row.item.kind];
+                    const Icon =
+                      row.kind === 'command' ? commandIcon(row.command) : ICON[row.item.kind];
                     const name = row.kind === 'command' ? `/${row.command.slash}` : row.item.label;
                     const detail =
                       row.kind === 'command'

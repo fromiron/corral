@@ -93,17 +93,6 @@ export class WorkbenchOperations {
     );
   }
 
-  /** Command receipts may complete after their debugger has released its process owner. */
-  updateDebugResult(operationId: string, result: unknown): boolean {
-    return (
-      this.db
-        .prepare(
-          "UPDATE workbench_operations SET result_json=?,updated_at=? WHERE operation_id=? AND kind='debug'",
-        )
-        .run(JSON.stringify(result), this.clock.nowIso(), operationId).changes === 1
-    );
-  }
-
   /** Called only after explicit OS identity reconciliation proves the PTY session is gone. */
   reconcileTerminal(operationId: string, result: unknown): WorkbenchOperation {
     return this.reconcile(operationId, ['terminal'], 'cancelled', result);
@@ -162,12 +151,11 @@ export class WorkbenchOperations {
             throw new ToolRefusal('REVISION_CONFLICT', 'operation request changed');
           return { admitted: false, receipt: prior };
         }
-        // A language server only reads the copy; every other person effect may write it.
         this.access.acquire(
           { kind: 'user', id: request.operationId },
           request.target.sessionId,
           path,
-          request.kind !== 'language',
+          true,
           request.target.copyGeneration,
         );
         const now = this.clock.nowIso();

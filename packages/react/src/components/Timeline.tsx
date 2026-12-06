@@ -1,6 +1,6 @@
 import type { RunEvent } from '@corral/contracts';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Bot, Cog, type LucideIcon, User } from 'lucide-react';
+import { Bot, Cog, History, type LucideIcon, User } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -37,6 +37,8 @@ export function Timeline({
   session,
   selectedSeq,
   onSelectSeq,
+  cursorSeq,
+  onViewAt,
   fill = false,
   headed = true,
   onOpenExecution,
@@ -44,6 +46,8 @@ export function Timeline({
   session: RunSessionStore;
   selectedSeq?: number | undefined;
   onSelectSeq?: (seq: number) => void;
+  cursorSeq?: number | undefined;
+  onViewAt?: (seq: number) => void;
   /** Opens the execution an event belongs to. */
   onOpenExecution?: (executionId: string) => void;
   /** Fill the parent's height (the run workspace) instead of a fixed list height. */
@@ -196,10 +200,10 @@ export function Timeline({
         fill
           ? // The detail column exists only once an event is chosen; until then the list is full width.
             `@container flex h-full flex-col gap-4 p-4${selected ? ' @3xl:grid @3xl:grid-cols-[minmax(0,1fr)_18rem] @3xl:items-start' : ''}`
-          : 'flex flex-col gap-4'
+          : '@container flex flex-col gap-4'
       }
     >
-      <Card className={fill ? 'flex min-h-0 flex-1 flex-col @3xl:h-full' : undefined}>
+      <Card className={fill ? 'flex min-h-96 flex-1 flex-col @3xl:h-full @3xl:min-h-0' : undefined}>
         {headed ? (
           <CardHeader>
             <h3 id="timeline-heading">
@@ -235,7 +239,7 @@ export function Timeline({
             <span className="w-14 shrink-0">{t('elapsed')}</span>
             <span className="w-20 shrink-0">{t('actor')}</span>
             <span className="min-w-0 flex-1">{t('event')}</span>
-            <span className="shrink-0">{t('kind')}</span>
+            <span className="hidden shrink-0 @md:inline">{t('kind')}</span>
           </div>
           <div
             ref={scrollRef}
@@ -259,7 +263,11 @@ export function Timeline({
                       key={item.key}
                       data-testid="timeline-row"
                       data-seq={event.runSeq}
-                      className="absolute left-0 w-full"
+                      {...(cursorSeq !== undefined && event.runSeq > cursorSeq
+                        ? { 'data-after-cursor': '' }
+                        : {})}
+                      {...(event.runSeq === cursorSeq ? { 'aria-current': 'step' as const } : {})}
+                      className="absolute left-0 w-full data-after-cursor:opacity-50"
                       style={{ height: rowHeight, transform: `translateY(${item.start}px)` }}
                     >
                       <Button
@@ -290,7 +298,7 @@ export function Timeline({
                             context={context}
                           />
                         </span>
-                        <span className="ml-auto shrink-0 font-mono text-muted-foreground">
+                        <span className="ml-auto hidden shrink-0 font-mono text-muted-foreground @md:inline">
                           {event.type}
                         </span>
                       </Button>
@@ -326,6 +334,17 @@ export function Timeline({
                 })}{' '}
                 · {elapsed(selected)}
               </p>
+              {onViewAt && selected.runSeq !== cursorSeq ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="mt-1 justify-self-start"
+                  onClick={() => onViewAt(selected.runSeq)}
+                >
+                  <History aria-hidden="true" />
+                  {t('viewAt')}
+                </Button>
+              ) : null}
             </div>
             {causes.length ? (
               <section aria-label={t('causes')} className="grid gap-1">

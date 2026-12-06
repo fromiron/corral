@@ -6,6 +6,7 @@ import type {
   CorralDefinition,
   EffectiveHarnessSnapshot,
   ImageGenerationProfile,
+  MeetingHandoffOrigin,
   MeetingRunOrigin,
   ModelProfileSnapshot,
   PermissionMode,
@@ -31,6 +32,7 @@ export interface RunSnapshot {
   requiredReviewSources?: Record<string, string[]>;
   imageProfiles?: Record<string, ImageGenerationProfile>;
   permissionMode?: PermissionMode;
+  trustedCheckFingerprints?: string[];
   resumedFrom?: ResumedFrom;
   branchedFrom?: BranchedFrom;
   /** The definition as run, with the run input applied. Later edits never reach it. */
@@ -51,6 +53,7 @@ export interface RunSnapshot {
   autoRoute?: AutoRoute;
   /** the meeting answer this Run is. */
   meeting?: MeetingRunOrigin;
+  meetingHandoff?: MeetingHandoffOrigin;
   /** where this Run's copied session turns came from; the text is its own record. */
   conversation?: ContinuedConversation;
   startedAt: string;
@@ -95,6 +98,7 @@ export interface StoredConversationTurn extends ConversationTurn {
 }
 
 export interface RunStore {
+  getPublicProof?(runId: string): string | null;
   /** Runs `write` atomically; if it throws, nothing it wrote is kept. */
   transaction<T>(write: () => T): T;
   insertRun(run: StoredRun): void;
@@ -114,6 +118,7 @@ export interface RunStore {
   getCommand(scope: string, commandId: string): StoredCommand | null;
   getArtifactText(runId: string, artifactVersionId: string): string | null;
   getArtifactBinary?(runId: string, artifactVersionId: string): Uint8Array | null;
+  hasForkBranch?(runId: string): boolean;
 }
 
 /** Store for tests and the in-browser runtime. Rolls back by restoring a copy on failure. */
@@ -124,6 +129,7 @@ export class InMemoryRunStore implements RunStore {
   private artifacts = new Map<string, string>();
   private retainedBodies = new Map<string, readonly string[]>();
   private conversationTurns = new Map<string, StoredConversationTurn>();
+  private forkBranches = new Map<string, Set<string>>();
   private depth = 0;
 
   transaction<T>(write: () => T): T {
@@ -182,6 +188,21 @@ export class InMemoryRunStore implements RunStore {
     if (this.artifacts.has(key))
       throw new Error(`artifact version ${artifactVersionId} is immutable`);
     this.artifacts.set(key, text);
+  }
+
+  addForkBranch(originRunId: string, sessionId: string) {
+    this.forkBranches.set(
+      originRunId,
+      new Set([...(this.forkBranches.get(originRunId) ?? []), sessionId]),
+    );
+  }
+
+  deleteForkBranchSession(sessionId: string) {
+    for (const sessions of this.forkBranches.values()) sessions.delete(sessionId);
+  }
+
+  hasForkBranch(runId: string): boolean {
+    return (this.forkBranches.get(runId)?.size ?? 0) > 0;
   }
 
   retainArtifactBodies(runId: string, retainedIds: readonly string[]) {

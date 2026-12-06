@@ -100,7 +100,7 @@ export interface ServerParts {
   stops: string[];
   /** The request ID of each creation the page sent, in order. */
   createIds: string[];
-  /** Makes (false) or removes (true) the conversation's Paddock, as the next list says it. */
+  /** Makes (false) or removes (true) the conversation's worktree, as the next list says it. */
   setNoCopy(noCopy: boolean): void;
   /** Lets held terminal lists (`holdLists`) answer, and every later one at once. */
   releaseLists(): void;
@@ -142,7 +142,7 @@ export interface TerminalOptions {
   terminals?: TerminalView['state'][];
   /** The shells the list offers, first first (the default: bash). */
   shells?: string[];
-  /** The conversation has no Paddock: the list names no target. */
+  /** The conversation has no worktree: the list names no target. */
   noCopy?: boolean;
   /** Creation waits until the returned release is called (see `holdCreate`). */
   holdCreate?: boolean;

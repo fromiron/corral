@@ -217,6 +217,19 @@ export class PaddockSetups {
     return receipt ? this.summary(this.settleGone(receipt)) : null;
   }
 
+  lastDuration(bindingId: string, command: string | null): number | null {
+    if (!command) return null;
+    const row = this.db
+      .prepare(
+        "SELECT operation_id FROM workbench_operations WHERE kind='setup' AND state='succeeded' AND json_extract(target_json,'$.bindingId')=? AND json_extract(result_json,'$.commandHash')=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(bindingId, hash(command)) as { operation_id: string } | undefined;
+    const receipt = row && this.operations.get(row.operation_id);
+    if (!receipt) return null;
+    const { startedAt, endedAt } = this.summary(receipt);
+    return endedAt === null ? null : Date.parse(endedAt) - Date.parse(startedAt);
+  }
+
   holder(sessionId: string): NonNullable<CommandError['owner']> | null {
     const copy = this.copy(sessionId);
     const current = copy && this.latest(sessionId, copy.target.copyGeneration);

@@ -62,6 +62,7 @@ export function ComposerActivity({
   revealRun,
   notice = null,
   request,
+  line: composerLine = null,
 }: {
   sessionId: string;
   /** The session's run still going, or null. */
@@ -92,6 +93,7 @@ export function ComposerActivity({
   notice?: string | null;
   /** The request that started the running run. */
   request?: string;
+  line?: ActivityBarLine | null;
 }) {
   const t = useTranslations('Activity');
   const tp = useTranslations('Presence');
@@ -412,7 +414,7 @@ export function ComposerActivity({
                 text: notice,
                 ...(said?.action ? { action: said.action } : {}),
               }
-            : said
+            : (composerLine ?? said)
         }
         keepLine={!centeredEmpty}
         end={model?.runId ? <OverviewAccess /> : undefined}

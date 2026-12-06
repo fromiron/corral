@@ -17,6 +17,7 @@ import {
 } from '@corral/core';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { executeOnce, loadSuite, runSuite, summaryTable } from './exec.ts';
+import { headless } from './headless.ts';
 import { CliError, readInput, readJson } from './input.ts';
 
 const terminal = (p: RunProjection) =>
@@ -147,10 +148,14 @@ export interface CliIO {
 const usage = [
   'Usage:',
   '  corral dev [--demo] [--port <number>] [--workspace <dir>]',
+  '  corral config inspect <dir> [--json]',
+  '  corral verify <dir> (--list | --check <id> --trust-hash <hash>)',
+  '  corral proof <runId> --db <path> [--json]',
+  '  corral eval list <dir> [--json]',
   '  corral validate <file>',
   '  corral run <file> [--input <file> | --text <brief>] [--watch] [--demo] [--port <number>]',
   '  corral inspect <run-id> | corral inspect --archive <file>',
-  '  corral export <run-id> [--redact | --private]',
+  '  corral export <run-id> [--redact | --private] [--out <file>]',
   '  corral local-ai install|status [--data-dir <dir>]',
   '  corral exec <file|auto> [--input <file> | --text <brief>] [--model-profile <id>] [--effort <level>] [--answers <file>] [--demo] [--json]',
   '  corral eval <suite.json> [--demo] [--out <file>]',
@@ -168,6 +173,10 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       args,
       allowPositionals: true,
       options: {
+        db: { type: 'string' },
+        check: { type: 'string' },
+        list: { type: 'boolean' },
+        'trust-hash': { type: 'string' },
         demo: { type: 'boolean', default: false },
         watch: { type: 'boolean', default: false },
         input: { type: 'string' },
@@ -194,6 +203,11 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       io.write(usage);
       return 0;
     }
+    if (
+      ['proof', 'config', 'verify'].includes(command) ||
+      (command === 'eval' && target === 'list')
+    )
+      return await headless(positionals, values, io);
     if (
       extra ||
       !['dev', 'validate', 'run', 'inspect', 'export', 'local-ai', 'exec', 'eval'].includes(command)
@@ -407,15 +421,16 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
     const db = openReadOnlyDatabase(dbPath);
     try {
       const store = new SqliteRunStore(db);
-      if (command === 'export')
-        io.write(
-          JSON.stringify(
-            exportRunArchive(store, target, { privateTranscript: values.private }),
-            null,
-            2,
-          ),
+      if (command === 'export') {
+        const json = JSON.stringify(
+          exportRunArchive(store, target, { privateTranscript: values.private }),
+          null,
+          2,
         );
-      else {
+        if (values.out)
+          writeFileSync(resolve(io.cwd, values.out), `${json}\n`, { flag: 'wx', mode: 0o600 });
+        else io.write(json);
+      } else {
         const run = store.getRun(target);
         if (!run) {
           io.write('No such run.');

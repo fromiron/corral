@@ -84,10 +84,10 @@ export function ComposerCard({
   beforeTarget,
   afterTarget,
   settings,
-  end,
   activity,
   above,
   stop,
+  pending = false,
 }: {
   /** The region's and the box's name. */
   label: string;
@@ -112,8 +112,6 @@ export function ComposerCard({
   afterTarget?: ReactNode;
   /** The request's settings, right before the keys. */
   settings?: ReactNode;
-  /** Right before Send. */
-  end?: ReactNode;
   /**
    * The activity bar, first in the card. A place that passes it, or `above`, draws the card as one
    * raised surface the column's width, with the input inside it borderless.
@@ -123,6 +121,7 @@ export function ComposerCard({
   above?: ReactNode;
   /** Send's place while nothing is written: Stop, for as long as this is set. */
   stop?: ComposerStop | null;
+  pending?: boolean;
 }) {
   const framed = activity !== undefined || above !== undefined;
   const stopping = sendPlaceStop(stop, text);
@@ -169,7 +168,12 @@ export function ComposerCard({
             </Tooltip>
           ) : (
             <Tooltip content={target.meaning} shortcut={sendKeyLabel(sendKey)}>
-              {action}
+              {pending
+                ? cloneElement(action, { loading: true, 'aria-busy': true } as Record<
+                    string,
+                    unknown
+                  >)
+                : action}
             </Tooltip>
           )}
           {target.menu}
@@ -210,7 +214,6 @@ export function ComposerCard({
           </span>
         </>
       }
-      rightSlot={end}
     />
   );
   if (!framed) return input;

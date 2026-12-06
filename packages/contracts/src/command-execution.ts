@@ -12,6 +12,18 @@ export const RunCommandArgs = z.strictObject({
   mode: z.enum(['foreground', 'service']).optional(),
 });
 export type RunCommandArgs = z.infer<typeof RunCommandArgs>;
+export const CommandProposalArgs = z.union([
+  RunCommandArgs,
+  z.strictObject({ previewServiceId: Identifier }),
+]);
+export const RegisteredPreviewService = RunCommandArgs.omit({ mode: true }).extend({
+  id: Identifier,
+});
+export interface PreviewServiceRegistration {
+  id: string;
+  configRevision: number;
+  request: RunCommandArgs;
+}
 export interface CommandExecution {
   runId: string;
   executionId: string;

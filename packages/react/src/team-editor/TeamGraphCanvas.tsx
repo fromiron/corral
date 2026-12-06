@@ -63,6 +63,7 @@ export interface ResultOffer {
 
 export interface TeamGraphCanvasProps {
   active: boolean;
+  focusRequests?: number;
   resultOffer?: ResultOffer | undefined;
   definition: CorralDefinition;
   diagnostics: readonly Diagnostic[];
@@ -171,6 +172,7 @@ function sameGeometry(a: ReadonlyMap<string, LaidItem>, b: ReadonlyMap<string, L
 
 export function TeamGraphCanvas({
   active,
+  focusRequests = 0,
   definition,
   diagnostics,
   selection,
@@ -290,6 +292,7 @@ export function TeamGraphCanvas({
     inset: number;
   } | null>(null);
   const hidden = useRef(false);
+  const focusesHandled = useRef(focusRequests);
   const measured = viewport !== null;
   useEffect(() => {
     const element = pane.current;
@@ -297,9 +300,18 @@ export function TeamGraphCanvas({
     const item = lastSelected ? layout.items.get(lastSelected) : undefined;
     if (!active || !element?.clientWidth || !element.clientHeight) {
       hidden.current = true;
+      focusesHandled.current = focusRequests;
       return;
     }
     if (!measured || !viewport) return;
+    if (focusesHandled.current !== focusRequests) {
+      focusesHandled.current = focusRequests;
+      (
+        (lastSelected &&
+          element.querySelector<HTMLElement>(`[data-node="${CSS.escape(lastSelected)}"]`)) ||
+        element
+      ).focus({ preventScroll: true });
+    }
     const returning = hidden.current;
     hidden.current = false;
     const last = revealed.current;
@@ -327,7 +339,7 @@ export function TeamGraphCanvas({
       dy = element.clientHeight - margin - (top + h * k);
     // Only a new selection or a new layout moves the view; panning by hand never snaps back.
     if (dx || dy) setViewport({ ...viewport, x: viewport.x + dx, y: viewport.y + dy });
-  }, [active, measured, lastSelected, layout.items, setViewport, pane, insetRight]);
+  }, [active, measured, lastSelected, layout.items, setViewport, pane, insetRight, focusRequests]);
 
   // ── dropping a step from the palette ─────────────────────────────────────
   const [drop, setDrop] = useState<{

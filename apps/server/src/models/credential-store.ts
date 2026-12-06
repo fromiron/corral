@@ -1,7 +1,6 @@
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { canonicalJson } from '@corral/contracts';
 import type { Credential, CredentialInfo, CredentialStore } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 import { ensurePrivateDirectory, protectPrivatePaths } from '../private-files.ts';
@@ -31,27 +30,6 @@ const credentialMap = z.record(
 interface FileShape {
   version: 1;
   credentials: Record<string, Credential>;
-  operations?: Record<string, VaultCredentialReceipt>;
-  vaultKey?: string;
-}
-
-export interface VaultCredentialReceipt {
-  requestHash: string;
-  credentialHash: string;
-  revision: string;
-}
-export interface VaultCredentialOwner {
-  fingerprintForVault(value: unknown): Promise<string>;
-  readOwnForVault(): Promise<Record<string, Credential>>;
-  receiptForVault(operationId: string): Promise<VaultCredentialReceipt | null>;
-  applyForVault(input: {
-    operationId: string;
-    requestHash: string;
-    expectedHash: string;
-    revision: string;
-    credentials: Record<string, Credential>;
-    canCommit(): boolean;
-  }): Promise<VaultCredentialReceipt>;
 }
 
 export class FileCredentialStore implements CredentialStore {
@@ -75,66 +53,6 @@ export class FileCredentialStore implements CredentialStore {
       providerId,
       type: c.type,
     }));
-  }
-
-  async readOwnForVault() {
-    return this.load().credentials;
-  }
-  private keyedFingerprint(value: unknown, data: FileShape) {
-    if (!data.vaultKey) {
-      data.vaultKey = randomBytes(32).toString('hex');
-      this.save(data);
-    }
-    if (!/^[a-f0-9]{64}$/.test(data.vaultKey)) throw new Error('Vault fingerprint key is invalid.');
-    return createHmac('sha256', Buffer.from(data.vaultKey, 'hex'))
-      .update(canonicalJson(value))
-      .digest('hex');
-  }
-  async fingerprintForVault(value: unknown) {
-    return this.keyedFingerprint(value, this.load());
-  }
-  async receiptForVault(operationId: string) {
-    return this.load().operations?.[operationId] ?? null;
-  }
-  applyForVault(
-    input: Parameters<VaultCredentialOwner['applyForVault']>[0],
-  ): Promise<VaultCredentialReceipt> {
-    const keys = [
-      ...new Set([...Object.keys(this.load().credentials), ...Object.keys(input.credentials)]),
-    ];
-    const run = Promise.all(keys.map((key) => this.chains.get(key) ?? Promise.resolve())).then(
-      () => {
-        const data = this.load();
-        const previous = data.operations?.[input.operationId];
-        if (previous) {
-          if (previous.requestHash !== input.requestHash)
-            throw new Error('Credential operation identity changed.');
-          return previous;
-        }
-        if (
-          this.keyedFingerprint(data.credentials, data) !== input.expectedHash ||
-          !input.canCommit()
-        )
-          throw new Error('Credentials or endpoint settings changed during vault application.');
-        const receipt = {
-          requestHash: input.requestHash,
-          credentialHash: this.keyedFingerprint(input.credentials, data),
-          revision: input.revision,
-        };
-        this.save({
-          ...data,
-          credentials: input.credentials,
-          operations: { ...data.operations, [input.operationId]: receipt },
-        });
-        return receipt;
-      },
-    );
-    for (const key of keys)
-      this.chains.set(
-        key,
-        run.catch(() => {}),
-      );
-    return run;
   }
 
   modify(

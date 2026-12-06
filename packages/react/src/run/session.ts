@@ -4,6 +4,7 @@ import {
   type CorralDefinition,
   type EventOf,
   type HarnessOverrides,
+  type PermissionMode,
   type Receipt,
   type RunCommand,
   type RunCommandType,
@@ -72,6 +73,7 @@ export interface RunSessionState {
     roleOverrides?: RoleRunOverrides,
     /** Steps this run pauses before; for this run only. */
     breakpoints?: readonly string[],
+    permissionMode?: PermissionMode,
   ): Promise<void>;
   /** Follows an existing run, such as after a reload or from a link. */
   open(runId: string): Promise<void>;
@@ -544,11 +546,13 @@ export function createRunSession(
         harnessOverrides,
         roleOverrides,
         breakpoints,
+        permissionMode,
       ) {
         reset();
         const version = generation;
         const commandId = newCommandId();
         const from = {
+          ...(permissionMode ? { permissionMode } : {}),
           ...(startFrom ? { startFrom } : {}),
           ...(harnessOverrides && Object.keys(harnessOverrides).length ? { harnessOverrides } : {}),
           ...(roleOverrides && Object.keys(roleOverrides).length ? { roleOverrides } : {}),

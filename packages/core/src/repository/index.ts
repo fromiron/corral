@@ -158,7 +158,12 @@ export const SessionEntryStart = z.strictObject({
   mode: z.enum(['mock', 'live']),
   startFrom: StartFrom.optional(),
   /** the conversation lead alone, with the auto roster, or with a saved Corral's roles. */
-  team: z.union([z.enum(['none', 'auto']), z.strictObject({ corralId: Identifier })]).optional(),
+  team: z
+    .union([
+      z.enum(['none', 'auto']),
+      z.strictObject({ corralId: Identifier, flow: z.literal(true).optional() }),
+    ])
+    .optional(),
 });
 export type SessionEntryStart = z.infer<typeof SessionEntryStart>;
 

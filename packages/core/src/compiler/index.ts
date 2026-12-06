@@ -205,6 +205,7 @@ export interface ReferencePlan {
 }
 
 export interface CompiledPlan {
+  entryRound?: number;
   entryNodeId: string;
   /** Scheduled nodes in execution order (loop body once). Callable agents never appear here. */
   order: string[];

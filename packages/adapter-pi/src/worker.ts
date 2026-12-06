@@ -20,7 +20,6 @@ import {
   normalizeContext,
   type SimpleStreamOptions,
 } from '@earendil-works/pi-ai';
-import { callSnapshotInput } from './call-snapshot.ts';
 import type { Channel } from './channel.ts';
 import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import type { EndpointSpec } from './endpoint.ts';
@@ -31,6 +30,7 @@ import {
   selectCompactableRange,
   summarizeRegion,
 } from './ported/dsh/context.ts';
+import { presentQuestionIds } from './present-questions.ts';
 import {
   HostFrame,
   LEGACY_PROTOCOL_VERSION as PROTOCOL_VERSION,
@@ -58,6 +58,7 @@ import { managedRetryStream, streamedText } from './request-retry.ts';
 import { corralToolResultContent } from './tool-result-content.ts';
 import { normalizeUsage } from './usage.ts';
 import {
+  adviseArguments,
   directiveText,
   parametersOf,
   parentQuestionsText,
@@ -289,6 +290,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         ? withIntent(name, parametersOf(name, start), intentTools)
         : parametersOf(name, start),
       executionMode: 'sequential',
+      ...(name === 'advise' ? { prepareArguments: adviseArguments as never } : {}),
       // Runs only after the host authorized this call; the host records tool.started.
       execute: async (piCallId) => {
         const toolCallId = authorized.get(piCallId);
@@ -526,10 +528,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           type: 'prepare_request',
           logicalRequestId,
           retryIndex,
-          // An explicit transport retry names the call it repeats; nothing else may reuse a result.
-          ...(retryIndex && permit ? { retryOfModelCallId: permit.modelCallId } : {}),
-          snapshot: callSnapshotInput(
-            preparedContext,
+          presentQuestionIds: presentQuestionIds(
             protectedSections.find((section) => section.name === 'corral_state')?.text,
           ),
           record: requestRecord(
@@ -737,7 +736,9 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           : undefined,
       prepareRequest: ({ context }) => prepareRequest(context),
       beforeToolCall: async ({ toolCall }) => {
-        const given = { ...((toolCall.arguments ?? {}) as Record<string, unknown>) };
+        const raw =
+          toolCall.name === 'advise' ? adviseArguments(toolCall.arguments) : toolCall.arguments;
+        const given = { ...((raw ?? {}) as Record<string, unknown>) };
         const declared = intentTools.has(toolCall.name);
         const { i: said, ...stripped } = given;
         const args = declared ? stripped : given;
@@ -782,8 +783,15 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         const message = event.message as AssistantMessage;
         text?.end(!unfinished(message));
         if (lastPrepared) meter.observe(lastPrepared, model, message);
-        attemptedTools ||= message.content.some((part) => part.type === 'toolCall');
-        // Meetings answer before any tool; a final-reply role may use tools first.
+        attemptedTools ||= message.content.some(
+          (part) =>
+            part.type === 'toolCall' &&
+            !(
+              start.meeting &&
+              (part.name === 'list_files' || part.name === 'read_file') &&
+              start.tools.includes(part.name)
+            ),
+        );
         finalTextModelCallId =
           message.stopReason === 'stop' &&
           textOf(message).trim() &&

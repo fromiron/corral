@@ -904,7 +904,7 @@ export function ChatView({
               // on the page's own floor; the scrollbar beside it stays uncovered.
               'absolute bottom-0 left-0 right-(--timeline-gutter) z-10 bg-(--chat-floor) pt-2'
             : // The home and the expanded records place the composer in the flow.
-              `relative ${centered ? 'mb-auto pt-6' : 'pt-2'}`,
+              `relative ${centered ? 'mb-auto pt-6' : 'mt-auto pt-2'}`,
         )}
       >
         {floating ? (

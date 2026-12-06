@@ -5,6 +5,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { RunViews } from './RunViews.tsx';
+import { shownRunView } from './shownRunView.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -132,4 +133,127 @@ it('scrolls the view tabs in the list itself when they do not fit, under a fade 
   const tabs = [...(list?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])];
   expect(tabs.every((tab) => tab.classList.contains('@max-[30rem]:px-2'))).toBe(true);
   expect(list?.classList.contains('scroll-px-4')).toBe(true);
+});
+
+it('opens on its first view, and shows the view of a document read from an address instead', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanup.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const views = ['Workflow', 'Graph', 'Results'].map((label) => ({
+    id: label.toLowerCase(),
+    label,
+    render: () => null,
+  }));
+  const chosen = () => container.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+  const draw = (reading?: { view: string | null; pane: null; onLeave: () => void }) =>
+    act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <RunViews visible views={views} {...(reading ? { reading } : {})} />
+        </IntlProvider>,
+      ),
+    );
+  await draw();
+  expect(chosen()).toMatch(/^Workflow/);
+  await draw({ view: 'results', pane: null, onLeave: () => {} });
+  expect(chosen()).toMatch(/^Results/);
+});
+
+it('says which view of a run is really on screen, and nothing once it is covered or gone', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let size = 600;
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => size);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => size);
+  const observers = new Set<() => void>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      update: () => void;
+      constructor(update: () => void) {
+        this.update = update;
+      }
+      observe() {
+        observers.add(this.update);
+      }
+      unobserve() {}
+      disconnect() {
+        observers.delete(this.update);
+      }
+    },
+  );
+  const views = [
+    { id: 'flow', label: 'Workflow', render: () => <p>flow</p> },
+    { id: 'graph', label: 'Graph', render: () => <p>graph</p> },
+  ];
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  let mounted = true;
+  const dispose = async () => {
+    if (!mounted) return;
+    mounted = false;
+    await act(async () => root.unmount());
+    container.remove();
+  };
+  cleanup.push(dispose);
+  const render = (visible: boolean, reading = false) =>
+    act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <RunViews
+            runId="run_shown"
+            visible={visible}
+            views={views}
+            {...(reading
+              ? { reading: { view: 'results', pane: <p>result</p>, onLeave: () => {} } }
+              : {})}
+          />
+        </IntlProvider>,
+      ),
+    );
+  const tab = (name: string) =>
+    [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((item) =>
+      item.textContent?.includes(name),
+    );
+  await render(true);
+  expect(shownRunView('run_shown')).toBe('flow');
+  await act(async () => tab('Graph')?.click());
+  expect(shownRunView('run_shown')).toBe('graph');
+  await act(async () => tab('Workflow')?.click());
+  expect(shownRunView('run_shown')).toBe('flow');
+  // A detail or an instruction covers the views.
+  await render(false);
+  expect(shownRunView('run_shown')).toBeNull();
+  await render(true);
+  expect(shownRunView('run_shown')).toBe('flow');
+  // A result is read in the views' place.
+  await render(true, true);
+  expect(shownRunView('run_shown')).toBeNull();
+  await render(true);
+  // The session keeps the workspace mounted under a hidden tab.
+  size = 0;
+  await act(async () => {
+    for (const update of observers) update();
+  });
+  expect(shownRunView('run_shown')).toBeNull();
+  size = 600;
+  await act(async () => {
+    for (const update of observers) update();
+  });
+  expect(shownRunView('run_shown')).toBe('flow');
+  await dispose();
+  expect(shownRunView('run_shown')).toBeNull();
 });

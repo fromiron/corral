@@ -31,6 +31,23 @@ export interface VerificationInput {
   beforeLaunch?: (directory: string) => Promise<string | undefined>;
 }
 
+export function disposableTreeCommit(
+  directory: string,
+  tree: string,
+  startedAt: string,
+  env: Record<string, string>,
+) {
+  return gitText(directory, ['commit-tree', tree, '-m', 'Corral verification snapshot'], {
+    ...env,
+    GIT_AUTHOR_NAME: 'Corral',
+    GIT_AUTHOR_EMAIL: 'corral@localhost',
+    GIT_COMMITTER_NAME: 'Corral',
+    GIT_COMMITTER_EMAIL: 'corral@localhost',
+    GIT_AUTHOR_DATE: startedAt,
+    GIT_COMMITTER_DATE: startedAt,
+  });
+}
+
 /** One check owns its immutable Git copy and child process group until cleanup completes. */
 export class VerificationRunner {
   private readonly clock: Clock;
@@ -91,18 +108,11 @@ export class VerificationRunner {
       if (!cancellation.aborted) {
         if (input.isolation) checkEnv = await checkGitEnvironment(input.sourceDirectory);
         await mkdir(input.copyRoot, { recursive: true, mode: 0o700 });
-        const commit = await gitText(
+        const commit = await disposableTreeCommit(
           input.sourceDirectory,
-          ['commit-tree', report.tree, '-m', 'Corral verification snapshot'],
-          {
-            ...checkEnv,
-            GIT_AUTHOR_NAME: 'Corral',
-            GIT_AUTHOR_EMAIL: 'corral@localhost',
-            GIT_COMMITTER_NAME: 'Corral',
-            GIT_COMMITTER_EMAIL: 'corral@localhost',
-            GIT_AUTHOR_DATE: startedAt,
-            GIT_COMMITTER_DATE: startedAt,
-          },
+          report.tree,
+          startedAt,
+          checkEnv,
         );
         if (!cancellation.aborted) {
           await git(input.sourceDirectory, ['worktree', 'add', '--detach', directory, commit], {

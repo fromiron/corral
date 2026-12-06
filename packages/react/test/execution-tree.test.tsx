@@ -575,3 +575,46 @@ it('keeps the editor RunView bounded for 100 observed loop rounds', () => {
   expect(screen.getByTestId('execution-exec_write_100')).toBeInTheDocument();
   expect(screen.queryByTestId('execution-exec_write_1')).toBeNull();
 });
+
+describe('delegated task names', () => {
+  it('a delegated card says its task’s name under the agent’s name; a card with none adds no line', () => {
+    const base = projection();
+    const task = (taskId: string, nodeId: string, label?: string) => ({
+      taskId,
+      nodeId,
+      roleId: nodeId,
+      contract: 'notes' as const,
+      status: 'in_progress' as const,
+      activeExecutionId: null,
+      attemptCount: 1,
+      submittedArtifactVersionIds: [],
+      ...(label ? { label } : {}),
+    });
+    const name = 'Sources for part 2 of the comparison, primary only';
+    const session = sessionStore({
+      runId: 'run_tree',
+      definition: linearCorral(['research', 'writer']),
+      projection: {
+        ...base,
+        tasks: {
+          task_exec_other: task('task_exec_other', 'writer', name),
+          task_exec_first: task('task_exec_first', 'writer'),
+        },
+      },
+    });
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <ExecutionTree session={session} onSteer={vi.fn()} />
+      </IntlProvider>,
+    );
+    const labelled = within(screen.getByTestId('execution-exec_other')).getByText(name);
+    // One line, cut short when it does not fit, whole on hover.
+    expect(labelled).toHaveAttribute('title', name);
+    expect(labelled.className).toContain('truncate');
+    const other = screen.getByTestId('execution-exec_first');
+    expect(other.textContent).not.toContain('Sources');
+    // The lead names the task only where it says what it waits for, never as its own line.
+    const lead = screen.getByTestId('execution-exec_lead');
+    expect(within(lead).getByText(name).closest('[data-testid="waiting-on"]')).not.toBeNull();
+  });
+});

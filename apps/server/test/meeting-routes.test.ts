@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { MeetingView } from '@corral/contracts';
+import type { ImageAttachment, MeetingView } from '@corral/contracts';
 import { createLocalIntelligence } from '@corral/local-intelligence';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { ScriptedAgentAdapter, simulatedMeetingNotes } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
@@ -254,6 +254,12 @@ it('a meeting is created, answers a round over HTTP, and its state only changes 
           ['architect', 'answered', 'Architect: noted'],
           ['builder', 'answered', 'Builder: noted'],
         ]);
+        expect(view.liveNotes).toEqual({
+          available: false,
+          paused: false,
+          readingRoundId: null,
+          readings: [],
+        });
       },
       { timeout: 10_000 },
     );
@@ -277,6 +283,134 @@ it('a meeting is created, answers a round over HTTP, and its state only changes 
       ).status,
     ).toBe(400);
     expect((await call('GET', '/api/v1/sessions/session_missing/meeting')).status).toBe(404);
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('the simulated secretary keeps the whiteboard after a round, and the person rules on it over HTTP', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-meeting-notes-'));
+  const token = 'test-bootstrap-token-0123456789abcdef';
+  const server = await startCorralServer({
+    workspace: root,
+    worktreeRoot: join(root, 'copies'),
+    port: 0,
+    bootstrapToken: token,
+    simulatedMeetingNotes,
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      collaborate: false,
+      appendNotes: false,
+      reply: (_turn, input) => `${input.role.name}: noted`,
+    }),
+  });
+  try {
+    const login = await fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.url },
+      body: JSON.stringify({ token }),
+    });
+    const headers = {
+      cookie: (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '',
+      'content-type': 'application/json',
+      origin: server.url,
+      'x-corral-csrf': login.headers.get('x-corral-csrf') ?? '',
+    };
+    const call = (method: string, path: string, body?: unknown) =>
+      fetch(`${server.url}/api/v1${path}`, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const created = await call('POST', '/sessions', {
+      projectId: 'default',
+      title: 'Review',
+      meeting: {
+        version: 1,
+        participants: [
+          { participantId: 'architect', name: 'Architect', prompt: '', modelProfile: 'model-a' },
+          { participantId: 'builder', name: 'Builder', prompt: '', modelProfile: 'model-b' },
+        ],
+        secretary: { modelProfile: 'model-a' },
+      },
+    });
+    const { session } = (await created.json()) as { session: { sessionId: string } };
+    const path = `/sessions/${session.sessionId}/meeting`;
+    const read = async () => (await (await call('GET', path)).json()) as MeetingView;
+    const send = (commandId: string) =>
+      call('POST', `${path}/rounds`, {
+        kind: 'message',
+        commandId,
+        mode: 'mock',
+        text: 'Ship it?',
+      });
+    expect((await send('c1')).status).toBe(200);
+    const noted = await vi.waitFor(
+      async () => {
+        const view = await read();
+        expect(view.liveNotes?.readings).toHaveLength(1);
+        return view;
+      },
+      { timeout: 10_000 },
+    );
+    const roundId = noted.rounds[0]!.roundId;
+    expect(noted.liveNotes).toMatchObject({
+      available: true,
+      paused: false,
+      readingRoundId: null,
+      readings: [{ roundId, error: null }],
+    });
+    const [group] = noted.board!.alternativeGroups;
+    expect(group).toMatchObject({ proposedBy: 'secretary' });
+    expect(noted.liveNotes!.readings[0]!.cardIds).toEqual(noted.board!.cards.map((c) => c.cardId));
+    expect(noted.board!.cardDispositions).toEqual([]);
+    expect(noted.decisions ?? []).toEqual([]);
+    expect(server.coordinator.listRuns()).toHaveLength(2);
+
+    const board = async (commandId: string, action: unknown, expectedRevision?: number) =>
+      call('POST', `${path}/board`, {
+        commandId,
+        expectedRevision: expectedRevision ?? (await read()).revision,
+        action,
+      });
+    const [chosen, other] = group!.cardIds;
+    const choose = {
+      kind: 'choose_alternative',
+      groupId: group!.groupId,
+      cardId: chosen,
+      field: 'scope',
+    };
+    const before = noted.revision;
+    expect((await board('pick', choose, before)).status).toBe(200);
+    expect((await board('pick', choose, before)).status).toBe(200);
+    expect((await read()).board!.cardDispositions).toEqual([
+      expect.objectContaining({ cardId: chosen, disposition: 'adopted', field: 'scope' }),
+      expect.objectContaining({ cardId: other, disposition: 'rejected' }),
+    ]);
+    expect(
+      (await board('stale', { kind: 'clear_card_disposition', cardIds: [chosen] }, before)).ok,
+    ).toBe(false);
+    expect(
+      (await board('reopen', { kind: 'clear_card_disposition', cardIds: [chosen, other] })).status,
+    ).toBe(200);
+    expect(
+      (await board('ungroup', { kind: 'ungroup_alternatives', groupId: group!.groupId })).status,
+    ).toBe(200);
+    const open = await read();
+    expect(open.board).toMatchObject({ alternativeGroups: [], cardDispositions: [] });
+    expect(open.board!.cards).toHaveLength(noted.board!.cards.length);
+
+    expect((await board('pause', { kind: 'set_live_notes', paused: true })).status).toBe(200);
+    expect((await send('c2')).status).toBe(200);
+    await vi.waitFor(
+      async () =>
+        expect((await read()).rounds[1]?.answers.every((a) => a.status === 'answered')).toBe(true),
+      { timeout: 10_000 },
+    );
+    const paused = await read();
+    expect(paused.liveNotes).toMatchObject({ paused: true, readings: [{ roundId }] });
+    expect(paused.board!.cards).toHaveLength(noted.board!.cards.length);
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });
@@ -456,5 +590,220 @@ it('calls a participant by the model names the server shows for its profile', as
     await server.close();
     rmSync(root, { recursive: true, force: true });
     rmSync(configDir, { recursive: true, force: true });
+  }
+});
+
+it('gives an image uploaded to the meeting to the answers of its message, and refuses another session’s', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-meeting-images-'));
+  await mkdir(join(root, '.corral'), { recursive: true });
+  writeFileSync(
+    join(root, '.corral', 'config.json'),
+    JSON.stringify({ schemaVersion: '0.1', modelProfiles: FAKE_PROFILES }),
+  );
+  const token = 'test-bootstrap-token-0123456789abcdef';
+  const configDir = mkdtempSync(join(tmpdir(), 'corral-meeting-images-config-'));
+  const fake = fakeOpenAI({ configDir, codexLogin: {}, imageInput: true });
+  const server = await startCorralServer({
+    workspace: root,
+    worktreeRoot: join(root, 'copies'),
+    port: 0,
+    bootstrapToken: token,
+    live: fake.live,
+    agents: new ScriptedAgentAdapter({ turns: 1, collaborate: false, appendNotes: false }),
+  });
+  try {
+    const login = await fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.url },
+      body: JSON.stringify({ token }),
+    });
+    const headers = {
+      cookie: (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '',
+      origin: server.url,
+      'x-corral-csrf': login.headers.get('x-corral-csrf') ?? '',
+    };
+    const call = (path: string, init: RequestInit = {}) =>
+      fetch(`${server.url}/api/v1${path}`, {
+        ...init,
+        headers: { ...headers, 'content-type': 'application/json', ...init.headers },
+      });
+    const created = async (body: unknown) =>
+      (await (await call('/sessions', { method: 'POST', body: JSON.stringify(body) })).json())
+        .session.sessionId as string;
+    const meetingId = await created({
+      projectId: 'default',
+      title: 'Screens',
+      meeting: {
+        version: 1,
+        participants: [
+          { participantId: 'sol', name: 'Sol', prompt: '', modelProfile: 'model-a' },
+          { participantId: 'luna', name: 'Luna', prompt: '', modelProfile: 'model-b' },
+        ],
+        secretary: { modelProfile: 'model-a' },
+      },
+    });
+    const otherId = await created({ projectId: 'default', title: 'Elsewhere' });
+    const upload = async (sessionId: string, png: string) =>
+      (await (
+        await call(`/sessions/${sessionId}/images?name=screen.png`, {
+          method: 'POST',
+          headers: { 'content-type': 'image/png' },
+          body: Buffer.from(png, 'base64'),
+        })
+      ).json()) as ImageAttachment;
+    const image = await upload(
+      meetingId,
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==',
+    );
+    const foreign = await upload(
+      otherId,
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWNgYPj/HwADAgH/FAeIXAAAAABJRU5ErkJggg==',
+    );
+    const send = async (commandId: string, images: ImageAttachment[]) => {
+      const response = await call(`/sessions/${meetingId}/meeting/rounds`, {
+        method: 'POST',
+        body: JSON.stringify({
+          commandId,
+          kind: 'message',
+          mode: 'live',
+          text: 'What is this?',
+          mentions: ['sol'],
+          images,
+        }),
+      });
+      expect(response.ok).toBe(true);
+      const until = Date.now() + 10_000;
+      for (;;) {
+        const view: MeetingView = await (await call(`/sessions/${meetingId}/meeting`)).json();
+        const round = view.rounds.find((item) => item.commandId === commandId);
+        if ((round && !round.active) || Date.now() > until) return round;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+    fake.answerWith('A single pixel.');
+    const shown = await send('with_image', [image]);
+    expect(shown?.images).toEqual([image]);
+    const [answer] = shown?.answers ?? [];
+    expect(answer).toMatchObject({
+      participantId: 'sol',
+      status: 'answered',
+      text: 'A single pixel.',
+    });
+    expect(server.coordinator.getRunSnapshot(answer?.runId ?? '')?.definition.input.images).toEqual(
+      [image],
+    );
+    const refused = await send('foreign_image', [foreign]);
+    expect(refused?.answers).toEqual([
+      expect.objectContaining({
+        status: 'refused',
+        runId: null,
+        detail: 'image input is unavailable or its identity changed',
+      }),
+    ]);
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(configDir, { recursive: true, force: true });
+  }
+});
+
+it('publishes a cited answer from a real trusted folder and exposes only a relative read path', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'meeting-read-'));
+  const folder = mkdtempSync(join(tmpdir(), 'meeting-repo-'));
+  const token = 'test-bootstrap-token-0123456789abcdef';
+  writeFileSync(join(folder, 'source.txt'), 'Repository evidence 72');
+  const server = await startCorralServer({
+    workspace: root,
+    worktreeRoot: join(root, 'copies'),
+    bootstrapToken: token,
+    port: 0,
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      script: async (input, host) => {
+        const tools = input.role.allowedWorkTools;
+        expect(tools).not.toContain('search');
+        const allowed = tools.includes('read_file');
+        if (!allowed) {
+          const denied = await host.invokeTool({ name: 'read_file', args: { path: 'source.txt' } });
+          expect(denied.ok).toBe(false);
+          return null;
+        }
+        const listed = await host.invokeTool({ name: 'list_files', args: { query: 'evidence' } });
+        expect(listed).toMatchObject({ ok: true, result: { files: [{ path: 'source.txt' }] } });
+        const read = await host.invokeTool({ name: 'read_file', args: { path: 'source.txt' } });
+        if (!read.ok) throw Error(read.error.message);
+        const { modelCallId } = await host.prepareModelRequest();
+        await host.observe({
+          kind: 'model_completed',
+          modelCallId,
+          text: `source.txt: ${read.result.text}`,
+          usage: { inputTokens: null, outputTokens: null },
+        });
+        return { outcome: 'succeeded', finalTextModelCallId: modelCallId };
+      },
+    }),
+  });
+  try {
+    const login = await fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { origin: server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    const headers = {
+      origin: server.url,
+      cookie: login.headers.get('set-cookie')?.split(';')[0] ?? '',
+      'x-corral-csrf': login.headers.get('x-corral-csrf')!,
+      'content-type': 'application/json',
+    };
+    const api = async (method: string, path: string, body?: unknown) => {
+      const r = await fetch(`${server.url}/api/v1${path}`, {
+        method,
+        headers,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const data = await r.json();
+      expect(r.ok, JSON.stringify(data)).toBe(true);
+      return data;
+    };
+    const { session } = await api('POST', '/sessions', {
+      projectId: 'default',
+      title: 'Code review',
+      meeting: {
+        version: 1,
+        participants: ['a', 'b'].map((id) => ({
+          participantId: id,
+          name: id,
+          prompt: '',
+          modelProfile: 'model-a',
+        })),
+        secretary: { modelProfile: 'model-a' },
+      },
+    });
+    const path = `/sessions/${session.sessionId}/meeting`;
+    await api('PUT', '/projects/default/workspace', { path: folder });
+    for (const trusted of [false, true]) {
+      if (trusted) await api('PATCH', '/projects/default/workspace', { trusted: true });
+      await api('POST', `${path}/rounds`, {
+        kind: 'message',
+        mode: 'mock',
+        commandId: trusted ? 'trusted' : 'untrusted',
+        text: 'Read the source.',
+        mentions: ['a'],
+      });
+      await vi.waitFor(async () => {
+        const answer = (await api('GET', path)).rounds.at(-1).answers[0];
+        expect(answer.status, JSON.stringify(answer)).toBe('answered');
+        if (trusted)
+          expect(answer).toMatchObject({
+            text: 'source.txt: Repository evidence 72',
+            readFiles: ['source.txt'],
+          });
+        else expect(answer.readFiles).toBeUndefined();
+      });
+    }
+  } finally {
+    await server.close();
+    rmSync(folder, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 });

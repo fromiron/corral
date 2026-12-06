@@ -291,3 +291,27 @@ describe('record archives', () => {
 });
 
 import { CorralDefinition } from '@corral/contracts';
+
+it('opens a scrubbed public run at an earlier sequence without a server', async () => {
+  const { store, runId } = await recordedRun();
+  const { publicRunAt } = await import('../src/history.ts');
+  const archive = openRunArchive(JSON.parse(JSON.stringify(exportRunArchive(store, runId))));
+  if (archive.visibility !== 'public') throw new Error('expected public');
+  expect(archive.formatVersion).toBe(1);
+  expect(() => openRunArchive({ ...archive, events: archive.events.slice(0, -1) })).toThrow(
+    /incomplete/,
+  );
+  expect(publicRunAt(archive, archive.events.length)).toMatchObject({
+    status: 'succeeded',
+    lastSeq: archive.events.length,
+  });
+  expect(publicRunAt(archive, 1).status).toBe('created');
+  expect(publicRunAt(archive, archive.events.length)).toMatchObject({ status: 'succeeded' });
+  expect(
+    archive.events.some((event) => 'executionId' in event && event.executionId !== undefined),
+  ).toBe(true);
+  expect(archive.artifacts?.every((a) => ['cleared', 'redacted'].includes(a.body))).toBe(true);
+  expect(() => openRunArchive({ ...archive, formatVersion: 99 })).toThrow(
+    /unsupported.*version.*99/i,
+  );
+});

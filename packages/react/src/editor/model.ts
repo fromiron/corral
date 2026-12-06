@@ -150,7 +150,7 @@ const MAX_IMPORT_BYTES = 1024 * 1024;
 
 // ── creation ─────────────────────────────────────────────────────────────────
 
-export function emptyDraft(corralId = 'untitled', name = 'Untitled Corral'): EditorDraft {
+export function emptyDraft(corralId = 'untitled', name = 'Untitled Crew'): EditorDraft {
   return {
     definition: {
       schemaVersion: '0.1',

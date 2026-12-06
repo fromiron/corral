@@ -146,6 +146,7 @@ export const TEAM_TEMPLATE_IDS = [
   'bug-fix',
   'refactor',
   'performance',
+  'build-and-break',
   'adversarial-review',
   'tech-decision',
   'code-investigation',
@@ -159,6 +160,7 @@ export const TEAM_TEMPLATE_ROLES = {
   'bug-fix': { investigate: 'investigator', fix: 'builder', verify: 'verifier' },
   refactor: { pin: 'builder', reshape: 'builder', verify: 'verifier' },
   performance: { baseline: 'investigator', improve: 'builder', measure: 'verifier' },
+  'build-and-break': { build: 'builder', break: 'adversary', judge: 'reviewer' },
   'adversarial-review': {
     scope: 'explainer',
     attack_a: 'adversary',
@@ -189,6 +191,7 @@ const TEAM_TEMPLATE_SEATS: { [T in TeamTemplateId]?: Partial<Record<SeatsOf<T>, 
   {
     refactor: { pin: { skills: ['behavior-pin'] }, reshape: { skills: ['behavior-pin'] } },
     performance: { improve: { skills: ['measure-first'] } },
+    'build-and-break': { break: { skills: ['corral-browser-verification'] } },
     'adversarial-review': { attack_b: { modelProfile: 'model-b' } },
     'tech-decision': { option_b: { modelProfile: 'model-b' } },
     'code-investigation': { history: { modelProfile: 'model-b' } },
@@ -323,23 +326,37 @@ class Shape {
   judgedLoop(
     worker: string,
     workerInputs: InputBinding[],
-    { judge = 'review', judgeInputs = [], verifies = false }: JudgedLoop = {},
+    { judge = 'review', judgeInputs = [], verifies = false, breaker, rounds = 2 }: JudgedLoop = {},
   ) {
     this.nodes.push({
       id: 'review_loop',
       type: 'loop',
       label: verifies ? this.labels.verifyLoop : this.labels.loop,
-      maxIterations: 2,
+      maxIterations: rounds,
     });
+    const lastRound = [...(breaker ? [earlier(breaker, breaker)] : []), earlier(judge, judge)];
     this.agent(
       worker,
-      [...workerInputs, earlier(worker, 'draft'), earlier(judge, judge)],
+      [...workerInputs, earlier(worker, 'draft'), ...lastRound],
       'draft',
       'review_loop',
     );
+    if (breaker)
+      this.agent(
+        breaker,
+        [read(worker, 'draft'), criteria, brief, ...lastRound],
+        'notes',
+        'review_loop',
+      );
     this.agent(
       judge,
-      [read(worker, 'draft'), criteria, brief, ...judgeInputs],
+      [
+        read(worker, 'draft'),
+        criteria,
+        brief,
+        ...(breaker ? [read(breaker, breaker)] : []),
+        ...judgeInputs,
+      ],
       'review',
       'review_loop',
     );
@@ -352,9 +369,10 @@ class Shape {
       rule: 'review_verdict',
       inputBindings: [read(judge, judge)],
     });
-    return this.edge('review_loop', 'body', worker)
-      .edge(worker, 'out', judge)
-      .edge(judge, 'out', 'review_decision')
+    this.edge('review_loop', 'body', worker);
+    if (breaker) this.edge(worker, 'out', breaker).edge(breaker, 'out', judge);
+    else this.edge(worker, 'out', judge);
+    return this.edge(judge, 'out', 'review_decision')
       .edge('review_decision', 'revise', 'review_loop', 'repeat')
       .edge('review_decision', 'pass', 'review_loop', 'exit');
   }
@@ -393,6 +411,8 @@ interface JudgedLoop {
   judgeInputs?: InputBinding[];
   /** A verification seat judges: the Loop and decision take the verification labels. */
   verifies?: boolean;
+  breaker?: string;
+  rounds?: number;
 }
 
 interface Built {
@@ -450,6 +470,14 @@ const SHAPES: Record<TeamTemplateId, (shape: Shape) => Built> = {
       { id: 'baseline', outputName: 'notes', handoff: 'baseline' },
       'improve',
       'measure',
+    ),
+  'build-and-break': (shape) =>
+    done(
+      shape
+        .judgedLoop('build', [brief], { judge: 'judge', breaker: 'break', rounds: 3 })
+        .output('build')
+        .afterLoop('output'),
+      'review_loop',
     ),
   // The scope's one output fans out to both challenges; the verdict keeps what they showed.
   'adversarial-review': (shape) =>

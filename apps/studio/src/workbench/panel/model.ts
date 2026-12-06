@@ -8,7 +8,6 @@
 //   `via: 'history'`) → `enter`, with the address and the conversation's memory;
 // - an opening way ("여는 길", the run picker, "현재 실행 보기", a result chosen in 결과, a link
 //   inside one tab to another) → `open` with `from: 'way'`; the "+" list → `open` `from: 'plus'`;
-//   a stack frame chosen in the debugger → `open` `from: 'debugger'`;
 // - a tab chosen or closed in the strip (close, middle button, Delete) → `select` / `close`;
 // - the toggle button, its palette item and shortcut → `toggle`; the maximize button →
 //   `maximize`; Escape or the dimmed conversation under a drawer → `closeDrawer`;
@@ -120,6 +119,7 @@ export interface PanelState {
   readonly nextInstance: number;
   /** The 문서 tab chosen last, for a wide panel's ways to 파일; never remembered. */
   readonly lastDocument?: TabKey | null;
+  readonly selfOpened?: { readonly key: TabKey; readonly instance: number };
 }
 
 export const EMPTY_PANEL: PanelState = {
@@ -171,9 +171,9 @@ export function tabOf(tab: PanelTab): PanelTab {
 export type EntryVia = 'link' | 'address' | 'history';
 
 /**
- * A user's step, the address, or the context changing. There is deliberately no event for a
- * run event, a run record response or a command receipt: none of them can change tabs,
- * selection or presentation. The run list reaches the model only through `ctx.runIds`.
+ * A user's step, the address, or the context changing. A run record response or a command
+ * receipt has no event, and a run event only one: `delegated` (features/delegation-view.md).
+ * Nothing else can change tabs, selection or presentation; the run list comes as `ctx.runIds`.
  */
 export type PanelEvent =
   | {
@@ -185,7 +185,7 @@ export type PanelEvent =
   | {
       readonly type: 'open';
       readonly target: PanelTarget;
-      readonly from: 'way' | 'plus' | 'debugger';
+      readonly from: 'way' | 'plus';
     }
   | { readonly type: 'select'; readonly key: TabKey }
   | { readonly type: 'close'; readonly key: TabKey }
@@ -227,6 +227,7 @@ export type PanelEvent =
   | { readonly type: 'browserAt'; readonly browserId: string; readonly at: PageAt | null }
   /** The person picked an inner tab inside 작업, or its first read put 미리보기 in front. */
   | { readonly type: 'toolsView'; readonly view: ToolsView }
+  | { readonly type: 'delegated'; readonly runId: string; readonly declined: boolean }
   /** The room or the run list in `ctx` changed. */
   | { readonly type: 'context' };
 
@@ -243,12 +244,20 @@ export interface PanelResult {
   readonly history: 'push' | 'replace' | null;
   readonly bringForward: boolean;
   readonly dropHeadConfirmation: boolean;
+  readonly declined: boolean;
 }
 
 export function reducePanel(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelResult {
-  const next = settle(touched(step(state, event, ctx), event), ctx);
+  const stepped = touched(step(state, event, ctx), event);
+  const declined = turnedDown(state, stepped, event);
+  const undone =
+    declined && event.type === 'close' && state.selected === event.key
+      ? { ...stepped, presentation: 'closed' as const }
+      : stepped;
+  const next = ownOpening(settle(undone, ctx), declined);
   return {
     state: next,
+    declined,
     address: panelAddress(next, fronts(ctx.front, event)),
     history: historyOf(state, next, event, ctx),
     bringForward: asksForward(event),
@@ -256,6 +265,39 @@ export function reducePanel(state: PanelState, event: PanelEvent, ctx: PanelCont
       runTabHeadRun(state) !== null &&
       (event.type === 'enter' || runTabHeadRun(next) !== runTabHeadRun(state)),
   };
+}
+
+const selfOpenedTab = (state: PanelState) =>
+  state.selfOpened
+    ? state.tabs.find(
+        (tab) =>
+          tabKey(tab) === state.selfOpened?.key && tab.instance === state.selfOpened.instance,
+      )
+    : undefined;
+
+function turnedDown(before: PanelState, next: PanelState, event: PanelEvent): boolean {
+  const own = before.selfOpened;
+  if (!own || !selfOpenedTab(before)) return false;
+  if (event.type === 'close') return event.key === own.key;
+  return (
+    event.type === 'toggle' &&
+    before.selected === own.key &&
+    panelOnScreen(before.presentation) &&
+    next.presentation === 'closed'
+  );
+}
+
+function ownOpening(state: PanelState, declined: boolean): PanelState {
+  if (!state.selfOpened || (!declined && selfOpenedTab(state))) return state;
+  const { selfOpened: _gone, ...rest } = state;
+  return rest;
+}
+
+function selfOpen(state: PanelState, runId: string, declined: boolean, room: boolean): PanelState {
+  if (declined || !room || state.presentation !== 'closed' || state.awaiting?.newest) return state;
+  const next = opened(state, { kind: 'run', runId }, 'beside');
+  const tab = next.tabs.find((open) => tabKey(open) === next.selected);
+  return tab ? { ...next, selfOpened: { key: tabKey(tab), instance: tab.instance } } : next;
 }
 
 /** The panel is on screen (옆, 넓힘, 서랍): the toggle shows as pressed. */
@@ -299,12 +341,6 @@ const byAddress = (room: boolean): Presentation => (room ? 'beside' : 'withdrawn
 function byOpening(presentation: Presentation, room: boolean): Presentation {
   if (presentation === 'closed') return room ? 'beside' : 'drawer';
   if (presentation === 'withdrawn') return 'drawer';
-  return presentation;
-}
-
-// The debugger opening a document: never a drawer, which would cover the dock it steps in.
-function byDebugger(presentation: Presentation, room: boolean): Presentation {
-  if (presentation === 'closed') return room ? 'beside' : 'closed';
   return presentation;
 }
 
@@ -380,7 +416,7 @@ const canOpenMore = (ctx: PanelContext) =>
 
 /**
  * The panel tab an address names. A terminal's tab only when the panel holds it: otherwise the
- * terminal is the bottom dock's to open (as `debug` always is), and the panel stays as it is.
+ * terminal is the bottom dock's to open, and the panel stays as it is.
  */
 function addressTab(state: PanelState, target: PanelTarget, ctx: PanelContext): PanelTab | null {
   if (PANEL_TAB_OF[target.panel] === 'browser') return browserTab(state, target, ctx);
@@ -470,7 +506,7 @@ function maximized(state: PanelState, ctx: PanelContext): PanelState {
 
 function entered(event: PanelEvent & { type: 'enter' }, ctx: PanelContext): PanelState {
   const memory = event.memory;
-  // No browser tab where the desktop browser is not (web mode, a remote host's window).
+  // No browser tab where the desktop browser is not (web mode).
   const kept = (memory?.tabs ?? []).filter((tab) => ctx.browser || tab.kind !== 'browser');
   const tabs: OpenTab[] = kept.map((tab, i) => ({
     ...tabOf(tab),
@@ -747,12 +783,10 @@ function step(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelSta
         PANEL_TAB_OF[event.target.panel] === 'browser'
           ? browserTab(state, event.target, ctx)
           : targetTab(event.target, ctx.runIds);
-      const presentation =
-        event.from === 'debugger'
-          ? byDebugger(state.presentation, ctx.room)
-          : byOpening(state.presentation, ctx.room);
-      return tab ? opened(state, tab, presentation) : state;
+      return tab ? opened(state, tab, byOpening(state.presentation, ctx.room)) : state;
     }
+    case 'delegated':
+      return selfOpen(state, event.runId, event.declined, ctx.room);
     case 'select':
       return hasTab(state, event.key) && state.selected !== event.key
         ? { ...state, selected: event.key }
@@ -940,8 +974,7 @@ function historyOf(
   ctx: PanelContext,
 ): PanelResult['history'] {
   // Opening or selecting from outside the tab strip adds an entry, even for the tab already
-  // selected: the way may point at something inside it. The frame skips an identical write. The
-  // debugger's frames only rewrite the address: Back goes past them at once.
+  // selected: the way may point at something inside it. The frame skips an identical write.
   if (event.type === 'open' && event.from === 'way') {
     // A new browser tab or a lease's tab has no ID before it opens: an entry when one opened.
     if (PANEL_TAB_OF[event.target.panel] === 'browser') return next === previous ? null : 'push';

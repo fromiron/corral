@@ -1,5 +1,6 @@
 import {
   type AgentStartInput,
+  CommandProposalArgs,
   type ErrorCode,
   FILE_TOOLS,
   GenerateImageArgs,
@@ -11,7 +12,6 @@ import {
   PreviewAppArgs,
   PreviewFileArgs,
   ResourcePath,
-  RunCommandArgs,
   type RunEvent,
   type RunLimits,
   TERMINAL_EXECUTION_STATUSES,
@@ -350,7 +350,7 @@ const roleAllowlist: Gate<ToolGateView> = {
         input.taskBrief?.taskScope === 'review_only'
       )
         return denied('role may not launch trusted worktree commands');
-      return RunCommandArgs.safeParse(args).success
+      return CommandProposalArgs.safeParse(args).success
         ? allow
         : refuse('SCHEMA_INVALID', 'invalid worktree command');
     }
@@ -576,10 +576,16 @@ const roleAllowlist: Gate<ToolGateView> = {
           if (input.item && tasks.length !== 1)
             return denied('item descendants must run one at a time');
         }
-        for (const task of tasks as { targetNodeId?: unknown; brief?: unknown }[]) {
+        for (const task of tasks as {
+          targetNodeId?: unknown;
+          brief?: unknown;
+          title?: unknown;
+        }[]) {
           if (typeof task?.brief !== 'string' || !task.brief.trim() || task.brief.length > 4000) {
             return refuse('SCHEMA_INVALID', 'each task needs a brief of 1 to 4000 characters');
           }
+          if (task.title !== undefined && typeof task.title !== 'string')
+            return refuse('SCHEMA_INVALID', 'a task title is text');
           if (
             typeof task.targetNodeId !== 'string' ||
             !callables.delegate.includes(task.targetNodeId)
@@ -691,8 +697,8 @@ const roleAllowlist: Gate<ToolGateView> = {
         // Only an advisor's own execution advises; the Coordinator checks the review it names.
         if (input.assignment.kind !== 'advisor') return denied('only an advisor gives advice');
         // The target and the command id are the Coordinator's, never the model's.
-        if (Object.keys(args).some((key) => key !== 'severity' && key !== 'note'))
-          return refuse('SCHEMA_INVALID', 'advice takes only a severity and a note');
+        if (Object.keys(args).some((key) => !['severity', 'note', 'criterion'].includes(key)))
+          return refuse('SCHEMA_INVALID', 'advice takes a severity, a note and a criterion');
         if (!['nit', 'concern', 'blocker'].includes(String(args.severity)))
           return refuse('SCHEMA_INVALID', 'severity is nit, concern or blocker');
         if (typeof args.note !== 'string' || !args.note.trim() || args.note.length > 1000)

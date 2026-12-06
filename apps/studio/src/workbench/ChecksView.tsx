@@ -12,7 +12,7 @@ import { fixRequestName, fixRequestText } from './checkFixRequest.ts';
 import { commandLine } from './commandLine.ts';
 import { type AttachmentCapture, beginAttachmentCapture } from './context/bridge.ts';
 import { useSettingsNavigation } from './navigation.ts';
-import { readWorkspaceAgain } from './workspaceEvents.ts';
+import { CHECKS_CHANGED, readWorkspaceAgain } from './workspaceEvents.ts';
 
 const failed = (result: VerificationResultView) =>
   result.state === 'failed' ||
@@ -91,6 +91,7 @@ export function Checks({
   currentSource.current = source;
   const mounted = useRef(false);
   const readRevision = useRef(0);
+  const lastStates = useRef<{ source: typeof source; states: string } | null>(null);
   const [loaded, setLoaded] = useState<{
     source: typeof source;
     results: VerificationResultView[];
@@ -133,6 +134,13 @@ export function Checks({
     );
     if (!mounted.current || currentSource.current !== source || readRevision.current !== revision)
       return;
+    if (answer.results) {
+      const states = answer.results.map((r) => `${r.verificationId}:${r.state}`).join(',');
+      const last = lastStates.current;
+      if (last?.source === source && last.states !== states)
+        window.dispatchEvent(new Event(CHECKS_CHANGED));
+      lastStates.current = { source, states };
+    }
     setLoaded((previous) => {
       if (answer.results) return { source, results: answer.results, read: true, failed: null };
       const kept = previous.source === source ? previous : null;

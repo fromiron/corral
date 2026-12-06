@@ -106,12 +106,6 @@ vi.mock('./ModelProfilesEditor.tsx', () => ({
 }));
 vi.mock('./ImageProfileSettings.tsx', () => ({ ImageProfileSettings: () => <p>image panel</p> }));
 vi.mock('./LocalAiPanel.tsx', () => ({ LocalAiPanel: () => <p>local ai panel</p> }));
-vi.mock('./EffortRoutingSettings.tsx', () => ({
-  EffortRoutingSettings: () => <a href="#models-decision-apis">judgment panel</a>,
-}));
-vi.mock('./DecisionApiSettings.tsx', () => ({
-  DecisionApiSettings: () => <p>decision panel</p>,
-}));
 vi.mock('./ModelUsagePanel.tsx', () => ({ ModelUsagePanel: () => <p>usage panel</p> }));
 
 afterEach(() => {
@@ -187,27 +181,12 @@ it('splits Models into tabs, Connections first, that keep every section and its 
     const { container, tabs, panelOf } = page;
     // The heading names the section alone: no intro line under it.
     expect(container.querySelector('[data-description]')).toBeNull();
-    expect(tabs().map(visible)).toEqual([
-      'Connections',
-      'Profiles',
-      'Local AI & judgment',
-      'Images',
-      'Usage',
-    ]);
+    expect(tabs().map(visible)).toEqual(['Connections', 'Profiles', 'Local AI', 'Images', 'Usage']);
     expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(5);
     expect(panelOf('[data-testid="connections"]')?.hidden).toBe(false);
     expect(panelOf('[data-testid="profiles"]')?.hidden).toBe(true);
-    for (const text of [
-      'image panel',
-      'local ai panel',
-      'judgment panel',
-      'decision panel',
-      'usage panel',
-    ])
+    for (const text of ['image panel', 'local ai panel', 'usage panel'])
       expect(container.textContent).toContain(text);
-    // The judgment's link to the decision APIs stays within one tab.
-    expect(panelOf('#models-effort-routing')).toBe(panelOf('#models-decision-apis'));
-    expect(panelOf('#models-local-ai')).toBe(panelOf('#models-decision-apis'));
 
     // An unsaved profile edit survives a tab change.
     await act(async () => tabs()[1]?.click());

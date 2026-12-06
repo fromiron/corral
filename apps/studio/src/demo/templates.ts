@@ -22,7 +22,7 @@ export function demoTemplate(id: string | undefined): DemoTemplate {
 }
 
 function starter(): DemoTemplate {
-  const agent = addNode(emptyDraft('public_demo', 'Demo Corral'), 'agent');
+  const agent = addNode(emptyDraft('public_demo', 'Demo Crew'), 'agent');
   const output = addNode(agent.draft, 'output');
   const connected = connect(output.draft, {
     source: agent.nodeId,

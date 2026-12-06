@@ -24,7 +24,7 @@ function fillRemainingCapacity() {
   throw new Error('Expected a bounded host process limit');
 }
 
-it.skipIf(!['win32', 'linux'].includes(process.platform))(
+it.skipIf(!['win32', 'linux', 'darwin'].includes(process.platform))(
   'stdio MCP shares host admission and returns its slot only after descendant cleanup',
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'corral-mcp-capacity-'));
@@ -71,7 +71,7 @@ it.skipIf(!['win32', 'linux'].includes(process.platform))(
       await blocked.close();
       await transport.close();
       for (const pid of pids) {
-        if (process.platform === 'win32') expect(() => process.kill(pid, 0)).toThrow();
+        if (process.platform !== 'linux') expect(() => process.kill(pid, 0)).toThrow();
         else {
           let state: string | undefined;
           try {

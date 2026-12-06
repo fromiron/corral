@@ -1,4 +1,9 @@
-import type { AgentStartInput, MeetingMinutesDocument } from '@corral/contracts';
+import type {
+  AgentStartInput,
+  MeetingBoardState,
+  MeetingLiveNotesDocument,
+  MeetingMinutesDocument,
+} from '@corral/contracts';
 
 /** User-facing fixtures; diagnostic echoes remain the scripted adapter's test default. */
 export function simulatedReply(_turn: number, input: AgentStartInput): string {
@@ -29,4 +34,34 @@ export function simulatedReply(_turn: number, input: AgentStartInput): string {
     return JSON.stringify(minutes);
   }
   return `Simulated response from ${input.role.name}. No model was called. This example demonstrates the conversation flow; connect a model for an answer to your request.`;
+}
+
+export function simulatedMeetingNotes(request: {
+  roundId: string;
+  answers: { roundId: string; participantId: string; name: string }[];
+  board: MeetingBoardState;
+}): string {
+  const notes: MeetingLiveNotesDocument = {
+    decisionPoints: [],
+    agreements: [],
+    remainingDissent: [],
+    unverifiedFacts: [],
+  };
+  if (request.board.cards.some((card) => card.text.startsWith('Simulation:')))
+    return JSON.stringify(notes);
+  const [first, second] = request.answers.filter((answer) => answer.roundId === request.roundId);
+  if (first && second)
+    notes.decisionPoints.push({
+      title: 'Simulation: whose example reply to follow?',
+      options: [first, second].map(({ name, roundId, participantId }) => ({
+        title: name,
+        text: `Simulation: follow the example reply from ${name}.`,
+        sources: [{ roundId, participantId }],
+      })),
+    });
+  notes.unverifiedFacts.push({
+    title: 'No model was called',
+    text: 'Simulation: these notes are a fixed example and do not evaluate your conversation.',
+  });
+  return JSON.stringify(notes);
 }

@@ -186,8 +186,8 @@ for (const locale of ['en', 'ko'] as const) {
         await expect(
           files.getByText(
             locale === 'en'
-              ? 'Read-only: this conversation has no Paddock.'
-              : '패독이 없어 읽기 전용입니다.',
+              ? 'Read-only: this conversation has no worktree.'
+              : '워크트리가 없어 읽기 전용입니다.',
           ),
         ).toBeVisible();
         // A source-folder file opens read-only as its own 문서 tab.

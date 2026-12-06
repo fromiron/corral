@@ -438,6 +438,7 @@ it.each([
             ...(mode === 'items' ? { mode: 'items' } : {}),
             tasks: Array.from({ length: childCount }, (_, index) => ({
               targetNodeId: 'import_question_worker',
+              title: `Table ${index + 1}`,
               brief: `Ask then produce table ${index + 1}.`,
             })),
           });

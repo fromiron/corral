@@ -58,6 +58,7 @@ export interface ScriptedAgentOptions {
 export interface ScriptedAdvice {
   severity: 'nit' | 'concern' | 'blocker';
   note: string;
+  criterion?: string;
   targetExecutionId?: string;
   commandId?: string;
 }
@@ -181,6 +182,7 @@ export class ScriptedAgentAdapter implements AgentAdapter {
             args: {
               tasks: [1, 2].map((part) => ({
                 targetNodeId: delegateTo.nodeId,
+                title: `Sources for part ${part}`,
                 brief: `Find primary sources for part ${part}.`,
               })),
             },
@@ -317,7 +319,7 @@ function scriptedReview(input: AgentStartInput, verdict: string): string {
       verdict === 'revise'
         ? [
             {
-              criterionId: 'criterion_1',
+              criterionId: 'c1',
               reason: 'Cite a primary source for the main claim.',
               severity: 'required',
               evidenceRefs: [],

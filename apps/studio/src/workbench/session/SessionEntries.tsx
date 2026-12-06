@@ -15,9 +15,11 @@ import {
 import { PanelRight, Pencil, Settings } from '@corral/react/icons';
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
+import { ProofBriefHero } from '../../pages/changes/ReviewPage.tsx';
 import { useServices } from '../../services.tsx';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
+import { InstructionHarnessActions } from '../HarnessActions.tsx';
 import { ImageAttachmentList } from '../ImageAttachments.tsx';
 import { MessageBranch } from '../MessageBranch.tsx';
 import type { SessionPanel } from '../panels/registry.ts';
@@ -28,6 +30,7 @@ import { RunChanges } from '../RunChanges.tsx';
 import { RunMessage } from '../RunMessage.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { TextAttachmentList } from '../TextAttachments.tsx';
+import { CHECKS_CHANGED } from '../workspaceEvents.ts';
 import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
 import { useRecordRead } from './runRecords.ts';
@@ -149,6 +152,7 @@ export function EntryCard({
         run={run}
         number={runs.findIndex((item) => item.runId === run.runId) + 1}
         nested
+        latest={runs.at(-1)?.runId === run.runId}
         artifactMetadataVersion={artifactMetadataVersion}
         onPanel={onPanel}
         endActions={
@@ -211,10 +215,16 @@ export function EntryCard({
               requestRun &&
               (request.intent === 'next' || request.intent === 'explain' || request.carriedFrom) ? (
                 <MessageBranch
-                  icon
                   runId={request.runId}
-                  requestStart
+                  request={request.text}
                   disabled={!TERMINAL_RUN_STATUSES.has(requestRun.status)}
+                />
+              ) : null}
+              {entry.intent === 'steer' && entry.runId && record ? (
+                <InstructionHarnessActions
+                  sessionId={sessionId}
+                  runId={entry.runId}
+                  directive={record.directive}
                 />
               ) : null}
               {auto ? (
@@ -295,7 +305,9 @@ export function useRunChecks(sessionId: string, runs: RunSummary[]) {
     void key;
     if (!workspaces) return;
     let live = true;
-    void (async () => {
+    let reading = 0;
+    const read = async () => {
+      const mine = ++reading;
       const copy = await workspaces.worktree(sessionId).catch(() => null);
       if (!copy) return;
       const [snapshots, checks] = await Promise.all([
@@ -307,10 +319,14 @@ export function useRunChecks(sessionId: string, runs: RunSummary[]) {
         const check = checks.find((c) => c.tree === snapshot.tree);
         map.set(snapshot.runId, check ? { name: check.name, state: check.state } : null);
       }
-      if (live) setValue({ known: true, map });
-    })().catch(() => {});
+      if (live && mine === reading) setValue({ known: true, map });
+    };
+    const again = () => void read().catch(() => {});
+    again();
+    window.addEventListener(CHECKS_CHANGED, again);
     return () => {
       live = false;
+      window.removeEventListener(CHECKS_CHANGED, again);
     };
   }, [workspaces, sessionId, key]);
   return { known: value.known, of: (runId: string) => value.map.get(runId) ?? null };
@@ -347,6 +363,7 @@ export function RunCard({
   number,
   artifactMetadataVersion,
   nested = false,
+  latest = false,
   onPanel,
   endActions,
 }: {
@@ -355,10 +372,12 @@ export function RunCard({
   number: number;
   artifactMetadataVersion: string;
   nested?: boolean;
+  latest?: boolean;
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: ReactNode;
 }) {
+  const { harnesses } = useServices();
   const t = useTranslations('Sessions');
   const tf = useTranslations('Files');
   const checks = useContext(RunChecks);
@@ -381,6 +400,12 @@ export function RunCard({
         listedPresence={runPresence(run, [], [])}
         artifactMetadataVersion={artifactMetadataVersion}
         onOpenArtifact={(result) => onPanel('run', { run: run.runId, view: 'results', result })}
+        {...(harnesses
+          ? {
+              readSkillBody: (key) =>
+                harnesses.readEntry({ ...key, kind: 'skill' }).then((entry) => entry.content),
+            }
+          : {})}
         endActions={endActions}
         runLine={
           <>
@@ -408,6 +433,13 @@ export function RunCard({
       {/* Only a session with a working copy has changes to review (its checks are known). */}
       {ended && checks.known && run.sessionId ? (
         <RunChanges sessionId={run.sessionId} runId={run.runId} />
+      ) : null}
+      {ended && checks.known && run.sessionId && latest ? (
+        <ProofBriefHero
+          sessionId={run.sessionId}
+          settled={`${run.runId}\n${run.status}`}
+          onOpen={() => onPanel('changes', { brief: true })}
+        />
       ) : null}
     </section>
   );

@@ -1,4 +1,6 @@
 export { type DiffLine, diffLines } from './artifacts/diff.ts';
+export { CriteriaBoard } from './components/CriteriaBoard.tsx';
+export { type ReadSkillBody, RequestCarried } from './components/RequestInputs.tsx';
 export { StudioStoresProvider, useStudioStores } from './context.tsx';
 export * from './editor/model.ts';
 export {
@@ -32,7 +34,7 @@ export {
   discardCancelConfirmation,
   useCancelConfirmation,
 } from './run/cancel-confirmation.ts';
-export { type CompareRow, compareRuns } from './run/compare.ts';
+export { type CompareRow, compareRuns, runCheckLines } from './run/compare.ts';
 export {
   estimateRunCost,
   type ModelPrice,
@@ -40,12 +42,24 @@ export {
   type RunCostEstimate,
 } from './run/cost.ts';
 export {
+  type CriteriaBoard as CriteriaBoardView,
+  type CriteriaVersion,
+  criteriaBoard,
+  criteriaVersions,
+} from './run/criteria.ts';
+export { type RunDelegation, runDelegations } from './run/delegations.ts';
+export {
   awaitsPerson,
   cutBefore,
   type DeliveryState,
   deliveryState,
 } from './run/delivery.ts';
-export { RunDisplayProvider, type RunDisplaySnapshot, useRunDisplay } from './run/display.tsx';
+export {
+  RunDisplayProvider,
+  type RunDisplaySnapshot,
+  useRunDisplay,
+  useRunDisplayPast,
+} from './run/display.tsx';
 export {
   type FlowEvidenceRef,
   type RunFlowDecision,
@@ -59,12 +73,16 @@ export {
 export {
   type ExecutionInterval,
   type ExecutionSegment,
+  eventsThrough,
   executionIntervals,
   historicalStreams,
+  historyStops,
+  isHistoryStop,
   type ObservedCallDuration,
   type RunHistory,
   reconstructRunHistory,
 } from './run/history.ts';
+export { type RunPast, useRunPast } from './run/past.ts';
 export {
   executionPresence,
   executionWatching,
@@ -87,6 +105,7 @@ export {
   statusPresence,
 } from './run/projectionPresence.ts';
 export { createRunRecovery, type RecoveryStorage, type RunRecovery } from './run/recovery.ts';
+export { type RequestInputs, requestInputs, requestUsage } from './run/request-inputs.ts';
 export {
   type ResultGroup,
   type ResultItem,

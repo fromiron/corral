@@ -1,3 +1,19 @@
+import {
+  FileDiff,
+  FileText,
+  Folder,
+  GitBranch,
+  Globe,
+  History,
+  ListChecks,
+  type LucideIcon,
+  Monitor,
+  ShieldCheck,
+  Terminal,
+  TriangleAlert,
+  Users,
+} from '@corral/react/icons';
+
 // Every pane a session can show, defined once (#86): the URL `?panel=`, the panel, the command
 // palette and the composer's `/` menu all read these lists, so a pane found in one is found in
 // all of them under the same name.
@@ -6,11 +22,11 @@
 export const SESSION_PANELS = [
   'changes',
   'git',
-  'debug',
   'files',
   'document',
   'graph',
   'artifacts',
+  'plan',
   'checks',
   'problems',
   'run',
@@ -33,6 +49,7 @@ export interface PaneEntry {
   group: PaneGroup;
   /** The composer's `/` name. */
   slash: string;
+  icon: LucideIcon;
   /**
    * Other words people use for it, in every shipped language, so searching for what another
    * screen or an older label called it still finds it.
@@ -44,12 +61,14 @@ export const PANE_CATALOG: readonly PaneEntry[] = [
     view: 'files',
     group: 'develop',
     slash: 'files',
+    icon: Folder,
     aliases: ['files', 'explorer', 'documents', 'editor', '파일', '탐색기', '문서', '편집'],
   },
   {
     view: 'changes',
     group: 'develop',
     slash: 'changes',
+    icon: FileDiff,
     aliases: [
       'changes',
       'diff',
@@ -65,33 +84,21 @@ export const PANE_CATALOG: readonly PaneEntry[] = [
     view: 'git',
     group: 'develop',
     slash: 'git',
+    icon: GitBranch,
     aliases: ['git', 'staged', 'unstaged', 'index', 'branch', '깃', '브랜치', '스테이징'],
-  },
-  {
-    view: 'debug',
-    group: 'develop',
-    slash: 'debug',
-    aliases: [
-      'debug',
-      'debugger',
-      'breakpoint',
-      'stack',
-      '디버깅',
-      '디버거',
-      '중단점',
-      '호출 스택',
-    ],
   },
   {
     view: 'terminal',
     group: 'develop',
     slash: 'terminal',
+    icon: Terminal,
     aliases: ['terminal', 'shell', 'console', 'pty', '터미널', '셸', '콘솔'],
   },
   {
     view: 'tools',
     group: 'develop',
     slash: 'tools',
+    icon: ListChecks,
     aliases: [
       'tools',
       'tasks',
@@ -112,53 +119,57 @@ export const PANE_CATALOG: readonly PaneEntry[] = [
     view: 'preview',
     group: 'develop',
     slash: 'preview',
+    icon: Monitor,
     aliases: ['preview', 'service', 'server', '미리보기', '서버'],
   },
   {
     view: 'browser',
     group: 'develop',
     slash: 'browser',
+    icon: Globe,
     aliases: ['browser', 'web', 'page', 'website', 'url', '브라우저', '웹', '페이지', '주소'],
   },
   {
     view: 'checks',
     group: 'verify',
     slash: 'checks',
+    icon: ShieldCheck,
     aliases: ['checks', 'verify', 'verification', 'tests', 'lint', '검사', '검증', '테스트'],
   },
   {
     view: 'problems',
     group: 'verify',
     slash: 'problems',
+    icon: TriangleAlert,
     aliases: ['problems', 'errors', 'warnings', 'diagnostics', '문제', '오류', '경고'],
   },
   {
     view: 'artifacts',
     group: 'verify',
     slash: 'results',
+    icon: FileText,
     aliases: ['results', 'artifacts', 'outputs', '결과', '산출물', '출력'],
   },
   {
     view: 'run',
     group: 'run',
     slash: 'run',
+    icon: History,
     aliases: ['run', 'execution', 'progress', '실행', '진행'],
+  },
+  {
+    view: 'plan',
+    group: 'run',
+    slash: 'plan',
+    icon: Users,
+    aliases: ['plan', 'crew plan', 'planning', '계획', '크루 계획', '플랜'],
   },
 ];
 
 /** View references only; document, process and Run owners stay in their existing stores. */
 export type PanelDescriptor =
   | {
-      kind:
-        | 'chat'
-        | 'files'
-        | 'changes'
-        | 'git'
-        | 'debug'
-        | 'artifacts'
-        | 'checks'
-        | 'problems'
-        | 'review';
+      kind: 'chat' | 'files' | 'changes' | 'git' | 'artifacts' | 'checks' | 'problems' | 'review';
       projectId: string;
       sessionId: string;
     }
@@ -184,7 +195,6 @@ export function panelKey(services: object, panel: PanelDescriptor): string {
     case 'files':
     case 'changes':
     case 'git':
-    case 'debug':
     case 'artifacts':
     case 'checks':
     case 'problems':

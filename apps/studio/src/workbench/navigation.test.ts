@@ -65,11 +65,11 @@ describe('contextual settings navigation', () => {
 describe('list screens outside a project', () => {
   it('host the settings dialog and can be returned to, without matching lookalike paths', () => {
     expect(workHref('/inbox?settings=models&settingsProject=a')).toBe('/inbox');
-    expect(workHref('/schedules?settings=general')).toBe('/schedules');
+    expect(workHref('/schedules?settings=general')).toBeUndefined();
     for (const view of ['', '/teams', '/agents', '/skills', '/templates', '/resources'])
       expect(workHref(`/library${view}?project=a#list`)).toBe(`/library${view}?project=a#list`);
-    expect(workHref('/preview')).toBe('/preview');
-    expect(workHref('/preview/pr-review?newSession=true')).toBe('/preview/pr-review');
+    expect(workHref('/preview')).toBeUndefined();
+    expect(workHref('/preview/pr-review?newSession=true')).toBeUndefined();
     expect(validateSettingsSearch({ returnTo: '/library/resources' })).toEqual({
       returnTo: '/library/resources',
     });

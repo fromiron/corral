@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+import type { VerificationResultView } from '@corral/client';
+import type { ChecksCompareBlock } from '@corral/contracts';
+import { expect, it } from 'vitest';
+import {
+  BASE,
+  checksBlock,
+  click,
+  HEAD,
+  OLDER,
+  observed,
+  render,
+  stale,
+  textOf,
+  unavailable,
+} from './brief.fixture.tsx';
+import { ChecksCompare } from './ChecksCompare.tsx';
+
+type Row = ChecksCompareBlock['rows'][number];
+type Verdict = Row['base']['verdict'];
+
+const side = (verdict: Verdict, sourceId: string | null, tree = HEAD): Row['base'] => ({
+  verdict,
+  provenance: sourceId === null ? unavailable('not_run') : { ...observed(tree), sourceId },
+});
+
+const row = (name: string, base: Verdict, head: Verdict, change: Row['change']): Row => ({
+  commandId: `command_${name}`,
+  name,
+  base: side(base, base === 'not_run' ? null : `base_${name}`, BASE),
+  head: side(head, head === 'not_run' ? null : `head_${name}`),
+  change,
+});
+
+const report = (verificationId: string, durationMs: number, output: string) =>
+  [verificationId, { verificationId, durationMs, output } as VerificationResultView] as const;
+
+const table = (container: HTMLElement) => {
+  const found = container.querySelector('[data-testid="checks-table"]');
+  if (!found) throw new Error('Missing checks table');
+  return found;
+};
+const names = (container: HTMLElement) =>
+  [...table(container).querySelectorAll('[data-check-row]')].map((item) =>
+    item.getAttribute('data-check-row'),
+  );
+
+it('puts newly failing checks first, then fixed ones, then the rest', async () => {
+  const { container } = await render(
+    <ChecksCompare
+      baseTree={BASE}
+      headTree={HEAD}
+      block={checksBlock({
+        rows: [
+          row('lint', 'pass', 'pass', 'unchanged'),
+          row('types', 'fail', 'pass', 'fixed'),
+          row('e2e', 'not_run', 'pass', 'only_on_head'),
+          row('unit', 'pass', 'fail', 'newly_failing'),
+        ],
+      })}
+    />,
+  );
+  expect(names(container)).toEqual([
+    'command_unit',
+    'command_types',
+    'command_lint',
+    'command_e2e',
+  ]);
+  expect(
+    [...table(container).querySelectorAll('[data-change]')].map((item) => textOf(item)),
+  ).toEqual(['Newly failing', 'Fixed', 'Unchanged', 'Only on head']);
+  expect([...table(container).querySelectorAll('th')].map(textOf)).toEqual([
+    'Check',
+    `Base · ${BASE.slice(0, 7)}`,
+    `Head · ${HEAD.slice(0, 7)}`,
+    'Change',
+  ]);
+});
+
+it('says Not run for a side without a result and shows each recorded duration', async () => {
+  const { container } = await render(
+    <ChecksCompare
+      baseTree={BASE}
+      headTree={HEAD}
+      reports={new Map([report('head_e2e', 12_340, 'ok')])}
+      block={checksBlock({ rows: [row('e2e', 'not_run', 'pass', 'only_on_head')] })}
+    />,
+  );
+  const [base, head] = [...table(container).querySelectorAll('[data-verdict]')];
+  expect(base?.getAttribute('data-verdict')).toBe('not_run');
+  expect(textOf(base)).toBe('Not run');
+  expect(head?.getAttribute('data-verdict')).toBe('pass');
+  expect(textOf(head)).toContain('Passed');
+  expect(textOf(head)).toContain('12.3s');
+});
+
+it('marks a side recorded on an older tree as stale', async () => {
+  const { container } = await render(
+    <ChecksCompare
+      baseTree={BASE}
+      headTree={HEAD}
+      block={checksBlock({
+        rows: [
+          {
+            ...row('lint', 'pass', 'pass', 'unchanged'),
+            head: { verdict: 'pass', provenance: stale(OLDER, HEAD) },
+          },
+        ],
+      })}
+    />,
+  );
+  const head = table(container).querySelectorAll('[data-verdict]')[1];
+  expect(head?.querySelector('[data-provenance="stale"]')).not.toBeNull();
+  expect(textOf(head)).toContain(
+    `Recorded on ${OLDER.slice(0, 7)}; the target is now ${HEAD.slice(0, 7)}`,
+  );
+});
+
+it("opens a row to show the check's output", async () => {
+  const { container } = await render(
+    <ChecksCompare
+      baseTree={BASE}
+      headTree={HEAD}
+      reports={new Map([report('head_unit', 800, 'FAIL editor.test.ts\n  expected 3')])}
+      block={checksBlock({ rows: [row('unit', 'pass', 'fail', 'newly_failing')] })}
+    />,
+  );
+  const toggle = table(container).querySelector<HTMLButtonElement>('button[aria-expanded]');
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+  expect(table(container).querySelector('pre')).toBeNull();
+  await click(toggle);
+  expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+  const output = document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
+  expect(output?.getAttribute('aria-label')).toBe('Output of unit');
+  const pre = output?.querySelector('pre');
+  expect(pre?.className).toContain('font-mono');
+  expect(pre?.textContent).toBe('FAIL editor.test.ts\n  expected 3');
+  await click(toggle);
+  expect(table(container).querySelector('pre')).toBeNull();
+});
+
+it('stacks each check as a definition list for a narrow block', async () => {
+  const { container } = await render(
+    <ChecksCompare
+      baseTree={BASE}
+      headTree={HEAD}
+      block={checksBlock({ rows: [row('lint', 'pass', 'pass', 'unchanged')] })}
+    />,
+  );
+  const list = container.querySelector('[data-testid="checks-list"]');
+  expect(list?.className).toContain('@min-[36rem]/block:hidden');
+  expect([...(list?.querySelectorAll('dt') ?? [])].map(textOf)).toEqual([
+    'Check',
+    `Base · ${BASE.slice(0, 7)}`,
+    `Head · ${HEAD.slice(0, 7)}`,
+    'Change',
+  ]);
+});
+
+it('replaces the table with the reason and next step when no check has run', async () => {
+  const { container } = await render(
+    <ChecksCompare
+      baseTree={BASE}
+      headTree={HEAD}
+      block={checksBlock({ provenance: unavailable('not_run') })}
+    />,
+  );
+  const note = container.querySelector('[data-testid="unavailable-checks"]');
+  expect(textOf(note)).toContain('No check has run on either side. Run a check from Checks.');
+  expect(container.querySelector('[data-testid="checks-table"]')).toBeNull();
+});

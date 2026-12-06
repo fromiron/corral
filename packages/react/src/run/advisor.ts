@@ -59,6 +59,7 @@ export interface AdviceEntry {
   targetExecutionId: string;
   severity: AdviceSeverity;
   text: string;
+  criterion?: { criterionId: string; criteriaVersionId: string };
   /** Where in the run's record it was accepted. */
   seq: number;
 }
@@ -97,6 +98,7 @@ export function deliveredAdvice(
           targetExecutionId: item.targetExecutionId,
           severity: item.severity,
           text: directive.text,
+          ...(item.criterion ? { criterion: item.criterion } : {}),
           seq: item.acceptedSeq,
           state,
         },
@@ -109,14 +111,18 @@ export function deliveredAdvice(
  * its target ended before reading (core `unreadAdvice`, the same list Needs you holds).
  */
 export function unreadAdviceOf(projection: RunProjection): AdviceEntry[] {
-  return unreadAdvice(projection).map((item) => ({
-    adviceId: item.adviceId,
-    observerExecutionId: item.observerExecutionId,
-    targetExecutionId: item.targetExecutionId,
-    severity: item.severity,
-    text: item.text,
-    seq: projection.advice?.[item.adviceId]?.acceptedSeq ?? 0,
-  }));
+  return unreadAdvice(projection).map((item) => {
+    const recorded = projection.advice?.[item.adviceId];
+    return {
+      adviceId: item.adviceId,
+      observerExecutionId: item.observerExecutionId,
+      targetExecutionId: item.targetExecutionId,
+      severity: item.severity,
+      text: item.text,
+      ...(recorded?.criterion ? { criterion: recorded.criterion } : {}),
+      seq: recorded?.acceptedSeq ?? 0,
+    };
+  });
 }
 
 /** An advice's first line that has text: a model's reply may open with blank lines. */

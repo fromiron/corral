@@ -1,15 +1,41 @@
 import { z } from 'zod';
 import { AutoModelChoice, AutoRoute } from './auto-team.ts';
+import { PermissionMode } from './harness.ts';
 import { Identifier } from './ids.ts';
+import { MeetingAnswerReference } from './meeting.ts';
+import { PlanExecutionOptions } from './plan-options.ts';
 import { SESSION_TITLE_MAX } from './session-continuity.ts';
 
 export const MeetingHandoffExecution = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('corral'), corralId: Identifier }),
-  z.strictObject({ kind: z.literal('auto'), choice: AutoModelChoice }),
+  z.strictObject({
+    kind: z.literal('auto'),
+    choice: AutoModelChoice,
+    advisor: z.strictObject({ modelProfile: Identifier }).optional(),
+  }),
 ]);
 export type MeetingHandoffExecution = z.infer<typeof MeetingHandoffExecution>;
 
+const Lineage = {
+  criteriaItemMap: z
+    .array(
+      z.strictObject({
+        position: z.int().min(1).max(100),
+        itemId: Identifier,
+        cardId: Identifier.optional(),
+        sourceRefs: z.array(MeetingAnswerReference).optional(),
+        dissentCardIds: z.array(Identifier).optional(),
+      }),
+    )
+    .max(100)
+    .optional(),
+  leftOutCriteria: z
+    .array(z.strictObject({ itemId: Identifier.optional(), text: z.string().min(1).max(4000) }))
+    .max(100)
+    .optional(),
+};
 export const MeetingHandoffOrigin = z.strictObject({
+  ...Lineage,
   sourceSessionId: Identifier,
   commandId: Identifier,
   decisionVersionId: Identifier,
@@ -34,6 +60,8 @@ export const MeetingHandoffRequest = z.strictObject({
   ]),
   action: z.enum(['draft', 'start']),
   execution: MeetingHandoffExecution,
+  planOptions: PlanExecutionOptions.optional(),
+  permissionMode: PermissionMode.optional(),
   mode: z.enum(['mock', 'live']),
   /** The requesting client must check the target's local composer before requesting a start. */
   targetHasDraft: z.boolean(),
@@ -41,6 +69,7 @@ export const MeetingHandoffRequest = z.strictObject({
 export type MeetingHandoffRequest = z.infer<typeof MeetingHandoffRequest>;
 
 export const MeetingHandoffReceipt = z.strictObject({
+  ...Lineage,
   commandId: Identifier,
   startCommandId: Identifier,
   sourceSessionId: Identifier,
@@ -49,11 +78,14 @@ export const MeetingHandoffReceipt = z.strictObject({
   entryId: Identifier,
   action: z.enum(['draft', 'start']),
   execution: MeetingHandoffExecution,
+  planOptions: PlanExecutionOptions.optional(),
   autoRoute: AutoRoute.nullable().optional(),
   /** The exact saved Corral revision selected for this request, never the session default. */
   definitionRevision: z.int().min(1).nullable(),
+  permissionMode: PermissionMode.optional(),
   mode: z.enum(['mock', 'live']),
   brief: z.string().min(1).max(20000),
+  criteria: z.array(z.string()).max(100).optional(),
   state: z.enum(['drafted', 'starting', 'started', 'refused', 'cancelled', 'uncertain']),
   detail: z.string().nullable(),
   runId: Identifier.nullable(),

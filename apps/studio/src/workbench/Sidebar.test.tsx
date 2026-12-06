@@ -25,15 +25,17 @@ vi.mock('@tanstack/react-router', () => ({
     to,
     params,
     search,
+    hash,
     ...props
   }: ComponentProps<'a'> & {
     to: string;
     params?: Record<string, string>;
     search?: unknown;
+    hash?: string;
   }) => (
     <a
       {...props}
-      href={to.replace(/\$(\w+)/g, (_match, key: string) => params?.[key] ?? key)}
+      href={`${to.replace(/\$(\w+)/g, (_match, key: string) => params?.[key] ?? key)}${hash ? `#${hash}` : ''}`}
       // What the link carries in its search, as the router would write it.
       data-search={search === undefined ? undefined : JSON.stringify(search)}
     />
@@ -176,8 +178,6 @@ const model: Model = {
   terminalAttention: [],
   error: null,
   current: 'alpha',
-  scheduledResults: [],
-  dismissScheduled: () => {},
 };
 
 const disposals: (() => Promise<void>)[] = [];
@@ -348,7 +348,7 @@ function primaryMenu(container: HTMLElement) {
   return primary;
 }
 
-it('shows exactly the four primary entries without a group name, and drops the old rows', async () => {
+it('shows exactly the three primary entries without a group name, and drops the old rows', async () => {
   const container = await mount();
   const primary = primaryMenu(container);
   const rows = [...primary.querySelectorAll<HTMLElement>(':scope > [data-sidebar="menu-item"]')];
@@ -356,13 +356,11 @@ it('shows exactly the four primary entries without a group name, and drops the o
     'New conversation',
     'Needs you',
     'Library',
-    'Automation',
   ]);
   expect(rows.map((row) => row.querySelector('a')?.getAttribute('href'))).toEqual([
     '/projects/alpha',
     '/inbox',
     '/library/teams',
-    '/schedules',
   ]);
   expect(
     primary.closest('[data-sidebar="group"]')?.querySelector('[data-sidebar="group-label"]'),
@@ -401,17 +399,6 @@ it('keeps Needs you without a number when nothing waits', async () => {
   expect(
     needsYou?.closest('[data-sidebar="menu-item"]')?.querySelector('[data-sidebar="menu-badge"]'),
   ).toBeNull();
-});
-
-// features/feature-preview.md: every way in carries the place to go back to.
-it('carries the screen it was opened from on the Feature previews link, and keeps it inside previews', async () => {
-  const carried = (container: HTMLElement) =>
-    container.querySelector('a[href="/preview"]')?.getAttribute('data-search');
-  fixture.pathname = '/sessions/s1?panel=changes';
-  expect(carried(await mount())).toBe(JSON.stringify({ returnTo: '/sessions/s1?panel=changes' }));
-  fixture.pathname = '/preview/pr-review?returnTo=%2Fschedules';
-  expect(carried(await mount())).toBe(JSON.stringify({ returnTo: '/schedules' }));
-  fixture.pathname = '/projects/alpha';
 });
 
 it('marks the primary entry for the path active', async () => {
@@ -669,6 +656,24 @@ it('opens the projects page at its new-project form from the Corral menu', async
   );
   expect(all).toBeDefined();
   expect(fixture.navigate).toHaveBeenLastCalledWith({ to: '/projects' });
+});
+
+it('links the Projects heading’s "+" straight to the new-project form, named by its tooltip', async () => {
+  const container = await mount();
+  const heading = [...container.querySelectorAll<HTMLElement>('[data-sidebar="group-label"]')].find(
+    (label) => label.textContent === messages.Workbench.sidebarProjects,
+  );
+  const create = heading
+    ?.closest('[data-sidebar="group"]')
+    ?.querySelector<HTMLElement>(
+      `[data-sidebar="group-action"][aria-label="${messages.Shell.newProject}"]`,
+    );
+  if (!create) throw new Error('Missing New project beside the Projects heading');
+  // A link, as New conversation is: the projects page's own New project stays the one button.
+  expect(create.tagName).toBe('A');
+  expect(create.getAttribute('href')).toBe('/projects#new-project');
+  await hover(create);
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(messages.Shell.newProject);
 });
 
 it.each([

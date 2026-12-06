@@ -317,6 +317,8 @@ describe('loop execution', () => {
     ]);
     const [outer1, outer2] = final.loopIterations.loop_a ?? [];
     const [inner1, inner2] = (final.loopIterations.loop_b ?? []).map((id) => final.iterations[id]);
+    expect(inner1?.start).toMatchObject({ files: null, outsideForkScope: true });
+    expect(inner2?.start).toMatchObject({ files: null, outsideForkScope: true });
     expect(inner1?.parentIterationId).toBe(outer1);
     expect(inner2?.parentIterationId).toBe(outer2);
     // The same step in two outer rounds is two Tasks, not a replay of the first.

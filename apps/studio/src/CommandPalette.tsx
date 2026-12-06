@@ -478,7 +478,7 @@ export function Palette({
               id: `corral:${c.corralId}`,
               title: t('openCorral', { name: c.name }),
               group: t('groups.corrals'),
-              keywords: ['corral', '코랄'],
+              keywords: ['crew', '크루'],
               run: () =>
                 navigate({ to: '/corrals/$corralId/edit', params: { corralId: c.corralId } }),
             }),
@@ -591,20 +591,6 @@ export function Palette({
         run: () => navigate({ to: '/library/teams' }),
       },
       {
-        id: 'go:schedules',
-        title: t('automation'),
-        group: t('groups.go'),
-        keywords: ['schedules', 'scheduled', '예약'],
-        run: () => navigate({ to: '/schedules' }),
-      },
-      {
-        id: 'go:preview',
-        title: t('featurePreviews'),
-        group: t('groups.go'),
-        keywords: ['preview', 'sample', '미리보기'],
-        run: () => navigate({ to: '/preview' }),
-      },
-      {
         id: 'go:corrals',
         title: t('goCorrals'),
         group: t('groups.go'),
@@ -624,6 +610,13 @@ export function Palette({
         run: () => {
           window.location.assign('/demo');
         },
+      },
+      {
+        id: 'go:replay',
+        title: t('goReplay'),
+        group: t('groups.go'),
+        keywords: ['replay', 'archive', 'record', '리플레이', '기록'],
+        run: () => navigate({ to: '/replay' }),
       },
       ...(services.mode === 'server'
         ? [

@@ -120,33 +120,6 @@ For the two official addresses and this exact model ID, Corral registers `low/hi
 
 Source: [Hive model API](https://docs.thehive.ai/docs/glm-53-flash). The documented `reasoning_effort` values are `low`, `high` and `max`, with `max` as the default. `none` and `medium` are not documented, so they are not registered.
 
-## Reasoning judgment: install and undo
-
-This setting lets one judgment engine pick the level of each request whose reasoning is set to automatic. The [reasoning judgment spec](../specs/features/effort-routing.md) defines the behavior and supported environments. The default is **Off**; when it is off, nothing is judged, downloaded or sent out.
-
-To turn on the Local judge model, open the **Local AI & judgment** tab of the Models settings:
-
-1. Under **Reasoning judgment**, choose **Manual** and the **Local judge model** engine.
-2. Choose the device: **CPU**, **Vulkan** or **CUDA**. Outside Linux x64 there is only CPU. Vulkan and CUDA show **Not verified on this computer**; saving alone does not make that setup verified.
-3. Choose **Install**. The size downloaded for that device appears next to the button. CPU is about 1.1 GB for the model and runtime together. If the model is already there, Vulkan downloads about 36 MB and CUDA 12.8 about 188 MB; without the model, Vulkan is about 1.1 GB and CUDA about 1.3 GB. Runtimes for other devices are not downloaded. **Cancel install** stops a download in progress. The same size still shows after a failed install. Saving alone downloads nothing. Vulkan needs `libvulkan.so.1`. CUDA 12.8 needs an NVIDIA driver (570.26 or later on Linux) and `libcuda.so.1`, `libcudart.so.12` and `libcublas.so.12`. Corral does not download the CUDA library archives.
-4. Choose **Save**. The installed engine starts in the background and its state becomes **Ready**. If it does not start on the GPU, the state shows an error and that request goes out at the level set for when no judgment applies. Corral does not switch to CPU.
-5. Set the reasoning of roles, nodes or the message box to automatic. Fixed levels and the provider default are not judged.
-
-Each model request in a conversation shows a judgment line when expanded, and the device on that line is the one actually used (CPU, or a name the runtime reported, such as `VULKAN0`). Selecting it opens the distribution, device and timing. The usage tab of the run info counts the judged requests and the fallbacks by reason.
-
-To undo, choose **Off** and save. The judgment process Corral started ends, and automatic requests go out at the provider default. The installed files stay, so turning it on again downloads nothing.
-
-To delete it from disk, choose **Remove** on the same screen. The confirmation shows the combined size of the installed model and device runtimes, and only then is the judge model folder deleted. With only CPU installed this is about 1.1 GB. The meeting analysis model is not removed; remove it separately in the Local AI panel. Removal is refused while installing or judging. After removal the Manual mode and Local judge model settings stay, and the screen shows the model as not installed. Automatic requests are not judged, because the engine is not installed, and go out at the level set under **When no judgment applies** (provider default unless changed).
-
-**Prepare now** only starts the model already installed for that device; it downloads nothing. Only **Install** downloads, and after a failed install the device's size still shows next to that button.
-
-| Screen | What to do |
-|---|---|
-| Installed · stopped with an error | The judgment process ended unexpectedly. It is not restarted automatically, so choose **Prepare again** |
-| A run record shows a timeout that fell back to the provider default | That request went out without waiting. If you see this often, raise **Longest wait (ms)** under **Advanced** |
-| Busy, Not ready | Only one judgment runs at a time, and the first request while starting or after stopping does not wait. Judgment resumes from the next request |
-| Not available on this computer | The Corral server is not a supported Local environment. You can choose **Decision API** instead |
-
 ## Ultra (removed)
 
 Multi-model Ultra and candidate comparison and competition have been removed. They cannot be started from the message box, `/ultra`, HTTP, the CLI (`--ultra`, `--ultra-models`, `--ultra-verifier`) or a meeting hand-off. Earlier Ultra runs no longer open. The conversation shows that Ultra was removed and the run cannot be opened, and an unfinished run is stopped on restart like any other run. A meeting hand-off saved as Ultra cannot be started. The highest-reasoning-level metadata of model profiles and per-request reasoning stay, separately from Ultra.
@@ -177,4 +150,4 @@ Core and the SDK use the same compaction engine. It uses the SDK's public reques
 
 The values are fixed for a run before its first automatic-choice call. If the settings change during a run, later roles, sub-agents and resumed support keep the original values. The new values apply from the next run and from queued requests that actually start. A run whose past policy was not recorded is not assumed to have the current settings.
 
-If another setting, such as reasoning judgment, is saved while you edit, saving the earlier draft is refused as a conflict. The input stays, but cancel and reopen to edit from the latest settings. A failed save never changes the policy of a run already in progress.
+If another setting is saved while you edit, saving the earlier draft is refused as a conflict. The input stays, but cancel and reopen to edit from the latest settings. A failed save never changes the policy of a run already in progress.

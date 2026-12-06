@@ -72,6 +72,7 @@ export function WorkTab({
   onReferenceUsed,
   onPanel,
   onPlace,
+  onRunStarted,
   seenAtEntry,
 }: {
   session: WorkSession;
@@ -97,6 +98,7 @@ export function WorkTab({
    * `undefined` lets the place go. Nothing else on the page changes.
    */
   onPlace?: (message: string | undefined) => void;
+  onRunStarted?: (runId: string) => void;
 }) {
   const t = useTranslations('Sessions');
   const { runFor, sessionFor, retainRun, workspaces, workspaceId } = useServices();
@@ -123,11 +125,12 @@ export function WorkTab({
   // Nothing asked and nothing run: the conversation is the kit home composition.
   const home = session.entries.length === 0 && loose.length === 0;
   const [sent, setSent] = useState(0);
-  const folderAccess = useFolderAccess(
+  const folder = useFolderAccess(
     session.sessionId,
     session.projectId,
     runs.map((run) => `${run.runId}:${run.status}`).join(','),
   );
+  const folderAccess = folder.access;
   const folderAction =
     folderAccess === 'unlinked' || folderAccess === 'untrusted' || folderAccess === 'missing';
   const rowOf = (runId: string) => runRow(session.entries, loose, runId);
@@ -238,6 +241,7 @@ export function WorkTab({
                 <RunCard
                   run={run}
                   number={runs.findIndex((item) => item.runId === run.runId) + 1}
+                  latest={runs.at(-1)?.runId === run.runId}
                   artifactMetadataVersion={artifactMetadataVersion}
                   onPanel={onPanel}
                 />
@@ -281,10 +285,11 @@ export function WorkTab({
               queued={queued}
               onChange={onChange}
               onSent={() => setSent((count) => count + 1)}
+              onRunStarted={onRunStarted}
               reference={reference}
               onReferenceUsed={onReferenceUsed}
               home={home}
-              folderAccess={folderAccess}
+              folder={folder}
               {...(folderAction
                 ? { onFolderAction: () => onPanel('changes') }
                 : folderAccess === 'unknown' && home && workspaces && binding === null

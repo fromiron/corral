@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RestCorralRepository, WorkspacesApi } from '@corral/client';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { CommandError } from '@corral/contracts';
+import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import type { GhResult } from '../src/pull-requests/gh.ts';
@@ -34,11 +35,18 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   git(original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   git(original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   const created: string[][] = [];
+  let submittedBody = '';
+  let remoteHead: string | null = 'f'.repeat(40);
   let open: unknown[] = [];
+  const ghReads: string[][] = [];
   const gh = async (args: string[]): Promise<GhResult> => {
+    if (args[0] === 'api') ghReads.push(args);
+    if (args[0] === 'api' && args.at(-1) === '.sha' && remoteHead)
+      return { code: 0, stdout: remoteHead };
     if (args[1] === 'list') return { code: 0, stdout: JSON.stringify(open) };
     if (args[1] === 'create') {
       created.push(args);
+      submittedBody = readFileSync(args[args.indexOf('--body-file') + 1] ?? '', 'utf8');
       open = [
         {
           number: 21,
@@ -89,6 +97,39 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
   await workspaces.configure('default', { trusted: true });
+  const automation = new ProjectAutomationApi(options);
+  expect(await automation.prImages('default')).toEqual({
+    config: { mode: 'off' },
+    originRepository: 'acme/widgets',
+  });
+  expect(ghReads).toEqual([]);
+  const bad = await call(server.url + '/api/v1/projects/default/pr-images', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'dedicated_repo',
+      repository: 'https://example.org/a/b',
+      branch: 'assets',
+    }),
+  });
+  expect(bad.status).toBe(400);
+  const { error } = await bad.json();
+  expect(CommandError.parse(error)).toMatchObject({ reason: 'not_github' });
+  expect(CommandError.safeParse({ ...error, reason: 'invalid reason' }).success).toBe(false);
+  expect(
+    await automation.savePrImages('default', {
+      mode: 'dedicated_repo',
+      repository: 'https://github.com/acme/images.git',
+      branch: 'assets',
+    }),
+  ).toMatchObject({
+    config: { repository: 'acme/images' },
+    inspection: { errorReason: 'unreadable' },
+  });
+  expect(await automation.checkPrImages('default')).toMatchObject({
+    inspection: { resolvedRepository: 'acme/images' },
+  });
+  await automation.savePrImages('default', { mode: 'off' });
   const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
   assert(made.ok);
   const sessionId = made.session.sessionId;
@@ -106,9 +147,31 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     base: 'main',
     action: 'push_and_open',
   });
+  const tools = await call(`${server.url}/api/v1/harness/projects/default/tools`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      expectedRevision: 0,
+      config: {
+        checks: [{ id: 'types', name: 'Types', argv: ['node', 'check.mjs'], timeoutMs: 10000 }],
+        lspServers: [],
+      },
+    }),
+  });
+  expect(tools.status).toBe(200);
+  const brief = await workspaces.proofBrief(sessionId);
+  expect(brief.headTree).toBe(git(copy, 'rev-parse', 'HEAD^{tree}'));
+  expect(brief.baseTree).toBe(git(original, 'rev-parse', 'HEAD^{tree}'));
+  expect(brief.visualCompare.provenance).toEqual({
+    kind: 'unavailable',
+    reason: 'scenario_not_configured',
+  });
+  expect(await workspaces.captureProofBrief(sessionId, 'unknown')).toEqual(brief.visualCompare);
+  expect((await call(workspaces.proofCaptureImageUrl(sessionId, 'unknown'))).status).toBe(404);
   const draft = await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_1' });
   expect(draft).toMatchObject({
     title: 'Fix the login check',
+    body: `## Summary\n\n- Fix the login check\n\n## Testing\n\nRecorded by Corral for the contents of this commit:\n\n- Types: not run\n\n## Proof Brief\n\nBase ${brief.baseTree} · Head ${brief.headTree}\n\nCriteria: 0, review findings: 0, counter-findings: 0 (Comparison unavailable: not_run)\n\n| Check | Base | Head | Change |\n| --- | --- | --- | --- |\n| Types | Not run | Not run | Not run |\n\nComparison unavailable: scenario_not_configured`,
     head: { branch, commit: head },
     source: 'commits',
   });
@@ -118,6 +181,11 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     body: draft.body,
     head: { branch, commit: head },
   };
+  await expect(workspaces.openPullRequest(sessionId, request)).rejects.toThrow(
+    /remote PR head moved/,
+  );
+  expect(created).toHaveLength(0);
+  remoteHead = null;
   expect(await workspaces.openPullRequest(sessionId, request)).toMatchObject({
     pr: { number: 21, state: 'open' },
   });
@@ -125,6 +193,8 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     pr: { number: 21 },
   });
   expect(created).toHaveLength(1);
+  expect(submittedBody).toContain('Stale');
+  expect(submittedBody).not.toContain('| Types |');
   expect(await workspaces.pullRequest(sessionId, false)).toMatchObject({
     kind: 'open',
     pr: { number: 21 },
@@ -139,5 +209,21 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
       operationId: 'pr_open_2',
       head: { branch, commit: '0'.repeat(40) },
     }),
-  ).rejects.toThrow(/moved/);
+  ).resolves.toMatchObject({ pr: { number: 21 } });
+  const recording = await server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'proof_export',
+    mode: 'mock',
+    definition: linearCorral(['writer']),
+    sessionId,
+  });
+  assert(recording.runId);
+  const captured = await workspaces.proofBrief(sessionId);
+  const exported = await workspaces.exportRunArchive(recording.runId);
+  expect(exported.proofBrief).toMatchObject({
+    headTree: captured.headTree,
+    baseTree: captured.baseTree,
+    overallProvenance: { kind: captured.overallProvenance.kind },
+  });
+  expect(JSON.stringify(exported.proofBrief)).not.toContain('Cite sources.');
 });

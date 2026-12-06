@@ -28,10 +28,7 @@ import type { Delivery } from '../../composerIntent.ts';
 export const newCommandId = () => `cmd_${globalThis.crypto.randomUUID()}`;
 
 // Keep uncertain requests across SPA navigation, never request controllers.
-export const pendingSessionCommands = createPendingSessionCommands(
-  typeof window !== 'undefined' && window.corralRemote ? window.localStorage : undefined,
-  typeof window !== 'undefined' ? window.corralRemote?.hostId : undefined,
-);
+export const pendingSessionCommands = createPendingSessionCommands();
 export type PendingSessionCommands = typeof pendingSessionCommands;
 export type PendingCommand = NonNullable<ReturnType<PendingSessionCommands['get']>>;
 
@@ -100,11 +97,18 @@ export function cancelAutoRequest(
 
 export type TeamMode = 'none' | 'auto';
 
+export const teamKeyOf = (
+  team: Pick<CorralSummary, 'corralId'> | null,
+  teamMode: TeamMode,
+  flow?: boolean,
+) => (team ? `${flow ? 'flow' : 'corral'}:${team.corralId}` : teamMode);
+
 export interface StartDeps {
   services: Pick<StudioServices, 'mode' | 'live' | 'startAuto'>;
   session: WorkSession;
   choice: AutoModelChoice;
   teamMode: TeamMode;
+  teamFlow?: boolean;
   /** A follow-up carries the session's turns through the newest ended run. */
   throughRunId: string | null;
   /** The session's saved Corral was deleted. */
@@ -145,7 +149,7 @@ export function entryStart(request: AutoRunStart): SessionEntryStart {
 
 /** The start a next request is saved with: the server starts it with this once the run ends. */
 export function queuedStart(
-  deps: Pick<StartDeps, 'services' | 'session' | 'choice' | 'teamMode'>,
+  deps: Pick<StartDeps, 'services' | 'session' | 'choice' | 'teamMode' | 'teamFlow'>,
   brief: string,
   permissionMode?: PermissionMode,
 ): SessionEntryStart {
@@ -156,6 +160,7 @@ export function queuedStart(
       brief,
       choice: deps.choice,
       team: deps.teamMode,
+      ...(deps.teamFlow ? { flow: true } : {}),
     }),
   );
 }
@@ -203,6 +208,7 @@ async function startAuto(
         brief,
         choice: deps.choice,
         team: deps.teamMode,
+        ...(deps.teamFlow ? { flow: true } : {}),
         ...(deps.throughRunId ? { throughRunId: deps.throughRunId } : {}),
         ...(refs.length ? { references: refs } : {}),
       });
@@ -339,6 +345,7 @@ export interface SendInput {
 export interface SendOutcome {
   sent: boolean;
   lowered: boolean;
+  startedRunId: string | null;
 }
 
 /** A refused request keeps its text, intent and references so it can be fixed and resent. */
@@ -367,7 +374,7 @@ export const waitsForSetup = (failure: unknown) =>
 export async function sendRequest(deps: SendDeps, input: SendInput): Promise<SendOutcome> {
   const { services, team, ownActive } = deps;
   const { body, intent, delivery, steerTarget, attachments, images, permissionMode } = input;
-  const outcome: SendOutcome = { sent: false, lowered: false };
+  const outcome: SendOutcome = { sent: false, lowered: false, startedRunId: null };
   // Pressing the same send again while it is in flight sends nothing more.
   if (deps.commands.sending.current) return outcome;
   deps.commands.sending.current = true;
@@ -390,14 +397,14 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
   const refs: RunReference[] = [...input.references, ...attachments, ...images];
   // The team is part of the request: changing it after a lost answer is a new request.
   const seed =
-    autoCommandSeed(body, refs, deps.choice, team ? `corral:${team.corralId}` : deps.teamMode) +
+    autoCommandSeed(body, refs, deps.choice, teamKeyOf(team, deps.teamMode, deps.teamFlow)) +
     (permissionMode ? `\u0000permission:${permissionMode}` : '');
   const arrived = async (key: string, commandId: string) =>
-    deps.commands.pending.current?.key === key &&
-    ((await services.repository.getSession(deps.session.sessionId))?.entries.some(
-      (entry) => entry.commandId === commandId,
-    ) ??
-      false);
+    deps.commands.pending.current?.key === key
+      ? ((await services.repository.getSession(deps.session.sessionId))?.entries.find(
+          (entry) => entry.commandId === commandId,
+        ) ?? null)
+      : null;
   const sent = async () => {
     clearPending(deps.commands);
     // Text attachments ride every send; images a new or a next request (features/composer-flow.md).
@@ -413,7 +420,11 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       const again = deps.commands.pending.current?.key === seed;
       const commandId = commandFor(deps.commands, seed);
       started = commandId;
-      if (again && (await arrived(seed, commandId))) return await sent();
+      const landed = again ? await arrived(seed, commandId) : null;
+      if (landed) {
+        if (landed.state === 'started') outcome.startedRunId = landed.runId;
+        return await sent();
+      }
       const {
         runId,
         detail,
@@ -456,6 +467,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         );
         return outcome;
       }
+      outcome.startedRunId = runId;
     } else if (intent === 'queue') {
       const key = `queue\u0000${seed}`;
       const again = deps.commands.pending.current?.key === key;

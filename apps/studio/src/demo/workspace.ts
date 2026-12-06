@@ -16,6 +16,7 @@ import type {
   WorktreeView,
 } from '@corral/client';
 import {
+  exportRunArchive,
   type FileTools,
   type RunStore,
   rankFuzzy,
@@ -150,6 +151,7 @@ export class DemoWorkspace implements FileTools {
       verifyCommands: [],
       setupCommand: null,
       setupRevision: 0,
+      lastSetupMs: null,
       status: { branch: 'main', head: treeId(b.head).slice(0, 7), changed },
       missing: false,
     };
@@ -272,6 +274,9 @@ export class DemoWorkspace implements FileTools {
     if (c) entry.end = this.keep(c.files);
   }
 
+  exportRunArchive(runId: string) {
+    return exportRunArchive(this.store, runId);
+  }
   runSnapshots(sessionId: string) {
     return [...this.runTrees.entries()]
       .filter(([, v]) => v.sessionId === sessionId)

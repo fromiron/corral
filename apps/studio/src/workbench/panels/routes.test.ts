@@ -163,6 +163,18 @@ it('review selectors belong only to the Changes review view and clear when leavi
   ).toEqual({ panel: 'changes', review: true, scope: 'session' });
 });
 
+it('names the Brief inside Changes only, gives way to a review and clears when leaving it', () => {
+  const brief = { panel: 'changes' as const, brief: true as const };
+  expect(validateSessionSearch(brief)).toEqual(brief);
+  expect(validateSessionSearch({ ...brief, panel: 'git' })).toEqual({ panel: 'git' });
+  expect(validateSessionSearch({ ...brief, review: true })).toEqual({
+    panel: 'changes',
+    review: true,
+  });
+  expect(patchSessionSearch(brief, { panel: 'files' })).toEqual({ panel: 'files' });
+  expect(patchSessionSearch(brief, { brief: undefined })).toEqual({ panel: 'changes' });
+});
+
 it('persists exact historical sequences in both Run routes', () => {
   for (const atSeq of [0, 7, '7']) {
     expect(validateRunSearch({ atSeq })).toEqual({ atSeq: Number(atSeq) });
@@ -255,7 +267,7 @@ it('reads a document’s file and source and a team graph’s team only with the
   expect(
     validateSessionSearch({ panel: 'document', file: 'README.md', target: 'original' }),
   ).toEqual({ panel: 'document', file: 'README.md', target: 'original' });
-  // Any other source is the conversation's Paddock.
+  // Any other source is the conversation's worktree.
   expect(validateSessionSearch({ panel: 'document', file: 'a.ts', target: 'other' })).toEqual({
     panel: 'document',
     file: 'a.ts',

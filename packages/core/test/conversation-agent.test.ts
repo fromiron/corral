@@ -60,6 +60,19 @@ describe('conversation agent', () => {
     );
   });
 
+  it('per request with team none prepares the lead and its helper at fixed medium', () => {
+    const definition = conversationDefinition({
+      id: 'conversation_route',
+      brief: 'Fix the bug',
+      choice: { modelProfile: 'model-a', reasoning: { mode: 'route' } },
+      fileTools: false,
+    });
+    expect(definition.roles.map((role) => role.reasoning)).toEqual([
+      { mode: 'fixed', level: 'medium' },
+      { mode: 'fixed', level: 'medium' },
+    ]);
+  });
+
   it('team none starts the conversation lead without asking a chooser', async () => {
     let routed = 0;
     const started: Parameters<Parameters<typeof createAutoStarter>[0]['startRun']>[0][] = [];
@@ -376,6 +389,73 @@ describe('team selector', () => {
     corral.name = 'Renamed later';
     expect(definition.sourceTeam?.name).not.toBe(corral.name);
     expect(definition.controlEdges.every((edge) => !edge.source.startsWith('team_'))).toBe(true);
+  });
+
+  it('a chosen Corral sent as its flow runs its own graph with the request as the brief', async () => {
+    const corral = linearCorral(['research', 'write']);
+    corral.roles[1]!.modelProfile = 'model-b';
+    const started: Started[] = [];
+    const flows: unknown[] = [];
+    let prepared = 0;
+    const starter = createAutoStarter({
+      corral: (id) =>
+        id === 'corral_saved' ? { definition: corral, definitionRevision: 3 } : null,
+      prepareModels: () => {
+        prepared++;
+        return { ok: true, models: {} };
+      },
+      startRun: (request, _signal, models, options) => {
+        started.push(request);
+        flows.push([models, options]);
+        return accepted(request.commandId);
+      },
+    });
+    const send = (commandId: string, sessionCriteria?: string[]) =>
+      starter.start(
+        {
+          commandId,
+          sessionId: 'session_team',
+          brief: 'Add a delete button.',
+          mode: 'live',
+          choice,
+          team: { corralId: 'corral_saved', flow: true },
+          conversation: { throughRunId: 'run_before' },
+        },
+        {
+          fileTools: false,
+          sessionAdvisor: { modelProfile: 'model-a' },
+          ...(sessionCriteria ? { sessionCriteria } : {}),
+        },
+      );
+    await send('cmd_flow');
+    const [first] = started;
+    expect(first?.definition).toEqual({
+      ...corral,
+      input: { ...corral.input, brief: 'Add a delete button.' },
+    });
+    expect(first).toMatchObject({
+      sessionId: 'session_team',
+      mode: 'live',
+      conversation: { throughRunId: 'run_before' },
+    });
+    // The team's own models are resolved by the start itself; the request's choice is not used.
+    expect(flows[0]).toEqual([undefined, { flow: true }]);
+    expect(prepared).toBe(0);
+    await send('cmd_flow_criteria', ['It stays deleted after a reload.']);
+    expect(started[1]?.definition.input.criteria).toEqual(['It stays deleted after a reload.']);
+    const missing = await starter.start(
+      {
+        commandId: 'cmd_flow_missing',
+        sessionId: 'session_team',
+        brief: 'Do it',
+        mode: 'live',
+        choice,
+        team: { corralId: 'corral_deleted', flow: true },
+      },
+      { fileTools: false },
+    );
+    expect(missing.receipt.error?.code).toBe('TARGET_NOT_FOUND');
+    expect(started).toHaveLength(2);
   });
 
   it.each([

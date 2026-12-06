@@ -75,8 +75,9 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
   if (!workspaces) return null;
   if (mode === 'browser')
     return <p className="text-caption text-muted-foreground">{t('localOnly')}</p>;
-  const unchanged = unchangedCheckpoints(items);
-  const visible = items.filter((item) => item.state !== 'expired');
+  const offered = items.filter((item) => item.kind !== 'step_start');
+  const unchanged = unchangedCheckpoints(offered);
+  const visible = offered.filter((item) => item.state !== 'expired');
   // The preview plans a restore and shows what it would change; restoring is its own button.
   const preview = (item: FileCheckpoint) =>
     act(async () => {

@@ -5,7 +5,7 @@ import { PALETTE_NAME_MAX, type Palette } from './palette.ts';
 
 /**
  * Personal themes live in this device's browser storage only, under their own key (not the
- * preferences record). Nothing here is sent to the server, the vault, diagnostics or logs.
+ * preferences record). Nothing here is sent to the server, diagnostics or logs.
  */
 export const PERSONAL_THEMES_KEY = 'corral:themes:v1';
 export const PERSONAL_THEME_LIMIT = 20;

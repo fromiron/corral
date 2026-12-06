@@ -1,5 +1,5 @@
 import type { ExecutionActivity, ExecutionStatus, RunEvent } from '@corral/contracts';
-import { TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
+import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { applyEvent, emptyProjection, ProjectionGapError, type RunProjection } from '@corral/core';
 import type { StreamText } from './session.ts';
 
@@ -43,6 +43,61 @@ export function reconstructRunHistory(
     status: projection.lastSeq === atSeq ? 'ready' : 'loading',
     gap: null,
   };
+}
+
+export function eventsThrough(events: readonly RunEvent[], atSeq: number): number {
+  let low = 0;
+  let high = events.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((events[middle]?.runSeq ?? Number.POSITIVE_INFINITY) <= atSeq) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+const STOPS: ReadonlySet<RunEvent['type']> = new Set([
+  'run.started',
+  'run.interrupted',
+  'execution.created',
+  'execution.settled',
+  'task.created',
+  'tool.finished',
+  'artifact.version_created',
+  'review.recorded',
+  'approval.requested',
+  'approval.resolved',
+  'user_input.requested',
+  'user_input.answered',
+]);
+
+export function isHistoryStop(event: RunEvent): boolean {
+  if (event.type === 'run.state_changed') return TERMINAL_RUN_STATUSES.has(event.payload.to);
+  return STOPS.has(event.type);
+}
+
+export function historyStops(
+  events: readonly RunEvent[],
+  atSeq: number,
+): { previous: number | null; next: number | null } {
+  const at = eventsThrough(events, atSeq);
+  let previous: number | null = null;
+  for (let index = at - 1; index >= 0; index--) {
+    const event = events[index];
+    if (event && event.runSeq < atSeq && isHistoryStop(event)) {
+      previous = event.runSeq;
+      break;
+    }
+  }
+  let next: number | null = null;
+  for (let index = at; index < events.length; index++) {
+    const event = events[index];
+    if (event && isHistoryStop(event)) {
+      next = event.runSeq;
+      break;
+    }
+  }
+  return { previous, next };
 }
 
 export interface ExecutionSegment {

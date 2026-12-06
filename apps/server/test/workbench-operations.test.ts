@@ -102,14 +102,29 @@ it('admission and completion failures leave reservation and receipt atomic', () 
   expect(s.operations.hasPending()).toBe(true);
 });
 
-it('passive language ownership preserves saves, and its unconfirmed end holds a shared copy', () => {
+it('a legacy language reader permits saves and holds the shared copy after recovery', () => {
   const s = setup();
   const shared = new WorkbenchOperations(s.db, new FakeClock(), true);
-  shared.admit({ ...s.request, operationId: 'language-1', kind: 'language' }, s.path);
-  expect(s.access.get({ kind: 'user', id: 'language-1' })?.writer).toBe(0);
-  shared.admit(s.request, s.path);
+  const owner = { kind: 'user', id: 'language-1' } as const;
+  s.access.acquire(
+    owner,
+    s.request.target.sessionId,
+    s.path,
+    false,
+    s.request.target.copyGeneration,
+  );
+  s.db
+    .prepare(
+      `INSERT INTO workbench_operations
+      (operation_id, request_hash, target_json, kind, state, created_at, updated_at)
+      VALUES (?, ?, ?, 'language', 'running', 't', 't')`,
+    )
+    .run(owner.id, s.request.requestHash, JSON.stringify(s.request.target));
+  expect(shared.admit(s.request, s.path).admitted).toBe(true);
   shared.finish(s.request.operationId, 'succeeded', null);
-  s.access.release({ kind: 'user', id: 'language-1' }, false);
+  shared.recover();
+  expect(shared.get(owner.id)?.state).toBe('uncertain');
+  expect(s.access.get(owner)).toMatchObject({ writer: 0, state: 'uncertain' });
   expect(() => shared.admit({ ...s.request, operationId: 'save-2' }, s.path)).toThrow(
     expect.objectContaining({
       code: 'RUN_ALREADY_ACTIVE',

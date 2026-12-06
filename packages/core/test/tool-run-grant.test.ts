@@ -94,6 +94,7 @@ interface Started {
 function setup(
   options: {
     agents?: string[];
+    permissionMode?: 'accept_checks';
     files?: Partial<FileTools>;
     requireApproval?: boolean;
     /** The harness a role resolves when the Run starts; the Run pins it. */
@@ -155,6 +156,7 @@ function setup(
       commandId,
       definition,
       mode: 'mock',
+      ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
     });
     if (!result.runId) throw new Error(result.receipt.error?.message ?? 'run did not start');
     return result.runId;
@@ -368,6 +370,30 @@ function lateTimers() {
 }
 
 const write = (path: string, text = 'notes') => ({ name: 'write_file', args: { path, text } });
+
+it('records the owned file edit as mode-authorized without creating a human approval', async () => {
+  const s = setup({
+    permissionMode: 'accept_checks',
+    resolve: () => ({ ...harness(), permissionPolicies: [] }),
+    files: { ownedWorktree: () => 'copy_one' },
+  });
+  const runId = s.start();
+  const writer = await s.next(0);
+  const call = await s.call(runId, writer, write('notes.md'));
+  expect(call.outcome.ok).toBe(true);
+  expect(s.written).toEqual([{ path: 'notes.md', text: 'notes' }]);
+  expect(s.approvals(runId)).toHaveLength(0);
+  expect(s.authorized(runId).map((e) => e.payload)).toEqual([
+    {
+      executionId: writer.input.executionId,
+      toolCallId: call.toolCallId,
+      mode: 'accept_checks',
+      targetLease: 'copy_one',
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+    },
+  ]);
+  await s.finish(writer);
+});
 
 describe('allow for this run', () => {
   it('a second call with the same fingerprint runs without asking and names the approval it relied on', async () => {

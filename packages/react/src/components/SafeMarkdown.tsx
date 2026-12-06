@@ -1,7 +1,10 @@
-import { useMemo } from 'react';
+import { lazy, Suspense, useContext, useMemo } from 'react';
 import Markdown, { type Components, defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useTranslations } from 'use-intl';
+import { type AnswerPart, answerParts } from '../artifacts/answer.ts';
+import { CHART_HEIGHT, SHOWN_BLOCKS } from '../artifacts/charts/series.ts';
+import { AnswerHostContext } from './answerHost.ts';
 import { CodeBlock } from './CodeBlock.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './index.ts';
 
@@ -48,10 +51,14 @@ const markdownComponents = (t: Translate): Components => ({
   ),
   thead: ({ children }) => <TableHeader>{children}</TableHeader>,
   tbody: ({ children }) => <TableBody>{children}</TableBody>,
-  tr: ({ children }) => <TableRow>{children}</TableRow>,
+  tr: ({ children }) => <TableRow className="border-border">{children}</TableRow>,
   th: ({ children }) => <TableHead>{children}</TableHead>,
   td: ({ children }) => <TableCell>{children}</TableCell>,
 });
+
+const AnswerBlocks = lazy(() =>
+  import('../artifacts/AnswerBlocks.tsx').then((module) => ({ default: module.AnswerBlocks })),
+);
 
 /**
  * `reader` is the Results view's larger type; `compact` fits side panels; `chat` is a
@@ -69,6 +76,8 @@ export function SafeMarkdown({
   // The same components every render: new ones would draw a code block, a table or a link
   // anew each time the reply renders, and a passage chosen in it would be lost.
   const components = useMemo(() => markdownComponents(t), [t]);
+  const host = useContext(AnswerHostContext);
+  const parts = useMemo(() => answerParts(text), [text]);
   if (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text)) {
     return (
       <div className="typeset typeset-compact min-w-0 max-w-full">
@@ -78,13 +87,40 @@ export function SafeMarkdown({
       </div>
     );
   }
-  return (
+  const prose = (source: string) => (
     <div
       className={`corral-markdown typeset min-w-0 max-w-full wrap-anywhere ${reader ? '[--typeset-body:var(--text-reader)] [--typeset-body-leading:var(--text-reader--line-height)]' : size === 'chat' ? 'text-foreground [--typeset-body:var(--text-chat)] [--typeset-body-leading:var(--text-chat--line-height)]' : 'typeset-compact'}`}
     >
       <Markdown skipHtml remarkPlugins={[remarkGfm]} urlTransform={safeUrl} components={components}>
-        {text}
+        {source}
       </Markdown>
+    </div>
+  );
+  const [only] = parts;
+  if (parts.length === 1 && only?.kind === 'markdown') return prose(only.text);
+  const part = (item: AnswerPart) => {
+    if (item.kind === 'markdown') return prose(item.text);
+    if (item.kind === 'canvas') return host.canvas ? host.canvas(item.html) : prose(item.source);
+    return (
+      <Suspense
+        fallback={
+          <div
+            style={{ minHeight: Math.min(item.blocks.length, SHOWN_BLOCKS) * (CHART_HEIGHT + 56) }}
+          />
+        }
+      >
+        <AnswerBlocks blocks={item.blocks} openFile={host.openFile} />
+      </Suspense>
+    );
+  };
+  return (
+    <div className="flex min-w-0 max-w-full flex-col gap-3">
+      {parts.map((item, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: an answer's parts only grow at its end.
+        <div key={`${item.kind}-${index}`} className="min-w-0">
+          {part(item)}
+        </div>
+      ))}
     </div>
   );
 }

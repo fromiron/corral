@@ -17,13 +17,12 @@ import { HookSettingsPage, SkillSettingsPage } from './pages/harness/ResourceSet
 import { InboxPage, validateInboxSearch } from './pages/inbox/InboxPage.tsx';
 import { LibraryPage, validateLibrarySearch } from './pages/library/LibraryPage.tsx';
 import { ModelSettingsPage } from './pages/models/ModelSettingsPage.tsx';
-import { PreviewPage, validatePreviewSearch } from './pages/preview/PreviewPage.tsx';
 import { ProjectsPage } from './pages/projects/ProjectsPage.tsx';
 import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
+import { ReplayPage } from './pages/replay/ReplayPage.tsx';
+import { BriefReviewPage, loadBriefReview } from './pages/review/BriefReviewPage.tsx';
 import { RunPage } from './pages/run/RunPage.tsx';
-import { ScheduledPage } from './pages/schedules/ScheduledPage.tsx';
 import { SessionPage } from './pages/session/SessionPage.tsx';
-import { VaultSettingsPage } from './pages/settings/VaultSettingsPage.tsx';
 import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
 import { currentProject, projectOfRun } from './projects.ts';
 import type { StudioServices } from './services.tsx';
@@ -88,12 +87,6 @@ const indexRoute = createRoute({
   },
 });
 
-const schedulesRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/schedules',
-  component: ScheduledPage,
-});
-
 // Screens outside any project. Each keeps the root's settings dialog search (`?settings=`).
 
 /** Needs you: what waits on the person across projects. */
@@ -144,20 +137,6 @@ export const libraryResourcesRoute = createRoute({
   path: '/library/resources',
   validateSearch: validateLibrarySearch,
   component: () => <LibraryPage view="resources" />,
-});
-
-/** Feature previews: the list, or one sample flow; an unknown feature shows the list. */
-export const previewRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/preview',
-  validateSearch: validatePreviewSearch,
-  component: () => <PreviewPage />,
-});
-export const previewFeatureRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/preview/$feature',
-  validateSearch: validatePreviewSearch,
-  component: () => <PreviewPage feature={previewFeatureRoute.useParams().feature} />,
 });
 
 /** One project's Corrals and runs: what `/` showed before projects. */
@@ -246,6 +225,13 @@ export const reviewRoute = createRoute({
       replace: true,
     });
   },
+});
+
+export const briefReviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/review/$sessionId',
+  loader: ({ context, params }) => loadBriefReview(context.services, params.sessionId),
+  component: BriefReviewPage,
 });
 
 export const projectsRoute = createRoute({
@@ -467,16 +453,6 @@ export const mcpSettingsRoute = createRoute({
   component: McpSettingsPage,
 });
 
-export const vaultSettingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings/vault',
-  validateSearch: validateSettingsSearch,
-  beforeLoad: ({ search }) => {
-    throw settingsDialog('vault', search);
-  },
-  component: VaultSettingsPage,
-});
-
 export const modelSettingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings/models',
@@ -496,6 +472,14 @@ export const compareRoute = createRoute({
     ...(typeof search.b === 'string' ? { b: search.b } : {}),
   }),
   component: ComparePage,
+});
+
+export const replayRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/replay',
+  validateSearch: (search: Record<string, unknown>): { sample?: true } =>
+    search.sample === true || search.sample === 1 || search.sample === '1' ? { sample: true } : {},
+  component: ReplayPage,
 });
 
 function createPerformanceRoute() {
@@ -518,7 +502,6 @@ export function createStudioRouter(
   return createRouter({
     routeTree: rootRoute.addChildren([
       indexRoute,
-      schedulesRoute,
       inboxRoute,
       libraryRoute,
       libraryTeamsRoute,
@@ -526,17 +509,15 @@ export function createStudioRouter(
       librarySkillsRoute,
       libraryTemplatesRoute,
       libraryResourcesRoute,
-      previewRoute,
-      previewFeatureRoute,
       projectsRoute,
       workspaceRoute,
       sessionRoute,
       reviewRoute,
+      briefReviewRoute,
       demoRoute,
       editorsRoute.addChildren([newEditorRoute, editorRoute]),
       runRoute,
       modelSettingsRoute,
-      vaultSettingsRoute,
       harnessSettingsRoute,
       personalDefaultsRoute,
       projectDefaultsRoute,
@@ -545,6 +526,7 @@ export function createStudioRouter(
       mcpSettingsRoute,
       settingsRoute,
       compareRoute,
+      replayRoute,
       ...(import.meta.env.MODE === 'performance' ? [createPerformanceRoute()] : []),
     ]),
     context: { services, runLookupMs },

@@ -181,6 +181,7 @@ it('a failed turn says so once, with its readable cause and the next action', as
         exec: {
           executionId: 'exec',
           nodeId: 'lead',
+          taskId: 'task_exec',
           status: 'failed',
           modelCallIds: [],
           waitingOn: null,

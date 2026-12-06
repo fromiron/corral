@@ -15,8 +15,17 @@ jobs:
   linux:
     uses: ./.github/workflows/linux-distribution.yml
 
+  macos:
+    uses: ./.github/workflows/macos-distribution.yml
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
   draft:
-    needs: [gate, windows, linux]
+    needs: [gate, windows, linux, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -27,23 +36,29 @@ jobs:
           path: release
           pattern: corral-*-x64
           merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: corral-macos-arm64
+          path: release
       - name: Create the draft prerelease
         working-directory: release
         env:
           GH_TOKEN: ${{ github.token }}
+          MAC_SIGNED: ${{ needs.macos.outputs.signed }}
+          MAC_NOTARIZED: ${{ needs.macos.outputs.notarized }}
           TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
-          files=("Corral-$version-x64-setup.exe" "Corral-$version-x64-portable.exe" "Corral-$version-x86_64.AppImage")
+          files=("Corral-$version-x64-setup.exe" "Corral-$version-x64-portable.exe" "Corral-$version-x86_64.AppImage" "Corral-$version-arm64.dmg" "Corral-$version-arm64.zip")
           for file in "${files[@]}"; do
-            if [ ! -f "$file" ]; then
+            if [ ! -s "$file" ]; then
               echo "::error::$file is missing: the tag must match the version in apps/desktop/package.json"
               exit 1
             fi
           done
           sha256sum "${files[@]}" > SHA256SUMS.txt
           cat > notes.md <<'NOTES'
-          Unsigned alpha build of the Corral desktop app. It does not update itself: install each new release by hand.
+          Install this release manually. These packages have no update feed configured.
 
           ### Windows x64
 
@@ -65,8 +80,18 @@ jobs:
           ./Corral-@VERSION@-x86_64.AppImage --appimage-extract-and-run
           ```
 
-          Installation notes and known limits are in the README. `SHA256SUMS.txt` lists the checksum of each file.
+          ### macOS Apple Silicon
+
+          Open `Corral-@VERSION@-arm64.dmg` and drag Corral to Applications, or extract `Corral-@VERSION@-arm64.zip`.
+
+          `SHA256SUMS.txt` lists the checksum of each download.
           NOTES
+          case "$MAC_SIGNED/$MAC_NOTARIZED" in
+            true/true) echo 'The app is Developer ID signed and notarized by Apple.' >> notes.md ;;
+            true/false) echo 'The app is Developer ID signed and has no notarization ticket. Gatekeeper may block it.' >> notes.md ;;
+            false/false) echo 'The app has no Developer ID signature. Gatekeeper may block launch. If you trust this release and have verified its checksum, try opening it once, then choose System Settings → Privacy & Security → Open Anyway.' >> notes.md ;;
+            *) echo "::error::Missing or inconsistent macOS verification status"; exit 1 ;;
+          esac
           sed -i "s/@VERSION@/$version/g" notes.md
           gh release create "$TAG" "${files[@]}" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \

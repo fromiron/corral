@@ -2,29 +2,9 @@ import { z } from 'zod';
 import { ContentSearch } from './content-search.ts';
 import { ContentHash, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
-import { LanguageScope } from './language-session.ts';
-import { LspPosition, LspRange } from './lsp.ts';
 import { type WorkbenchOperation, WorkspaceTarget } from './workbench.ts';
 
-const RefactorScope = LanguageScope.extend({
-  clientId: Identifier,
-  path: ResourcePath,
-  version: z.int().min(1),
-});
-export const LanguageRefactor = z.discriminatedUnion('kind', [
-  RefactorScope.extend({
-    kind: z.literal('rename'),
-    position: LspPosition,
-    newName: z
-      .string()
-      .min(1)
-      .max(200)
-      .refine((value) => !/[\r\n\0]/.test(value)),
-  }),
-  RefactorScope.extend({ kind: z.literal('code_actions'), range: LspRange }),
-]);
-export type LanguageRefactor = z.infer<typeof LanguageRefactor>;
-export const LanguageRefactorSource = z.strictObject({
+const StoredLanguageSource = z.strictObject({
   generation: Identifier,
   clientId: Identifier,
   serverId: Identifier,
@@ -33,7 +13,6 @@ export const LanguageRefactorSource = z.strictObject({
   path: ResourcePath,
   version: z.int().min(1),
 });
-export type LanguageRefactorSource = z.infer<typeof LanguageRefactorSource>;
 export const ProposedTextFile = z.strictObject({
   path: ResourcePath,
   before: z.string().max(1024 * 1024),
@@ -42,23 +21,11 @@ export const ProposedTextFile = z.strictObject({
   afterHash: ContentHash,
 });
 export type ProposedTextFile = z.infer<typeof ProposedTextFile>;
-export interface UnsupportedFileEdit {
-  title: string;
-  reason: 'command' | 'disabled' | 'no_edit' | 'resource_operation';
-}
-export interface LanguageRefactorResult {
-  source: LanguageRefactorSource;
-  actions: { title: string; files: ProposedTextFile[] }[];
-  unavailable: UnsupportedFileEdit[];
-}
-export const FileEditPreview = z.discriminatedUnion('kind', [
-  ContentSearch.omit({ queryId: true }).extend({
-    kind: z.literal('replace'),
-    requestId: Identifier,
-    replacement: z.string().max(1024 * 1024),
-  }),
-  ...LanguageRefactor.options.map((schema) => schema.extend({ requestId: Identifier })),
-]);
+export const FileEditPreview = ContentSearch.omit({ queryId: true }).extend({
+  kind: z.literal('replace'),
+  requestId: Identifier,
+  replacement: z.string().max(1024 * 1024),
+});
 export type FileEditPreview = z.infer<typeof FileEditPreview>;
 export const FileEditSource = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -70,7 +37,7 @@ export const FileEditSource = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('language'),
     operation: z.enum(['rename', 'code_actions']),
-    language: LanguageRefactorSource,
+    language: StoredLanguageSource,
   }),
   z.strictObject({ kind: z.literal('inverse'), proposalId: Identifier, operationId: Identifier }),
 ]);
@@ -93,7 +60,7 @@ export type FileEditProposalSummary = Omit<FileEditProposal, 'files' | 'source'>
 };
 export interface FileEditPreviewResult {
   proposals: FileEditProposal[];
-  unavailable: UnsupportedFileEdit[];
+  unavailable: never[];
 }
 export const FileEditDecision = z.strictObject({
   target: WorkspaceTarget,

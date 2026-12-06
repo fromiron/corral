@@ -1,0 +1,80 @@
+import { ContentHash, TrustSharedConfig } from '@corral/contracts';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { ZodError, z } from 'zod';
+import { PathError } from './paths.ts';
+import type { SharedConfig } from './service.ts';
+export class FeatureError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+export function conflict(message = 'The target changed while you were reading') {
+  return new FeatureError(409, 'REVISION_CONFLICT', message);
+}
+export function missing(message: string) {
+  return new FeatureError(404, 'TARGET_NOT_FOUND', message);
+}
+export async function respond(reply: FastifyReply, work: () => unknown) {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof FeatureError)
+      return reply.code(error.status).send({ error: { code: error.code, message: error.message } });
+    if (error instanceof PathError)
+      return reply.code(400).send({ error: { code: 'SCHEMA_INVALID', message: error.message } });
+    if (error instanceof ZodError)
+      return reply
+        .code(400)
+        .send({ error: { code: 'SCHEMA_INVALID', message: 'Invalid request fields' } });
+    throw error;
+  }
+}
+export function registerSharedConfig(
+  app: FastifyInstance,
+  config: SharedConfig,
+  source: (id: string) => string | null,
+) {
+  const path = '/api/v1/projects/:projectId/shared-config';
+  type Params = { Params: { projectId: string } };
+  const launch = `${path}/scenarios/:scenarioId/launch`;
+  type Launch = { Params: { projectId: string; scenarioId: string } };
+  app.get<Launch>(launch, (req, reply) =>
+    respond(reply, () => config.scenarioLaunch(req.params.projectId, req.params.scenarioId)),
+  );
+  app.post<Launch>(launch, (req, reply) =>
+    respond(reply, () => {
+      const body = z
+        .strictObject({ fingerprint: ContentHash, trusted: z.boolean() })
+        .parse(req.body);
+      return config.trustScenario(
+        req.params.projectId,
+        req.params.scenarioId,
+        body.fingerprint,
+        body.trusted,
+      );
+    }),
+  );
+  app.get<Params>(path, (req, reply) =>
+    respond(reply, () => config.status(req.params.projectId, source(req.params.projectId))),
+  );
+  app.post<Params>(`${path}/trust`, (req, reply) =>
+    respond(reply, () =>
+      config.trust(
+        req.params.projectId,
+        source(req.params.projectId),
+        TrustSharedConfig.parse(req.body).expectedHash,
+      ),
+    ),
+  );
+  app.post<Params>(`${path}/revoke`, (req, reply) =>
+    respond(reply, () => {
+      const root = source(req.params.projectId);
+      config.revoke(req.params.projectId);
+      return config.status(req.params.projectId, root);
+    }),
+  );
+}

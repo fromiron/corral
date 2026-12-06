@@ -174,6 +174,18 @@ describe('composer send paths', () => {
     expect(h.deps.setBusy).toHaveBeenLastCalledWith(false);
   });
 
+  it('sends a request as the saved team’s flow when that is chosen', async () => {
+    const h = harness({ session: { ...session, corralId: 'team' } } as Partial<SendDeps>);
+    const team = { corralId: 'team' } as SendDeps['team'];
+    await sendRequest({ ...h.deps, team, teamFlow: true }, input({}));
+    expect(h.startAuto.mock.calls[0]?.[0]).toMatchObject({
+      team: { corralId: 'team', flow: true },
+    });
+    expect(h.addSessionEntry.mock.calls[0]?.[1]).toMatchObject({
+      start: { team: { corralId: 'team', flow: true } },
+    });
+  });
+
   it('carries the permission mode, a saved team and the attachments of a new request', async () => {
     const h = harness({ session: { ...session, corralId: 'team' } } as Partial<SendDeps>);
     await sendRequest(
@@ -252,7 +264,53 @@ describe('composer send paths', () => {
     );
   });
 
-  it('a new request refused while the Paddock is set up waits for the setup instead', async () => {
+  it('names the run a new request started, and none for a queued or refused one', async () => {
+    const h = harness();
+    expect((await sendRequest(h.deps, input())).startedRunId).toBe('run_new');
+    const queued = harness();
+    expect((await sendRequest(queued.deps, input({ intent: 'queue' }))).startedRunId).toBeNull();
+    const refusedStart = harness();
+    refusedStart.startAuto.mockResolvedValueOnce({
+      runId: null as unknown as string,
+      receipt: {
+        commandId: 'cmd_fixed',
+        accepted: false,
+        error: { code: 'NOT_READY', message: 'no model' },
+      } as never,
+      autoRoute: null,
+    });
+    expect((await sendRequest(refusedStart.deps, input())).startedRunId).toBeNull();
+  });
+
+  it('names the same run when a lost answer is recovered, by the retry or by the saved entry', async () => {
+    const h = harness();
+    h.startAuto.mockRejectedValueOnce(new Error('connection reset'));
+    expect((await sendRequest(h.deps, input())).startedRunId).toBeNull();
+    expect((await sendRequest(h.deps, input())).startedRunId).toBe('run_new');
+
+    const saved = harness();
+    saved.startAuto.mockRejectedValueOnce(new Error('connection reset'));
+    await sendRequest(saved.deps, input());
+    saved.landed.entries = [
+      {
+        entryId: 'entry_1',
+        intent: 'next',
+        text: 'Write the plan',
+        createdAt: 'x',
+        state: 'started',
+        runId: 'run_first',
+        executionId: null,
+        detail: null,
+        commandId: 'cmd_fixed',
+      },
+    ];
+    const outcome = await sendRequest(saved.deps, input());
+    expect(outcome.sent).toBe(true);
+    expect(outcome.startedRunId).toBe('run_first');
+    expect(saved.startAuto).toHaveBeenCalledTimes(1);
+  });
+
+  it('a new request refused while the worktree is set up waits for the setup instead', async () => {
     const h = harness();
     h.startAuto.mockRejectedValueOnce(
       new ApiError(409, 'RUN_ALREADY_ACTIVE', 'this working copy is being set up', {
@@ -295,7 +353,7 @@ describe('composer send paths', () => {
     expect(h.store.get('session')).toBeUndefined();
   });
 
-  it('a request refused for another holder of the Paddock is not saved as waiting', async () => {
+  it('a request refused for another holder of the worktree is not saved as waiting', async () => {
     const h = harness();
     h.startAuto.mockRejectedValueOnce(
       new ApiError(409, 'RUN_ALREADY_ACTIVE', 'busy', {
@@ -410,6 +468,7 @@ describe('composer send paths', () => {
     ];
     const outcome = await sendRequest(h.deps, input());
     expect(outcome.sent).toBe(true);
+    expect(outcome.startedRunId).toBeNull();
     expect(h.addSessionEntry).toHaveBeenCalledTimes(1);
     expect(h.startAuto).toHaveBeenCalledTimes(1);
   });
@@ -530,7 +589,7 @@ describe('composer send paths', () => {
       refusal: null,
       commandId: 'cmd_fixed',
     });
-    expect(outcome).toEqual({ sent: true, lowered: false });
+    expect(outcome).toEqual({ sent: true, lowered: false, startedRunId: null });
     expect(h.deps.clearDraft).toHaveBeenCalledWith(7, false, true);
   });
 
@@ -563,7 +622,7 @@ describe('composer send paths', () => {
       h.deps,
       input({ intent: 'steer', delivery: 'interrupt', steerTarget: 'exec_1' }),
     );
-    expect(outcome).toEqual({ sent: true, lowered: true });
+    expect(outcome).toEqual({ sent: true, lowered: true, startedRunId: null });
     expect(h.deps.setRefusal).toHaveBeenLastCalledWith(null);
     expect(h.addSessionEntry).toHaveBeenCalledWith(
       'session',
@@ -582,7 +641,7 @@ describe('composer send paths', () => {
       attachments: [attachment],
     });
     const outcome = await sendRequest(h.deps, join);
-    expect(outcome).toEqual({ sent: false, lowered: false });
+    expect(outcome).toEqual({ sent: false, lowered: false, startedRunId: null });
     expect(h.deps.clearDraft).not.toHaveBeenCalled();
     expect(h.addSessionEntry).not.toHaveBeenCalled();
     expect(h.deps.setRefusal).toHaveBeenLastCalledWith({

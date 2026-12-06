@@ -1,0 +1,183 @@
+import { createHash } from 'node:crypto';
+import { lstatSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  CorralDefinition,
+  canonicalJson,
+  RegisteredCheck,
+  type SharedConfigStatus,
+  type SharedItem,
+  VisualScenarioConfig,
+} from '@corral/contracts';
+import { decodeText, fileLimit, PathError, readBytes, scopedPath } from './paths.ts';
+
+export const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
+export interface ConfigInspection extends SharedConfigStatus {
+  files: Record<string, string>;
+}
+function skillMetadata(path: string, text: string) {
+  const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1];
+  if (!header) throw new Error('Skill requires frontmatter');
+  const scalar = (key: string) => {
+    const entries = [...header.matchAll(new RegExp('^' + key + ':[ \\t]*(.*)$', 'gm'))];
+    if (entries.length !== 1) throw new Error('Missing or duplicate skill field');
+    let value = entries[0]?.[1]?.trim() ?? '';
+    if (value.startsWith('"')) value = JSON.parse(value);
+    else if (value.startsWith("'") && value.endsWith("'"))
+      value = value.slice(1, -1).replaceAll("''", "'");
+    else if (/^[|>][-+]?$/.test(value)) {
+      const rest = header.slice((entries[0]?.index ?? 0) + (entries[0]?.[0].length ?? 0));
+      const lines = /^(?:\r?\n[ \t]+[^\r\n]*)+/
+        .exec(rest)?.[0]
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim());
+      value = lines?.join(value.startsWith('>') ? ' ' : '\n') ?? '';
+    }
+    return value;
+  };
+  const name = scalar('name'),
+    description = scalar('description');
+  if (
+    name !== path.split('/')[1] ||
+    !/^([a-z0-9]+-)*[a-z0-9]+$/.test(name) ||
+    name.length > 64 ||
+    typeof description !== 'string' ||
+    !description.trim() ||
+    description.length > 1024
+  )
+    throw new Error('Invalid skill metadata');
+  return { name, description };
+}
+export function inspectConfig(root: string | null): ConfigInspection {
+  const view: ConfigInspection = {
+    state: 'absent',
+    diskHash: null,
+    versionHash: null,
+    trustedHash: null,
+    items: [],
+    trustedItems: [],
+    commands: [],
+    invalid: [],
+    notLoaded: [],
+    diffAgainstTrusted: { added: [], modified: [], removed: [] },
+    files: {},
+  };
+  if (!root) return view;
+  const kindOf = (path: string) =>
+    /^crews\/[^/]+\.json$/.test(path)
+      ? 'crew'
+      : /^skills\/[^/]+\/SKILL\.md$/.test(path)
+        ? 'skill'
+        : path === 'checks.json'
+          ? 'check'
+          : path === 'scenarios.json'
+            ? 'scenario'
+            : 'unknown';
+  const ids = new Set<string>();
+  const collect = (item: SharedItem) => {
+    if (item.kind === 'scenario' || item.kind === 'check') {
+      const id = item.kind === 'scenario' ? item.definition.scenarioId : item.definition.id;
+      if (ids.has(`${item.kind}:${id}`)) throw new Error('Duplicate ID');
+      ids.add(`${item.kind}:${id}`);
+    }
+    view.items.push(item);
+    if (item.kind === 'check') view.commands.push({ ...item.definition, trusted: false });
+  };
+  try {
+    const folder = scopedPath(root, '.corral');
+    if (!lstatSync(folder, { throwIfNoEntry: false })) return view;
+    let count = 0;
+    const walk = (prefix: string) => {
+      if (prefix) scopedPath(root, '.corral/' + prefix);
+      const entries = readdirSync(join(folder, prefix), { withFileTypes: true }).sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      );
+      for (const entry of entries) {
+        const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const collection = path === 'crews' || path === 'skills';
+        if (!prefix && !collection && path !== 'checks.json' && path !== 'scenarios.json') {
+          if (
+            entry.isFile() &&
+            !/^(?:corral\.db|server\.lock\.db|config\.json(?:$|\.)|run-modes\.json(?:$|\.)|workspace-id$)/.test(
+              path,
+            )
+          )
+            view.notLoaded.push({ path });
+          continue;
+        }
+        if (entry.isDirectory() && (prefix || collection)) {
+          if (path.length > 500) throw new Error('Path too long');
+          walk(path);
+          continue;
+        }
+        if (++count > 200) throw new Error('More than 200 files');
+        const kind = kindOf(path);
+        try {
+          if (kind === 'unknown' && !collection && entry.isFile()) view.notLoaded.push({ path });
+          const full = scopedPath(root, `.corral/${path}`);
+          const info = lstatSync(full);
+          if (collection) throw new PathError('Expected a directory');
+          if (!info.isFile() || info.size > fileLimit)
+            throw new PathError('Expected regular file up to 512 KiB');
+          if (kind === 'unknown') continue;
+          const bytes = readBytes(full);
+          const text = decodeText(bytes);
+          if (kind === 'skill') {
+            collect({ kind, path, content: text, ...skillMetadata(path, text) });
+          } else if (kind === 'crew')
+            collect({ kind, path, definition: CorralDefinition.parse(JSON.parse(text)) });
+          else {
+            const array: unknown = JSON.parse(text);
+            if (!Array.isArray(array)) throw new Error('Expected an array');
+            let valid = 0;
+            for (const [index, value] of array.entries()) {
+              try {
+                if (kind === 'check')
+                  collect({ kind, path, definition: RegisteredCheck.parse(value) });
+                else
+                  collect({
+                    kind: 'scenario',
+                    path,
+                    definition: VisualScenarioConfig.parse(value),
+                  });
+                valid++;
+              } catch {
+                view.invalid.push({
+                  kind,
+                  path,
+                  reason: `Invalid or duplicate definition at index ${index}`,
+                });
+              }
+            }
+            if (array.length && !valid) continue;
+          }
+          view.files[path] = digest(bytes);
+        } catch (error) {
+          view.invalid.push({
+            kind,
+            path,
+            reason:
+              error instanceof PathError
+                ? error.message
+                : error instanceof SyntaxError
+                  ? 'Invalid JSON or quoted metadata'
+                  : `Cannot read a valid ${kind} definition`,
+          });
+        }
+      }
+    };
+    walk('');
+    view.diskHash = digest(canonicalJson(view.files));
+    view.versionHash = view.diskHash;
+    view.state = 'untrusted';
+    view.diffAgainstTrusted.added = Object.keys(view.files).sort();
+  } catch (e) {
+    view.state = 'unreadable';
+    view.reason =
+      e instanceof Error && e.message === 'More than 200 files'
+        ? e.message
+        : 'Shared configuration folder cannot be read safely';
+  }
+  return view;
+}

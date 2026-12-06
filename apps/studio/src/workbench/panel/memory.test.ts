@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { files, panel, run } from './fixtures.ts';
 import {
+  declineSelfOpen,
   forgetPanelMemory,
   type PanelStorage,
   panelMemoryKey,
@@ -9,6 +10,7 @@ import {
   readSeenMemory,
   rememberedPanel,
   seenMemoryKey,
+  selfOpenDeclined,
   serializePanelMemory,
   writePanelMemory,
   writeSeenMemory,
@@ -188,6 +190,26 @@ describe('writing memory', () => {
   });
 });
 
+describe('an automatic opening turned down (features/delegation-view.md)', () => {
+  it('is kept apart from the tabs, for that conversation alone, until it is deleted', () => {
+    const storage = memoryStorage();
+    expect(selfOpenDeclined(storage, 'session_a')).toBe(false);
+    declineSelfOpen(storage, 'session_a');
+    writePanelMemory(storage, 'session_a', { ...state, presentation: 'closed' });
+    expect(selfOpenDeclined(storage, 'session_a')).toBe(true);
+    expect(selfOpenDeclined(storage, 'session_b')).toBe(false);
+    forgetPanelMemory(storage, 'session_a');
+    expect(selfOpenDeclined(storage, 'session_a')).toBe(false);
+    expect(storage.items.size).toBe(0);
+  });
+
+  it('reads as not turned down when storage throws or is missing (failure)', () => {
+    expect(selfOpenDeclined(throwing, 'session_a')).toBe(false);
+    expect(selfOpenDeclined(null, 'session_a')).toBe(false);
+    expect(() => declineSelfOpen(throwing, 'session_a')).not.toThrow();
+  });
+});
+
 describe('remembering documents, team graphs and 작업', () => {
   const copyDoc: PanelTab = {
     kind: 'document',
@@ -204,7 +226,7 @@ describe('remembering documents, team graphs and 작업', () => {
     presentation: 'beside',
   });
 
-  it('remembers a document’s source, relative path and Paddock, a team, and 작업’s inner tab', () => {
+  it('remembers a document’s source, relative path and worktree, a team, and 작업’s inner tab', () => {
     const memory = parsePanelMemory(serializePanelMemory(rememberedPanel(opened)));
     expect(memory).toEqual({
       tabs: [files, copyDoc, original, graph, tools],
@@ -229,7 +251,7 @@ describe('remembering documents, team graphs and 작업', () => {
     expect(kept?.tabs).toEqual([colon]);
   });
 
-  it('drops a document that is not a relative path inside the folder, or whose Paddock is malformed (counterexample)', () => {
+  it('drops a document that is not a relative path inside the folder, or whose worktree is malformed (counterexample)', () => {
     const raw = JSON.stringify({
       v: 1,
       tabs: [

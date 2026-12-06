@@ -8,7 +8,7 @@ import messages from '../../../../../packages/react/src/messages/en.json' with {
 import { TopbarSlotContext } from '../TopbarSlot.tsx';
 import { SessionActions } from './SessionActions.tsx';
 
-// docs/specs/features/sub-sessions.md 열기: the session menu opens a sub-session from a Paddock,
+// docs/specs/features/sub-sessions.md 열기: the session menu opens a sub-session from a worktree,
 // and is off, with its reason, without one.
 
 const fixture = vi.hoisted(() => ({
@@ -115,7 +115,7 @@ it('opens a sub-session under this one and goes to it', async () => {
   });
 });
 
-it('is off and says why when the session has no Paddock', async () => {
+it('is off and says why when the session has no worktree', async () => {
   const { item, openSubSession } = await menuItem(false);
   expect(item?.getAttribute('aria-disabled')).toBe('true');
   expect(item?.textContent).toContain(messages.Sessions.subSessionNeedsPaddock);

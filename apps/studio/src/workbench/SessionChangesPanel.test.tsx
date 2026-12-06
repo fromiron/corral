@@ -78,6 +78,11 @@ vi.mock('../pages/changes/ReviewPage.tsx', () => ({
       {readFailureSaid ? ', said above' : ''}
     </p>
   ),
+  ProofBriefPanel: ({ shown }: { shown: boolean }) => (
+    <p data-testid="proof-brief-panel" data-shown={shown}>
+      proof brief
+    </p>
+  ),
 }));
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -121,6 +126,7 @@ async function mount(
   routed = false,
 ) {
   const views: ChangesView[] = [];
+  let address: ((view: ChangesView) => void) | undefined;
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -131,6 +137,10 @@ async function mount(
   function Fixture() {
     const [search, setSearch] = useState<ReviewSearch | undefined>(initial.review);
     const [requested, setRequested] = useState<ChangesView | undefined>(initial.requested);
+    address = (view) => {
+      setSearch(undefined);
+      setRequested(view);
+    };
     return (
       <SessionChangesPanel
         session={{ sessionId: 'session', projectId: 'project' } as WorkSession}
@@ -146,7 +156,7 @@ async function mount(
               onViewChange: (view: Exclude<ChangesView, 'review'>) => {
                 views.push(view);
                 setSearch(undefined);
-                setRequested(view === 'checks' ? 'checks' : undefined);
+                setRequested(view === 'checks' || view === 'brief' ? view : undefined);
               },
             }
           : {})}
@@ -166,7 +176,11 @@ async function mount(
     const item = container.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     return item ? tabName(item) : null;
   };
-  return { container, tabs, tab, choose, selected, views };
+  const ask = async (view: ChangesView) => {
+    await act(async () => address?.(view));
+    for (let i = 0; i < 3; i++) await act(async () => {});
+  };
+  return { container, tabs, tab, choose, selected, views, ask };
 }
 
 /** The kit draws each label twice: a hidden bold sizer and the visible text. */
@@ -177,14 +191,7 @@ const tabName = (item: HTMLElement) =>
 
 it('keeps commit, review and checkpoint drafts while moving between the sub-views', async () => {
   const view = await mount();
-  expect(view.tabs().map(tabName)).toEqual([
-    'Review.tabReview',
-    'Git.title',
-    'Checkpoints.tab',
-    'Checks.title',
-  ]);
-  // The Changes view opens on Review.
-  expect(view.selected()).toBe('Review.tabReview');
+  await view.choose('Review.tabReview');
   const draft = view.container.querySelector<HTMLTextAreaElement>('textarea');
   if (!draft) throw new Error('Missing review draft');
   draft.value = 'retain my review';
@@ -203,7 +210,7 @@ it('keeps commit, review and checkpoint drafts while moving between the sub-view
   name.value = 'retain my checkpoint name';
   await view.choose('Checks.title');
   expect(view.container.textContent).toContain('check records');
-  await view.choose('Git.title');
+  await view.choose('ProofBrief.tab');
   await view.choose('Review.tabReview');
 
   expect(view.container.querySelector('textarea')).toBe(draft);
@@ -218,6 +225,23 @@ it('keeps commit, review and checkpoint drafts while moving between the sub-view
   );
   await act(async () => prepare?.click());
   expect(view.selected()).toBe('Git.title');
+});
+
+it('opens on the Brief, ahead of Review, while the session has a worktree', async () => {
+  const view = await mount();
+  expect(view.tabs().map(tabName)).toEqual([
+    'ProofBrief.tab',
+    'Review.tabReview',
+    'Git.title',
+    'Checkpoints.tab',
+    'Checks.title',
+  ]);
+  expect(view.selected()).toBe('ProofBrief.tab');
+  const panel = view.container.querySelector('[data-testid="proof-brief-panel"]');
+  expect(panel?.getAttribute('data-shown')).toBe('true');
+  await view.choose('Git.title');
+  expect(panel?.isConnected).toBe(true);
+  expect(panel?.getAttribute('data-shown')).toBe('false');
 });
 
 it('opens an existing review address on the Review sub-view with its selection', async () => {
@@ -244,6 +268,20 @@ it('opens Checks when the address asks for it and reports each sub-view it moves
   expect(view.selected()).toBe('Checks.title');
 });
 
+it('opens the Brief whenever the address asks for it, whichever sub-view was chosen before', async () => {
+  const view = await mount({ review: { scope: 'session' } }, true);
+  expect(view.selected()).toBe('Review.tabReview');
+  await view.ask('brief');
+  expect(view.selected()).toBe('ProofBrief.tab');
+  await view.choose('Checkpoints.tab');
+  expect(view.selected()).toBe('Checkpoints.tab');
+  await view.ask('brief');
+  expect(view.selected()).toBe('ProofBrief.tab');
+  await view.choose('Review.tabReview');
+  await view.choose('ProofBrief.tab');
+  expect(view.views).toEqual(['checkpoints', 'brief']);
+});
+
 it('tells Checks when the folder link could not be read', async () => {
   fixture.folder = { binding: undefined, failed: 'offline' };
   const view = await mount({ requested: 'checks' }, true);
@@ -251,7 +289,7 @@ it('tells Checks when the folder link could not be read', async () => {
   expect(view.container.textContent).not.toContain('said above');
 });
 
-it('leaves the folder failure to the Paddock setup above Checks while there is no Paddock', async () => {
+it('leaves the folder failure to the worktree setup above Checks while there is no worktree', async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   fixture.folder = { binding: undefined, failed: 'offline' };
   const view = await mount({ requested: 'checks' }, true);
@@ -259,7 +297,7 @@ it('leaves the folder failure to the Paddock setup above Checks while there is n
   expect(view.container.textContent).toContain('check records, folder offline, said above');
 });
 
-it('lets Checks say its own failures while there is no Paddock and the folder link is read', async () => {
+it('lets Checks say its own failures while there is no worktree and the folder link is read', async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount({ requested: 'checks' }, true);
   expect(view.container.textContent).toContain('copy preparation');
@@ -267,7 +305,7 @@ it('lets Checks say its own failures while there is no Paddock and the folder li
   expect(view.container.textContent).not.toContain('said above');
 });
 
-it('says one failure when the Paddock and the folder link both fail, and Try again reads both again', async () => {
+it('says one failure when the worktree and the folder link both fail, and Try again reads both again', async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => {
     throw new Error('offline');
   });
@@ -291,20 +329,9 @@ const openMore = async (view: { container: HTMLElement }) => {
   await act(async () => more.click());
 };
 
-it('heads the view with the copy branch, and keeps the PR review preview link in the more menu', async () => {
+it('heads the view with the copy branch', async () => {
   const view = await mount({ review: {} });
   expect(view.container.textContent).toContain('corral/session-notes');
-  // Not a header link: it is in the menu.
-  expect(view.container.querySelector('a')).toBeNull();
-  await openMore(view);
-  const link = [...document.querySelectorAll('a')].find((item) =>
-    item.textContent?.startsWith('Review.prPreview'),
-  );
-  expect(link).toBeDefined();
-  expect(link?.textContent).toContain('Review.previewBadge');
-  const url = new URL(link?.getAttribute('href') ?? '', 'http://corral.local');
-  expect(url.pathname).toBe('/preview/pr-review');
-  expect(url.searchParams.get('returnTo')).toBe(fixture.href);
 });
 
 it('marks the whole copy read from the more menu and tells the open views', async () => {
@@ -324,7 +351,22 @@ it('marks the whole copy read from the more menu and tells the open views', asyn
   expect(changed).toHaveBeenCalledTimes(1);
 });
 
-it('shows only the setup on Checkpoints while there is no Paddock, and keeps the sub-views and the Git view', async () => {
+it('copies the address of the Brief reader from the more menu', async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  cleanups.push(async () => {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  });
+  const view = await mount({ review: {} });
+  await openMore(view);
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
+    row.textContent?.includes('ProofBrief.copyLink'),
+  );
+  await act(async () => item?.click());
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}/review/session`);
+});
+
+it('shows only the setup on Checkpoints while there is no worktree, and keeps the sub-views and the Git view', async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount();
   const checkpointForm = () => view.container.querySelector('input[aria-label="checkpoint name"]');
@@ -332,7 +374,7 @@ it('shows only the setup on Checkpoints while there is no Paddock, and keeps the
   expect(view.selected()).toBe('Checkpoints.tab');
   expect(view.container.textContent).toContain('copy preparation');
   expect(checkpointForm()).toBeNull();
-  expect(view.tabs()).toHaveLength(4);
+  expect(view.tabs()).toHaveLength(5);
   await view.choose('Git.title');
   expect(view.container.querySelector('input[aria-label="commit message"]')).not.toBeNull();
   await view.choose('Checks.title');
@@ -344,7 +386,9 @@ it('shows the working copy setup once, whichever sub-view is open, while there i
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount();
   const setups = () => view.container.textContent?.split('copy preparation').length ?? 0;
+  // Without a worktree there is no brief to read, so the view opens on Review.
   expect(view.selected()).toBe('Review.tabReview');
+  expect(view.container.querySelector('[data-testid="proof-brief-panel"]')).toBeNull();
   expect(setups()).toBe(2);
   // The review has nothing to compare, so it does not show an empty state of its own.
   expect(view.container.querySelector('textarea')).toBeNull();

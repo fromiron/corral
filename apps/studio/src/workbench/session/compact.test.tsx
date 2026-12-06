@@ -140,7 +140,6 @@ async function mount(running: RunSummary | null, snapshot = projection()) {
     live: true,
     workspaceId: 'host',
     workspaces: null,
-    voice: null,
     startAuto: vi.fn(),
   };
   const container = document.createElement('div');

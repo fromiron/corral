@@ -8,12 +8,10 @@ import { useServices } from '../services.tsx';
 import type { AttachmentCapture } from './context/bridge.ts';
 import { DocumentHeader } from './DocumentHeader.tsx';
 import { DocumentPanel } from './DocumentPanel.tsx';
-import { debugStore } from './debug/store.ts';
 import type { RecoveryDraft } from './documents/recovery.ts';
 import { type DocumentStore, documentKey } from './documents/store.ts';
 import type { FileReference } from './FilePanel.tsx';
 import { canPreviewFile, FilePreview } from './FilePreview.tsx';
-import { languageStore } from './language/store.ts';
 import { panelKey } from './panels/registry.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
@@ -148,16 +146,6 @@ export function DockDocumentPanel({
       {showEditor ? (
         <DocumentPanel
           owner={owner}
-          debugOwner={
-            services.mode === 'server' && services.workspaces?.debugState
-              ? debugStore(services.workspaces, owner)
-              : undefined
-          }
-          language={
-            services.mode === 'server' && services.workspaces?.languageState
-              ? languageStore(services.workspaces, owner)
-              : undefined
-          }
           edits={
             services.mode === 'server' && services.workspaces?.fileEditProposals
               ? services.workspaces

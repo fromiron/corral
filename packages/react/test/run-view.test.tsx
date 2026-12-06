@@ -60,6 +60,12 @@ function projection(): RunProjection {
     status: 'running',
     executions,
     executionOrder: ['exec_w1', 'exec_w2', 'exec_r', 'exec_h1', 'exec_h2'],
+    tasks: {
+      [executions.exec_h1.taskId]: {
+        ...({ taskId: executions.exec_h1.taskId } as RunProjection['tasks'][string]),
+        label: 'Find sources',
+      },
+    },
     nodeExecutions: { writer: ['exec_w1', 'exec_w2'], research: ['exec_r', 'exec_h1', 'exec_h2'] },
     iterations: {
       iter_1: {
@@ -123,6 +129,9 @@ describe('RunView execution tree', () => {
       '#execution-exec_h1',
       '#execution-exec_h2',
     ]);
+    // A task's name, else the role's: the ID stays as the link's title.
+    expect(links.map((a) => a.textContent)).toEqual(['Find sources', 'research']);
+    expect(links.map((a) => a.getAttribute('title'))).toEqual(['exec_h1', 'exec_h2']);
     // Each link points at a row that exists, nested under the waiting parent.
     for (const link of links) {
       const target = document.getElementById(link.getAttribute('href')?.slice(1) ?? '');

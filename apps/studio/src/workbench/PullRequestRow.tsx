@@ -15,6 +15,8 @@ import { ExternalLink, GitPullRequest } from '@corral/react/icons';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { PullRequestCaptures, uploadable } from './PullRequestCaptures.tsx';
+import { hasProofSection, useImageReason } from './pullRequestImages.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 type Workspaces = NonNullable<ReturnType<typeof useServices>['workspaces']>;
@@ -29,9 +31,21 @@ interface DialogState {
   title: string;
   body: string;
   edited: boolean;
+  upload: boolean;
   phase: 'drafting' | 'ready' | 'pushing' | 'opening' | 'checking';
   error: string | null;
 }
+
+const CAPTURE_ERRORS = new Set([
+  'consent_changed',
+  'upload_failed',
+  'image_too_large',
+  'capture_unavailable',
+  'body_too_large',
+  'pr_create_failed_after_upload',
+  'upload_outcome_unknown',
+]);
+const LEFT_OUT = new Set(['uncommitted', 'base_differs']);
 
 const newId = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll('-', '')}`;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -84,6 +98,7 @@ export function PullRequestRow({
   onChanged(): void;
 }) {
   const t = useTranslations('PullRequests');
+  const imageReason = useImageReason();
   const { workspaces } = useServices();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [pushing, setPushing] = useState(false);
@@ -102,6 +117,7 @@ export function PullRequestRow({
       title: '',
       body: '',
       edited: false,
+      upload: false,
       phase: 'drafting',
       error: null,
     });
@@ -110,17 +126,18 @@ export function PullRequestRow({
       .pullRequestDraft(sessionId, { operationId: newId('pr_draft') }, controller.signal)
       .then(
         (draft) =>
-          setDialog((current) =>
-            mine(current) && current
-              ? {
-                  ...current,
-                  draft,
-                  title: current.edited ? current.title : draft.title,
-                  body: current.edited ? current.body : draft.body,
-                  phase: current.phase === 'drafting' ? 'ready' : current.phase,
-                }
-              : current,
-          ),
+          setDialog((current) => {
+            if (!mine(current) || !current) return current;
+            const body = current.edited ? current.body : draft.body;
+            return {
+              ...current,
+              draft,
+              title: current.edited ? current.title : draft.title,
+              body,
+              upload: uploadable(draft.proofImages),
+              phase: current.phase === 'drafting' ? 'ready' : current.phase,
+            };
+          }),
         (failure: unknown) => {
           if (controller.signal.aborted) return;
           setDialog((current) =>
@@ -143,6 +160,21 @@ export function PullRequestRow({
     const current = dialog;
     if (!current?.draft || !current.title.trim()) return;
     const draft = current.draft;
+    const images = draft.proofImages;
+    const where = {
+      repository: images?.destination?.repository ?? '',
+      branch: images?.destination?.branch ?? '',
+    };
+    const consent =
+      current.upload && hasProofSection(current.body) && images?.consentFingerprint
+        ? {
+            consentFingerprint: images.consentFingerprint,
+            pairCaptureIds: images.eligiblePairs.map((pair): [string, string] => [
+              pair.baseCaptureId,
+              pair.headCaptureId,
+            ]),
+          }
+        : null;
     const step = (phase: DialogState['phase'], error: string | null = null) =>
       setDialog((value) =>
         value?.controller === current.controller ? { ...value, phase, error } : value,
@@ -158,6 +190,7 @@ export function PullRequestRow({
         title: current.title.trim(),
         body: current.body,
         head: draft.head,
+        ...(consent ? { proofImages: consent } : {}),
       });
       setDialog(null);
       onChanged();
@@ -168,7 +201,16 @@ export function PullRequestRow({
             ? { ...value, pushOperationId: newId('git') }
             : value,
         );
-      const code = (failure as { code?: string }).code;
+      const { code, reason } = failure as { code?: string; reason?: string };
+      if (reason === 'pr_outcome_unknown_after_upload') {
+        step('checking', t('dialog.captures.errors.pr_outcome_unknown_after_upload', where));
+        onChanged();
+        return;
+      }
+      if (reason && CAPTURE_ERRORS.has(reason)) {
+        step('ready', t(`dialog.captures.errors.${reason}`, where));
+        return;
+      }
       if (code === 'REQUEST_OUTCOME_UNKNOWN') {
         step('checking', t('dialog.checking'));
         onChanged();
@@ -176,11 +218,14 @@ export function PullRequestRow({
       }
       step(
         'ready',
-        code === 'REVISION_CONFLICT'
-          ? t('dialog.moved')
-          : failure instanceof Error
-            ? failure.message
-            : String(failure),
+        reason && LEFT_OUT.has(reason)
+          ? t(`dialog.captures.unavailable.${reason}`)
+          : (imageReason(reason, where.branch) ??
+              (code === 'REVISION_CONFLICT'
+                ? t('dialog.moved')
+                : failure instanceof Error
+                  ? failure.message
+                  : String(failure))),
       );
     }
   };
@@ -319,6 +364,16 @@ export function PullRequestRow({
                   const body = event.target.value;
                   setDialog((value) => (value ? { ...value, body, edited: true } : value));
                 }}
+              />
+              <PullRequestCaptures
+                images={dialog?.draft?.proofImages}
+                checked={dialog?.upload ?? false}
+                heading={hasProofSection(dialog?.body ?? '')}
+                disabled={busy}
+                imageUrl={(captureId) => workspaces.proofCaptureImageUrl(sessionId, captureId)}
+                onToggle={() =>
+                  setDialog((value) => (value ? { ...value, upload: !value.upload } : value))
+                }
               />
               {dialog?.error ? (
                 <p role="alert" className="text-caption text-danger">

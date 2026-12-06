@@ -10,3 +10,7 @@ import { canonicalJson } from './canonical-json.ts';
 export function definitionHash(definition: CorralDefinition): string {
   return bytesToHex(sha256(utf8ToBytes(canonicalJson(definition))));
 }
+
+export function sha256Hex(text: string): string {
+  return bytesToHex(sha256(utf8ToBytes(text)));
+}

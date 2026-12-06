@@ -59,7 +59,7 @@ describe('composer model picker', () => {
     expect(within(dialog).getByRole('tablist', { name: 'Effort' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('radiogroup')).toBeNull();
     await user.click(within(dialog).getByRole('combobox', { name: 'Reasoning effort' }));
-    for (const name of ['Provider default', 'Extra high', 'Automatic', 'Chosen per request'])
+    for (const name of ['Provider default', 'Extra high', 'Chosen per request'])
       expect(await screen.findByRole('option', { name })).toBeInTheDocument();
     expect(within(dialog).queryByText('Speed')).toBeNull();
     expect(within(dialog).queryByText('Quality')).toBeNull();
@@ -104,15 +104,15 @@ describe('composer model picker', () => {
     expect(screen.getByRole('button', { name: 'Model: Provider B · Model B' })).toBeDisabled();
   });
 
-  it('keeps an unsupported automatic setting selected but only accepts supported replacements', async () => {
+  it('keeps an unsupported provider default selected but only accepts supported replacements', async () => {
     const user = userEvent.setup();
-    const { onChange } = show({ modelProfile: 'model-b', reasoning: { mode: 'auto' } });
+    const { onChange } = show({ modelProfile: 'model-b', reasoning: { mode: 'provider_default' } });
     expect(screen.queryByRole('tablist')).toBeNull();
     await user.click(screen.getByRole('combobox', { name: 'Reasoning effort' }));
-    const automatic = await screen.findByRole('option', { name: 'Automatic' });
-    expect(automatic).toHaveAttribute('aria-selected', 'true');
-    expect(automatic).toHaveAttribute('aria-disabled', 'true');
-    for (const name of ['Provider default', 'Automatic', 'Chosen per request'])
+    const providerDefault = await screen.findByRole('option', { name: 'Provider default' });
+    expect(providerDefault).toHaveAttribute('aria-selected', 'true');
+    expect(providerDefault).toHaveAttribute('aria-disabled', 'true');
+    for (const name of ['Provider default', 'Chosen per request'])
       fireEvent.click(screen.getByRole('option', { name }));
     expect(onChange).not.toHaveBeenCalled();
     await user.click(screen.getByRole('option', { name: 'Low' }));

@@ -16,12 +16,22 @@ const config: MeetingConfig = {
   secretary: { modelProfile: 'model-a' },
 };
 const terminal = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
-async function start(transport: ReturnType<typeof liveRuntime>['transport'], meeting = true) {
+async function start(
+  transport: ReturnType<typeof liveRuntime>['transport'],
+  meeting = true,
+  repositoryReads = false,
+) {
   const { runId, receipt } = await transport.startRun({
     schemaVersion: '0.1',
     commandId: 'meeting_round_architect',
     sessionId: 'session_meeting',
-    definition: meetingAnswerDefinition(config, 'architect', 'round', 'Give a short opinion.'),
+    definition: meetingAnswerDefinition(
+      config,
+      'architect',
+      'round',
+      'Give a short opinion.',
+      repositoryReads,
+    ),
     mode: 'live',
     ...(meeting
       ? { meeting: { sessionId: 'session_meeting', roundId: 'round', participantId: 'architect' } }
@@ -144,4 +154,43 @@ it('cancellation after saving the plain answer prevents its submission', async (
   expect(final.status).toBe('cancelled');
   expect(final.output).toBeNull();
   expect(Object.values(final.tasks).every((task) => task.status !== 'completed')).toBe(true);
+});
+
+it('publishes the final answer after authorized repository reads', async () => {
+  const files = {
+    available: () => true,
+    meetingReadsAllowed: () => true,
+    execute: async ({ name }: { name: string }) =>
+      name === 'list_files'
+        ? { files: [{ path: 'README.md' }] }
+        : { path: 'README.md', text: 'Stable release' },
+  };
+  const { transport } = liveRuntime(
+    [
+      fauxAssistantMessage([fauxToolCall('list_files', { query: 'Stable' })], {
+        stopReason: 'toolUse',
+      }),
+      fauxAssistantMessage([fauxToolCall('read_file', { path: 'README.md' })], {
+        stopReason: 'toolUse',
+      }),
+      fauxAssistantMessage('README.md says Stable release.'),
+    ],
+    { files },
+  );
+  const id = await start(transport, true, true);
+  const final = await waitForProjection(transport, id, terminal);
+  expect(final.status).toBe('succeeded');
+  expect(Object.values(final.toolCalls).map((t) => [t.name, t.phase])).toEqual(
+    ['list_files', 'read_file', 'write_artifact', 'submit_result'].map((n) => [n, 'finished']),
+  );
+  expect(await transport.getArtifactText(id, final.output!.artifactVersionIds[0]!)).toContain(
+    'Stable release',
+  );
+});
+it('denies repository tools on an untrusted meeting', async () => {
+  const { transport } = liveRuntime([]);
+  await expect(start(transport, true, true)).rejects.toThrow('CAPABILITY_DENIED');
+  expect(
+    meetingAnswerDefinition(config, 'architect', 'r', 'Discuss', true).roles[0]?.allowedWorkTools,
+  ).not.toContain('search');
 });

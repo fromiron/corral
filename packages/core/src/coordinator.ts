@@ -1,4 +1,4 @@
-import type { McpChallenge } from '@corral/contracts';
+import type { LoopRoundStart, McpChallenge, StepStart } from '@corral/contracts';
 import {
   type AdvisorReviewRequest,
   type AgentAdapter,
@@ -18,6 +18,7 @@ import {
   type CommandError,
   type CommandExecution,
   CommandPlan,
+  CommandProposalArgs,
   CommandReport,
   type CompactContextCommand,
   CompactionReport,
@@ -30,7 +31,6 @@ import {
   type DecisionNode,
   type DeliveredDirective,
   EffectiveHarnessSnapshot,
-  EffortRoutingSettings,
   type EventPayload,
   ExtensionUiNotice,
   ExtensionUiRequest,
@@ -50,6 +50,9 @@ import {
   type InputBinding,
   isWorkAgent,
   LspQuery,
+  MAX_FORK_SOURCES,
+  MeetingHandoffOrigin,
+  MeetingReadPath,
   MessageBranchPoint,
   type MessageBranchPreview,
   MessageBranchRequest,
@@ -60,12 +63,12 @@ import {
   matchesRoleMcpSelection,
   type OutputNode,
   type ParentQuestionMessage,
+  type PreviewServiceRegistration,
   type PreviewToolName,
   ProtectedContext,
   ProviderPayloadRecord,
   type ReasoningLevel,
   type ReasoningPolicy,
-  type ReasoningResolution,
   type Receipt,
   type RecipeStopReason,
   type RequestPermit,
@@ -78,9 +81,7 @@ import {
   ROLE_SKILLS_MINIMAL_BINDING,
   RoleHarnessResolutionError,
   RoleMcpToolProblemReason,
-  type RoutingBackend,
   RunCommand,
-  RunCommandArgs,
   RunEvent,
   type RunEventType,
   type RunLimits,
@@ -140,7 +141,7 @@ import {
   onModelFinished,
   onReviewEnded,
 } from './advisor/service.ts';
-import { advisorRole } from './advisor/tools.ts';
+import { advisorRole, advisorRoleIds } from './advisor/tools.ts';
 import {
   canReadArtifactBody,
   canReleaseArtifactBodies,
@@ -166,19 +167,11 @@ import {
 import { definitionHash } from './definition-hash.ts';
 import { adaptDesignReview } from './design-review.ts';
 import { withEditingMode } from './editing-mode.ts';
-import {
-  callSnapshot,
-  type EffortRoutingDeps,
-  prepareReasoning,
-  ROUTING_OFF,
-  routingRevision,
-  type Shadow,
-  type StoredRoute,
-} from './effort-routing/index.ts';
 import { carriedSources, forkPlan, forkSteps } from './fork.ts';
 import { generatedImageInputs } from './generated-image-inputs.ts';
 import { SESSION_CONVERSATION } from './history.ts';
 import { LogicalDeadline, NO_PROGRESS_TURNS } from './limits.ts';
+import { revisedMeetingCriteria } from './meeting-criteria.ts';
 import {
   PartialOutputWriter,
   partialOutputRefs,
@@ -190,12 +183,11 @@ import {
   applyEvent,
   type DirectiveView,
   emptyProjection,
-  type LoopEscalationView,
   type RunProjection,
   toolGrantKey,
   toolRunGrant,
 } from './projection.ts';
-import { fittedLevel, levelRank, reasoningError } from './reasoning.ts';
+import { fittedLevel, fixedReasoning, levelRank, reasoningError } from './reasoning.ts';
 import { recipeAttempts } from './review-recipe.ts';
 import { planRun, type RunPlan } from './run-plan.ts';
 import { type RunStats, runStats } from './run-stats.ts';
@@ -219,7 +211,12 @@ import {
   type StoredConversationTurn,
   type StoredRun,
 } from './store/run-store.ts';
-import { commandGrantFingerprint, toolPermission, toolPermissionPlan } from './tool-policy.ts';
+import {
+  acceptsOwnedTool,
+  commandGrantFingerprint,
+  toolPermission,
+  toolPermissionPlan,
+} from './tool-policy.ts';
 import {
   applyUsageRecord,
   FALLBACK_OUTPUT_TOKENS,
@@ -241,6 +238,12 @@ const START_SCOPE = '*';
 /** Recorded with every allowed tool call: role allowlists plus argument checks. */
 const TOOL_POLICY_VERSION = 'role-allowlist@1';
 
+const SESSION_POLICY_TOOLS: ReadonlySet<string> = new Set([
+  'run_command',
+  'preview_app',
+  'preview_action',
+]);
+
 function needsHarness(role: AgentRole): boolean {
   return role.harness !== undefined || role.skills !== undefined || Boolean(role.mcpTools?.length);
 }
@@ -260,6 +263,10 @@ function boundHarnessHash(snapshot: EffectiveHarnessSnapshot | null | undefined)
   });
 }
 
+function pinnedOverride(snapshot: EffectiveHarnessSnapshot | undefined) {
+  return snapshot?.layers?.find((layer) => layer.scope === 'run')?.binding;
+}
+
 type Actor = { kind: 'user' | 'runtime' | 'agent'; id: string };
 type EventDraft = {
   [T in RunEventType]: {
@@ -275,6 +282,14 @@ type EventDraft = {
 export interface StartRunResult {
   runId: string | null;
   receipt: Receipt;
+  sessionId?: string;
+}
+
+export interface ForkBranch {
+  round?: number;
+  runId: string;
+  nodeId: string;
+  sessionId: string;
 }
 
 /** Resolves saved Corral revisions for `CreateRunRequest` (the server's repository). */
@@ -325,6 +340,7 @@ export interface ExternalTools {
  * a run may use file tools only when `available` says its session has one.
  */
 export interface FileTools {
+  meetingReadsAllowed?(sessionId: string): boolean;
   acquireRun?(runId: string, sessionId: string | undefined, writer: boolean): void;
   prepareRun?(runId: string): Promise<void>;
   releaseRun?(runId: string, terminationConfirmed: boolean): void;
@@ -338,6 +354,18 @@ export interface FileTools {
   unsafeWorktreeOwner?(sessionId: string): CommandError['owner'];
   /** This host shares the Paddock (workbench.md 공유 개발 모드). */
   readonly sharedDevelopment?: boolean;
+  trustedCheckFingerprints?(
+    selection: NonNullable<EffectiveHarnessSnapshot['projectTools']>,
+  ): string[];
+  ownedWorktree?(runId: string): string | null;
+  resolvePreviewService?(runId: string, id: string): PreviewServiceRegistration;
+  runPreviewService?(
+    input: CommandExecution,
+    plan: CommandPlan,
+    registration: PreviewServiceRegistration,
+    approvedFingerprint: string | null,
+    cancellation: ToolCancellation,
+  ): Promise<CommandReport>;
   planCommand?(input: CommandExecution, cancellation: ToolCancellation): Promise<CommandPlan>;
   runCommand?(
     input: CommandExecution,
@@ -348,6 +376,7 @@ export interface FileTools {
   runStartFiles?(runId: string): RuntimeFiles | null;
   /** null when the run works in a folder that file checkpoints do not cover. */
   captureRuntimeFiles?(runId: string, checkpointId: string): Promise<RuntimeFiles | null>;
+  captureStepStart?(runId: string, checkpointId: string): Promise<StepStart['files']>;
   verifyRuntimeFiles?(runId: string, reference: RuntimeFiles): Promise<boolean>;
   available(runId: string): boolean;
   pinCriteria?(runId: string, files: ReviewRecipeRevision['criteriaFiles']): Promise<void>;
@@ -405,6 +434,11 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 }
 
 export interface CoordinatorDeps {
+  admitExternalRoles?(
+    roles: readonly AgentRole[],
+    sessionId: string | undefined,
+    mode: 'mock' | 'live',
+  ): { writer: boolean } | { error: CommandError };
   previewTools?: {
     closeRun(runId: string): Promise<void>;
     closeExecution(runId: string, executionId: string): Promise<void>;
@@ -418,6 +452,7 @@ export interface CoordinatorDeps {
         args: Record<string, unknown>;
       },
       cancellation: ToolCancellation,
+      authorizeTarget?: (leaseId: string) => void,
     ): Promise<Record<string, unknown>>;
   };
   imageGeneration?: {
@@ -457,8 +492,6 @@ export interface CoordinatorDeps {
   timers?: Scheduler;
   /** Admission gates and observers. Defaults to today's checks, no observers. */
   admission?: AdmissionConfig;
-  /** Effort routing for automatic reasoning (features/effort-routing.md). Absent means Off. */
-  effortRouting?: EffortRoutingDeps;
   /**
    * Told once, after the commit, when this process sees a run reach a terminal state.
    * Runs a previous process left open and recovery closes are not reported.
@@ -574,7 +607,14 @@ interface LiveRun {
    * Each Loop since it was last entered: when, and the work its last finished round submitted
    * (content hashes), for budgets and stall detection.
    */
-  loopEntries: Map<string, { previousWork: string[] | null }>;
+  forkRoundStart?: LoopRoundStart;
+  loopEntries: Map<
+    string,
+    {
+      previousWork: string[] | null;
+      escalation?: EventPayload<'loop.escalated'> & { afterRound: number };
+    }
+  >;
   /** Steps of branches an `any` Join stopped (`node@round`): they start and decide nothing. */
   stoppedSteps: Set<string>;
   /** Approvals a step is waiting on, by node, so stopping its branch can withdraw them. */
@@ -684,6 +724,7 @@ interface AdvisorState {
    * has none. Another advisor watching the same execution keeps its own.
    */
   cursors: Map<string, ReviewCursor>;
+  criteriaRead: Map<string, string>;
   /** The review the advisor is working on, with the model requests it made for it. */
   review: { request: AdvisorReviewRequest; requests: number; ended: boolean } | null;
   /** A review handed over before the advisor asked for it. */
@@ -709,7 +750,7 @@ interface ItemBatch {
   batchId: string;
   ownerExecutionId: string;
   ownerAttemptNo: number;
-  tasks: { targetNodeId: string; brief: string }[];
+  tasks: { targetNodeId: string; brief: string; title?: string }[];
   taskIds: string[];
   next: number;
   currentTaskId?: string;
@@ -763,10 +804,17 @@ const delivered = (
         advice: {
           severity: directive.advice.severity,
           from: advisorName(directive.advice.observerExecutionId),
+          ...(directive.advice.criterionId ? { criterionId: directive.advice.criterionId } : {}),
         },
       }
     : {}),
 });
+
+const namedCriterion = (given: unknown): { criterionId?: string } => {
+  const text =
+    typeof given === 'string' || typeof given === 'number' ? String(given).trim().slice(0, 40) : '';
+  return text ? { criterionId: text } : {};
+};
 
 function advisorRuntime(plans: Readonly<Record<string, AdvisorPlan>>): AdvisorRuntime {
   return {
@@ -780,6 +828,7 @@ function advisorRuntime(plans: Readonly<Record<string, AdvisorPlan>>): AdvisorRu
           attemptNo: 0,
           guard: emptyGuard(),
           cursors: new Map(),
+          criteriaRead: new Map(),
           review: null,
           pending: null,
           waiter: null,
@@ -880,12 +929,14 @@ interface ExecutionSpec {
   parentExecutionId: string | null;
   depth: number;
   assignment: Assignment;
+  label?: string;
   /** Inputs given by the caller (task brief, question), before the node's own bindings. */
   given: ResolvedInput[];
   /** A step that is not an Agent (a router's chooser) runs with this role instead. */
   role?: import('@corral/contracts').AgentRole;
   /** The exact inputs of this attempt (a retry reuses its predecessor's); bindings are skipped. */
   inputs?: ResolvedInput[];
+  startFiles?: StepStart['files'];
 }
 
 interface PreparedExecution {
@@ -898,6 +949,8 @@ interface PreparedExecution {
 /** The opening and closing events every executed tool call commits. */
 interface ToolFrame {
   descriptor?: ToolDescriptor;
+  modeLease?: string;
+  askCheckPlan?: boolean;
   stillAuthorized?: () => boolean;
   parentCancellation?: ToolCancellation;
   effectId: string;
@@ -909,6 +962,7 @@ interface ToolFrame {
     outcome?: EventPayload<'effect.settled'>['outcome'],
     progressHash?: string,
     errorCode?: CommandError['code'],
+    meetingReadPath?: string,
   ): EventDraft[];
 }
 
@@ -928,6 +982,7 @@ function toolRefusal(decision: GateDecision): Refusal | null {
 class StorageUnavailableError extends Error {}
 
 export class Coordinator {
+  private readonly admitExternalRoles: CoordinatorDeps['admitExternalRoles'];
   private readonly clock: Clock;
   private readonly ids: IdFactory;
   private readonly agents: AgentAdapter;
@@ -935,7 +990,6 @@ export class Coordinator {
   private readonly modelAttempts: ModelAttemptStore | undefined;
   private readonly runner: GraphRunner;
   private readonly decisions: DecisionPolicy | undefined;
-  private readonly effortRouting: EffortRoutingDeps | undefined;
   private readonly gates: AdmissionGates;
   private readonly observers: readonly AdmissionObserver[];
   private readonly onRunEnded: ((runId: string) => void) | undefined;
@@ -976,6 +1030,7 @@ export class Coordinator {
   private readonly stoppingServices = new Map<LiveRun, Promise<void>>();
 
   constructor(deps: CoordinatorDeps) {
+    this.admitExternalRoles = deps.admitExternalRoles;
     this.clock = deps.clock;
     this.ids = deps.ids;
     this.agents = deps.agents;
@@ -983,7 +1038,6 @@ export class Coordinator {
     this.modelAttempts = deps.modelAttempts;
     this.runner = deps.runner ?? new SequentialPlanRunner();
     this.decisions = deps.decisions;
-    this.effortRouting = deps.effortRouting;
     this.corrals = deps.corrals;
     this.sessionId = deps.sessionId ?? 'backend_local';
     this.policy = deps.policy ?? SPEC_HARD_CAPS;
@@ -1253,7 +1307,7 @@ export class Coordinator {
           state.role.harness,
           source.snapshot.definition,
           state.role.id,
-          source.sessionId ? { sessionId: source.sessionId } : undefined,
+          { sessionId: source.sessionId ?? undefined, runOverride: pinnedOverride(recorded) },
         );
         if (
           !resolved ||
@@ -1382,6 +1436,11 @@ export class Coordinator {
       source = this.store.getRun(point.sourceRunId);
     if (point.requestStart) {
       if (!source) throw new ToolRefusal('TARGET_NOT_FOUND', 'source request unavailable');
+      if (!source.sessionId || source.snapshot.meeting)
+        throw new ToolRefusal(
+          'CAPABILITY_DENIED',
+          'a request runs again from the conversation it was sent in',
+        );
       // a run that recorded the removed Ultra is not opened, so it cannot run again.
       const route = source.snapshot.autoRoute;
       if (route && ('qualityPreset' in route || 'ultra' in route))
@@ -1390,11 +1449,12 @@ export class Coordinator {
           'Ultra was removed; send the request again to run it without Ultra',
         );
       const definition = JSON.parse(canonicalJson(source.snapshot.definition)) as CorralDefinition;
+      const began = this.conversationOf(source);
+      if (began && 'error' in began) throw new ToolRefusal(began.error.code, began.error.message);
       const files = point.contextOnly ? null : (this.files?.runStartFiles?.(source.runId) ?? null);
       const modelHashes = Object.fromEntries(
         Object.entries(source.snapshot.models).map(([id, model]) => [id, hashOf(model)]),
       );
-      // A branch compares only bound resources; it takes the library as it is then.
       const harnessHashes = Object.fromEntries(
         definition.roles.map((role) => [
           role.id,
@@ -1739,8 +1799,21 @@ export class Coordinator {
   startRun(
     raw: StartRunRequest | CreateRunRequest,
     preparedModels?: Record<string, ModelProfileSnapshot>,
+    forkBranch?: ForkBranch,
+    flow?: {
+      sessionHarness?: HarnessBindingRef | null;
+      meetingHandoff?: RunSnapshot['meetingHandoff'];
+    },
   ): StartRunResult {
-    return this.startRunWithRecovery(raw, undefined, undefined, preparedModels);
+    return this.startRunWithRecovery(
+      raw,
+      undefined,
+      undefined,
+      preparedModels,
+      forkBranch,
+      flow?.sessionHarness ?? undefined,
+      flow?.meetingHandoff,
+    );
   }
 
   /** Reuse only a completed, matching participant context. Otherwise the meeting sends its full posted history. */
@@ -1790,14 +1863,26 @@ export class Coordinator {
     recovery?: ReturnType<Coordinator['loadRuntimeCheckpoint']> & { requestHash: string },
     branch?: ReturnType<Coordinator['prepareMessageBranch']> & { requestHash: string },
     preparedModels?: Record<string, ModelProfileSnapshot>,
+    forkBranch?: ForkBranch,
+    sessionHarness?: HarnessBindingRef,
+    handoff?: RunSnapshot['meetingHandoff'],
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
     if (!parsed.success) {
       return { runId: null, receipt: rejected(raw.commandId, 'none', schemaError(parsed.error)) };
     }
-    const request = parsed.data;
-    const payloadHash = recovery?.requestHash ?? branch?.requestHash ?? hashOf(request);
+    const sent = parsed.data;
+    const payloadHash = recovery?.requestHash ?? branch?.requestHash ?? hashOf(sent);
+    const withFiles = !!sent.forkFrom && 'files' in sent.forkFrom;
+    const forkRound = sent.forkFrom && 'round' in sent.forkFrom ? sent.forkFrom.round : undefined;
+    const bound =
+      withFiles &&
+      forkBranch?.runId === sent.forkFrom?.runId &&
+      forkBranch?.nodeId === sent.forkFrom?.nodeId &&
+      forkBranch?.round === forkRound;
+    const request = bound && forkBranch ? { ...sent, sessionId: forkBranch.sessionId } : sent;
+
     const originalRequestHash =
       'definition' in request
         ? (request.autoRoute?.requestHash ?? request.autoRequestHash)
@@ -1811,7 +1896,11 @@ export class Coordinator {
       if (!cancelled && previous.payloadHash !== payloadHash) {
         return { runId: null, receipt: conflict(request.commandId, previous.receipt.runId) };
       }
-      return { runId: previous.runId, receipt: previous.receipt };
+      return {
+        runId: previous.runId,
+        receipt: previous.receipt,
+        ...this.forkBranchSession(previous.runId),
+      };
     }
     if (this.storageError) {
       return { runId: null, receipt: unavailable(request.commandId, 'none', this.storageError) };
@@ -1833,7 +1922,9 @@ export class Coordinator {
 
     if (
       (this.restoringFiles ||
-        (request.sessionId && this.restoringScopes.has(this.fileScope(request.sessionId)))) &&
+        (this.restoringScopes.size > 0 &&
+          request.sessionId &&
+          this.restoringScopes.has(this.fileScope(request.sessionId)))) &&
       !recovery &&
       !branch
     )
@@ -1845,6 +1936,12 @@ export class Coordinator {
       });
     const resolved = this.resolveDefinition(request);
     if ('error' in resolved) return refuse(resolved.error);
+    if (withFiles && !bound)
+      return refuse({
+        code: 'CAPABILITY_DENIED',
+        message:
+          'a fork with the files from then starts in the branch conversation its server opens',
+      });
     // A fork takes its request and criteria from the finished run of this session it forks.
     const forkFrom = 'forkFrom' in request ? request.forkFrom : undefined;
     const forkSource = forkFrom ? this.store.getRun(forkFrom.runId) : null;
@@ -1852,6 +1949,7 @@ export class Coordinator {
       if (
         ('input' in request && request.input !== undefined) ||
         request.startFrom !== undefined ||
+        request.conversation !== undefined ||
         request.references?.length
       )
         return refuse({
@@ -1861,7 +1959,7 @@ export class Coordinator {
       if (
         !forkSource ||
         !TERMINAL_RUN_STATUSES.has(forkSource.projection.status) ||
-        (forkSource.sessionId ?? null) !== (request.sessionId ?? null)
+        (forkSource.sessionId ?? null) !== (sent.sessionId ?? null)
       )
         return refuse({
           code: 'TARGET_NOT_FOUND',
@@ -1872,6 +1970,7 @@ export class Coordinator {
         input: forkSource.snapshot.definition.input,
       };
     }
+    const permissionMode = forkSource ? forkSource.snapshot.permissionMode : request.permissionMode;
     const meeting = 'meeting' in request ? request.meeting : undefined;
     let meetingContext: RuntimeCheckpointState | undefined;
     if (meeting) {
@@ -1887,7 +1986,15 @@ export class Coordinator {
         parsed.data.roles.some(
           (role) =>
             needsHarness(role) ||
-            role.allowedWorkTools.some((tool) => tool !== 'write_artifact') ||
+            role.allowedWorkTools.some(
+              (tool) =>
+                tool !== 'write_artifact' &&
+                !(
+                  meeting.participantId !== 'secretary' &&
+                  (tool === 'read_file' || tool === 'list_files') &&
+                  this.files?.meetingReadsAllowed?.(meeting.sessionId)
+                ),
+            ) ||
             role.allowedCollaborationTools.some((tool) => tool !== 'submit_result'),
         )
       )
@@ -1920,8 +2027,12 @@ export class Coordinator {
     // a resumed, branched or meeting context already carries its own history.
     const conversation =
       request.conversation && !recovery && !branch && !meeting
-        ? this.sessionConversation(request.sessionId, request.conversation.throughRunId)
-        : undefined;
+        ? this.sessionConversation(sent.sessionId, request.conversation.throughRunId)
+        : branch && branch.preview.artifactVersionId === null
+          ? this.conversationOf(branch.source)
+          : forkSource && !recovery && !meeting
+            ? this.conversationOf(forkSource)
+            : undefined;
     if (conversation && 'error' in conversation) return refuse(conversation.error);
     const referenced = request.references?.length
       ? this.withReferences(seeded.definition, request.references)
@@ -1994,11 +2105,34 @@ export class Coordinator {
         });
       Object.assign(role, override);
     }
+    if (!this.admitExternalRoles && planned.definition.roles.some((role) => role.externalAgentId))
+      return refuse({
+        code: 'CAPABILITY_DENIED',
+        message: 'External agent admission is unavailable',
+      });
+    const externalAccess = this.admitExternalRoles?.(
+      planned.definition.roles,
+      request.sessionId,
+      request.mode,
+    );
+    if (externalAccess && 'error' in externalAccess) return refuse(externalAccess.error);
     const breakpoints = [...new Set(request.breakpoints ?? [])];
     const breakpointError = this.breakpointError(planned.definition, breakpoints);
     if (breakpointError) return refuse({ code: 'TARGET_NOT_FOUND', message: breakpointError });
+    const start =
+      withFiles && forkSource
+        ? stepStartOf(forkSource.projection, forkFrom?.nodeId, forkRound)
+        : null;
+    if (withFiles && !start?.files)
+      return refuse({
+        code: 'TARGET_NOT_FOUND',
+        forkReason: forkRound && !start ? 'round_start_missing' : 'files_unavailable',
+        message: `run ${forkFrom?.runId} keeps no files from when ${forkFrom?.nodeId} started`,
+      });
     const fork =
-      forkFrom && forkSource ? this.forkCopies(planned, forkSource, forkFrom.nodeId) : null;
+      forkFrom && forkSource
+        ? this.forkCopies(planned, forkSource, forkFrom.nodeId, start ?? undefined, forkRound)
+        : null;
     if (fork && 'error' in fork) return refuse(fork.error);
     const overCaps = limitViolations(planned.definition.limits, this.policy);
     if (overCaps.length > 0) return refuse({ code: 'GRAPH_INVALID', message: overCaps.join('; ') });
@@ -2057,7 +2191,7 @@ export class Coordinator {
         for (const reference of planned.definition.input.images) {
           const image = ImageInput.parse(
             copiedImages.get(reference.imageId) ??
-              (request.sessionId && this.images?.read(request.sessionId, reference)),
+              (sent.sessionId && this.images?.read(sent.sessionId, reference)),
           );
           const { data: _data, ...metadata } = image;
           if (canonicalJson(metadata) !== canonicalJson(reference))
@@ -2140,6 +2274,20 @@ export class Coordinator {
           message: `observer role ${role.id} cannot select skills`,
         });
     }
+    if (sessionHarness && request.mode === 'live') {
+      const outriders = advisorRoleIds(planned.definition);
+      for (const role of planned.definition.roles)
+        if (
+          !role.harness &&
+          !(this.admitExternalRoles && role.externalAgentId) &&
+          !outriders.has(role.id) &&
+          role.allowedWorkTools.some((tool) => SESSION_POLICY_TOOLS.has(tool)) &&
+          ![role.modelProfile, ...upperModelsOf(planned.plan, planned.definition, role.id)].some(
+            (profile) => models[profile]?.workerIsolation,
+          )
+        )
+          role.harness = { ...sessionHarness };
+    }
     for (const role of planned.definition.roles) {
       if (!needsHarness(role)) continue;
       // With no resolver (the browser demo), a mock run treats a skills-only role as having none.
@@ -2152,11 +2300,12 @@ export class Coordinator {
         continue;
       const binding = role.harness ?? ROLE_SKILLS_MINIMAL_BINDING;
       try {
+        const runOverride =
+          request.harnessOverrides?.[role.id] ??
+          pinnedOverride((recovery?.source ?? branch?.source)?.snapshot.harnesses?.[role.id]);
         const snapshot = EffectiveHarnessSnapshot.parse(
           this.harnesses?.resolve(role.harness, planned.definition, role.id, {
-            ...(request.harnessOverrides?.[role.id]
-              ? { runOverride: request.harnessOverrides[role.id] }
-              : {}),
+            ...(runOverride ? { runOverride } : {}),
             ...(request.sessionId ? { sessionId: request.sessionId } : {}),
             ...('evaluation' in request && request.evaluation ? { library: false as const } : {}),
           }),
@@ -2307,6 +2456,7 @@ export class Coordinator {
       artifactVersionIds: copy.texts.map(() => this.ids.next('artifact_version')),
     }));
     const writesFiles =
+      externalAccess?.writer === true ||
       checks !== undefined ||
       definition.roles.some((role) =>
         role.allowedWorkTools.some((tool) =>
@@ -2331,7 +2481,23 @@ export class Coordinator {
           Boolean(harness.projectTools?.checkIds?.length) ||
           harness.allowedTools.includes('codemode'),
       );
+    let trustedCheckFingerprints: string[] = [];
     try {
+      if (permissionMode === 'accept_checks') {
+        const selections = [checks, ...Object.values(harnesses).map((h) => h.projectTools)];
+        trustedCheckFingerprints = [
+          ...new Set(
+            selections.flatMap((s) =>
+              s?.checkIds.length ? (this.files?.trustedCheckFingerprints?.(s) ?? []) : [],
+            ),
+          ),
+        ];
+      }
+      const policySource = recovery?.source ?? branch?.source;
+      if (policySource)
+        trustedCheckFingerprints = trustedCheckFingerprints.filter((fingerprint) =>
+          policySource.snapshot.trustedCheckFingerprints?.includes(fingerprint),
+        );
       this.files?.acquireRun?.(runId, request.sessionId, writesFiles);
     } catch (error) {
       return refuse(
@@ -2344,7 +2510,15 @@ export class Coordinator {
           : { code: 'STORAGE_UNAVAILABLE', message: 'working copy admission failed' },
       );
     }
+    const meetingHandoff =
+      forkSource?.snapshot.meetingHandoff ??
+      (branch && !branch.preview.artifactVersionId
+        ? branch.source.snapshot.meetingHandoff
+        : undefined) ??
+      handoff;
     const snapshot: RunSnapshot = {
+      ...(meetingHandoff ? { meetingHandoff } : {}),
+      ...(trustedCheckFingerprints.length ? { trustedCheckFingerprints } : {}),
       ...(sharedOutriderNodeIds?.length ? { sharedOutriderNodeIds } : {}),
       ...(artifactReviewNodeIds?.length ? { artifactReviewNodeIds } : {}),
       ...(Object.keys(requiredReviewSources).length ? { requiredReviewSources } : {}),
@@ -2384,7 +2558,7 @@ export class Coordinator {
           : null,
       criteriaVersionId: this.ids.next('criteria_version'),
       mode: request.mode,
-      ...(request.permissionMode ? { permissionMode: request.permissionMode } : {}),
+      ...(permissionMode ? { permissionMode } : {}),
       models,
       ...(Object.keys(harnesses).length ? { harnesses } : {}),
       ...(checks ? { checks } : {}),
@@ -2397,7 +2571,10 @@ export class Coordinator {
       runId,
       snapshot,
       // A fork runs from its step; the definition and its own start step stay as they are.
-      plan: forkFrom && fork ? forkPlan(planned.plan, forkFrom.nodeId, fork.reached) : planned.plan,
+      plan:
+        forkFrom && fork
+          ? forkPlan(planned.plan, forkFrom.nodeId, fork.reached, forkRound)
+          : planned.plan,
       projection: emptyProjection(runId),
       stop: { aborted: false },
       activations: new Map(),
@@ -2419,6 +2596,7 @@ export class Coordinator {
       uiNoticeCount: 0,
       inputsByExecution: new Map(),
       startInputs: new Map(),
+      ...(forkRound && start ? { forkRoundStart: start } : {}),
       loopEntries: new Map(),
       stoppedSteps: new Set(),
       stepApprovals: new Map(),
@@ -2450,6 +2628,9 @@ export class Coordinator {
           definitionHash: snapshot.definitionHash,
           inputHash: hashOf(definition.input),
           mode: request.mode,
+          ...(snapshot.trustedCheckFingerprints
+            ? { trustedCheckFingerprints: snapshot.trustedCheckFingerprints }
+            : {}),
           ...(snapshot.permissionMode ? { permissionMode: snapshot.permissionMode } : {}),
           modelProfiles: Object.values(models),
           limits: run.limits,
@@ -2461,16 +2642,23 @@ export class Coordinator {
           ...(forkFrom && carried
             ? {
                 forkedFrom: {
-                  ...forkFrom,
-                  carried: carried.map(({ nodeId, artifactVersionIds }) => ({
+                  runId: forkFrom.runId,
+                  nodeId: forkFrom.nodeId,
+                  ...(forkRound ? { round: forkRound } : {}),
+                  carried: carried.map(({ nodeId, artifactVersionIds, previousRound }) => ({
+                    ...(previousRound ? { previousRound } : {}),
                     nodeId,
                     artifactVersionIds,
                   })),
+                  ...(start?.files
+                    ? { files: { checkpointId: start.files.checkpointId, tree: start.files.tree } }
+                    : {}),
                 },
               }
             : {}),
           ...(snapshot.conversation ? { conversation: snapshot.conversation } : {}),
           ...(snapshot.autoRoute ? { autoRoute: snapshot.autoRoute } : {}),
+          ...(snapshot.meetingHandoff ? { meetingHandoff: snapshot.meetingHandoff } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
           ...(snapshot.resumedFrom ? { resumedFrom: snapshot.resumedFrom } : {}),
           ...(snapshot.branchedFrom ? { branchedFrom: snapshot.branchedFrom } : {}),
@@ -2564,7 +2752,63 @@ export class Coordinator {
       await this.files?.prepareRun?.(runId);
       if (!TERMINAL_RUN_STATUSES.has(run.projection.status)) await this.drive(run);
     });
-    return { runId, receipt };
+    return { runId, receipt, ...this.forkBranchSession(runId) };
+  }
+
+  stepStartFork(
+    raw: CreateRunRequest,
+  ): { files: NonNullable<StepStart['files']> } | { error: CommandError } {
+    const parsed = CreateRunRequest.safeParse(raw);
+    if (!parsed.success) return { error: schemaError(parsed.error) };
+    const request = parsed.data;
+    const fork = request.forkFrom;
+    if (!fork || !('files' in fork) || !request.sessionId)
+      return { error: { code: 'SCHEMA_INVALID', message: 'not a fork with the files from then' } };
+    if (
+      request.input !== undefined ||
+      request.startFrom !== undefined ||
+      request.conversation !== undefined ||
+      request.references?.length
+    )
+      return {
+        error: {
+          code: 'SCHEMA_INVALID',
+          message: 'a fork takes its request from the run it forks',
+        },
+      };
+    const source = this.store.getRun(fork.runId);
+    if (
+      !source ||
+      !TERMINAL_RUN_STATUSES.has(source.projection.status) ||
+      source.sessionId !== request.sessionId
+    )
+      return {
+        error: {
+          code: 'TARGET_NOT_FOUND',
+          message: `no finished run ${fork.runId} in this session`,
+        },
+      };
+    const start = stepStartOf(source.projection, fork.nodeId, fork.round);
+    if (!start?.files)
+      return {
+        error: {
+          code: 'TARGET_NOT_FOUND',
+          forkReason: fork.round && !start ? 'round_start_missing' : 'files_unavailable',
+          message: `run ${fork.runId} keeps no files from when ${fork.nodeId} started`,
+        },
+      };
+    const resolved = this.resolveDefinition(request);
+    if ('error' in resolved) return resolved;
+    const corrals = this.corrals;
+    const planned = planRun(
+      { ...(resolved.definition as CorralDefinition), input: source.snapshot.definition.input },
+      corrals
+        ? { resolveTeam: (id: string, revision: number) => corrals.getDefinition(id, revision) }
+        : {},
+    );
+    if (!planned.ok) return { error: { code: 'GRAPH_INVALID', message: 'the team cannot run' } };
+    const copies = this.forkCopies(planned, source, fork.nodeId, start, fork.round);
+    return 'error' in copies ? copies : { files: start.files };
   }
 
   /**
@@ -2575,8 +2819,10 @@ export class Coordinator {
     planned: Extract<RunPlan, { ok: true }>,
     source: StoredRun,
     nodeId: string,
+    start?: LoopRoundStart,
+    round?: number,
   ):
-    | { carried: { nodeId: string; texts: string[] }[]; reached: Set<string> }
+    | { carried: { nodeId: string; texts: string[]; previousRound?: true }[]; reached: Set<string> }
     | { error: CommandError } {
     if (!source.snapshot.definition.nodes.some((node) => node.id === nodeId))
       return {
@@ -2584,20 +2830,57 @@ export class Coordinator {
       };
     const steps = forkSteps(planned.definition, planned.plan, nodeId);
     if ('error' in steps) return { error: steps.error };
-    const carried: { nodeId: string; texts: string[] }[] = [];
+    const carried: { nodeId: string; texts: string[]; previousRound?: true }[] = [];
     let bytes = 0;
-    for (const [sourceNodeId, required] of carriedSources(
-      planned.definition,
-      planned.plan,
-      steps.reached,
-    )) {
-      const ids = stepResult(source.projection, sourceNodeId);
+    if (round !== undefined) {
+      const loop = planned.plan.loops[nodeId];
+      if (!loop || start?.outsideForkScope)
+        return {
+          error: {
+            code: 'GRAPH_INVALID',
+            message: 'a round fork requires a top-level Loop outside a parallel branch',
+          },
+        };
+      const after =
+        loop.limitPolicy.kind === 'upper_model' || loop.limitPolicy.kind === 'raise_reasoning'
+          ? (start?.escalation?.afterRound ?? 0)
+          : 0;
+      if (loop.maxIterations !== null && round - after > loop.maxIterations)
+        return {
+          error: {
+            code: 'GRAPH_INVALID',
+            message: 'the chosen round exceeds the current Loop limit',
+          },
+        };
+    }
+    const needed = carriedSources(planned.definition, planned.plan, steps.reached);
+    const copies = Array.from(needed, ([nodeId, required]) => {
+      const received = start?.inputs.filter(
+        (input) => input.kind === 'task_output' && input.sourceNodeId === nodeId,
+      );
+      const ids = received?.length
+        ? [...new Set(received.flatMap((input) => input.artifactVersionIds))]
+        : stepResult(source.projection, nodeId);
+      return { nodeId, required, ids, previousRound: false };
+    });
+    const roundVersions = new Map<string, string[]>();
+    for (const input of round !== undefined ? (start?.inputs ?? []) : [])
+      if (
+        input.kind === 'previous_iteration_output' &&
+        input.sourceNodeId &&
+        input.artifactVersionIds.length
+      )
+        roundVersions.set(input.sourceNodeId, input.artifactVersionIds);
+    for (const [nodeId, ids] of roundVersions)
+      copies.push({ nodeId, required: true, ids, previousRound: true });
+    for (const { nodeId: sourceNodeId, required, ids, previousRound } of copies) {
       const texts = ids.map((id) => this.getArtifactText(source.runId, id));
       if (!ids.length || texts.some((text) => text === null)) {
         if (!required) continue;
         return {
           error: {
             code: 'TARGET_NOT_FOUND',
+            forkReason: 'input_unavailable',
             message: `run ${source.runId} keeps no result of ${sourceNodeId}`,
           },
         };
@@ -2610,8 +2893,19 @@ export class Coordinator {
             message: `the copied results are larger than this installation's ${this.policy.maxArtifactBytes} byte artifact cap`,
           },
         };
-      carried.push({ nodeId: sourceNodeId, texts: texts as string[] });
+      carried.push({
+        nodeId: sourceNodeId,
+        texts: texts as string[],
+        ...(previousRound ? { previousRound: true as const } : {}),
+      });
     }
+    if (carried.length > MAX_FORK_SOURCES)
+      return {
+        error: {
+          code: 'LIMIT_REACHED',
+          message: `a fork can copy results from at most ${MAX_FORK_SOURCES} sources`,
+        },
+      };
     return { carried, reached: steps.reached };
   }
 
@@ -2666,9 +2960,102 @@ export class Coordinator {
     return { definition: { ...parsed, input: { ...parsed.input, brief } } };
   }
 
+  private recordedTurns(began: ContinuedConversation): {
+    turns: (ConversationTurn & { artifactVersionId: string | null })[];
+    missing: number;
+  } {
+    const turns: (ConversationTurn & { artifactVersionId: string | null })[] = [];
+    for (const { runId, artifactVersionId } of began.turns) {
+      const run = this.store.getRun(runId);
+      if (!run) continue;
+      const turn = {
+        ...(this.store.getConversationTurn(runId) ?? this.primaryConversationTurn(run)),
+      };
+      turns.push(
+        artifactVersionId === null && turn.answer !== null
+          ? { ...turn, answer: null, answerOmitted: true, artifactVersionId: null }
+          : turn,
+      );
+    }
+    return { turns, missing: began.turns.length - turns.length };
+  }
+
+  private conversationOf(
+    source: StoredRun,
+  ):
+    | { conversation: SessionConversation; provenance: ContinuedConversation }
+    | { error: CommandError }
+    | undefined {
+    const began = source.snapshot.conversation;
+    if (!began) return undefined;
+    const { turns, missing } = this.recordedTurns(began);
+    const conversation: SessionConversation = {
+      turns: turns.map(({ artifactVersionId: _id, ...turn }) => turn),
+      omittedTurns: began.omittedTurns,
+    };
+    const bytes = conversation.turns.reduce(
+      (sum, turn) =>
+        sum +
+        utf8ToBytes(turn.request).length +
+        (turn.answer ? utf8ToBytes(turn.answer).length : 0),
+      0,
+    );
+    if (bytes > this.policy.maxArtifactBytes)
+      return {
+        error: {
+          code: 'CAPABILITY_DENIED',
+          message: `the conversation run ${source.runId} began with is larger than this installation's ${this.policy.maxArtifactBytes} byte artifact cap`,
+        },
+      };
+    if (!missing && hashOf(conversation) === began.contextHash)
+      return { conversation, provenance: began };
+    return {
+      error: {
+        code: 'CAPABILITY_DENIED',
+        message: `the records no longer give back the conversation run ${source.runId} began with`,
+      },
+    };
+  }
+
+  private sessionTurns(
+    sessionId: string,
+    throughRunId: string,
+  ): { turns: (ConversationTurn & { artifactVersionId: string | null })[]; omitted: number } {
+    const read = (runId: string) => {
+      const stored = this.store.getRun(runId);
+      return stored
+        ? { ...stored, projection: this.live.get(runId)?.projection ?? stored.projection }
+        : null;
+    };
+    const order = this.store
+      .listRuns()
+      .filter((summary) => summary.sessionId === sessionId)
+      .map((summary) => summary.runId)
+      .reverse();
+    const began = read(order[0] ?? '')?.snapshot.conversation;
+    const inherited =
+      began && this.store.getRun(began.throughRunId)?.sessionId !== sessionId
+        ? this.recordedTurns(began)
+        : null;
+    const turns = inherited?.turns ?? [];
+    for (const runId of order.slice(0, order.indexOf(throughRunId) + 1)) {
+      const run = read(runId);
+      if (!run || run.snapshot.meeting || !TERMINAL_RUN_STATUSES.has(run.projection.status))
+        continue;
+      turns.push({
+        ...(this.store.getConversationTurn(runId) ?? this.primaryConversationTurn(run)),
+      });
+    }
+    return {
+      turns,
+      omitted: inherited && began ? began.omittedTurns + inherited.missing : 0,
+    };
+  }
+
   /**
    * the session's ended runs through `throughRunId`, in start order, as request/answer
-   * turns read from this Coordinator's records. Older turns give way to the artifact cap.
+   * turns read from this Coordinator's records. A conversation opened by running a request
+   * again begins with the turns that request began with. Older turns give way to the cap.
    */
   private sessionConversation(
     sessionId: string | undefined,
@@ -2691,26 +3078,12 @@ export class Coordinator {
       return notFound(`session ${sessionId} has no run ${throughRunId}`);
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
-    // Both stores list newest first, ties in reverse insertion order.
-    const order = this.store
-      .listRuns()
-      .filter((summary) => summary.sessionId === sessionId)
-      .map((summary) => summary.runId)
-      .reverse();
-    const turns: (ConversationTurn & { artifactVersionId: string | null })[] = [];
-    for (const runId of order.slice(0, order.indexOf(throughRunId) + 1)) {
-      const run = read(runId);
-      if (!run || run.snapshot.meeting || !TERMINAL_RUN_STATUSES.has(run.projection.status))
-        continue;
-      turns.push({
-        ...(this.store.getConversationTurn(runId) ?? this.primaryConversationTurn(run)),
-      });
-    }
+    const { turns, omitted } = this.sessionTurns(sessionId, throughRunId);
     const bytes = (turn: ConversationTurn) =>
       utf8ToBytes(turn.request).length + (turn.answer ? utf8ToBytes(turn.answer).length : 0);
     const cap = this.policy.maxArtifactBytes;
     let total = turns.reduce((sum, turn) => sum + bytes(turn), 0);
-    let omittedTurns = 0;
+    let omittedTurns = omitted;
     while (turns.length && total > cap) {
       const oldest = turns[0]!;
       if (
@@ -3368,8 +3741,31 @@ export class Coordinator {
           'CRITERIA_CHANGE_REQUIRES_NEW_RUN',
           'criteria can change only inside an unfinished Loop',
         );
+      const origin = run.snapshot.meetingHandoff;
+      const prior = Object.values(run.projection.patches).find(
+        (p) => p.kind === 'criteria' && p.after.criteriaVersionId === current,
+      );
+      const priorMap = MeetingHandoffOrigin.shape.criteriaItemMap.safeParse(
+        prior?.after.criteriaItemMap,
+      );
+      const priorLines = prior?.after.criteria;
+      const itemMap = revisedMeetingCriteria(
+        priorMap.success && priorMap.data ? priorMap.data : (origin?.criteriaItemMap ?? []),
+        Array.isArray(priorLines) ? priorLines : run.snapshot.definition.input.criteria,
+        change.criteria,
+        change.meetingItemIds,
+      );
+      if (!itemMap)
+        return refuse(
+          'SCHEMA_INVALID',
+          'Choose distinct meeting items from the base criteria version.',
+        );
       before = { criteriaVersionId: current };
-      after = { criteriaVersionId: this.ids.next('criteria_version'), criteria: change.criteria };
+      after = {
+        criteriaVersionId: this.ids.next('criteria_version'),
+        criteria: change.criteria,
+        ...(origin?.criteriaItemMap ? { criteriaItemMap: itemMap } : {}),
+      };
     }
     const patchId = command.commandId;
     const drafts: EventDraft[] = [
@@ -3652,12 +4048,14 @@ export class Coordinator {
     await this.boundary(run);
     if (advisors.schedule.advisors[nodeId]?.current !== targetExecutionId) return;
     const cursor = state.cursors.get(targetExecutionId) ?? null;
+    const criteria = cursor ? null : this.numberedCriteria(run);
+    const task = cursor ? null : this.reviewTaskInput(run, targetExecutionId);
     const built = buildReviewInput({
       run: run.projection,
       events: this.store.readEvents(run.runId, 0),
       executionId: targetExecutionId,
       cursor,
-      taskInput: cursor ? null : this.reviewTaskInput(run, targetExecutionId),
+      taskInput: criteria ? [criteria.text, ...(task ? [task] : [])].join('\n\n') : task,
       readResponse: (ref) => this.store.getArtifactText(run.runId, ref),
       partialOutputs: readPartialOutputs(this.store, run.runId, run.projection),
       // The longest root first, so a copy inside its project folder keeps its own name.
@@ -3666,6 +4064,8 @@ export class Coordinator {
       ),
     });
     if (built.cursor) state.cursors.set(targetExecutionId, built.cursor);
+    if (criteria && built.text.includes(criteria.text))
+      state.criteriaRead.set(targetExecutionId, criteria.criteriaVersionId);
     // Nothing new to read: no review, and the next one may start.
     if (!built.text) {
       this.stepAdvisors(run, onReviewEnded(advisors.schedule, nodeId));
@@ -3689,6 +4089,30 @@ export class Coordinator {
   }
 
   /** The task a watched execution was given, as its first review reads it. */
+  private numberedCriteria(run: LiveRun): { criteriaVersionId: string; text: string } | null {
+    const criteriaVersionId = run.criteriaVersionId;
+    const lines =
+      criteriaVersionId === run.snapshot.criteriaVersionId
+        ? run.snapshot.definition.input.criteria
+        : Object.values(run.projection.patches).find(
+            (patch) =>
+              patch.kind === 'criteria' && patch.after.criteriaVersionId === criteriaVersionId,
+          )?.after.criteria;
+    if (
+      !Array.isArray(lines) ||
+      !lines.every((line): line is string => typeof line === 'string' && !line.includes('\n'))
+    )
+      return null;
+    return {
+      criteriaVersionId,
+      text: [
+        '## criteria',
+        'Name one as c1, c2, … in advise when an advice is about it.',
+        ...lines.map((line, index) => `c${index + 1}. ${line}`),
+      ].join('\n'),
+    };
+  }
+
   private reviewTaskInput(run: LiveRun, executionId: string): string | null {
     const input = run.startInputs.get(executionId);
     if (!input) return null;
@@ -3937,6 +4361,7 @@ export class Coordinator {
         targetExecutionId: review?.request.targetExecutionId ?? input.executionId,
         severity: proposal.args.severity,
         note: proposal.args.note,
+        ...namedCriterion(proposal.args.criterion),
       },
     });
     return command.success && command.data.type === 'submit_advice'
@@ -4002,6 +4427,11 @@ export class Coordinator {
         targetExecutionId: execution.executionId,
         severity: payload.severity,
       };
+      const read = state.criteriaRead.get(execution.executionId);
+      const criterion =
+        payload.criterionId && read
+          ? { criterion: { criterionId: payload.criterionId, criteriaVersionId: read } }
+          : {};
       const record = (
         drafts: EventDraft[],
         receipt: Omit<Receipt, 'acceptedSeq' | 'relatedEventIds'>,
@@ -4067,7 +4497,13 @@ export class Coordinator {
             {
               type: 'advice.admitted',
               executionId: observer.executionId,
-              payload: { ...base, adviceId, delivery: 'preserve', note: payload.note },
+              payload: {
+                ...base,
+                ...criterion,
+                adviceId,
+                delivery: 'preserve',
+                note: payload.note,
+              },
             },
           ],
           {
@@ -4097,7 +4533,7 @@ export class Coordinator {
           {
             type: 'advice.admitted',
             executionId: observer.executionId,
-            payload: { ...base, adviceId, delivery, directiveId },
+            payload: { ...base, ...criterion, adviceId, delivery, directiveId },
           },
         ],
         {
@@ -4114,7 +4550,11 @@ export class Coordinator {
         directiveId,
         text: payload.note,
         origin: 'advice',
-        advice: { severity: payload.severity, from: this.advisorName(run, observer.executionId) },
+        advice: {
+          severity: payload.severity,
+          from: this.advisorName(run, observer.executionId),
+          ...(criterion.criterion ? { criterionId: criterion.criterion.criterionId } : {}),
+        },
       };
       if (delivery === 'interrupt' && handle?.interrupt && execution.status === 'active')
         handle.interrupt(directive);
@@ -4649,7 +5089,18 @@ export class Coordinator {
       if (hashOf(replay) !== previous.payloadHash)
         return { runId: null, receipt: conflict(commandId, previous.receipt.runId) };
     }
-    return previous ? { runId: previous.runId, receipt: previous.receipt } : null;
+    return previous
+      ? {
+          runId: previous.runId,
+          receipt: previous.receipt,
+          ...this.forkBranchSession(previous.runId),
+        }
+      : null;
+  }
+
+  private forkBranchSession(runId: string | null): { sessionId?: string } {
+    const run = runId ? this.store.getRun(runId) : null;
+    return run?.sessionId && run.projection.forkedFrom?.files ? { sessionId: run.sessionId } : {};
   }
 
   getReceipt(runId: string, commandId: string): Receipt | null {
@@ -4771,7 +5222,8 @@ export class Coordinator {
             );
           })
         : null;
-      const superseded = !!latest && latest.runId !== run.runId;
+      const branched = this.store.hasForkBranch?.(run.runId) === true;
+      const superseded = !branched && !!latest && latest.runId !== run.runId;
       // Step results stay so the run can be forked, until a later run of its session succeeds.
       const later = summaries.slice(
         0,
@@ -4781,11 +5233,12 @@ export class Coordinator {
         ),
       );
       const stepsSuperseded =
-        !!run.snapshot.meeting ||
-        (!!run.sessionId &&
-          later.some(
-            (summary) => summary.sessionId === run.sessionId && summary.status === 'succeeded',
-          ));
+        !branched &&
+        (!!run.snapshot.meeting ||
+          (!!run.sessionId &&
+            later.some(
+              (summary) => summary.sessionId === run.sessionId && summary.status === 'succeeded',
+            )));
       const retained = [
         ...new Set([
           ...(superseded ? [] : (run.projection.output?.artifactVersionIds ?? [])),
@@ -5347,12 +5800,31 @@ export class Coordinator {
           stopped();
           register();
         }
+        const outsideForkScope = 'error' in forkSteps(run.snapshot.definition, run.plan, loopId);
+        let files: StepStart['files'] = null;
+        if (this.files?.captureStepStart && this.files.available(run.runId)) {
+          files = await this.stepStartFiles(run);
+          await this.boundary(run);
+          stopped();
+        }
         if (run.pendingCriteriaVersionId) {
           run.criteriaVersionId = run.pendingCriteriaVersionId;
           run.pendingCriteriaVersionId = null;
         }
         const iterationId = this.ids.next('iteration');
-        if (no === 1) run.loopEntries.set(loopId, { previousWork: null });
+        const seed =
+          loopId === run.plan.entryNodeId && run.plan.entryRound === no
+            ? run.forkRoundStart
+            : undefined;
+        const entry = run.loopEntries.get(loopId) ?? { previousWork: seed?.previousWork ?? null };
+        run.loopEntries.set(loopId, entry);
+        const inherited =
+          loop.limitPolicy.kind === 'upper_model' || loop.limitPolicy.kind === 'raise_reasoning'
+            ? seed?.escalation
+            : undefined;
+        const raised = entry.escalation ?? inherited;
+        const inputs = this.carriedInto(run, loopId, no);
+
         this.commit(run, [
           {
             type: 'loop.iteration_started',
@@ -5361,8 +5833,16 @@ export class Coordinator {
               iterationId,
               parentIterationId: this.openRoundOf(run, loopId),
               no,
-              // What the previous round of this entry hands to this one, fixed now.
-              pinnedCarryInputs: no === 1 ? [] : this.carriedInto(run, loopId),
+              pinnedCarryInputs: inputs.flatMap((input) => input.artifactVersionIds),
+              start: {
+                files,
+                inputs,
+                ...(outsideForkScope ? { outsideForkScope: true as const } : {}),
+                ...(entry.previousWork ? { previousWork: entry.previousWork } : {}),
+                ...(raised
+                  ? { escalation: { afterRound: raised.afterRound, reason: raised.reason } }
+                  : {}),
+              },
               criteriaVersionId: run.criteriaVersionId,
             },
           },
@@ -5383,6 +5863,7 @@ export class Coordinator {
             })),
           );
         run.rounds.set(loopId, { no, iterationId });
+        if (inherited) this.escalate(run, loopId, inherited.reason, inherited.afterRound);
       },
       joined: async (joinId, _iteration, stopped, loops) => {
         const join = run.plan.steps[joinId];
@@ -5875,6 +6356,13 @@ export class Coordinator {
     const node = run.snapshot.definition.nodes.find((n) => n.id === nodeId);
     const retries =
       node?.type === 'agent' && node.invocation !== 'observer' ? (node.retry?.maxAttempts ?? 0) : 0;
+    const records = this.recordsStart(run, nodeId, iterationId);
+    let startFiles: StepStart['files'] = null;
+    if (records && this.files?.captureStepStart && this.files.available(run.runId)) {
+      startFiles = await this.stepStartFiles(run);
+      await this.boundary(run);
+      if (request.dropped()) return stopped;
+    }
     let prepared = this.prepareExecution(run, {
       nodeId,
       iterationId,
@@ -5882,6 +6370,7 @@ export class Coordinator {
       depth: 0,
       assignment: { kind: 'scheduled' },
       given: this.stepErrorFor(run, nodeId, iterationId),
+      ...(records ? { startFiles } : {}),
     });
     for (;;) {
       this.commit(run, prepared.drafts);
@@ -5915,6 +6404,44 @@ export class Coordinator {
         ],
       });
     }
+  }
+
+  private recordsStart(run: LiveRun, nodeId: string, iterationId: string | null): boolean {
+    const node = run.snapshot.definition.nodes.find((n) => n.id === nodeId);
+    return (
+      iterationId === null &&
+      node?.type === 'agent' &&
+      node.invocation === 'scheduled' &&
+      run.plan.steps[nodeId]?.kind === 'agent' &&
+      !('error' in forkSteps(run.snapshot.definition, run.plan, nodeId))
+    );
+  }
+
+  private stepStartFiles(run: LiveRun): Promise<StepStart['files']> {
+    const capture = this.files?.captureStepStart;
+    const checkpointId = `step_${this.ids.next('context_snapshot')}`;
+    return new Promise((resolve) => {
+      let done = false;
+      const settle = (files: StepStart['files']) => {
+        if (done) return;
+        done = true;
+        stopTimer();
+        run.boundaryWaiters.delete(onCancel);
+        resolve(files);
+      };
+      const onCancel = () => {
+        if (run.stop.aborted) settle(null);
+        else
+          void Promise.resolve().then(() => {
+            if (!done) run.boundaryWaiters.add(onCancel);
+          });
+      };
+      const stopTimer = this.timers.after(5_000, () => settle(null));
+      run.boundaryWaiters.add(onCancel);
+      Promise.resolve()
+        .then(() => capture?.call(this.files, run.runId, checkpointId) ?? null)
+        .then(settle, () => settle(null));
+    });
   }
 
   /**
@@ -6032,6 +6559,11 @@ export class Coordinator {
           requiredSources.add(source);
       }
     }
+    const perBinding = spec.inputs
+      ? []
+      : (item ? [{ kind: 'run_input' as const, name: 'criteria' }] : bindings).map((binding) =>
+          this.resolveInputs(run, spec.nodeId, [binding], spec.iterationId, requiredSources),
+        );
     const input: AgentStartInput = {
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
       ...(conversation ? { conversation } : {}),
@@ -6096,13 +6628,7 @@ export class Coordinator {
           text: `Image ${image.name} · ${image.mime} · ${image.width}x${image.height} · SHA-256 ${image.sha256}`,
         })),
         ...spec.given,
-        ...this.resolveInputs(
-          run,
-          spec.nodeId,
-          item ? [{ kind: 'run_input', name: 'criteria' }] : bindings,
-          spec.iterationId,
-          requiredSources,
-        ),
+        ...perBinding.flat(),
       ],
     };
     if (requiredSources.size) {
@@ -6213,6 +6739,7 @@ export class Coordinator {
           roleId: role.id,
           contract: role.outputContract,
           dependsOnTaskIds: [],
+          ...(spec.label ? { label: spec.label } : {}),
         },
       },
       {
@@ -6233,6 +6760,14 @@ export class Coordinator {
           configRevision: patch?.revision ?? run.projection.controlRevision,
           criteriaVersionId: run.criteriaVersionId,
           ...(spec.assignment.kind === 'advisor' ? { advisor: true as const } : {}),
+          ...(spec.startFiles !== undefined
+            ? {
+                start: {
+                  inputs: receivedInputs(bindings, item ? [] : perBinding),
+                  files: spec.startFiles,
+                },
+              }
+            : {}),
         },
       },
       {
@@ -6387,8 +6922,13 @@ export class Coordinator {
         );
         versions = requiredSources?.has(source) ? submitted : submitted.slice(0, 1);
       } else if (binding.kind === 'previous_iteration_output') {
-        const previous = this.carriedFrom(run, readerNodeId, source, iterationId);
-        if (previous)
+        const owner = this.carryRound(run, readerNodeId, source, iterationId);
+        const record = owner ? run.projection.iterations[owner]?.start : undefined;
+        const previous = owner ? this.previousRound(run, owner) : null;
+        if (record)
+          versions =
+            record.inputs.find((input) => input.sourceNodeId === source)?.artifactVersionIds ?? [];
+        else if (previous)
           versions = this.submittedOutputOf(run, source, (round) =>
             this.inRound(run, round, previous),
           ).slice(0, 1);
@@ -6413,14 +6953,7 @@ export class Coordinator {
     return rounds[rounds.indexOf(iterationId) - 1] ?? null;
   }
 
-  /**
-   * The round a reader in round `iterationId` reads `source`'s previous_iteration_output from
-   * (technical-design §9.2): the round before, in the same entry, of the innermost Loop the two
-   * share. The one exception: on a required review gate's first round, the producer the gate
-   * wraps reads its own result from the round before of the Loop around the gate. Null on that
-   * Loop's first round, and when the two share no Loop.
-   */
-  private carriedFrom(
+  private carryRound(
     run: LiveRun,
     readerNodeId: string,
     source: string,
@@ -6441,7 +6974,7 @@ export class Coordinator {
     ) {
       round = iterations[round]?.parentIterationId ?? null;
     }
-    return round ? this.previousRound(run, round) : null;
+    return round;
   }
 
   /**
@@ -6603,9 +7136,9 @@ export class Coordinator {
     );
     for (const effect of Object.values(run.projection.effects)) {
       if (effect.scope !== input.executionId || effect.status !== 'admitted') continue;
-      // An open judgment call, or a simulated request nothing received, was closed when the
-      // execution ended: Corral's stop, with no claim about the remote.
-      if (effect.kind === 'decision' || (effect.kind === 'model_request' && settlement.simulated)) {
+      // A simulated request nothing received was closed when the execution ended: Corral's
+      // stop, with no claim about the remote.
+      if (effect.kind === 'model_request' && settlement.simulated) {
         drafts.push({
           type: 'effect.settled',
           executionId: input.executionId,
@@ -7751,7 +8284,7 @@ export class Coordinator {
     if (!loop) throw new Error(`plan has no Loop ${loopId}`);
     // Stall detection compares every round with the one before, the cap round included.
     const stalled = this.stalledRound(run, loopId);
-    const since = this.escalationOf(run, loopId)?.no ?? 0;
+    const since = run.loopEntries.get(loopId)?.escalation?.afterRound ?? 0;
     const stop: LoopStop | null =
       loop.maxIterations !== null && no - since >= loop.maxIterations
         ? 'cap_reached'
@@ -7775,26 +8308,6 @@ export class Coordinator {
   }
 
   /**
-   * The escalation of a Loop's current entry, with the round it ended: none before its policy
-   * applied, and none once the Loop is left, so a new entry starts from the definition.
-   */
-  private escalationOf(
-    run: LiveRun,
-    loopId: string,
-  ): (LoopEscalationView & { no: number }) | undefined {
-    if (!run.rounds.has(loopId)) return undefined;
-    const { projection } = run;
-    const ids = projection.loopIterations[loopId] ?? [];
-    const first = ids.findLastIndex((id) => projection.iterations[id]?.no === 1);
-    const entry = new Set(first < 0 ? [] : ids.slice(first));
-    const found = (projection.loopEscalations?.[loopId] ?? []).findLast((e) =>
-      entry.has(e.iterationId),
-    );
-    const no = found ? projection.iterations[found.iterationId]?.no : undefined;
-    return found && no !== undefined ? { ...found, no } : undefined;
-  }
-
-  /**
    * What the open Loops around an Agent raised for it: per item, the innermost open Loop's raise
    * wins. That is also the latest, since an outer Loop raises only once its inner Loops are left.
    */
@@ -7811,11 +8324,11 @@ export class Coordinator {
         if (box === outer) return true;
       return false;
     };
-    let model: LoopEscalationView | undefined;
-    let reasoning: LoopEscalationView | undefined;
+    let model: EventPayload<'loop.escalated'> | undefined;
+    let reasoning: EventPayload<'loop.escalated'> | undefined;
     for (const [loopId, loop] of Object.entries(run.plan.loops)) {
       if (!loop.agents.includes(nodeId)) continue;
-      const escalation = this.escalationOf(run, loopId);
+      const escalation = run.loopEntries.get(loopId)?.escalation;
       if (!escalation?.nodeIds.includes(nodeId)) continue;
       const held = escalation.policy === 'upper_model' ? model : reasoning;
       if (held && !within(loopId, held.loopNodeId)) continue;
@@ -7866,13 +8379,14 @@ export class Coordinator {
    * Applies a Loop's `raise_reasoning` or `upper_model` policy for the rest of this entry: true
    * when it changed an Agent and recorded `loop.escalated`. A person's patched item stays.
    */
-  private escalate(run: LiveRun, loopId: string, reason: LoopStop): boolean {
+  private escalate(run: LiveRun, loopId: string, reason: LoopStop, afterRound?: number): boolean {
     const loop = run.plan.loops[loopId];
     const iterationId = run.rounds.get(loopId)?.iterationId;
     const policy = loop?.limitPolicy;
     if (!loop || !iterationId || !policy) return false;
     if (policy.kind !== 'raise_reasoning' && policy.kind !== 'upper_model') return false;
-    if (this.escalationOf(run, loopId)) return false;
+    const entry = run.loopEntries.get(loopId);
+    if (!entry || entry.escalation) return false;
     const { definition } = run.snapshot;
     const nodeIds: string[] = [];
     const levels: Record<string, ReasoningLevel> = {};
@@ -7898,16 +8412,22 @@ export class Coordinator {
       nodeIds.push(nodeId);
     }
     if (!nodeIds.length) return false;
-    const head = { loopNodeId: loopId, iterationId, reason, nodeIds };
-    this.commit(run, [
-      {
-        type: 'loop.escalated',
-        payload:
-          policy.kind === 'raise_reasoning'
-            ? { ...head, policy: 'raise_reasoning', levels }
-            : { ...head, policy: 'upper_model', modelProfile: policy.modelProfile },
-      },
-    ]);
+    const head = {
+      loopNodeId: loopId,
+      iterationId,
+      reason,
+      nodeIds,
+      ...(afterRound ? { afterRound } : {}),
+    };
+    const payload: EventPayload<'loop.escalated'> =
+      policy.kind === 'raise_reasoning'
+        ? { ...head, policy: 'raise_reasoning', levels }
+        : { ...head, policy: 'upper_model', modelProfile: policy.modelProfile };
+    this.commit(run, [{ type: 'loop.escalated', payload }]);
+    entry.escalation = {
+      ...payload,
+      afterRound: afterRound ?? run.projection.iterations[iterationId]!.no,
+    };
     return true;
   }
 
@@ -8146,26 +8666,43 @@ export class Coordinator {
    * binding whose value this Loop's round before carries, on its members and on the steps of the
    * boxes inside it, the version it delivers, in plan order.
    */
-  private carriedInto(run: LiveRun, loopId: string): string[] {
+  private carriedInto(run: LiveRun, loopId: string, no: number): StepStart['inputs'] {
     const previous =
       run.rounds.get(loopId)?.iterationId ?? run.projection.loopIterations[loopId]?.at(-1);
-    if (!previous) return [];
+    const fork = run.projection.forkedFrom;
+    const seed = fork?.nodeId === loopId && fork.round === no && !previous ? fork.carried : [];
     const definition = run.snapshot.definition;
     const within = (members: string[]): string[] =>
       members.flatMap((id) => [id, ...within(run.plan.boxes[id]?.members ?? [])]);
     return within(run.plan.loops[loopId]?.members ?? []).flatMap((readerId) => {
       const node = definition.nodes.find((n) => n.id === readerId);
       const bindings = (node && 'inputBindings' in node ? node.inputBindings : undefined) ?? [];
-      return bindings.flatMap((b) =>
-        b.kind === 'previous_iteration_output' &&
-        b.sourceNodeId &&
-        this.carriedBy(run, readerId, b.sourceNodeId).includes(loopId)
-          ? // The binding delivers the first submitted version (resolveInputs).
-            this.submittedOutputOf(run, b.sourceNodeId, (round) =>
-              this.inRound(run, round, previous),
-            ).slice(0, 1)
-          : [],
-      );
+      return bindings.flatMap((binding) => {
+        const source = binding.sourceNodeId;
+        if (
+          binding.kind !== 'previous_iteration_output' ||
+          !source ||
+          !this.carriedBy(run, readerId, source).includes(loopId)
+        )
+          return [];
+        let versions: string[] = [];
+        if (no > 1 && previous)
+          versions = this.submittedOutputOf(run, source, (round) =>
+            this.inRound(run, round, previous),
+          ).slice(0, 1);
+        else if (no > 1)
+          versions =
+            seed.find((copy) => copy.previousRound && copy.nodeId === source)?.artifactVersionIds ??
+            [];
+        return [
+          {
+            name: binding.name,
+            kind: binding.kind,
+            sourceNodeId: source,
+            artifactVersionIds: versions,
+          },
+        ];
+      });
     });
   }
 
@@ -8768,11 +9305,6 @@ export class Coordinator {
   ): AgentHost & { submitFinalAnswer(settlement: AgentSettlement): Promise<void> } {
     const { executionId, harness } = input;
     const agent: Actor = { kind: 'agent', id: executionId };
-    // The settled route of the last request, for an explicit transport retry of it only.
-    let lastRoute: { modelCallId: string; stored: StoredRoute } | null = null;
-    // `current` says whether the settings it was prepared under still hold.
-    let pendingShadow: { modelCallId: string; shadow: Shadow; current: () => boolean } | null =
-      null;
     let lastCall: { modelCallId: string; contextSnapshotId: string; effectId: string } | null =
       null;
     let partialWriter: PartialOutputWriter | undefined;
@@ -8990,7 +9522,11 @@ export class Coordinator {
     const permissionDescriptor = (name: string) =>
       descriptors.get(name) ??
       advisorStyle?.tools.find((tool) => tool.name === name && tool.source === 'corral');
-    const permissionDecision = (proposal: ToolProposal) => {
+    const modeLease = (name: string) =>
+      run.snapshot.permissionMode === 'accept_checks' && acceptsOwnedTool(name)
+        ? this.files?.ownedWorktree?.(run.runId)
+        : null;
+    const permissionDecision = (proposal: ToolProposal, lease = modeLease(proposal.name)) => {
       const descriptor = permissionDescriptor(proposal.name);
       const decision = toolPermission(
         permissionPolicies,
@@ -8998,6 +9534,7 @@ export class Coordinator {
         descriptor ? hashOf(descriptor) : undefined,
         run.snapshot.permissionMode,
         descriptor,
+        lease ? 'owned_worktree' : undefined,
       );
       return advisor && decision === 'ask' ? 'deny' : decision;
     };
@@ -9273,14 +9810,19 @@ export class Coordinator {
         );
       if (refusal)
         return { ok: false, toolCallId, error: { code: refusal.code, message: refusal.message } };
-      const permission = permissionDecision(call.proposal);
+      const lease = modeLease(call.proposal.name);
+      const permission = permissionDecision(call.proposal, lease);
       if (permission === 'deny')
         return {
           ok: false,
           toolCallId,
           error: { code: 'CAPABILITY_DENIED', message: 'tool permission denied' },
         };
-      if (permission === 'ask' && call.proposal.name !== 'run_command') {
+      const askCheckPlan =
+        permission === 'ask' &&
+        call.proposal.name === 'run_check' &&
+        run.snapshot.permissionMode === 'accept_checks';
+      if (permission === 'ask' && call.proposal.name !== 'run_command' && !askCheckPlan) {
         call.claimed = true;
         if (!(await permissionApproval(toolCallId, call.proposal)))
           return {
@@ -9326,6 +9868,7 @@ export class Coordinator {
         outcome: EventPayload<'effect.settled'>['outcome'] = error ? 'failed' : 'succeeded',
         progressHash?: string,
         errorCode?: CommandError['code'],
+        meetingReadPath?: string,
       ): EventDraft[] =>
         run.projection.effects[effectId] && run.projection.effects[effectId]?.status !== 'admitted'
           ? []
@@ -9338,6 +9881,7 @@ export class Coordinator {
                   toolCallId,
                   resultRef,
                   error,
+                  ...(meetingReadPath ? { meetingReadPath } : {}),
                   ...(progressHash ? { progressHash } : {}),
                   ...(errorCode ? { errorCode } : {}),
                 },
@@ -9349,6 +9893,8 @@ export class Coordinator {
               },
             ];
       const tool: ToolFrame = {
+        askCheckPlan,
+        ...(lease && permission === 'allow' ? { modeLease: lease } : {}),
         opening,
         closing,
         toolCallId,
@@ -9496,6 +10042,26 @@ export class Coordinator {
       return outcome;
     };
     const host: AgentHost & { submitFinalAnswer(settlement: AgentSettlement): Promise<void> } = {
+      reportExternalTurn: (usage) => {
+        if (!run.projection.usage[executionId]) requireOwned();
+        if (run.projection.executions[executionId]?.attemptNo !== input.attemptNo)
+          throw new Error('ACP attempt changed');
+        const payload = {
+          ...usage,
+          usageId: executionId,
+          kind: 'external_acp' as const,
+          profileId: input.modelProfile,
+          attemptNo: input.attemptNo,
+          costMicros: null,
+          unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'] as [
+            'model_request_payload',
+            'provider_cost',
+            'per_call_permits',
+          ],
+        };
+        if (usageRecordChanges(run.projection.usage, payload))
+          this.commit(run, [{ type: 'usage.recorded', executionId, payload }]);
+      },
       ...(harness
         ? {
             requestExtensionUi: (
@@ -10098,125 +10664,10 @@ export class Coordinator {
           )
             throw new Error('CONTEXT_STALE');
           const preparationId = this.ids.next('preparation');
-          // Parent questions are fixed before the judgment: the request carries exactly the
-          // ones the worker's context lacks, and the judgment reads all of them.
           const questions = this.parentQuestions(run, input);
-          const readable = this.readable(run, input);
-          const present = new Set(preparation?.snapshot?.presentQuestionIds ?? []);
+          const present = new Set(preparation?.presentQuestionIds ?? []);
           const appended = questions.filter((question) => !present.has(question.questionId));
-          const queuedIds = () =>
-            run.projection.directiveOrder.filter((id) => {
-              const directive = run.projection.directives[id];
-              return directive?.targetExecutionId === executionId && directive.status === 'queued';
-            });
-          const routingSettings = () => {
-            if (run.snapshot.mode !== 'live' || !this.effortRouting) return ROUTING_OFF;
-            const parsed = EffortRoutingSettings.safeParse(this.effortRouting.settings());
-            return parsed.success ? parsed.data : ROUTING_OFF;
-          };
-          const fingerprint = () =>
-            hashOf({
-              directives: queuedIds(),
-              artifacts: run.projection.artifactReads[executionId] ?? [],
-              revision: run.projection.executions[executionId]?.configRevision,
-              descriptors: [...descriptors.values()],
-              parentQuestions: this.parentQuestions(run, input),
-              settings: routingRevision(routingSettings()),
-            });
-          const settings = routingSettings();
-          // Only a request that waits for an engine can go stale while it waits.
-          const judged =
-            input.role.reasoning?.mode === 'auto' &&
-            record?.purpose !== 'compaction' &&
-            settings.mode === 'manual' &&
-            settings.application !== 'shadow';
-          const preparedAt = judged ? fingerprint() : '';
-          // Any automatic request depends on the settings, also one that waited only for a slot.
-          const routed = input.role.reasoning?.mode === 'auto' && record?.purpose !== 'compaction';
-          const settingsAt = routingRevision(settings);
-          const settingsHold = () => routingRevision(routingSettings()) === settingsAt;
-          const listeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
-          run.cancelListeners.set(executionId, listeners);
-          const cancellation: DecisionCancellation = {
-            get aborted() {
-              try {
-                requireOwned();
-                return false;
-              } catch {
-                return true;
-              }
-            },
-            onCancel(fn) {
-              listeners.add(fn);
-              if (this.aborted) fn();
-              return () => listeners.delete(fn);
-            },
-          };
-          const effortRouting = this.effortRouting;
-          const planned = prepareReasoning({
-            preparationId,
-            policy: input.role.reasoning,
-            compaction: record?.purpose === 'compaction',
-            model: input.model,
-            settings,
-            backend: (engine) =>
-              this.recordedEngine(
-                run,
-                executionId,
-                input.attemptNo,
-                effortRouting?.backend(engine) ?? null,
-              ),
-            snapshot: callSnapshot(preparation?.snapshot, {
-              directives: (record?.directiveIds ?? queuedIds()).map((directiveId) => {
-                const directive = run.projection.directives[directiveId];
-                return { directiveId, text: directive ? deliveredText(directive) : '' };
-              }),
-              questions,
-              // What this request may not read stays null: the judgment then falls back.
-              attachments: questions.flatMap((question) =>
-                question.artifactRefs.map((artifactVersionId) => ({
-                  questionId: question.questionId,
-                  artifactVersionId,
-                  text: readable.has(artifactVersionId)
-                    ? this.store.getArtifactText(run.runId, artifactVersionId)
-                    : null,
-                })),
-              ),
-            }),
-            contextHash: record?.contextHash ?? null,
-            retryOf:
-              preparation?.retryOfModelCallId &&
-              lastRoute?.modelCallId === preparation.retryOfModelCallId
-                ? lastRoute.stored
-                : null,
-            routeId: () => this.ids.next('route'),
-            clock: this.clock,
-            timers: this.timers,
-            cancellation,
-          });
-          const awaited = judged && planned instanceof Promise;
-          let prepared: Awaited<typeof planned>;
-          if (planned instanceof Promise) {
-            run.boundaries.add(executionId);
-            try {
-              prepared = await planned;
-            } finally {
-              run.boundaries.delete(executionId);
-            }
-          } else prepared = planned;
-          if (prepared.kind === 'cancelled') {
-            requireActive();
-            throw new Error('request cancelled');
-          }
-          if (awaited) {
-            const paused = !WORKING.has(run.projection.status);
-            do {
-              await this.boundary(run, executionId);
-            } while (!WORKING.has(run.projection.status));
-            requireActive();
-            if (paused || fingerprint() !== preparedAt) throw new Error('REASONING_STALE');
-          }
-          const reasoning = prepared.resolution;
+          const reasoning = fixedReasoning(input.role.reasoning, preparationId);
           // Wait for a model slot; a waiting execution is not in a request and holds none.
           const queuedAt = this.clock.monotonicMs();
           await this.acquireModelSlot(run, input);
@@ -10226,8 +10677,6 @@ export class Coordinator {
               await this.boundary(run, executionId);
             } while (!WORKING.has(run.projection.status));
             requireActive();
-            if ((awaited && fingerprint() !== preparedAt) || (routed && !settingsHold()))
-              throw new Error('REASONING_STALE');
             if (
               protectedContextIssued &&
               record?.sections.find((section) => section.name === 'corral_state')?.hash !==
@@ -10313,19 +10762,6 @@ export class Coordinator {
             },
           ]);
           lastCall = { modelCallId, contextSnapshotId, effectId };
-          lastRoute = prepared.stored ? { modelCallId, stored: prepared.stored } : null;
-          pendingShadow = prepared.shadow
-            ? { modelCallId, shadow: prepared.shadow, current: settingsHold }
-            : null;
-          const routeId = reasoning?.route?.routeId;
-          if (prepared.settled && routeId)
-            void prepared.settled.then((facts) =>
-              this.recordRouting(run, executionId, {
-                type: 'reasoning.settled',
-                executionId,
-                payload: { executionId, routeId, ...facts },
-              }),
-            );
           this.modelTransports.set(modelCallId, { run, input, observe: host.observe, queueWaitMs });
           return {
             modelCallId,
@@ -10381,65 +10817,6 @@ export class Coordinator {
             payload: { effectId: lastCall.effectId, providerRequestId: null },
           });
         if (drafts.length) this.commit(run, drafts);
-        // Shadow judges only after the baseline request went out, and never changes it.
-        // Settings changed since the preparation (Off, another engine, a withdrawn consent) start
-        // no observation, and an observation that answers after such a change is dropped.
-        if (pendingShadow?.modelCallId === modelCallId && !pendingShadow.current())
-          pendingShadow = null;
-        if (pendingShadow?.modelCallId === modelCallId) {
-          const { shadow, current } = pendingShadow;
-          pendingShadow = null;
-          const listeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
-          run.cancelListeners.set(executionId, listeners);
-          const scope: DecisionCancellation = {
-            get aborted() {
-              try {
-                requireOwned();
-                return false;
-              } catch {
-                return true;
-              }
-            },
-            onCancel(fn) {
-              listeners.add(fn);
-              if (this.aborted) fn();
-              return () => listeners.delete(fn);
-            },
-          };
-          void shadow.observe(scope).then((outcome) => {
-            if (!current()) return;
-            this.recordRouting(run, executionId, {
-              type: 'reasoning.observed',
-              executionId,
-              payload: {
-                executionId,
-                routeId: shadow.routeId,
-                modelCallId,
-                baseline: shadow.baseline,
-                selected: outcome.kind === 'selected' ? outcome.effort : null,
-                skipped: outcome.kind === 'cancelled' ? 'cancelled' : outcome.reason,
-                ...(outcome.insufficient ? { insufficient: outcome.insufficient } : {}),
-                probabilities: outcome.probabilities,
-                probabilityMeaning: outcome.probabilityMeaning,
-                engineIdentity: outcome.engineIdentity,
-                frame: outcome.frame,
-                timing: {
-                  packMs: outcome.timing.packMs,
-                  countMs: outcome.timing.countMs,
-                  engineMs: outcome.timing.engineMs,
-                },
-              },
-            });
-            if (outcome.settled)
-              void outcome.settled.then((facts) =>
-                this.recordRouting(run, executionId, {
-                  type: 'reasoning.settled',
-                  executionId,
-                  payload: { executionId, routeId: shadow.routeId, ...facts },
-                }),
-              );
-          });
-        }
       },
 
       observe: async (observation: AgentObservation) => {
@@ -10578,10 +10955,15 @@ export class Coordinator {
           run.cancelRequested.has(executionId) ||
           TERMINAL_RUN_STATUSES.has(run.projection.status) ||
           run.projection.tasks[input.taskId]?.status === 'completed' ||
-          // A meeting answer comes before any tool; a final-reply role may use tools first.
-          (!finalReply &&
+          (run.snapshot.meeting &&
             Object.values(run.projection.toolCalls).some(
-              (tool) => tool.executionId === executionId,
+              (tool) =>
+                tool.executionId === executionId &&
+                !(
+                  (tool.name === 'read_file' || tool.name === 'list_files') &&
+                  tool.phase === 'finished' &&
+                  input.role.allowedWorkTools.includes(tool.name)
+                ),
             ))
         )
           return;
@@ -10836,7 +11218,8 @@ export class Coordinator {
   private previousRoundOutput(run: LiveRun, input: AgentStartInput) {
     if (input.item) return null;
     const iterationId = run.projection.executions[input.executionId]?.iterationId ?? null;
-    const previous = this.carriedFrom(run, input.nodeId, input.nodeId, iterationId);
+    const owner = this.carryRound(run, input.nodeId, input.nodeId, iterationId);
+    const previous = owner ? this.previousRound(run, owner) : null;
     if (!previous) return null;
     const authors = new Set(
       Object.values(run.projection.executions)
@@ -10861,7 +11244,7 @@ export class Coordinator {
     recheck: (proposal: ToolProposal, batchId?: string) => Refusal | null,
   ): Promise<ToolOutcome> {
     if (proposal.args.mode === 'items') return this.spawnItems(run, input, proposal, tool, recheck);
-    const tasks = proposal.args.tasks as { targetNodeId: string; brief: string }[];
+    const tasks = proposal.args.tasks as { targetNodeId: string; brief: string; title?: string }[];
     const children = tasks.map((task) =>
       this.prepareExecution(run, {
         nodeId: task.targetNodeId,
@@ -10869,6 +11252,7 @@ export class Coordinator {
         parentExecutionId: input.executionId,
         depth: input.depth + 1,
         assignment: { kind: 'delegated', brief: task.brief, parentExecutionId: input.executionId },
+        ...taskLabel(task.title),
         given: [{ name: 'task', kind: 'run_input', artifactVersionId: null, text: task.brief }],
       }),
     );
@@ -11041,6 +11425,7 @@ export class Coordinator {
               brief: task.brief,
               parentExecutionId: input.executionId,
             },
+            ...taskLabel(task.title),
             item: { batchId: batch.batchId, index: batch.next + 1, total: batch.tasks.length },
             given: [{ name: 'task', kind: 'run_input', artifactVersionId: null, text: task.brief }],
           });
@@ -11187,95 +11572,6 @@ export class Coordinator {
     )
       return undefined;
     return parent;
-  }
-
-  /** Engine facts that arrive after the request: recorded while the run is open, else dropped. */
-  private recordRouting(run: LiveRun, _executionId: string, draft: EventDraft): boolean {
-    if (
-      this.live.get(run.runId) !== run ||
-      TERMINAL_RUN_STATUSES.has(run.projection.status) ||
-      this.storageError
-    )
-      return false;
-    this.commit(run, [draft]);
-    return true;
-  }
-
-  /**
-   * An API judgment is one decision effect of the execution (features/decision-apis.md#기록):
-   * admitted when the call goes out, settled once at its physical end. Local inference is not.
-   */
-  private recordedEngine(
-    run: LiveRun,
-    executionId: string,
-    attemptNo: number,
-    backend: RoutingBackend | null,
-  ): RoutingBackend | null {
-    if (backend?.kind !== 'api') return backend;
-    return {
-      kind: backend.kind,
-      identity: () => backend.identity(),
-      admit: () => {
-        const admission = backend.admit();
-        if (!admission.ok) return admission;
-        const { lease } = admission;
-        return {
-          ok: true,
-          lease: {
-            identity: lease.identity,
-            frame: lease.frame,
-            device: lease.device,
-            countState: (text, signal) => lease.countState(text, signal),
-            countInput: (state, question, signal) => lease.countInput(state, question, signal),
-            release: () => lease.release(),
-            start: (request) => {
-              const effectId = this.ids.next('effect');
-              const admitted = this.recordRouting(run, executionId, {
-                type: 'effect.admitted',
-                executionId,
-                payload: {
-                  effectId,
-                  kind: 'decision',
-                  scope: executionId,
-                  epoch: attemptNo,
-                  modelCallId: null,
-                },
-              });
-              if (!admitted) {
-                lease.release();
-                const result = Promise.reject(
-                  Object.assign(new Error('the run ended'), { reason: 'unavailable' }),
-                );
-                const end = () => ({
-                  basis: 'remote-transport-closed' as const,
-                  finishedAtMs: this.clock.monotonicMs(),
-                });
-                return { result, settled: result.then(end, end) };
-              }
-              const flight = lease.start({
-                ...request,
-                owner: { runId: run.runId, executionId, attemptNo, effectId },
-              });
-              // Closing the connection is Corral's stop, not a known remote outcome.
-              const outcome = flight.result.then(
-                () => 'succeeded' as const,
-                () => (request.signal.aborted ? ('cancelled' as const) : ('failed' as const)),
-              );
-              void flight.settled.then(async () => {
-                const settled = await outcome;
-                if (run.projection.effects[effectId]?.status === 'admitted')
-                  this.recordRouting(run, executionId, {
-                    type: 'effect.settled',
-                    executionId,
-                    payload: { effectId, outcome: settled },
-                  });
-              });
-              return flight;
-            },
-          },
-        };
-      },
-    };
   }
 
   private parentQuestions(run: LiveRun, input: AgentStartInput): ParentQuestionMessage[] {
@@ -11892,6 +12188,30 @@ export class Coordinator {
         proposal.name === 'read_hashline' ||
         proposal.name === 'edit_hashline' ||
         proposal.name === 'write';
+      const recordMode = (targetLease: string, fingerprint: string, configRevision?: number) => {
+        this.commit(run, [
+          {
+            type: 'tool.authorized',
+            executionId,
+            payload: {
+              executionId,
+              toolCallId: tool.toolCallId,
+              mode: 'accept_checks',
+              targetLease,
+              fingerprint,
+              ...(configRevision !== undefined ? { configRevision } : {}),
+            },
+          },
+        ]);
+      };
+      const callFingerprint = (lease: string) =>
+        hashOf({
+          runId: input.runId,
+          lease,
+          proposal,
+          descriptor: tool.descriptor ?? null,
+          snapshot: input.harness?.snapshotHash ?? null,
+        });
       let result: Record<string, unknown>;
       if (['preview_file', 'preview_app', 'preview_action'].includes(proposal.name)) {
         if (!this.previewTools)
@@ -11907,6 +12227,17 @@ export class Coordinator {
             args: proposal.args,
           },
           cancellation,
+          tool.modeLease
+            ? (leaseId) => {
+                if (
+                  cancellation.aborted ||
+                  this.files?.ownedWorktree?.(input.runId) !== tool.modeLease ||
+                  !tool.stillAuthorized?.()
+                )
+                  throw new ToolRefusal('CAPABILITY_DENIED', 'preview target changed');
+                recordMode(leaseId, callFingerprint(leaseId));
+              }
+            : undefined,
         );
       } else if (proposal.name === 'run_command') {
         const files = this.files;
@@ -11914,25 +12245,45 @@ export class Coordinator {
         const descriptor = tool.descriptor;
         if (!files?.planCommand || !files.runCommand || !harness || !descriptor)
           throw new ToolRefusal('CAPABILITY_DENIED', 'worktree command runner unavailable');
+        const args = CommandProposalArgs.parse(proposal.args);
+        const registration =
+          'previewServiceId' in args
+            ? files.resolvePreviewService?.(input.runId, args.previewServiceId)
+            : undefined;
+        if ('previewServiceId' in args && (!registration || !files.runPreviewService))
+          throw new ToolRefusal('CAPABILITY_DENIED', 'registered preview service unavailable');
         const command: CommandExecution = {
           runId: input.runId,
           executionId,
           attemptNo: input.attemptNo,
           effectId: tool.effectId,
-          request: RunCommandArgs.parse(proposal.args),
+          request: 'command' in args ? args : registration!.request,
         };
         const plan = CommandPlan.parse(await files.planCommand(command, cancellation));
         if (plan.mode === 'service' && !files.stopRunServices)
           throw new ToolRefusal('CAPABILITY_DENIED', 'run-owned service cleanup is unavailable');
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
         cancelTimer();
-        const decision = toolPermission(
-          harness.permissionPolicies,
+        const lease = registration && this.files?.ownedWorktree?.(input.runId);
+        const preset = run.snapshot.permissionMode ?? 'ask';
+        const decisions = [
           proposal,
-          hashOf(descriptor),
-          run.snapshot.permissionMode ?? 'ask',
-          descriptor,
+          ...(registration ? [{ ...proposal, args: command.request }] : []),
+        ].map((call) =>
+          toolPermission(
+            harness.permissionPolicies,
+            call,
+            hashOf(descriptor),
+            preset,
+            descriptor,
+            lease ? 'registered_preview' : undefined,
+          ),
         );
+        const decision = decisions.includes('deny')
+          ? 'deny'
+          : decisions.includes('ask')
+            ? 'ask'
+            : 'allow';
         if (decision === 'deny')
           throw new ToolRefusal('CAPABILITY_DENIED', 'command permission denied');
         let approved: string | null = null;
@@ -11973,7 +12324,13 @@ export class Coordinator {
           this.serviceRuns.add(run);
         }
         launchDispatched = true;
-        result = CommandReport.parse(await files.runCommand(command, plan, approved, cancellation));
+        if (registration && lease && !approved && run.snapshot.permissionMode === 'accept_checks')
+          recordMode(lease, plan.fingerprint, registration.configRevision);
+        result = CommandReport.parse(
+          registration
+            ? await files.runPreviewService!(command, plan, registration, approved, cancellation)
+            : await files.runCommand(command, plan, approved, cancellation),
+        );
       } else if (proposal.name === 'run_check' || proposal.name === 'lsp_query') {
         const files = this.files,
           selection =
@@ -11993,9 +12350,9 @@ export class Coordinator {
         if (proposal.name === 'run_check') {
           if (!files.planCheck || !files.runCheck)
             throw new ToolRefusal('CAPABILITY_DENIED', 'check runner unavailable');
-          const recipe = this.recipeForExecution(run, executionId)?.state;
           const check = {
             ...owner,
+            ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
             commandId: String(proposal.args.commandId),
           };
           plan = CheckPlan.parse(await files.planCheck(check, cancellation));
@@ -12012,7 +12369,11 @@ export class Coordinator {
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
         cancelTimer();
         let approved: string | null = null;
-        if (!plan.trusted) {
+        const modeCheck = tool.modeLease && proposal.name === 'run_check';
+        const pinnedTrust =
+          plan.trusted &&
+          (!modeCheck || run.snapshot.trustedCheckFingerprints?.includes(plan.fingerprint));
+        if (!pinnedTrust || tool.askCheckPlan) {
           if (!(await this.requestToolApproval(run, input, tool, plan, cancellation))) {
             if (cancellation.aborted)
               throw new ToolRefusal('TARGET_TERMINAL', 'tool launch cancelled');
@@ -12022,6 +12383,16 @@ export class Coordinator {
         }
         await this.boundary(run, executionId);
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
+        if (tool.modeLease && modeCheck && pinnedTrust) {
+          if (
+            this.files?.ownedWorktree?.(input.runId) !== tool.modeLease ||
+            !tool.stillAuthorized?.() ||
+            plan.configRevision !== selection.revision ||
+            plan.commandId !== proposal.args.commandId
+          )
+            throw new ToolRefusal('REVISION_CONFLICT', 'check authorization changed');
+          recordMode(tool.modeLease, plan.fingerprint, plan.configRevision);
+        }
         cancelTimer = this.timers.after(plan.timeoutMs + 120000, timeout);
         launchDispatched = true;
         result = await execute(approved);
@@ -12054,6 +12425,12 @@ export class Coordinator {
       } else if (fileTool) {
         const files = this.files;
         if (!files) throw new ToolRefusal('CAPABILITY_DENIED', 'no worktree for this run');
+        if (tool.modeLease) recordMode(tool.modeLease, callFingerprint(tool.modeLease));
+        if (run.snapshot.meeting && !files.meetingReadsAllowed?.(run.snapshot.meeting.sessionId))
+          throw new ToolRefusal(
+            'CAPABILITY_DENIED',
+            'Meeting repository access is no longer available.',
+          );
         result = await files.execute(
           {
             name: proposal.name as BrokerFileToolName,
@@ -12128,6 +12505,10 @@ export class Coordinator {
       }
       const resultRef = `result_${tool.toolCallId}`;
       const text = JSON.stringify(result);
+      const readPath =
+        run.snapshot.meeting && proposal.name === 'read_file'
+          ? MeetingReadPath.safeParse(result.path)
+          : null;
       const skillName =
         proposal.name === 'read' ? /^skills\/([^/]+)\//.exec(String(result.path))?.[1] : undefined;
       const skill =
@@ -12171,6 +12552,8 @@ export class Coordinator {
                   ? (result.output as { text?: unknown }).text
                   : (result.output ?? null),
             }),
+            undefined,
+            readPath?.success ? readPath.data : undefined,
           ),
           ...(skill && typeof result.sha256 === 'string'
             ? [
@@ -12278,6 +12661,11 @@ function outputNameOf(definition: CorralDefinition, nodeId: string): string {
 }
 
 /** Tool arguments for the audit log; long strings become their size and hash. */
+function taskLabel(title: string | undefined): { label?: string } {
+  const label = [...(title ?? '').trim().replace(/\s+/g, ' ')].slice(0, 80).join('').trimEnd();
+  return label ? { label } : {};
+}
+
 function summarizeArgs(args: Record<string, unknown>): Record<string, unknown> {
   const summary: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
@@ -12371,4 +12759,36 @@ function deepFreeze<T>(value: T): T {
 export function recordedIntent(proposal: ToolProposal, withheld: boolean): string | undefined {
   const text = withheld ? '' : proposal.intent?.replace(/\s+/g, ' ').trim();
   return text ? Array.from(text).slice(0, 200).join('') : undefined;
+}
+
+function receivedInputs(
+  bindings: InputBinding[],
+  resolved: ResolvedInput[][],
+): StepStart['inputs'] {
+  return bindings.map((binding, index) => ({
+    name: binding.name,
+    kind: binding.kind,
+    ...(binding.sourceNodeId ? { sourceNodeId: binding.sourceNodeId } : {}),
+    artifactVersionIds:
+      binding.kind === 'run_input'
+        ? []
+        : (resolved[index] ?? []).flatMap((input) =>
+            input.artifactVersionId ? [input.artifactVersionId] : [],
+          ),
+  }));
+}
+
+export function stepStartOf(
+  projection: RunProjection,
+  nodeId: string | undefined,
+  round?: number,
+): LoopRoundStart | null {
+  if (round !== undefined)
+    return (
+      Object.values(projection.iterations).find((i) => i.loopNodeId === nodeId && i.no === round)
+        ?.start ?? null
+    );
+  const [first] = projection.nodeExecutions[nodeId ?? ''] ?? [];
+  const execution = first ? projection.executions[first] : undefined;
+  return execution?.attemptNo === 1 && execution.start ? execution.start : null;
 }

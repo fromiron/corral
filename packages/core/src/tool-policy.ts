@@ -12,6 +12,17 @@ import {
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
+const managedEdits = new Set([
+  'write_file',
+  'delete_file',
+  'move_file',
+  'edit',
+  'write',
+  'edit_hashline',
+]);
+export const acceptsOwnedTool = (name: string) =>
+  managedEdits.has(name) || ['preview_app', 'preview_action', 'run_check'].includes(name);
+
 /** Additional restrictions only: callers must still enforce role/strict/broker capabilities. */
 export function toolPermission(
   policies: EffectiveHarnessSnapshot['permissionPolicies'],
@@ -19,6 +30,7 @@ export function toolPermission(
   descriptorHash: string | undefined,
   mode?: PermissionMode,
   descriptor?: ToolDescriptor,
+  target?: 'owned_worktree' | 'registered_preview',
 ): 'allow' | 'ask' | 'deny' {
   if (
     mode === undefined &&
@@ -50,6 +62,14 @@ export function toolPermission(
     if (action === 'ask') result = 'ask';
   }
   if (result === 'ask' || mode === undefined || mode === 'auto') return result;
+  if (mode === 'accept_checks') {
+    if (
+      acceptsOwnedTool(proposal.name) ||
+      (target === 'registered_preview' && proposal.name === 'run_command')
+    )
+      return target && (!descriptor || descriptor.source === 'corral') ? 'allow' : 'ask';
+    if (descriptor?.sideEffect === 'unknown' || proposal.name === 'preview_file') return 'ask';
+  }
   if (
     (!descriptor || descriptor.source === 'corral') &&
     [
@@ -66,7 +86,6 @@ export function toolPermission(
     ].includes(proposal.name)
   )
     return result;
-  const edits = ['write_file', 'delete_file', 'move_file', 'edit', 'write', 'edit_hashline'];
   const processes = [
     'run_command',
     'run_check',
@@ -75,7 +94,7 @@ export function toolPermission(
     'preview_app',
     'preview_action',
   ];
-  if (edits.includes(proposal.name)) return mode === 'ask' ? 'ask' : 'allow';
+  if (managedEdits.has(proposal.name)) return mode === 'ask' ? 'ask' : 'allow';
   if (processes.includes(proposal.name) || (descriptor && descriptor.sideEffect !== 'none'))
     return 'ask';
   return result;

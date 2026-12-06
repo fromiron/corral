@@ -2,7 +2,9 @@ import type { WorkSession } from '@corral/core';
 import type { Page } from '@playwright/test';
 import {
   newConversation,
+  openTestRun,
   requestBox,
+  saveTemplateCopy,
   slash,
   startSession,
   teamFromTemplate,
@@ -36,19 +38,43 @@ test('the Auto composer restores a permission draft and starts with that policy'
   await corral.open('/');
   await newConversation(page);
   await expect(picker(page)).toContainText('Default policy');
-  await choose(page, 'Ask');
+  await picker(page).click();
+  const checks = page
+    .getByRole('option')
+    .filter({ has: page.getByText('Accept edits & checks', { exact: true }) });
+  await expect(checks).toContainText('No trusted check or preview is registered');
+  await checks.click();
   await requestBox(page).fill('Summarize the permission choice.');
   await page.reload();
-  await expect(picker(page)).toContainText('Ask');
+  await expect(picker(page)).toContainText('Accept edits & checks');
   await expect(requestBox(page)).toHaveValue('Summarize the permission choice.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(1);
   const runId = corral.server.coordinator.listRuns()[0]?.runId;
   if (!runId) throw new Error('Auto request did not start');
-  expect(corral.server.coordinator.getRunSnapshot(runId)?.permissionMode).toBe('ask');
-  await expect.poll(async () => (await readSession(page)).entries[0]?.permissionMode).toBe('ask');
+  expect(corral.server.coordinator.getRunSnapshot(runId)?.permissionMode).toBe('accept_checks');
+  await expect
+    .poll(async () => (await readSession(page)).entries[0]?.permissionMode)
+    .toBe('accept_checks');
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
   await expect(picker(page)).toContainText('Default policy');
+});
+
+test('the editor starts the saved revision with its selected permission mode', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await saveTemplateCopy(page);
+  const pane = await openTestRun(page);
+  await choose(page, 'Accept edits & checks');
+  await pane.getByRole('button', { name: 'Start mock test', exact: true }).click();
+  await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(1);
+  const run = corral.server.coordinator.listRuns()[0]!;
+  expect(corral.server.coordinator.getRunSnapshot(run.runId)).toMatchObject({
+    source: { definitionRevision: 1 },
+    permissionMode: 'accept_checks',
+  });
 });
 
 test.describe('queued permission ownership', () => {

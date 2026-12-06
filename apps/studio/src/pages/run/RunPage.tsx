@@ -1,23 +1,26 @@
 import {
   type CorralDefinition,
+  SESSION_TITLE_MAX,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import {
   canReadArtifactBody,
   compileDefinition,
+  forkResultsKept,
   forkSteps,
   pendingInteractions,
   type RunProjection,
-  stepResultIds,
 } from '@corral/core';
 import {
   executionViewPresence,
   projectionPresence,
+  RunDisplayProvider,
   type RunSessionStore,
   takesInstruction,
   useAgentName,
   useRunDisplay,
+  useRunPast,
   useSteerTarget,
 } from '@corral/react';
 import {
@@ -34,13 +37,17 @@ import {
   FailureNotice,
   fontWeights,
   formatClock,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
   MetaDot,
   PresenceBadge,
   primaryWorkPlan,
   QuestionsPanel,
   RecipeStatusPanel,
   ReinsPanel,
-  RoutingTally,
   RunActions,
   RunCanvas,
   type RunFlowCheck,
@@ -63,9 +70,10 @@ import {
   useRunWorkPlan,
   WorkPlanPanel,
 } from '@corral/react/components';
-import { Check, Copy, Info, X } from '@corral/react/icons';
+import { Check, Copy, GitBranch, Info, Pencil, Play, X } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
+  type ComponentProps,
   Fragment,
   type ReactElement,
   type ReactNode,
@@ -83,11 +91,13 @@ import { projectOfRun, setCurrentProject } from '../../projects.ts';
 import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { ExecutionEvidence } from '../../workbench/ExecutionEvidence.tsx';
+import { ExportReplayButton } from '../../workbench/ExportReplayButton.tsx';
 import { useRunHeadCarriesControls } from '../../workbench/panel/runHeadControls.ts';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { RunDetailSearch } from '../../workbench/panels/routes.ts';
 import { RunPlanStrip } from '../../workbench/RunActivity.tsx';
 import { breakpointSteps } from '../../workbench/RunBreakpoints.tsx';
+import { RunCriteria } from '../../workbench/RunCriteria.tsx';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { RunResultVersions } from '../../workbench/RunResultVersions.tsx';
 import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards.tsx';
@@ -99,6 +109,9 @@ import { toolMarks } from '../../workbench/toolMarks.ts';
 import { useContainerAtLeast } from '../../workbench/useContainerAtLeast.ts';
 import { failedExecutionId } from '../../workbench/widgets/selectors.ts';
 import { markRunReviewed } from '../GettingStarted.tsx';
+import { RunForkOrigin } from './RunForkOrigin.tsx';
+import { loopRounds, type RoundForkPreview, RunRounds, roundWaits } from './RunRounds.tsx';
+import { RunTimePoint } from './RunTimePoint.tsx';
 
 export type { RunDetailSearch } from '../../workbench/panels/routes.ts';
 
@@ -270,6 +283,7 @@ function RunWorkspace({
 }) {
   const t = useTranslations('RunPage');
   const m = useTranslations('RunMonitor');
+  const lr = useTranslations('LoopRounds');
   const tp = useTranslations('Presence');
   const harness = useTranslations('Harness');
   const nameOf = useAgentName(definition);
@@ -281,23 +295,34 @@ function RunWorkspace({
   // needed-now tray is the one place it is answered, and Respond goes there (workbench.md).
   const conversationResponds = useRespondInConversation();
   const respondElsewhere = embedded && (sessionId || conversation) ? conversationResponds : null;
-  const { previewUrl, workspaces } = useServices();
+  const { previewUrl, workspaces, harnesses } = useServices();
   const projection = useStore(session, (s) => s.projection);
   const events = useStore(session, (s) => s.events);
+  const past = useRunPast(session, search.atSeq);
+  const shown = past ? past.snapshot.projection : projection;
+  const shownEvents = past ? past.snapshot.events : events;
   // The work flow's tree and decisions show the same inspected Loop rounds.
-  const rounds = useRoundInspection(projection, execution ?? null);
+  const rounds = useRoundInspection(shown, execution ?? null);
+  const hasRounds = useMemo(
+    () => loopRounds(projection, definition).length > 0,
+    [projection, definition],
+  );
+  const waits = useMemo(
+    () => (past ? [] : roundWaits(projection, definition)),
+    [past, projection, definition],
+  );
   // Why the selected execution failed, as recorded; the detail leads its failure with it.
-  const selectedExecution = execution ? projection?.executions[execution] : undefined;
+  const selectedExecution = execution ? shown?.executions[execution] : undefined;
   const failedError =
     selectedExecution && executionViewPresence(selectedExecution).kind === 'failed'
       ? selectedExecution.error
       : null;
   const failedTools = execution
-    ? Object.values(projection?.toolCalls ?? {}).filter(
+    ? Object.values(shown?.toolCalls ?? {}).filter(
         (call) =>
           call.executionId === execution &&
           call.phase === 'failed' &&
-          (!call.effectId || projection?.effects[call.effectId]?.outcome !== 'cancelled'),
+          (!call.effectId || shown?.effects[call.effectId]?.outcome !== 'cancelled'),
       )
     : [];
   const checkReferences = useMemo(
@@ -336,19 +361,8 @@ function RunWorkspace({
       active = false;
     };
   }, [workspaces, sessionId, runId, checkReferences, checkOwner]);
-  const checks = loadedChecks?.key === checkOwner ? loadedChecks.values : [];
-
-  const normalizingCursor = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    if (search.atSeq === undefined) {
-      normalizingCursor.current = undefined;
-      return;
-    }
-    // Remembering the view can render the parent before the router commits this patch.
-    if (normalizingCursor.current === search.atSeq) return;
-    normalizingCursor.current = search.atSeq;
-    setSearch({ atSeq: undefined }, { replace: true });
-  }, [search.atSeq, setSearch]);
+  const checks = !past && loadedChecks?.key === checkOwner ? loadedChecks.values : [];
+  const [view, setView] = useState<string | undefined>(undefined);
   const prices = useModelPrices();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [listedNodeId, setListedNodeId] = useState<string | null>(null);
@@ -431,10 +445,18 @@ function RunWorkspace({
   // The response area beside the run is on screen: it is the one way to respond there, so the
   // header's state names the wait without a second Respond.
   const responseShown = sideShown && panel === 'approval' && responding;
+  const roundsRespond =
+    hasRounds &&
+    view === 'rounds' &&
+    waits.length > 0 &&
+    !responseShown &&
+    !documentOpen &&
+    !steeringOpen &&
+    (wide || !sideShown);
   useEffect(() => {
     if (hasOutput) markRunReviewed();
   }, [hasOutput]);
-  const executionNodeId = execution ? (projection?.executions[execution]?.nodeId ?? null) : null;
+  const executionNodeId = execution ? (shown?.executions[execution]?.nodeId ?? null) : null;
   const routedExecution = useRef(execution);
   useEffect(() => {
     // Only navigation selects an inspector. Replayed data and local close/list changes do not.
@@ -556,7 +578,7 @@ function RunWorkspace({
   };
   const chooseExecution = (id: string, origin = activeElement()) => {
     rememberTrigger(origin);
-    const nodeId = projection?.executions[id]?.nodeId ?? null;
+    const nodeId = shown?.executions[id]?.nodeId ?? null;
     setSelectedNodeId(nodeId);
     setListedNodeId((current) => (current === nodeId ? current : null));
     setPanel('selection');
@@ -618,6 +640,7 @@ function RunWorkspace({
   const selected = selectedExecution
     ? {
         executionId: selectedExecution.executionId,
+        nodeId: selectedExecution.nodeId,
         nodeLabel: nameOf(selectedExecution.nodeId),
         finished: TERMINAL_EXECUTION_STATUSES.has(selectedExecution.status),
       }
@@ -651,6 +674,17 @@ function RunWorkspace({
       <span className="@max-[36rem]/run-views:sr-only">{m('runInfo')}</span>
     </Button>
   );
+  const respond = () => {
+    if (respondElsewhere) {
+      respondElsewhere();
+      return;
+    }
+    rememberTrigger();
+    setSteeringOpen(false);
+    setSearch({ artifact: undefined, result: undefined, view: undefined });
+    setPanel('approval');
+    requestAnimationFrame(() => response.current?.focus({ preventScroll: true }));
+  };
   return (
     <div ref={root} className="@container flex h-full min-h-0 flex-col" data-testid="run-monitor">
       {notice}
@@ -660,24 +694,40 @@ function RunWorkspace({
         request={request}
         lead={lead}
         operable={operable}
-        waiting={responseShown ? 0 : pending}
-        onRespond={() => {
-          if (respondElsewhere) {
-            respondElsewhere();
-            return;
-          }
-          rememberTrigger();
-          setSteeringOpen(false);
-          setSearch({ artifact: undefined, result: undefined, view: undefined });
-          setPanel('approval');
-          requestAnimationFrame(() => response.current?.focus({ preventScroll: true }));
-        }}
+        waiting={responseShown || roundsRespond ? 0 : pending}
+        onRespond={respond}
         onOpenExecution={(id) => {
           setSteeringOpen(false);
           chooseExecution(id);
         }}
         onOpenArtifact={(id) => openArtifact(id)}
       />
+      {projection?.forkedFrom ? (
+        <RunForkOrigin
+          runId={projection.runId}
+          originRunId={projection.forkedFrom.runId}
+          step={nameOf(projection.forkedFrom.nodeId)}
+          filesFromThen={!!projection.forkedFrom.files}
+          round={projection.forkedFrom.round ?? null}
+        />
+      ) : projection?.branchedFrom?.artifactVersionId === null ? (
+        <RunForkOrigin
+          runId={projection.runId}
+          originRunId={projection.branchedFrom.runId}
+          step={null}
+          filesFromThen={projection.branchedFrom.kind === 'checkpoint'}
+          round={null}
+        />
+      ) : null}
+      {past && search.atSeq !== undefined ? (
+        <RunTimePoint
+          session={session}
+          atSeq={search.atSeq}
+          history={past.history}
+          onMove={(atSeq) => setSearch({ atSeq }, { replace: true })}
+          onLive={() => setSearch({ atSeq: undefined })}
+        />
+      ) : null}
       <div ref={body} className="flex min-h-0 flex-1">
         <div
           data-testid="run-column"
@@ -689,195 +739,242 @@ function RunWorkspace({
             hidden={steeringOpen && !documentOpen}
             className="min-h-0 flex-1"
           >
-            <RunViews
-              visible={!documentOpen && !steeringOpen && (wide || !sideShown)}
-              trailing={runInfo}
-              // A result or a step result is read under the view row, Results shown as chosen;
-              // choosing a view, Results included, closes it and shows that view. Without room
-              // for both, the side the reading covered closes too, so the chosen view shows.
-              reading={{
-                view: documentOpen ? 'results' : null,
-                onLeave: () => {
-                  const sideCovered = !wide && panel !== 'closed';
-                  if (sideCovered) {
-                    setListedNodeId(null);
-                    setPanel('closed');
-                  }
-                  setSearch({
-                    artifact: undefined,
-                    result: undefined,
-                    view: undefined,
-                    ...(sideCovered ? { execution: undefined } : {}),
-                  });
-                },
-                pane: (
-                  <section
-                    ref={documentPane}
-                    tabIndex={-1}
-                    data-testid="run-document"
-                    hidden={!documentOpen}
-                    className="min-h-0 flex-1 overflow-auto p-6 outline-none"
-                    aria-label={m('results')}
-                  >
-                    {documentOpen ? (
-                      artifact ? (
-                        <ArtifactViewer
+            <RunDisplayProvider snapshot={past?.snapshot ?? null}>
+              <RunViews
+                {...(past ? {} : { runId })}
+                view={view}
+                onViewChange={setView}
+                visible={!documentOpen && !steeringOpen && (wide || !sideShown)}
+                trailing={runInfo}
+                // A result or a step result is read under the view row, Results shown as chosen;
+                // choosing a view, Results included, closes it and shows that view. Without room
+                // for both, the side the reading covered closes too, so the chosen view shows.
+                reading={{
+                  view: documentOpen ? 'results' : null,
+                  onLeave: () => {
+                    const sideCovered = !wide && panel !== 'closed';
+                    if (sideCovered) {
+                      setListedNodeId(null);
+                      setPanel('closed');
+                    }
+                    setSearch({
+                      artifact: undefined,
+                      result: undefined,
+                      view: undefined,
+                      ...(sideCovered ? { execution: undefined } : {}),
+                    });
+                  },
+                  pane: (
+                    <section
+                      ref={documentPane}
+                      tabIndex={-1}
+                      data-testid="run-document"
+                      hidden={!documentOpen}
+                      className="min-h-0 flex-1 overflow-auto p-6 outline-none"
+                      aria-label={m('results')}
+                    >
+                      {documentOpen ? (
+                        artifact ? (
+                          <ArtifactViewer
+                            session={session}
+                            versionId={artifact}
+                            onOpen={openArtifact}
+                            onClose={closeDocument}
+                          />
+                        ) : (
+                          <RunResults
+                            session={session}
+                            headed={false}
+                            embedded
+                            selectedId={result ?? null}
+                            onSelect={(id) => setSearch({ result: id })}
+                            {...(previewUrl ? { previewUrl } : {})}
+                          />
+                        )
+                      ) : null}
+                    </section>
+                  ),
+                }}
+                views={[
+                  {
+                    id: 'flow',
+                    label: m('flow'),
+                    testId: 'run-flow-tab',
+                    render: () => (
+                      <div
+                        data-testid="run-work-flow"
+                        className="mx-auto grid w-full max-w-[1040px] gap-4 px-6 py-5"
+                      >
+                        {projection && !past ? (
+                          <RunPlanStrip
+                            projection={projection}
+                            plan={plan}
+                            planCount={Object.keys(projection.workPlans ?? {}).length}
+                            allPlans={<WorkPlanPanel session={session} />}
+                          />
+                        ) : null}
+                        <ExecutionTree
                           session={session}
-                          versionId={artifact}
-                          onOpen={openArtifact}
-                          onClose={closeDocument}
+                          onSteer={chooseExecution}
+                          selectedExecutionId={execution ?? null}
+                          rounds={rounds}
+                          compact
+                          wideCards
+                          titled={false}
                         />
-                      ) : (
-                        <RunResults
+                        <RunFlowDecisions
                           session={session}
-                          headed={false}
-                          embedded
-                          selectedId={result ?? null}
-                          onSelect={(id) => setSearch({ result: id })}
-                          {...(previewUrl ? { previewUrl } : {})}
+                          definition={definition}
+                          checks={checks}
+                          onOpenArtifact={openArtifact}
+                          selectedIterations={rounds.selected}
                         />
-                      )
-                    ) : null}
-                  </section>
-                ),
-              }}
-              views={[
-                {
-                  id: 'graph',
-                  label: m('graph'),
-                  render: () => (
-                    <RunCanvas
-                      session={session}
-                      definition={definition}
-                      display={graphDisplay}
-                      onDisplayChange={setGraphChoice}
-                      onFitWidthZoom={fitZoomed}
-                      selectedNodeId={highlightedNode}
-                      onSelectNode={(id) => setSelectedNodeId(id)}
-                      renderNodePreview={(nodeId, { close, trigger: origin }) =>
-                        projection ? (
-                          <>
-                            <NodeExecutions
-                              projection={projection}
-                              definition={definition}
-                              nodeId={nodeId}
-                              selectedExecutionId={execution ?? null}
-                              preview
-                              onChoose={(id) => {
-                                close();
-                                chooseExecution(id, origin);
-                              }}
-                              onOpenArtifact={(id) => {
-                                close();
-                                openArtifact(id, origin);
-                              }}
-                              onSteer={(id) => {
-                                close();
-                                openSteering(id, origin);
-                              }}
-                              onShowAll={() => {
-                                close();
-                                rememberTrigger(origin);
-                                setListedNodeId(nodeId);
-                                setSelectedNodeId(nodeId);
-                                setPanel('selection');
-                                setDetail('overview');
-                                setSearch({
-                                  execution: undefined,
-                                  artifact: undefined,
-                                  result: undefined,
-                                  view: undefined,
-                                });
-                                requestAnimationFrame(() =>
-                                  detailPane.current?.focus({ preventScroll: true }),
-                                );
-                              }}
-                            />
-                            <NodeRunActions
+                      </div>
+                    ),
+                  },
+                  ...(hasRounds
+                    ? [
+                        {
+                          id: 'rounds',
+                          label: lr('view'),
+                          testId: 'run-rounds-tab',
+                          render: () => (
+                            <RoundsView
                               session={session}
                               definition={definition}
-                              nodeId={nodeId}
+                              hostSessionId={sessionId ?? null}
+                              projection={shown}
+                              current={projection}
+                              waits={waits}
+                              respond={responseShown ? null : respond}
+                              respondCount={pending}
+                              onOpenArtifact={(id) => openArtifact(id)}
+                              onOpenExecution={(id) => chooseExecution(id)}
                             />
-                          </>
-                        ) : null
-                      }
-                    />
-                  ),
-                },
-                {
-                  id: 'flow',
-                  label: m('flow'),
-                  testId: 'run-flow-tab',
-                  render: () => (
-                    <div
-                      data-testid="run-work-flow"
-                      className="mx-auto grid w-full max-w-[1040px] gap-4 px-6 py-5"
-                    >
-                      {projection ? (
-                        <RunPlanStrip
-                          projection={projection}
-                          plan={plan}
-                          planCount={Object.keys(projection.workPlans ?? {}).length}
-                          allPlans={<WorkPlanPanel session={session} />}
-                        />
-                      ) : null}
-                      <ExecutionTree
-                        session={session}
-                        onSteer={chooseExecution}
-                        selectedExecutionId={execution ?? null}
-                        rounds={rounds}
-                        compact
-                        wideCards
-                        titled={false}
-                      />
-                      <RunFlowDecisions
+                          ),
+                        },
+                      ]
+                    : []),
+                  {
+                    id: 'graph',
+                    label: m('graph'),
+                    render: () => (
+                      <RunCanvas
                         session={session}
                         definition={definition}
-                        checks={checks}
-                        onOpenArtifact={openArtifact}
-                        selectedIterations={rounds.selected}
+                        display={graphDisplay}
+                        onDisplayChange={setGraphChoice}
+                        onFitWidthZoom={fitZoomed}
+                        selectedNodeId={highlightedNode}
+                        onSelectNode={(id) => setSelectedNodeId(id)}
+                        renderNodePreview={(nodeId, { close, trigger: origin }) =>
+                          shown ? (
+                            <>
+                              <NodeExecutions
+                                projection={shown}
+                                definition={definition}
+                                nodeId={nodeId}
+                                selectedExecutionId={execution ?? null}
+                                preview
+                                onChoose={(id) => {
+                                  close();
+                                  chooseExecution(id, origin);
+                                }}
+                                onOpenArtifact={(id) => {
+                                  close();
+                                  openArtifact(id, origin);
+                                }}
+                                onSteer={(id) => {
+                                  close();
+                                  openSteering(id, origin);
+                                }}
+                                onShowAll={() => {
+                                  close();
+                                  rememberTrigger(origin);
+                                  setListedNodeId(nodeId);
+                                  setSelectedNodeId(nodeId);
+                                  setPanel('selection');
+                                  setDetail('overview');
+                                  setSearch({
+                                    execution: undefined,
+                                    artifact: undefined,
+                                    result: undefined,
+                                    view: undefined,
+                                  });
+                                  requestAnimationFrame(() =>
+                                    detailPane.current?.focus({ preventScroll: true }),
+                                  );
+                                }}
+                              />
+                              {past &&
+                              !(
+                                projection && TERMINAL_RUN_STATUSES.has(projection.status)
+                              ) ? null : (
+                                <NodeRunActions
+                                  session={session}
+                                  definition={definition}
+                                  nodeId={nodeId}
+                                  hostSessionId={sessionId ?? null}
+                                  forkElsewhere={
+                                    panel === 'selection' &&
+                                    !!selected &&
+                                    topLevelOf(definition, selected.nodeId)?.id ===
+                                      topLevelOf(definition, nodeId)?.id
+                                  }
+                                />
+                              )}
+                            </>
+                          ) : null
+                        }
                       />
-                    </div>
-                  ),
-                },
-                {
-                  id: 'time',
-                  label: m('time'),
-                  render: () => (
-                    <RunTimeChart
-                      events={events}
-                      projection={projection}
-                      definition={definition}
-                      selected={execution}
-                      onSelect={chooseExecution}
-                    />
-                  ),
-                },
-                {
-                  id: 'events',
-                  label: `${m('events')} ${events.length}`,
-                  render: () => (
-                    <Timeline
-                      session={session}
-                      fill
-                      headed={false}
-                      onOpenExecution={(id) => chooseExecution(id)}
-                    />
-                  ),
-                },
-                {
-                  id: 'results',
-                  label: m('results'),
-                  render: () => (
-                    <RunResultVersions
-                      session={session}
-                      onOpenResult={openResult}
-                      onOpenArtifact={openArtifact}
-                    />
-                  ),
-                },
-              ]}
-            />
+                    ),
+                  },
+                  {
+                    id: 'time',
+                    label: m('time'),
+                    render: () => (
+                      <RunTimeChart
+                        events={shownEvents}
+                        projection={shown}
+                        definition={definition}
+                        selected={execution}
+                        onSelect={chooseExecution}
+                      />
+                    ),
+                  },
+                  {
+                    id: 'events',
+                    label: `${m('events')} ${events.length}`,
+                    render: () => (
+                      <RunDisplayProvider>
+                        <Timeline
+                          session={session}
+                          fill
+                          headed={false}
+                          cursorSeq={past ? search.atSeq : undefined}
+                          onViewAt={(atSeq) => {
+                            setView('flow');
+                            setSearch({ atSeq }, past ? { replace: true } : undefined);
+                          }}
+                          onOpenExecution={(id) => chooseExecution(id)}
+                        />
+                      </RunDisplayProvider>
+                    ),
+                  },
+                  {
+                    id: 'results',
+                    label: m('results'),
+                    render: () => (
+                      <RunResultVersions
+                        session={session}
+                        onOpenResult={openResult}
+                        onOpenArtifact={openArtifact}
+                      />
+                    ),
+                  },
+                ]}
+              />
+            </RunDisplayProvider>
           </Main>
           <section
             ref={steeringPane}
@@ -932,9 +1029,9 @@ function RunWorkspace({
                           : null) ??
                         m('details'))}
                   </h2>
-                  {panel === 'selection' && execution && projection?.executions[execution] ? (
+                  {panel === 'selection' && execution && shown?.executions[execution] ? (
                     <div className="text-caption text-muted-foreground">
-                      <ExecutionIdentity projection={projection} executionId={execution} />
+                      <ExecutionIdentity projection={shown} executionId={execution} />
                     </div>
                   ) : null}
                 </div>
@@ -953,110 +1050,152 @@ function RunWorkspace({
               ) : null}
             </div>
             <div hidden={panel === 'approval'}>
-              {execution && projection && !projection.executions[execution] ? (
-                <p role="alert">{t('executionMissing', { executionId: execution })}</p>
-              ) : null}
-              {listedNodeId && !execution && projection && panel === 'selection' ? (
-                <NodeExecutions
-                  projection={projection}
-                  definition={definition}
-                  nodeId={listedNodeId}
-                  selectedExecutionId={execution ?? null}
-                  onChoose={(id) => chooseExecution(id, trigger.current)}
-                />
-              ) : null}
-              {selected &&
-              !selected.finished &&
-              takesInstruction(selectedExecution) &&
-              panel === 'selection' ? (
-                <Button variant="primary" onClick={() => openSteering(selected.executionId)}>
-                  {m('steer')}
-                </Button>
-              ) : null}
-              {panel === 'run' ? (
-                <Tabs value={detail} onValueChange={setDetail} className="mt-3">
-                  <div className="overflow-x-auto">
-                    <TabsList aria-label={m('details')}>
-                      {['overview', 'usage'].map((value) => (
-                        <TabItem key={value} value={value} label={m(value)} />
-                      ))}
-                    </TabsList>
-                  </div>
-                  <TabPanel value="overview" keepMounted className="space-y-3 pt-3">
-                    <RunFacts session={session} definition={definition} request={request} />
-                    {/* Run info's parts open independently, as one kind of row. */}
-                    <Accordion type="multiple" className="w-full">
-                      <AccordionItem value="tasks">
-                        <AccordionTrigger>{t('tabs.tasks')}</AccordionTrigger>
-                        <AccordionContent>
-                          <TaskBoard session={session} onOpenArtifact={openArtifact} />
-                        </AccordionContent>
-                      </AccordionItem>
-                      {Object.keys(projection?.questions ?? {}).length ? (
-                        <AccordionItem value="questions">
-                          <AccordionTrigger>{t('tabs.questions')}</AccordionTrigger>
+              <RunDisplayProvider snapshot={past?.snapshot ?? null}>
+                {execution && shown && !shown.executions[execution] ? (
+                  past && projection?.executions[execution] ? (
+                    <p role="status">{t('executionLater')}</p>
+                  ) : (
+                    <p role="alert">{t('executionMissing', { executionId: execution })}</p>
+                  )
+                ) : null}
+                {listedNodeId && !execution && shown && panel === 'selection' ? (
+                  <NodeExecutions
+                    projection={shown}
+                    definition={definition}
+                    nodeId={listedNodeId}
+                    selectedExecutionId={execution ?? null}
+                    onChoose={(id) => chooseExecution(id, trigger.current)}
+                  />
+                ) : null}
+                {selected &&
+                !past &&
+                !selected.finished &&
+                takesInstruction(selectedExecution) &&
+                panel === 'selection' ? (
+                  <Button variant="primary" onClick={() => openSteering(selected.executionId)}>
+                    {m('steer')}
+                  </Button>
+                ) : null}
+                {selected && panel === 'selection' ? (
+                  <StepFork
+                    session={session}
+                    definition={definition}
+                    nodeId={selected.nodeId}
+                    hostSessionId={sessionId ?? null}
+                  />
+                ) : null}
+                {panel === 'run' ? (
+                  <Tabs value={detail} onValueChange={setDetail} className="mt-3">
+                    <div className="overflow-x-auto">
+                      <TabsList aria-label={m('details')}>
+                        {['overview', 'usage'].map((value) => (
+                          <TabItem key={value} value={value} label={m(value)} />
+                        ))}
+                      </TabsList>
+                    </div>
+                    <TabPanel value="overview" keepMounted className="space-y-3 pt-3">
+                      <RunFacts session={session} definition={definition} request={request} />
+                      {/* Run info's parts open independently, as one kind of row. */}
+                      <Accordion type="multiple" className="w-full">
+                        <RunCriteria
+                          session={session}
+                          sessionId={sessionId}
+                          onOpenArtifact={openArtifact}
+                          onOpenExecution={(id) => chooseExecution(id)}
+                        />
+                        <AccordionItem value="tasks">
+                          <AccordionTrigger>{t('tabs.tasks')}</AccordionTrigger>
                           <AccordionContent>
-                            <QuestionsPanel session={session} onOpenArtifact={openArtifact} />
+                            <TaskBoard session={session} onOpenArtifact={openArtifact} />
                           </AccordionContent>
                         </AccordionItem>
-                      ) : null}
-                      <AccordionItem value="settings">
-                        <AccordionTrigger>{m('settings')}</AccordionTrigger>
-                        <AccordionContent>
-                          <SettingsPatchPanel session={session} />
-                        </AccordionContent>
-                      </AccordionItem>
-                      <RunStepOptions session={session} definition={definition} />
-                      <RunStatusCards session={session} sessionId={sessionId} executionId={null} />
-                    </Accordion>
-                  </TabPanel>
-                  <TabPanel value="usage" keepMounted className="space-y-3 pt-3" data-run-usage>
-                    <UsageInspector session={session} prices={prices} headed={false} />
-                    {projection ? <RoutingTally projection={projection} /> : null}
-                  </TabPanel>
-                </Tabs>
-              ) : null}
-              {panel === 'selection' && selected && sessionId ? (
-                <ExecutionEvidence
-                  session={session}
-                  sessionId={sessionId}
-                  executionId={selected.executionId}
-                  onOpenArtifact={openArtifact}
-                />
-              ) : null}
-              {panel === 'selection' && (failedError || failedTools.length) ? (
-                <section
-                  aria-label={m('failedSteps')}
-                  data-testid="execution-failure"
-                  className="mt-4 grid gap-2"
-                >
-                  {failedError ? <FailureNotice message={failedError} open /> : null}
-                  {failedTools.map((call) => (
-                    <div key={call.toolCallId} data-testid={`failed-step-${call.toolCallId}`}>
-                      <p
-                        className="text-caption"
-                        style={{ fontVariationSettings: fontWeights.semibold }}
-                      >
-                        {call.name}
-                      </p>
-                      <FailureNotice code={call.errorCode} message={call.reason ?? ''} />
-                    </div>
-                  ))}
-                </section>
-              ) : null}
-              {panel === 'selection' && selected ? (
-                <div className="mt-4 grid gap-4">
-                  <ExecutionContext session={session} executionId={selected.executionId} />
-                  <section aria-label={m('calls')} className="-mx-4 grid">
-                    <ExecutionTranscript
-                      session={session}
-                      executionId={selected.executionId}
-                      onOpenArtifact={openArtifact}
-                      failureShown={Boolean(failedError)}
-                    />
+                        {Object.keys(shown?.questions ?? {}).length ? (
+                          <AccordionItem value="questions">
+                            <AccordionTrigger>{t('tabs.questions')}</AccordionTrigger>
+                            <AccordionContent>
+                              <QuestionsPanel session={session} onOpenArtifact={openArtifact} />
+                            </AccordionContent>
+                          </AccordionItem>
+                        ) : null}
+                        {past ? null : (
+                          <>
+                            <AccordionItem value="settings">
+                              <AccordionTrigger>{m('settings')}</AccordionTrigger>
+                              <AccordionContent>
+                                <SettingsPatchPanel session={session} />
+                              </AccordionContent>
+                            </AccordionItem>
+                            <RunStepOptions
+                              session={session}
+                              definition={definition}
+                              hostSessionId={sessionId ?? null}
+                            />
+                            <RunStatusCards
+                              session={session}
+                              sessionId={sessionId}
+                              executionId={null}
+                            />
+                          </>
+                        )}
+                      </Accordion>
+                    </TabPanel>
+                    <TabPanel value="usage" keepMounted className="space-y-3 pt-3" data-run-usage>
+                      <UsageInspector session={session} prices={prices} headed={false} />
+                    </TabPanel>
+                  </Tabs>
+                ) : null}
+                {panel === 'selection' && selected && sessionId && !past ? (
+                  <ExecutionEvidence
+                    session={session}
+                    sessionId={sessionId}
+                    executionId={selected.executionId}
+                    onOpenArtifact={openArtifact}
+                  />
+                ) : null}
+                {panel === 'selection' && (failedError || failedTools.length) ? (
+                  <section
+                    aria-label={m('failedSteps')}
+                    data-testid="execution-failure"
+                    className="mt-4 grid gap-2"
+                  >
+                    {failedError ? <FailureNotice message={failedError} open /> : null}
+                    {failedTools.map((call) => (
+                      <div key={call.toolCallId} data-testid={`failed-step-${call.toolCallId}`}>
+                        <p
+                          className="text-caption"
+                          style={{ fontVariationSettings: fontWeights.semibold }}
+                        >
+                          {call.name}
+                        </p>
+                        <FailureNotice code={call.errorCode} message={call.reason ?? ''} />
+                      </div>
+                    ))}
                   </section>
-                </div>
-              ) : null}
+                ) : null}
+                {panel === 'selection' && selected ? (
+                  <div className="mt-4 grid gap-4">
+                    {past ? null : (
+                      <ExecutionContext session={session} executionId={selected.executionId} />
+                    )}
+                    <section aria-label={m('calls')} className="-mx-4 grid">
+                      <ExecutionTranscript
+                        session={session}
+                        executionId={selected.executionId}
+                        onOpenArtifact={openArtifact}
+                        failureShown={Boolean(failedError)}
+                        {...(harnesses
+                          ? {
+                              readSkillBody: (key) =>
+                                harnesses
+                                  .readEntry({ ...key, kind: 'skill' })
+                                  .then((entry) => entry.content),
+                            }
+                          : {})}
+                      />
+                    </section>
+                  </div>
+                ) : null}
+              </RunDisplayProvider>
             </div>
           </div>
         </aside>
@@ -1278,7 +1417,7 @@ function RunHeader({
             title={title}
             tabIndex={-1}
             data-run-title
-            className="line-clamp-2 min-w-[16ch] shrink text-subtitle outline-none [overflow-wrap:anywhere]"
+            className="line-clamp-2 min-w-[16ch] shrink whitespace-pre-line text-subtitle outline-none [overflow-wrap:anywhere]"
             style={{ fontVariationSettings: fontWeights.semibold }}
           >
             {title}
@@ -1296,6 +1435,9 @@ function RunHeader({
         </div>
         {failure}
         <div className={cn('ml-auto flex shrink-0 items-center gap-1', HEAD_ACTIONS)}>
+          {TERMINAL_RUN_STATUSES.has(projection.status) ? (
+            <ExportReplayButton runId={projection.runId} size="compact" />
+          ) : null}
           <RunActions session={session} compact narrowIcons receiptsOnly={receiptsOnly} />
         </div>
       </div>
@@ -1394,21 +1536,6 @@ function RunFacts({
         </Link>
       </span>
     ) : null,
-    projection.forkedFrom ? (
-      <span key="forked">
-        {t('forkedFrom')}:{' '}
-        <Link
-          to="/runs/$runId"
-          params={{ runId: projection.forkedFrom.runId }}
-          className="underline"
-        >
-          {t('forkedFromLink', {
-            step: labelOf(projection.forkedFrom.nodeId),
-            runId: projection.forkedFrom.runId,
-          })}
-        </Link>
-      </span>
-    ) : null,
     projection.statusReason ? (
       <span key="reason">
         {tr('reasonPrefix')} <RunReason code={projection.statusReason} nodeLabel={labelOf} />
@@ -1437,7 +1564,11 @@ function RunFacts({
   const marks = toolMarks(calls.map((call) => call.name));
   return (
     <div data-testid="run-facts" className="grid gap-3 text-caption text-muted-foreground">
-      {request ? <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{request}</p> : null}
+      {request ? (
+        <p title={request} className="line-clamp-6 whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {request}
+        </p>
+      ) : null}
       <p data-run-meta className="flex flex-wrap items-center gap-2">
         <span>{team}</span>
         {projection.startedAt ? (
@@ -1583,9 +1714,29 @@ function ExecutionIdentity({
  * The run options of a run's steps (docs/specs/features/fork-and-breakpoints.md): breakpoints on
  * scheduled Agents and Decisions while it runs, a fork from a top-level step once it has ended.
  */
-function useStepRunOptions(session: RunSessionStore, definition: CorralDefinition) {
+function topLevelOf(definition: CorralDefinition, nodeId: string) {
+  let node = definition.nodes.find((item) => item.id === nodeId);
+  while (node && 'parentId' in node && node.parentId) {
+    const parentId = node.parentId;
+    node = definition.nodes.find((item) => item.id === parentId);
+  }
+  return node;
+}
+
+function viewedPlace() {
+  const { pathname, search } = globalThis.location;
+  const at = new URLSearchParams(search);
+  return [pathname, at.get('panel'), at.get('run'), at.get('settings')].join('\n');
+}
+
+function useStepRunOptions(
+  session: RunSessionStore,
+  definition: CorralDefinition,
+  hostSessionId: string | null,
+) {
   const t = useTranslations('RunPage');
-  const { repository, transport, mode } = useServices();
+  const rounds = useTranslations('LoopRounds');
+  const { repository, transport, mode, workspaces } = useServices();
   const navigate = useNavigate();
   const projection = useStore(session, (s) => s.projection);
   const savedTeam = useSavedTeam(definition.sourceTeam?.corralId ?? projection?.corralId);
@@ -1594,14 +1745,12 @@ function useStepRunOptions(session: RunSessionStore, definition: CorralDefinitio
     return compiled.ok ? compiled.plan : null;
   }, [definition]);
   const [busy, setBusy] = useState(false);
+  const [settingUp, setSettingUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const heldCommands = useRef(new Map<string, string>());
   const ended = !!projection && TERMINAL_RUN_STATUSES.has(projection.status);
   const live = !!projection && !ended && projection.status !== 'cancelling';
   const corralId = definition.sourceTeam?.corralId ?? projection?.corralId;
-  // Until a later run of the session succeeds, the run keeps the step results a fork copies.
-  const resultsKept =
-    !!projection &&
-    stepResultIds(projection).every((id) => projection.artifacts[id]?.bodyAvailable !== false);
   const breakpoints = projection?.breakpoints ?? [];
   const breakable = (nodeId: string) =>
     live && breakpointSteps(definition.nodes).some((node) => node.id === nodeId);
@@ -1610,8 +1759,13 @@ function useStepRunOptions(session: RunSessionStore, definition: CorralDefinitio
     savedTeam === true &&
     !!corralId &&
     !!plan &&
-    resultsKept &&
     !('error' in forkSteps(definition, plan, nodeId));
+  const forkTarget = (nodeId: string) => {
+    const node = topLevelOf(definition, nodeId);
+    return node && forkable(node.id) ? node : null;
+  };
+  const kept = (nodeId: string, files?: 'step_start') =>
+    !!projection && !!plan && forkResultsKept(projection, definition, plan, nodeId, files);
   const toggle = (nodeId: string) =>
     void session.getState().sendCommand({
       type: 'set_breakpoints',
@@ -1621,35 +1775,252 @@ function useStepRunOptions(session: RunSessionStore, definition: CorralDefinitio
           : [...breakpoints, nodeId],
       },
     });
-  const fork = async (nodeId: string) => {
+  const recorded = (nodeId: string) => {
+    const first = projection?.nodeExecutions[nodeId]?.[0];
+    return !!first && !!projection?.executions[first]?.start?.files;
+  };
+  const forkRequest = async (
+    corralId: string,
+    projection: RunProjection,
+    nodeId: string,
+    files?: 'step_start',
+    round?: number,
+  ) => {
+    const [record, runs] = await Promise.all([repository.get(corralId), transport.listRuns()]);
+    if (!record) throw new Error(t('unsavedTeam'));
+    const sessionId = runs.find((run) => run.runId === projection.runId)?.sessionId;
+    const number =
+      runs
+        .filter((run) => run.sessionId === sessionId)
+        .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))
+        .findIndex((run) => run.runId === projection.runId) + 1;
+    const step = definition.nodes.find((node) => node.id === nodeId)?.label ?? nodeId;
+    const title = round
+      ? number
+        ? rounds('fork.title', { loop: step, round, number })
+        : rounds('fork.titleUnnumbered', { loop: step, round })
+      : number
+        ? t('forkTitle', { number, step })
+        : t('forkTitleUnnumbered', { step });
+    const held = [nodeId, files, round, record.definitionRevision, projection.mode, title].join(
+      ':',
+    );
+    const commandId = heldCommands.current.get(held) ?? `cmd_${globalThis.crypto.randomUUID()}`;
+    const base = {
+      schemaVersion: '0.1' as const,
+      commandId,
+      mode: projection.mode ?? 'mock',
+      ...(sessionId ? { sessionId } : {}),
+      forkFrom: files
+        ? {
+            runId: projection.runId,
+            nodeId,
+            ...(round ? { round } : {}),
+            files,
+            title: title.slice(0, SESSION_TITLE_MAX),
+          }
+        : { runId: projection.runId, nodeId },
+    };
+    const saved = { ...base, corralId, definitionRevision: record.definitionRevision };
+    return {
+      sessionId,
+      held,
+      commandId,
+      saved,
+      start: mode === 'browser' ? { ...base, definition: record.definition } : saved,
+    };
+  };
+  const preview = async (nodeId: string, round: number): Promise<RoundForkPreview> => {
+    if (!corralId || !projection) throw new Error(t('unsavedTeam'));
+    const request = await forkRequest(corralId, projection, nodeId, 'step_start', round);
+    if (!workspaces || !request.sessionId)
+      return {
+        eligible: false,
+        error: {
+          code: 'TARGET_NOT_FOUND',
+          forkReason: 'files_unavailable',
+          message: t('forkThen.none'),
+        },
+      };
+    return workspaces.stepStartForkPreview(request.saved);
+  };
+  const fork = async (nodeId: string, files?: 'step_start', round?: number) => {
     if (!corralId || !projection) return;
+    const asked = viewedPlace();
     setBusy(true);
     setError(null);
     try {
-      const [record, runs] = await Promise.all([repository.get(corralId), transport.listRuns()]);
-      if (!record) throw new Error(t('unsavedTeam'));
-      const sessionId = runs.find((run) => run.runId === projection.runId)?.sessionId;
-      const base = {
-        schemaVersion: '0.1' as const,
-        commandId: `cmd_${globalThis.crypto.randomUUID()}`,
-        mode: projection.mode ?? 'mock',
-        ...(sessionId ? { sessionId } : {}),
-        forkFrom: { runId: projection.runId, nodeId },
-      };
-      const { runId, receipt } = await transport.startRun(
-        mode === 'browser'
-          ? { ...base, definition: record.definition }
-          : { ...base, corralId, definitionRevision: record.definitionRevision },
-      );
+      const request = await forkRequest(corralId, projection, nodeId, files, round);
+      if (files && !request.sessionId) throw new Error(t('forkThen.none'));
+      const { held, commandId } = request;
+      const start = () => transport.startRun(request.start);
+      let started = await start();
+      const copyBeingSetUp = () =>
+        !started.runId &&
+        !!started.sessionId &&
+        started.receipt.error?.code === 'RUN_ALREADY_ACTIVE';
+      for (let waited = 0; copyBeingSetUp() && waited < SETUP_WAIT_MS; waited += SETUP_RETRY_MS) {
+        setSettingUp(true);
+        await new Promise((resolve) => setTimeout(resolve, SETUP_RETRY_MS));
+        started = await start();
+      }
+      if (copyBeingSetUp()) heldCommands.current.set(held, commandId);
+      else heldCommands.current.delete(held);
+      const { runId, receipt, sessionId: branch } = started;
       if (!runId) throw new Error(receipt.error?.message ?? receipt.status);
-      void navigate({ to: '/runs/$runId', params: { runId } });
+      if (viewedPlace() !== asked) return;
+      if (branch)
+        void navigate({
+          to: '/sessions/$sessionId',
+          params: { sessionId: branch },
+          search: { panel: 'run', run: runId },
+        });
+      else void navigate({ to: '/runs/$runId', params: { runId } });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setBusy(false);
+      setSettingUp(false);
     }
   };
-  return { breakable, forkable, breakpoints, toggle, fork, busy, error };
+  const editTeam = corralId
+    ? () =>
+        void navigate({
+          to: '/corrals/$corralId/edit',
+          params: { corralId },
+          search: hostSessionId ? { fromSession: hostSessionId } : {},
+        })
+    : null;
+  return {
+    breakable,
+    forkable,
+    forkTarget,
+    recorded,
+    kept,
+    breakpoints,
+    toggle,
+    fork,
+    preview,
+    editTeam,
+    busy,
+    settingUp,
+    error,
+  };
+}
+
+function ForkMenu({
+  options,
+  nodeId: chosen,
+  className,
+}: {
+  options: ReturnType<typeof useStepRunOptions>;
+  nodeId: string;
+  className?: string;
+}) {
+  const t = useTranslations('RunPage');
+  const target = options.forkTarget(chosen);
+  const nodeId = target?.id ?? chosen;
+  const recorded = options.recorded(nodeId);
+  const thenKept = options.kept(nodeId, 'step_start');
+  const nowKept = options.kept(nodeId);
+  return (
+    <Menu>
+      <MenuTrigger
+        render={<Button variant="secondary" className={className} disabled={options.busy} />}
+      >
+        {target && target.id !== chosen ? t('forkBox', { box: target.label }) : t('forkHere')}
+      </MenuTrigger>
+      <MenuPopup align="start" className="w-[300px]">
+        <MenuItem
+          icon={GitBranch}
+          disabled={!recorded || !thenKept}
+          description={t(
+            !recorded ? 'forkThen.none' : thenKept ? 'forkThen.detail' : 'forkReleased',
+          )}
+          onClick={() => void options.fork(nodeId, 'step_start')}
+        >
+          {t('forkThen.label')}
+        </MenuItem>
+        <MenuItem
+          icon={Play}
+          disabled={!nowKept}
+          {...(nowKept ? {} : { description: t('forkReleased') })}
+          onClick={() => void options.fork(nodeId)}
+        >
+          {t('forkNow')}
+        </MenuItem>
+        {options.editTeam ? (
+          <>
+            <MenuSeparator />
+            <MenuItem icon={Pencil} description={t('forkEdit.detail')} onClick={options.editTeam}>
+              {t('forkEdit.label')}
+            </MenuItem>
+          </>
+        ) : null}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+const SETUP_RETRY_MS = 2000;
+const SETUP_WAIT_MS = 300_000;
+
+function RoundsView({
+  session,
+  definition,
+  hostSessionId,
+  ...view
+}: Omit<ComponentProps<typeof RunRounds>, 'fork'> & {
+  session: RunSessionStore;
+  hostSessionId: string | null;
+}) {
+  const options = useStepRunOptions(session, definition, hostSessionId);
+  return (
+    <RunRounds
+      {...view}
+      definition={definition}
+      fork={{
+        offered: options.forkable,
+        preview: options.preview,
+        start: (loopId, round) => options.fork(loopId, 'step_start', round),
+        editTeam: options.editTeam,
+        busy: options.busy,
+        settingUp: options.settingUp,
+        error: options.error,
+      }}
+    />
+  );
+}
+
+function ForkNotes({ options }: { options: ReturnType<typeof useStepRunOptions> }) {
+  const t = useTranslations('RunPage');
+  return (
+    <>
+      {options.settingUp ? <p role="status">{t('forkSetup')}</p> : null}
+      {options.error ? <p role="alert">{t('forkFailed', { message: options.error })}</p> : null}
+    </>
+  );
+}
+
+function StepFork({
+  session,
+  definition,
+  nodeId,
+  hostSessionId,
+}: {
+  session: RunSessionStore;
+  definition: CorralDefinition;
+  nodeId: string;
+  hostSessionId: string | null;
+}) {
+  const options = useStepRunOptions(session, definition, hostSessionId);
+  if (!options.forkTarget(nodeId)) return null;
+  return (
+    <div className="flex flex-col items-start gap-1 text-caption">
+      <ForkMenu options={options} nodeId={nodeId} />
+      <ForkNotes options={options} />
+    </div>
+  );
 }
 
 /** One step's run options, in its quick view. */
@@ -1657,15 +2028,19 @@ function NodeRunActions({
   session,
   definition,
   nodeId,
+  hostSessionId,
+  forkElsewhere,
 }: {
   session: RunSessionStore;
   definition: CorralDefinition;
   nodeId: string;
+  hostSessionId: string | null;
+  forkElsewhere: boolean;
 }) {
   const t = useTranslations('RunPage');
-  const options = useStepRunOptions(session, definition);
+  const options = useStepRunOptions(session, definition, hostSessionId);
   const breakable = options.breakable(nodeId);
-  const forkable = options.forkable(nodeId);
+  const forkable = !forkElsewhere && !!options.forkTarget(nodeId);
   if (!breakable && !forkable) return null;
   return (
     <div className="flex flex-col gap-1 border-t border-border pt-2 text-caption">
@@ -1676,17 +2051,8 @@ function NodeRunActions({
           onToggle={() => options.toggle(nodeId)}
         />
       ) : null}
-      {forkable ? (
-        <Button
-          variant="secondary"
-          className="justify-start"
-          disabled={options.busy}
-          onClick={() => void options.fork(nodeId)}
-        >
-          {t('forkHere')}
-        </Button>
-      ) : null}
-      {options.error ? <p role="alert">{t('forkFailed', { message: options.error })}</p> : null}
+      {forkable ? <ForkMenu options={options} nodeId={nodeId} className="justify-start" /> : null}
+      <ForkNotes options={options} />
     </div>
   );
 }
@@ -1695,12 +2061,14 @@ function NodeRunActions({
 function RunStepOptions({
   session,
   definition,
+  hostSessionId,
 }: {
   session: RunSessionStore;
   definition: CorralDefinition;
+  hostSessionId: string | null;
 }) {
   const t = useTranslations('RunPage');
-  const options = useStepRunOptions(session, definition);
+  const options = useStepRunOptions(session, definition, hostSessionId);
   const steps = definition.nodes.filter(
     (node) => options.breakable(node.id) || options.forkable(node.id),
   );
@@ -1721,18 +2089,17 @@ function RunStepOptions({
               ) : (
                 <>
                   <span className="min-w-0 truncate">{step.label}</span>
-                  <Button
-                    variant="secondary"
-                    disabled={options.busy}
-                    onClick={() => void options.fork(step.id)}
-                  >
-                    {t('forkHere')}
-                  </Button>
+                  <ForkMenu options={options} nodeId={step.id} />
                 </>
               )}
             </li>
           ))}
         </ul>
+        {options.settingUp ? (
+          <p role="status" className="text-caption">
+            {t('forkSetup')}
+          </p>
+        ) : null}
         {options.error ? (
           <p role="alert" className="text-caption">
             {t('forkFailed', { message: options.error })}

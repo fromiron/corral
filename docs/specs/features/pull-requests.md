@@ -1,11 +1,25 @@
 # 기능 명세: 풀 리퀘스트
 
 - 상태: accepted
-- 비목표: GitHub가 아닌 호스팅(GitHub Enterprise 포함), 포크에서 여는 PR, 토큰 입력과 저장, PR 병합·닫기·리뷰 댓글 쓰기, 리뷰·댓글로 에이전트 깨우기, 감시를 끄는 스위치, 초안 PR, 리뷰어·라벨 지정
+- 비목표: PR 또는 캡처를 GitHub.com 이외에 호스팅하기, 게시한 캡처 삭제, 이미 열린 PR에 캡처 첨부, 포크에서 여는 PR, 토큰 입력과 저장, PR 병합·닫기·리뷰 댓글 쓰기, 리뷰·댓글로 에이전트 깨우기, 감시를 끄는 스위치, 초안 PR, 리뷰어·라벨 지정
 
 세션의 Paddock 브랜치에서 GitHub 풀 리퀘스트(PR)를 열고, 그 PR의 상태를 변경 탭에서 본다. Corral은 사람이 로그인한 `gh`(GitHub CLI)를 실행할 뿐이며 토큰을 읽거나 저장하지 않는다.
 
+## 캡처 게시
+
+프로젝트마다 캡처 게시를 끄거나(`off`, 기본값), 같은 GitHub 저장소의 별도 orphan 브랜치(`same_repo_branch`, 기본 이름 `corral-proof-assets`), 다른 GitHub 저장소와 브랜치(`dedicated_repo`)를 선택한다. 설정은 로컬 DB에 저장한다. 저장소의 `.corral/` 파일에서 지정할 수 없으며 ProjectToolConfig revision과 실행 신뢰 fingerprint에 영향을 주지 않는다.
+
+`GET /api/v1/projects/:projectId/pr-images`는 로컬에서 `{ config, originRepository }`를 읽는다. 같은 경로에 `PUT`으로 설정 객체를 보내면 저장하고, `POST /api/v1/projects/:projectId/pr-images/check`는 현재 설정을 다시 확인한다. 둘 다 `{ config, inspection }`을 반환한다. 저장하거나 확인할 때 사용자 계정의 `gh api`로 저장소 공개 범위, 실제 기본 브랜치, push 권한과 브랜치 상태를 확인한다. 빈 저장소, 신뢰하지 않는 프로젝트, push 권한이 없는 대상, 대상 저장소의 기본 브랜치, 같은 저장소의 PR head와 Corral 표식이 없는 기존 브랜치에는 쓰지 않는다. 같은 저장소에서는 전체 clone 크기가 커지고 브랜치 CI가 실행될 수 있다. 비공개 프로젝트의 이미지도 공개 대상에 게시하면 누구나 읽거나 포크할 수 있다.
+
+캡처와 초안 작성은 이미지를 게시하지 않는다. PR 제출 시 코드 펜스 밖에 `## Proof Brief`가 있으면 이 절만 검증된 근거로 다시 쓴다. 절을 지우면 캡처를 올리지 않는다. 작업 tree가 HEAD와 다르면 `uncommitted`, 기준이 원격 비교와 다르면 `base_differs`, 비교 쌍이 없으면 `none_captured`다. Observed인 Base·Head 쌍만 첨부한다. 서버는 제출한 `consentFingerprint`와 `pairCaptureIds`를 현재 저장소, 브랜치, 공개 범위, 비교 tree, 정확한 캡처 쌍과 대조한다. 바뀌면 게시 전에 새 동의를 요구한다.
+
+PNG당 8 MiB, 전체 32 MiB와 최종 본문의 UTF-8 65,536바이트 제한을 쓰기 전에 확인한다. Git Data API로 PNG blob과 tree, commit을 만든 뒤 기존 브랜치는 fast-forward로만 갱신한다. 본문에는 불변 commit의 Base·Head 이미지, 원본 링크와 측정된 픽셀 차이를 싣는다. 업로드 후 PR 생성이 실패하거나 결과가 불확실하면 이미지는 게시된 채 남는다. 서버는 그 사실을 알리고 같은 작업 ID와 동의로 재시도하면 저장한 영수증의 URL을 재사용한다.
+
+ref 갱신 응답을 잃으면 대상 브랜치를 한 번 읽는다. tip이 방금 만든 commit이면 게시가 끝난 것으로 처리한다. 확인할 수 없으면 PR을 열지 않고 `upload_outcome_unknown`을 반환한다. 세션을 지우면 해당 세션의 로컬 업로드 영수증도 지운다.
+
 ## 사용자 관측 동작
+
+- **캡처 설정.** 원본의 origin이 GitHub 저장소일 때 설정 › 프로젝트 › 폴더 및 도구에 “PR에 올리는 캡처 쌍”이 나타난다. 끄기는 즉시 저장한다. 같은 저장소의 별도 브랜치와 전용 저장소 모드는 저장을 눌러 적용한다. 저장하거나 “다시 확인”을 누르면 대상 저장소·브랜치, 공개 범위, 쓰기 권한, 브랜치가 없거나 Corral 표식이 있는지와 게시할 수 없는 이유를 보여 준다.
 
 - **자리.** 변경 탭 머리 아래의 PR 줄 하나. 모든 보조 보기(검토·Git·체크포인트·검사)에서 같다. 다음이 모두 맞을 때만 줄을 생각한다.
   - 세션에 Paddock이 있고, 그 사본이 브랜치 위에 있다(detached가 아니다).
@@ -23,8 +37,12 @@
   - 기본 브랜치에 없는지는 사본의 `origin/<기본 브랜치>`(없으면 로컬 `<기본 브랜치>`)와 견준다. 둘 다 없으면 커밋이 있다고 보고 행동을 둔다. GitHub가 거절하면 그 까닭을 보인다.
   - 커밋하지 않은 변경은 PR에 들어가지 않으며 행동을 막지 않는다.
 - **PR 열기.** 행동을 누르면 대화상자가 열린다. base(저장소의 기본 브랜치)와 head 브랜치를 보이고, 제목과 본문은 고칠 수 있는 칸이다.
+  - 캡처 영역에는 게시 가능한 쌍의 Base·Head 미리보기, 목적지 저장소·브랜치와 공개 범위, 제외된 오래된 쌍 수가 보인다. 게시 가능한 쌍은 기본으로 첨부가 선택된다. 첨부할 수 없으면 이유를 한 줄로 표시한다. 본문에서 코드 펜스 밖의 `## Proof Brief`를 지우면 첨부 선택이 비활성화되고 제출해도 게시하지 않는다. 절을 복원하면 사용자가 마지막으로 고른 선택이 돌아온다.
+  - 제출 실패는 화면 언어로 표시한다. 동의나 비교 기준이 바뀐 경우, 캡처를 읽을 수 없거나 크기를 초과한 경우, 게시가 실패하거나 결과를 모르는 경우를 구분한다. 캡처 게시 뒤 PR 생성이 실패했거나 확인되지 않았으면 이미 게시된 사실도 알린다.
   - 처음에 제목과 본문은 초안으로 채워진다. 초안은 세션의 가장 최근 요청이 쓴 모델이 쓰고, 그런 요청이 없으면 세션의 자동 모드 모델, 그것도 없으면 모델 설정에서 쓸 수 있는 첫 모델이 쓴다. 쓰는 동안 두 칸은 "초안 쓰는 중"이고, 사람이 먼저 고치기 시작하면 초안은 칸을 덮지 않는다. 대화상자를 닫으면 진행 중인 초안 요청을 멈춘다.
-  - 모델이 없거나 초안이 실패하면 커밋 목록으로 채운다. 제목은 커밋이 하나면 그 제목, 여럿이면 가장 최근 커밋의 제목이다. 본문은 "## Summary" 아래 커밋 제목마다 한 줄, 그리고 "## Testing" 아래 "Not run"이다.
+  - 모델이 없거나 초안이 실패하면 커밋 목록으로 채운다. 제목은 커밋이 하나면 그 제목, 여럿이면 가장 최근 커밋의 제목이다. 본문의 "## Summary"는 커밋 제목마다 한 줄이다.
+  - 본문의 "## Testing"은 모델이 쓰지 않는다. 서버가 그 세션의 검사 기록으로 채운다([계약](#계약)의 증빙). 모델이 쓴 "## Testing"과 "## Decision"은 버린다. 검사 기록도 등록된 검사도 없으면 "Not run"이다.
+  - 세션이 회의 인계로 시작됐으면 "## Testing" 앞에 "## Decision"이 온다. 그 인계가 채택한 결정의 목표, 완료 기준, 기각한 대안이다.
   - 초안에서 Paddock과 원본 폴더의 절대 경로는 저장소 안의 상대 경로로 바뀐다.
   - 제목이 비어 있으면 보낼 수 없다. "PR 열기"는 대화상자를 연 때의 head 커밋으로 보낸다. 그사이 커밋이 늘었으면 서버가 거절하고, 대화상자는 브랜치가 바뀌었다고 말한다. 다시 열면 새 head로 시작한다.
   - "올리고 PR 열기"는 먼저 Git 보기의 push 명령(강제 없음)을 보내고, 성공하면 PR을 연다. push가 실패하면 PR을 열지 않고 Git 보기와 같은 실패를 보인다. push는 됐고 PR 열기가 실패했으면 줄은 "PR 열기"로 남는다. 대화상자의 push는 한 작업 ID를 쓰고, 다시 누르면 그 ID의 결과를 먼저 읽어 이미 끝난 push를 다시 보내지 않는다. push가 확실히 실패했을 때만 다음 시도가 새 ID를 쓴다. PR 줄의 "올리기"도 같다.
@@ -55,19 +73,33 @@
   - 작업 폴더는 Corral 데이터 폴더 안의 `pull-requests`(서버가 켜질 때 만든다)이고, 저장소는 늘 `--repo <owner>/<name>`으로 준다. 저장소의 Git 설정이나 hook을 `gh`가 읽지 않게 하기 위해서다.
   - 환경에 `GH_PROMPT_DISABLED=1`, `GH_NO_UPDATE_NOTIFIER=1`, `NO_COLOR=1`, `GH_PAGER=cat`을 더한다. 사람의 `gh` 설정(로그인)은 그대로 쓴다.
   - 한 번에 30초까지 기다리고, 넘으면 프로세스를 끝내고 결과를 모름으로 둔다.
-  - 토큰을 읽거나 묻지 않는다. `gh`의 출력은 로그에 남기지 않는다. 실패는 실행 파일이 없음(`gh_missing`), 종료 코드 4(`gh_signed_out`), 그 밖(`unavailable`)으로만 나눈다.
+  - 토큰을 읽거나 묻지 않는다. `gh`의 출력은 로그에 남기지 않는다. 실패는 실행 파일이 없음(`gh_missing`), 종료 코드 4 또는 HTTP 401(`gh_signed_out`), 그 밖의 읽기 실패로 구분한다. 대상 저장소 조회가 HTTP 404이거나 권한 정보가 없으면 `gh auth status --hostname github.com`으로 확인한다. 이 명령이 0이 아닌 종료 코드를 반환하면 `gh_signed_out`이다. 실행 파일이 없거나 응답 시간이 초과되면 로그아웃으로 판단하지 않는다.
 - **저장소.** 원본 폴더에 설정된 `remote.origin.url`(`insteadOf` 재작성 전의 값)이 `https://github.com/<owner>/<name>(.git)`, `git@github.com:<owner>/<name>(.git)`, `ssh://git@github.com/<owner>/<name>(.git)`일 때만 GitHub 저장소다.
 - **기본 브랜치.** 원본 폴더의 `git symbolic-ref refs/remotes/origin/HEAD`가 있으면 그것이고, 없으면 `gh repo view <owner>/<name> --json defaultBranchRef`로 읽는다. 서버가 켜져 있는 동안 연결마다 기억한다.
 - **PR 읽기.** `GET /api/v1/sessions/:sessionId/pull-request`, 질의 `remote=1`이면 GitHub도 읽는다.
   - 로컬: 사본의 브랜치, HEAD, `refs/remotes/origin/<branch>`(없으면 원격 브랜치 없음)에 대한 앞섬·뒤처짐, 기본 브랜치에 없는 커밋 수.
   - GitHub: `gh pr list --repo <r> --head <branch> --state all --limit 20 --json number,url,state,isDraft,title,headRefOid,baseRefName,updatedAt,statusCheckRollup,reviewDecision,mergeable`. 열린 것이 있으면 그것을, 없으면 `updatedAt`이 가장 늦은 것을 고른다. 결과는 세션과 브랜치마다 서버 메모리에 남고, `remote=1`이 없는 읽기는 그 남은 결과를 함께 돌려준다.
   - 응답은 `PullRequestView`(`packages/contracts`)다: 줄이 없는 경우(`hidden`과 그 이유), PR 없음(행동과 지난 PR), PR 있음(PR과 push 필요 여부), `gh_missing`, `gh_signed_out`, `read_failed`.
-- **초안.** `POST /api/v1/sessions/:sessionId/pull-request/draft`, 본문 `{ operationId }`. 돌려주는 것은 `{ title, body, head, base, source }`이고 `source`는 `model` 또는 `commits`다.
+- **초안.** `POST /api/v1/sessions/:sessionId/pull-request/draft`, 본문 `{ operationId }`. 돌려주는 것은 `{ title, body, head, base, source, proofImages? }`이고 `source`는 `model` 또는 `commits`다.
   - 모델 입력은 base·head 브랜치, 커밋 목록(12,000자까지), diff 통계(12,000자까지), diff(40,000자까지)다. 넘는 부분은 잘리고 `[truncated]`가 붙는다. 시스템 지침은 `apps/server/src/pull-requests/prompt.ts`에 있다. 대화 기록은 넣지 않는다.
   - 모델 답은 `{ "title", "body" }` JSON이다. 제목은 첫 줄만 쓰고, 비거나 읽을 수 없으면 커밋 목록 초안으로 간다.
+  - **증빙.** 본문의 "## Testing"과 "## Decision"은 서버가 기록에서 그대로 옮긴다. 모델 요청에는 넣지 않는다.
+    - [Proof Brief](proof-brief.md) 절에는 초안 head 커밋의 tree와 선택한 base와의 merge base tree를 사용한다. 두 tree와 각 관측의 출처가 맞아야 현재 증빙이다. 열기 요청에 이 절이 있으면 서버가 GitHub에서 원격 head와 비교 base를 확인하고 절을 다시 쓴다. 원격 head가 달라졌으면 REVISION_CONFLICT다. 확인되지 않은 비교에는 Stale을 표시하고, 원격 head를 확인하지 못하면 Testing 절에도 그 사실을 적는다.
+    - 기준은 head 커밋의 tree다. 검사는 자기가 돈 tree를 기록하므로, 그 tree가 head 커밋의 tree와 같을 때만 이 커밋의 결과다. 기록 시각으로 견주지 않는다.
+    - 줄은 검사마다 하나다. 지금 등록된 검사가 설정의 순서대로 먼저 오고, 등록에서 빠졌지만 기록이 있는 검사가 뒤에 온다. 이름은 등록된 이름, 빠진 검사는 돌 때 기록된 이름이다.
+    - 끝난(`completed`) 기록 가운데 head 커밋의 tree에서 돈 가장 최근 것이 있으면 그 판정이다: `passed`, `failed`, `inconclusive`. 그 뒤에 다른 내용에서 돈 기록이 있어도 이 줄은 바뀌지 않는다.
+    - 그런 기록이 없고 다른 tree에서 끝난 기록이 있으면 `not run on this commit`이고 가장 최근 판정을 괄호 안에 덧붙인다(`passed on different contents`).
+    - 끝난 기록이 없으면 `not run`이다. 취소됐거나 오류로 끝났거나 판정하지 않은 기록은 끝난 기록이 아니다.
+    - 줄이 하나라도 있으면 목록 앞에 "Recorded by Corral for the contents of this commit:" 한 줄이 온다.
+    - 싣는 것은 검사의 이름과 판정뿐이다. 명령, 출력, 종료 코드, 경로는 싣지 않는다.
+    - "## Decision"은 이 세션을 대상으로 시작된(`started`) 가장 최근 회의 인계가 가리키는 결정 버전에서 온다. 그 버전이 뒤에 대체됐어도 이 일을 시작한 버전을 쓴다. 목표 한 문단, 완료 기준이 있으면 "Acceptance criteria:"와 목록, 기각한 대안이 있으면 "Rejected alternatives:"와 목록이다. 원래 회의를 읽을 수 없으면 이 절은 없다.
+    - 사람의 검토 판단(승인·수정 요청)과 브라우저 주석은 싣지 않는다.
   - 모델 요청은 팀 도우미와 같은 작업 기록(`model_operations`)을 쓴다. 같은 `operationId`는 한 번만 보내고, 요청이 끊기면(대화상자를 닫으면) 멈춘다.
-- **열기.** `POST /api/v1/sessions/:sessionId/pull-request`, 본문 `{ operationId, title, body, head }`.
-  - 사본의 브랜치와 HEAD가 `head`(브랜치와 커밋)와 다르면 `REVISION_CONFLICT`로 거절한다.
+- **열기.** `POST /api/v1/sessions/:sessionId/pull-request`, 본문 `{ operationId, title, body, head, proofImages? }`.
+  - 입력 본문과 증빙을 반영한 본문에 각각 UTF-8 65,536바이트 제한을 적용한다. 입력이 넘으면 본문을 분석하기 전에 `body_too_large`로 거절한다.
+  - 캡처 오류의 `reason`은 재동의가 필요하면 `consent_changed`, 프로젝트 신뢰가 해제됐으면 `untrusted_project`, 작업 tree가 바뀌었으면 `uncommitted`, 비교 base가 다르면 `base_differs`다. 대상 검사 실패는 해당 검사의 `errorReason`을 전달한다.
+  - 파일을 읽을 수 없으면 `capture_unavailable`, 이미지 크기 제한을 넘으면 `image_too_large`다. 게시 실패는 `upload_failed`, 게시 여부를 확인할 수 없으면 `upload_outcome_unknown`과 `REQUEST_OUTCOME_UNKNOWN`이다. 게시 뒤 PR 생성이 실패하면 `pr_create_failed_after_upload`, 생성 여부를 모르면 `pr_outcome_unknown_after_upload`다.
+  - 요청한 브랜치에 열린 PR이 없고 사본의 브랜치와 HEAD가 `head`(브랜치와 커밋)와 다르면 `REVISION_CONFLICT`로 거절한다.
   - 같은 브랜치에 열린 PR이 이미 있으면 새로 열지 않고 그 PR을 돌려준다. 응답을 잃은 재전송도 이 조회가 먼저라서 PR이 둘 생기지 않는다.
   - PR은 `gh pr create --repo <r> --head <branch> --base <base> --title <title> --body-file <임시 파일>`로 연다. 임시 파일은 Corral 데이터 폴더 안에 0600으로 만들고 끝나면 지운다.
   - 결과는 같은 `operationId`의 재요청에 처음 결과로 돌아간다. 30초를 넘겨 결과를 모르면 `REQUEST_OUTCOME_UNKNOWN`이고, 화면은 브랜치로 다시 읽어 확인한다.
@@ -114,7 +146,24 @@ Scenario: 그사이 커밋이 늘었다
 Scenario: 모델 없이 초안
   Given 쓸 수 있는 모델이 없다
   When 대화상자를 연다
+  And 그 세션에 검사 기록도 등록된 검사도 없다
   Then 제목은 가장 최근 커밋의 제목이고 본문은 커밋 목록과 "Not run"이다
+
+Scenario: 이 커밋에서 돈 검사만 이 커밋의 결과다
+  Given 검사 typecheck가 head 커밋의 내용에서 통과했고 lint는 그 전의 내용에서만 통과했다
+  And 등록된 검사 e2e는 돈 적이 없다
+  When 대화상자를 연다
+  Then "## Testing"은 "typecheck: passed", "lint: not run on this commit (passed on different contents)", "e2e: not run"을 보인다
+
+Scenario: 모델이 쓴 검증 문장은 싣지 않는다
+  Given 모델의 초안 본문에 "## Testing" 아래 "All tests pass"가 있다
+  And 그 세션에 검사 기록이 없다
+  Then 본문의 "## Testing"은 "Not run"이고 "All tests pass"는 없다
+
+Scenario: 회의에서 시작한 일의 PR
+  Given 이 세션이 회의 인계로 시작됐고 그 결정에 완료 기준과 기각한 대안이 있다
+  When 대화상자를 연다
+  Then 본문은 "## Testing" 앞에 "## Decision"으로 목표, 완료 기준, 기각한 대안을 보인다
 
 Scenario: 처음 본 실패는 깨우지 않는다
   Given 감시가 시작될 때 PR의 검사 하나가 이미 실패해 있다
@@ -135,6 +184,11 @@ Scenario: 대기 중인 깨우기가 낡았다
   Given 깨우기 요청이 아직 시작하지 않았는데 에이전트가 새 커밋을 올렸다
   Then 서버가 그 깨우기 카드를 지운다
 
+Scenario: 캡처 게시 응답을 잃어도 같은 commit을 재사용한다
+  Given 사람이 게시 대상을 확인하고 현재 Base·Head 캡처 쌍의 첨부를 선택했다
+  When 브랜치 갱신 응답이 끊겼지만 다시 읽은 tip이 게시하려던 commit이다
+  Then 서버는 그 commit의 이미지 링크를 영수증에 기록하고 PR을 연다
+
 Scenario: gh를 쓸 수 없다
   Given gh가 설치돼 있지 않다
   Then PR 줄은 gh 설치를 말하고 행동이 없다
@@ -148,7 +202,7 @@ Scenario: GitHub가 아니다
 ## 보안·성능·접근성
 
 - `gh`는 사람의 로그인으로 GitHub에 쓴다. 이 화면의 PR 열기는 사람이 대화상자에서 누를 때만 일어나고, 에이전트를 통하지 않는다.
-- PR 본문은 공개된다. 초안은 Paddock과 원본 폴더의 절대 경로를 상대 경로로 바꾸고, 사람이 보내기 전에 본다.
+- PR 본문은 공개된다. 초안은 Paddock과 원본 폴더의 절대 경로를 상대 경로로 바꾸고, 사람이 보내기 전에 본다. 증빙도 같은 칸에 들어가므로 사람이 고치거나 지울 수 있다. 회의 결정의 글은 회의에서 사람이 채택한 것이지만 공개될 글로 쓴 것은 아니므로, 보내기 전에 읽을 것은 이 절이다.
 - GitHub 호출은 사람이 연 화면이 읽을 때, 실행이 끝날 때, 감시 중인 PR을 2분마다 읽을 때 일어난다. 감시 중인 PR이 없으면 주기 조회가 없다.
 - 깨우기는 사람 없이 유료 실행을 시작한다. 그래서 처음 본 실패는 깨우지 않고, 연속 깨우기는 세 번까지이며, 외부 사람이 쓴 리뷰·댓글의 글은 에이전트에게 넘기지 않는다.
 - 행동 버튼은 접근 이름이 그 행동이고, 상태는 글로 말한다(색만으로 말하지 않는다).

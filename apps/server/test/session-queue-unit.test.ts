@@ -345,7 +345,7 @@ it('chooses the conversation run like the screen, open runs and other sessions a
 });
 
 // Carrying an unread directive over (features/composer-flow.md, "대기 요청과 넘겨받기").
-const PERMITTED = { ...START, permissionMode: 'ask' as const };
+const PERMITTED = { ...START, permissionMode: 'accept_checks' as const };
 const source = (extra: Partial<SessionEntry> = {}) =>
   entry('src', {
     intent: 'next',
@@ -353,7 +353,7 @@ const source = (extra: Partial<SessionEntry> = {}) =>
     runId: 'run_b',
     commandId: 'cmd_src',
     start: PERMITTED,
-    permissionMode: 'ask',
+    permissionMode: 'accept_checks',
     ...extra,
   });
 const directiveView = (directiveId: string, status = 'expired', target = 'ex_1') => ({
@@ -385,7 +385,7 @@ it('carries an unread directive to the front of the queue and starts it with the
     intent: 'queue',
     state: 'started',
     start: PERMITTED,
-    permissionMode: 'ask',
+    permissionMode: 'accept_checks',
     runId: 'run_new_1',
   });
   expect(h.starts[0]?.commandId).toBe(queuedSessionCommandId('s1', carried as SessionEntry));

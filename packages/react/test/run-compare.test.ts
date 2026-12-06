@@ -1,7 +1,13 @@
 import type { RunEvent } from '@corral/contracts';
 import { applyEvent, emptyProjection } from '@corral/core';
+import { linearCorral } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
-import { compareRuns } from '../src/run/compare.ts';
+import {
+  compareRuns,
+  definitionDifferences,
+  forkShape,
+  runCheckLines,
+} from '../src/run/compare.ts';
 import { projectionWith } from '../src/stories/fixtures.tsx';
 
 // Roadmap 16: two runs side by side, on the figures the eval report uses.
@@ -146,4 +152,101 @@ describe('compareRuns', () => {
     const elapsed = compareRuns(a, b).find((r) => r.key === 'elapsed');
     expect(elapsed).toMatchObject({ a: null, b: 30_000 });
   });
+});
+
+const record = (
+  commandId: string,
+  tree: string,
+  verdict: 'pass' | 'fail' | 'inconclusive' | 'not_evaluated',
+  state: 'completed' | 'cancelled' | 'error' = 'completed',
+) => ({ commandId, name: `old ${commandId}`, tree, report: { state, verdict } });
+
+it('gives a run only the verdicts recorded on the contents it ended with', () => {
+  const end = 'a'.repeat(40);
+  const later = 'b'.repeat(40);
+  expect(
+    runCheckLines(
+      [
+        { id: 'lint', name: 'lint' },
+        { id: 'unit', name: 'unit tests' },
+        { id: 'e2e', name: 'e2e' },
+        { id: 'build', name: 'build' },
+      ],
+      [
+        record('lint', later, 'pass'),
+        record('unit', end, 'fail'),
+        record('unit', end, 'pass'),
+        record('build', end, 'not_evaluated', 'cancelled'),
+        record('removed', end, 'inconclusive'),
+        { commandId: 'e2e', name: 'e2e', tree: end, report: null },
+      ],
+      end,
+    ),
+  ).toEqual([
+    { id: 'lint', name: 'lint', verdict: 'none' },
+    { id: 'unit', name: 'unit tests', verdict: 'fail' },
+    { id: 'e2e', name: 'e2e', verdict: 'none' },
+    { id: 'build', name: 'build', verdict: 'none' },
+    { id: 'removed', name: 'old removed', verdict: 'inconclusive' },
+  ]);
+});
+
+it('names what differs between two pinned definitions role by role, and says when more differs', () => {
+  const before = linearCorral(['planner', 'writer']);
+  const after = structuredClone(before);
+  after.sourceTeam = { corralId: 'team', name: 'Team', revision: 2 };
+  expect(definitionDifferences(before, after)).toEqual({ roles: [], other: false });
+  const writer = after.roles[1];
+  if (!writer) throw new Error('fixture');
+  writer.prompt = 'Write it under docs/.';
+  writer.modelProfile = 'model-b';
+  writer.reasoning = { mode: 'provider_default' };
+  expect(definitionDifferences(before, after)).toEqual({
+    roles: [
+      {
+        roleId: 'writer_role',
+        role: 'writer',
+        instructions: { before: 'Act as writer.', after: 'Write it under docs/.' },
+        model: { before: 'model-a', after: 'model-b' },
+        reasoning: { before: null, after: { mode: 'provider_default' } },
+      },
+    ],
+    other: false,
+  });
+  writer.allowedWorkTools = ['write_artifact', 'write_file'];
+  after.roles.push({ ...writer, id: 'extra_role', name: 'Extra' });
+  expect(definitionDifferences(before, after).other).toBe(true);
+});
+
+it('reads where a fork began from its own record, not from the order the original ran in', () => {
+  const definition = linearCorral(['a', 'b', 'c']);
+  const executions = (pairs: [string, string][]) =>
+    Object.fromEntries(
+      pairs.map(([executionId, nodeId]) => [executionId, { executionId, nodeId }]),
+    ) as never;
+  const fork = projectionWith({
+    forkedFrom: {
+      runId: 'run_original',
+      nodeId: 'b',
+      carried: [{ nodeId: 'a', artifactVersionIds: ['artv_a'] }],
+      files: { checkpointId: 'step_ctx_1', tree: 'a'.repeat(40) },
+    },
+    executionOrder: ['e1', 'e1b', 'e2'],
+    executions: executions([
+      ['e1', 'b'],
+      ['e1b', 'b'],
+      ['e2', 'c'],
+    ]),
+  });
+  expect(forkShape(fork, definition)).toEqual({
+    at: 'b',
+    carried: ['a'],
+    after: ['c'],
+    filesFromThen: true,
+  });
+  const plain = projectionWith({
+    forkedFrom: { runId: 'run_original', nodeId: 'a', carried: [] },
+  });
+  expect(forkShape(plain, definition)).toMatchObject({ carried: [], filesFromThen: false });
+  expect(forkShape(projectionWith({}), definition)).toBeNull();
 });

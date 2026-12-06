@@ -10,7 +10,7 @@ import {
   teamFromTemplate,
 } from './workbench.ts';
 
-// The Paddock explains itself where it stands as a title (docs/specs/glossary.md, "Terms with an
+// The worktree explains itself where it stands as a title (docs/specs/glossary.md, "Terms with an
 // explanation"; features/term-hints.md): the Changes pane, the Changes page and the project's
 // Environment tab, one icon each, on the title's line without making it taller.
 
@@ -65,7 +65,7 @@ async function openConversation(page: Page) {
   await newConversation(page);
 }
 
-test('the Changes pane explains the Paddock after its title, with and without one', async ({
+test('the Changes pane explains the worktree after its title, with and without one', async ({
   page,
 }) => {
   await openConversation(page);
@@ -76,12 +76,12 @@ test('the Changes pane explains the Paddock after its title, with and without on
   await explainsAfter(page, empty);
   expect(await icons(page)).toEqual({ paddock: 1 });
 
-  // A trusted example folder, then a Paddock made from the pane.
+  // A trusted example folder, then a worktree made from the pane.
   const dialog = await openSettings(page, 'Folders & tools');
   await dialog.getByRole('button', { name: en.Files.linkExample, exact: true }).click();
   await dialog.getByRole('switch', { name: en.Files.trust, exact: true }).click();
   await dialog.getByRole('button', { name: 'Close settings', exact: true }).click();
-  await page.getByRole('button', { name: /^Make a Paddock from / }).click();
+  await page.getByRole('button', { name: /^Make a worktree from / }).click();
   await openChangesView(page, 'Git');
   const title = page.getByRole('heading', { level: 3, name: en.Files.copyHeading, exact: true });
   await expect(title).toBeVisible();
@@ -91,7 +91,7 @@ test('the Changes pane explains the Paddock after its title, with and without on
 
 // The Changes page's address opens the conversation on its Changes pane (router.tsx), so the
 // page's own empty title never stands beside the pane's: the screen explains the term once.
-test('the Changes page explains the Paddock once, after its empty title', async ({ page }) => {
+test('the Changes page explains the worktree once, after its empty title', async ({ page }) => {
   await openConversation(page);
   const sessionId = /\/sessions\/(session_[^/?#]+)/.exec(page.url())?.[1];
   await page.goto(`/sessions/${sessionId}/review`);
@@ -103,7 +103,7 @@ test('the Changes page explains the Paddock once, after its empty title', async 
   expect(await icons(page)).toEqual({ paddock: 1 });
 });
 
-test('the Environment tab explains the Paddock after its list label', async ({ page }) => {
+test('the Environment tab explains the worktree after its list label', async ({ page }) => {
   await openConversation(page);
   await openProject(page);
   await projectTab(page, 'Environment');

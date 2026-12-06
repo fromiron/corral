@@ -13,12 +13,14 @@ export function Checkbox({
   checked,
   onToggle,
   disabled = false,
+  iconOnly = false,
   className,
 }: {
   label: string;
   checked: boolean;
   onToggle: () => void;
   disabled?: boolean;
+  iconOnly?: boolean;
   className?: string;
 }) {
   return (
@@ -32,6 +34,7 @@ export function Checkbox({
         checked={checked}
         onToggle={onToggle}
         disabled={disabled}
+        iconOnly={iconOnly}
       />
     </CheckboxGroup>
   );

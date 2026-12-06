@@ -1,0 +1,311 @@
+// @vitest-environment jsdom
+import type { RunEvent } from '@corral/contracts';
+import {
+  applyEvent,
+  Coordinator,
+  emptyProjection,
+  InProcessTransport,
+  type RuntimeTransport,
+  waitForProjection,
+} from '@corral/core';
+import { createRunSession, historyStops } from '@corral/react';
+import {
+  FakeClock,
+  linearCorral,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
+import { act, type ReactNode, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { RunDetail, type RunDetailSearch } from './RunPage.tsx';
+
+const fixture = vi.hoisted(() => ({ services: {}, pending: 0 }));
+vi.mock('@corral/core', async (original) => {
+  const module = await original<typeof import('@corral/core')>();
+  return {
+    ...module,
+    pendingInteractions: () =>
+      Array.from({ length: fixture.pending }, (_, i) => ({
+        kind: 'approval',
+        approval: { approvalId: `approval_${i}` },
+      })),
+  };
+});
+vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
+vi.mock('../../router.tsx', () => ({ runRoute: {} }));
+vi.mock('../../workbench/RunStatusCards.tsx', () => ({
+  ExecutionContext: () => <p data-testid="context-card">Context</p>,
+  RunStatusCards: () => <p data-testid="status-card">Status</p>,
+}));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  useNavigate: () => () => {},
+}));
+vi.mock('@corral/react/components', async (original) => {
+  const module = await original<typeof import('@corral/react/components')>();
+  return {
+    ...module,
+    ApprovalPanel: ({ action }: { action?: ReactNode }) => (
+      <p data-testid="approval-now">
+        {action}
+        <button type="button">Approve</button>
+      </p>
+    ),
+  };
+});
+
+const cleanup: (() => Promise<void>)[] = [];
+beforeEach(() => {
+  fixture.pending = 0;
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800);
+});
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0)) await dispose();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const definition = linearCorral(['first', 'second']);
+
+async function recorded() {
+  const transport = new InProcessTransport(
+    new Coordinator({
+      clock: new FakeClock(),
+      ids: new SequentialIdFactory(),
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+    }),
+  );
+  const { runId } = await transport.startRun({
+    schemaVersion: '0.1',
+    commandId: 'cmd_past',
+    definition,
+    mode: 'mock',
+  });
+  if (!runId) throw new Error('run missing');
+  const records: RunEvent[] = [];
+  const stop = transport.subscribe(runId, 0, { onEvent: (item) => records.push(item) });
+  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+  await Promise.resolve();
+  stop();
+  const created = (nodeId: string) => {
+    const event = records.find(
+      (item) => item.type === 'execution.created' && item.payload.nodeId === nodeId,
+    );
+    if (event?.type !== 'execution.created') throw new Error(`no execution for ${nodeId}`);
+    return { seq: event.runSeq, id: event.payload.executionId };
+  };
+  return { runId, records, first: created('first'), second: created('second') };
+}
+
+const projectionOf = (runId: string, events: readonly RunEvent[]) =>
+  events.reduce(applyEvent, emptyProjection(runId));
+
+async function mount(
+  runId: string,
+  events: readonly RunEvent[],
+  search: RunDetailSearch = { view: 'run' },
+) {
+  const transport = {
+    listRuns: async () => [],
+    getSnapshot: async () => ({ projection: projectionOf(runId, events), seq: 0 }),
+  } as unknown as RuntimeTransport;
+  const run = createRunSession(transport);
+  const feed = (next: readonly RunEvent[]) =>
+    run.setState({ projection: projectionOf(runId, next), events: [...next] });
+  run.setState({ runId, definition, open: async () => {} });
+  feed(events);
+  fixture.services = {
+    runFor: () => run,
+    retainRun: () => () => {},
+    transport,
+    repository: { list: async () => [], get: async () => null },
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanup.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const navigations: { patch: RunDetailSearch; options: { replace?: boolean } | undefined }[] = [];
+  function Screen() {
+    const [selection, setSelection] = useState(search);
+    return (
+      <RunDetail
+        runId={runId}
+        search={selection}
+        setSearch={(patch, options) => {
+          navigations.push({ patch, options });
+          setSelection((current) => ({ ...current, ...patch }));
+        }}
+      />
+    );
+  }
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <Screen />
+      </IntlProvider>,
+    ),
+  );
+  const tab = (name: string) =>
+    [...container.querySelectorAll<HTMLElement>('[data-run-view-row] [role="tab"]')].find((item) =>
+      item.textContent?.includes(name),
+    );
+  return {
+    container,
+    navigations,
+    feed: (next: readonly RunEvent[]) => act(async () => feed(next)),
+    tab,
+    choose: (name: string) => act(async () => tab(name)?.click()),
+    card: (executionId: string) =>
+      container.querySelector(
+        `[data-testid="run-work-flow"] [data-testid="execution-${executionId}"]`,
+      ),
+    point: () => container.querySelector('[data-testid="run-time-point"]'),
+    press: (name: string) =>
+      act(async () =>
+        [...container.querySelectorAll<HTMLButtonElement>('button')]
+          .find((button) => (button.getAttribute('aria-label') ?? button.textContent) === name)
+          ?.click(),
+      ),
+  };
+}
+
+it('a chosen step stays put while the run goes on, and Back to live shows what came after', async () => {
+  const { runId, records, first, second } = await recorded();
+  const cut = second.seq - 1;
+  const screen = await mount(runId, records.slice(0, cut), { view: 'run', atSeq: cut });
+  expect(screen.point()?.textContent).toContain(`Event ${cut} of ${cut}`);
+  expect(screen.card(first.id)).not.toBeNull();
+  expect(screen.card(second.id)).toBeNull();
+
+  await screen.feed(records);
+  const total = records.at(-1)?.runSeq ?? 0;
+  expect(screen.point()?.textContent).toContain(`Event ${cut} of ${total}`);
+  expect(screen.card(second.id)).toBeNull();
+  expect(screen.navigations).toEqual([]);
+  // The command-bearing header says what the run is now; the events tab counts the whole record.
+  expect(screen.container.querySelector('[data-testid="run-status"]')?.textContent).toBe(
+    'Completed',
+  );
+  expect(screen.tab('Events')?.textContent).toContain(String(records.length));
+  // Nothing drawn from the step claims to be the present state of its execution.
+  expect(
+    screen.container.querySelectorAll('[data-testid="run-work-flow"] [data-presence-label]'),
+  ).toHaveLength(0);
+
+  await screen.press('Back to live');
+  expect(screen.navigations.at(-1)?.patch).toEqual({ atSeq: undefined });
+  expect(screen.point()).toBeNull();
+  expect(screen.card(second.id)).not.toBeNull();
+  expect(
+    screen.container.querySelectorAll(
+      `[data-testid="run-work-flow"] [data-presence-label="execution:${second.id}"]`,
+    ),
+  ).toHaveLength(1);
+});
+
+it('viewing the run at an event is the event’s own action and opens the work flow there', async () => {
+  const { runId, records, second } = await recorded();
+  const screen = await mount(runId, records);
+  expect(screen.point()).toBeNull();
+  await screen.choose('Events');
+  const row = (seq: number) =>
+    screen.container.querySelector<HTMLElement>(`[data-testid="timeline-row"][data-seq="${seq}"]`);
+  // An early record, so the rows after it are inside the list's drawn window.
+  const cut = Math.min(10, second.seq - 1);
+  await act(async () => row(cut)?.querySelector('button')?.click());
+  // Choosing a record opens its details and moves nothing.
+  expect(screen.navigations).toEqual([]);
+  expect(screen.point()).toBeNull();
+
+  await screen.press('View the run at this step');
+  expect(screen.navigations).toEqual([{ patch: { atSeq: cut }, options: undefined }]);
+  expect(screen.tab('Workflow')?.getAttribute('aria-selected')).toBe('true');
+  expect(screen.point()?.textContent).toContain(`Event ${cut} of`);
+  // The kit lets a card that leaves the tree fade out first.
+  await vi.waitFor(() => expect(screen.card(second.id)).toBeNull(), { timeout: 10_000 });
+
+  // The record itself stays whole: later events are listed, set apart, and can be chosen.
+  await screen.choose('Events');
+  expect(row(cut)?.getAttribute('aria-current')).toBe('step');
+  expect(row(cut + 1)?.hasAttribute('data-after-cursor')).toBe(true);
+  expect(row(1)?.hasAttribute('data-after-cursor')).toBe(false);
+
+  // Moving within the past replaces the entry instead of stacking one per step.
+  await screen.press('Next step');
+  expect(screen.navigations.at(-1)).toEqual({
+    patch: { atSeq: historyStops(records, cut).next },
+    options: { replace: true },
+  });
+});
+
+it('a past step offers no command of its own, and what waits now can still be answered', async () => {
+  const { runId, records, first, second } = await recorded();
+  fixture.pending = 1;
+  const cut = second.seq - 1;
+  const screen = await mount(runId, records, { view: 'run', atSeq: cut, execution: first.id });
+  const side = screen.container.querySelector('[data-testid="run-side"]');
+  // The step's own detail: no instruction to send, no present-day cards.
+  expect(side?.textContent).not.toContain('Give instruction');
+  expect(screen.container.querySelector('[data-testid="context-card"]')).toBeNull();
+  await screen.press('Run info');
+  expect(screen.container.querySelector('[data-testid="status-card"]')).toBeNull();
+  expect(side?.textContent).not.toContain('Run again from here');
+  expect(side?.textContent).not.toContain('Settings');
+
+  // The approval that waits now is still there to answer.
+  await screen.press('Completed · Respond');
+  const approval = screen.container.querySelector('[data-testid="approval-now"]');
+  expect(approval).not.toBeNull();
+  expect(approval?.closest('[hidden]')).toBeNull();
+  expect(approval?.closest('fieldset[disabled]')).toBeNull();
+  expect(screen.point()).not.toBeNull();
+});
+
+it('an execution that had not started at the step is said to come later, not to be missing', async () => {
+  const { runId, records, second } = await recorded();
+  const screen = await mount(runId, records, {
+    view: 'run',
+    atSeq: second.seq - 1,
+    execution: second.id,
+  });
+  const side = screen.container.querySelector('[data-testid="run-side"]');
+  expect(side?.textContent).toContain('This execution had not started at this step.');
+  expect(side?.textContent).not.toContain('is not part of this run');
+});
+
+it('a step past the record so far, and the step before anything happened', async () => {
+  const { runId, records, first } = await recorded();
+  const screen = await mount(runId, records.slice(0, 3), { view: 'run', atSeq: 40 });
+  expect(screen.point()?.querySelector('[role="status"]')?.textContent).toContain('event 3');
+  await screen.feed(records);
+  expect(screen.point()?.querySelector('[role="status"]')).toBeNull();
+
+  const empty = await mount(runId, records, { view: 'run', atSeq: 0 });
+  expect(empty.point()?.textContent).toContain('Event 0 of');
+  expect(empty.card(first.id)).toBeNull();
+  const previous = [...empty.container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.getAttribute('aria-label') === 'Previous step',
+  );
+  expect(previous?.disabled).toBe(true);
+});

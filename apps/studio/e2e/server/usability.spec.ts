@@ -128,7 +128,7 @@ test('UX-015-01 new-session drafts survive team setup and become an editable fir
   await details.getByRole('button', { name: 'Start chat', exact: true }).click();
   await committed;
   await expect(details.getByRole('textbox', { name: 'Purpose', exact: true })).toBeDisabled();
-  await expect(details.getByRole('combobox', { name: 'Corral', exact: true })).toBeDisabled();
+  await expect(details.getByRole('combobox', { name: 'Crew', exact: true })).toBeDisabled();
   // The details dialog is modal, so settings opens from its shortcut while the start is pending.
   await page.keyboard.press('Control+,');
   await page

@@ -1,4 +1,4 @@
-import type { LanguageRefactor, TextRange } from '@corral/contracts';
+import type { TextRange } from '@corral/contracts';
 import { cn } from '@corral/react/components';
 import type { editor } from 'monaco-editor/editor';
 import { useEffect, useRef } from 'react';
@@ -8,17 +8,6 @@ import { appliedAppearance } from '../themes/appearance.ts';
 import { EDITOR_COLOR_TOKENS, editorThemeData } from '../themes/code.ts';
 import { loadMonaco, type Monaco, onMonacoWorkerError } from './monaco.ts';
 
-export type LanguageSelection = {
-  position: Extract<LanguageRefactor, { kind: 'rename' }>['position'];
-  range: Extract<LanguageRefactor, { kind: 'code_actions' }>['range'];
-};
-export interface EditorDebugState {
-  breakpoints: { line: number; verified: boolean }[];
-  pausedLine: number | null;
-  canToggle: boolean;
-  toggleLabel: string;
-  onToggle(line: number): void;
-}
 export interface CodeEditorViewProps {
   model: editor.ITextModel;
   viewId: string;
@@ -26,15 +15,12 @@ export interface CodeEditorViewProps {
   ariaLabel: string;
   saveLabel: string;
   onSave: () => unknown;
-  onLanguageSelection?: (selection: LanguageSelection) => void;
   onSelection?: (startLine: number, endLine: number, selection: TextRange | null) => void;
   revealRange?: { startLine: number; endLine: number };
   revealSelection?: TextRange;
   /** A new number switches whether Tab moves focus, as the editor's own Ctrl+M does. */
   tabFocusRequest?: number;
   onError?: () => void;
-  onOpenResource?: (resource: string, range: TextRange) => Promise<boolean>;
-  debug?: EditorDebugState;
   className?: string;
 }
 
@@ -83,11 +69,9 @@ export function CodeEditorView(props: CodeEditorViewProps) {
     revealSelection,
     tabFocusRequest,
     className,
-    debug,
   } = props;
   const container = useRef<HTMLElement>(null);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
-  const updateDebug = useRef(() => {});
   const callbacks = useRef(props);
   useEffect(() => {
     callbacks.current = props;
@@ -107,6 +91,7 @@ export function CodeEditorView(props: CodeEditorViewProps) {
           accessibilitySupport: 'auto',
           automaticLayout: true,
           minimap: { enabled: false },
+          glyphMargin: false,
           scrollBeyondLastLine: false,
           fontFamily: monoFontFamily(),
           fontLigatures: false,
@@ -114,95 +99,10 @@ export function CodeEditorView(props: CodeEditorViewProps) {
           padding: { top: 12, bottom: 12 },
         });
         editorRef.current = instance;
-        const decorations = instance.createDecorationsCollection();
-        const canDebug = instance.createContextKey<boolean>('corralDebugCanToggle', false);
-        let debugAction: { dispose(): void } | undefined;
-        let actionLabel: string | undefined;
-        let sourceChanged = false;
-        const validLine = (line: number) =>
-          Number.isInteger(line) && line > 0 && line <= model.getLineCount();
-        const toggle = (line: number) => {
-          const state = callbacks.current.debug;
-          if (state?.canToggle && !sourceChanged && !instance.inComposition && validLine(line))
-            state.onToggle(line);
-        };
-        updateDebug.current = () => {
-          const state = callbacks.current.debug;
-          sourceChanged = false;
-          instance.updateOptions({ glyphMargin: Boolean(state) });
-          canDebug.set(Boolean(state?.canToggle));
-          if (actionLabel !== state?.toggleLabel) {
-            debugAction?.dispose();
-            actionLabel = state?.toggleLabel;
-            debugAction = state
-              ? instance.addAction({
-                  id: 'corral.debug.toggle-breakpoint',
-                  label: state.toggleLabel,
-                  keybindings: [monaco.KeyCode.F9],
-                  precondition: 'corralDebugCanToggle',
-                  contextMenuGroupId: 'navigation',
-                  run: () => {
-                    const position = instance.getPosition();
-                    if (position) toggle(position.lineNumber);
-                  },
-                })
-              : undefined;
-          }
-          const lines: editor.IModelDeltaDecoration[] = [];
-          const range = (line: number) => ({
-            startLineNumber: line,
-            startColumn: 1,
-            endLineNumber: line,
-            endColumn: 1,
-          });
-          for (const breakpoint of state?.breakpoints ?? [])
-            if (validLine(breakpoint.line))
-              lines.push({
-                range: range(breakpoint.line),
-                options: {
-                  glyphMarginClassName: `corral-debug-breakpoint${breakpoint.verified ? '' : ' corral-debug-breakpoint-unverified'}`,
-                  stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
-                },
-              });
-          if (state?.pausedLine && validLine(state.pausedLine))
-            lines.push({
-              range: range(state.pausedLine),
-              options: {
-                isWholeLine: true,
-                className: 'corral-debug-paused',
-                stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
-              },
-            });
-          decorations.set(lines);
-        };
-        updateDebug.current();
-        const debugMouse = instance.onMouseDown((event) => {
-          if (
-            event.event.leftButton &&
-            event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN &&
-            !event.target.detail.isAfterLines
-          )
-            toggle(event.target.position.lineNumber);
-        });
-        const debugChanged = instance.onDidChangeModelContent(() => {
-          sourceChanged = true;
-          canDebug.set(false);
-          decorations.clear();
-        });
         const saved = viewStates.get(model)?.get(viewId);
         if (saved) instance.restoreViewState(saved);
         const select = (selection: ReturnType<typeof instance.getSelection>) => {
           if (!selection) return;
-          callbacks.current.onLanguageSelection?.({
-            position: {
-              line: selection.positionLineNumber - 1,
-              character: selection.positionColumn - 1,
-            },
-            range: {
-              start: { line: selection.startLineNumber - 1, character: selection.startColumn - 1 },
-              end: { line: selection.endLineNumber - 1, character: selection.endColumn - 1 },
-            },
-          });
           callbacks.current.onSelection?.(
             selection.startLineNumber,
             selection.endLineNumber,
@@ -226,27 +126,6 @@ export function CodeEditorView(props: CodeEditorViewProps) {
             if (!instance.inComposition) await callbacks.current.onSave();
           },
         });
-        const opener = monaco.editor.registerEditorOpener({
-          openCodeEditor(source, resource, selection) {
-            if (source !== instance || !selection || !callbacks.current.onOpenResource)
-              return false;
-            const range =
-              'startLineNumber' in selection
-                ? {
-                    startLine: selection.startLineNumber,
-                    startColumn: selection.startColumn,
-                    endLine: selection.endLineNumber,
-                    endColumn: selection.endColumn,
-                  }
-                : {
-                    startLine: selection.lineNumber,
-                    startColumn: selection.column,
-                    endLine: selection.lineNumber,
-                    endColumn: selection.column,
-                  };
-            return callbacks.current.onOpenResource(resource.toString(), range);
-          },
-        });
         const stopWorkerErrors = onMonacoWorkerError(() => callbacks.current.onError?.());
         // Every color the editor takes from a theme is also a root token, so the root's class and
         // style change on every apply that matters, a draft's syntax colors included. Re-theming
@@ -264,13 +143,6 @@ export function CodeEditorView(props: CodeEditorViewProps) {
             states.set(viewId, state);
             viewStates.set(model, states);
           }
-          opener.dispose();
-          debugMouse.dispose();
-          debugChanged.dispose();
-          debugAction?.dispose();
-          canDebug.reset();
-          decorations.clear();
-          updateDebug.current = () => {};
           selected.dispose();
           save.dispose();
           stopWorkerErrors();
@@ -295,11 +167,6 @@ export function CodeEditorView(props: CodeEditorViewProps) {
   useEffect(() => {
     editorRef.current?.updateOptions({ readOnly, ariaLabel });
   }, [readOnly, ariaLabel]);
-
-  useEffect(() => {
-    void debug;
-    updateDebug.current();
-  }, [debug]);
 
   useEffect(() => {
     const instance = editorRef.current;

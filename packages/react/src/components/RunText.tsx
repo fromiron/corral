@@ -139,7 +139,7 @@ export function describeEvent(
     case 'tool.allowed':
       return of('toolAllowed');
     case 'tool.authorized':
-      return of('toolAuthorized');
+      return 'mode' in p ? of('allowedByMode') : of('toolAuthorized');
     case 'tool.blocked':
       return of('toolBlocked', { reason: str(p.reason) });
     case 'tool.started':

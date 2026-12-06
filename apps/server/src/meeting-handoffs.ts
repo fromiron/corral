@@ -6,6 +6,7 @@ import {
   canonicalJson,
   Identifier,
   type MeetingDecisionContent,
+  type MeetingHandoffOrigin,
   type MeetingHandoffReceipt,
   MeetingHandoffRequest,
   MeetingHandoffStartRequest,
@@ -16,7 +17,10 @@ import {
 } from '@corral/contracts';
 import {
   activeMeetingDecision,
+  compilePlanOptions,
   type MeetingResult,
+  meetingDecisionCriteria,
+  planCriteriaLimit,
   planSessionCreate,
   planSessionEntry,
   planSessionEntryUpdate,
@@ -27,17 +31,21 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
 export interface MeetingHandoffStart {
+  meetingHandoff?: MeetingHandoffOrigin;
+  breakpoints?: string[];
   commandId: string;
   sessionId: string;
   brief: string;
   criteria: string[];
   mode: 'mock' | 'live';
+  permissionMode?: MeetingHandoffRequest['permissionMode'];
   execution: MeetingHandoffRequest['execution'];
   definition?: CorralDefinition;
   definitionRevision: number | null;
 }
 type StartResult = { runId: string | null; receipt: Receipt; autoRoute?: AutoRoute | null };
 export interface MeetingHandoffDeps {
+  registeredScenarioIds?(projectId: string): string[];
   clock: Clock;
   start(input: MeetingHandoffStart): Promise<StartResult>;
   previous(commandId: string): StartResult | null;
@@ -60,8 +68,14 @@ const ULTRA_REMOVED = 'Ultra was removed; send the handoff again with auto or a 
 
 export class MeetingHandoffError extends Error {
   readonly status: number;
-  constructor(message: string, status = 400) {
+  readonly conflict?: Extract<ReturnType<typeof compilePlanOptions>, { ok: false }>;
+  constructor(
+    message: string,
+    status = 400,
+    conflict?: Extract<ReturnType<typeof compilePlanOptions>, { ok: false }>,
+  ) {
     super(message);
+    this.conflict = conflict;
     this.status = status;
   }
 }
@@ -199,6 +213,15 @@ export class MeetingHandoffService {
       this.save(stored);
       throw new MeetingHandoffError(ULTRA_REMOVED);
     }
+    if (execution.kind === 'auto') {
+      const limit = planCriteriaLimit(stored.start.criteria);
+      if (limit) {
+        stored.receipt.state = 'refused';
+        stored.receipt.detail = limit.code;
+        this.save(stored);
+        throw new MeetingHandoffError(limit.code, 400, limit);
+      }
+    }
     const source = this.repository.session(sourceSessionId);
     if (
       !source?.meeting ||
@@ -227,7 +250,16 @@ export class MeetingHandoffService {
     }
     let result: StartResult | null;
     try {
-      result = this.deps.previous(stored.start.commandId) ?? (await this.deps.start(stored.start));
+      result =
+        this.deps.previous(stored.start.commandId) ??
+        (await this.deps.start({
+          ...stored.start,
+          meetingHandoff: stored.start.meetingHandoff ?? {
+            sourceSessionId,
+            commandId,
+            decisionVersionId: stored.receipt.decisionVersionId,
+          },
+        }));
     } catch {
       result = this.deps.previous(stored.start.commandId);
     }
@@ -289,8 +321,12 @@ export class MeetingHandoffService {
           (!corral || corral.projectId !== source.projectId)
         )
           throw new MeetingHandoffError('Choose a Corral from this project.');
+        const options = request.planOptions;
+        if (options && (options.savedCorral?.corralId ?? null) !== (corral?.corralId ?? null))
+          throw new MeetingHandoffError('The plan must pin the selected saved Corral.');
+        const revision = options?.savedCorral?.revision ?? corral?.definitionRevision;
         const definition = corral
-          ? this.repository.getDefinition(corral.corralId, corral.definitionRevision)
+          ? this.repository.getDefinition(corral.corralId, revision!)
           : null;
         if (corral && !definition)
           throw new MeetingHandoffError('The selected Corral is not runnable.');
@@ -312,7 +348,62 @@ export class MeetingHandoffService {
           throw new MeetingHandoffError(
             'The target must be an unarchived work session in this project.',
           );
-        const brief = decisionBrief(decision.content);
+        const sourceCriteria = meetingDecisionCriteria(decision);
+        const compiled =
+          options &&
+          compilePlanOptions({
+            options,
+            criteria: sourceCriteria,
+            corralId: `plan_${key}`,
+            name: 'Meeting plan',
+            brief: decision.content.goal,
+            ...(definition && revision ? { savedDefinition: { revision, definition } } : {}),
+            registeredScenarioIds: this.deps.registeredScenarioIds?.(source.projectId) ?? [],
+          });
+        if (compiled && !compiled.ok) throw new MeetingHandoffError(compiled.code, 400, compiled);
+        const selected = compiled?.selectedCriteria ?? sourceCriteria;
+        const criteria = selected.map((c) => c.text);
+        if (!compiled && request.execution.kind === 'auto') {
+          const limit = planCriteriaLimit(criteria);
+          if (limit) throw new MeetingHandoffError(limit.code, 400, limit);
+        }
+        const brief = decisionBrief({ ...decision.content, acceptanceCriteria: criteria });
+        const board = source.meeting.board;
+        const criteriaItemMap = selected.flatMap(({ itemId }, index) => {
+          const meta = decision.itemMetadata?.find((m) => m.itemId === itemId);
+          if (!meta && !compiled) return [];
+          const cardId = meta?.boardCardId;
+          const alternatives = cardId
+            ? board?.alternativeGroups
+                .filter((g) => g.cardIds.includes(cardId))
+                .flatMap((g) => g.cardIds)
+            : [];
+          const dissentCardIds = board?.cards
+            .filter(
+              (c) =>
+                c.kind === 'dissent' && (c.cardId === cardId || alternatives?.includes(c.cardId)),
+            )
+            .map((c) => c.cardId);
+          return [
+            {
+              position: index + 1,
+              itemId,
+              ...(cardId ? { cardId } : {}),
+              ...(meta?.sourceRefs ? { sourceRefs: meta.sourceRefs } : {}),
+              ...(dissentCardIds?.length ? { dissentCardIds } : {}),
+            },
+          ];
+        });
+        const lineage = {
+          ...(criteriaItemMap.length ? { criteriaItemMap } : {}),
+          ...(compiled ? { leftOutCriteria: compiled.leftOutCriteria } : {}),
+        };
+        const meetingHandoff = {
+          sourceSessionId,
+          commandId: request.commandId,
+          decisionVersionId: request.decisionVersionId,
+          ...lineage,
+        };
         if (brief.length > 20_000)
           throw new MeetingHandoffError('The adopted decision is too long for a work request.');
         const active = this.deps.activeRun(target.sessionId);
@@ -322,25 +413,28 @@ export class MeetingHandoffService {
         const draft = request.action === 'draft' || request.targetHasDraft || active || pending;
         const startCommandId = `meeting_start_${key}`;
         const entryId = `entry_handoff_${key}`;
+        const permissions = request.permissionMode
+          ? { permissionMode: request.permissionMode }
+          : {};
         const saved = planSessionEntry(
           target,
           target.sessionId,
           {
+            ...permissions,
             intent: 'next',
             text: brief,
             state: 'undelivered',
             commandId: startCommandId,
-            meetingHandoff: {
-              sourceSessionId,
-              commandId: request.commandId,
-              decisionVersionId: request.decisionVersionId,
-            },
+            meetingHandoff,
           },
           { now, entryId },
         );
         sessionOrThrow(this.repository.saveSession(saved));
         const receipt: MeetingHandoffReceipt = {
+          ...lineage,
+          ...(options ? { planOptions: options } : {}),
           commandId: request.commandId,
+          ...permissions,
           startCommandId,
           sourceSessionId,
           decisionVersionId: request.decisionVersionId,
@@ -348,7 +442,7 @@ export class MeetingHandoffService {
           entryId,
           action: request.action,
           execution: request.execution,
-          definitionRevision: corral?.definitionRevision ?? null,
+          definitionRevision: revision ?? null,
           mode: request.mode,
           brief,
           state: draft ? 'drafted' : 'starting',
@@ -367,14 +461,21 @@ export class MeetingHandoffService {
           receipt,
           hash,
           start: {
+            ...permissions,
             commandId: startCommandId,
             sessionId: target.sessionId,
             brief,
-            criteria: decision.content.acceptanceCriteria,
+            criteria,
+            meetingHandoff,
+            ...(compiled ? { breakpoints: compiled.breakpoints } : {}),
             mode: request.mode,
             execution: request.execution,
             definitionRevision: receipt.definitionRevision,
-            ...(definition ? { definition } : {}),
+            ...(compiled
+              ? { definition: compiled.draft.definition }
+              : definition
+                ? { definition }
+                : {}),
           },
         };
         this.db
@@ -518,8 +619,14 @@ export class MeetingHandoffService {
 
   private view(stored: Stored): MeetingHandoffReceipt {
     const result = stored.receipt.runId ? this.deps.runResult(stored.receipt.runId) : null;
+    const source =
+      stored.receipt.sourceTitle === undefined
+        ? this.repository.session(stored.receipt.sourceSessionId)?.title
+        : undefined;
     return {
       ...stored.receipt,
+      ...(source ? { sourceTitle: source.slice(0, 200) } : {}),
+      criteria: stored.start.criteria,
       result: result
         ? { status: result.status, artifactVersionId: result.artifactVersionId }
         : null,
@@ -530,7 +637,9 @@ export class MeetingHandoffService {
 export function registerMeetingHandoffRoutes(app: FastifyInstance, service: MeetingHandoffService) {
   const fail = (error: unknown, reply: FastifyReply) => {
     if (error instanceof MeetingHandoffError)
-      return reply.code(error.status).send({ error: { message: error.message } });
+      return reply
+        .code(error.status)
+        .send({ error: { message: error.message, ...error.conflict } });
     throw error;
   };
   app.post<{ Params: { sessionId: string } }>(

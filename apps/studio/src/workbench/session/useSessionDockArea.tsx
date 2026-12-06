@@ -51,8 +51,6 @@ interface DockAreaInput {
   list: TerminalList;
   /** Whether a run of this conversation is going. */
   runActive: boolean;
-  /** The project's binding is trusted: the debugger can run in its Paddock. */
-  trusted: boolean;
   /** The panel is a drawer: a dock toggle closes it first. */
   drawer: boolean;
   closeDrawer: () => void;
@@ -68,7 +66,6 @@ interface DockAreaInput {
     move: () => void,
     exitToTab: () => void,
   ) => ReactNode;
-  renderDebug: () => ReactNode;
   /** The conversation's own region, measured for the message area the dock leaves. */
   main: HTMLElement | null;
 }
@@ -129,8 +126,7 @@ function handFocusOn() {
 }
 
 export function useSessionDockArea(input: DockAreaInput) {
-  const { sessionId, store, runActive, trusted, drawer, closeDrawer, held, openChanges, panel } =
-    input;
+  const { sessionId, store, runActive, drawer, closeDrawer, held, openChanges, panel } = input;
   const { value, answer } = input.list;
   const services = useServices();
   const t = useTranslations('SessionPanel');
@@ -307,15 +303,9 @@ export function useSessionDockArea(input: DockAreaInput) {
         return;
     }
   };
-  /** An opening way or an address the dock opens: `panel=debug`, or a terminal not in the panel. */
+  /** An opening way or an address the dock opens: a terminal not in the panel. */
   const openAddressed = (target: PanelTarget, focus: boolean) => {
     pending.current = null;
-    if (target.panel === 'debug') {
-      if (drawer) closeDrawer();
-      dispatch({ type: 'open', tab: { kind: 'debug' } }, sessionId);
-      if (focus) focusWanted.current = { sessionId };
-      return;
-    }
     place(target, focus);
   };
   const answerKey =
@@ -481,14 +471,7 @@ export function useSessionDockArea(input: DockAreaInput) {
           shells: creation.ok ? creation.shells : [],
         }
       : null;
-  const plus: DockPlus = {
-    terminal: terminalRow,
-    debug:
-      Boolean(value?.list?.target) &&
-      trusted &&
-      services.mode === 'server' &&
-      typeof services.workspaces?.debugState === 'function',
-  };
+  const plus: DockPlus = { terminal: terminalRow };
   /** "+" → 터미널 in either strip's list: the live terminal's tab where it is, or a new one. */
   const onPlusTerminal = (from: 'panel' | 'dock', shellId?: string) => {
     if (held()) return;
@@ -500,12 +483,6 @@ export function useSessionDockArea(input: DockAreaInput) {
       const shell = shellId ?? creation.shells[0]?.id;
       if (shell) void create(shell, where.strip);
     }
-  };
-  const onDebug = () => {
-    if (held()) return;
-    pending.current = null;
-    dispatch({ type: 'open', tab: { kind: 'debug' } });
-    focusWanted.current = { sessionId };
   };
 
   // A dock with no tab lists what it can open; one line stands in the list's place only without
@@ -593,14 +570,12 @@ export function useSessionDockArea(input: DockAreaInput) {
       : null;
 
   const renderTab = (tab: DockTab) =>
-    tab.kind === 'terminal'
-      ? input.renderTerminal(
-          tab.terminalId,
-          'dock',
-          () => moveToPanel(tab.terminalId),
-          () => strip.current?.focusTab(`terminal:${tab.terminalId}`),
-        )
-      : input.renderDebug();
+    input.renderTerminal(
+      tab.terminalId,
+      'dock',
+      () => moveToPanel(tab.terminalId),
+      () => strip.current?.focusTab(`terminal:${tab.terminalId}`),
+    );
 
   return {
     toggle: store ? { pressed: dock.open, dot, onToggle: toggle } : null,
@@ -634,7 +609,6 @@ export function useSessionDockArea(input: DockAreaInput) {
                 dispatch({ type: 'open', tab: { kind: 'terminal', terminalId }, index })
               }
               onTerminal={(shellId) => onPlusTerminal('dock', shellId)}
-              onDebug={onDebug}
               renderTab={renderTab}
             />
           ),

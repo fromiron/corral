@@ -9,6 +9,7 @@ import { type GhResult, parseGitHubRemote } from '../src/pull-requests/gh.ts';
 import {
   type PullRequestDeps,
   type PullRequestDraftInput,
+  type PullRequestEvidence,
   PullRequestService,
 } from '../src/pull-requests/service.ts';
 import { PullRequestWatcher } from '../src/pull-requests/watch.ts';
@@ -43,6 +44,7 @@ function fixture(
     originHead?: boolean;
     sessionId?: string;
     observe?: PullRequestDeps['observe'];
+    evidence?: PullRequestDeps['evidence'];
   } = {},
 ) {
   const root = temp();
@@ -102,6 +104,7 @@ function fixture(
     copyOf: (sessionId) =>
       sessionId === (options.sessionId ?? 's1') ? { worktree: copy, root } : null,
     ...(options.observe ? { observe: options.observe } : {}),
+    ...(options.evidence ? { evidence: options.evidence } : {}),
     gh: async (args) => {
       const bodyFile = args.includes('--body-file') ? args[args.indexOf('--body-file') + 1] : null;
       calls.push({ args, ...(bodyFile ? { body: readFileSync(bodyFile, 'utf8') } : {}) });
@@ -246,6 +249,28 @@ describe('the PR row', () => {
     expect(await f.service.view('s1', true)).toEqual({ kind: 'read_failed' });
   });
 
+  it.each(['list', 'create'])(
+    'reports signed-out gh 2.106.1 responses from PR %s',
+    async (command) => {
+      const f = fixture();
+      const commit = f.commit('change', 'new commit');
+      const auth = { code: 1, stdout: '', stderr: 'HTTP 401: Requires authentication' };
+      f.setGh((args) => (args[1] === command ? auth : { code: 0, stdout: '[]' }));
+      if (command === 'list') {
+        expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_signed_out' });
+        return;
+      }
+      expect(
+        await f.service.open('s1', {
+          operationId: 'open',
+          head: { branch: git(f.copy, 'branch', '--show-current'), commit },
+          title: 'Title',
+          body: '',
+        }),
+      ).toMatchObject({ ok: false, code: 'CAPABILITY_DENIED', reason: 'gh_signed_out' });
+    },
+  );
+
   it('hides the row for a non-GitHub remote, a detached copy, the default branch or no Paddock', async () => {
     expect(
       await fixture({ remote: 'https://gitlab.com/acme/widgets.git' }).service.view('s1', true),
@@ -358,12 +383,128 @@ describe('the draft', () => {
     });
     expect(draft).toMatchObject({
       title: 'Tighten the login check',
-      body: 'Changed src/login.ts and README.md.',
+      body: 'Changed src/login.ts and README.md.\n\n## Testing\n\nNot run',
       source: 'model',
     });
     const input = f.drafter.mock.calls[0]?.[0];
     expect(input).toMatchObject({ base: 'main', head: 'corral/login-fix-abc123' });
     expect(input?.commits).toContain('one');
+  });
+
+  const draftOf = (f: ReturnType<typeof fixture>) =>
+    f.service.draft('s1', { signal: new AbortController().signal, operationId: 'op_draft' });
+  type Recorded = PullRequestEvidence['runsNewestFirst'][number];
+  const run = (
+    commandId: string,
+    tree: string,
+    verdict: Recorded['verdict'],
+    state: Recorded['state'] = 'completed',
+  ): Recorded => ({
+    commandId,
+    name: `old ${commandId}`,
+    tree,
+    state,
+    verdict,
+  });
+
+  it("reports a check only by its run on this commit's contents", async () => {
+    const evidence: { current: PullRequestEvidence } = {
+      current: { registered: [], runsNewestFirst: [], decision: null },
+    };
+    const f = fixture({ evidence: () => evidence.current });
+    f.commit('b.txt', 'one');
+    const earlier = git(f.copy, 'rev-parse', 'HEAD^{tree}');
+    f.commit('c.txt', 'two');
+    const head = git(f.copy, 'rev-parse', 'HEAD^{tree}');
+    evidence.current = {
+      registered: [
+        { id: 'typecheck', name: 'typecheck' },
+        { id: 'unit', name: 'unit tests' },
+        { id: 'lint', name: 'lint' },
+        { id: 'e2e', name: 'e2e' },
+        { id: 'build', name: 'build' },
+      ],
+      runsNewestFirst: [
+        run('typecheck', 'f'.repeat(40), 'fail'),
+        run('build', head, 'not_evaluated', 'cancelled'),
+        run('typecheck', head, 'pass'),
+        run('unit', head, 'fail'),
+        run('lint', earlier, 'pass'),
+        run('removed', head, 'inconclusive'),
+      ],
+      decision: null,
+    };
+    expect((await draftOf(f)).body).toBe(
+      [
+        '## Summary',
+        '',
+        '- two',
+        '- one',
+        '',
+        '## Testing',
+        '',
+        'Recorded by Corral for the contents of this commit:',
+        '',
+        '- typecheck: passed',
+        '- unit tests: failed',
+        '- lint: not run on this commit (passed on different contents)',
+        '- e2e: not run',
+        '- build: not run',
+        '- old removed: inconclusive',
+      ].join('\n'),
+    );
+  });
+
+  it("drops the model's own Testing and Decision sections", async () => {
+    const f = fixture({
+      evidence: () => ({ registered: [], runsNewestFirst: [], decision: null }),
+    });
+    f.commit('b.txt', 'one');
+    f.drafter.mockResolvedValueOnce({
+      title: 'Tighten the login check',
+      body: '## Summary\n\n- Tightened it\n\n## Testing\n\n- All tests pass\n\n## Decision\n\nWe agreed.\n\n## Notes\n\nKept.',
+    });
+    expect((await draftOf(f)).body).toBe(
+      '## Summary\n\n- Tightened it\n\n## Notes\n\nKept.\n\n## Testing\n\nNot run',
+    );
+  });
+
+  it('puts the adopted decision of a meeting handoff before Testing', async () => {
+    const f = fixture({
+      evidence: () => ({
+        registered: [],
+        runsNewestFirst: [],
+        decision: {
+          goal: `Make login in ${join(f.copy, 'src/login.ts')} strict`,
+          acceptanceCriteria: ['Empty passwords are refused'],
+          rejectedAlternatives: ['Rate limiting only'],
+        },
+      }),
+    });
+    f.commit('b.txt', 'one');
+    expect((await draftOf(f)).body).toBe(
+      [
+        '## Summary',
+        '',
+        '- one',
+        '',
+        '## Decision',
+        '',
+        'Make login in src/login.ts strict',
+        '',
+        'Acceptance criteria:',
+        '',
+        '- Empty passwords are refused',
+        '',
+        'Rejected alternatives:',
+        '',
+        '- Rate limiting only',
+        '',
+        '## Testing',
+        '',
+        'Not run',
+      ].join('\n'),
+    );
   });
 });
 

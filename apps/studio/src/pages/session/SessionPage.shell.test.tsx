@@ -1079,6 +1079,10 @@ it('하단 도크에서 터미널이 돌고 있고 빠른 열기로 연 문서 �
 
   await key(tabNamed(W.files) as HTMLElement, { key: 'Delete' });
   expect(tabNames()).toEqual([name]);
+  await until(
+    () => !document.querySelector('[role="alertdialog"], [data-slot="dialog-popup"]'),
+    10_000,
+  );
 
   // Closing 파일 asked nothing of the document, the terminal or the host.
   expect(document.querySelector('[role="alertdialog"], [data-slot="dialog-popup"]')).toBeNull();
@@ -1133,6 +1137,12 @@ it('파일 탭과 저장하지 않은 문서 탭, 변경 탭이 열려 있고 �
   await press(others());
   await until(() => !tabNames().includes(W.files));
   await settle(20);
+  await until(
+    () =>
+      !document.querySelector('[role="alertdialog"], [data-slot="dialog-popup"]') &&
+      document.activeElement === tabNamed(W.changes),
+    10_000,
+  );
 
   expect(tabNames().sort()).toEqual([W.changes, name].sort());
   expect(document.querySelector('[role="alertdialog"], [data-slot="dialog-popup"]')).toBeNull();
@@ -1144,7 +1154,7 @@ it('파일 탭과 저장하지 않은 문서 탭, 변경 탭이 열려 있고 �
   expect(document.activeElement).toBe(tabNamed(W.changes));
 });
 
-/** A conversation that remembers a document tab of its Paddock, with the panel closed. */
+/** A conversation that remembers a document tab of its worktree, with the panel closed. */
 async function rememberedDocument() {
   const world = await createShellWorld({ server: true, folder: true });
   const server = world.server as NonNullable<ShellWorld['server']>;
@@ -1984,7 +1994,7 @@ const changesViewTab = (name: string) => {
   );
 };
 
-/** The conversation has a copy of its folder (a Paddock) in the folder-only world. */
+/** The conversation has a copy of its folder (a worktree) in the folder-only world. */
 function giveCopy(world: ShellWorld) {
   const workspaces = world.services.workspaces as unknown as Record<string, unknown>;
   workspaces.worktree = async () => ({

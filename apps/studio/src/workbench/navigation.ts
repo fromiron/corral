@@ -10,7 +10,7 @@ export interface SettingsSearch {
 export function workHref(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 2048 || /[\\\r\n]/.test(value)) return;
   if (
-    !/^\/(?:projects(?:\/[^/?#]+)?|sessions\/[^/?#]+(?:\/review)?|corrals\/[^/?#]+\/edit|runs\/[^/?#]+|demo|compare|inbox|schedules|library(?:\/(?:teams|agents|skills|templates|resources))?|preview(?:\/[^/?#]+)?)(?:[?#]|$)/.test(
+    !/^\/(?:projects(?:\/[^/?#]+)?|sessions\/[^/?#]+(?:\/review)?|corrals\/[^/?#]+\/edit|runs\/[^/?#]+|demo|compare|inbox|library(?:\/(?:teams|agents|skills|templates|resources))?)(?:[?#]|$)/.test(
       value,
     )
   )
@@ -78,7 +78,6 @@ export const SETTINGS_SECTIONS = [
   'about',
   'workspace',
   'models',
-  'vault',
   'harness',
   'skills',
   'hooks',
@@ -93,7 +92,7 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
  * narrow menu read this one list, so a section keeps its place and scope at any width.
  */
 export const SETTINGS_GROUPS = [
-  { id: 'app', items: ['general', 'shortcuts', 'vault', 'diagnostics', 'about'] },
+  { id: 'app', items: ['general', 'shortcuts', 'diagnostics', 'about'] },
   { id: 'agents', items: ['models', 'harness', 'defaults', 'skills', 'hooks'] },
   { id: 'project', items: ['workspace', 'mcp', 'project-defaults'] },
 ] as const satisfies readonly { id: string; items: readonly SettingsSection[] }[];

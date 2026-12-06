@@ -1,5 +1,17 @@
 import { ApiError, type ModelsApi } from '@corral/client';
 import type { CorralSummary, RunSummary } from '@corral/core';
+import {
+  Gauge,
+  ListEnd,
+  Minimize2,
+  Pause,
+  Play,
+  Send,
+  Sparkles,
+  Square,
+  Users,
+  Zap,
+} from '@corral/react/icons';
 import type { AppCommand } from '../../../commandRegistry.ts';
 import type { StudioServices } from '../../../services.tsx';
 import { shortcutLabel } from '../../../shortcuts.ts';
@@ -226,16 +238,17 @@ export function composerCommands({
     // Each picks its send for the next send only (features/composer-flow.md "전송").
     ...(
       [
-        ['next', 'queue'],
-        ['steer', 'join'],
-        ['interrupt', 'interrupt'],
+        ['next', 'queue', ListEnd],
+        ['steer', 'join', Send],
+        ['interrupt', 'interrupt', Zap],
       ] as const
     ).map(
-      ([slash, value]): AppCommand => ({
+      ([slash, value, icon]): AppCommand => ({
         id: `intent:${slash}`,
         title: tc(`sendAs.${value}`),
         group: tc('groupRequest'),
         slash,
+        icon,
         keywords: [tc(`keyHint.${value}`)],
         disabled: !available[value],
         ...(available[value] ? {} : { hint: tc('notNow') }),
@@ -250,6 +263,7 @@ export function composerCommands({
       title: tr('pause'),
       group: tc('groupRun'),
       slash: 'pause',
+      icon: Pause,
       disabled: ownActive?.status !== 'running',
       hint: why(ownActive?.status === 'running'),
       run: () => run('pause'),
@@ -259,6 +273,7 @@ export function composerCommands({
       title: tr('resume'),
       group: tc('groupRun'),
       slash: 'resume',
+      icon: Play,
       disabled: ownActive?.status !== 'paused',
       hint: why(ownActive?.status === 'paused'),
       run: () => run('resume'),
@@ -268,6 +283,7 @@ export function composerCommands({
       title: tStatus('compactRequest'),
       group: tc('groupRun'),
       slash: 'compact',
+      icon: Minimize2,
       keywords: ['context'],
       run: compact,
     },
@@ -276,6 +292,7 @@ export function composerCommands({
       title: tr('cancelRun'),
       group: tc('groupRun'),
       slash: 'stop',
+      icon: Square,
       // Found by its name in either language and by the word it had before.
       keywords: ['stop', '중지', 'cancel', '취소'],
       shortcutId: 'run.stop',
@@ -289,6 +306,7 @@ export function composerCommands({
       title: t('chooseTeam'),
       group: tc('groupRequest'),
       slash: 'team',
+      icon: Users,
       keywords: [t('autoTeam'), ...corrals.map((c) => c.name)],
       run: openTeam,
     },
@@ -297,6 +315,7 @@ export function composerCommands({
       title: tc('models.title'),
       group: tc('groupRequest'),
       slash: 'model',
+      icon: Sparkles,
       run: openModels,
     },
     {
@@ -304,6 +323,7 @@ export function composerCommands({
       title: tc('autocompaction.title'),
       group: tc('groupRequest'),
       slash: 'autocompaction',
+      icon: Gauge,
       takesValue: true,
       keywords: ['context', 'compaction', '컨텍스트', '압축'],
       run: autocompaction,

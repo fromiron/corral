@@ -9,8 +9,13 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   Coordinator,
+  compileDefinition,
+  emptyProjection,
+  exportRunArchive,
+  forkResultsKept,
   InMemoryRunStore,
   InProcessTransport,
+  type RunProjection,
   waitForProjection,
 } from '../src/index.ts';
 
@@ -80,6 +85,10 @@ describe('artifact body lifetime', () => {
     expect(s.store.readEvents(runId, 0).some((e) => e.type === 'artifact.content_released')).toBe(
       true,
     );
+    const archive = exportRunArchive(s.store, runId);
+    if (archive.visibility !== 'public') throw new Error('public archive required');
+    expect(archive.artifacts?.filter((item) => item.body === 'cleared')).toHaveLength(old.length);
+    expect(JSON.stringify(archive)).not.toContain('unsubmitted draft');
     expect(Object.keys(s.coordinator.getSnapshot(runId).projection.artifacts)).toEqual(
       Object.keys(p.artifacts),
     );
@@ -177,4 +186,44 @@ describe('artifact body lifetime', () => {
     expect(s.coordinator.getConversationTurn(first.runId)?.answer).toBe(answer);
     expect(() => s.store.putArtifactText(first.runId, final, 'resurrected')).toThrow();
   });
+});
+
+it('judges what a fork must copy step by step and path by path', () => {
+  const definition = linearCorral(['writer', 'editor']);
+  const compiled = compileDefinition(definition);
+  if (!compiled.ok) throw new Error('fixture');
+  const projection = {
+    ...emptyProjection('run_r'),
+    nodeExecutions: { writer: ['e1'], editor: ['e2'] },
+    executions: {
+      e1: { executionId: 'e1', nodeId: 'writer', taskId: 't1' },
+      e2: {
+        executionId: 'e2',
+        nodeId: 'editor',
+        taskId: 't2',
+        start: {
+          inputs: [
+            {
+              name: 'previous',
+              kind: 'task_output',
+              sourceNodeId: 'writer',
+              artifactVersionIds: ['artv_received'],
+            },
+          ],
+          files: null,
+        },
+      },
+    },
+    tasks: { t1: { status: 'completed', submittedArtifactVersionIds: ['artv_last'] } },
+    artifacts: {
+      artv_last: { artifactVersionId: 'artv_last', bodyAvailable: false },
+      artv_received: { artifactVersionId: 'artv_received', bodyAvailable: true },
+    },
+  } as never as RunProjection;
+  const kept = (nodeId: string, files?: 'step_start') =>
+    forkResultsKept(projection, definition, compiled.plan, nodeId, files);
+  expect(kept('writer')).toBe(true);
+  expect(kept('editor')).toBe(false);
+  expect(kept('editor', 'step_start')).toBe(true);
+  expect(kept('missing')).toBe(false);
 });

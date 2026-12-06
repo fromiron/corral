@@ -4,7 +4,8 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Checks } from './ChecksView.tsx';
-import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
+import { useRunChecks } from './session/SessionEntries.tsx';
+import { CHECKS_CHANGED, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} }));
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -373,4 +374,68 @@ it('adds no failure of its own under one the host already says', async () => {
   );
   expect(alerts(container)).toEqual([]);
   expect(emptyState(container)).toBeNull();
+});
+
+it('a run row reads its check again when a check starts or ends, without a reload', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const results: VerificationResultView[] = [];
+  const verify = vi.fn(async () => {
+    results.push(record(['node', 'check.mjs']));
+    return {};
+  });
+  fixture.services = {
+    mode: 'server',
+    workspaceId: 'host',
+    workspaces: {
+      verifications: async () => [...results],
+      verify,
+      worktree: async () => ({}),
+      runSnapshots: async () => [{ runId: 'run_1', phase: 'end', tree: 'a'.repeat(40) }],
+    },
+  };
+  const Row = () => {
+    const checks = useRunChecks('session', []);
+    return <output>{checks.known ? (checks.of('run_1')?.state ?? 'none') : 'unread'}</output>;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () =>
+    root.render(
+      <>
+        <Row />
+        <Checks
+          sessionId="session"
+          projectId="project_a"
+          binding={
+            {
+              verifyCommands: [
+                { id: 'readme', name: 'README has a title', argv: ['node', 'check.mjs'] },
+              ],
+            } as WorkspaceBindingView
+          }
+          changed={0}
+          titled={false}
+        />
+      </>,
+    ),
+  );
+  await act(async () => {});
+  expect(container.querySelector('output')?.textContent).toBe('none');
+  const heard = vi.fn();
+  window.addEventListener(CHECKS_CHANGED, heard);
+  cleanups.push(async () => window.removeEventListener(CHECKS_CHANGED, heard));
+  await act(async () => {
+    [...container.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('README has a title'))
+      ?.click();
+  });
+  await act(async () => {});
+  expect(verify).toHaveBeenCalled();
+  expect(heard).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('output')?.textContent).toBe('passed');
 });

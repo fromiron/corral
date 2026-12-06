@@ -190,7 +190,7 @@ test('the meta line says what became of each message and moves nothing', async (
   const status = (text: string) => message(text).getByTestId('entry-status').first();
 
   // A join with a text file: waiting, then read.
-  await page.locator('input[type=file][aria-label="Attach text files"]').setInputFiles({
+  await page.locator('input[type=file][aria-label="Attach files"]').setInputFiles({
     name: 'notes.txt',
     mimeType: 'text/plain',
     buffer: Buffer.from('Look at the cache first.'),

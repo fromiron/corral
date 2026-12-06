@@ -226,7 +226,7 @@ describe('approvals and reviews in Studio', () => {
           verdict: 'revise',
           issues: [
             {
-              criterionId: 'criterion_1',
+              criterionId: 'c1',
               reason: 'Cite the source.',
               severity: 'required',
               evidenceRefs: [draft, 'note_7'],
@@ -250,6 +250,42 @@ describe('approvals and reviews in Studio', () => {
     // The run is still live, where an id it never made would otherwise read as openable.
     expect(projection.status).toBe('awaiting_user');
     expect(within(viewer).queryByRole('button', { name: 'note_7' })).toBeNull();
+  });
+
+  it('writes on each issue the criterion its record names, and says so when it names none', async () => {
+    const { session, projection } = await teamAwaitingApproval({
+      review: (input) => {
+        const draft = input.inputs.find((i) => i.name === 'draft')?.artifactVersionId ?? '';
+        const issue = (criterionId: string, reason: string) => ({
+          criterionId,
+          reason,
+          severity: 'required',
+          evidenceRefs: [],
+        });
+        return JSON.stringify({
+          targetArtifactVersionId: draft,
+          criteriaVersionId: input.criteriaVersionId,
+          verdict: 'revise',
+          issues: [issue('c1', 'First.'), issue('c9', 'Ninth.'), issue('general', 'Elsewhere.')],
+          evidenceRefs: [],
+        });
+      },
+    });
+    const review = Object.values(projection.reviews)[0];
+    const first = session.getState().definition?.input.criteria[0] ?? 'missing';
+    wrap(
+      <ArtifactViewer
+        session={session}
+        versionId={review?.reviewVersionId ?? ''}
+        onClose={vi.fn()}
+      />,
+    );
+    const viewer = await screen.findByTestId('artifact-viewer');
+    await waitFor(() => expect(viewer).toHaveTextContent('First.'));
+    const item = (reason: string) => within(viewer).getByText(reason).closest('li');
+    expect(item('First.')).toHaveTextContent(`Required · Criterion 1 · ${first}`);
+    expect(item('Ninth.')).toHaveTextContent('Required · No such criterion (c9)');
+    expect(item('Elsewhere.')).toHaveTextContent('Required · Outside the criteria');
   });
 });
 

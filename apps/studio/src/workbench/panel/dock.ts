@@ -1,18 +1,15 @@
 // The bottom dock as plain data and one reducer (features/session-panel.md 하단 도크): its tabs
-// (terminals and the debugger), the selected tab, whether it is open and its height. No screen
+// (terminals), the selected tab, whether it is open and its height. No screen
 // and no storage: SessionPage dispatches and writes what comes back. What an empty dock shows
 // when it opens (a terminal taken in, a new one, its list) is the page's to decide; the model
 // only adds the tab it is given.
 import { Identifier } from '@corral/contracts';
 import type { PanelStorage } from './memory.ts';
 
-export type DockTab =
-  | { readonly kind: 'terminal'; readonly terminalId: string }
-  | { readonly kind: 'debug' };
-export type DockKey = `terminal:${string}` | 'debug';
+export type DockTab = { readonly kind: 'terminal'; readonly terminalId: string };
+export type DockKey = `terminal:${string}`;
 
-export const dockKey = (tab: DockTab): DockKey =>
-  tab.kind === 'terminal' ? `terminal:${tab.terminalId}` : 'debug';
+export const dockKey = (tab: DockTab): DockKey => `terminal:${tab.terminalId}`;
 
 /** The dock's least shown height and its height with no memory (px). */
 export const DOCK_MIN_HEIGHT = 120;
@@ -167,7 +164,6 @@ export function serializeDockMemory(state: DockMemory): string {
 }
 
 function parseDockTab(entry: unknown): DockTab | null {
-  if (entry === 'debug') return { kind: 'debug' };
   if (typeof entry !== 'string' || !entry.startsWith('terminal:')) return null;
   const terminalId = entry.slice('terminal:'.length);
   return Identifier.safeParse(terminalId).success ? { kind: 'terminal', terminalId } : null;
