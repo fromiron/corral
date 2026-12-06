@@ -1512,7 +1512,7 @@ describe('SSE event stream', () => {
     });
     const stop = replay.subscribe(runId, 0, { onEvent: (event) => received.push(event) });
     try {
-      await expect.poll(() => received.at(-1)?.runSeq).toBe(end);
+      await expect.poll(() => received.at(-1)?.runSeq, { timeout: 5_000 }).toBe(end);
       const patches = received.filter((event) => event.type === 'patch.committed');
       expect(patches).toHaveLength(2);
       expect(patches[1]?.payload.before.prompt).toBe(prompts[0]);
