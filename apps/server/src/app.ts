@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { type AcpBinding, codexReviewer } from '@corral/adapter-acp';
@@ -43,6 +44,7 @@ import {
   PermissionMode,
   type PullRequestDraft,
   PullRequestDraftRequest,
+  PullRequestImagesConfig,
   QueuedMeetingMessage,
   type Receipt,
   RestoreCheckpoint,
@@ -120,6 +122,7 @@ import { AgentRegistry, type ExternalWriteCheck } from './acp-registry/service.t
 import { clientErrorHandler } from './client-errors.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
+import { gitText } from './files/git.ts';
 import { registerGitAdvancedRoutes } from './files/git-advanced-routes.ts';
 import { type FffModule, FffPathEngine } from './files/path-engine.ts';
 import { ReviewService } from './files/review.ts';
@@ -161,7 +164,8 @@ import { registerAgentLibraryRoutes } from './projects/agent-library-routes.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
 import { ProofBriefService } from './proof-brief/service.ts';
 import { recordedRuns } from './pull-requests/evidence.ts';
-import { type GhRunner, ghRunner } from './pull-requests/gh.ts';
+import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.ts';
+import { PrImagesError, PullRequestImages } from './pull-requests/images.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
 import { PullRequestService } from './pull-requests/service.ts';
 import { PullRequestWatcher } from './pull-requests/watch.ts';
@@ -454,10 +458,16 @@ const fail = (
   code: ErrorCode,
   message: string,
   owner?: CommandError['owner'],
+  reason?: string,
 ) =>
-  reply
-    .code(STATUS[code])
-    .send({ error: { code, message, ...(owner ? { owner } : {}) } satisfies CommandError });
+  reply.code(STATUS[code]).send({
+    error: {
+      code,
+      message,
+      ...(owner ? { owner } : {}),
+      ...(reason ? { reason } : {}),
+    } satisfies CommandError,
+  });
 
 const receiptStatus = (receipt: Receipt) => {
   if (receipt.error) return STATUS[receipt.error.code];
@@ -1523,22 +1533,56 @@ async function createCorralServer(
 
   // A team proposal's admission record and its single in-flight request, by operation id.
   const teamOperations = new Map<string, Promise<unknown>>();
+  const proofDirectory = join(workspace.root, '.corral', 'proof-brief');
   const proofBriefs = new ProofBriefService({
     db,
     files,
     store,
     clock,
     timers: options.timers ?? systemTimers,
-    directory: join(workspace.root, '.corral', 'proof-brief'),
+    directory: proofDirectory,
   });
   const pullRequestData = join(workspace.root, '.corral', 'pull-requests');
   mkdirSync(pullRequestData, { recursive: true, mode: 0o700 });
   let pullRequestWatch: PullRequestWatcher | null = null;
+  const gh = options.gh ?? ghRunner({ cwd: pullRequestData });
+  const prImages = new PullRequestImages({
+    db,
+    gh,
+    now,
+    project: async (projectId) => {
+      const binding = db
+        .prepare('SELECT trusted,root_path FROM workspace_bindings WHERE project_id=?')
+        .get(projectId) as { trusted: number; root_path: string } | undefined;
+      if (!binding) return null;
+      const url = await gitText(binding.root_path, ['config', '--get', 'remote.origin.url']).catch(
+        () => '',
+      );
+      const origin = parseGitHubRemote(url);
+      return {
+        trusted: binding.trusted === 1,
+        originRepository: origin ? origin.owner + '/' + origin.name : null,
+      };
+    },
+  });
   const pullRequests = new PullRequestService({
+    images: prImages,
+    projectOf: async (sessionId) => (await corrals.getSession(sessionId))?.projectId ?? null,
+    image: (sessionId, id) => proofBriefs.image(sessionId, id),
+    imageSize: async (sessionId, id) => {
+      if (!/^capture_[a-f0-9-]{36}$/.test(id))
+        throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
+      const directory = createHash('sha256').update(sessionId).digest('hex');
+      const file = await stat(join(proofDirectory, 'images', directory, id + '.png')).catch(
+        () => null,
+      );
+      if (!file?.isFile()) throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
+      return file.size;
+    },
     observe: (sessionId, context, prs, source) =>
       pullRequestWatch?.observe(sessionId, context, prs, source),
     copyOf: (sessionId) => files.copyOf(sessionId),
-    gh: options.gh ?? ghRunner({ cwd: pullRequestData }),
+    gh,
     dataDir: pullRequestData,
     evidence: async (sessionId) => {
       const session = await corrals.getSession(sessionId);
@@ -2690,6 +2734,36 @@ async function createCorralServer(
     });
   }
 
+  const prImagesPath = '/api/v1/projects/:projectId/pr-images';
+  const projectExists = (id: string) => db.prepare('SELECT 1 FROM projects WHERE id=?').get(id);
+  const inspectPrImages = async (id: string) => {
+    const inspection = await prImages.inspectDestination(id);
+    return { config: inspection.config, inspection };
+  };
+  app.get<ProjectParams>(prImagesPath, async (request, reply) => {
+    const { projectId } = request.params;
+    if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+    return prImages.settings(projectId);
+  });
+  app.put<ProjectParams>(prImagesPath, async (request, reply) => {
+    const { projectId } = request.params;
+    if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+    const config = parse(PullRequestImagesConfig, request, reply);
+    if (!config) return reply;
+    try {
+      prImages.save(projectId, config);
+    } catch (error) {
+      if (error instanceof PrImagesError)
+        return fail(reply, error.code, error.message, undefined, error.reason);
+      throw error;
+    }
+    return inspectPrImages(projectId);
+  });
+  app.post<ProjectParams>(prImagesPath + '/check', async (request, reply) => {
+    const { projectId } = request.params;
+    if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+    return inspectPrImages(projectId);
+  });
   app.get<ProjectParams>('/api/v1/projects/:projectId/workspace', async (request, reply) => {
     try {
       return { binding: await files.view(request.params.projectId) };
@@ -3519,7 +3593,9 @@ async function createCorralServer(
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;
     const opened = await pullRequests.open(session.sessionId, body);
-    return opened.ok ? { pr: opened.pr } : fail(reply, opened.code, opened.message);
+    return opened.ok
+      ? { pr: opened.pr }
+      : fail(reply, opened.code, opened.message, undefined, opened.reason);
   });
   app.get<SessionParams>('/api/v1/sessions/:sessionId/deletion', async (request, reply) => {
     const preview = previewSessionDeletion(db, request.params.sessionId);

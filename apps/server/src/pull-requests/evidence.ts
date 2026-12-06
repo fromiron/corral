@@ -1,4 +1,10 @@
-import type { ProofBriefView, ProofProvenance, VerificationReport } from '@corral/contracts';
+import type {
+  ProofBriefView,
+  ProofProvenance,
+  PullRequestDraft,
+  VerificationReport,
+  VisualCapturePair,
+} from '@corral/contracts';
 
 export interface PullRequestEvidence {
   proof?: ProofBriefView | null;
@@ -73,13 +79,91 @@ export function decisionSection(decision: NonNullable<PullRequestEvidence['decis
 }
 
 export function withoutRecordedSections(body: string): string {
-  const kept: string[] = [];
-  let dropping = false;
+  return replaceSections(body, ['testing', 'decision', 'proof brief'], '').trim();
+}
+
+function sections(body: string) {
+  const headings: { start: number; end: number; name: string }[] = [];
+  let fence = '';
+  let offset = 0;
   for (const line of body.split('\n')) {
-    if (/^##\s/.test(line)) dropping = /^##\s+(testing|decision|proof brief)\s*$/i.test(line);
-    if (!dropping) kept.push(line);
+    const start = offset;
+    offset += line.length + 1;
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.trimEnd());
+    if (fence) {
+      if (mark?.[1]?.startsWith(fence) && !mark[2]?.trim()) fence = '';
+      continue;
+    }
+    if (mark?.[1] && !(mark[1][0] === '`' && mark[2]?.includes('`'))) {
+      fence = mark[1];
+      continue;
+    }
+    const heading = /^ {0,3}(#{1,2})[ \t]+(.*)$/.exec(line.trimEnd());
+    if (!heading) continue;
+    const prev = headings.at(-1);
+    if (prev) prev.end = start;
+    headings.push({
+      start,
+      end: body.length,
+      name:
+        heading[1] === '##'
+          ? (heading[2] ?? '')
+              .replace(/[ \t]+#+$/, '')
+              .trim()
+              .toLowerCase()
+          : '',
+    });
   }
-  return kept.join('\n').trim();
+  return headings;
+}
+function replaceSections(body: string, names: string[], replacement: string) {
+  let result = '';
+  let cursor = 0;
+  let inserted = false;
+  for (const heading of sections(body)) {
+    if (!names.includes(heading.name)) continue;
+    result += body.slice(cursor, heading.start);
+    if (!inserted && replacement) result += replacement + (heading.end < body.length ? '\n\n' : '');
+    inserted = true;
+    cursor = heading.end;
+  }
+  return result + body.slice(cursor);
+}
+export const hasProofSection = (body: string) =>
+  sections(body).some((h) => h.name === 'proof brief');
+export const replaceProofSection = (body: string, text: string) =>
+  replaceSections(body, ['proof brief'], text);
+export const unverifiedTesting = (body: string) =>
+  replaceSections(body, ['testing'], '## Testing\n\nPR head could not be verified.');
+
+export function observedPair(p: VisualCapturePair, baseTree: string | null, headTree: string) {
+  return (
+    p.baseTree === baseTree &&
+    p.headTree === headTree &&
+    p.base.provenance.kind === 'observed' &&
+    p.base.provenance.tree === baseTree &&
+    p.head.provenance.kind === 'observed' &&
+    p.head.provenance.tree === headTree &&
+    p.provenance.kind === 'observed' &&
+    p.provenance.tree === headTree
+  );
+}
+
+export function renderImageTable(
+  pairs: NonNullable<PullRequestDraft['proofImages']>['eligiblePairs'],
+  urls: { base: string; head: string }[],
+  base: string,
+  head: string,
+) {
+  const lines = [`| Base (${base.slice(0, 8)}) | Head (${head.slice(0, 8)}) |`, '| --- | --- |'];
+  for (const [index, pair] of pairs.entries()) {
+    const links = urls[index]!;
+    const cell = (url: string) => `[![${pair.scenarioId}](${url}?raw=true)](${url})`;
+    lines.push(`| ${cell(links.base)} | ${cell(links.head)} |`);
+    if (pair.pixelDiffRatio !== null)
+      lines.push(`| Pixel difference: ${Number((pair.pixelDiffRatio * 100).toFixed(3))}% | |`);
+  }
+  return lines.join('\n');
 }
 
 type Proof = Pick<
@@ -143,15 +227,7 @@ export function proofSection(brief: Proof, baseTree: string | null, headTree: st
       lines.push(status.scenarioId + ' — ' + evidenceStatus(status.provenance, headTree));
   }
   for (const p of visualCompare.pairs) {
-    const matches =
-      p.baseTree === baseTree &&
-      p.headTree === headTree &&
-      p.base.provenance.kind === 'observed' &&
-      p.base.provenance.tree === baseTree &&
-      p.head.provenance.kind === 'observed' &&
-      p.head.provenance.tree === headTree &&
-      p.provenance.kind === 'observed' &&
-      p.provenance.tree === headTree;
+    const matches = observedPair(p, baseTree, headTree);
     lines.push(
       matches
         ? `Visual comparison: ${p.scenarioId} r${p.scenarioRevision} (${p.viewport.width}×${p.viewport.height}, ${p.theme}), Observed · ${baseTree.slice(0, 8)} → ${headTree.slice(0, 8)}`

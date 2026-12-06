@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -37,7 +37,9 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   let submittedBody = '';
   let remoteHead: string | null = 'f'.repeat(40);
   let open: unknown[] = [];
+  const ghReads: string[][] = [];
   const gh = async (args: string[]): Promise<GhResult> => {
+    if (args[0] === 'api') ghReads.push(args);
     if (args[0] === 'api' && args.at(-1) === '.sha' && remoteHead)
       return { code: 0, stdout: remoteHead };
     if (args[1] === 'list') return { code: 0, stdout: JSON.stringify(open) };
@@ -94,6 +96,37 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
   await workspaces.configure('default', { trusted: true });
+  const automation = new ProjectAutomationApi(options);
+  expect(await automation.prImages('default')).toEqual({
+    config: { mode: 'off' },
+    originRepository: 'acme/widgets',
+  });
+  expect(ghReads).toEqual([]);
+  const bad = await call(server.url + '/api/v1/projects/default/pr-images', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'dedicated_repo',
+      repository: 'https://example.org/a/b',
+      branch: 'assets',
+    }),
+  });
+  expect(bad.status).toBe(400);
+  expect(await bad.json()).toMatchObject({ error: { reason: 'not_github' } });
+  expect(
+    await automation.savePrImages('default', {
+      mode: 'dedicated_repo',
+      repository: 'https://github.com/acme/images.git',
+      branch: 'assets',
+    }),
+  ).toMatchObject({
+    config: { repository: 'acme/images' },
+    inspection: { errorReason: 'unreadable' },
+  });
+  expect(await automation.checkPrImages('default')).toMatchObject({
+    inspection: { resolvedRepository: 'acme/images' },
+  });
+  await automation.savePrImages('default', { mode: 'off' });
   const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
   assert(made.ok);
   const sessionId = made.session.sessionId;
@@ -173,7 +206,7 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
       operationId: 'pr_open_2',
       head: { branch, commit: '0'.repeat(40) },
     }),
-  ).rejects.toThrow(/moved/);
+  ).resolves.toMatchObject({ pr: { number: 21 } });
   const recording = await server.coordinator.startRun({
     schemaVersion: '0.1',
     commandId: 'proof_export',

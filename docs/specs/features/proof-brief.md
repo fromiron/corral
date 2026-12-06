@@ -65,4 +65,4 @@
 
 ## HTTP
 
-프로젝트 도구 설정의 `visualScenarios` 배열을 읽고 같은 설정 revision으로 저장하여 시나리오를 추가·수정·삭제한다. 서비스는 사본 안의 등록된 작업 경로에서 시작하여 `HOST=127.0.0.1`과 `PORT`를 사용한다. `GET /api/v1/sessions/:sessionId/proof-brief`는 시나리오별 마지막 시도의 결과를 모은다. Paddock이 없으면 404다. `POST /api/v1/sessions/:sessionId/proof-brief/capture`는 `{ scenarioId }`를 받아 해당 시나리오의 비교 블록을 돌려준다. 같은 세션에서 이미 캡처 중이면 409다. 요청 연결이 끊기면 진행 중인 캡처를 정리한다. 이미 저장된 PNG는 `GET /api/v1/sessions/:sessionId/proof-brief/captures/:captureId/image`에서만 읽는다.
+프로젝트 도구 설정의 `visualScenarios` 배열을 읽고 같은 설정 revision으로 저장하여 시나리오를 추가·수정·삭제한다. 서비스는 사본 안의 등록된 작업 경로에서 시작하여 `HOST=127.0.0.1`과 `PORT`를 사용한다. `GET /api/v1/sessions/:sessionId/proof-brief`는 시나리오별 마지막 시도의 결과를 모은다. Paddock이 없으면 404다. `POST /api/v1/sessions/:sessionId/proof-brief/capture`는 `{ scenarioId }`를 받아 해당 시나리오의 비교 블록을 돌려준다. 같은 세션에서 이미 캡처 중이면 409다. 요청 연결이 끊기면 진행 중인 캡처를 정리한다. 이미 저장된 PNG는 `GET /api/v1/sessions/:sessionId/proof-brief/captures/:captureId/image`에서 읽는다. 외부 게시의 유일한 예외는 사용자가 [PR 열기](pull-requests.md#캡처-게시)에서 대상과 캡처 쌍에 동의하고 제출하는 경우다.

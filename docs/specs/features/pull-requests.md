@@ -1,9 +1,19 @@
 # 기능 명세: 풀 리퀘스트
 
 - 상태: accepted
-- 비목표: GitHub가 아닌 호스팅(GitHub Enterprise 포함), 포크에서 여는 PR, 토큰 입력과 저장, PR 병합·닫기·리뷰 댓글 쓰기, 리뷰·댓글로 에이전트 깨우기, 감시를 끄는 스위치, 초안 PR, 리뷰어·라벨 지정
+- 비목표: PR 또는 캡처를 GitHub.com 이외에 호스팅하기, 게시한 캡처 삭제, 이미 열린 PR에 캡처 첨부, 포크에서 여는 PR, 토큰 입력과 저장, PR 병합·닫기·리뷰 댓글 쓰기, 리뷰·댓글로 에이전트 깨우기, 감시를 끄는 스위치, 초안 PR, 리뷰어·라벨 지정
 
 세션의 Paddock 브랜치에서 GitHub 풀 리퀘스트(PR)를 열고, 그 PR의 상태를 변경 탭에서 본다. Corral은 사람이 로그인한 `gh`(GitHub CLI)를 실행할 뿐이며 토큰을 읽거나 저장하지 않는다.
+
+## 캡처 게시
+
+프로젝트마다 캡처 게시를 끄거나(`off`, 기본값), 같은 GitHub 저장소의 별도 orphan 브랜치(`same_repo_branch`, 기본 이름 `corral-proof-assets`), 다른 GitHub 저장소와 브랜치(`dedicated_repo`)를 선택한다. 설정은 로컬 DB에 저장한다. 저장소의 `.corral/` 파일에서 지정할 수 없으며 ProjectToolConfig revision과 실행 신뢰 fingerprint에 영향을 주지 않는다.
+
+`GET /api/v1/projects/:projectId/pr-images`는 로컬에서 `{ config, originRepository }`를 읽는다. 같은 경로에 `PUT`으로 설정 객체를 보내면 저장하고, `POST /api/v1/projects/:projectId/pr-images/check`는 현재 설정을 다시 확인한다. 둘 다 `{ config, inspection }`을 반환한다. 저장하거나 확인할 때 사용자 계정의 `gh api`로 저장소 공개 범위, 실제 기본 브랜치, push 권한과 브랜치 상태를 확인한다. 빈 저장소, 신뢰하지 않는 프로젝트, push 권한이 없는 대상, 대상 저장소의 기본 브랜치, 같은 저장소의 PR head와 Corral 표식이 없는 기존 브랜치에는 쓰지 않는다. 같은 저장소에서는 전체 clone 크기가 커지고 브랜치 CI가 실행될 수 있다. 비공개 프로젝트의 이미지도 공개 대상에 게시하면 누구나 읽거나 포크할 수 있다.
+
+캡처와 초안 작성은 이미지를 게시하지 않는다. PR 제출 시 코드 펜스 밖에 `## Proof Brief`가 있으면 이 절만 검증된 근거로 다시 쓴다. 절을 지우면 캡처를 올리지 않는다. 작업 tree가 HEAD와 다르면 `uncommitted`, 기준이 원격 비교와 다르면 `base_differs`, 비교 쌍이 없으면 `none_captured`다. Observed인 Base·Head 쌍만 첨부한다. 서버는 제출한 `consentFingerprint`와 `pairCaptureIds`를 현재 저장소, 브랜치, 공개 범위, 비교 tree, 정확한 캡처 쌍과 대조한다. 바뀌면 게시 전에 새 동의를 요구한다.
+
+PNG당 8 MiB, 전체 32 MiB와 최종 본문의 UTF-8 65,536바이트 제한을 쓰기 전에 확인한다. Git Data API로 PNG blob과 tree, commit을 만든 뒤 기존 브랜치는 fast-forward로만 갱신한다. 본문에는 불변 commit의 Base·Head 이미지, 원본 링크와 측정된 픽셀 차이를 싣는다. 업로드 후 PR 생성이 실패하거나 결과가 불확실하면 이미지는 게시된 채 남는다. 서버는 그 사실을 알리고 같은 작업 ID와 동의로 재시도하면 저장한 영수증의 URL을 재사용한다.
 
 ## 사용자 관측 동작
 
@@ -64,7 +74,7 @@
   - 로컬: 사본의 브랜치, HEAD, `refs/remotes/origin/<branch>`(없으면 원격 브랜치 없음)에 대한 앞섬·뒤처짐, 기본 브랜치에 없는 커밋 수.
   - GitHub: `gh pr list --repo <r> --head <branch> --state all --limit 20 --json number,url,state,isDraft,title,headRefOid,baseRefName,updatedAt,statusCheckRollup,reviewDecision,mergeable`. 열린 것이 있으면 그것을, 없으면 `updatedAt`이 가장 늦은 것을 고른다. 결과는 세션과 브랜치마다 서버 메모리에 남고, `remote=1`이 없는 읽기는 그 남은 결과를 함께 돌려준다.
   - 응답은 `PullRequestView`(`packages/contracts`)다: 줄이 없는 경우(`hidden`과 그 이유), PR 없음(행동과 지난 PR), PR 있음(PR과 push 필요 여부), `gh_missing`, `gh_signed_out`, `read_failed`.
-- **초안.** `POST /api/v1/sessions/:sessionId/pull-request/draft`, 본문 `{ operationId }`. 돌려주는 것은 `{ title, body, head, base, source }`이고 `source`는 `model` 또는 `commits`다.
+- **초안.** `POST /api/v1/sessions/:sessionId/pull-request/draft`, 본문 `{ operationId }`. 돌려주는 것은 `{ title, body, head, base, source, proofImages? }`이고 `source`는 `model` 또는 `commits`다.
   - 모델 입력은 base·head 브랜치, 커밋 목록(12,000자까지), diff 통계(12,000자까지), diff(40,000자까지)다. 넘는 부분은 잘리고 `[truncated]`가 붙는다. 시스템 지침은 `apps/server/src/pull-requests/prompt.ts`에 있다. 대화 기록은 넣지 않는다.
   - 모델 답은 `{ "title", "body" }` JSON이다. 제목은 첫 줄만 쓰고, 비거나 읽을 수 없으면 커밋 목록 초안으로 간다.
   - **증빙.** 본문의 "## Testing"과 "## Decision"은 서버가 기록에서 그대로 옮긴다. 모델 요청에는 넣지 않는다.
@@ -79,8 +89,8 @@
     - "## Decision"은 이 세션을 대상으로 시작된(`started`) 가장 최근 회의 인계가 가리키는 결정 버전에서 온다. 그 버전이 뒤에 대체됐어도 이 일을 시작한 버전을 쓴다. 목표 한 문단, 완료 기준이 있으면 "Acceptance criteria:"와 목록, 기각한 대안이 있으면 "Rejected alternatives:"와 목록이다. 원래 회의를 읽을 수 없으면 이 절은 없다.
     - 사람의 검토 판단(승인·수정 요청)과 브라우저 주석은 싣지 않는다.
   - 모델 요청은 팀 도우미와 같은 작업 기록(`model_operations`)을 쓴다. 같은 `operationId`는 한 번만 보내고, 요청이 끊기면(대화상자를 닫으면) 멈춘다.
-- **열기.** `POST /api/v1/sessions/:sessionId/pull-request`, 본문 `{ operationId, title, body, head }`.
-  - 사본의 브랜치와 HEAD가 `head`(브랜치와 커밋)와 다르면 `REVISION_CONFLICT`로 거절한다.
+- **열기.** `POST /api/v1/sessions/:sessionId/pull-request`, 본문 `{ operationId, title, body, head, proofImages? }`.
+  - 요청한 브랜치에 열린 PR이 없고 사본의 브랜치와 HEAD가 `head`(브랜치와 커밋)와 다르면 `REVISION_CONFLICT`로 거절한다.
   - 같은 브랜치에 열린 PR이 이미 있으면 새로 열지 않고 그 PR을 돌려준다. 응답을 잃은 재전송도 이 조회가 먼저라서 PR이 둘 생기지 않는다.
   - PR은 `gh pr create --repo <r> --head <branch> --base <base> --title <title> --body-file <임시 파일>`로 연다. 임시 파일은 Corral 데이터 폴더 안에 0600으로 만들고 끝나면 지운다.
   - 결과는 같은 `operationId`의 재요청에 처음 결과로 돌아간다. 30초를 넘겨 결과를 모르면 `REQUEST_OUTCOME_UNKNOWN`이고, 화면은 브랜치로 다시 읽어 확인한다.

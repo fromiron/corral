@@ -1,0 +1,477 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  type ProofBriefView,
+  PullRequestImagesBranch,
+  type PullRequestImagesConfig,
+} from '@corral/contracts';
+import { openDatabase } from '@corral/storage-sqlite';
+import { afterEach, expect, it, vi } from 'vitest';
+import { type GhResult, type GhRunner, ghRunner } from '../src/pull-requests/gh.ts';
+import { PullRequestImages } from '../src/pull-requests/images.ts';
+import { PullRequestService } from '../src/pull-requests/service.ts';
+
+const close: (() => void)[] = [];
+afterEach(() => {
+  for (const fn of close.splice(0).reverse()) fn();
+});
+const marker = '{"schemaVersion":1,"owner":"corral-proof-assets"}\n';
+const sha = (s: string) => createHash('sha1').update(s).digest('hex');
+const markerSha = sha('blob ' + Buffer.byteLength(marker) + '\0' + marker);
+const tip = sha('tip'),
+  tree = sha('tree');
+function github() {
+  const state = {
+    trusted: true,
+    push: true,
+    empty: false,
+    visibility: 'private',
+    marked: true,
+    exists: false,
+    race: false,
+  };
+  const writes: { path: string; body: Record<string, unknown>; method: string }[] = [];
+  const gh: GhRunner = async (args, input) => {
+    const path = args[1]?.replace(/^repos\/acme\/(widgets|other)/, '');
+    const ok = (v: unknown) => ({ code: 0, stdout: JSON.stringify(v) });
+    const err = (status: number) => ({ code: 1, stdout: '', stderr: 'gh: HTTP ' + status });
+    if (input) {
+      expect(args).toContain('--input');
+      expect(args).toContain('-');
+      const body = JSON.parse(input);
+      writes.push({ path: path!, body, method: args[args.indexOf('--method') + 1]! });
+      if (path === '/git/refs' && state.race) {
+        state.exists = true;
+        state.race = false;
+        return err(422);
+      }
+      return ok({ sha: sha(input) });
+    }
+    if (!path)
+      return ok({
+        visibility: state.visibility,
+        permissions: { push: state.push },
+        default_branch: 'main',
+        size: 0,
+      });
+    if (path === '/commits?per_page=1') return state.empty ? err(409) : ok([{ sha: tip }]);
+    if (path?.startsWith('/git/ref/'))
+      return state.exists ? ok({ object: { type: 'commit', sha: tip } }) : err(404);
+    if (path === '/git/commits/' + tip) return ok({ tree: { sha: tree } });
+    if (path === '/git/trees/' + tree)
+      return ok({
+        tree: [
+          {
+            path: '.corral-proof-assets',
+            mode: '100644',
+            type: 'blob',
+            sha: state.marked ? markerSha : sha('foreign'),
+          },
+        ],
+      });
+    throw Error('unexpected ' + args.join(' '));
+  };
+  return { state, gh, writes };
+}
+function fixture(config: PullRequestImagesConfig = { mode: 'same_repo_branch', branch: 'assets' }) {
+  const db = openDatabase(':memory:');
+  close.push(() => db.close());
+  const g = github();
+  const images = new PullRequestImages({
+    db,
+    gh: g.gh,
+    now: () => new Date(0).toISOString(),
+    project: async () => ({ trusted: g.state.trusted, originRepository: 'acme/widgets' }),
+  });
+  images.save('default', config);
+  return { ...g, images, db };
+}
+it('rejects invalid Git branch refs', () => {
+  for (const value of [
+    'HEAD',
+    'a..b',
+    'x/.bad',
+    'x.lock/y',
+    'x/y.lock',
+    'a//b',
+    'a/',
+    '/a',
+    'a@{b',
+    'a\n',
+    'a.',
+    'a b',
+  ])
+    expect(PullRequestImagesBranch.safeParse(value).success, value).toBe(false);
+});
+it('replays migration 0059 on a 0058 database and cascades config without changing tool or trust records', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pr-images-db'));
+  close.push(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'db');
+  const old = openDatabase(path);
+  old.exec(
+    'DROP TABLE IF EXISTS project_pr_images; DROP TABLE IF EXISTS pull_request_upload_receipts; PRAGMA user_version=58',
+  );
+  old
+    .prepare("INSERT INTO project_tool_revisions VALUES ('default',1,?)")
+    .run(JSON.stringify({ checks: [] }));
+  old
+    .prepare("INSERT INTO project_tool_trust VALUES ('default','check','build',?,?)")
+    .run(sha('existing'), new Date(0).toISOString());
+  old.close();
+  const db = openDatabase(path);
+  db.pragma('user_version=58');
+  db.close();
+  const reopened = openDatabase(path);
+  close.push(() => reopened.close());
+  const images = new PullRequestImages({
+    db: reopened,
+    gh: github().gh,
+    now: () => '',
+    project: async () => null,
+  });
+  expect(images.config('default')).toEqual({ mode: 'off' });
+  const snapshot = () =>
+    ['project_tool_trust', 'project_tool_revisions'].map((t) =>
+      reopened.prepare('SELECT * FROM ' + t).all(),
+    );
+  const before = snapshot();
+  images.save('default', {
+    mode: 'dedicated_repo',
+    repository: 'git@github.com:acme/other.git',
+    branch: 'proof',
+  });
+  expect(images.config('default')).toMatchObject({ repository: 'acme/other' });
+  expect(snapshot()).toEqual(before);
+  reopened.exec("DELETE FROM projects WHERE id='default'");
+  expect(images.config('default')).toEqual({ mode: 'off' });
+});
+it.each(['same_repo_branch', 'dedicated_repo'] as const)(
+  'refuses unsafe %s destinations before writes',
+  async (mode) => {
+    const f = fixture(
+      mode === 'dedicated_repo'
+        ? { mode, repository: 'acme/other', branch: 'assets' }
+        : { mode, branch: 'assets' },
+    );
+    const expected = await f.images.inspectDestination('default', 'topic');
+    const rejected = async (reason: string) => {
+      expect(await f.images.inspectDestination('default', 'topic')).toMatchObject({
+        errorReason: reason,
+      });
+      await expect(
+        f.images.uploadPairs(
+          'default',
+          'topic',
+          expected,
+          sha('head'),
+          new Map([['sample.png', Buffer.from('png')]]),
+        ),
+      ).rejects.toMatchObject({ reason });
+    };
+    f.state.exists = true;
+    f.state.marked = false;
+    await rejected('unmarked_conflict');
+    f.state.exists = false;
+    f.state.empty = true;
+    await rejected('empty_repo');
+    f.state.empty = false;
+    f.state.push = false;
+    await rejected('no_push_permission');
+    f.state.push = true;
+    for (const branch of ['main', 'topic']) {
+      f.images.save('default', { mode: 'same_repo_branch', branch });
+      await rejected('unmarked_conflict');
+    }
+    f.state.trusted = false;
+    await rejected('untrusted_project');
+    expect(f.writes).toEqual([]);
+  },
+);
+it.each([false, true])(
+  'creates an orphan and preserves a competing marked tip on retry (%s)',
+  async (race) => {
+    const f = fixture();
+    f.state.race = race;
+    const state = await f.images.inspectDestination('default', 'topic');
+    const result = await f.images.uploadPairs(
+      'default',
+      'topic',
+      state,
+      sha('head'),
+      new Map([['proof/a-b/x-base.png', Buffer.from('png')]]),
+    );
+    expect(result).toMatch(/^[a-f0-9]{40}$/);
+    const commits = f.writes.filter((w) => w.path === '/git/commits');
+    expect(commits.map((w) => w.body.parents)).toEqual(race ? [[], [tip]] : [[]]);
+    expect(f.writes.find((w) => w.path === '/git/blobs')?.body).toEqual({
+      content: Buffer.from('png').toString('base64'),
+      encoding: 'base64',
+    });
+    expect(f.writes.find((w) => w.path === '/git/trees')?.body.tree).toContainEqual({
+      path: '.corral-proof-assets',
+      type: 'blob',
+      mode: '100644',
+      content: marker,
+    });
+    if (race) {
+      expect(f.writes.filter((w) => w.path === '/git/trees').at(-1)?.body.base_tree).toBe(tree);
+      expect(f.writes.at(-1)).toMatchObject({ method: 'PATCH', body: { force: false } });
+    }
+  },
+);
+async function sessionFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'pr-image-service'));
+  close.push(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.org', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+    }).trim();
+  git('init', '-q', '-b', 'main');
+  git('commit', '--allow-empty', '-qm', 'init');
+  const base = git('rev-parse', 'HEAD^{tree}');
+  git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  git('switch', '-qc', 'topic');
+  writeFileSync(join(root, 'a'), 'hello');
+  git('add', '.');
+  git('commit', '-qm', 'feature');
+  const head = git('rev-parse', 'HEAD^{tree}'),
+    commit = git('rev-parse', 'HEAD');
+  const observed = (tree: string) =>
+    ({
+      kind: 'observed',
+      tree,
+      sourceKind: 'capture',
+      sourceId: 'original',
+      recordedAt: new Date(0).toISOString(),
+    }) as const;
+  const pair = {
+    baseTree: base,
+    headTree: head,
+    scenarioId: 'login',
+    scenarioRevision: 1,
+    viewport: { label: 'phone', width: 390, height: 800 },
+    theme: 'dark' as const,
+    base: { captureId: 'base', width: 390, height: 800, provenance: observed(base) },
+    head: { captureId: 'head', width: 390, height: 800, provenance: observed(head) },
+    provenance: observed(head),
+    pixelDiffRatio: 0.1,
+  };
+  const proof: ProofBriefView = {
+    sessionId: 's',
+    baseTree: base,
+    headTree: head,
+    latestVerdict: null,
+    overallProvenance: observed(head),
+    criteriaMatrix: {
+      kind: 'criteria_matrix',
+      rows: [],
+      unlinkedChecks: [],
+      latestVerdict: null,
+      provenance: observed(head),
+    },
+    checksCompare: { kind: 'checks_compare', rows: [], provenance: observed(head) },
+    visualCompare: { kind: 'visual_compare', pairs: [pair], provenance: observed(head) },
+    extraBlocks: [],
+  };
+  const g = github();
+  const state = { size: 3, reads: 0, createCode: 0 as GhResult['code'], already: false, body: '' };
+  const gh: GhRunner = async (args, input) => {
+    if (args[1] === 'list')
+      return {
+        code: 0,
+        stdout: JSON.stringify(
+          state.already
+            ? [{ state: 'OPEN', number: 9, url: 'https://github.com/acme/widgets/pull/9' }]
+            : [],
+        ),
+      };
+    if (args[1] === 'create') {
+      state.body = readFileSync(args.at(-1)!, 'utf8');
+      return { code: state.createCode, stdout: 'https://github.com/acme/widgets/pull/8' };
+    }
+    if (args.at(-1) === '.sha') return { code: 0, stdout: commit };
+    if (args.at(-1) === '.merge_base_commit.commit.tree.sha') return { code: 0, stdout: base };
+    return g.gh(args, input);
+  };
+  const start = () => {
+    const db = openDatabase(join(root, 'db.sqlite'));
+    close.push(() => db.close());
+    const images = new PullRequestImages({
+      db,
+      gh,
+      now: () => '',
+      project: async () => ({ trusted: g.state.trusted, originRepository: 'acme/widgets' }),
+    });
+    const service = new PullRequestService({
+      copyOf: () => ({ worktree: root, root }),
+      dataDir: root,
+      gh,
+      draft: async () => null,
+      evidence: async () => ({ proof, decision: null, registered: [], runsNewestFirst: [] }),
+      images,
+      projectOf: async () => 'default',
+      imageSize: async () => state.size,
+      image: async () => {
+        state.reads++;
+        return Buffer.alloc(state.size);
+      },
+    });
+    return { service, images, db };
+  };
+  const f = start();
+  f.images.save('default', { mode: 'same_repo_branch', branch: 'assets' });
+  const draft = () =>
+    f.service.draft('s', { signal: new AbortController().signal, operationId: 'draft' });
+  const d = await draft();
+  const request = {
+    head: d.head,
+    title: d.title,
+    body: d.body,
+    operationId: 'open',
+    proofImages: {
+      consentFingerprint: d.proofImages!.consentFingerprint!,
+      pairCaptureIds: d.proofImages!.eligiblePairs.map(
+        (p) => [p.baseCaptureId, p.headCaptureId] as [string, string],
+      ),
+    },
+  };
+  return { ...g, ...f, start, githubState: g.state, state, draft, proof, pair, request };
+}
+it.each(['visibility', 'capture', 'ids', 'destination', 'disabled'] as const)(
+  'requires renewed consent after %s drift',
+  async (drift) => {
+    const f = await sessionFixture();
+    if (drift === 'visibility') f.githubState.visibility = 'public';
+    if (drift === 'capture') f.pair.head.captureId = 'replacement';
+    if (drift === 'destination')
+      f.images.save('default', {
+        mode: 'dedicated_repo',
+        repository: 'acme/other',
+        branch: 'assets',
+      });
+    if (drift === 'disabled') f.images.save('default', { mode: 'off' });
+    if (drift === 'ids') f.request.proofImages.pairCaptureIds = [];
+    expect(await f.service.open('s', f.request)).toMatchObject({
+      code: 'REVISION_CONFLICT',
+      reason: 'consent_changed',
+    });
+    expect(f.writes).toHaveLength(0);
+  },
+);
+it.each(['removed', '```md\n## Proof Brief\n```', '~~~\n## Proof Brief\n~~~'])(
+  'preserves edited body %s',
+  async (body) => {
+    const f = await sessionFixture();
+    expect(await f.service.open('s', { ...f.request, body })).toMatchObject({ ok: true });
+    expect(f.state.body).toBe(body);
+    expect(f.writes).toHaveLength(0);
+  },
+);
+it('returns an already open PR before stale head or upload checks', async () => {
+  const f = await sessionFixture();
+  f.state.already = true;
+  f.request.head.commit = sha('unrelated');
+  expect(await f.service.open('s', f.request)).toMatchObject({ ok: true, pr: { number: 9 } });
+  expect(f.writes).toHaveLength(0);
+});
+it.each(['individual', 'total', 'body'])('enforces %s limit before publishing', async (limit) => {
+  const f = await sessionFixture();
+  if (limit === 'individual') f.state.size = 8 * 1024 ** 2 + 1;
+  if (limit === 'total') {
+    f.state.size = 8 * 1024 ** 2;
+    for (const i of [1, 2])
+      f.proof.visualCompare.pairs.push({
+        ...f.pair,
+        base: { ...f.pair.base, captureId: 'b' + i },
+        head: { ...f.pair.head, captureId: 'h' + i },
+      });
+    const d = await f.draft();
+    f.request.proofImages = {
+      consentFingerprint: d.proofImages!.consentFingerprint!,
+      pairCaptureIds: d.proofImages!.eligiblePairs.map((p) => [p.baseCaptureId, p.headCaptureId]),
+    };
+  }
+  if (limit === 'body') f.request.body += '\n## Notes\n' + '한'.repeat(21800);
+  expect(await f.service.open('s', f.request)).toMatchObject({
+    code: 'SCHEMA_INVALID',
+    reason: limit === 'body' ? 'body_too_large' : 'image_too_large',
+  });
+  expect(f.writes).toHaveLength(0);
+  if (limit !== 'body') expect(f.state.reads).toBe(0);
+});
+it.each([1, 'timeout'] as const)(
+  'retains uploaded links after PR create result %s across restart',
+  async (code) => {
+    const f = await sessionFixture();
+    f.state.createCode = code;
+    expect(await f.service.open('s', f.request)).toMatchObject({
+      reason: code === 1 ? 'pr_create_failed_after_upload' : 'pr_outcome_unknown_after_upload',
+    });
+    const count = f.writes.length;
+    expect(count).toBeGreaterThan(0);
+    expect(f.state.body).toContain('| Base (');
+    expect(f.state.body).toContain('?raw=true');
+    expect(f.db.prepare('SELECT status FROM pull_request_upload_receipts').get()).toEqual({
+      status: 'uploaded',
+    });
+    f.state.createCode = 0;
+    expect(await f.start().service.open('s', f.request)).toMatchObject({ ok: true });
+    expect(f.writes).toHaveLength(count);
+  },
+);
+it('explains dirty trees, different bases and missing captures', async () => {
+  const f = await sessionFixture();
+  f.proof.visualCompare.pairs = [];
+  expect((await f.draft()).proofImages?.unavailableReason).toBe('none_captured');
+  f.proof.baseTree = sha('different');
+  expect((await f.draft()).proofImages?.unavailableReason).toBe('base_differs');
+  f.proof.headTree = sha('dirty');
+  expect((await f.draft()).proofImages?.unavailableReason).toBe('uncommitted');
+});
+
+it('delivers a large blob request through gh stdin', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'capture-gh'));
+  close.push(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, 'gh'), '#!/bin/sh\n/usr/bin/wc -c\n', { mode: 0o755 });
+  vi.stubEnv('PATH', cwd);
+  try {
+    const input = JSON.stringify({
+      content: Buffer.alloc(1024 ** 2).toString('base64'),
+      encoding: 'base64',
+    });
+    const result = await ghRunner({ cwd })(
+      ['api', 'repos/acme/assets/git/blobs', '--method', 'POST', '--input', '-'],
+      input,
+    );
+    expect(result.code).toBe(0);
+    expect(Number(result.stdout)).toBe(Buffer.byteLength(input));
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+it('serializes duplicate submissions and uses one published commit', async () => {
+  const f = await sessionFixture();
+  const results = await Promise.all([
+    f.service.open('s', f.request),
+    f.service.open('s', f.request),
+  ]);
+  expect(results[0]).toMatchObject({ ok: true });
+  expect(results[1]).toEqual(results[0]);
+  expect(f.writes.filter((w) => w.path === '/git/commits')).toHaveLength(1);
+});
+it('preserves fenced headings around the rewritten section', async () => {
+  const f = await sessionFixture();
+  const before = '~~~md\n## Proof Brief\nmanual example\n~~~\n';
+  const after = '## Notes\nKeep me.';
+  const body = before + '## Proof Brief\nold content\n```\n## Fake section\n```\n' + after;
+  expect(await f.service.open('s', { ...f.request, body })).toMatchObject({ ok: true });
+  expect(f.state.body.startsWith(before)).toBe(true);
+  expect(f.state.body.endsWith(after)).toBe(true);
+  expect(f.state.body).not.toContain('Fake section');
+});

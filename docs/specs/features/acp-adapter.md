@@ -10,7 +10,7 @@
 
 ## 공급자 등록과 무모델 진단
 
-`ACP_PRESETS`는 Codex ACP (`codex-acp`), Claude Code ACP (`claude-agent-acp`), Agy ACP (`agy acp`)의 실행 명령을 각각 `codex-acp`, `claude-code-acp`, `agy-acp` ID로 제공한다. 호스트는 사용자 지정 ID와 명령을 등록할 수 있다. 실행 파일은 절대 경로나 PATH에서 찾는 파일명이며 인자는 NUL 없는 문자열 배열이다. 셸 명령줄을 해석하지 않는다. 프리셋에는 쓰기 검증 기록이 없다.
+`ACP_PRESETS`는 Codex ACP (`codex-acp`), Claude Code ACP (`claude-agent-acp`), Antigravity ACP (`agy acp`)의 실행 명령을 각각 `codex-acp`, `claude-code-acp`, `agy-acp` ID로 제공한다. 호스트는 사용자 지정 ID와 명령을 등록할 수 있다. 실행 파일은 절대 경로나 PATH에서 찾는 파일명이며 인자는 NUL 없는 문자열 배열이다. 셸 명령줄을 해석하지 않는다. 프리셋에는 쓰기 검증 기록이 없다.
 
 `probeAcpAgent`는 실행 파일과 Linux bubblewrap 격리를 확인하고 네트워크와 호스트 홈 없이 ACP v1 `initialize`만 호출한다. 인증, 세션 생성, 프롬프트 전송은 하지 않는다. 실행 파일을 찾을 수 없으면 `not_found`, 격리를 준비할 수 없으면 `isolation_unavailable`, 잘못된 응답·시간 초과·비정상 종료는 `handshake_failed`, 다른 프로토콜 버전은 `unsupported_version`이다. 정상 초기화와 종료를 확인하면 `ready`를 반환한다.
 

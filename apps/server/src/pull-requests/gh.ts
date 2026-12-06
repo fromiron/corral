@@ -1,32 +1,39 @@
 import { spawn } from 'node:child_process';
 
 export type GhResult = { code: number | 'missing' | 'timeout'; stdout: string; stderr?: string };
-export type GhRunner = (args: string[]) => Promise<GhResult>;
+export type GhRunner = (args: string[], input?: string) => Promise<GhResult>;
 
 const GITHUB_REMOTE =
   /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;
 
 export function parseGitHubRemote(url: string): { owner: string; name: string } | null {
   const match = GITHUB_REMOTE.exec(url.trim());
-  return match?.[1] && match[2] ? { owner: match[1], name: match[2] } : null;
+  return match?.[1] &&
+    match[2] &&
+    ![match[1], match[2]].some((part) => part === '.' || part === '..')
+    ? { owner: match[1], name: match[2] }
+    : null;
 }
 
 const OUTPUT_LIMIT = 4 * 1024 * 1024;
 
 export function ghRunner(options: { cwd: string; timeoutMs?: number }): GhRunner {
-  return (args) =>
+  return (args, input) =>
     new Promise((resolve) => {
       const child = spawn('gh', args, {
         cwd: options.cwd,
         env: {
           ...process.env,
+          GH_HOST: 'github.com',
           GH_PROMPT_DISABLED: '1',
           GH_NO_UPDATE_NOTIFIER: '1',
           NO_COLOR: '1',
           GH_PAGER: 'cat',
         },
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'pipe'],
       });
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
       let stdout = '';
       let stderr = '';
       let settled = false;

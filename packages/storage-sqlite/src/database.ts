@@ -918,6 +918,18 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       agent_id TEXT PRIMARY KEY, agent_json TEXT NOT NULL CHECK(json_valid(agent_json))
     ) STRICT;`,
   },
+  {
+    name: '0059_pull_request_images',
+    sql: `CREATE TABLE IF NOT EXISTS project_pr_images (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      config_json TEXT NOT NULL, updated_at TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS pull_request_upload_receipts (
+      session_id TEXT NOT NULL, operation_id TEXT NOT NULL, consent_fingerprint TEXT NOT NULL,
+      repository TEXT NOT NULL, branch TEXT NOT NULL, commit_sha TEXT, urls_json TEXT NOT NULL,
+      status TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (session_id, operation_id)
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

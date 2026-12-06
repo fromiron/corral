@@ -57,6 +57,8 @@ import type {
   ProfileContextResolution,
   PullRequestDraft,
   PullRequestDraftRequest,
+  PullRequestImagesConfig,
+  PullRequestImagesInspection,
   PullRequestSummary,
   PullRequestView,
   QueuedMeetingMessage,
@@ -2413,6 +2415,22 @@ export class ProjectAutomationApi {
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+  }
+  prImages(
+    projectId: string,
+  ): Promise<{ config: PullRequestImagesConfig; originRepository: string | null }> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/pr-images`);
+  }
+  savePrImages(
+    projectId: string,
+    config: PullRequestImagesConfig,
+  ): Promise<{ config: PullRequestImagesConfig; inspection: PullRequestImagesInspection }> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/pr-images`, 'PUT', config);
+  }
+  checkPrImages(
+    projectId: string,
+  ): Promise<{ config: PullRequestImagesConfig; inspection: PullRequestImagesInspection }> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/pr-images/check`, 'POST', {});
   }
   sharedConfig(projectId: string): Promise<SharedConfigStatus> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config`);
