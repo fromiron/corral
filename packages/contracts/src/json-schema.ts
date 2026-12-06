@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { CreateRunRequest, RunCommand } from './commands.ts';
 import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
+import { InteractiveCanvas } from './interactive-canvas.ts';
+import { PlanExecutionOptions } from './plan-options.ts';
+import { ProofBriefView, VisualScenarioConfig } from './proof-brief.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
 
@@ -9,6 +12,22 @@ import { ReviewArtifact } from './review.ts';
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
 
 const SOURCES = {
+  'interactive-canvas.schema.json': [
+    InteractiveCanvas,
+    'urn:corral:interactive-canvas:1',
+    'InteractiveCanvas',
+  ],
+  'plan-options.schema.json': [
+    PlanExecutionOptions,
+    'urn:corral:plan-options:0.1',
+    'PlanExecutionOptions',
+  ],
+  'proof-brief.schema.json': [ProofBriefView, 'urn:corral:proof-brief:0.1', 'ProofBriefView'],
+  'visual-scenario.schema.json': [
+    VisualScenarioConfig,
+    'urn:corral:visual-scenario:0.1',
+    'VisualScenarioConfig',
+  ],
   'corral-definition.schema.json': [
     CorralDefinition,
     'urn:corral:definition:0.1',

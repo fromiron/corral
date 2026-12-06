@@ -8,11 +8,9 @@ export function readEditorView(corralId: string): TeamEditorView {
   const unsaved = unsavedViews.get(corralId);
   if (unsaved) return unsaved;
   try {
-    return window.localStorage.getItem(viewKey(corralId)) === 'composition'
-      ? 'composition'
-      : 'graph';
+    return window.localStorage.getItem(viewKey(corralId)) === 'graph' ? 'graph' : 'composition';
   } catch {
-    return 'graph';
+    return 'composition';
   }
 }
 

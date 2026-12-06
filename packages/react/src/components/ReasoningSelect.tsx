@@ -31,7 +31,7 @@ export function ReasoningSelect({
           onChange(
             !choice
               ? null
-              : choice === 'auto' || choice === 'provider_default'
+              : choice === 'provider_default'
                 ? { mode: choice }
                 : { mode: 'fixed', level: ReasoningLevel.parse(choice) },
           );
@@ -41,12 +41,6 @@ export function ReasoningSelect({
           {
             value: 'provider_default',
             label: t('provider_default'),
-            disabled: capabilities?.providerDefault === false,
-          },
-          {
-            value: 'auto',
-            label: t('auto'),
-            // Automatic falls back to the provider default, so it needs a verified one.
             disabled: capabilities?.providerDefault === false,
           },
           ...(unsupported

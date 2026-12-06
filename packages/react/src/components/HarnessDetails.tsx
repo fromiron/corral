@@ -21,12 +21,6 @@ export function HarnessDetails({
   const events = useRunDisplay(session, (s) => s.events);
   const definition = useStore(session, (s) => s.definition);
   const harnesses = events.find((event) => event.type === 'run.started')?.payload.harnesses;
-  const requests = events.filter((event) => event.type === 'model.request_recorded');
-  const payloads = new Map(
-    events
-      .filter((event) => event.type === 'model.payload_recorded')
-      .map((event) => [event.payload.modelCallId, event.payload]),
-  );
   const tools = new Map(
     events
       .filter((event) => event.type === 'tool.requested')
@@ -42,7 +36,7 @@ export function HarnessDetails({
       event.type === 'harness.load_failed',
   );
   const uiHistory = events.filter((event) => event.type.startsWith('extension.ui_'));
-  if (!harnesses && !requests.length && !uiHistory.length) return null;
+  if (!harnesses && !loads.length && !native.length && !uiHistory.length) return null;
   const resourceRow = (resource: Resource, index: number) => {
     const key = `${resource.hash}:${resource.entry ?? index}`;
     const evidence = (
@@ -170,50 +164,6 @@ export function HarnessDetails({
             )}
           </details>
         ))}
-        <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t('requests', { count: requests.length })}
-        </h3>
-        <div className="max-h-80 overflow-auto">
-          {requests.slice(-200).map((event) => {
-            const request = event.payload;
-            const payload = payloads.get(request.modelCallId);
-            return (
-              <details key={event.eventId} className="border-b border-border py-2">
-                <summary className="cursor-pointer text-caption">
-                  {request.modelCallId} · {request.purpose} · {request.contextBytes} B
-                </summary>
-                <div className="flex flex-col gap-1 p-2 text-2xs">
-                  <p>{event.executionId}</p>
-                  <p>{t('contextHash')}</p>
-                  <code className="break-all">{request.contextHash}</code>
-                  {request.sections.map((section) => (
-                    <p key={`${section.name}:${section.hash}`}>
-                      {section.name} · {section.source} · {section.bytes} B ·{' '}
-                      <code className="break-all">{section.hash}</code>
-                    </p>
-                  ))}
-                  {payload ? (
-                    <>
-                      <p>
-                        {t('payloadHash')} · {payload.payloadBytes} B
-                      </p>
-                      <code className="break-all">{payload.payloadHash}</code>
-                      <p>
-                        {t('skillDelivery')}:{' '}
-                        {payload.skills
-                          ? payload.skills.map((skill) => skill.name).join(', ') ||
-                            t('noSkillsDelivered')
-                          : t('skillDeliveryUnknown')}
-                      </p>
-                    </>
-                  ) : (
-                    <p>{t('payloadAbsent')}</p>
-                  )}
-                </div>
-              </details>
-            );
-          })}
-        </div>
         {native.map((event) => (
           <p key={event.eventId} className="text-caption text-warning">
             {tools.get(event.payload.toolCallId) ?? event.payload.toolCallId} · {t('unmanaged')} ·{' '}

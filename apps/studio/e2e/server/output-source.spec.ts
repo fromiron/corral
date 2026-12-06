@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { linearCorral } from '@corral/testkit';
-import { addCustomAgent, editorSettings, startTestRun, teamNode } from '../workbench.ts';
+import {
+  addCustomAgent,
+  editorSettings,
+  openFlowGraph,
+  startTestRun,
+  teamNode,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({
@@ -28,9 +34,10 @@ for (const width of [1280, 390]) {
     expect(created.ok()).toBe(true);
     const { record } = await created.json();
     await page.goto(`${corral.server.url}/corrals/${record.corralId}/edit`);
+    await openFlowGraph(page);
     const output = teamNode(page, 'output');
     await expect(output).toContainText('Result to receive · writer');
-    const outline = page.getByRole('complementary', { name: 'Corral structure' });
+    const outline = page.getByRole('complementary', { name: 'Crew structure' });
     await outline.getByRole('button', { name: 'writer', exact: true }).click();
     await addCustomAgent(page);
     const offer = page.getByRole('button', { name: 'Use Agent 1’s result' });

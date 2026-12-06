@@ -1245,11 +1245,11 @@ export interface SidebarMenuSubProps extends HTMLAttributes<HTMLUListElement> {
   /** Animated collapse. Omitted, the sub-menu is always visible. */
   open?: boolean;
   /**
-   * End the left guide at the last mounted row and turn it into that row.
+   * End the left guide at the last mounted row and round it into that row.
    * The line is `[data-sidebar-guide-line]` inside the row, or the row itself
    * when it has none. The straight border stays while that row is unmounted.
-   * The stroke is the border colour and stops at the row's edge. The sidebar
-   * guide is physical-left; this app does not mirror it for RTL.
+   * One stroke in the border colour, on whole pixels, stops at the row's edge.
+   * The sidebar guide is physical-left; this app does not mirror it for RTL.
    */
   elbow?: boolean;
 }
@@ -1257,7 +1257,7 @@ export interface SidebarMenuSubProps extends HTMLAttributes<HTMLUListElement> {
 interface GuideTurn {
   /** Distance from the submenu's top padding edge to the line's middle. */
   end: number;
-  /** Horizontal stroke length, including the 1px stem it joins. */
+  /** Horizontal stroke length, including the 1px of the vertical line it joins. */
   reach: number;
 }
 
@@ -1406,7 +1406,7 @@ const SidebarMenuSub = forwardRef<HTMLUListElement, SidebarMenuSubProps>(
           className={cn(
             // 15px margin + 1px border + pl-2 + the row's pl-2 = 32px, the
             // parent label's x. A margin (not translate) so rects include it.
-            // The transparent border keeps that 1px while the stem draws the
+            // The transparent border keeps that 1px while the turn draws the
             // visible guide, so the line can stop before the row's bottom.
             'relative ml-[15px] flex min-w-0 flex-col border-l pl-2 select-none',
             elbow && turn ? 'border-transparent' : 'border-border',
@@ -1418,25 +1418,14 @@ const SidebarMenuSub = forwardRef<HTMLUListElement, SidebarMenuSubProps>(
             <li
               aria-hidden="true"
               data-sidebar="menu-guide"
-              className="pointer-events-none absolute top-0 left-0 h-0 w-0"
-            >
-              <span
-                data-sidebar="menu-guide-stem"
-                className="pointer-events-none absolute top-0 bg-border"
-                style={{ left: -1, width: 1, height: turn.end }}
-              />
-              <span
-                data-sidebar="menu-guide-elbow"
-                className="pointer-events-none absolute bg-border"
-                style={{
-                  left: -1,
-                  top: turn.end,
-                  width: turn.reach,
-                  height: 1,
-                  transform: 'translateY(-50%)',
-                }}
-              />
-            </li>
+              className="pointer-events-none absolute rounded-bl-lg border-b border-l border-border"
+              style={{
+                top: 0,
+                left: -1,
+                width: turn.reach,
+                height: Math.round(turn.end - 0.5) + 1,
+              }}
+            />
           ) : null}
           {children}
         </ul>

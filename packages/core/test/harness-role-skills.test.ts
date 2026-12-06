@@ -15,6 +15,7 @@ import {
   SequentialIdFactory,
 } from '@corral/testkit';
 import { describe, expect, it, vi } from 'vitest';
+import { checkpointReferences } from '../src/context-checkpoint.ts';
 import {
   Coordinator,
   type CoordinatorDeps,
@@ -561,6 +562,119 @@ describe('role-selected skills at the Coordinator boundary', () => {
     expect(await blocked(libraryOf(snapshot(['first']), ['lib_a'], [], false))).toBe(false);
     expect(await blocked(libraryOf(snapshot(['first']), ['lib_a']))).toBe(true);
     s.stop.open();
+  });
+
+  it('recovers a readable stopped checkpoint with its run override, session and permission mode', async () => {
+    const override = { profileId: 'check-style', revision: 3 };
+    const definition = writer(['first']);
+    definition.roles[0]!.harness = bound;
+    const effective = snapshot(['first'], bound);
+    effective.layers!.push({ scope: 'run', binding: override });
+    const resolver: HarnessResolver = {
+      resolve: (_binding, _definition, _role, opts) =>
+        opts?.sessionId === sessionId && opts.runOverride?.profileId === override.profileId
+          ? effective
+          : null,
+    };
+    const deps = { models: fixtureModel(), runtimeRecovery: { confirm: async () => {} } };
+    const source = setup(resolver, deps);
+    const result = source.start(definition, {
+      mode: 'live',
+      permissionMode: 'accept_checks',
+      harnessOverrides: { writer_role: override },
+    });
+    expect(result.receipt.error).toBeUndefined();
+    const { input, host } = await source.execution();
+    await host.reportHarness!({
+      ok: true,
+      snapshotHash: effective.snapshotHash,
+      tools: [],
+      diagnostics: [],
+    });
+    const context = { messages: [{ role: 'user', content: 'Work', timestamp: 1 }] };
+    const checkpoint = await host.checkpointContext!({
+      version: 1,
+      piVersion: '1.3.0',
+      runtime: 'pi-sdk',
+      context,
+      contextHash: sha256Hex(canonicalJson(context)),
+    });
+    if (!checkpoint) throw new Error('expected readable checkpoint');
+    const state = source.store.getArtifactText(input.runId, checkpoint.contextRef)!;
+    const refs = [
+      checkpoint.contextRef,
+      checkpoint.manifestRef,
+      ...checkpointReferences(JSON.parse(state)),
+    ];
+    const bodies = refs.map((id) => [id, source.store.getArtifactText(input.runId, id)!] as const);
+    source.stop.open();
+    await source.ended.wait();
+    const recovered = setup(resolver, { ...deps, ids: new SequentialIdFactory('resume') });
+    recovered.store.insertRun(source.store.getRun(input.runId)!);
+    recovered.store.appendEvents(input.runId, source.store.readEvents(input.runId, 0));
+    for (const [id, text] of new Map(bodies))
+      recovered.store.putArtifactText(input.runId, id, text);
+    const [view] = await recovered.coordinator.runtimeCheckpoints(input.runId);
+    expect(view?.blockers).toEqual([]);
+    const resume = await recovered.coordinator.resumeRuntime({
+      commandId: 'recover',
+      sourceRunId: input.runId,
+      checkpointId: checkpoint.checkpointId,
+      manifestHash: checkpoint.manifestHash,
+      expectedSourceSeq: view!.sourceSeq,
+    });
+    expect(resume.receipt.error).toBeUndefined();
+    expect(recovered.store.getRun(resume.runId!)).toMatchObject({
+      sessionId,
+      snapshot: { permissionMode: 'accept_checks', harnesses: { writer_role: effective } },
+    });
+    expect((await recovered.execution()).input.sessionId).toBe(sessionId);
+    recovered.stop.open();
+  });
+
+  it('reruns the original work style and accept_checks without inheriting newly trusted checks', async () => {
+    const effective = snapshot(['first']);
+    effective.projectTools = {
+      projectId: 'project',
+      revision: 1,
+      hash: 'f'.repeat(64),
+      checkIds: ['check'],
+      lspServerIds: [],
+    };
+    const trusted = ['a'.repeat(64)];
+    const s = setup(
+      { resolve: () => effective },
+      {
+        files: {
+          available: () => false,
+          execute: async () => {
+            throw new Error('unexpected file tool');
+          },
+          trustedCheckFingerprints: () => trusted,
+        },
+      },
+    );
+    const source = s.start(writer(['first']), { permissionMode: 'accept_checks' });
+    expect(source.receipt.error).toBeUndefined();
+    await s.execution();
+    s.stop.open();
+    await s.ended.wait();
+    trusted.push('b'.repeat(64));
+    const point = { sourceRunId: source.runId!, requestStart: true as const };
+    const preview = s.coordinator.branchPreview(point);
+    const branch = await s.coordinator.branchRun(
+      { ...point, commandId: 'again', expectedHash: preview.hash },
+      async () => ({ sessionId: 'child' }),
+    );
+    expect(branch.receipt.error).toBeUndefined();
+    expect(s.store.getRun(branch.runId!)).toMatchObject({
+      sessionId: 'child',
+      snapshot: {
+        permissionMode: 'accept_checks',
+        harnesses: { writer_role: effective },
+        trustedCheckFingerprints: ['a'.repeat(64)],
+      },
+    });
   });
 
   it('a branch from the original request takes the newly resolved library; a bound change refuses it', async () => {

@@ -69,7 +69,7 @@ export interface LocalIntelligence {
   cancelInstall(): Promise<LocalAiStatus>;
   /**
    * Stops the helper Corral started and deletes this bundle's release folders. Refused while an
-   * install or an embedding is in progress. The judge model under `d1` stays.
+   * install or an embedding is in progress.
    */
   remove(): Promise<LocalAiStatus>;
   /**

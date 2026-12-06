@@ -13,7 +13,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useStore } from 'zustand';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
-import { EntryCard, RunCard } from './SessionEntries.tsx';
+import { EntryCard, RunCard, RunChecks } from './SessionEntries.tsx';
 
 // One turn of the conversation: a plain bubble with a quiet icon row, then the run's one
 // process line, whose run part opens the run record.
@@ -47,6 +47,13 @@ vi.mock('../../pages/Workbench.tsx', () => ({
 }));
 vi.mock('../../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('../RunChanges.tsx', () => ({ RunChanges: () => null }));
+vi.mock('../../pages/changes/ReviewPage.tsx', () => ({
+  ProofBriefHero: ({ sessionId, onOpen }: { sessionId: string; onOpen: () => void }) => (
+    <button type="button" data-testid="brief-hero" data-session={sessionId} onClick={onOpen}>
+      Open Brief
+    </button>
+  ),
+}));
 vi.mock('../ImageAttachments.tsx', () => ({ ImageAttachmentList: () => null }));
 vi.mock('../TextAttachments.tsx', async (original) => ({
   ...(await original<typeof import('../TextAttachments.tsx')>()),
@@ -66,8 +73,8 @@ vi.mock('../navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/settings' }) }),
 }));
 vi.mock('../MessageBranch.tsx', () => ({
-  MessageBranch: ({ icon }: { icon?: boolean }) => (
-    <button type="button" aria-label="Branch before this request" data-icon={String(icon)} />
+  MessageBranch: ({ request }: { request: string }) => (
+    <button type="button" aria-label="Run this request again" data-request={request} />
   ),
 }));
 vi.mock('@tanstack/react-router', () => ({
@@ -213,7 +220,7 @@ it('a sent message is a plain bubble; copy, edit and branch are named icon butto
       text && action ? text.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING : 0,
     ).toBeTruthy();
   }
-  expect(f.button('Branch before this request')?.dataset.icon).toBe('true');
+  expect(f.button('Run this request again')?.dataset.request).toBe(value.text);
   await act(async () => f.button(messages.MessageBody.copyMessage)?.click());
   expect(writeText).toHaveBeenCalledWith(value.text);
   await act(async () => f.button(messages.MessageBody.editAsNew)?.click());
@@ -462,4 +469,49 @@ it('a sent request shows its page notes as what they carried, apart from its oth
   );
   expect(listed).toEqual(['notes.md']);
   expect(container.textContent).toContain('button.pay 120×32');
+});
+
+it('only the newest finished run offers its brief, as one row that opens the Changes view', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanup.push(() => {
+    root.unmount();
+    container.remove();
+  });
+  const onPanel = vi.fn();
+  await act(async () =>
+    root.render(
+      <IntlProvider
+        locale="en"
+        messages={messages}
+        timeZone="UTC"
+        now={new Date('2026-11-09T12:00:00Z')}
+      >
+        <RunChecks.Provider value={{ known: true, of: () => null }}>
+          {runs.map((run) => (
+            <EntryCard
+              key={run.runId}
+              sessionId="session_turn"
+              entry={entry({ entryId: `entry_${run.runId}`, runId: run.runId })}
+              runs={runs}
+              artifactMetadataVersion="run_turn"
+              onPanel={onPanel}
+            />
+          ))}
+        </RunChecks.Provider>
+      </IntlProvider>,
+    ),
+  );
+  const heroes = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="brief-hero"]')];
+  expect(heroes).toHaveLength(1);
+  expect(heroes[0]?.closest('[data-testid="run-card-run_turn"]')).not.toBeNull();
+  expect(heroes[0]?.getAttribute('data-session')).toBe('session_turn');
+  await act(async () => heroes[0]?.click());
+  expect(onPanel).toHaveBeenCalledExactlyOnceWith('changes', { brief: true });
+});
+
+it('a run of a session whose checks are not known offers no brief', async () => {
+  const f = await show(entry());
+  expect(f.container.querySelector('[data-testid="brief-hero"]')).toBeNull();
 });

@@ -1,6 +1,6 @@
 import { linearCorral } from '@corral/testkit';
 import { expect, type Page, test } from '@playwright/test';
-import { editorSettings, startTestRun, teamNode } from './workbench.ts';
+import { editorSettings, openFlowGraph, startTestRun, teamNode } from './workbench.ts';
 
 test('the worker preserves receipts, replay ordering and cancellation boundaries', async ({
   page,
@@ -181,6 +181,7 @@ test('the demo header keeps its controls on one row beside the open test run', a
 test('a rejected approval does not finish the run or the guide', async ({ page }) => {
   await page.goto('/demo?delay=150');
   // The demo team asks for no approval; a person who wants one turns it on in the editor.
+  await openFlowGraph(page);
   await teamNode(page, 'output').click();
   await editorSettings(page)
     .getByRole('switch', { name: 'Ask for final approval', exact: true })

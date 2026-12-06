@@ -289,6 +289,37 @@ describe('the advise tool', () => {
   });
 
   it.each([
+    [{ no: 2 }, {}],
+    [['c1', 'c2'], {}],
+    [2, { criterion: '2' }],
+  ] as const)(
+    'a criterion written as %j never costs the advice: the call goes on without a refusal',
+    async (criterion, kept) => {
+      const seen: Context[] = [];
+      const a = advisor(
+        [advising({ severity: 'concern', note: 'No source.', criterion } as never), quiet(seen)],
+        {
+          reviews: [review(1), null],
+          execute: async (toolCallId) => ({
+            ok: true,
+            toolCallId,
+            result: {
+              commandId: 'advice_tool_1',
+              status: 'accepted',
+              advice: { outcome: 'admitted', adviceId: 'advice_1', delivery: 'next_request' },
+            },
+          }),
+        },
+      );
+      await (await a.start()).waitForSettlement();
+      expect(a.authorized).toEqual([
+        { name: 'advise', args: { severity: 'concern', note: 'No source.', ...kept } },
+      ]);
+      expect(resultText(seen[0])).not.toContain('"isError":true');
+    },
+  );
+
+  it.each([
     ['interrupt', "Delivered: it cut the target's response and leads its next request."],
     ['preserve', 'Kept: the target has ended, so the advice is kept for the person.'],
   ] as const)('names the %s delivery', async (delivery, sentence) => {

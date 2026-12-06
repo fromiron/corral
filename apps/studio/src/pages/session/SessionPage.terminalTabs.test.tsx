@@ -42,7 +42,6 @@ const W = {
   toggle: messages.SessionPanel.toggle,
   terminal: (n: number) => messages.SessionPanel.terminalTab.replace('{number}', String(n)),
   close: (name: string) => messages.SessionPanel.close.replace('{name}', name),
-  debug: messages.SessionPanel.debugTab,
   files: messages.Docking.files,
   terminalRow: messages.Docking.terminal,
   runActive: messages.Terminals.runActive,
@@ -569,16 +568,6 @@ it('어디에도 탭이 없는 터미널을 가리키는 링크 → 목록에 �
   expect(dockState()).toBe('closed');
   expect(dockTabNames()).toEqual([W.terminal(1)]);
   expect(search(shell).terminal).toBeUndefined();
-});
-
-it('panel=debug 링크 → 하단 도크의 디버그 탭이 열린다', async () => {
-  const world = await serverWorld();
-  const shell = await open(world, `/sessions/${world.sessionId}`);
-  await follow(shell, world, { panel: 'debug' });
-  await until(() => dockSelected() === W.debug);
-  expect(dockState()).toBe('open');
-  expect(presentation()).toBe('closed');
-  expect(search(shell).panel).toBeUndefined();
 });
 
 it('terminal 없는 panel=terminal → 살아 있는 터미널의 탭이 패널에 있으면 패널에서 고르고 옮기지 않으며, 탭이 없으면 도크에 열고, 살아 있는 터미널이 없으면 도크에 만든다', async () => {

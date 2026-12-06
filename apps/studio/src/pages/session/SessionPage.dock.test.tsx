@@ -61,7 +61,6 @@ const W = {
   dockTabs: messages.SessionPanel.dockTabs,
   add: messages.SessionPanel.addToDock,
   terminal: (n: number) => messages.SessionPanel.terminalTab.replace('{number}', String(n)),
-  debug: messages.SessionPanel.debugTab,
   runningDot: messages.Terminals.runningTab,
   uncertainDot: messages.Terminals.uncertainTab,
   runActive: messages.Terminals.runActive,
@@ -715,20 +714,6 @@ it('만드는 동안 도크를 닫았다 → 늦게 만들어진 터미널의 �
   expect(world.server?.created).toEqual(['bash']);
 });
 
-it('신뢰한 Paddock의 도크 "+"에서 디버그를 고르면 디버그 탭이 열려 선택된다', async () => {
-  const world = await serverWorld();
-  const workspaces = world.services.workspaces as unknown as Record<string, unknown>;
-  workspaces.binding = async () => ({ trusted: true });
-  workspaces.debugState = async () => ({ sessions: [] });
-  await open(world, `/sessions/${world.sessionId}`);
-  await dockTerminal();
-  expect(dockSelected()).toBe(W.terminal(1));
-  await press(dockPlus());
-  await press(menuRow(W.debug));
-  await until(() => dockSelected() === W.debug);
-  expect(dockTabNames()).toEqual([W.terminal(1), W.debug]);
-});
-
 it('도크의 높이는 대화마다 기억되고 주소에는 실리지 않는다', async () => {
   const world = await serverWorld();
   const shell: MountedShell = await open(world, `/sessions/${world.sessionId}`);
@@ -824,16 +809,80 @@ it.each([
   },
 );
 
-it('명령 팔레트의 "{탭 이름} 열기"는 그 탭의 이름을 그대로 쓴다: 하단 도크의 디버그 탭도', async () => {
+it('명령 팔레트의 "{탭 이름} 열기"는 그 탭의 이름을 그대로 쓴다', async () => {
   const world = await serverWorld();
   await open(world, `/sessions/${world.sessionId}`);
   await settle(20);
   const title = (id: string) => registeredCommands().find((item) => item.id === id)?.title;
   const opens = (name: string) => messages.Commands.openPanel.replace('{panel}', name);
 
-  expect(title('panel:debug')).toBe(opens(W.debug));
   expect(title('panel:files')).toBe(opens(messages.Docking.files));
   expect(title('panel:changes')).toBe(opens(messages.Docking.changes));
   expect(title('panel:tools')).toBe(opens(messages.Docking.tools));
   expect(title('panel:artifacts')).toBe(opens(messages.Docking.artifacts));
+});
+
+async function chooseFromTabMenu(tab: HTMLElement | undefined, item: string) {
+  await act(async () => {
+    tab?.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 8, clientY: 8 }),
+    );
+  });
+  await until(() => buttons(item).length > 0);
+  await press(buttons(item)[0]);
+}
+
+it('도크에 터미널 1 · 2 · 3 탭이 있고 터미널 2에서 명령이 돌며 터미널 3이 선택돼 있다 → 터미널 1 탭의 오른쪽 버튼 메뉴에서 "다른 탭 닫기" → 터미널 3은 끝나 탭이 닫히고, 터미널 2는 묻지 않고 그대로 돌며, 터미널 1이 선택되고 포커스는 그 탭에 있다', async () => {
+  const world = await serverWorld({ terminals: ['running', 'running', 'running'] });
+  world.server?.setForeground('terminal_two', 'busy');
+  window.localStorage.setItem(
+    dockMemoryKey(world.sessionId),
+    serializeDockMemory({
+      tabs: ['terminal_one', 'terminal_two', 'terminal_three'].map((terminalId) => ({
+        kind: 'terminal',
+        terminalId,
+      })),
+      selected: 'terminal:terminal_three',
+      open: true,
+      height: 240,
+    }),
+  );
+  await open(world, `/sessions/${world.sessionId}`);
+  await until(() => dockTabs().length === 3);
+
+  await chooseFromTabMenu(dockTabs()[0], messages.SessionPanel.closeOthers);
+  await until(() => (world.server?.stops.length ?? 0) > 0);
+  await settle(20);
+  await until(() => document.activeElement === dockTabs()[0], 10_000);
+
+  expect(dockTabNames()).toEqual([W.terminal(1), W.terminal(2)]);
+  expect(world.server?.stops).toEqual(['terminal_three']);
+  expect(document.querySelector('[role="alertdialog"], [data-slot="dialog-popup"]')).toBeNull();
+  expect(dockSelected()).toBe(W.terminal(1));
+  expect(document.activeElement).toBe(dockTabs()[0]);
+});
+
+it('도크에 터미널 1 · 2 탭이 있고 둘 다 명령이 돌지 않는다 → 터미널 1 탭의 오른쪽 버튼 메뉴에서 "오른쪽 탭 닫기" → 터미널 2만 끝나고 그 탭이 닫힌다', async () => {
+  const world = await serverWorld({ terminals: ['running', 'running'] });
+  window.localStorage.setItem(
+    dockMemoryKey(world.sessionId),
+    serializeDockMemory({
+      tabs: ['terminal_one', 'terminal_two'].map((terminalId) => ({
+        kind: 'terminal',
+        terminalId,
+      })),
+      selected: 'terminal:terminal_one',
+      open: true,
+      height: 240,
+    }),
+  );
+  await open(world, `/sessions/${world.sessionId}`);
+  await until(() => dockTabs().length === 2);
+
+  await chooseFromTabMenu(dockTabs()[0], messages.SessionPanel.closeRight);
+  await until(() => (world.server?.stops.length ?? 0) > 0);
+  await settle(20);
+
+  expect(dockTabNames()).toEqual([W.terminal(1)]);
+  expect(world.server?.stops).toEqual(['terminal_two']);
 });

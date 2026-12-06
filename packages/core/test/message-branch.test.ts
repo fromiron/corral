@@ -60,6 +60,7 @@ it('refuses retired message checkpoints while original-request reruns remain exp
     commandId: 'source_branch',
     definition,
     mode: 'live',
+    sessionId: 'session_source',
   });
   await started.wait();
   const context = {

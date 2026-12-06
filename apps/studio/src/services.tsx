@@ -2,7 +2,6 @@ import {
   type AutoCancelRequest,
   type AutoCancelResult,
   type AutoRunStart,
-  createStartRecovery,
   HarnessApi,
   HttpSseTransport,
   hasSession,
@@ -12,6 +11,7 @@ import {
   ModelsApi,
   openSession,
   type PathEngineStatus,
+  ProjectAutomationApi,
   probeServer,
   RestAgentLibrary,
   RestCorralRepository,
@@ -19,8 +19,6 @@ import {
   type SessionDeletionRequest,
   type SessionDeletionSummary,
   TerminalsApi,
-  VaultApi,
-  VoiceApi,
   WorkspacesApi,
 } from '@corral/client';
 import type { Clock } from '@corral/contracts';
@@ -38,14 +36,16 @@ import {
   type RuntimeTransport,
   type StartRunResult,
 } from '@corral/core';
-import { AdviceSeenProvider, createRunRecovery, type RunSessionStore } from '@corral/react';
+import { AdviceSeenProvider, type RunSessionStore } from '@corral/react';
 import { createContext, type ReactNode, useContext } from 'react';
+import { createDemoAutomation } from './demo/automation-client.ts';
 import { createDemoWorkspaces, type WorkspacesClient } from './demo/workspaces-client.ts';
 import { demoStartAuto } from './demoAutoContext.ts';
 import type {} from './desktop.tsx';
 import { createRunSessions } from './runSessions.ts';
 import { createDemoRuntime } from './runtime.ts';
 import { sessionFetch } from './sessionConnection.ts';
+import type { ProjectAutomationClient } from './workbench/automation.ts';
 import { showDefaultTitles } from './workbench/defaultTitle.ts';
 
 // App-wide services. Studio served by the local server talks to it (saved Corrals, persistent
@@ -99,6 +99,7 @@ export interface StudioServices {
   cancelAuto?: (request: AutoCancelRequest) => Promise<AutoCancelResult>;
   /** Work folders and file changes; the browser demo has an in-memory one. */
   workspaces: WorkspacesClient | null;
+  automation?: ProjectAutomationClient;
   /** Session deletion exists on the local server. The browser demo has no delete. */
   sessionDeletion: {
     preview(sessionId: string): Promise<SessionDeletionSummary>;
@@ -109,13 +110,11 @@ export interface StudioServices {
   meetingHandoffs?: MeetingHandoffsApi;
   /** User PTYs exist only on the authenticated host, never in the browser demo. */
   terminals?: TerminalsApi | null;
-  voice?: import('@corral/client').VoiceClient | null;
   /**
-   * The desktop app's browser tab (features/browser-tab.md); null in web mode, in a remote host's
-   * window and in a shell without it.
+   * The desktop app's browser tab (features/browser-tab.md); null in web mode and in a shell
+   * without it.
    */
   browser?: import('../../desktop/src/browser-bridge.ts').BrowserBridge | null;
-  vault?: import('@corral/client').VaultClient | null;
 }
 
 const systemClock: Clock = {
@@ -165,28 +164,17 @@ export async function createStudioServices(): Promise<StudioServices> {
   const http = { baseUrl: '', fetch: sessionFetch };
   const needsServer = window.location.pathname !== '/demo' && servedByLocalServer();
   const health = needsServer ? await probeServer(http) : null;
-  // A failed local or remote connection cannot change the host or persistence contract.
+  // A failed connection cannot change the host or persistence contract.
   // Leave the bootstrap token intact so retry can authenticate against the same server.
   if (needsServer && !health) throw new Error('SERVER_UNAVAILABLE');
   if (health) {
     const token = takeBootstrapToken();
     if (token) await openSession(http, token);
-    const recovery = window.corralRemote
-      ? createRunRecovery(window.localStorage, window.corralRemote.hostId)
-      : undefined;
-    const transport = new HttpSseTransport(
-      http,
-      recovery && window.corralRemote
-        ? {
-            commands: recovery,
-            starts: createStartRecovery(window.localStorage, window.corralRemote.hostId),
-          }
-        : undefined,
-    );
+    const transport = new HttpSseTransport(http);
     const modesApi = new RunModesApi(http);
     const choices = await modesApi.read().catch(() => ({ modes: {} }));
     let modeWrite: Promise<void> = Promise.resolve();
-    const runs = createRunSessions(transport, recovery);
+    const runs = createRunSessions(transport);
     const repository = showDefaultTitles(new RestCorralRepository(http));
     return {
       mode: 'server',
@@ -228,13 +216,11 @@ export async function createStudioServices(): Promise<StudioServices> {
       startAuto: (request, signal) => transport.startAuto(request, signal),
       cancelAuto: (request) => transport.cancelAuto(request),
       workspaces: new WorkspacesApi(http),
+      automation: new ProjectAutomationApi(http),
       meetings: new MeetingsApi(http),
       meetingHandoffs: new MeetingHandoffsApi(http),
       terminals: new TerminalsApi(http),
-      voice: new VoiceApi(http),
-      vault: new VaultApi(http),
-      // A remote host's window keeps its separate preview window and has no browser tab.
-      browser: window.corralRemote ? null : (window.corralDesktop?.browser ?? null),
+      browser: window.corralDesktop?.browser ?? null,
     };
   }
   const { store, persistent } = browserStore(window.location.pathname === '/demo');
@@ -297,6 +283,7 @@ export async function createStudioServices(): Promise<StudioServices> {
     saveRunMode: async () => {},
     // An in-memory example folder in the demo worker.
     workspaces,
+    automation: createDemoAutomation(),
     meetings: {
       view: (id) => meetings.view(id),
       send: (id, request) => meetings.send(id, request),

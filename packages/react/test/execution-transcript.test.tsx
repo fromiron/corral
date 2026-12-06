@@ -352,3 +352,54 @@ describe('ExecutionTranscript end marker', () => {
     expect(log).toHaveTextContent('HTTP 500');
   });
 });
+
+describe('ExecutionTranscript external agent turns (request-inputs.md, acp-adapter.md)', () => {
+  it('names the unobserved area and keeps unreported usage unreported, never zero', async () => {
+    const { session, writer } = await collaborationRun();
+    const projection = session.getState().projection;
+    if (!projection) throw new Error('no projection');
+    session.setState({
+      projection: {
+        ...projection,
+        usage: {
+          [writer]: {
+            usageId: writer,
+            kind: 'external_acp',
+            profileId: 'model-a',
+            attemptNo: 1,
+            inputTokens: 1200,
+            outputTokens: null,
+            totalTokens: null,
+            costMicros: null,
+            unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
+          },
+        },
+      },
+    });
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <ExecutionTranscript session={session} executionId={writer} />
+      </IntlProvider>,
+    );
+    const area = screen.getByRole('group', { name: messages.RequestInputs.external.label });
+    for (const part of ['model_request_payload', 'provider_cost', 'per_call_permits'] as const)
+      expect(
+        within(area).getByText(messages.RequestInputs.external.unobserved[part]),
+      ).toBeVisible();
+    expect(within(area).getByText('1,200')).toBeVisible();
+    expect(within(area).getAllByText(messages.RequestInputs.external.notReported)).toHaveLength(2);
+    expect(within(area).queryByText('0')).toBeNull();
+    session.getState().dispose();
+  });
+
+  it('shows no unobserved area for an execution Corral observed', async () => {
+    const { session, writer } = await collaborationRun();
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <ExecutionTranscript session={session} executionId={writer} />
+      </IntlProvider>,
+    );
+    expect(screen.queryByRole('group', { name: messages.RequestInputs.external.label })).toBeNull();
+    session.getState().dispose();
+  });
+});

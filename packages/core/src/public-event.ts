@@ -1,0 +1,116 @@
+import { ProofBriefView, RunEvent } from '@corral/contracts';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import { z } from 'zod';
+
+interface Field {
+  type?: string | string[];
+  const?: unknown;
+  enum?: unknown[];
+  format?: string;
+  pattern?: string;
+  properties?: Record<string, Field>;
+  propertyNames?: Field;
+  additionalProperties?: Field | boolean;
+  required?: string[];
+  items?: Field;
+  prefixItems?: Field[];
+  anyOf?: Field[];
+  oneOf?: Field[];
+}
+const schemas = new Map<string, Field>();
+const digestPatterns = new Set([
+  '^[a-f0-9]{64}$',
+  '^[0-9a-f]{64}$',
+  '^[a-f0-9]{40,64}$',
+  '^(?:[a-f0-9]{40}|[a-f0-9]{64})$',
+]);
+function matches(schema: Field, value: unknown): boolean {
+  if ('const' in schema) return value === schema.const;
+  if (schema.enum) return schema.enum.includes(value);
+  if (schema.type === 'object')
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      (schema.required ?? []).every((key) => Object.hasOwn(value, key)) &&
+      Object.entries(schema.properties ?? {}).every(([key, field]) => {
+        if (!Object.hasOwn(value, key)) return true;
+        const actual = Reflect.get(value, key);
+        return (
+          (!('const' in field) || actual === field.const) &&
+          (!field.enum || field.enum.includes(actual))
+        );
+      })
+    );
+  if (schema.type === 'array') return Array.isArray(value);
+  if (schema.type === 'null') return value === null;
+  return typeof value === (schema.type === 'integer' ? 'number' : schema.type);
+}
+
+const alias = (text: string) => `ref_${bytesToHex(sha256(utf8ToBytes(text))).slice(0, 24)}`;
+function clean(schema: Field, value: unknown): unknown {
+  if ('const' in schema) return schema.const;
+  if (schema.enum) return schema.enum.includes(value) ? value : null;
+  const union = schema.oneOf ?? schema.anyOf;
+  if (union) {
+    const shape = union.find((field) => matches(field, value));
+    if (!shape) throw new Error('Unsupported public event shape');
+    return clean(shape, value);
+  }
+  if (schema.type === 'object' && value && typeof value === 'object') {
+    if (!schema.properties) {
+      if (
+        typeof schema.additionalProperties !== 'object' ||
+        !schema.additionalProperties.type ||
+        !schema.propertyNames
+      )
+        return {};
+      const fields = schema.additionalProperties;
+      return Object.fromEntries(
+        Object.entries(value).map(([key, v]) => [
+          schema.propertyNames?.enum?.includes(key) ? key : alias(key),
+          clean(fields, v),
+        ]),
+      );
+    }
+    return Object.fromEntries(
+      Object.entries(schema.properties)
+        .filter(([key]) => Object.hasOwn(value, key) && key !== 'autoRoute')
+        .map(([key, field]) => [key, clean(field, Reflect.get(value, key))]),
+    );
+  }
+  if (schema.type === 'array' && Array.isArray(value))
+    return value.map((v, i) => clean(schema.prefixItems?.[i] ?? schema.items ?? {}, v));
+  if (schema.type === 'string' && typeof value === 'string') {
+    if (schema.format === 'date-time') return new Date(value).toISOString();
+    if (schema.pattern && digestPatterns.has(schema.pattern)) return value;
+    if (schema.pattern?.startsWith('^extension:')) return 'extension:redacted@1';
+    if (schema.pattern?.startsWith('^http:')) return 'http://127.0.0.2:1/redacted';
+    if (schema.pattern?.startsWith('^https?:')) return 'http://127.0.0.2:1';
+    if (schema.pattern?.startsWith('^\\/[')) return '/redacted';
+    return schema.pattern ? alias(value) : 'redacted';
+  }
+  if (typeof value === 'number') {
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+    if (types.includes('number') || types.includes('integer')) return value;
+  }
+  if (schema.type === 'boolean' && typeof value === 'boolean') return value;
+  return null;
+}
+export function publicProof(view: ProofBriefView) {
+  const schema = z.toJSONSchema(ProofBriefView, { io: 'input' }) as Field;
+  return ProofBriefView.parse(clean(schema, view));
+}
+export function scrubRunEvents(events: RunEvent[]) {
+  return events.map((event) => {
+    let schema = schemas.get(event.type);
+    if (!schema) {
+      const shape = RunEvent.options.find((option) => option.shape.type.value === event.type);
+      if (!shape) throw new Error('Unsupported public event type');
+      schema = z.toJSONSchema(shape, { io: 'input' }) as Field;
+      schemas.set(event.type, schema);
+    }
+    return RunEvent.parse(clean(schema, event));
+  });
+}

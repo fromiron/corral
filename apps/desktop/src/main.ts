@@ -31,6 +31,7 @@ import {
 import { OVERLAY_SCHEME } from './annotate-overlay.ts';
 import { annotateHandlers, browserHandlers } from './browser-ipc.ts';
 import { BrowserTabs } from './browser-tabs.ts';
+import { canvasProcess } from './canvas-process.ts';
 import { commandLineReply } from './command-line.ts';
 import {
   type DesktopRun,
@@ -42,10 +43,8 @@ import {
   trayRunState,
 } from './lifecycle.ts';
 import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.ts';
-import { installStudioMicrophone } from './microphone.ts';
 import { DesktopPreviews } from './preview.ts';
 import { withoutPageAddresses } from './quiet-warnings.ts';
-import { RemoteHostController } from './remote-host-controller.ts';
 import {
   type DesktopCommand,
   desktopAccelerators,
@@ -151,7 +150,6 @@ let allowQuit = false;
 let discardEdits = false;
 let generation = 0;
 let tray: Tray | null = null;
-let remoteHosts: RemoteHostController | null = null;
 /** The session panel's browser tabs (features/browser-tab.md); made once the window exists. */
 let browserTabs: BrowserTabs | null = null;
 let updater: DesktopUpdater | null = null;
@@ -590,19 +588,6 @@ async function quit() {
     discardEdits = false;
     return;
   }
-  try {
-    await remoteHosts?.dispose();
-  } catch {
-    closing = false;
-    discardEdits = false;
-    await startServer();
-    showWindow();
-    dialog.showErrorBox(
-      'Corral',
-      'Remote connection cleanup is still pending. Local work has been reopened; try quitting again after cleanup completes.',
-    );
-    return;
-  }
   if (activityTimer) clearInterval(activityTimer);
   awake.dispose();
   tray?.destroy();
@@ -778,7 +763,6 @@ function buildMenu() {
             enabled: recent.length > 0,
             submenu: recent.length ? recent : [{ label: '—', enabled: false }],
           },
-          ...(remoteHosts ? [remoteHosts.menuItem()] : []),
           {
             label: say('Show update backups', '업데이트 전 백업 보기'),
             click: () => {
@@ -925,7 +909,11 @@ function buildMenu() {
   );
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
+if (process.argv.includes('--corral-canvas-viewer')) {
+  void import('./canvas-viewer.ts')
+    .then(({ startCanvasViewer }) => startCanvasViewer())
+    .catch(() => app.exit(1));
+} else if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore();
@@ -1063,7 +1051,10 @@ else {
         dialog.showErrorBox('Corral could not recover', 'Restart Corral to reopen this workspace.');
       });
     });
-    installStudioMicrophone(contents.session, () => ({ window, origin }));
+    contents.session.setPermissionCheckHandler(() => false);
+    contents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
+      callback(false),
+    );
     contents.on('will-attach-webview', (event) => event.preventDefault());
     contents.setWindowOpenHandler(({ url }) => {
       const safe = externalUrl(url);
@@ -1204,6 +1195,58 @@ else {
         throw new Error('Invalid preview identity');
       return previews.open(sessionId, leaseId);
     });
+    let canvas: ReturnType<typeof canvasProcess> | null = null;
+    window.on('closed', () => canvas?.stop());
+    handle('open-interactive-canvas', async (id) => {
+      if (typeof id !== 'string' || !origin || status !== 'ready')
+        throw new Error('Invalid canvas identity');
+      const studio = origin;
+      const { target } = await sidecarRequest({ type: 'canvas-target', canvasId: id });
+      if (
+        typeof target !== 'string' ||
+        !/^http:\/\/127\.0\.0\.3:\d+\/document\/[a-f0-9-]{36}$/.test(target)
+      )
+        throw new Error('Canvas unavailable');
+      const response = await fetch(target, {
+        headers: { 'sec-fetch-dest': 'iframe' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!response.ok) throw new Error('Canvas unavailable');
+      const html = await response.text();
+      if (origin !== studio || !window || window.isDestroyed())
+        throw new Error('Canvas owner closed');
+      canvas?.stop();
+      try {
+        const viewer = canvasProcess(
+          {
+            studio,
+            url: target,
+            html,
+            headers: Object.fromEntries(
+              [...response.headers].filter(([key]) =>
+                [
+                  'content-type',
+                  'content-security-policy',
+                  'x-content-type-options',
+                  'cross-origin-resource-policy',
+                  'x-dns-prefetch-control',
+                  'referrer-policy',
+                  'cache-control',
+                ].includes(key),
+              ),
+            ),
+          },
+          process.execPath,
+          app.isPackaged ? undefined : join(import.meta.dirname, 'canvas-entry.mjs'),
+        );
+        canvas = viewer;
+        await viewer.ready;
+        return { inertFallback: false };
+      } catch {
+        return { inertFallback: true };
+      }
+    });
     handle('capture-preview', (sessionId, leaseId, options) => {
       if (typeof sessionId !== 'string' || typeof leaseId !== 'string')
         throw new Error('Invalid preview identity');
@@ -1247,14 +1290,6 @@ else {
     } catch {
       // Some desktop sessions have no notification area; closing continues to quit.
     }
-    try {
-      remoteHosts = new RemoteHostController(() => window, korean);
-    } catch {
-      dialog.showErrorBox(
-        'Corral · Remote hosts',
-        'Remote host registrations could not be opened. Local work remains available.',
-      );
-    }
     updater = new DesktopUpdater({
       parent: () => window,
       runtime,
@@ -1285,8 +1320,6 @@ else {
           }
           previews.closeAll();
           browserTabs?.closeAll();
-          await remoteHosts?.dispose();
-          remoteHosts = null;
           awake.dispose();
           allowQuit = true;
           return true;
@@ -1300,7 +1333,6 @@ else {
         closing = false;
         allowQuit = false;
         for (const item of BrowserWindow.getAllWindows()) item.setEnabled(true);
-        if (!remoteHosts) remoteHosts = new RemoteHostController(() => window, korean);
         await startServer();
         buildMenu();
       },

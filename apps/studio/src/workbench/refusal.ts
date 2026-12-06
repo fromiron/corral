@@ -12,10 +12,8 @@ export type HolderKind =
   | 'heldTask'
   | 'heldDocument'
   | 'heldGit'
-  | 'heldDebug'
   | 'heldDeployment'
   | 'heldSetup'
-  | 'heldLanguage'
   | 'heldOperation'
   | 'runUncertain'
   | 'taskUncertain'
@@ -48,10 +46,8 @@ export const HOLDER_KINDS = new Set<RefusalKind>([
   'heldTask',
   'heldDocument',
   'heldGit',
-  'heldDebug',
   'heldDeployment',
   'heldSetup',
-  'heldLanguage',
   'heldOperation',
   'runUncertain',
   'taskUncertain',
@@ -77,10 +73,8 @@ export function holderKind(owner: NonNullable<CommandError['owner']>): HolderKin
       const operation = owner.operationKind ?? '';
       if (operation.startsWith('document.')) return 'heldDocument';
       if (operation.startsWith('git.')) return 'heldGit';
-      if (operation === 'debug') return 'heldDebug';
       if (operation === 'deployment') return 'heldDeployment';
       if (operation === 'setup') return 'heldSetup';
-      if (operation === 'language') return 'heldLanguage';
       return 'heldOperation';
     }
   }

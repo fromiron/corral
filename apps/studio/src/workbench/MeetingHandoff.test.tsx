@@ -19,9 +19,9 @@ vi.mock('use-intl', () => ({
 }));
 vi.mock('./useModels.ts', () => ({ useModelProfiles: () => null }));
 vi.mock('./AutoModelMenu.tsx', () => ({
-  AutoModelMenu: ({ onChange }: any) => (
+  AutoModelMenu: ({ onChange, missingName }: any) => (
     <button type="button" onClick={() => onChange({ modelProfile: 'model-b' })}>
-      switchPrimary
+      {missingName ? 'switchOutrider' : 'switchPrimary'}
     </button>
   ),
 }));
@@ -32,6 +32,17 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('@corral/react/components', () => ({
   fontWeights: { normal: '', semibold: '', bold: '' },
+  Switch: ({ label, checked, onToggle, disabled }: any) => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={onToggle}
+    >
+      {label}
+    </button>
+  ),
   Input: (props: any) => <input {...props} />,
   Textarea: (props: any) => <textarea {...props} />,
   Button: ({ children, variant: _v, size: _s, ...props }: any) => (
@@ -135,9 +146,10 @@ async function mount(links = false, savedReceipt = receipt, source = false) {
         <MeetingHandoff
           session={session}
           decision={
-            { versionId: 'v1', content: { goal: 'Do work' } } as NonNullable<
-              MeetingView['decisions']
-            >[number]
+            {
+              versionId: 'v1',
+              content: { goal: 'Do work', acceptanceCriteria: [] as string[] },
+            } as NonNullable<MeetingView['decisions']>[number]
           }
           onChange={async () => {}}
         />
@@ -198,7 +210,12 @@ it('lost response reads its receipt first and retries only the original command'
   f.api.send.mockRejectedValueOnce(new Error('connection lost'));
   f.api.receipt.mockRejectedValueOnce(new Error('offline'));
   await act(async () => f.button('open').click());
+  await f.select('fieldLabel', 'accept_checks');
   await act(async () => f.button('draft').click());
+  expect(f.api.send.mock.calls[0]?.[1].permissionMode).toBe('accept_checks');
+  expect(
+    f.container.querySelector<HTMLSelectElement>('select[aria-label="fieldLabel"]')?.disabled,
+  ).toBe(true);
   const first = f.api.send.mock.calls[0]![1];
   expect(f.api.receipt).toHaveBeenCalledWith('meeting', first.commandId);
   await act(async () => f.button('retry').click());
@@ -276,6 +293,21 @@ it('an auto handoff sends only the chosen model, never an Ultra choice', async (
       execution: { kind: 'auto', choice: { modelProfile: 'model-b' } },
     }),
   );
+});
+
+it('an auto handoff carries the Outrider only when it was turned on, with the model chosen for it', async () => {
+  const f = await mount();
+  await act(async () => f.button('open').click());
+  const outrider = () => f.container.querySelector<HTMLButtonElement>('[role="switch"]');
+  expect(outrider()?.getAttribute('aria-checked')).toBe('false');
+  expect(f.button('switchOutrider')).toBeUndefined();
+  await act(async () => outrider()?.click());
+  expect(outrider()?.getAttribute('aria-checked')).toBe('true');
+  await act(async () => f.button('switchOutrider').click());
+  await act(async () => f.button('start').click());
+  const sent = f.api.send.mock.calls[0]?.[1] as MeetingHandoffRequest;
+  expect(sent.execution).toMatchObject({ kind: 'auto', advisor: { modelProfile: 'model-b' } });
+  expect(MeetingHandoffRequest.safeParse(sent).success).toBe(true);
 });
 
 it('a failed result without an artifact can be explicitly discussed again', async () => {

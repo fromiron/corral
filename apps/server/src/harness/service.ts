@@ -563,10 +563,8 @@ export class HarnessService {
         return {
           checks: config?.checks ?? [],
           lspServers: config?.lspServers ?? [],
-          ...(config?.debugAdapters ? { debugAdapters: config.debugAdapters } : {}),
-          ...(config?.debugConfigurations
-            ? { debugConfigurations: config.debugConfigurations }
-            : {}),
+          ...(config?.visualScenarios ? { visualScenarios: config.visualScenarios } : {}),
+          ...(config?.previewServices ? { previewServices: config.previewServices } : {}),
           ...(config?.deployments ? { deployments: config.deployments } : {}),
           mcpServers: [
             ...(config?.mcpServers ?? []).filter((item) => item.id !== server.id),
@@ -648,10 +646,8 @@ export class HarnessService {
         return {
           checks: config?.checks ?? [],
           lspServers: config?.lspServers ?? [],
-          ...(config?.debugAdapters ? { debugAdapters: config.debugAdapters } : {}),
-          ...(config?.debugConfigurations
-            ? { debugConfigurations: config.debugConfigurations }
-            : {}),
+          ...(config?.visualScenarios ? { visualScenarios: config.visualScenarios } : {}),
+          ...(config?.previewServices ? { previewServices: config.previewServices } : {}),
           ...(config?.deployments ? { deployments: config.deployments } : {}),
           mcpServers: servers,
         };

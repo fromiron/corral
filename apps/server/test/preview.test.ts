@@ -172,34 +172,6 @@ it('a reader preview serves its pinned snapshot while a writer changes the live 
   expect((await fetch(new URL('image.svg', lease.url))).status).toBe(404);
 });
 
-it('remote delegation is distinct, short lived, renewable and revoked with its lease', async () => {
-  const { root } = await setup();
-  let now = 1000;
-  const service = new PreviewService({ resolveRoot: async () => root, now: () => now });
-  cleanup.push(() => service.dispose());
-  const lease = await service.start('session_1', { path: 'site/index.html' });
-  const base = await service.desktopTarget('session_1', lease.leaseId);
-  const delegated = await service.delegate('session_1', lease.leaseId);
-  expect(delegated.target.headers).not.toEqual(base?.headers);
-  expect(service.list('session_1')[0]).not.toHaveProperty('headers');
-  const response = await fetch(delegated.target.url, { headers: delegated.target.headers });
-  expect(await response.text()).toContain('onclick');
-  now += 30_000;
-  const renewed = await service.delegate('session_1', lease.leaseId, delegated.delegationId);
-  expect(renewed.target.headers).toEqual(delegated.target.headers);
-  now += 60_001;
-  expect((await fetch(delegated.target.url, { headers: delegated.target.headers })).status).toBe(
-    403,
-  );
-  await expect(
-    service.delegate('session_1', lease.leaseId, delegated.delegationId),
-  ).rejects.toThrow();
-  const next = await service.delegate('session_1', lease.leaseId);
-  expect(next.target.headers).not.toEqual(delegated.target.headers);
-  await service.stop('session_1', lease.leaseId);
-  await expect(service.delegate('session_1', lease.leaseId)).rejects.toThrow();
-});
-
 it.skipIf(!['win32', 'linux'].includes(process.platform))(
   'owned HTTP and HMR sockets attest the actual service job and revoke together',
   async () => {
@@ -259,7 +231,20 @@ server.listen(0,'127.0.0.1',()=>fs.writeFileSync('port.json',JSON.stringify(serv
     await expect(
       service.start('another_session', { operationId: 'preview_app', port }),
     ).rejects.toThrow();
-    const lease = await service.start('session_1', { operationId: 'preview_app', port });
+    const args = { operationId: 'preview_app', port };
+    const authorized: string[] = [];
+    await expect(
+      service.start('session_1', args, {
+        runId: 'other_run',
+        authorizeTarget: (id) => authorized.push(id),
+      }),
+    ).rejects.toThrow('outside this run');
+    expect(authorized).toEqual([]);
+    const lease = await service.start('session_1', args, {
+      runId: 'run_1',
+      authorizeTarget: (id) => authorized.push(id),
+    });
+    expect(authorized).toEqual([lease.leaseId]);
     const target = await service.desktopTarget('session_1', lease.leaseId);
     if (!target) throw new Error('owned service unavailable');
     expect((await fetch(target.url)).status).toBe(403);

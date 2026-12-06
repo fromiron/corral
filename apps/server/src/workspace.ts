@@ -1,9 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { EffortRoutingSettings } from '@corral/contracts';
 import {
-  effortRoutingSettings,
   type InstallationPolicy,
   installationPolicy,
   parseWorkspaceConfig,
@@ -99,7 +97,6 @@ export function writeModelConfig(
   expectedRevision: string,
   /** Checks that need the runtime (known providers); errors stop the write. */
   check: (config: WorkspaceConfig) => string[] = () => [],
-  operation?: WorkspaceConfig['modelSettingsOperation'],
 ):
   | { ok: true; config: WorkspaceConfig; revision: string }
   | { ok: false; conflict: boolean; errors: string[] } {
@@ -110,14 +107,10 @@ export function writeModelConfig(
   const raw = existsSync(path)
     ? (JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>)
     : { schemaVersion: '0.1' };
-  // A normal edit supersedes any vault checkpoint. The owner checkpoint and model
-  // configuration share the same atomic file replacement.
-  delete raw.modelSettingsOperation;
   const next = {
     ...raw,
     modelProfiles: change.modelProfiles,
     modelProviders: change.modelProviders,
-    ...(operation ? { modelSettingsOperation: operation } : {}),
   };
   const parsed = parseWorkspaceConfig(next);
   if (!parsed.ok) return { ok: false, conflict: false, errors: parsed.errors };
@@ -127,38 +120,6 @@ export function writeModelConfig(
   writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`);
   renameSync(temporary, path);
   return { ok: true, config: parsed.config, revision: configRevision(root) };
-}
-
-/**
- * Replaces `decisions.effort_routing`, keeping every other key, only when the file is still the
- * revision the caller read. Off removes the saved settings.
- */
-export function writeEffortRouting(
-  root: string,
-  settings: EffortRoutingSettings,
-  expectedRevision: string,
-):
-  | { ok: true; settings: EffortRoutingSettings; revision: string }
-  | { ok: false; conflict: boolean; errors: string[] } {
-  if (configRevision(root) !== expectedRevision)
-    return { ok: false, conflict: true, errors: ['the config changed since it was read'] };
-  const path = join(root, CONFIG);
-  const raw = existsSync(path)
-    ? (JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>)
-    : { schemaVersion: '0.1' };
-  const { decisions: _, ...rest } = raw;
-  const next =
-    settings.mode === 'off' ? rest : { ...rest, decisions: { effort_routing: settings } };
-  const parsed = parseWorkspaceConfig(next);
-  if (!parsed.ok) return { ok: false, conflict: false, errors: parsed.errors };
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temporary, path);
-  return {
-    ok: true,
-    settings: effortRoutingSettings(parsed.config),
-    revision: configRevision(root),
-  };
 }
 
 export function writeModelContextWindow(
@@ -196,13 +157,4 @@ export function writeModelContextWindow(
   writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   renameSync(temporary, path);
   return { ok: true, config: parsed.config, revision: configRevision(root) };
-}
-
-/** The saved effort routing as it is now; an unreadable config routes nothing. */
-export function currentEffortRouting(root: string): EffortRoutingSettings {
-  try {
-    return effortRoutingSettings(readWorkspaceConfig(root).config);
-  } catch {
-    return { mode: 'off' };
-  }
 }

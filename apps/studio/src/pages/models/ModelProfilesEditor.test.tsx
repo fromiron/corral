@@ -362,7 +362,7 @@ describe('Profiles tab', () => {
         revision: 'r3',
         modelProfiles: change.modelProfiles,
       }));
-    // Something else saved (effort routing, say): the profiles are as they were.
+    // Something else saved (an endpoint, say): the profiles are as they were.
     fixture.models.config = vi.fn(async () => ({ ...config, revision: 'r2' }));
     await show();
     await click(control('Add profile'));

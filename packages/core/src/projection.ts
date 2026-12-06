@@ -15,6 +15,7 @@ import type {
   RunEvent,
   RunLimits,
   RunStatus,
+  StepStart,
   TaskStatus,
   TextAttachment,
   WaitingOn,
@@ -48,6 +49,7 @@ export interface ExecutionView {
   modelCallIds: string[];
   error: string | null;
   usageLimit?: { resetAt: string; failedAt?: string };
+  start?: StepStart;
 }
 
 export interface TaskView {
@@ -55,6 +57,7 @@ export interface TaskView {
   nodeId: string;
   roleId: string;
   contract: OutputContract;
+  label?: string;
   status: TaskStatus;
   activeExecutionId: string | null;
   attemptCount: number;
@@ -78,19 +81,17 @@ export interface DirectiveView {
   modelCallId: string | null;
   reason: string | null;
   /** An `advice` directive's advice: its severity and the advisor execution that gave it. */
-  advice?: { adviceId: string; severity: AdviceSeverity; observerExecutionId: string };
+  advice?: {
+    adviceId: string;
+    severity: AdviceSeverity;
+    observerExecutionId: string;
+    criterionId?: string;
+  };
 }
-
-/** How a judgment's engine call ended physically, possibly after its request went out. */
-export type ReasoningSettledView = Omit<
-  EventPayload<'reasoning.settled'>,
-  'executionId' | 'routeId'
->;
 
 export interface ModelCallView {
   reasoning?: ReasoningResolution;
   reasoningWire?: ReasoningWire;
-  reasoningSettled?: ReasoningSettledView;
   modelCallId: string;
   executionId: string;
   contextSnapshotId: string;
@@ -131,6 +132,7 @@ export interface ArtifactVersionView {
 }
 
 export interface ToolCallView {
+  readPath?: string;
   toolCallId: string;
   executionId: string;
   name: string;
@@ -144,7 +146,7 @@ export interface ToolCallView {
 
 export interface EffectView {
   effectId: string;
-  kind: 'model_request' | 'tool' | 'spawn' | 'decision';
+  kind: 'model_request' | 'tool' | 'spawn';
   scope: string;
   epoch: number;
   dispatched: boolean;
@@ -161,7 +163,24 @@ export interface IterationView {
   parentIterationId: string | null;
   no: number;
   criteriaVersionId: string;
+  start?: EventPayload<'loop.iteration_started'>['start'];
+  submittedVersionIds?: string[];
   outcome: EventPayload<'loop.iteration_finished'>['outcome'] | null;
+}
+
+export function loopRoundEvidence(projection: RunProjection, iterationId: string) {
+  return Object.values(projection.artifacts).flatMap((artifact) => {
+    const execution = projection.executions[artifact.authorExecutionId];
+    if (!artifact.submitted || execution?.iterationId !== iterationId) return [];
+    return [
+      {
+        nodeId: execution.nodeId,
+        executionId: execution.executionId,
+        artifactVersionId: artifact.artifactVersionId,
+        review: projection.reviews[artifact.artifactVersionId] ?? null,
+      },
+    ];
+  });
 }
 
 /** A question from one execution to a callable role, answered by a new responder task. */
@@ -251,7 +270,9 @@ export interface RunProjection {
   /** The earlier version this run's brief starts from; null otherwise. */
   startedFrom: { runId: string; artifactVersionId: string } | null;
   /** The finished run and step this run forked from, with the results it copied; null otherwise. */
+  meetingHandoff?: EventPayload<'run.started'>['meetingHandoff'];
   forkedFrom: NonNullable<EventPayload<'run.started'>['forkedFrom']> | null;
+  branchedFrom: NonNullable<EventPayload<'run.started'>['branchedFrom']> | null;
   /** Steps that wait before they start (scheduled Agents and Decisions). */
   breakpoints: string[];
   runId: string;
@@ -300,7 +321,7 @@ export interface RunProjection {
   /** Set when a backend restart ended the run (RUN-007). */
   interruptedBy: string | null;
   output: { nodeId: string; artifactVersionIds: string[] } | null;
-  /** Actual workflow routes, not reasoning-effort observations; absent in older snapshots. */
+  /** Actual workflow routes; absent in older snapshots. */
   workflowBranches?: Record<string, WorkflowBranchView>;
   /** The latest `limit.reached` fact and its sequence, so the approval right after can name it. */
   lastLimit?: { runSeq: number } & EventPayload<'limit.reached'>;
@@ -321,6 +342,7 @@ export interface AdviceView {
   directiveId: string | null;
   /** A preserved advice's text; a delivered one's is its directive's. */
   note: string | null;
+  criterion?: { criterionId: string; criteriaVersionId: string };
   acceptedSeq: number;
 }
 
@@ -380,6 +402,7 @@ export function emptyProjection(runId: string): RunProjection {
     output: null,
     startedFrom: null,
     forkedFrom: null,
+    branchedFrom: null,
     breakpoints: [],
     modelProfiles: {},
     startedAt: null,
@@ -415,7 +438,9 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         definitionHash: event.payload.definitionHash,
         mode: event.payload.mode,
         startedFrom: event.payload.startedFrom ?? null,
+        ...(event.payload.meetingHandoff ? { meetingHandoff: event.payload.meetingHandoff } : {}),
         forkedFrom: event.payload.forkedFrom ?? null,
+        branchedFrom: event.payload.branchedFrom ?? null,
         startedAt: event.recordedAt,
         modelProfiles: Object.fromEntries(event.payload.modelProfiles.map((m) => [m.profile, m])),
         limits: event.payload.limits,
@@ -465,12 +490,13 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       };
     }
     case 'task.created': {
-      const { taskId, nodeId, roleId, contract } = event.payload;
+      const { taskId, nodeId, roleId, contract, label } = event.payload;
       const task: TaskView = {
         taskId,
         nodeId,
         roleId,
         contract,
+        ...(label ? { label } : {}),
         status: 'queued',
         activeExecutionId: null,
         attemptCount: 0,
@@ -529,14 +555,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
             },
           }
         : p;
-    }
-    case 'reasoning.settled': {
-      // Always after the route's own request was prepared; it never changes what went out.
-      const { executionId, routeId, ...settled } = event.payload;
-      const calls = p.executions[executionId]?.modelCallIds ?? [];
-      return calls
-        .filter((id) => p.modelCalls[id]?.reasoning?.route?.routeId === routeId)
-        .reduce((next, id) => updateModelCall(next, id, { reasoningSettled: settled }), p);
     }
     case 'model.finished': {
       return updateModelCall(p, event.payload.modelCallId, {
@@ -644,6 +662,9 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
           [call.toolCallId]: {
             ...call,
             phase: event.payload.error ? 'failed' : 'finished',
+            ...(call.name === 'read_file' && !event.payload.error && event.payload.meetingReadPath
+              ? { readPath: event.payload.meetingReadPath }
+              : {}),
             resultRef: event.payload.resultRef,
             reason: event.payload.error,
             ...(event.payload.errorCode ? { errorCode: event.payload.errorCode } : {}),
@@ -825,6 +846,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         iterationId,
         loopNodeId,
         parentIterationId: event.payload.parentIterationId ?? null,
+        ...(event.payload.start ? { start: event.payload.start } : {}),
         no,
         criteriaVersionId,
         outcome: null,
@@ -841,7 +863,11 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'loop.iteration_finished': {
       const iteration = p.iterations[event.payload.iterationId];
       if (!iteration) return p;
-      const finished: IterationView = { ...iteration, outcome: event.payload.outcome };
+      const finished: IterationView = {
+        ...iteration,
+        outcome: event.payload.outcome,
+        submittedVersionIds: event.payload.submittedVersionIds,
+      };
       return { ...p, iterations: { ...p.iterations, [iteration.iterationId]: finished } };
     }
     case 'loop.escalated': {
@@ -988,7 +1014,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'observation.late':
       return p;
     case 'advice.admitted': {
-      const { adviceId, observerExecutionId, targetExecutionId, severity, delivery } =
+      const { adviceId, observerExecutionId, targetExecutionId, severity, delivery, criterion } =
         event.payload;
       const directiveId = event.payload.delivery === 'preserve' ? null : event.payload.directiveId;
       const advice: AdviceView = {
@@ -999,12 +1025,18 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         delivery,
         directiveId,
         note: event.payload.delivery === 'preserve' ? event.payload.note : null,
+        ...(criterion ? { criterion } : {}),
         acceptedSeq: event.runSeq,
       };
       const next = { ...p, advice: { ...p.advice, [adviceId]: advice } };
       return directiveId
         ? updateDirective(next, directiveId, {
-            advice: { adviceId, severity, observerExecutionId },
+            advice: {
+              adviceId,
+              severity,
+              observerExecutionId,
+              ...(criterion ? { criterionId: criterion.criterionId } : {}),
+            },
           })
         : next;
     }
@@ -1034,6 +1066,7 @@ function executionCreated(p: RunProjection, event: EventOf<'execution.created'>)
     previousExecutionId: event.payload.previousExecutionId ?? null,
     ...(event.payload.item ? { item: event.payload.item } : {}),
     ...(event.payload.advisor ? { advisor: true as const } : {}),
+    ...(event.payload.start ? { start: event.payload.start } : {}),
     depth,
     iterationId,
     modelProfile: event.payload.modelProfile,

@@ -11,6 +11,7 @@ export type TabKind =
   | 'changes'
   | 'run'
   | 'artifacts'
+  | 'plan'
   | 'tools'
   | 'browser';
 
@@ -41,7 +42,7 @@ export const BROWSER_ID = /^[A-Za-z0-9_-]{1,80}$/;
  * terminal, and a terminal's tab is in the panel or in the bottom dock, never both.
  */
 export type PanelTab =
-  | { readonly kind: 'files' | 'changes' | 'artifacts' }
+  | { readonly kind: 'files' | 'changes' | 'artifacts' | 'plan' }
   | {
       readonly kind: 'document';
       readonly source: DocumentSource;
@@ -71,6 +72,7 @@ export type TabKey =
   | 'files'
   | 'changes'
   | 'artifacts'
+  | 'plan'
   | 'tools'
   | `document:${DocumentSource}:${string}`
   | `graph:${string}`
@@ -78,10 +80,7 @@ export type TabKey =
   | `terminal:${string}`
   | `browser:${string}`;
 
-/**
- * Every `panel` value names the tab that carries it ("탭" table). `debug` names the bottom dock's
- * debug tab, never a panel tab.
- */
+/** Every `panel` value names the tab that carries it ("탭" table). */
 export const PANEL_TAB_OF: Readonly<Record<SessionPanel, TabKind | null>> = {
   files: 'files',
   document: 'document',
@@ -90,13 +89,13 @@ export const PANEL_TAB_OF: Readonly<Record<SessionPanel, TabKind | null>> = {
   // 작업 carries the previews until 미리보기 is a tab of its own: `preview` is its inner tab.
   tools: 'tools',
   preview: 'tools',
-  debug: null,
   changes: 'changes',
   git: 'changes',
   checks: 'changes',
   problems: 'changes',
   run: 'run',
   artifacts: 'artifacts',
+  plan: 'plan',
   browser: 'browser',
 };
 
@@ -132,6 +131,7 @@ export interface PanelContext {
   readonly runIds: readonly string[] | null;
   /** Server mode with a Paddock: a terminal can be opened (the "+" list's 터미널). */
   readonly paddock?: boolean | undefined;
+  readonly plan?: boolean | undefined;
   /**
    * The conversation's terminals, oldest first, from a listing asked after this entry; null until
    * it answers, and null when it cannot be read (restored terminal tabs then stay).
@@ -153,7 +153,7 @@ export interface PanelContext {
    */
   readonly front?: PanelFronts | undefined;
   /**
-   * The desktop app's browser tab is here (not web mode, not a remote host's window): the "+"
+   * The desktop app's browser tab is here (not web mode): the "+"
    * list ends with 브라우저 and `panel=browser` opens a tab.
    */
   readonly browser?: boolean | undefined;
@@ -179,6 +179,7 @@ export type PlusItem =
   | 'changes'
   | 'run-history'
   | 'artifacts'
+  | 'plan'
   | 'tools'
   | 'browser';
 
@@ -237,7 +238,7 @@ export function targetTab(target: PanelTarget, runIds: readonly string[] | null)
 
 /** The "+" list: only what can be opened now, in order; run items once the run list is known. */
 export function plusItems(
-  ctx: Pick<PanelContext, 'folder' | 'runIds' | 'paddock' | 'browser'>,
+  ctx: Pick<PanelContext, 'folder' | 'runIds' | 'paddock' | 'browser' | 'plan'>,
 ): PlusItem[] {
   const runs = (ctx.runIds?.length ?? 0) > 0;
   return [
@@ -246,6 +247,7 @@ export function plusItems(
     ...(ctx.paddock ? (['terminal'] as const) : []),
     ...(ctx.folder ? (['changes'] as const) : []),
     ...(runs ? (['run-history', 'artifacts'] as const) : []),
+    ...(ctx.plan ? (['plan'] as const) : []),
     ...(ctx.paddock ? (['tools'] as const) : []),
     ...(ctx.browser ? (['browser'] as const) : []),
   ];

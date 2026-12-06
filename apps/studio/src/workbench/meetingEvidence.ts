@@ -2,7 +2,9 @@ import { TEXT_ATTACHMENT_MAX_BYTES, type TextAttachment } from '@corral/contract
 import {
   type ArtifactVersionView,
   createTextAttachment,
+  type RunSummary,
   type RuntimeTransport,
+  type WorkSession,
 } from '@corral/core';
 
 /** Only an explicit result choice calls this; HTML and links remain inert captured text. */
@@ -28,4 +30,45 @@ export async function captureMeetingResult(
     'text/plain',
     `Run: ${runId}\nArtifact version: ${artifact.artifactVersionId}\n\n${text}`,
   );
+}
+
+export interface EvidenceRun {
+  runId: string;
+  status: RunSummary['status'];
+  startedAt: string;
+  title: string | null;
+  request: string | null;
+}
+
+export function evidenceRuns(
+  runs: readonly RunSummary[],
+  sessions: readonly WorkSession[],
+  projectId: string,
+): EvidenceRun[] {
+  const byId = new Map(sessions.map((session) => [session.sessionId, session]));
+  return runs
+    .filter((run) =>
+      run.sessionId
+        ? byId.has(run.sessionId) && !byId.get(run.sessionId)?.meeting
+        : run.projectId === projectId,
+    )
+    .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt))
+    .map((run) => {
+      const session = run.sessionId ? byId.get(run.sessionId) : undefined;
+      const asked = session?.entries.find((entry) => entry.runId === run.runId)?.text.trim();
+      return {
+        runId: run.runId,
+        status: run.status,
+        startedAt: run.startedAt,
+        title: session?.title.trim() || null,
+        request: asked || session?.objective.trim() || null,
+      };
+    });
+}
+
+export function resultPreview(text: string, length = 160): string {
+  const characters = [...text.replace(/\s+/g, ' ').trim()];
+  return characters.length > length
+    ? `${characters.slice(0, length).join('')}…`
+    : characters.join('');
 }

@@ -177,8 +177,8 @@ export function MarkdownAgentImport({
             </div>
             <p className="text-caption text-muted-foreground">
               {text(
-                'Review the prompt, model and tool translations. Import adds a callable node and a delegation link to this Corral. Save the Corral to use it on the next run.',
-                '프롬프트·모델·도구 변환을 검토하세요. 현재 코랄에 호출형 노드와 위임 연결을 추가합니다. 코랄을 저장하면 다음 실행에 적용됩니다.',
+                'Review the prompt, model and tool translations. Import adds a callable node and a delegation link to this Crew. Save the Crew to use it on the next run.',
+                '프롬프트·모델·도구 변환을 검토하세요. 현재 크루에 호출형 노드와 위임 연결을 추가합니다. 크루를 저장하면 다음 실행에 적용됩니다.',
               )}
             </p>
             <label className="flex flex-col gap-1 text-body">
@@ -442,7 +442,7 @@ export function MarkdownAgentImport({
                 updateSource('');
               }}
             >
-              {text('Add to Corral', '코랄에 추가')}
+              {text('Add to Crew', '크루에 추가')}
             </Button>
           </div>
         </DialogContent>

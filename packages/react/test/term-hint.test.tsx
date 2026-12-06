@@ -15,18 +15,18 @@ const corral = en.Terms.corral;
 function show(node: React.ReactNode, locale: 'en' | 'ko' = 'en') {
   return render(
     <IntlProvider locale={locale} messages={locale === 'en' ? en : ko} timeZone="UTC">
-      <h2>Corrals {node}</h2>
+      <h2>Crews {node}</h2>
       <p>Below the title</p>
     </IntlProvider>,
   );
 }
 
-const hint = () => screen.getByRole('button', { name: 'About Corral' });
+const hint = () => screen.getByRole('button', { name: 'About Crew' });
 const shown = () => screen.queryByText(corral.meaning, { selector: '[data-term-meaning]' });
 
 it('names the icon after its term and reads the meaning as its description while closed', () => {
   show(<TermHint term="corral" />);
-  expect(hint()).toHaveAccessibleName('About Corral');
+  expect(hint()).toHaveAccessibleName('About Crew');
   expect(hint()).toHaveAccessibleDescription(corral.meaning);
   // Drawn only when open.
   expect(shown()).toBeNull();
@@ -179,7 +179,7 @@ it('keeps a wrapped tab in its tab list’s order, wherever it stands', async ()
         <TabsList aria-label="Views">
           <TabItem value="templates" label="Templates" />
           <TermTooltip term="corral" value="teams">
-            <TabItem value="teams" label="Corrals" />
+            <TabItem value="teams" label="Crews" />
           </TermTooltip>
           <TabItem value="resources" label="Resources" />
         </TabsList>
@@ -190,7 +190,7 @@ it('keeps a wrapped tab in its tab list’s order, wherever it stands', async ()
   // Uncontrolled, the first tab is the one chosen.
   expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
   expect(tabs.map((tab) => tab.dataset.fluidHoverIndex)).toEqual(['0', '1', '2']);
-  await user.click(screen.getByRole('tab', { name: /Corrals/ }));
+  await user.click(screen.getByRole('tab', { name: /Crews/ }));
   await user.click(screen.getByRole('tab', { name: /Resources/ }));
   expect(chosen).toEqual([1, 2]);
   expect(screen.getByRole('tab', { name: /Resources/ })).toHaveAttribute('aria-selected', 'true');

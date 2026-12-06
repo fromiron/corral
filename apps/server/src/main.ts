@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { ScriptedAgentAdapter, simulatedReply } from '@corral/testkit';
+import { ScriptedAgentAdapter, simulatedMeetingNotes, simulatedReply } from '@corral/testkit';
 import { startCorralServer } from './app.ts';
 import { loadFff } from './files/path-engine.ts';
 import { createLiveModels } from './live-models.ts';
@@ -62,6 +62,7 @@ const server = await startCorralServer({
   }),
   ...(values.static ? { staticDir: resolve(values.static) } : {}),
   localIntelligence: defaultLocalIntelligence(),
+  simulatedMeetingNotes,
   fff: loadFff,
   extraOrigins: values['allow-origin'],
   ...(values['no-live'] ? {} : { live: createLiveModels() }),

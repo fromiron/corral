@@ -10,7 +10,7 @@ Handles are English, as the walk pins Studio to `en`. Unless a row says otherwis
 - **Composer**: the region `Request` with the combobox `Request`, `Send` (or the Stop square while a run goes and nothing is typed), the team chip (combobox `Corral`), the `Model` chip and the permissions chip. A line above the box says where the next send goes (`getByTestId('composer-destination')`).
 - **Activity bar** (`getByTestId('activity-bar')`, a group named `Activity`): one line about the run, `Overview`, and the toggle `Activity details` that opens the list `Roles` and the `Reins` row (`Pause`, and `Stop` when something is typed).
 - **Panel** (region `Panel`): tabs in the tablist `Panel tabs` (`Run #n`, `Files`, `Changes`, `Results`), each with a `Close <tab>` button; `Maximize panel`; the banner's `Show or hide the panel`.
-- **Run tab** (tabpanel `Run #n`): the tablist `Run views` (`Graph`, `Workflow`, `Timeline`, `Events <count>`, `Results`) and `Run info`.
+- **Run tab** (tabpanel `Run #n`): the tablist `Run views` (`Workflow`, `Graph`, `Timeline`, `Events <count>`, `Results`), opening on `Workflow` and `Run info`.
 
 ## How to get to it
 
@@ -39,9 +39,9 @@ Entry: `response-completed`. Let `panel = page.getByRole('region', { name: 'Pane
 
 | Transition | Do | Wait for |
 |---|---|---|
-| `turn.open-run` | `getByTestId('chat-timeline').getByRole('button', { name: 'Run #1', exact: true }).click()` | `panel.getByRole('tablist', { name: 'Panel tabs', exact: true }).getByRole('tab', { name: 'Run #1', exact: true, selected: true })` and `views.getByRole('tab', { name: 'Graph', exact: true, selected: true })`; the group `Run graph` names each role with its state |
+| `turn.open-run` | `getByTestId('chat-timeline').getByRole('button', { name: 'Run #1', exact: true }).click()` | `panel.getByRole('tablist', { name: 'Panel tabs', exact: true }).getByRole('tab', { name: 'Run #1', exact: true, selected: true })` and `views.getByRole('tab', { name: 'Workflow', exact: true, selected: true })`; `runTab.getByTestId('run-work-flow')` shows one card per execution, a delegated one with its task name under the agent's |
 | `run-view.results` | `views.getByRole('tab', { name: 'Results', exact: true }).click()` | that tab selected, and `runTab.getByRole('table', { name: 'Results', exact: true })` |
-| `result-list.other-view` | `views.getByRole('tab', { name: 'Graph', exact: true }).click()` | `Graph` selected |
+| `result-list.other-view` | `views.getByRole('tab', { name: 'Workflow', exact: true }).click()` | `Workflow` selected |
 
 ### see-roles (walked: `session-tasks-see-roles-mock-20261123`)
 

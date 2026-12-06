@@ -1,12 +1,18 @@
-import { ExecutionStatus, type RunEvent } from '@corral/contracts';
+import { type CorralDefinition, ExecutionStatus, type RunEvent } from '@corral/contracts';
 import { pendingInteractions, type RunProjection } from '@corral/core';
 import {
   buildTurnProcess,
+  type CriteriaVersion,
+  criteriaVersions,
   executionViewPresence,
   type Presence,
   type ProcessRow,
   projectionPresence,
+  type ReadSkillBody,
+  RequestCarried,
+  type RequestInputs,
   type RunSessionState,
+  requestInputs,
   statusPresence,
   type TurnProcess as TurnProcessModel,
   turnSummary,
@@ -14,6 +20,7 @@ import {
 import {
   AdviceSummary,
   AdviceText,
+  Badge,
   Collapse,
   cn,
   DisclosureChevron,
@@ -34,7 +41,9 @@ import {
 } from '@corral/react/components';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { PresenceMark } from './PresenceMark.tsx';
 import { MetaLine, RunHead } from './RunRow.tsx';
+import { useWorkFlowShownBeside } from './shownRunView.ts';
 
 type IconName = 'brain' | 'search' | 'pencil' | 'play' | 'users' | 'message-circle' | 'dot' | 'x';
 const ICONS: Record<string, IconName> = {
@@ -92,6 +101,7 @@ function StepDetails({
   description,
   detail,
   target,
+  mark,
   children,
 }: {
   step: string;
@@ -100,6 +110,7 @@ function StepDetails({
   detail?: string;
   /** What the description's state words speak of, when they name a state. */
   target?: `execution:${string}`;
+  mark?: ReactNode;
   children: ReactNode;
 }) {
   const t = useTranslations('Turn');
@@ -122,7 +133,12 @@ function StepDetails({
           focusRing,
         )}
       >
-        {description ? (
+        {mark ? (
+          <span className="inline-flex min-w-0 items-center gap-1">
+            {mark}
+            {detail}
+          </span>
+        ) : description ? (
           <span className="min-w-0">
             <span data-presence-label={target}>{description}</span>
             {detail ? ` · ${detail}` : null}
@@ -169,10 +185,12 @@ function AdviceStep({
   row,
   name,
   isLast,
+  criteria,
 }: {
   row: Extract<ProcessRow, { kind: 'advice' }>;
   name: string;
   isLast: boolean;
+  criteria: ReadonlyMap<string, CriteriaVersion>;
 }) {
   const tm = useTranslations('Sessions.meta');
   const size = useSize();
@@ -194,8 +212,9 @@ function AdviceStep({
         controls={id}
         onToggle={() => setOpen((value) => !value)}
         className={size.type.body}
+        criteria={criteria}
       />
-      <AdviceText id={id} open={open} items={[row]} nameOf={() => name} />
+      <AdviceText id={id} open={open} items={[row]} nameOf={() => name} criteria={criteria} />
     </ThinkingStep>
   );
 }
@@ -207,6 +226,9 @@ function AdviceStep({
 export function TurnProcess({
   events,
   projection,
+  definition = null,
+  readSkillBody,
+  onOpenArtifact,
   process: given,
   label,
   open,
@@ -217,10 +239,14 @@ export function TurnProcess({
   failed = 0,
   toggle = true,
   returning = false,
+  delegations,
   children,
 }: {
   events: readonly RunEvent[];
   projection: RunProjection;
+  definition?: CorralDefinition | null;
+  readSkillBody?: ReadSkillBody | undefined;
+  onOpenArtifact?: ((artifactVersionId: string) => void) | undefined;
   /** The process the host already built from these events, so it is not built twice. */
   process?: TurnProcessModel;
   streams: RunSessionState['streams'];
@@ -242,6 +268,7 @@ export function TurnProcess({
    * steps are already there, so they do not grow in.
    */
   returning?: boolean;
+  delegations?: ReactNode;
   /** What the log holds after its steps: what went wrong in them, why the run stands still. */
   children?: ReactNode;
 }) {
@@ -250,6 +277,7 @@ export function TurnProcess({
   const tt = useTranslations('Transcript');
   // A bare status's presence; an execution's, when the status is one, knows whether it is an
   // advisor (its wait for a message is watching).
+  const saidBeside = useWorkFlowShownBeside(projection.runId);
   const presenceOf = (status: string, executionId?: string) => {
     const parsed = ExecutionStatus.safeParse(status);
     if (!parsed.success) return statusPresence(status);
@@ -273,9 +301,23 @@ export function TurnProcess({
     [given, events, projection, label],
   );
   const summary = events.length ? process : { ...process, ...turnSummary(projection) };
+  const criteria = useMemo(
+    () => criteriaVersions(projection, definition),
+    [projection, definition],
+  );
   // The lead's open ask waits on the person, not on the tool. The composer's notice and the top
   // bar's pill say so; its row names no tool state that would read as work going on.
   const lead = projection.executionOrder[0];
+  const carried = useMemo(
+    () =>
+      new Map(
+        (lead ? requestInputs(events, projection, definition, lead) : []).map((item) => [
+          item.modelCallId,
+          item,
+        ]),
+      ),
+    [events, projection, definition, lead],
+  );
   const asking = useMemo(
     () =>
       pendingInteractions(events, projection).some(
@@ -426,6 +468,7 @@ export function TurnProcess({
           </span>
         )}
       </RunHead>
+      {delegations}
       {canOpen ? (
         <ThinkingStepsContent id={panel} settledOnMount={returning}>
           {process.rows.map((row, index) => {
@@ -438,40 +481,39 @@ export function TurnProcess({
                   row={row}
                   name={observer ? label(observer.nodeId) : row.observerExecutionId}
                   isLast={last}
+                  criteria={criteria}
                 />
               );
             }
             if (row.kind === 'model') {
               const label = stepName(row);
-              // The applied level stays on the row. A judged request also shows its judgement;
-              // any other keeps the rest of the record in the details.
-              const judged = Boolean(row.call.reasoning?.route);
+              // The applied level stays on the row; the rest of the record is in the details.
               return (
                 <ThinkingStep
                   key={`model:${row.id}`}
                   icon="brain"
                   label={label}
-                  {...(judged ? { description: modelDescription(row) } : {})}
                   status={row.active ? 'active' : 'complete'}
                   isLast={last}
                   className="turn-process-row"
                 >
                   <ReasoningLevelLabel call={row.call} open={row.open} />
-                  {judged ? (
-                    // Aligns the button's text with the description.
-                    <div className="-ml-3 self-start">
-                      <ReasoningSummary call={row.call} open={row.open} />
-                    </div>
-                  ) : (
-                    <StepDetails step={label} description={modelDescription(row)}>
-                      {/* With no reasoning record there is no rest to show; the row says so. */}
-                      {row.call.reasoning ? (
-                        <div className="-ml-3">
-                          <ReasoningSummary call={row.call} open={row.open} />
-                        </div>
-                      ) : null}
-                    </StepDetails>
-                  )}
+                  <StepDetails step={label} description={modelDescription(row)}>
+                    {carried.get(row.id)?.recorded ? (
+                      <RequestCarried
+                        call={row.call}
+                        open={row.open}
+                        inputs={carried.get(row.id) as RequestInputs}
+                        projection={projection}
+                        onOpenArtifact={onOpenArtifact}
+                        readSkillBody={readSkillBody}
+                      />
+                    ) : row.call.reasoning ? (
+                      <div className="-ml-3">
+                        <ReasoningSummary call={row.call} open={row.open} />
+                      </div>
+                    ) : null}
+                  </StepDetails>
                   <Sources sources={row.sources} />
                 </ThinkingStep>
               );
@@ -512,6 +554,7 @@ export function TurnProcess({
                       <ExecutionToolGroup tools={[row]} activityState={activityState(row.active)} />
                     </StepDetails>
                   )}
+                  {row.modeAuthorization ? <Badge color="gray">{t('allowedByMode')}</Badge> : null}
                   <Sources sources={row.sources} />
                 </ThinkingStep>
               );
@@ -523,6 +566,8 @@ export function TurnProcess({
             const rowKind = rowPresence?.kind;
             const target = `execution:${row.id}` as const;
             const error = projection.executions[row.id]?.error;
+            const mark =
+              saidBeside && rowPresence ? <PresenceMark presence={rowPresence} /> : undefined;
             return (
               <div key={`agent:${row.id}`} data-chat-part={`role:${row.id}`}>
                 <ThinkingStep
@@ -538,6 +583,7 @@ export function TurnProcess({
                       description={state}
                       detail={rowDetail}
                       target={target}
+                      mark={mark}
                     >
                       <ExecutionToolGroup
                         tools={row.tools}
@@ -545,9 +591,15 @@ export function TurnProcess({
                       />
                     </StepDetails>
                   ) : (
-                    <span className={cn(size.type.body, 'text-muted-foreground')}>
-                      <span data-presence-label={target}>{state}</span>
-                      {rowDetail ? ` · ${rowDetail}` : null}
+                    <span
+                      className={cn(
+                        size.type.body,
+                        'text-muted-foreground',
+                        mark && 'inline-flex items-center gap-1',
+                      )}
+                    >
+                      {mark ?? <span data-presence-label={target}>{state}</span>}
+                      {mark ? rowDetail : rowDetail ? ` · ${rowDetail}` : null}
                     </span>
                   )}
                   {error ? (

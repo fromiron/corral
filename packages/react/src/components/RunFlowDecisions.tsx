@@ -3,6 +3,7 @@ import { canReadArtifactBody, type RunProjection } from '@corral/core';
 import { useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { useRunDisplay } from '../run/display.tsx';
 import { type FlowEvidenceRef, type RunFlowDecision, runFlowDecisions } from '../run/flow.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { AgentCard, Button, DecisionTree, fontWeights } from './index.ts';
@@ -35,8 +36,9 @@ export function RunFlowDecisions({
   selectedIterations?: Readonly<Record<string, string>>;
 }) {
   const t = useTranslations('RunFlow');
-  const projection = useStore(session, (s) => s.projection);
-  const events = useStore(session, (s) => s.events);
+  const projection = useRunDisplay(session, (s) => s.projection);
+  const events = useRunDisplay(session, (s) => s.events);
+  const current = useStore(session, (s) => s.projection);
   const decisions = useMemo(
     () => runFlowDecisions(projection, events, definition, selectedIterations),
     [projection, events, definition, selectedIterations],
@@ -50,7 +52,7 @@ export function RunFlowDecisions({
       {decisions.map((decision) => (
         <DecisionDetail
           key={decision.id}
-          {...{ decision, definition, projection, onOpenArtifact, checks }}
+          {...{ decision, definition, projection, current, onOpenArtifact, checks }}
         />
       ))}
     </section>
@@ -61,12 +63,14 @@ export function DecisionDetail({
   decision,
   definition,
   projection,
+  current = projection,
   onOpenArtifact,
   checks = [],
 }: {
   decision: RunFlowDecision;
   definition: CorralDefinition;
   projection: RunProjection;
+  current?: RunProjection | null;
   onOpenArtifact: (id: string) => void;
   checks?: readonly RunFlowCheck[];
 }) {
@@ -136,7 +140,7 @@ export function DecisionDetail({
                 <EvidenceSummary
                   key={`${ref.kind}:${ref.id}`}
                   evidence={ref}
-                  {...{ projection, definition, checks, onOpenArtifact }}
+                  {...{ projection, current, definition, checks, onOpenArtifact }}
                 />
               ))}
             </ul>
@@ -162,12 +166,14 @@ export function DecisionDetail({
 function EvidenceSummary({
   evidence,
   projection,
+  current,
   definition,
   checks,
   onOpenArtifact,
 }: {
   evidence: FlowEvidenceRef;
   projection: RunProjection;
+  current: RunProjection | null;
   definition: CorralDefinition;
   checks: readonly RunFlowCheck[];
   onOpenArtifact: (id: string) => void;
@@ -201,7 +207,7 @@ function EvidenceSummary({
         <span className="text-foreground" style={{ fontVariationSettings: fontWeights.semibold }}>
           {t(`evidenceKind.${evidence.kind}`)} · {name}
         </span>
-        {artifact && canReadArtifactBody(projection, evidence.id) && (
+        {artifact && canReadArtifactBody(current, evidence.id) && (
           <Button variant="ghost" onClick={() => onOpenArtifact(evidence.id)}>
             {t('open', { name })}
           </Button>

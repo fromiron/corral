@@ -35,12 +35,16 @@ export function createDemoWorkspaces(
     throw new Error('Development tasks require the local server.');
   };
   return {
-    languageState: noTasks,
-    inspectLanguage: noTasks,
-    startLanguage: noTasks,
-    syncLanguage: noTasks,
-    queryLanguage: noTasks,
-    stopLanguage: noTasks,
+    exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
+    registerInteractiveCanvas: noTasks,
+    releaseInteractiveCanvas: async () => undefined,
+    proofBrief: noGit,
+    captureProofBrief: async () => ({
+      kind: 'visual_compare',
+      pairs: [],
+      provenance: { kind: 'unavailable', reason: 'scenario_not_configured' },
+    }),
+    proofCaptureImageUrl: () => '',
     commands: async () => [],
     tasks: async () => ({ candidates: { packageManager: null, scripts: [] }, tasks: [] }),
     deployments: async () => ({ profiles: [], deployments: [] }),
@@ -72,6 +76,14 @@ export function createDemoWorkspaces(
       throw new Error('Image attachments require the local server.');
     },
     imageUrl: () => '',
+    stepStartForkPreview: async () => ({
+      eligible: false,
+      error: {
+        code: 'TARGET_NOT_FOUND',
+        forkReason: 'files_unavailable',
+        message: 'File checkpoints require the local server.',
+      },
+    }),
     branchPreview: async () => {
       throw new Error('Message branches require the local server.');
     },
@@ -118,13 +130,6 @@ export function createDemoWorkspaces(
     gitAdvancedOperation: noGit,
     reconcileGitAdvanced: noGit,
     cancelGitAdvanced: noGit,
-    debugState: noTasks,
-    inspectDebug: noTasks,
-    startDebug: noTasks,
-    setDebugBreakpoints: noTasks,
-    queryDebug: noTasks,
-    commandDebug: noTasks,
-    debugCommand: noTasks,
     readDocument: noDocuments,
     changeDocument: noDocuments,
     documentOperation: noDocuments,

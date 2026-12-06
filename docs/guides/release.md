@@ -59,14 +59,38 @@ GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(`main`�
 
 성공한 실행의 **Artifacts → corral-linux-x64**에서 `-x86_64.AppImage`를 내려받는다. 이 단계의 결과도 미서명 배포 후보다.
 
+## macOS Apple Silicon 배포 후보
+
+**macOS arm64 distribution**은 Windows와 같은 조건에서 실행한다. `macos-15`에서 Studio와 네이티브 런타임을 빌드한 뒤 `package --arch arm64`로 DMG와 ZIP을 만든다. 러너는 DMG 무결성을 확인하고 ZIP에서 꺼낸 앱의 arm64 실행 파일과 코드 서명을 검사한다. 이어서 앱에 포함된 Node로 `check-runtime.mjs`를 실행한다. 성공한 실행의 **Artifacts → corral-macos-arm64**에서 두 파일을 내려받는다.
+
+PR에서는 Apple 자격 증명을 전달하지 않는다. 수동 실행이나 릴리스 태그에 다음 GitHub Actions secrets를 설정할 수 있다.
+
+| 설정 | 패키징과 검증 |
+|---|---|
+| `CSC_LINK` 없음 | 인증서 자동 검색을 끄고 Apple Silicon 실행에 필요한 ad hoc 서명을 적용한다. 결과는 `signed=false`, `notarized=false`다. |
+| `CSC_LINK` 설정 | Developer ID Application 인증서와 개인 키를 담은 Base64 PKCS#12를 사용한다. 암호는 `CSC_KEY_PASSWORD`에 둔다. ZIP 안의 앱이 Developer ID 서명 검사를 통과해야 `signed=true`가 된다. |
+| 서명 설정과 `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` 모두 설정 | electron-builder가 앱을 공증한다. ZIP을 푼 뒤 공증 티켓과 Gatekeeper 검사를 통과해야 `notarized=true`가 된다. 세 값 중 하나라도 빠지면 서명만 한다. |
+
 ## 데스크톱 릴리스
 
-`v*` 태그를 push하면 **Desktop release**가 결정적 gate(`release.yml`)와 위의 두 배포 워크플로를 그대로 불러 태그의 소스로 검증하고 빌드한다. 셋 다 통과하면 설치형·포터블 EXE와 AppImage, 그 체크섬 `SHA256SUMS.txt`를 첨부한 GitHub **draft prerelease**를 만든다.
+`v*` 태그를 push하면 **Desktop release**가 결정적 gate(`release.yml`)와 위의 세 배포 워크플로를 그대로 불러 태그의 소스로 검증하고 빌드한다. 네 작업이 모두 통과하면 설치형·포터블 EXE, AppImage, arm64 DMG와 ZIP, 다섯 파일의 체크섬 `SHA256SUMS.txt`를 첨부한 GitHub **draft prerelease**를 만든다.
 
 - 태그는 `v` 뒤에 `apps/desktop/package.json`의 버전을 그대로 쓴다(예: `v0.0.1-alpha.1`). 배포 파일 이름이 태그의 버전과 맞지 않으면 draft를 만들지 않는다.
 - draft는 공개되지 않는다. 릴리스 담당자가 파일과 노트를 확인한 뒤 GitHub에서 직접 Publish한다.
 - gate나 배포 워크플로 가운데 하나라도 실패하면 draft를 만들지 않는다.
-- draft의 노트는 워크플로가 쓴다: 자동 업데이트가 없다는 것, Windows SmartScreen의 **More info → Run anyway**, AppImage의 `chmod +x`와 FUSE 2(`libfuse2`) 또는 `--appimage-extract-and-run`.
+- draft 노트에는 수동 설치 방식, Windows SmartScreen, Linux FUSE 2, macOS 서명·공증 검사 결과가 표시된다. Developer ID 서명이 없는 앱을 신뢰하고 체크섬을 확인했다면, 한 번 실행을 시도한 뒤 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기**를 사용할 수 있다.
+
+## 릴리스 담당자의 업데이트 피드
+
+태그 빌드는 수동 설치용이다. 업데이트를 제공하려면 각 플랫폼에서 패키징하기 전에 같은 `CORRAL_UPDATE_URL`(담당자가 운영하는 HTTPS 디렉터리)과 `CORRAL_UPDATE_CHANNEL`(기본값 `latest`)을 설정한다. Windows에서는 `CORRAL_UPDATE_PUBLISHER`를 실제 Authenticode 인증서의 게시자 이름으로 지정한다. 패키징 스크립트가 앱에 채널 정보를 포함한다.
+
+릴리스 담당자는 서명을 마친 NSIS 설치형 EXE, Linux AppImage, macOS arm64 ZIP을 원래 파일 이름 그대로 한 디렉터리에 모은다. Windows 설치형에는 게시자와 일치하는 서명이 필요하고 macOS에는 같은 Developer ID로 서명한 앱이 필요하다. 동일한 피드 설정과 Windows 게시자 이름을 지정한 환경에서 저장소 루트에서 실행한다.
+
+```sh
+node apps/desktop/scripts/update-manifest.ts "$artifact_dir" "$version" "$storage_min" "$storage_max"
+```
+
+두 저장소 버전은 릴리스에서 확인한 SQLite `PRAGMA user_version` 호환 범위의 양 끝값이다. 마지막 인자로 시간대가 있는 ISO 8601 릴리스 시각을 줄 수 있다. 생략하면 시각 필드를 추가하지 않는다. 명령은 각 파일을 읽어 SHA-512와 바이트 수를 계산하고 같은 디렉터리에 `latest.yml`, `latest-linux.yml`, `latest-mac.yml`, `update-channel.json`을 쓴다. 사용자 지정 채널이면 파일 이름의 `latest`가 그 채널명으로 바뀐다. 담당자가 먼저 세 다운로드 파일을 피드 디렉터리에 올린 뒤 해당 채널의 YML 파일을 게시한다. `update-channel.json`은 패키징 설정과 대조할 수 있는 채널 기록이다. 이미 배포한 수동 설치 앱에는 채널 설정이 추가되지 않는다.
 
 ## AUR 패키지
 

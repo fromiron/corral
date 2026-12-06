@@ -1,5 +1,5 @@
 // The bottom dock's screen (features/session-panel.md 하단 도크): a head with its strip of
-// terminal and debug tabs and the "+" after the last one, then the selected tab. With no tab
+// terminal tabs and the "+" after the last one, then the selected tab. With no tab
 // there is no head and the body lists what "+" would (or, without a Paddock or a terminal list,
 // says why in one line). What the dock holds is the page's state (panel/dock.ts).
 import type { TerminalView } from '@corral/contracts';
@@ -19,18 +19,19 @@ import {
   type TabsClosableTab,
   Tooltip,
 } from '@corral/react/components';
-import { Bug, Plus, Terminal } from '@corral/react/icons';
+import { Plus, Terminal } from '@corral/react/icons';
 import { type ReactNode, type Ref, useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { usePageHoldSwitch } from '../browser/usePageStill.ts';
 import { type DockKey, type DockState, type DockTab, dockKey } from '../panel/dock.ts';
 import type { CreationBlock } from '../terminals/creation.ts';
+import { tabCloseItems } from './tabCloseItems.tsx';
 
 export const DOCK_ID_PREFIX = 'session-dock';
 /** The panel's strip and the dock's share it: terminal tabs cross between them by drag. */
 export const TERMINAL_MOVE_GROUP = 'session-terminals';
 
-/** What the dock's "+" lists: the terminal row (usable or not, with its shells) and the debugger. */
+/** What the dock's "+" lists: the terminal row (usable or not, with its shells). */
 export interface DockPlus {
   /** Null when the conversation has no Paddock in server mode: no terminal row. */
   readonly terminal: {
@@ -41,7 +42,6 @@ export interface DockPlus {
     /** The shells to choose from when making one; two or more open a submenu. */
     readonly shells: readonly { id: string; label: string }[];
   } | null;
-  readonly debug: boolean;
 }
 
 /** The sentence of a blocked creation, as the terminal screen says it. */
@@ -202,11 +202,11 @@ export function SessionDock({
   line,
   onSelect,
   onClose,
+  onCloseMany,
   onReorder,
   onMoveOut,
   onMoveIn,
   onTerminal,
-  onDebug,
   renderTab,
 }: {
   sessionId: string;
@@ -222,6 +222,7 @@ export function SessionDock({
   line: ReactNode;
   onSelect: (key: DockKey) => void;
   onClose: (key: DockKey) => void;
+  onCloseMany: (keys: DockKey[], from: DockKey) => void;
   /** A tab dragged, or moved by Mod+Shift+←/→, to `toIndex` in the strip. */
   onReorder: (key: DockKey, toIndex: number) => void;
   /** A terminal's tab dragged out into the panel: it leaves as a close, ending nothing. */
@@ -230,7 +231,6 @@ export function SessionDock({
   onMoveIn: (terminalId: string, index: number) => void;
   /** "+" → 터미널: the shell chosen in the submenu, or none. */
   onTerminal: (shellId?: string) => void;
-  onDebug: () => void;
   renderTab: (tab: DockTab) => ReactNode;
 }) {
   const t = useTranslations('SessionPanel');
@@ -238,7 +238,6 @@ export function SessionDock({
   // A tab dragged out of the dock may cross a browser tab's page: the page is a picture meanwhile.
   const tabDrag = usePageHoldSwitch();
   const nameOf = (tab: DockTab) => {
-    if (tab.kind === 'debug') return t('debugTab');
     const index = terminals.findIndex((item) => item.terminalId === tab.terminalId);
     return t('terminalTab', { number: index < 0 ? terminals.length + 1 : index + 1 });
   };
@@ -247,33 +246,28 @@ export function SessionDock({
     return {
       id: dockKey(tab),
       label,
-      ...(tab.kind === 'terminal' ? { shortLabel: label.replace(/^\D+/, '') || label } : {}),
-      icon: tab.kind === 'debug' ? Bug : Terminal,
-      ...(tab.kind === 'terminal' ? { ...stateOf(tab.terminalId), movable: true } : {}),
+      shortLabel: label.replace(/^\D+/, '') || label,
+      icon: Terminal,
+      ...stateOf(tab.terminalId),
+      movable: true,
     };
   });
   const terminalRow = plus.terminal;
   const terminalPlusRow = useTerminalPlusRow();
-  const plusMenu =
-    terminalRow || plus.debug ? (
-      <Menu>
-        <Tooltip content={t('addToDock')}>
-          <MenuTrigger
-            render={<Button variant="ghost" size="icon-compact" aria-label={t('addToDock')} />}
-          >
-            <Plus />
-          </MenuTrigger>
-        </Tooltip>
-        <MenuPopup align="start" className="w-[260px]">
-          {terminalRow ? terminalPlusRow(terminalRow, onTerminal) : null}
-          {plus.debug ? (
-            <MenuItem icon={Bug} onClick={onDebug}>
-              {t('debugTab')}
-            </MenuItem>
-          ) : null}
-        </MenuPopup>
-      </Menu>
-    ) : null;
+  const plusMenu = terminalRow ? (
+    <Menu>
+      <Tooltip content={t('addToDock')}>
+        <MenuTrigger
+          render={<Button variant="ghost" size="icon-compact" aria-label={t('addToDock')} />}
+        >
+          <Plus />
+        </MenuTrigger>
+      </Tooltip>
+      <MenuPopup align="start" className="w-[260px]">
+        {terminalPlusRow(terminalRow, onTerminal)}
+      </MenuPopup>
+    </Menu>
+  ) : null;
   if (!tabs.length)
     return (
       // As the panel with no tab: no head and no "+", the list in the body.
@@ -295,14 +289,6 @@ export function SessionDock({
                 <TerminalListRow row={terminalRow} onTerminal={onTerminal} />
               </li>
             ) : null}
-            {plus.debug ? (
-              <li>
-                <Button variant="ghost" className="w-full justify-start gap-2" onClick={onDebug}>
-                  <Bug aria-hidden="true" />
-                  {t('debugTab')}
-                </Button>
-              </li>
-            ) : null}
           </ul>
         )}
       </div>
@@ -320,6 +306,16 @@ export function SessionDock({
           onSelect={(id) => onSelect(id as DockKey)}
           onClose={(id) => onClose(id as DockKey)}
           closeLabel={(tab) => t('close', { name: tab.label })}
+          tabMenu={(tab) =>
+            tabCloseItems({
+              t,
+              idPrefix: DOCK_ID_PREFIX,
+              id: tab.id as DockKey,
+              stripOrder: tabs.map((item) => item.id as DockKey),
+              onClose,
+              onCloseMany,
+            })
+          }
           trailing={plusMenu}
           onReorder={(id, toIndex) => onReorder(id as DockKey, toIndex)}
           onTabDragChange={tabDrag}

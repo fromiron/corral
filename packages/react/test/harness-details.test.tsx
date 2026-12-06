@@ -7,7 +7,7 @@ import { HarnessDetails } from '../src/components/HarnessDetails.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../src/stories/fixtures.tsx';
 
-it('shows the pinned resource, final context, payload and unmanaged call evidence', () => {
+it('shows the pinned resource and unmanaged call evidence, and leaves each request to its own line', () => {
   const definition = linearCorral(['writer']);
   const envelope = {
     schemaVersion: '0.1',
@@ -144,9 +144,8 @@ it('shows the pinned resource, final context, payload and unmanaged call evidenc
   expect(within(details).getByText('installed-pack · 2.0.0')).toBeInTheDocument();
   expect(screen.getByText(/recorded-earlier/, { selector: 'summary' })).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: /writer · r2/ })).toBeInTheDocument();
-  expect(screen.getByText(/compaction/)).toBeInTheDocument();
-  expect(screen.getByText(/skill_writing/)).toBeInTheDocument();
-  expect(screen.getByText('1'.repeat(64))).toBeInTheDocument();
+  expect(screen.queryByText('1'.repeat(64))).toBeNull();
+  expect(screen.queryByText(/Model requests/)).toBeNull();
   expect(screen.getByText(/echo.*Unmanaged native/)).toBeInTheDocument();
   expect(screen.getByText('Run · one-time · r3')).toBeInTheDocument();
   expect(screen.getByText('MCP connections: issues')).toBeInTheDocument();

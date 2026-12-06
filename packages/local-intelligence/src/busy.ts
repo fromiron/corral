@@ -1,6 +1,5 @@
 const MESSAGES = {
   installing: 'an install is in progress',
-  judging: 'a judgment is running',
   computing: 'a computation is in progress',
 } as const;
 

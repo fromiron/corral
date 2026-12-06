@@ -1,5 +1,5 @@
 import researchTeam from '../../../../examples/research-team.corral.json' with { type: 'json' };
-import { expectTeamSaved, panelTabNamed, teamNode } from '../workbench.ts';
+import { expectTeamSaved, openFlowGraph, panelTabNamed, teamNode } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test('pins a review recipe in the Loop editor and explains its stop in the Run and Inbox', async ({
@@ -39,6 +39,7 @@ test('pins a review recipe in the Loop editor and explains its stop in the Run a
     { definition },
   );
   await page.goto(`${corral.server.url}/corrals/${ids.corralId}/edit`);
+  await openFlowGraph(page);
   await teamNode(page, 'review_loop').click();
   await page.getByLabel('Maximum generation attempts', { exact: true }).fill('1');
   await page.getByRole('button', { name: 'Pin review recipe', exact: true }).click();

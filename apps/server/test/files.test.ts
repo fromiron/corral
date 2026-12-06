@@ -298,15 +298,25 @@ describe('file broker', () => {
           "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_branch','default',NULL,'Branch','',0,1,'x','x',NULL,'[]')",
         )
         .run();
-      expect(await s.service.branchRuntimeFiles('run_1', reference, 'session_branch')).toBe(
-        reference.tree,
-      );
+      expect(
+        await s.service.branchFromCopy(
+          'session_1',
+          'session_branch',
+          'Branch',
+          await s.service.runStartPoint('run_1', reference),
+        ),
+      ).toBe(reference.tree);
       const branchRoot = s.service.copyOf('session_branch')!.worktree;
       expect(readFileSync(join(branchRoot, 'a.txt'), 'utf8')).toBe('one\n');
       expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('Changed after boundary');
-      expect(await s.service.branchRuntimeFiles('run_1', reference, 'session_branch')).toBe(
-        reference.tree,
-      );
+      expect(
+        await s.service.branchFromCopy(
+          'session_1',
+          'session_branch',
+          'Branch',
+          await s.service.runStartPoint('run_1', reference),
+        ),
+      ).toBe(reference.tree);
       expect(
         (await s.service.changes('session_branch', { kind: 'session' }, () => true)).files,
       ).toEqual([]);
@@ -1320,6 +1330,25 @@ describe('file broker', () => {
       );
       const trusted = await service.planCheck(context, cancellation);
       expect(trusted.trusted).toBe(true);
+      service.acquireRun(context.runId, 'session_1', true);
+      await service.prepareRun(context.runId);
+      const targetLease = service.ownedWorktree(context.runId);
+      if (!targetLease) throw new Error('no worktree lease');
+      expect(service.trustedCheckFingerprints(selection)).toContain(trusted.fingerprint);
+      const runTrusted = (effectId: string) =>
+        service.runCheck({ ...context, effectId, targetLease }, trusted, null, cancellation);
+      expect(await runTrusted('trusted_effect')).toMatchObject({
+        verdict: 'pass',
+        tree: trusted.tree,
+        configRevision: config.revision,
+      });
+      const { checks, lspServers } = config;
+      service.configureProjectTools(selection.projectId, config.revision, { checks, lspServers });
+      expect(await runTrusted('changed_revision')).toMatchObject({
+        state: 'error',
+        verdict: 'inconclusive',
+        exitCode: null,
+      });
       service.projectTools.setTrust(
         { projectId: 'default', kind: 'check', id: 'ok', fingerprint: plan.fingerprint },
         false,

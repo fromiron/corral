@@ -12,6 +12,7 @@ import {
 } from './address.ts';
 import { historyActionOf, travelled } from './historyActions.ts';
 import {
+  declineSelfOpen,
   deviceStorage,
   readPanelMemory,
   readSeenMemory,
@@ -79,6 +80,7 @@ export interface PanelFrameInput {
   runIds: readonly string[] | null;
   /** Server mode with a Paddock: the "+" list has 터미널. */
   paddock?: boolean;
+  plan?: boolean;
   /** The conversation's terminals once the list asked since the entry answered; null until. */
   terminalIds?: readonly string[] | null;
   /** The project's teams; null until read. */
@@ -91,7 +93,7 @@ export interface PanelFrameInput {
   browserId?: () => string;
   /**
    * An address the bottom dock opens arrived (entering or followed, never Back or Forward):
-   * `panel=debug`, or `panel=terminal` whose terminal has no tab in the panel. `focus`: it was a
+   * `panel=terminal` whose terminal has no tab in the panel. `focus`: it was a
    * link the person followed in the app.
    */
   onDockAddress?: (target: PanelTarget, focus: boolean) => void;
@@ -134,6 +136,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     folder,
     runIds,
     paddock = false,
+    plan = false,
     terminalIds = null,
     corralIds = null,
     browser = false,
@@ -166,6 +169,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     folder,
     runIds,
     paddock,
+    plan,
     terminalIds,
     corralIds,
     browser,
@@ -273,6 +277,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
       setHeld(next);
       if (result.state !== before || event.type === 'enter')
         writePanelMemory(deviceStorage(), now.sessionId, result.state);
+      if (result.declined) declineSelfOpen(deviceStorage(), now.sessionId);
       for (const key of [...tabStates.current.keys()])
         if (!result.state.tabs.some((tab) => tabKey(tab) === key)) tabStates.current.delete(key);
       // A closed tab's front goes with its state: opened again, it starts at its own first view.
@@ -396,7 +401,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const leaseKey = leaseIds === null ? null : leaseIds.join(',');
   const contextSeen = useRef<string | null>(null);
   useEffect(() => {
-    const key = `${sessionId}|${room}|${folder}|${runKey}|${paddock}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
+    const key = `${sessionId}|${room}|${folder}|${runKey}|${paddock}|${plan}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
     if (!entered || room === null) {
       contextSeen.current = null;
       return;
@@ -417,6 +422,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     folder,
     runKey,
     paddock,
+    plan,
     terminalKey,
     corralKey,
     leaseKey,
@@ -465,6 +471,7 @@ function unchanged(state: PanelState): PanelResult {
     history: null,
     bringForward: false,
     dropHeadConfirmation: false,
+    declined: false,
   };
 }
 

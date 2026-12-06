@@ -824,6 +824,112 @@ CREATE TABLE IF NOT EXISTS pull_request_watches (
         );
     },
   },
+  {
+    name: '0051_vault_operations_removed',
+    sql: 'DROP TABLE IF EXISTS corral_operations;\nDROP TABLE IF EXISTS schedule_import_operations;',
+  },
+  {
+    name: '0052_voice_attempts_removed',
+    sql: `
+DROP TRIGGER model_attempt_events_no_delete;
+DELETE FROM model_attempt_events WHERE attempt_id IN
+  (SELECT attempt_id FROM model_attempts WHERE json_extract(record_json, '$.intent.purpose') = 'voice'
+    OR json_extract(record_json, '$.intent.owner.kind') = 'voice');
+DELETE FROM model_attempts WHERE json_extract(record_json, '$.intent.purpose') = 'voice'
+  OR json_extract(record_json, '$.intent.owner.kind') = 'voice';
+CREATE TRIGGER model_attempt_events_no_delete BEFORE DELETE ON model_attempt_events
+BEGIN SELECT RAISE(ABORT, 'model_attempt_events rows are immutable'); END;
+`,
+  },
+  {
+    name: '0053_debugger_removed',
+    sql: `DROP TRIGGER project_tool_revisions_no_update;
+UPDATE project_tool_revisions
+  SET config_json=json_remove(config_json,'$.debugAdapters','$.debugConfigurations')
+  WHERE json_type(config_json,'$.debugAdapters') IS NOT NULL
+    OR json_type(config_json,'$.debugConfigurations') IS NOT NULL;
+CREATE TRIGGER project_tool_revisions_no_update BEFORE UPDATE ON project_tool_revisions
+BEGIN SELECT RAISE(ABORT, 'project_tool_revisions rows are immutable'); END;
+DELETE FROM project_tool_trust WHERE kind='debug';
+DELETE FROM workspace_access WHERE owner_kind='user'
+  AND owner_id IN (SELECT operation_id FROM workbench_operations WHERE kind='debug');
+DELETE FROM workbench_operations WHERE kind='debug';`,
+  },
+  {
+    name: '0054_fork_branches',
+    sql: `CREATE TABLE IF NOT EXISTS fork_branches (
+  origin_run_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (origin_run_id, session_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id);`,
+  },
+  {
+    name: '0055_schedules_removed',
+    sql: 'DROP TABLE IF EXISTS scheduled_occurrences; DROP TABLE IF EXISTS schedules;',
+  },
+  {
+    name: '0056_proof_captures',
+    sql: `CREATE TABLE IF NOT EXISTS proof_captures (
+      id INTEGER PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      scenario_id TEXT NOT NULL,
+      scenario_revision INTEGER NOT NULL,
+      block_json TEXT NOT NULL CHECK(json_valid(block_json))
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS proof_captures_session ON proof_captures(session_id, id DESC);
+    CREATE TABLE IF NOT EXISTS proof_images (
+      id TEXT PRIMARY KEY,
+      capture INTEGER NOT NULL REFERENCES proof_captures(id) ON DELETE CASCADE
+    ) STRICT;`,
+  },
+  {
+    name: '0057_run_public_proof',
+    sql: `CREATE TABLE IF NOT EXISTS run_public_proofs (
+      id INTEGER PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      proof_json TEXT NOT NULL CHECK(json_valid(proof_json))
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS run_public_proof_latest ON run_public_proofs(run_id,id DESC);`,
+  },
+  {
+    name: '0058_shared_config_harness_external_agents',
+    sql: `CREATE TABLE IF NOT EXISTS shared_config_trust (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      version_hash TEXT NOT NULL,
+      snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)),
+      PRIMARY KEY(project_id,version_hash)
+    ) STRICT;
+    CREATE TRIGGER IF NOT EXISTS shared_config_snapshot_immutable BEFORE UPDATE ON shared_config_trust
+      BEGIN SELECT RAISE(ABORT,'shared config snapshots are immutable'); END;
+    CREATE TABLE IF NOT EXISTS shared_config_pins (
+      project_id TEXT PRIMARY KEY,
+      version_hash TEXT NOT NULL,
+      FOREIGN KEY(project_id,version_hash) REFERENCES shared_config_trust(project_id,version_hash) ON DELETE CASCADE
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS harness_proposals (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      proposal_id TEXT NOT NULL,
+      document_json TEXT NOT NULL CHECK(json_valid(document_json)),
+      PRIMARY KEY(session_id,proposal_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS external_agents (
+      agent_id TEXT PRIMARY KEY, agent_json TEXT NOT NULL CHECK(json_valid(agent_json))
+    ) STRICT;`,
+  },
+  {
+    name: '0059_pull_request_images',
+    sql: `CREATE TABLE IF NOT EXISTS project_pr_images (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      config_json TEXT NOT NULL, updated_at TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS pull_request_upload_receipts (
+      session_id TEXT NOT NULL, operation_id TEXT NOT NULL, consent_fingerprint TEXT NOT NULL,
+      repository TEXT NOT NULL, branch TEXT NOT NULL, commit_sha TEXT, urls_json TEXT NOT NULL,
+      status TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (session_id, operation_id)
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

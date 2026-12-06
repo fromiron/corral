@@ -7,10 +7,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { pathToFileURL } from 'node:url';
 
 // Resolve from the deployed server manifest, never this build script or the checkout.
-const server = realpathSync(resolve(process.argv[2]));
+const server = realpathSync.native(resolve(process.argv[2]));
 const runtime = dirname(server);
 const contained = (file) => {
-  const actual = realpathSync(file);
+  const actual = realpathSync.native(file);
   const inside = relative(runtime, actual);
   assert(
     !isAbsolute(inside) && inside !== '..' && !inside.startsWith(`..${sep}`),

@@ -1,5 +1,5 @@
 import type { RunSummary } from '@corral/core';
-import { type Presence } from '@corral/react';
+import type { Presence } from '@corral/react';
 import {
   ActivityBar,
   type ActivityBarLine,
@@ -9,6 +9,7 @@ import {
 } from '@corral/react/components';
 import { createContext, type RefObject, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { CenteredEmptyContext } from '../centeredEmpty.ts';
 import type { SteerTarget } from '../composerIntent.ts';
 import {
   ActivityAnnouncements,
@@ -61,6 +62,7 @@ export function ComposerActivity({
   revealRun,
   notice = null,
   request,
+  line: composerLine = null,
 }: {
   sessionId: string;
   /** The session's run still going, or null. */
@@ -91,6 +93,7 @@ export function ComposerActivity({
   notice?: string | null;
   /** The request that started the running run. */
   request?: string;
+  line?: ActivityBarLine | null;
 }) {
   const t = useTranslations('Activity');
   const tp = useTranslations('Presence');
@@ -98,6 +101,7 @@ export function ComposerActivity({
   const ta = useTranslations('Approvals');
   const td = useTranslations('Docking');
   const changesTabShown = useContext(ChangesTabShownContext);
+  const centeredEmpty = useContext(CenteredEmptyContext);
   const anchor = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [deciding, setDeciding] = useState(false);
@@ -410,8 +414,9 @@ export function ComposerActivity({
                 text: notice,
                 ...(said?.action ? { action: said.action } : {}),
               }
-            : said
+            : (composerLine ?? said)
         }
+        keepLine={!centeredEmpty}
         end={model?.runId ? <OverviewAccess /> : undefined}
         roles={roles}
         // Only sections with something in them: an ended run with none leaves no empty panel.

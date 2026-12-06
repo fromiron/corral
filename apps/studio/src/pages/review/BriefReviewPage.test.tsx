@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+import type { WorkSession } from '@corral/core';
+import { isNotFound } from '@tanstack/react-router';
+import { act } from 'react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
+import {
+  briefView,
+  messages,
+  render,
+  textOf,
+  unavailable,
+  visualBlock,
+} from '../changes/brief/brief.fixture.tsx';
+import { BriefReview, loadBriefReview } from './BriefReviewPage.tsx';
+
+const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
+vi.mock('@tanstack/react-router', async (original) => ({
+  ...(await original<typeof import('@tanstack/react-router')>()),
+  ...(await import('../changes/brief/brief.fixture.tsx')).routerMock(),
+}));
+vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
+vi.mock('../../workbench/navigation.ts', () => ({
+  useSettingsNavigation: () => ({ link: () => ({ to: '/projects/project/tools' }) }),
+}));
+vi.mock('../FilesViews.tsx', () => ({ useBinding: () => ({ binding: null, failed: null }) }));
+
+const session = {
+  sessionId: 'session',
+  projectId: 'project',
+  title: 'Tighten the parser',
+} as WorkSession;
+
+function services() {
+  const workspaces = {
+    proofBrief: vi.fn(async () =>
+      briefView({ visualCompare: visualBlock({ provenance: unavailable('not_run') }) }),
+    ),
+    verifications: vi.fn(async () => []),
+    proofCaptureImageUrl: (_: string, captureId: string) => `/captures/${captureId}.png`,
+    captureProofBrief: vi.fn(async () => ({})),
+    decisions: vi.fn(async () => []),
+    integrations: vi.fn(async () => []),
+    decide: vi.fn(),
+  };
+  fixture.services = {
+    mode: 'server',
+    workspaces,
+    harnesses: {
+      projectTools: vi.fn(async () => ({
+        visualScenarios: [{ scenarioId: 'home', name: 'Home' }],
+      })),
+    },
+    transport: { listRuns: vi.fn(async () => []) },
+  };
+  return workspaces;
+}
+
+beforeEach(() => {
+  fixture.services = {};
+});
+
+async function show(worktree: boolean) {
+  const crumbs = document.createElement('span');
+  const actions = document.createElement('div');
+  document.body.append(crumbs, actions);
+  const view = await render(
+    <TopbarSlotContext.Provider value={{ crumbs, actions }}>
+      <BriefReview session={session} worktree={worktree} />
+    </TopbarSlotContext.Provider>,
+  );
+  for (let i = 0; i < 4; i++) await act(async () => {});
+  return { ...view, crumbs, actions };
+}
+
+const linkTo = (scope: Element | null, label: string) =>
+  [...(scope?.querySelectorAll('a') ?? [])]
+    .find((link) => textOf(link) === label)
+    ?.getAttribute('href')
+    ?.split('?')[0];
+
+it('reads the conversation and whether it has a worktree', async () => {
+  const worktree = vi.fn(async () => ({ missing: false }));
+  const repository = { getSession: vi.fn(async () => session) };
+  await expect(
+    loadBriefReview({ repository, workspaces: { worktree } } as never, 'session'),
+  ).resolves.toEqual({ session, worktree: true });
+  worktree.mockResolvedValueOnce({ missing: true });
+  await expect(
+    loadBriefReview({ repository, workspaces: { worktree } } as never, 'session'),
+  ).resolves.toMatchObject({ worktree: false });
+  worktree.mockResolvedValueOnce(null as never);
+  await expect(
+    loadBriefReview({ repository, workspaces: { worktree } } as never, 'session'),
+  ).resolves.toMatchObject({ worktree: false });
+  await expect(
+    loadBriefReview({ repository, workspaces: null } as never, 'session'),
+  ).resolves.toMatchObject({ worktree: false });
+});
+
+it('leaves a worktree it could not read to the Brief, which says the failure', async () => {
+  const repository = { getSession: vi.fn(async () => session) };
+  const worktree = vi.fn(async () => Promise.reject(new Error('offline')));
+  await expect(
+    loadBriefReview({ repository, workspaces: { worktree } } as never, 'session'),
+  ).resolves.toMatchObject({ worktree: true });
+});
+
+it('answers not found for a conversation that does not exist', async () => {
+  const repository = { getSession: vi.fn(async () => undefined) };
+  const failure = await loadBriefReview({ repository, workspaces: null } as never, 'gone').catch(
+    (error: unknown) => error,
+  );
+  expect(isNotFound(failure)).toBe(true);
+});
+
+it('says there is no Brief without a worktree and leads back to the conversation', async () => {
+  services();
+  const { container } = await show(false);
+  const empty = container.querySelector('[data-slot="empty-state"]');
+  expect(textOf(empty?.querySelector('b'))).toBe(messages.ProofBrief.noWorktree);
+  expect(linkTo(empty, messages.ProofBrief.openConversation)).toBe('/sessions/session');
+  expect(container.querySelector('[data-testid="proof-brief"]')).toBeNull();
+});
+
+it('reads the Brief alone in the page frame, with no capture or setup action', async () => {
+  const workspaces = services();
+  const { container, crumbs, actions } = await show(true);
+  expect(workspaces.proofBrief).toHaveBeenCalledWith('session');
+  expect(container.querySelector('[data-testid="proof-brief"]')).not.toBeNull();
+  const visual = container.querySelector('[data-testid="brief-visual"]');
+  expect(visual?.querySelector('[data-testid="unavailable-visual"]')).not.toBeNull();
+  expect(
+    [...(visual?.querySelectorAll('button') ?? [])].map((button) => textOf(button)),
+  ).not.toContain(messages.ProofBrief.visual.capture);
+  expect(textOf(crumbs.querySelector('[data-testid="review-session-title"]'))).toBe(
+    'Tighten the parser',
+  );
+  expect(linkTo(actions, messages.ProofBrief.openConversation)).toBe('/sessions/session');
+});

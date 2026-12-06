@@ -39,6 +39,7 @@ vi.mock('../../workbench/ChatView.tsx', () => ({
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: any) => <a href="#run">{children}</a>,
   useRouter: () => ({ invalidate: async () => {} }),
+  useSearch: () => ({}),
 }));
 vi.mock('@corral/react/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@corral/react/components')>()),
@@ -313,14 +314,9 @@ describe('the message’s meta line says who receives it, once', () => {
     expect(popover()?.querySelector('ol')).toBeNull();
   });
 
-  it('nobody answers: No reply, which explains itself only when the meeting picked nobody', async () => {
+  it('nobody answers: No reply, which opens why the meeting picked nobody', async () => {
     const f = await mount(
       view([
-        round('mine', {
-          participantIds: [],
-          answers: [],
-          ...select({ strategy: 'none', reason: 'no_recipients' }),
-        }),
         round('picked', {
           participantIds: [],
           answers: [],
@@ -328,10 +324,6 @@ describe('the message’s meta line says who receives it, once', () => {
         }),
       ]),
     );
-    // The person chose no one: words only.
-    expect(f.meta('mine')?.textContent).toContain(m.meta.noReply);
-    expect(f.meta('mine')?.querySelector('[aria-haspopup]')).toBeNull();
-    // The meeting chose no one: the words open why.
     const why = f.meta('picked')?.querySelector<HTMLButtonElement>('button[aria-haspopup]');
     expect(why?.textContent?.trim()).toBe(m.meta.noReply);
     await act(async () => why?.click());
@@ -847,7 +839,7 @@ describe('a held mention chain waits on the continue card', () => {
   });
 });
 
-it('on a narrow tool line the recipients read as a count, and are named for assistive tech', async () => {
+it('kept recipients come back pressed, and the row names them for assistive tech', async () => {
   writeComposerDraft('session_1', {
     text: 'For the two of you',
     meetingMentions: ['p2', 'p1'],
@@ -857,9 +849,13 @@ it('on a narrow tool line the recipients read as a count, and are named for assi
     references: [],
   });
   const f = await mount(view([round('r1')]), { compact: true });
-  const badge = f.container.querySelector('[data-slot="composer-target"]');
-  expect(badge?.textContent).toContain('2 people');
-  expect(badge?.getAttribute('aria-label')).toBe('Recipients (2 people): Builder, Architect');
+  const row = f.container.querySelector('[data-slot="recipient-chips"]');
+  expect(row?.getAttribute('aria-label')).toBe('Recipients: Architect, Builder');
+  expect(
+    [...(row?.querySelectorAll('button[aria-pressed="true"]') ?? [])].map((chip) =>
+      chip.getAttribute('data-recipient'),
+    ),
+  ).toEqual(['p1', 'p2']);
 });
 
 describe('the meeting’s activity bar', () => {
@@ -1117,7 +1113,7 @@ describe('the meeting’s activity bar', () => {
     expect(said(f.container)).toContain('1 reply');
   });
 
-  it('at rest: the last replies and failures, never the No reply of a message for no one', async () => {
+  it('at rest: the last replies and failures, never the No reply of a message the meeting left unanswered', async () => {
     const f = await mount(
       view([
         round('r1', {
@@ -1127,7 +1123,7 @@ describe('the meeting’s activity bar', () => {
         round('r2', {
           participantIds: [],
           answers: [],
-          ...select({ strategy: 'none', reason: 'no_recipients' }),
+          ...select({ strategy: 'selector', reason: 'no_reply_needed' }),
         }),
       ]),
     );
@@ -1194,12 +1190,12 @@ describe('a stop leaves one line at the end, and no row for an answer that never
         answers,
       });
     const note = round('r3', {
-      message: 'A note for no one',
+      message: 'A note the meeting leaves unanswered',
       order: 4,
       createdAt: at(2),
       participantIds: [],
       answers: [],
-      ...select({ strategy: 'none', reason: 'no_recipients' }),
+      ...select({ strategy: 'selector', reason: 'no_reply_needed' }),
     });
     const f = await mount(
       view([r1, chain([{ ...running('p2'), order: 3 }, never('p3', 'waiting')]), note]),

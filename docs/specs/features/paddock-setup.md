@@ -27,14 +27,15 @@
   - 그 동안 입력창에서 보낸 요청(바로 보낸 [브라우저 주석](browser-annotate.md#바로-보내기)도 같은 길이다)은 Run을 만들지 않고 그 세션의 [대기 요청](composer-flow.md#대기-요청과-넘겨받기)이 된다. 입력창은 보냈을 때처럼 비고 거절은 보이지 않는다. 준비 중에 보낸 요청들은 보낸 순서대로 다른 대기 요청보다 앞에 선다.
   - 준비가 도는 동안 대기 요청의 "지금 시작"은 시작하지 않고 Paddock을 준비하는 중이라는 까닭을 보인다. 요청은 대기 줄에 그대로 있다.
   - 준비가 끝나면 대기열이 Run이 끝났을 때처럼 한 번 돈다. 준비가 성공했든, 실패했든, 중지됐든, 시간을 넘겼든 같다. 준비 중에 보낸 요청은 자동 시작이 꺼져 있어도 차례가 오면 시작한다. 그 밖의 대기 요청은 보통 규칙을 따른다.
-  - 예약, 재개, 포크는 쓰는 실행이 있을 때처럼 거절되고, 거절은 준비를 사본을 잡은 작업으로 댄다.
+  - 입력창이 [실행이 일하는 곳](composer-flow.md#실행이-일하는-곳)의 워크트리로 보내며 만든 Paddock은 다르다. 그 요청은 준비가 끝날 때까지 입력창에 남고 대기 요청이 되지 않는다. 준비가 성공해야 보내고, 성공하지 못하면 보내지 않는다.
+  - 재개, 포크는 쓰는 실행이 있을 때처럼 거절되고, 거절은 준비를 사본을 잡은 작업으로 댄다.
   - 서버가 다시 시작한 뒤에는 대기열이 스스로 돌지 않는다([대화 입력 흐름](composer-flow.md#대기-요청과-넘겨받기)). 사람이 준비를 멈춰 끝내면 한 번 돈다.
 - **중지와 다시 준비.** 사람은 도는 준비를 멈출 수 있다. 끝난 준비는 다시 돌릴 수 있고, 도는 동안에는 다시 돌릴 수 없다.
   - 다시 준비는 그때의 준비 명령을 돌린다. 이전 준비가 남긴 파일을 지우지 않는다.
   - 실행이 도는 동안 다시 준비하면 그 동안 바뀐 파일은 그 실행의 묶음에 든다([실행별 묶음](review-run-groups.md)의 구간 규칙).
 - **고치기.** 도는 준비 중에 준비 명령을 고쳐도 그 준비는 시작한 글 그대로 돈다. 다음 준비가 새 글을 쓴다.
 - **시간 한도.** 30분이다. 설정은 없다. 넘기면 준비를 멈추고 실패로 끝난다.
-- **화면.** 상태는 Paddock이 이미 보이는 자리에만 있다: 변경 창의 Paddock 머리와 프로젝트 환경 탭의 Paddock 목록이다. 조작과 출력은 Paddock 머리에만 있고, 환경 탭의 목록은 상태 낱말만 보인다(목록을 연 때의 상태다).
+- **화면.** 상태는 Paddock이 이미 보이는 자리에만 있다: 변경 창의 Paddock 머리와 프로젝트 환경 탭의 Paddock 목록이다. 조작과 출력은 Paddock 머리에만 있고, 환경 탭의 목록은 상태 낱말만 보인다(목록을 연 때의 상태다). 입력창이 보내며 만든 Paddock의 준비는 그 요청이 기다리는 동안 입력창의 활동 바와 오류 배너도 말하고, 출력을 입력 위에 연다([실행이 일하는 곳](composer-flow.md#실행이-일하는-곳)).
   - 도는 동안: 상태 낱말 "준비 중"(Setting up)과 중지.
   - 성공하지 못하고 끝났으면(실패, 중지, 시간 초과): 상태 낱말 "준비 실패"(Setup failed)와 다시 준비. 상태를 누르면 남은 출력이 열린다.
   - 종료를 확인하지 못했으면 사람 작업의 결과 모름 상태로 보이고, 중지가 정리를 맡는다. 프로세스를 확인할 길이 없는 host(Linux 밖)에서 준비 중에 서버가 다시 시작하면 결과 모름이 아니라 "준비 실패"로 보인다.
@@ -44,7 +45,7 @@
 ## 계약
 
 - **저장.** 준비 명령은 프로젝트의 폴더 연결(binding)에 저장하는 1–32,000자 글이고 NUL이 없다. 없으면 준비 명령이 없다. 연결마다 준비 명령의 revision `setupRevision`(처음 0)이 있다.
-  - 프로젝트 도구 구성(`ProjectToolConfig`)과 따로다. 저장해도 도구 구성의 revision이 오르지 않으므로 검사 · 배포의 launch fingerprint, 검토한 배포 계획, 언어 · 디버그 세션에 닿지 않는다.
+  - 프로젝트 도구 구성(`ProjectToolConfig`)과 따로다. 저장해도 도구 구성의 revision이 오르지 않으므로 검사 · 배포의 launch fingerprint, 검토한 배포 계획에 닿지 않는다.
   - 폴더 연결을 지우면 함께 지운다.
 - **쓰기.** `PATCH /api/v1/projects/:projectId/workspace` 본문에 `setupCommand?: string | null`과 `setupRevision?: int`를 더한다.
   - `setupCommand`를 보내면 `setupRevision`(읽은 값)이 반드시 함께 온다. 지금 값과 다르면 409 `REVISION_CONFLICT`이고 아무것도 저장하지 않는다. 저장하면 1 오른다.
@@ -52,6 +53,7 @@
   - 신뢰하지 않은 저장소는 403 `CAPABILITY_DENIED`다(검사와 같다).
   - 저장은 도는 준비에 닿지 않는다.
 - **설정 읽기.** `GET /api/v1/projects/:projectId/workspace`의 `binding`은 `setupCommand`(없으면 null)와 `setupRevision`을 싣는다.
+  - `lastSetupMs`도 싣는다: 이 폴더 연결에서 지금의 준비 명령 글로 `succeeded`가 된 가장 최근 준비의 시작부터 끝까지의 밀리초다. 준비 명령이 없거나, 그 글로 성공한 준비가 없으면 null이다. 실패 · 중지 · 시간 초과 · 결과 모름인 준비와 다른 글의 준비는 세지 않는다. 짐작하지 않는다.
 - **상태 읽기.** `GET /api/v1/sessions/:sessionId/worktree`의 `worktree`는 `setup`을 싣는다: 지금 copy generation에서 마지막으로 시작한 준비의 `{ operationId, state, reason, exitCode, startedAt, endedAt }`, 그런 준비가 없으면 null이다.
   - `GET /api/v1/sessions/:sessionId/worktree/setup/:operationId`는 그 준비의 target, 같은 요약, 남은 출력 `{ text, truncated }`를 돌려준다. 다른 세션의 operation은 404 `TARGET_NOT_FOUND`다.
   - 읽기는 준비를 시작하거나 다시 돌리지 않는다.
@@ -71,7 +73,7 @@
   - 이미 끝난 준비의 중지는 receipt를 그대로 돌려준다. target이 receipt와 다르면 `REVISION_CONFLICT`다.
 - **시간 한도.** 30분, 고정이다. 넘기면 소유 프로세스 정리를 거쳐 `failed`(`command_timeout`)다.
 - **기다리는 요청.** 지금 copy generation의 준비가 `running`인 동안, 세션 대기열은 그 준비를 끝나지 않은 Run처럼 본다.
-  - 그 동안 그 세션의 시작(`POST /runs/auto`, `POST /runs`, 예약, 재개)은 Run을 만들지 않고 409 `RUN_ALREADY_ACTIVE`이며 `owner`는 그 준비다. `POST /runs/auto`는 팀을 고르는 모델 호출 전에 거절한다. 이 두 HTTP 시작의 거절은 아무것도 기록하지 않는다: 같은 `commandId`로 다시 보내도 같은 거절이고, 준비가 끝난 뒤에는 그 `commandId`로 시작할 수 있다. 예약과 재개는 실행 시작의 사본 관문에서 거절된다. 화면이 준비 상태를 미리 알 필요는 없다.
+  - 그 동안 그 세션의 시작(`POST /runs/auto`, `POST /runs`, 재개)은 Run을 만들지 않고 409 `RUN_ALREADY_ACTIVE`이며 `owner`는 그 준비다. `POST /runs/auto`는 팀을 고르는 모델 호출 전에 거절한다. 이 두 HTTP 시작의 거절은 아무것도 기록하지 않는다: 같은 `commandId`로 다시 보내도 같은 거절이고, 준비가 끝난 뒤에는 그 `commandId`로 시작할 수 있다. 재개는 실행 시작의 사본 관문에서 거절된다. 화면이 준비 상태를 미리 알 필요는 없다.
   - 입력창은 새 요청의 이 거절을 받으면 그 요청을 대기 요청으로 저장한다: `POST /sessions/:id/entries`에 `{ intent: 'queue', state: 'queued', start, afterSetup: true }`와, 다음 요청을 대기열에 넣을 때처럼 글 · 참조 · 첨부 · 이미지 · 권한 방식을 싣는다. 대기 요청의 명령 ID는 거절된 시작의 `commandId`다. 그래서 서버 대기열도 그 ID로 시작하고, 저장의 응답을 잃은 뒤 다시 보내도 대기 요청은 하나다([대화 입력 흐름](composer-flow.md#계약)의 재전송 규칙).
   - `afterSetup`은 새 대기 요청(`intent: 'queue'`, state `queued`)에만 실린다. 그 밖의 항목에 실으면 거절한다. 표시가 있는 항목은 만든 순서대로 표시가 없는 항목보다 앞에 놓인다. 대기열은 표시가 있는 맨 앞 항목을 [넘겨받은 요청](composer-flow.md#대기-요청과-넘겨받기)처럼 자동 시작 설정과 상관없이 시작한다.
   - 준비가 `running`이 아닌 상태로 끝나면 대기열이 한 번 돈다. 이전 generation의 준비가 끝나는 것은 대기열을 움직이지 않는다.
@@ -113,6 +115,14 @@ Scenario: 준비가 쓴 추적 파일은 변경으로 보인다
   When 사본을 만들고 준비가 끝난다
   Then 대화 전체 범위의 변경 검토에 그 파일이 "실행 밖"에 있다
 
+Scenario: 마지막 준비 시간은 지금의 준비 명령이 성공한 기록에서 읽는다
+  Given 프로젝트의 준비 명령으로 한 사본의 준비가 84초 걸려 성공했다
+  Then 폴더 연결의 lastSetupMs는 84000이다
+  When 다른 사본의 준비가 실패로 끝난다
+  Then lastSetupMs는 그대로다
+  When 사람이 준비 명령을 고쳐 저장한다
+  Then lastSetupMs는 null이다
+
 Scenario: 준비 명령이 없다
   Given 프로젝트에 준비 명령이 없다
   When 사람이 사본을 만든다
@@ -142,11 +152,6 @@ Scenario: 준비 중에 바로 보낸 주석도 기다린다
   Given 새 사본의 준비가 돌고 있다
   When 사람이 브라우저 주석을 바로 보낸다
   Then 주석 칸은 보냄으로 줄고 그 요청은 준비 중에 보낸 요청으로 대기 줄에 선다
-
-Scenario: 준비 중에 예약 실행이 온다
-  Given 새 사본의 준비가 돌고 있다
-  When 그 세션의 예약 실행이 시작하려 한다
-  Then RUN_ALREADY_ACTIVE로 거절되고 owner는 그 준비다
 
 Scenario: 실행이 도는 동안 다시 준비한다
   Given 사본에서 쓰는 실행이 돌고 있다

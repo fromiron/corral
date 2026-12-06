@@ -296,7 +296,7 @@ async function finishedRun(page: Page, corral: { open(path?: string): Promise<vo
   await corral.open(`/runs/${runId}`);
   // Beside the conversation the record does not say the run's state; the conversation does.
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
+  await expect(page.getByTestId('run-work-flow')).toBeVisible();
   await openResult(page);
 }
 

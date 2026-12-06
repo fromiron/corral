@@ -360,7 +360,7 @@ test('the open activity panel keeps each role row’s actions whole at 320px', a
   });
   await openConversationDetails(page);
   await page.getByRole('textbox', { name: 'Purpose' }).fill('Role rows at 320px');
-  await page.getByRole('combobox', { name: 'Corral', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Crew', exact: true }).click();
   await page.getByRole('option', { name: /Branching/ }).click();
   await page.getByRole('button', { name: 'Start chat' }).click();
   await expect(page).toHaveURL(/\/sessions\/session_/);
@@ -493,6 +493,7 @@ test('the run record’s Reins area is titled Reins and its role, explained once
   await page.getByRole('link', { name: 'Open run page' }).click();
   await expect(page).toHaveURL(/\/runs\/run_/);
   const monitor = page.getByTestId('run-monitor');
+  await monitor.getByRole('tab', { name: 'Graph', exact: true }).click();
   await monitor
     .getByRole('group', { name: 'Run graph', exact: true })
     .locator('[data-agent-id]')

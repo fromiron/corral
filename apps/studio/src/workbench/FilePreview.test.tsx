@@ -88,7 +88,7 @@ it('브라우저 탭이 있으면 "대화형 미리보기 열기"는 그 lease�
   expect(fixture.workspaces.stopPreview).not.toHaveBeenCalled();
 });
 
-it('브라우저 탭이 없는 데스크톱(원격 호스트의 창)에서는 지금처럼 따로 뜨는 미리보기 창으로 연다 (반례)', async () => {
+it('브라우저 탭이 없는 데스크톱에서는 지금처럼 따로 뜨는 미리보기 창으로 연다 (반례)', async () => {
   const container = await render(null);
   await openLease(container);
   await act(async () => button(container, messages.Preview.openInteractive)?.click());

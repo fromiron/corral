@@ -31,7 +31,7 @@ function Row({
   revision: string;
   onAction(): void;
 }) {
-  const access = useFolderAccess(sessionId, projectId, revision);
+  const { access } = useFolderAccess(sessionId, projectId, revision);
   return <FolderAccessNotice access={access} onAction={onAction} />;
 }
 
@@ -117,7 +117,7 @@ it('says every folder state with one mark: no visible words, the sentence as its
   }
 });
 
-it('an unlinked folder is an icon button that says the agent cannot read or change files and offers the Paddock setup', async () => {
+it('an unlinked folder is an icon button that says the agent cannot read or change files and offers the worktree setup', async () => {
   fixture.binding.mockResolvedValue(null);
   fixture.worktree.mockResolvedValue(null);
   const action = vi.fn();
@@ -161,7 +161,7 @@ it('keeps the same mark in place while a run state change reads the folder again
   }
 });
 
-it('an untrusted folder offers the Paddock setup too, and a trusted folder without a copy offers nothing', async () => {
+it('an untrusted folder offers the worktree setup too, and a trusted folder without a copy offers nothing', async () => {
   fixture.binding.mockResolvedValue({ trusted: false, missing: false });
   fixture.worktree.mockResolvedValue(null);
   const { container, render, dispose } = await mount();

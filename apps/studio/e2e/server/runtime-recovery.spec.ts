@@ -146,19 +146,15 @@ test.describe('runtime continuation', () => {
     ).toBeVisible();
     await closePanel(page);
     // The request's icon row shows on hover or focus.
-    const branchBefore = page
+    const again = page
       .getByTestId('chat-timeline')
-      .getByRole('button', { name: 'Branch before this request' })
+      .getByRole('button', { name: 'Run this request again' })
       .first();
-    await branchBefore.hover({ force: true });
-    await branchBefore.click();
-    await expect(page.getByRole('dialog')).toContainText('before any model response');
+    await again.hover({ force: true });
+    await again.click();
     corral.fake!.answerWith('Original request branch.');
     const priorSession = new URL(page.url()).pathname;
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: 'Start a new conversation from here' })
-      .click();
+    await page.getByRole('menuitem', { name: /With the current files/ }).click();
     await expect.poll(() => new URL(page.url()).pathname).not.toBe(priorSession);
     await expect(page.getByTestId('run-monitor')).toContainText('Completed');
     expect(corral.errors).toEqual([]);

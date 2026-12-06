@@ -85,6 +85,7 @@ import { ProjectMaterials } from '../../workbench/ProjectMaterials.tsx';
 import { isSendKey, usePreferences } from '../../workbench/preferences.ts';
 import { RunList } from '../../workbench/RunList.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
+import { SharedConfigEcho } from '../../workbench/SharedConfigEcho.tsx';
 import { readCriteria } from '../../workbench/sessionCriteria.ts';
 import { writeDraft } from '../../workbench/sessionDraft.ts';
 import {
@@ -944,9 +945,10 @@ function EnvironmentPanel({
             {tf('settings')}
           </Button>
         </div>
+        <SharedConfigEcho projectId={projectId} />
       </section>
       <section aria-label={t('copies')} className="flex flex-col gap-3">
-        {/* The tab's one place for the Paddock term (glossary.md): after the list's label. */}
+        {/* The tab's one place for the Worktree term (glossary.md): after the list's label. */}
         <div className="flex items-center gap-1">
           <SectionLabel {...(copies ? { count: rows.length } : {})}>{t('copies')}</SectionLabel>
           <TermHint term="paddock" />
@@ -1035,6 +1037,7 @@ function SessionList({
   archived: boolean;
 }) {
   const t = useTranslations('Sessions');
+  const replay = useTranslations('ReplayArchive');
   const navigation = useSettingsNavigation();
   const { mode, live, models } = useServices();
   const profiles = useModelProfiles();
@@ -1168,9 +1171,14 @@ function SessionList({
             <EmptyState title={t('emptyTitle')} />
           </div>
           {needsModel && !archived ? (
-            <Button variant="tertiary" render={<Link {...navigation.link('models')} />}>
-              {t('connectModel')}
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button variant="tertiary" render={<Link {...navigation.link('models')} />}>
+                {t('connectModel')}
+              </Button>
+              <Button variant="ghost" render={<Link to="/replay" search={{ sample: true }} />}>
+                {replay('sampleEntry')}
+              </Button>
+            </div>
           ) : null}
         </div>
       ) : groups.length === 0 ? (

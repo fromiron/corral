@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { type Command, rankCommands } from './commands.ts';
 
 const commands: Command[] = [
-  { id: 'new', title: 'New Corral', group: 'Create', run: () => {} },
+  { id: 'new', title: 'New Crew', group: 'Create', run: () => {} },
   {
     id: 'tpl-team',
-    title: 'New Corral from template: Research team',
+    title: 'New Crew from template: Research team',
     group: 'Create',
     run: () => {},
   },

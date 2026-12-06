@@ -14,7 +14,7 @@ type ComposerProps = {
   home?: boolean;
   onWorkFolder?: () => void;
   onFolderAction?: () => void;
-  folderAccess?: string;
+  folder?: { access: string };
   conversationInoperable?: boolean;
   revealRun?: (runId: string | null) => boolean;
 };
@@ -52,7 +52,9 @@ vi.mock('../../services.tsx', async () => {
 vi.mock('../../pages/FilesViews.tsx', () => ({ useBinding: () => ({ binding: null }) }));
 vi.mock('../../router.tsx', () => ({ sessionRoute: { useSearch: () => fixture.search } }));
 vi.mock('../MeetingHandoff.tsx', () => ({ MeetingHandoffLinks: () => null }));
-vi.mock('../WorkFolderNotice.tsx', () => ({ useFolderAccess: () => fixture.access }));
+vi.mock('../WorkFolderNotice.tsx', () => ({
+  useFolderAccess: () => ({ access: fixture.access, git: true, setup: null }),
+}));
 // The needed-now tray follows every run still going on its own; here only the conversation's
 // following of its presented run is read.
 vi.mock('./PendingTray.tsx', () => ({ PendingTray: () => null }));
@@ -206,7 +208,7 @@ it('offers the folder step in the composer row, and does not repeat it above the
   fixture.access = 'unlinked';
   const container = await show(session());
   expect(fixture.composer.at(-1)?.onFolderAction).toBeTypeOf('function');
-  expect(fixture.composer.at(-1)?.folderAccess).toBe('unlinked');
+  expect(fixture.composer.at(-1)?.folder?.access).toBe('unlinked');
   expect(fixture.composer.at(-1)?.onWorkFolder).toBeUndefined();
   // The notice lives in the composer. The conversation above does not repeat it.
   expect(container.textContent).not.toContain(messages.Sessions.agentNoFiles);

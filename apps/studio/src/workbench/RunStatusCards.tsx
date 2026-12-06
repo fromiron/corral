@@ -79,7 +79,7 @@ export function RunStatusCards({
   const failedLoads = events.filter((event) => event.type === 'harness.load_failed');
   return (
     <>
-      {lineage?.branchedFrom || lineage?.resumedFrom ? (
+      {lineage?.branchedFrom?.artifactVersionId || lineage?.resumedFrom ? (
         <p className="px-3 py-1 text-caption">
           <Link
             to="/runs/$runId"
@@ -250,7 +250,9 @@ export function ExecutionContext({
     )
     .at(-1);
   const estimate =
-    request?.type === 'model.request_recorded' ? request.payload.contextEstimate : undefined;
+    request?.type === 'model.request_recorded' && !request.payload.contextUsage
+      ? request.payload.contextEstimate
+      : undefined;
   if (!estimate) return null;
   return (
     <section data-testid="execution-context" className="grid gap-1 text-caption">

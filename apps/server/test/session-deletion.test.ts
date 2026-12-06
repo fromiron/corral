@@ -5,13 +5,9 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { WorkSession } from '@corral/core';
-import { openDatabase } from '@corral/storage-sqlite';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
-import { ScheduleService } from '../src/schedules/service.ts';
-import { ScheduleStore } from '../src/schedules/store.ts';
 
 // Lets a test make the final record delete refuse, as a run that started after the checks would.
 const storage = vi.hoisted(() => ({ refuseOnce: false }));
@@ -231,21 +227,9 @@ it('refuses to delete a session while one of its runs is unfinished', async () =
   expect((await repository.getSession(created.session.sessionId))?.title).toBe('Busy');
 });
 
-it('a delete refused at the record step leaves the session’s schedule dispatches alone', async () => {
-  const released: string[] = [];
-  const original = ScheduleService.prototype.sessionDispatches;
-  vi.spyOn(ScheduleService.prototype, 'sessionDispatches').mockImplementation(function (
-    this: ScheduleService,
-    sessionId: string,
-  ) {
-    const release = original.call(this, sessionId);
-    return () => {
-      released.push(sessionId);
-      release();
-    };
-  });
+it('refuses a late conflict at the record step and permits a newly confirmed deletion', async () => {
   const { server, call, repository } = await signedIn('corral-session-late-');
-  const created = await repository.createSession({ projectId: 'default', title: 'Scheduled' });
+  const created = await repository.createSession({ projectId: 'default', title: 'Late start' });
   assert(created.ok);
   const { sessionId, revision } = created.session;
   const remove = () =>
@@ -260,69 +244,6 @@ it('a delete refused at the record step leaves the session’s schedule dispatch
   expect(((await refused.json()) as { error: { code: string } }).error.code).toBe(
     'RUN_ALREADY_ACTIVE',
   );
-  expect(released).toEqual([]);
-  expect((await repository.getSession(sessionId))?.title).toBe('Scheduled');
+  expect((await repository.getSession(sessionId))?.title).toBe('Late start');
   expect((await remove()).status).toBe(204);
-  expect(released).toEqual([sessionId]);
-});
-
-it('releasing a session aborts only its schedules’ in-flight dispatches', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'corral-session-dispatch-'));
-  const db = openDatabase(join(root, 'corral.db'));
-  cleanups.push(async () => {
-    db.close();
-    rmSync(root, { recursive: true, force: true });
-  });
-  const session = (sessionId: string) =>
-    ({ sessionId, projectId: 'default', corralId: null, archivedAt: null }) as WorkSession;
-  const signals = new Map<string, AbortSignal>();
-  let ids = 0;
-  const service = new ScheduleService(new ScheduleStore(db), {
-    now: () => '2026-11-12T00:00:00.000Z',
-    id: () => `schedule_${++ids}`,
-    repository: {
-      getSession: async (sessionId: string) => session(sessionId),
-      addSessionEntry: async (sessionId: string) => ({ ok: true, session: session(sessionId) }),
-    },
-    start: (request, signal) => {
-      signals.set(request.sessionId ?? '', signal);
-      return new Promise((_, reject) =>
-        signal.addEventListener('abort', () => reject(signal.reason)),
-      );
-    },
-    previous: () => null,
-    isRunActive: () => false,
-  });
-  const scheduleFor = (sessionId: string) =>
-    service.create({
-      title: sessionId,
-      hostId: 'local',
-      projectId: 'default',
-      sessionId,
-      timezone: 'UTC',
-      rule: { kind: 'daily', time: '09:00' },
-      enabled: true,
-      request: {
-        brief: 'Check the changes.',
-        choice: { modelProfile: 'simulated' },
-        mode: 'mock',
-        permissionMode: 'ask',
-        configRevision: 1,
-      },
-    });
-  const gone = await scheduleFor('session_gone');
-  const stays = await scheduleFor('session_stays');
-  const running = [
-    service.runNow(gone.id, gone.revision, 'cmd_gone'),
-    service.runNow(stays.id, stays.revision, 'cmd_stays'),
-  ];
-  await vi.waitFor(() => expect(signals.size).toBe(2));
-  const release = service.sessionDispatches('session_gone');
-  expect(signals.get('session_gone')?.aborted).toBe(false);
-  release();
-  expect(signals.get('session_gone')?.aborted).toBe(true);
-  expect(signals.get('session_stays')?.aborted).toBe(false);
-  await running[0];
-  service.sessionDispatches('session_stays')();
-  await running[1];
 });

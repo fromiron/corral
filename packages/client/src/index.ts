@@ -3,16 +3,8 @@ import type {
   CheckpointRestorePlan,
   ContentSearch,
   ContentSearchResult,
-  DebugBreakpoints,
-  DebugCommand,
-  DebugCommandResult,
-  DebugInspect,
-  DebugInspection,
-  DebugQuery,
-  DebugQueryResult,
-  DebugSession,
-  DebugStart,
-  DebugState,
+  CreateProposal,
+  CreateRegressionEval,
   DeploymentAction,
   DeploymentInspect,
   DeploymentList,
@@ -21,7 +13,8 @@ import type {
   DeploymentView,
   DocumentCommand,
   DocumentOperation,
-  EffortRoutingSettings,
+  ExternalAgent,
+  ExternalAgentList,
   FileCheckpoint,
   FileDocument,
   FileEditApply,
@@ -47,16 +40,9 @@ import type {
   GitSequenceState,
   GitStatus,
   GitWriteCommand,
-  LanguageDocumentChange,
-  LanguageInspect,
-  LanguageInspection,
-  LanguageQuery,
-  LanguageQueryResult,
-  LanguageScope,
-  LanguageSession,
-  LanguageStart,
-  LanguageState,
+  HarnessProposal,
   MeetingAdoptDecisionRequest,
+  MeetingBoardRequest,
   MeetingContinueRequest,
   MeetingDecisionVersion,
   MeetingDecisionWithdrawal,
@@ -71,11 +57,16 @@ import type {
   ProfileContextResolution,
   PullRequestDraft,
   PullRequestDraftRequest,
+  PullRequestImagesConfig,
+  PullRequestImagesInspection,
   PullRequestSummary,
   PullRequestView,
   QueuedMeetingMessage,
   ReasoningCapabilities,
+  RegisterExternalAgent,
+  RegressionEval,
   RestoreCheckpoint,
+  SharedConfigStatus,
   SkillAdoption,
   SkillAdoptRequest,
   SkillEvaluationRequest,
@@ -100,25 +91,11 @@ import type {
 } from '@corral/contracts';
 import { canonicalJson } from '@corral/core';
 import type { CommandRecovery, StartRecovery } from './recovery.ts';
-import { VaultClient } from './vault-api.ts';
 
 export type {
   ContentSearch,
   ContentSearchMatch,
   ContentSearchResult,
-  DebugBreakpoint,
-  DebugBreakpoints,
-  DebugCommand,
-  DebugCommandResult,
-  DebugInspect,
-  DebugInspection,
-  DebugQuery,
-  DebugQueryResult,
-  DebugScope,
-  DebugSession,
-  DebugSource,
-  DebugStart,
-  DebugState,
   DeploymentAction,
   DeploymentInspect,
   DeploymentList,
@@ -160,18 +137,6 @@ export type {
   GitStatus,
   GitStatusEntry,
   GitWriteCommand,
-  LanguageDocumentChange,
-  LanguageInspect,
-  LanguageInspection,
-  LanguageQuery,
-  LanguageQueryResult,
-  LanguageRefactor,
-  LanguageRefactorResult,
-  LanguageRefactorSource,
-  LanguageScope,
-  LanguageSession,
-  LanguageStart,
-  LanguageState,
   ProposedTextFile,
   TaskCandidates,
   TaskStart,
@@ -184,7 +149,6 @@ export type {
   TerminalResize,
   TerminalStreamMessage,
   TerminalView,
-  UnsupportedFileEdit,
   UserGitTarget,
   UserTaskView,
   WorkspaceTarget,
@@ -197,18 +161,6 @@ export type {
 } from './models-import.ts';
 export type { StartPreviewInput, WorkspacePreview } from './preview.ts';
 export { type CommandRecovery, createStartRecovery, type StartRecovery } from './recovery.ts';
-export type * from './vault.ts';
-export { VaultClient } from './vault-api.ts';
-export type {
-  VoiceCall,
-  VoiceClient,
-  VoiceConfiguration,
-  VoiceProfile,
-  VoiceStartInput,
-  VoiceTarget,
-  VoiceTranscript,
-  VoiceTranscriptReceipt,
-} from './voice.ts';
 
 import {
   type AutoModelChoice,
@@ -302,7 +254,7 @@ export interface AutoRunStart {
   /** the session's turns through this ended run. */
   conversation?: ConversationSource;
   /** the conversation lead alone, with the auto roster, or with a saved Corral's roles. */
-  team?: 'none' | 'auto' | { corralId: string };
+  team?: 'none' | 'auto' | { corralId: string; flow?: true };
   references?: RunReference[];
 }
 
@@ -328,23 +280,26 @@ export interface HttpOptions {
   fetch?: typeof fetch;
 }
 
+type ApiErrorCode = ErrorCode | 'SHARED_CONFIG_READ_ONLY' | 'WORKTREE_REQUIRED' | 'UNKNOWN';
 export class ApiError extends Error {
   readonly status: number;
-  readonly code: ErrorCode | 'UNKNOWN';
+  readonly code: ApiErrorCode;
   readonly retryAfterMs?: number;
   readonly owner?: CommandError['owner'];
+  readonly reason?: string;
 
   constructor(
     status: number,
-    code: ErrorCode | 'UNKNOWN',
+    code: ApiErrorCode,
     message: string,
-    options: { retryAfterMs?: number; owner?: CommandError['owner'] } = {},
+    options: { retryAfterMs?: number; owner?: CommandError['owner']; reason?: string } = {},
   ) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAfterMs = options.retryAfterMs;
     this.owner = options.owner;
+    this.reason = options.reason;
   }
 }
 
@@ -397,8 +352,10 @@ function retryAfterMs(response: Response): number | undefined {
 async function apiError(response: Response): Promise<ApiError> {
   try {
     const body = (await response.json()) as {
-      error?: { code?: ErrorCode; message?: string; owner?: unknown };
-      receipt?: { error?: { code?: ErrorCode; message?: string; owner?: unknown } };
+      error?: { code?: ApiErrorCode; message?: string; owner?: unknown; reason?: unknown };
+      receipt?: {
+        error?: { code?: ErrorCode; message?: string; owner?: unknown; reason?: unknown };
+      };
     };
     const error = body.error ?? body.receipt?.error;
     return new ApiError(
@@ -408,6 +365,7 @@ async function apiError(response: Response): Promise<ApiError> {
       {
         retryAfterMs: retryAfterMs(response),
         owner: CommandError.shape.owner.safeParse(error?.owner).data,
+        reason: typeof error?.reason === 'string' ? error.reason : undefined,
       },
     );
   } catch {
@@ -417,34 +375,9 @@ async function apiError(response: Response): Promise<ApiError> {
   }
 }
 
-export class VoiceApi {
-  private readonly http: Http;
-  constructor(options: HttpOptions) {
-    this.http = new Http(options);
-  }
-  configuration(): Promise<import('./voice.ts').VoiceConfiguration> {
-    return this.http.json('/voice');
-  }
-  start(
-    input: import('./voice.ts').VoiceStartInput,
-    signal?: AbortSignal,
-  ): Promise<import('./voice.ts').VoiceCall> {
-    return this.http.json('/voice/calls', {
-      method: 'POST',
-      body: JSON.stringify(input),
-      ...(signal ? { signal } : {}),
-    });
-  }
-  async stop(callId: string): Promise<void> {
-    const response = await this.http.request(`/voice/calls/${encodeURIComponent(callId)}`, {
-      method: 'DELETE',
-    });
-    if (!response.ok) throw await apiError(response);
-  }
-}
-
 /** meeting rounds; the in-browser runtime passes its MeetingService instead. */
 export interface MeetingsClient {
+  board?(sessionId: string, request: MeetingBoardRequest): Promise<MeetingResult>;
   view(sessionId: string): Promise<MeetingView | null>;
   send(sessionId: string, request: MeetingRoundRequest): Promise<MeetingResult>;
   stop(sessionId: string, roundId: string): Promise<MeetingResult>;
@@ -482,6 +415,9 @@ export class MeetingsApi implements MeetingsClient {
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as MeetingView;
+  }
+  board(sessionId: string, request: MeetingBoardRequest) {
+    return this.write(`${this.path(sessionId)}/board`, 'POST', request);
   }
   send(sessionId: string, request: MeetingRoundRequest) {
     return this.write(`${this.path(sessionId)}/rounds`, 'POST', request);
@@ -611,12 +547,6 @@ export class RunModesApi {
   }
 }
 
-export class VaultApi extends VaultClient {
-  constructor(options: HttpOptions) {
-    super(new Http(options));
-  }
-}
-
 /** The engine the server's path search answers with, and why it is not FFF. Never a path. */
 export interface PathEngineStatus {
   engine: 'fff' | 'builtIn';
@@ -721,7 +651,11 @@ export class HttpSseTransport implements RuntimeTransport {
     const body = (await response.json()) as Partial<StartRunResult> & { error?: ApiError };
     if (!body.receipt) throw await apiErrorFrom(response, body);
     this.recovery?.starts.confirmed(request.commandId);
-    return { runId: body.runId ?? null, receipt: body.receipt };
+    return {
+      runId: body.runId ?? null,
+      receipt: body.receipt,
+      ...(body.sessionId ? { sessionId: body.sessionId } : {}),
+    };
   }
 
   async sendCommand(command: RunCommand): Promise<Receipt> {
@@ -1579,56 +1513,6 @@ export interface LocalAiView {
   device: { requested: 'cpu' | 'gpu' | 'auto'; actual: 'cpu' | 'gpu' | null };
 }
 
-/** GET /decision-apis: judge-only APIs and whether a key is stored, never the key. */
-export interface DecisionApiView {
-  id: 'jev' | 'openai-decisions';
-  provider: string;
-  model: string;
-  keyConfigured: boolean;
-}
-
-/** The Local engine as GET /effort-routing reports it: the server's computer, never the browser's. */
-export interface LocalRoutingView {
-  model: string | null;
-  host: string;
-  supported: boolean;
-  /** Why the engine cannot be used here, when it cannot. */
-  reason: string | null;
-  install: 'absent' | 'downloading' | 'verifying' | 'installed' | 'install-error';
-  runtime: 'stopped' | 'starting' | 'ready' | 'packing' | 'inferring' | 'draining' | 'error';
-  downloadBytes: number | null;
-  /** Bytes a removal frees, or null when nothing is installed. */
-  installedBytes?: number | null;
-  progress: { received: number; total: number } | null;
-  error: string | null;
-  device: { requested: 'cpu' | 'vulkan' | 'cuda'; active: string | null };
-  /** Runtimes this computer can install. GPU entries are not a verification. */
-  devices?: {
-    kind: 'cpu' | 'vulkan' | 'cuda';
-    installed: boolean;
-    downloadBytes: number;
-    requirement: string | null;
-  }[];
-  /** The running instance's threads. */
-  threads: number | null;
-  /** What a new Local setting starts with, from the server's processor. */
-  defaultThreads: number;
-}
-
-/** GET /effort-routing: the saved setting, its revision, and what each engine can do now. */
-export interface EffortRoutingView {
-  settings: EffortRoutingSettings;
-  revision: string;
-  local: LocalRoutingView;
-  apis: {
-    id: DecisionApiView['id'];
-    keyConfigured: boolean;
-    /** The notice a person agrees to before anything is sent; saved as `consentRevision`. */
-    noticeRevision: string;
-    verified: boolean;
-  }[];
-}
-
 export interface ModelProfileView {
   profileId: string;
   /** A named profile from the config, or a model of a connected provider. */
@@ -1750,7 +1634,7 @@ export class ModelsApi {
   cancelLocalAiInstall(): Promise<LocalAiView> {
     return this.http.json('/local-ai/install', { method: 'DELETE' });
   }
-  /** Deletes the meeting bundle only. The judge model stays. */
+  /** Deletes the meeting bundle. */
   removeLocalAi(): Promise<LocalAiView> {
     return this.http.json('/local-ai', { method: 'DELETE' });
   }
@@ -1760,48 +1644,6 @@ export class ModelsApi {
       method: 'PUT',
       body: JSON.stringify({ device }),
     });
-  }
-  decisionApis(): Promise<DecisionApiView[]> {
-    return this.http.json('/decision-apis');
-  }
-  /** Stores the key server-side; the response says only that one is stored. */
-  setDecisionApiKey(id: DecisionApiView['id'], key: string): Promise<DecisionApiView[]> {
-    return this.http.json(`/decision-apis/${encodeURIComponent(id)}/api-key`, {
-      method: 'PUT',
-      body: JSON.stringify({ key }),
-    });
-  }
-  deleteDecisionApiKey(id: DecisionApiView['id']): Promise<DecisionApiView[]> {
-    return this.http.json(`/decision-apis/${encodeURIComponent(id)}/api-key`, {
-      method: 'DELETE',
-    });
-  }
-  effortRouting(): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing');
-  }
-  /** Saves the setting against the revision it was read with; saving never downloads. */
-  saveEffortRouting(settings: EffortRoutingSettings, revision: string): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing', {
-      method: 'PUT',
-      body: JSON.stringify({ settings, revision }),
-    });
-  }
-  installLocalRouting(device?: 'cpu' | 'vulkan' | 'cuda'): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing/local/install', {
-      method: 'POST',
-      ...(device ? { body: JSON.stringify({ device }) } : {}),
-    });
-  }
-  cancelLocalRoutingInstall(): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing/local/install', { method: 'DELETE' });
-  }
-  /** Deletes the installed Local judge model only. The saved setting and the meeting bundle stay. */
-  removeLocalRouting(): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing/local', { method: 'DELETE' });
-  }
-  /** Prepares the saved, installed Local engine again. */
-  startLocalRouting(): Promise<EffortRoutingView> {
-    return this.http.json('/effort-routing/local/start', { method: 'POST' });
   }
   profiles(): Promise<ModelProfileView[]> {
     return this.http.json('/model-profiles');
@@ -2379,6 +2221,7 @@ export interface WorkspaceBindingView {
   verifyCommands: VerifyCommand[];
   setupCommand: string | null;
   setupRevision: number;
+  lastSetupMs: number | null;
   status: { branch: string | null; head: string | null; changed: number } | null;
   missing: boolean;
 }
@@ -2434,7 +2277,6 @@ export interface SessionDeletionSummary {
   unfinishedRunIds: string[];
   generatedMedia: number;
   inputImages: number;
-  schedules: { id: string; title: string }[];
   handoffs: {
     commandId: string;
     direction: 'outgoing' | 'incoming';
@@ -2568,12 +2410,153 @@ export interface WorktreeCommandView {
   updated_at: string;
 }
 
+export class ProjectAutomationApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  private send<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+    return this.http.json(path, {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  }
+  prImages(
+    projectId: string,
+  ): Promise<{ config: PullRequestImagesConfig; originRepository: string | null }> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/pr-images`);
+  }
+  savePrImages(
+    projectId: string,
+    config: PullRequestImagesConfig,
+  ): Promise<{ config: PullRequestImagesConfig; inspection: PullRequestImagesInspection }> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/pr-images`, 'PUT', config);
+  }
+  checkPrImages(
+    projectId: string,
+  ): Promise<{ config: PullRequestImagesConfig; inspection: PullRequestImagesInspection }> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/pr-images/check`, 'POST', {});
+  }
+  sharedConfig(projectId: string): Promise<SharedConfigStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config`);
+  }
+  trustSharedConfig(projectId: string, expectedHash: string): Promise<SharedConfigStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config/trust`, 'POST', {
+      expectedHash,
+    });
+  }
+  revokeSharedConfig(projectId: string): Promise<SharedConfigStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config/revoke`, 'POST', {});
+  }
+  harnessProposals(sessionId: string): Promise<HarnessProposal[]> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/harness-proposals`);
+  }
+  createHarnessProposal(sessionId: string, input: CreateProposal): Promise<HarnessProposal> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/harness-proposals`, 'POST', input);
+  }
+  editHarnessProposal(
+    sessionId: string,
+    proposalId: string,
+    text: string,
+  ): Promise<HarnessProposal> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/harness-proposals/${encodeURIComponent(proposalId)}`,
+      'PATCH',
+      { text },
+    );
+  }
+  applyHarnessProposal(
+    sessionId: string,
+    proposalId: string,
+    clientRequestId: string,
+  ): Promise<HarnessProposal> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/harness-proposals/${encodeURIComponent(proposalId)}/apply`,
+      'POST',
+      { clientRequestId },
+    );
+  }
+  dismissHarnessProposal(sessionId: string, proposalId: string): Promise<HarnessProposal> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/harness-proposals/${encodeURIComponent(proposalId)}/dismiss`,
+      'POST',
+      {},
+    );
+  }
+  regressionEvals(sessionId: string): Promise<RegressionEval[]> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/regression-evals`);
+  }
+  createRegressionEval(sessionId: string, input: CreateRegressionEval): Promise<RegressionEval> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/regression-evals`, 'POST', input);
+  }
+  externalAgents(): Promise<ExternalAgentList> {
+    return this.send(`/external-agents`);
+  }
+  registerExternalAgent(input: RegisterExternalAgent): Promise<ExternalAgent> {
+    return this.send(`/external-agents`, 'POST', input);
+  }
+  updateExternalAgent(agentId: string, command: string[]): Promise<ExternalAgent> {
+    return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'PATCH', { command });
+  }
+  removeExternalAgent(agentId: string): Promise<{ removed: boolean }> {
+    return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'DELETE');
+  }
+  checkExternalAgent(agentId: string): Promise<ExternalAgent> {
+    return this.send(`/external-agents/${encodeURIComponent(agentId)}/check`, 'POST', {});
+  }
+  sharedScenarioLaunch(
+    projectId: string,
+    scenarioId: string,
+  ): Promise<import('@corral/contracts').SharedScenarioLaunch | null> {
+    return this.send(
+      `/projects/${encodeURIComponent(projectId)}/shared-config/scenarios/${encodeURIComponent(scenarioId)}/launch`,
+    );
+  }
+  setSharedScenarioTrust(
+    projectId: string,
+    scenarioId: string,
+    fingerprint: string,
+    trusted: boolean,
+  ): Promise<import('@corral/contracts').SharedScenarioLaunch> {
+    return this.send(
+      `/projects/${encodeURIComponent(projectId)}/shared-config/scenarios/${encodeURIComponent(scenarioId)}/launch`,
+      'POST',
+      { fingerprint, trusted },
+    );
+  }
+}
+
 /** Folders, working copies, changes and checks on the local server. */
 export class WorkspacesApi {
   private readonly http: Http;
 
   constructor(options: HttpOptions) {
     this.http = new Http(options);
+  }
+  exportRunArchive(runId: string): Promise<Extract<RunArchive, { visibility: 'public' }>> {
+    return this.send(`/runs/${encodeURIComponent(runId)}/export`);
+  }
+  registerInteractiveCanvas(registration: {
+    html: string;
+  }): Promise<import('@corral/contracts').InteractiveCanvas> {
+    return this.send('/interactive-canvases', 'POST', registration);
+  }
+  releaseInteractiveCanvas(id: string): Promise<void> {
+    return this.send(`/interactive-canvases/${encodeURIComponent(id)}`, 'DELETE');
+  }
+  proofBrief(sessionId: string): Promise<import('@corral/contracts').ProofBriefView> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief`);
+  }
+  captureProofBrief(
+    sessionId: string,
+    scenarioId: string,
+  ): Promise<import('@corral/contracts').VisualCompareBlock> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/capture`, 'POST', {
+      scenarioId,
+    });
+  }
+  proofCaptureImageUrl(sessionId: string, captureId: string): string {
+    return `${this.http.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/proof-brief/captures/${encodeURIComponent(captureId)}/image`;
   }
   commands(sessionId: string): Promise<WorktreeCommandView[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/processes`);
@@ -2763,44 +2746,6 @@ export class WorkspacesApi {
       input,
     );
   }
-  languageState(sessionId: string): Promise<LanguageState> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree/language`);
-  }
-  inspectLanguage(sessionId: string, input: LanguageInspect): Promise<LanguageInspection> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/language/inspect`,
-      'POST',
-      input,
-    );
-  }
-  startLanguage(sessionId: string, input: LanguageStart): Promise<LanguageSession> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/language/start`,
-      'POST',
-      input,
-    );
-  }
-  syncLanguage(sessionId: string, input: LanguageDocumentChange): Promise<LanguageSession> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/language/document`,
-      'POST',
-      input,
-    );
-  }
-  queryLanguage(sessionId: string, input: LanguageQuery): Promise<LanguageQueryResult> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/language/query`,
-      'POST',
-      input,
-    );
-  }
-  stopLanguage(sessionId: string, input: LanguageScope): Promise<{ stopped: true }> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/language/stop`,
-      'POST',
-      input,
-    );
-  }
   deployments(sessionId: string): Promise<DeploymentList> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree/deployments`);
   }
@@ -2967,53 +2912,6 @@ export class WorkspacesApi {
       {},
     );
   }
-  debugState(sessionId: string): Promise<DebugState> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree/debug`);
-  }
-  inspectDebug(sessionId: string, input: DebugInspect): Promise<DebugInspection> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/inspect`,
-      'POST',
-      input,
-    );
-  }
-  startDebug(sessionId: string, input: DebugStart): Promise<DebugSession> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/start`,
-      'POST',
-      input,
-    );
-  }
-  setDebugBreakpoints(sessionId: string, input: DebugBreakpoints): Promise<DebugCommandResult> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/breakpoints`,
-      'POST',
-      input,
-    );
-  }
-  queryDebug(sessionId: string, input: DebugQuery): Promise<DebugQueryResult> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/query`,
-      'POST',
-      input,
-    );
-  }
-  commandDebug(sessionId: string, input: DebugCommand): Promise<DebugCommandResult> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/commands`,
-      'POST',
-      input,
-    );
-  }
-  debugCommand(
-    sessionId: string,
-    generation: string,
-    commandId: string,
-  ): Promise<DebugCommandResult> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree/debug/commands/${encodeURIComponent(generation)}/${encodeURIComponent(commandId)}`,
-    );
-  }
   changeDocument(sessionId: string, command: DocumentCommand): Promise<DocumentOperation> {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/worktree/documents`,
@@ -3122,6 +3020,11 @@ export class WorkspacesApi {
     input: import('@corral/contracts').HunkPlanRequest,
   ): Promise<CheckpointRestorePlan> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/hunks/plan`, 'POST', input);
+  }
+  stepStartForkPreview(
+    request: CreateRunRequest,
+  ): Promise<{ eligible: true } | { eligible: false; error: CommandError }> {
+    return this.send('/runs/fork/preview', 'POST', request);
   }
   branchPreview(
     point: import('@corral/contracts').MessageBranchPoint,

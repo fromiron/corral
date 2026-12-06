@@ -255,3 +255,40 @@ describe('primary working copy command broker', () => {
     await restarted.dispose();
   }, 25000);
 });
+
+it('only a host-resolved preview registration can start a service under accept_checks', async () => {
+  const { service, input, db } = await setup();
+  db.prepare('UPDATE runs SET snapshot_json=? WHERE id=?').run(
+    JSON.stringify({ permissionMode: 'accept_checks' }),
+    input.runId,
+  );
+  const preview = {
+    id: 'web',
+    command: process.platform === 'win32' ? 'Start-Sleep -Seconds 60' : 'sleep 60',
+  };
+  const current = service.projectTools.latest('default');
+  const config = { checks: [], lspServers: [], previewServices: [preview] };
+  const registered = service.configureProjectTools('default', current?.revision ?? 0, config);
+  const registration = service.resolvePreviewService(input.runId, 'web');
+  const command = { ...input, request: registration.request };
+  const plan = await service.planCommand(command, live());
+  await expect(service.runCommand(command, plan, null, live())).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+  });
+  const arbitrary = { ...command, request: { ...command.request, command: 'echo unregistered' } };
+  const otherPlan = await service.planCommand(arbitrary, live());
+  await expect(
+    service.runPreviewService(arbitrary, otherPlan, registration, null, live()),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(service.listCommands('session_1')).toHaveLength(0);
+  expect(() => service.resolvePreviewService(input.runId, 'other')).toThrow();
+  service.configureProjectTools('default', registered.revision, config);
+  await expect(
+    service.runPreviewService(command, plan, registration, null, live()),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  const fresh = service.resolvePreviewService(input.runId, 'web');
+  await expect(
+    service.runPreviewService(command, plan, fresh, null, live()),
+  ).resolves.toMatchObject({ state: 'running' });
+  await service.stopRunServices(input.runId);
+});

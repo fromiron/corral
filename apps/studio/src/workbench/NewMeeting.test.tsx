@@ -366,6 +366,31 @@ it('development roles are explicit and stay editable', async () => {
   expect(meeting?.participants[2]?.prompt).toBe('template.tester.role');
 });
 
+it('names a participant after its model alone, without the provider', async () => {
+  const f = await mount([
+    {
+      ...profile('luna'),
+      providerName: 'OpenAI',
+      modelId: 'gpt-6-luna',
+      modelName: 'GPT-6 Luna',
+      label: 'OpenAI · GPT-6 Luna',
+    },
+    {
+      ...profile('flash'),
+      providerName: 'Hive',
+      modelId: 'deepseek-ai/deepseek-v4.1-flash',
+      modelName: null,
+      label: 'Hive · deepseek-ai/deepseek-v4.1-flash',
+    },
+  ]);
+  const meeting = await submit(f);
+  expect(meeting?.participants.map((item) => item.name)).toEqual([
+    'GPT-6 Luna',
+    'deepseek-v4.1-flash',
+    'GPT-6 Luna (2)',
+  ]);
+});
+
 it('changing models updates only automatic names', async () => {
   const f = await mount([
     { ...profile('first'), label: 'First model' },

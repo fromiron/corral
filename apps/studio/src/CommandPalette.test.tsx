@@ -197,11 +197,10 @@ it('continues the same query into message and result search in server mode only'
   );
 });
 
-it('goes to Needs you, Library, Automation and feature previews, and starts a meeting here', async () => {
+it('goes to Needs you and Library, and starts a meeting here', async () => {
   const container = await mount();
   const titles = options(container);
-  for (const title of ['Needs you', 'Library', 'Automation', 'Feature previews'])
-    expect(titles).toContain(title);
+  for (const title of ['Needs you', 'Library']) expect(titles).toContain(title);
   expect(titles).toContain('New meeting in Alpha');
   const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');
   if (!input) throw new Error('Missing palette input');
@@ -234,10 +233,22 @@ it('goes to Needs you, Library, Automation and feature previews, and starts a me
   }
 });
 
+it('opens the replay screen from outside any project', async () => {
+  const container = await mount({ projectId: undefined, initialQuery: 'replay' });
+  const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (option) => option.textContent?.trim() === 'Open a replay file',
+  );
+  if (!row) throw new Error('Missing Open a replay file');
+  await act(async () => {
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+  expect(fixture.navigate).toHaveBeenCalledWith({ to: '/replay' });
+});
+
 it.each([
-  ['New empty Corral', {}],
-  ['New Corral from template: Bug fix', { template: 'bug-fix' }],
-  ['Draft a Corral from a goal', { assistant: 1 }],
+  ['New empty Crew', {}],
+  ['New Crew from template: Bug fix', { template: 'bug-fix' }],
+  ['Draft a Crew from a goal', { assistant: 1 }],
 ] as const)('opens the unsaved editor for “%s” without writing a team', async (label, search) => {
   const container = await mount({ initialQuery: label });
   const option = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
@@ -261,7 +272,7 @@ it('omits unsaved team actions for an archived project', async () => {
   const labels = options(container);
   expect(labels).not.toContain(messages.CommandPalette.newBlank);
   expect(labels).not.toContain(messages.CommandPalette.draftTeam);
-  expect(labels.some((label) => label?.startsWith('New Corral from template:'))).toBe(false);
+  expect(labels.some((label) => label?.startsWith('New Crew from template:'))).toBe(false);
 });
 
 // glossary.md: the whole-run stop is named Stop the run / 실행 중지; the word it had before still

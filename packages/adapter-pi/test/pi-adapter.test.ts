@@ -752,7 +752,7 @@ describe('worker lifecycle and protocol checks', () => {
     expect(dispatched).toEqual(['call_1']);
   });
 
-  it('hands the request identity, retry link and snapshot to the host', async () => {
+  it('hands the question ids the context already holds to the host', async () => {
     const { adapter, worker } = scriptedWorker();
     const seen: unknown[] = [];
     const base = recordingHost();
@@ -764,14 +764,6 @@ describe('worker lifecycle and protocol checks', () => {
     });
     await adapter.start(startInput(), host);
     worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
-    const snapshot = {
-      request: { text: 'Fix it.' },
-      requestImages: 0,
-      previousAssistant: null,
-      toolCalls: [],
-      earlierReplies: [],
-      presentQuestionIds: [],
-    };
     worker.send({
       type: 'prepare_request',
       protocolVersion: PROTOCOL_VERSION,
@@ -779,13 +771,10 @@ describe('worker lifecycle and protocol checks', () => {
       requestId: 'req_1',
       logicalRequestId: 'request_1',
       retryIndex: 1,
-      retryOfModelCallId: 'call_0',
-      snapshot,
+      presentQuestionIds: ['question_1'],
     });
     await tick();
-    expect(seen).toEqual([
-      { logicalRequestId: 'request_1', retryOfModelCallId: 'call_0', snapshot },
-    ]);
+    expect(seen).toEqual([{ presentQuestionIds: ['question_1'] }]);
   });
 
   it('starts the worker only after it says it is ready, bound to one execution', async () => {
@@ -894,8 +883,8 @@ describe('collaboration tools through Pi', () => {
         if (!spawned) {
           return call('spawn_subagents', {
             tasks: [
-              { targetNodeId: 'helper', brief: 'Sources for option A.' },
-              { targetNodeId: 'helper', brief: 'Sources for option B.' },
+              { targetNodeId: 'helper', title: 'Option A', brief: 'Sources for option A.' },
+              { targetNodeId: 'helper', title: 'Option B', brief: 'Sources for option B.' },
             ],
           });
         }

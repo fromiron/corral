@@ -39,7 +39,7 @@ describe('opening a browser tab', () => {
     expect(result.history).toBe('push');
   });
 
-  it('opens nothing without the desktop browser (web mode, a remote host) (반례)', () => {
+  it('opens nothing without the desktop browser (web mode) (반례)', () => {
     const before = panel({ tabs: [files], selected: 'files', presentation: 'beside' });
     const result = reducePanel(before, plusBrowser, ctx({ newBrowserId: 'b_1' }));
     expect(result.state).toBe(before);

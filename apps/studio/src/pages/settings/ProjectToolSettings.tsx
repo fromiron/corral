@@ -6,7 +6,6 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { WORKSPACE_CHANGED } from '../FilesViews.tsx';
-import { DebuggerSettings } from './DebuggerSettings.tsx';
 import { DeploymentSettings } from './DeploymentSettings.tsx';
 import { projectToolValues } from './projectToolValues.ts';
 import {
@@ -290,7 +289,6 @@ export function ProjectToolSettings({
           </label>
         </SettingsFormDialog>
       ) : null}
-      <DebuggerSettings api={api} projectId={projectId} config={config} onChange={onChange} />
       <DeploymentSettings api={api} projectId={projectId} config={config} onChange={onChange} />
     </section>
   );

@@ -1,15 +1,41 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type {
-  ErrorCode,
-  OpenPullRequest,
-  PullRequestDraft,
-  PullRequestSummary,
-  PullRequestView,
+import {
+  type ErrorCode,
+  hasProofBriefHeading,
+  type OpenPullRequest,
+  type PullRequestDraft,
+  type PullRequestSummary,
+  type PullRequestView,
 } from '@corral/contracts';
 import { git, gitText } from '../files/git.ts';
-import { type GhResult, type GhRunner, parseGitHubRemote } from './gh.ts';
+import {
+  decisionSection,
+  type PullRequestEvidence,
+  proofSection,
+  renderImageTable,
+  replaceProofSection,
+  testingSection,
+  unverifiedTesting,
+  withoutRecordedSections,
+} from './evidence.ts';
+import { type GhResult, type GhRunner, isGhSignedOut, parseGitHubRemote } from './gh.ts';
+
+import {
+  consentChanged,
+  draftImages,
+  type ImageLinks,
+  PrImagesError,
+  type PullRequestImages,
+  prepareImages,
+} from './images.ts';
+
+function checkBody(body: string) {
+  if (Buffer.byteLength(body, 'utf8') > 65_536)
+    throw new PrImagesError('body_too_large', 'SCHEMA_INVALID');
+  return body;
+}
 
 export interface PullRequestDraftInput {
   base: string;
@@ -27,6 +53,11 @@ export interface PullRequestDeps {
     context: { signal: AbortSignal; operationId: string; sessionId: string },
   ): Promise<{ title: string; body: string } | null>;
   dataDir: string;
+  images?: PullRequestImages;
+  projectOf?(sessionId: string): Promise<string | null>;
+  imageSize?(sessionId: string, id: string): Promise<number>;
+  image?(sessionId: string, id: string): Promise<Buffer>;
+  evidence?(sessionId: string): Promise<PullRequestEvidence> | PullRequestEvidence;
   observe?(
     sessionId: string,
     context: { branch: string; base: string },
@@ -35,9 +66,11 @@ export interface PullRequestDeps {
   ): Promise<void> | void;
 }
 
+export type { PullRequestEvidence } from './evidence.ts';
+
 export type OpenResult =
   | { ok: true; pr: PullRequestSummary }
-  | { ok: false; code: ErrorCode; message: string };
+  | { ok: false; code: ErrorCode; message: string; reason?: string };
 
 export interface RawPr {
   number: number;
@@ -76,7 +109,7 @@ type Failure = Extract<PullRequestView, { kind: 'gh_missing' | 'gh_signed_out' |
 const failure = (result: GhResult): Failure =>
   result.code === 'missing'
     ? { kind: 'gh_missing' }
-    : result.code === 4
+    : isGhSignedOut(result)
       ? { kind: 'gh_signed_out' }
       : { kind: 'read_failed' };
 
@@ -219,48 +252,210 @@ export class PullRequestService {
         { ...request, sessionId },
       )
       .catch(() => null);
+    const evidence = (await this.deps.evidence?.(sessionId)) ?? null;
+    const headTree = (await gitText(local.worktree, ['rev-parse', `${local.head}^{tree}`])).trim();
+    const mergeBase = local.baseRef
+      ? await gitText(local.worktree, ['merge-base', local.baseRef, local.head]).catch(() => null)
+      : null;
+    const baseTree = mergeBase
+      ? await gitText(local.worktree, ['rev-parse', mergeBase + '^{tree}']).catch(() => null)
+      : null;
+    const projectId = await this.deps.projectOf?.(sessionId);
+    const imageInfo =
+      this.deps.images && projectId
+        ? {
+            proofImages: draftImages(
+              await this.deps.images.inspectDestination(projectId, local.branch),
+              evidence?.proof,
+              baseTree,
+              headTree,
+            ),
+          }
+        : {};
+    const withRecords = (summary: string) =>
+      relative(
+        [
+          summary,
+          ...(evidence?.decision ? [decisionSection(evidence.decision)] : []),
+          testingSection(evidence, headTree),
+          ...(evidence?.proof ? [proofSection(evidence.proof, baseTree, headTree)] : []),
+        ].join('\n\n'),
+      );
     const title = written?.title.split('\n')[0]?.trim();
     if (written && title)
       return {
         title: relative(title),
-        body: relative(written.body.trim()),
+        body: withRecords(withoutRecordedSections(written.body)),
         head,
         base: local.base,
+        ...imageInfo,
         source: 'model',
       };
     return {
       title: commits[0]?.subject ?? local.branch,
-      body: `## Summary\n\n${commits.map((commit) => `- ${commit.subject}`).join('\n')}\n\n## Testing\n\nNot run`,
+      body: withRecords(
+        `## Summary\n\n${commits.map((commit) => `- ${commit.subject}`).join('\n')}`,
+      ),
       head,
       base: local.base,
+      ...imageInfo,
       source: 'commits',
     };
   }
 
   async open(sessionId: string, request: OpenPullRequest): Promise<OpenResult> {
-    const settled = this.opened.get(request.operationId);
+    const key = JSON.stringify([sessionId, request.operationId]);
+    const settled = this.opened.get(key);
+    if (settled) return settled;
+    try {
+      checkBody(request.body);
+      const projectId = await this.deps.projectOf?.(sessionId);
+      const run = () => this.openOnce(sessionId, request, key, projectId);
+      if (
+        !projectId ||
+        !this.deps.images ||
+        !request.proofImages ||
+        !hasProofBriefHeading(request.body)
+      )
+        return await run();
+      return await this.deps.images.withDestination(projectId, run);
+    } catch (error) {
+      if (error instanceof PrImagesError)
+        return { ok: false, code: error.code, reason: error.reason, message: error.message };
+      throw error;
+    }
+  }
+
+  private async openOnce(
+    sessionId: string,
+    request: OpenPullRequest,
+    key: string,
+    projectId?: string | null,
+  ): Promise<OpenResult> {
+    const settled = this.opened.get(key);
     if (settled) return settled;
     const local = await this.local(sessionId);
     if ('kind' in local)
       return { ok: false, code: 'TARGET_NOT_FOUND', message: 'no branch to open a PR from' };
-    if (local.branch !== request.head.branch || local.head !== request.head.commit)
-      return {
-        ok: false,
-        code: 'REVISION_CONFLICT',
-        message: 'the branch moved since the dialog opened',
-      };
     const settle = (result: OpenResult) => {
-      this.opened.set(request.operationId, result);
+      this.opened.set(key, result);
       this.remote.delete(sessionId);
       return result;
     };
     const existing = await this.list(local, 'open');
     if (!Array.isArray(existing)) return refused(existing);
     const already = existing.find((pr) => pr.state === 'OPEN');
-    if (already) return settle({ ok: true, pr: summarize(already) });
+    if (already && local.branch === request.head.branch)
+      return settle({ ok: true, pr: summarize(already) });
+    if (local.branch !== request.head.branch || local.head !== request.head.commit)
+      return {
+        ok: false,
+        code: 'REVISION_CONFLICT',
+        message: 'the branch moved since the dialog opened',
+      };
+
     await mkdir(this.deps.dataDir, { recursive: true, mode: 0o700 });
     const bodyFile = join(this.deps.dataDir, `pr-body-${randomUUID()}.md`);
-    await writeFile(bodyFile, request.body, { mode: 0o600 });
+    let body = request.body;
+    let uploaded = false;
+    if (hasProofBriefHeading(body)) {
+      const lookup = async (path: string, field: string) => {
+        const response = await this.deps.gh(['api', `repos/${local.repo}/${path}`, '--jq', field]);
+        const value = response.stdout.trim();
+        return response.code === 0 && /^[a-f0-9]{40,64}$/.test(value) ? value : null;
+      };
+      const remoteHead = await lookup('commits/' + encodeURIComponent(local.branch), '.sha');
+      if (remoteHead && remoteHead !== local.head)
+        return {
+          ok: false,
+          code: 'REVISION_CONFLICT',
+          message: 'the remote PR head moved since the dialog opened',
+        };
+      const headTree =
+        remoteHead === local.head
+          ? await gitText(local.worktree, ['rev-parse', local.head + '^{tree}'])
+          : '';
+      const baseTree = headTree
+        ? await lookup(
+            `compare/${encodeURIComponent(local.base)}...${local.head}`,
+            '.merge_base_commit.commit.tree.sha',
+          )
+        : null;
+      if (!headTree) body = unverifiedTesting(body);
+      const images = this.deps.images;
+      const consent = request.proofImages;
+      const inspection =
+        consent && projectId && images
+          ? await images.inspectDestination(projectId, local.branch)
+          : null;
+      if (inspection?.errorReason) throw new PrImagesError(inspection.errorReason);
+      const evidence = await this.deps.evidence?.(sessionId);
+      const section = evidence?.proof
+        ? proofSection(evidence.proof, baseTree, headTree)
+        : '## Proof Brief\n\nComparison unavailable: source_drift';
+      if (consent) {
+        if (
+          !images ||
+          !projectId ||
+          !inspection ||
+          !baseTree ||
+          !headTree ||
+          !this.deps.imageSize ||
+          !this.deps.image
+        )
+          throw consentChanged();
+        const info = draftImages(inspection, evidence?.proof, baseTree, headTree);
+        if (info.unavailableReason === 'uncommitted' || info.unavailableReason === 'base_differs')
+          throw new PrImagesError(info.unavailableReason, 'REVISION_CONFLICT');
+        const ids = info.eligiblePairs.map((p) => [p.baseCaptureId, p.headCaptureId]);
+        if (
+          !info.destination ||
+          info.consentFingerprint !== consent.consentFingerprint ||
+          JSON.stringify(ids) !== JSON.stringify(consent.pairCaptureIds)
+        )
+          throw consentChanged();
+        const render = (links: ImageLinks[]) =>
+          checkBody(
+            replaceProofSection(
+              body,
+              section + '\n\n' + renderImageTable(info.eligiblePairs, links, baseTree, headTree),
+            ),
+          );
+        let urls = images.receipt(sessionId, request.operationId, consent.consentFingerprint);
+        if (!urls) {
+          const prepared = await prepareImages(
+            sessionId,
+            info.eligiblePairs,
+            baseTree,
+            headTree,
+            this.deps.imageSize,
+            this.deps.image,
+          );
+          const { repository } = info.destination;
+          render(prepared.links(repository, '0'.repeat(40)));
+          const commit = await images.uploadPairs(
+            projectId,
+            local.branch,
+            inspection,
+            headTree,
+            prepared.files,
+          );
+          urls = prepared.links(repository, commit);
+          images.record(
+            sessionId,
+            request.operationId,
+            consent.consentFingerprint,
+            inspection,
+            commit,
+            urls,
+          );
+        }
+        body = render(urls);
+        uploaded = true;
+      } else body = replaceProofSection(body, section);
+    }
+    checkBody(body);
+    await writeFile(bodyFile, body, { mode: 0o600 });
     let created: GhResult;
     try {
       created = await this.deps.gh([
@@ -280,6 +475,16 @@ export class PullRequestService {
     } finally {
       await rm(bodyFile, { force: true });
     }
+    if (uploaded && created.code !== 0) {
+      const unknown = created.code === 'timeout';
+      throw new PrImagesError(
+        unknown ? 'pr_outcome_unknown_after_upload' : 'pr_create_failed_after_upload',
+        unknown ? 'REQUEST_OUTCOME_UNKNOWN' : 'POLICY_ERROR',
+        unknown
+          ? 'Captures were uploaded. PR creation is unconfirmed.'
+          : 'Captures were uploaded. GitHub could not create the PR.',
+      );
+    }
     if (created.code === 'timeout')
       return {
         ok: false,
@@ -287,7 +492,7 @@ export class PullRequestService {
         message: 'gh did not finish; read the branch again to see whether the PR opened',
       };
     if (created.code !== 0) {
-      if (created.code === 'missing' || created.code === 4) return refused(failure(created));
+      if (created.code === 'missing' || isGhSignedOut(created)) return refused(failure(created));
       return {
         ok: false,
         code: 'POLICY_ERROR',
@@ -300,7 +505,14 @@ export class PullRequestService {
     const url = created.stdout.trim().split('\n').at(-1) ?? '';
     const number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
     if (!number)
-      return { ok: false, code: 'REQUEST_OUTCOME_UNKNOWN', message: 'the new PR was not found' };
+      return {
+        ok: false,
+        code: 'REQUEST_OUTCOME_UNKNOWN',
+        message: uploaded
+          ? 'Captures were uploaded. PR creation is unconfirmed.'
+          : 'the new PR was not found',
+        ...(uploaded ? { reason: 'pr_outcome_unknown_after_upload' } : {}),
+      };
     return settle({
       ok: true,
       pr: {
@@ -408,6 +620,7 @@ function refused(reason: Failure): OpenResult {
   return {
     ok: false,
     code: 'CAPABILITY_DENIED',
+    ...(reason.kind === 'gh_signed_out' ? { reason: reason.kind } : {}),
     message:
       reason.kind === 'gh_missing'
         ? 'install the GitHub CLI (gh)'

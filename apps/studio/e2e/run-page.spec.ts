@@ -11,6 +11,14 @@ async function finishedTeamRun(page: Page) {
   await expect(page.getByTestId('run-status')).toContainText('Completed', { timeout: 20_000 });
   await page.getByRole('link', { name: 'Open run page' }).click();
   await expect(page).toHaveURL(/\/runs\/run_/);
+  // A run opens on its work flow; these cases are about the graph, one view over.
+  const views = page.getByRole('tablist', { name: 'Run views' });
+  await expect(views.getByRole('tab', { name: 'Workflow', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+  await views.getByRole('tab', { name: 'Graph', exact: true }).click();
   await expect(graph(page)).toBeVisible();
   await expect(page.getByTestId('run-side')).toBeHidden();
 }
@@ -20,7 +28,7 @@ test.use({ viewport: { width: 1600, height: 900 } });
 
 const graph = (page: Page) => page.getByRole('group', { name: 'Run graph' });
 
-test('the first view of a completed run fits every observed agent above the results', async ({
+test('the graph of a completed run fits every observed agent when it is first shown', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -66,7 +74,7 @@ test('the Run page shows the graph with execution counts, and a node leads to it
       items.map((item) => item.getAttribute('data-agent-id')).sort(),
     ),
   ).toEqual(['helper', 'research', 'respond', 'review', 'write']);
-  await expect(graph(page).getByText('Layout from the saved Corral')).toHaveCount(0);
+  await expect(graph(page).getByText('Layout from the saved Crew')).toHaveCount(0);
   const writer = graph(page).locator('[data-agent-id="write"]');
   await expect(writer).toContainText('2 executions');
   await expect(writer.locator('[data-run-status]')).toHaveAttribute('data-run-status', 'done');

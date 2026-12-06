@@ -1,9 +1,11 @@
 import {
+  IMAGE_MAX_COUNT,
   type MeetingConfig,
   type MeetingRoundRequest,
   type MeetingView,
   type QueuedMeetingMessage,
   SECRETARY_ID,
+  TEXT_ATTACHMENT_MAX_COUNT,
   type TextAttachment,
   textAttachmentKey,
 } from '@corral/contracts';
@@ -26,23 +28,16 @@ import {
   Textarea,
   Tooltip,
 } from '@corral/react/components';
-import { FileText, ListChecks, Plus, X } from '@corral/react/icons';
-import {
-  type Ref,
-  useEffect,
-  useId,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { EyeOff, FileText, History, ImageIcon, ListChecks, Plus, X } from '@corral/react/icons';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
+import { useServices } from '../../../services.tsx';
 import { newCommandId } from '../../../sessionActions.ts';
 import { ComposerSurface } from '../../ComposerSurface.tsx';
+import { ImageAttachmentPicker } from '../../ImageAttachments.tsx';
 import { MeetingActivity } from '../../MeetingActivity.tsx';
 import { MeetingEvidencePicker } from '../../MeetingEvidence.tsx';
+import { MeetingParticipants } from '../../MeetingParticipants.tsx';
 import { usePreferences } from '../../preferences.ts';
 import {
   COMPOSER_DRAFT_SENT,
@@ -50,6 +45,7 @@ import {
   readComposerDraft,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
+import { TextAttachmentPicker } from '../../TextAttachments.tsx';
 import { QueueLine } from '../ComposerQueue.tsx';
 import { useSettledAppearance } from '../settle.ts';
 import {
@@ -60,12 +56,11 @@ import {
   stopsSendPlace,
 } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
-import { RecipientChip, type Recipients } from './SendControls.tsx';
+import { RecipientChips, type Recipients } from './RecipientChips.tsx';
 
 // A meeting's send target (features/composer-flow.md, the send table's meeting row): every key
-// sends to the meeting, and the badge in the target's place chooses the recipients — whoever
-// the meeting picks, the chosen participants, or no one (posted, nobody asked to reply;
-// workbench.md "회의"). Of the conversation's tools a meeting keeps what it supports: evidence
+// sends to the meeting, and the row of chips above the card chooses the recipients — whoever
+// the meeting picks, or the chosen participants (workbench.md "회의"). Of the conversation's tools a meeting keeps what it supports: evidence
 // from the add menu, the waiting message, Stop in Send's place and the activity bar, and the
 // secretary's plan beside Send. `/` and
 // `@` are text here; `@name` in the text is a mention the meeting reads.
@@ -78,14 +73,7 @@ export const nameOf = (config: MeetingConfig, id: string, secretary: string) =>
     ? secretary
     : (config.participants.find((p) => p.participantId === id)?.name ?? id);
 
-/** What the participant row asks of the composer. */
-export interface MeetingComposerHandle {
-  /** Puts `@name ` at the caret and focuses the input, without sending. */
-  mention(name: string): void;
-}
-
 export interface MeetingComposerProps {
-  handle: Ref<MeetingComposerHandle>;
   projectId: string;
   view: MeetingView;
   mode: 'mock' | 'live';
@@ -116,7 +104,6 @@ function restoredRecipients(
   draft: ReturnType<typeof readComposerDraft>,
   config: MeetingConfig,
 ): Recipients {
-  if (draft.meetingRecipients === 'none') return 'none';
   const known = new Set(recipientsOf(config, '').map((person) => person.id));
   const kept = (draft.meetingMentions ?? []).filter((id) => known.has(id));
   return kept.length ? kept : 'auto';
@@ -136,7 +123,6 @@ function onCompactChange(change: () => void) {
 
 /** A meeting's composer: the conversation's card with the recipients as its send target. */
 export function MeetingSend({
-  handle,
   projectId,
   view,
   mode,
@@ -149,27 +135,34 @@ export function MeetingSend({
   editQueued,
 }: MeetingComposerProps) {
   const t = useTranslations('Meetings');
+  const tb = useTranslations('MeetingBoard');
+  const tc = useTranslations('Composer');
+  const serverMode = useServices().mode === 'server';
   const { sendKey } = usePreferences();
   const compact = useSyncExternalStore(onCompactChange, compactNow, () => false);
-  const badgeId = useId();
+  const [blind, setBlind] = useState(false);
+  const everyone = view.config.participants.map((participant) => participant.participantId);
+  const blindOpen = view.rounds.some((round) => round.blind && round.active);
+  const recipientsId = useId();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
   const [text, setText] = useState(restored.text);
   const [recipients, setRecipients] = useState<Recipients>(() =>
     restoredRecipients(restored, view.config),
   );
   const [attachments, setAttachments] = useState(restored.attachments ?? []);
+  const [images, setImages] = useState(restored.images ?? []);
   const draft = useMemo(
     () => ({
       text,
-      meetingMentions: typeof recipients === 'string' ? [] : [...recipients],
-      ...(recipients === 'none' ? { meetingRecipients: 'none' as const } : {}),
+      meetingMentions: recipients === 'auto' ? [] : [...recipients],
       attachments,
+      images,
       intent: null,
       target: null,
       targetLabel: null,
       references: [],
     }),
-    [text, recipients, attachments],
+    [text, recipients, attachments, images],
   );
   const draftRevision = useRef(0);
   useEffect(() => {
@@ -182,11 +175,15 @@ export function MeetingSend({
       setText('');
       setRecipients('auto');
       setAttachments([]);
+      setImages([]);
     };
     window.addEventListener(COMPOSER_DRAFT_SENT, sent);
     return () => window.removeEventListener(COMPOSER_DRAFT_SENT, sent);
   }, [view.sessionId]);
   const [attachmentLoading, setAttachmentLoading] = useState(false);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [imagesBusy, setImagesBusy] = useState(false);
+  const preparing = attachmentLoading || filesLoading || imagesBusy;
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
   // A message whose answer was lost keeps its command ID, so sending it again is the same command.
@@ -195,7 +192,7 @@ export function MeetingSend({
   const dispatch = async (
     request: Omit<Extract<MeetingRoundRequest, { kind: 'message' }>, 'commandId' | 'mode'>,
   ) => {
-    if (inFlight.current || attachmentLoading) return;
+    if (inFlight.current || preparing) return;
     onSent?.();
     const key = JSON.stringify([request, mode]);
     if (pending.current?.key !== key) pending.current = { key, commandId: newCommandId() };
@@ -217,37 +214,13 @@ export function MeetingSend({
     const result = await dispatch({
       kind: 'message',
       text: trimmed,
-      ...(typeof recipients === 'string' ? {} : { mentions: [...recipients] }),
-      ...(recipients === 'none' ? { recipients: 'none' as const } : {}),
+      ...(blind ? { blind: true } : recipients === 'auto' ? {} : { mentions: [...recipients] }),
       ...(attachments.length ? { attachments } : {}),
+      ...(images.length ? { images } : {}),
     });
     if (result?.ok) clearSentComposerDraft(view.sessionId, submittedRevision);
   };
   const input = useRef<HTMLTextAreaElement>(null);
-  // Where the caret goes once an inserted mention is in the field (a new object each time).
-  const [mentionCaret, setMentionCaret] = useState<{ at: number } | null>(null);
-  useImperativeHandle(
-    handle,
-    () => ({
-      mention(name) {
-        const box = input.current;
-        const start = box?.selectionStart ?? text.length;
-        const end = box?.selectionEnd ?? start;
-        const before = text.slice(0, start);
-        const token = `${before && !/\s$/.test(before) ? ' ' : ''}@${name} `;
-        setText(`${before}${token}${text.slice(end)}`);
-        setMentionCaret({ at: start + token.length });
-        // Calling on someone is speaking to them: a message for no one goes back to Auto.
-        if (recipients === 'none') setRecipients('auto');
-      },
-    }),
-    [text, recipients],
-  );
-  useLayoutEffect(() => {
-    if (!mentionCaret || !input.current) return;
-    input.current.focus();
-    input.current.setSelectionRange(mentionCaret.at, mentionCaret.at);
-  }, [mentionCaret]);
   const latestMinutes = view.minutes?.at(-1);
   const latestSecretary = view.rounds
     .findLast((round) => round.kind === 'secretary')
@@ -264,7 +237,9 @@ export function MeetingSend({
   };
   const requestPlan = () =>
     void dispatch({ kind: 'message', text: t('summaryRequest'), mentions: [SECRETARY_ID] });
-  const held = sending || attachmentLoading;
+  const held = sending || preparing;
+  const imageFiles = useRef<HTMLInputElement>(null);
+  const textFiles = useRef<HTMLInputElement>(null);
   // One stop at a time: pressed again while it is on its way, it sends nothing.
   const [stopping, setStopping] = useState(false);
   const stoppingNow = useRef(false);
@@ -291,18 +266,7 @@ export function MeetingSend({
     : null;
   const toInput = () => backToInput(input);
   const meeting: SendTarget = {
-    badge: (
-      <RecipientChip
-        id={badgeId}
-        value={recipients}
-        people={recipientsOf(view.config, t('secretary'))}
-        alone={SECRETARY_ID}
-        compact={compact}
-        disabled={sending}
-        onChange={setRecipients}
-        onClose={toInput}
-      />
-    ),
+    badge: null,
     row: 'meeting',
     keys: { send: 'meeting', interrupt: 'meeting', queue: 'meeting' },
     // Send sends to the meeting and says nothing more than its name.
@@ -317,11 +281,24 @@ export function MeetingSend({
   };
   return (
     <ComposerSurface.Shell>
+      <div className="pb-1.5">
+        <RecipientChips
+          id={recipientsId}
+          value={blind ? everyone : recipients}
+          people={recipientsOf(view.config, t('secretary'))}
+          alone={SECRETARY_ID}
+          disabled={sending || blind}
+          {...(blind ? { reason: tb('blindLocked') } : {})}
+          onChange={setRecipients}
+          onPointerPress={() => input.current?.focus()}
+          trailing={<MeetingParticipants view={view} />}
+        />
+      </div>
       <ComposerCard
         label={t('message')}
         placeholder={t('placeholder')}
         // The box is described by whom it goes to, as a conversation's is by its target.
-        describedBy={badgeId}
+        describedBy={recipientsId}
         maxLength={20000}
         inputRef={input}
         text={text}
@@ -356,23 +333,38 @@ export function MeetingSend({
         }
         stop={sendStop}
         notices={
-          summaryFailed || attachments.length ? (
-            <>
-              {summaryFailed ? (
-                <Banner role="alert" status="error" contrast="high">
-                  <BannerTitle>{t('summaryFailed')}</BannerTitle>
-                  <BannerActions>
-                    <Button variant="tertiary" disabled={sending || active} onClick={requestPlan}>
-                      {t('retrySummary')}
-                    </Button>
-                  </BannerActions>
-                </Banner>
-              ) : null}
-              {attachments.length ? (
-                <EvidenceChips value={attachments} onChange={setAttachments} disabled={held} />
-              ) : null}
-            </>
-          ) : null
+          <>
+            {summaryFailed ? (
+              <Banner role="alert" status="error" contrast="high">
+                <BannerTitle>{t('summaryFailed')}</BannerTitle>
+                <BannerActions>
+                  <Button variant="tertiary" disabled={sending || active} onClick={requestPlan}>
+                    {t('retrySummary')}
+                  </Button>
+                </BannerActions>
+              </Banner>
+            ) : null}
+            {attachments.length ? (
+              <EvidenceChips value={attachments} onChange={setAttachments} disabled={held} />
+            ) : null}
+            <ImageAttachmentPicker
+              inputRef={imageFiles}
+              sessionId={view.sessionId}
+              value={images}
+              onChange={setImages}
+              onBusyChange={setImagesBusy}
+              disabled={sending}
+            />
+            <TextAttachmentPicker
+              inputRef={textFiles}
+              value={attachments}
+              onChange={setAttachments}
+              onLoading={setFilesLoading}
+              disabled={sending}
+              enabled
+              hideList
+            />
+          </>
         }
         attach={
           <Menu onOpenChange={menuOpenChange(toInput)}>
@@ -386,8 +378,28 @@ export function MeetingSend({
               </MenuTrigger>
             </Tooltip>
             <MenuPopup align="start">
-              <MenuItem disabled={held} onClick={() => showEvidence(true)}>
-                {t('evidence')}
+              {serverMode ? (
+                <MenuItem
+                  icon={ImageIcon}
+                  disabled={held || images.length >= IMAGE_MAX_COUNT}
+                  onClick={() => imageFiles.current?.click()}
+                >
+                  {tc('attachImages')}
+                </MenuItem>
+              ) : null}
+              <MenuItem
+                icon={FileText}
+                disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+                onClick={() => textFiles.current?.click()}
+              >
+                {tc('attachText')}
+              </MenuItem>
+              <MenuItem
+                icon={History}
+                disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+                onClick={() => showEvidence(true)}
+              >
+                {t('evidenceResults')}
               </MenuItem>
             </MenuPopup>
           </Menu>
@@ -395,28 +407,43 @@ export function MeetingSend({
         // The secretary's plan comes before the keys, as a conversation's request settings do:
         // the key hint stays right beside Send. Narrow, it is an icon with its name.
         settings={
-          compact ? (
-            <Tooltip content={t('summarise')}>
+          <>
+            <Tooltip content={tb('blindHint')}>
               <Button
-                size="icon-compact"
                 variant="ghost"
-                aria-label={t('summarise')}
-                disabled={held || view.rounds.length === 0}
-                onClick={requestPlan}
+                size={compact ? 'icon-compact' : 'compact'}
+                active={blind}
+                aria-pressed={blind}
+                {...(compact ? { 'aria-label': tb('blindRound') } : {})}
+                disabled={sending}
+                onClick={() => setBlind(!blind)}
               >
-                <ListChecks aria-hidden />
+                {compact ? <EyeOff aria-hidden /> : tb('blindRound')}
               </Button>
             </Tooltip>
-          ) : (
-            <Button
-              size="compact"
-              variant="ghost"
-              disabled={held || view.rounds.length === 0}
-              onClick={requestPlan}
-            >
-              {t('summarise')}
-            </Button>
-          )
+            {compact ? (
+              <Tooltip content={t('summarise')}>
+                <Button
+                  size="icon-compact"
+                  variant="ghost"
+                  aria-label={t('summarise')}
+                  disabled={held || blindOpen || view.rounds.length === 0}
+                  onClick={requestPlan}
+                >
+                  <ListChecks aria-hidden />
+                </Button>
+              </Tooltip>
+            ) : (
+              <Button
+                size="compact"
+                variant="ghost"
+                disabled={held || blindOpen || view.rounds.length === 0}
+                onClick={requestPlan}
+              >
+                {t('summarise')}
+              </Button>
+            )}
+          </>
         }
       />
       {error ? (
@@ -427,7 +454,7 @@ export function MeetingSend({
       <Dialog open={evidenceOpen} onOpenChange={showEvidence}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('evidence')}</DialogTitle>
+            <DialogTitle>{t('evidenceResults')}</DialogTitle>
           </DialogHeader>
           <DialogPanel>
             {evidenceOpen ? (
@@ -588,20 +615,19 @@ function QueuedMessageEditor({
   const [mentions, setMentions] = useState(queued.mentions);
   const [attachments, setAttachments] = useState(queued.attachments ?? []);
   const [attachmentLoading, setAttachmentLoading] = useState(false);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [results, showResults] = useState(false);
   const [saving, setSaving] = useState(false);
   return (
     <div className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) flex-col gap-2 rounded-lg fill-control p-2">
-      {/* The same recipients as the composer's; a waiting message has no No one. */}
-      <div className="flex">
-        <RecipientChip
-          value={mentions.length ? mentions : 'auto'}
-          people={recipientsOf(config, t('secretary'))}
-          alone={SECRETARY_ID}
-          none={false}
-          disabled={saving}
-          onChange={(next) => setMentions(typeof next === 'string' ? [] : [...next])}
-        />
-      </div>
+      {/* The same recipients as the composer's. */}
+      <RecipientChips
+        value={mentions.length ? mentions : 'auto'}
+        people={recipientsOf(config, t('secretary'))}
+        alone={SECRETARY_ID}
+        disabled={saving}
+        onChange={(next) => setMentions(next === 'auto' ? [] : [...next])}
+      />
       <Textarea
         aria-label={t('queued')}
         value={text}
@@ -611,16 +637,38 @@ function QueuedMessageEditor({
         className="w-full"
         onChange={(event) => setText(event.target.value)}
       />
-      <MeetingEvidencePicker
-        projectId={projectId}
+      <TextAttachmentPicker
         value={attachments}
         onChange={setAttachments}
-        onLoading={setAttachmentLoading}
-        disabled={saving}
+        onLoading={setFilesLoading}
+        disabled={saving || attachmentLoading}
+        enabled
       />
+      {results ? (
+        <MeetingEvidencePicker
+          projectId={projectId}
+          value={attachments}
+          onChange={(next) => {
+            setAttachments(next);
+            showResults(false);
+          }}
+          onLoading={setAttachmentLoading}
+          disabled={saving || filesLoading}
+        />
+      ) : (
+        <div>
+          <Button
+            variant="ghost"
+            disabled={saving || filesLoading || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+            onClick={() => showResults(true)}
+          >
+            {t('evidenceResults')}
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button
-          disabled={saving || attachmentLoading || !text.trim()}
+          disabled={saving || attachmentLoading || filesLoading || !text.trim()}
           onClick={async () => {
             setSaving(true);
             try {

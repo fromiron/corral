@@ -105,6 +105,39 @@ export interface ReleaseEvidence {
   };
 }
 
+const PINNED_LICENSES = [
+  {
+    name: 'elkjs',
+    version: '0.12.2',
+    reported: 'EPL-2.0 OR GPL-3.0-or-later',
+    license: 'EPL-2.0 OR GPL-3.0-or-later',
+  },
+  {
+    name: 'victory-vendor',
+    version: '38.1.1',
+    reported: 'MIT AND ISC AND BSD-3-Clause',
+    license: 'MIT AND ISC AND BSD-3-Clause',
+  },
+  // No package.json license field; the pinned tarball includes the MIT text in ./license.
+  { name: 'khroma', version: '2.1.0', reported: 'Unknown', license: 'MIT' },
+];
+
+export function reviewedLicense(name: string, version: string, reported: string) {
+  const normalized = reported === 'apache-2.0' ? 'Apache-2.0' : reported;
+  if (
+    REVIEWED.has(normalized) ||
+    SOURCE_PORTS.some(
+      (port) => port.name === name && port.version === version && port.license === normalized,
+    )
+  )
+    return normalized;
+  const pinned = PINNED_LICENSES.find(
+    (pkg) => pkg.name === name && pkg.version === version && pkg.reported === reported,
+  );
+  if (pinned) return pinned.license;
+  throw new Error(`Unreviewed license: ${reported} (${name}@${version})`);
+}
+
 export function createInventory(
   licenses: Record<string, LicensedPackage[]>,
   candidate: string,
@@ -112,28 +145,15 @@ export function createInventory(
   reviewedPrereleases: readonly ReviewedPrerelease[] = [],
 ) {
   const entries = Object.entries(licenses)
-    .flatMap(([license, packages]) => {
-      // Pierre 1.5.2 publishes the SPDX Apache identifier in lowercase.
-      const normalized = license === 'apache-2.0' ? 'Apache-2.0' : license;
-      if (
-        !REVIEWED.has(normalized) &&
-        !packages.every((pkg) =>
-          pkg.versions.every((version) =>
-            SOURCE_PORTS.some(
-              (port) =>
-                port.name === pkg.name && port.version === version && port.license === normalized,
-            ),
-          ),
-        )
-      )
-        throw new Error(`Unreviewed license: ${license}`);
-      return packages.flatMap((pkg) =>
+    .flatMap(([license, packages]) =>
+      packages.flatMap((pkg) =>
         pkg.versions.map((version) => {
+          const declared = reviewedLicense(pkg.name, version, license);
           assertReviewedVersion(pkg.name, version, license, reviewedPrereleases);
-          return { name: pkg.name, version, license: normalized };
+          return { name: pkg.name, version, license: declared };
         }),
-      );
-    })
+      ),
+    )
     .sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`));
   if (!entries.length) throw new Error('Empty license inventory');
   const packages = entries.map((entry, index) => {

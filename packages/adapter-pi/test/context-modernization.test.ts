@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '@corral/contracts';
 import { type Context, fauxAssistantMessage } from '@earendil-works/pi-ai';
 import { expect, it } from 'vitest';
-import { callSnapshotInput } from '../src/call-snapshot.ts';
 import {
   ContextMeter,
   measureContext,
@@ -10,6 +9,7 @@ import {
   selectCompactableRange,
   summarizeRegion,
 } from '../src/ported/dsh/context.ts';
+import { presentQuestionIds } from '../src/present-questions.ts';
 import { requestOutputCap } from '../src/reasoning.ts';
 import { withProtectedContext } from '../src/request-record.ts';
 
@@ -112,10 +112,8 @@ it('reports parent questions already present in current host state', () => {
     },
   ];
   // The worker names what its context holds; the host appends only the rest (P05).
-  expect(callSnapshotInput({ messages: [] }, sections[0]!.text).presentQuestionIds).toEqual([
-    'question_1',
-  ]);
-  expect(callSnapshotInput({ messages: [] }).presentQuestionIds).toEqual([]);
+  expect(presentQuestionIds(sections[0]!.text)).toEqual(['question_1']);
+  expect(presentQuestionIds(undefined)).toEqual([]);
 });
 
 it('keeps only current host state and leaves model output space', () => {

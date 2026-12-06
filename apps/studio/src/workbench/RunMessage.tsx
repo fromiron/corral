@@ -4,10 +4,12 @@ import {
   type AdviceEntry,
   agentName,
   buildTurnProcess,
+  criteriaVersions,
   executionViewPresence,
   type Presence,
   type PresenceKind,
   projectionPresence,
+  type ReadSkillBody,
   type ResultItem,
   requestOpen,
   runResults,
@@ -63,6 +65,7 @@ import { useRemembered } from '../pages/Workbench.tsx';
 import { AdviceArrival, type AdviceArrivalValue, bringAdviceIntoView } from './adviceArrival.ts';
 import { agentSummary } from './agentSummary.ts';
 import { holdPointer } from './ChatView.tsx';
+import { DelegationLines } from './DelegationLines.tsx';
 import { type ChatDensity, preferences } from './preferences.ts';
 import { chooseProcess, keepRowHeight, processChoice, rowHeight } from './processChoices.ts';
 import { ReplyBody } from './ReplySelection.tsx';
@@ -150,6 +153,7 @@ export function RunMessage({
   runLine,
   endActions,
   listedPresence,
+  readSkillBody,
 }: {
   runId: string;
   sessionId: string | null;
@@ -165,6 +169,7 @@ export function RunMessage({
    * the record is read, as the head line says it once it is.
    */
   listedPresence?: Presence;
+  readSkillBody?: ReadSkillBody;
 }) {
   const t = useTranslations('Desktop');
   const trun = useTranslations('Run');
@@ -342,6 +347,10 @@ export function RunMessage({
   if (hold !== null && settled && !bodiesPending) setHold(null);
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
+  const criteria = useMemo(
+    () => criteriaVersions(state.projection, state.definition),
+    [state.projection, state.definition],
+  );
   // The turn's observed work steps; the conversation's process lists them.
   const process = useMemo(
     () => buildTurnProcess(state.events, projection, {}, label),
@@ -532,7 +541,10 @@ export function RunMessage({
   // state. A model request's name says nothing to the person, so it waits with the mark alone.
   const activeStep = process.rows.filter((row) => row.active).at(-1);
   const pendingStep =
-    activeStep && activeStep.kind !== 'model' && activeStep.kind !== 'advice'
+    activeStep &&
+    activeStep.kind !== 'model' &&
+    activeStep.kind !== 'advice' &&
+    activeStep.kind !== 'agent'
       ? stepName(activeStep)
       : null;
   const pendingWord = tw(presence.kind === 'working' ? 'activityWorking' : 'activityStarting');
@@ -717,6 +729,7 @@ export function RunMessage({
         result={result}
         text={textOf(result)}
         projection={projection}
+        criteria={criteria}
         bodyMetadataCurrent={bodyMetadataCurrent}
         readEnded={bodyCheckFailed || resultError}
         label={label}
@@ -786,6 +799,9 @@ export function RunMessage({
           <TurnProcess
             events={state.events}
             projection={projection}
+            definition={state.definition}
+            readSkillBody={readSkillBody}
+            onOpenArtifact={onOpenArtifact}
             process={process}
             streams={state.streams}
             label={label}
@@ -797,6 +813,14 @@ export function RunMessage({
             failed={failed}
             toggle={processShown}
             returning={returning}
+            delegations={
+              <DelegationLines
+                projection={projection}
+                runId={runId}
+                sessionId={sessionId}
+                label={label}
+              />
+            }
           >
             {log}
           </TurnProcess>
@@ -830,6 +854,7 @@ export function RunMessage({
                   open={adviceOpen}
                   controls={adviceId}
                   onToggle={() => setAdviceOpen((value) => !value)}
+                  criteria={criteria}
                 />
               ) : null}
             </RunTail>
@@ -840,6 +865,7 @@ export function RunMessage({
                 open={adviceOpen}
                 items={unread}
                 nameOf={adviserOf}
+                criteria={criteria}
                 {...(adviceSeen ? { onSeen: (shown) => adviceSeen.seen(runId, shown) } : {})}
                 className="text-caption"
               />
@@ -1044,7 +1070,12 @@ export function RunMessage({
                     >
                       {/* Loaded on first open and kept for the closing animation. */}
                       {key in openExecutions ? (
-                        <ExecutionTranscript session={store} executionId={id} compact />
+                        <ExecutionTranscript
+                          session={store}
+                          executionId={id}
+                          compact
+                          {...(readSkillBody ? { readSkillBody } : {})}
+                        />
                       ) : null}
                     </ThinkingStepDetails>
                   </ThinkingStep>
@@ -1089,6 +1120,7 @@ export function RunMessage({
           result={result}
           text={textOf(result)}
           projection={projection}
+          criteria={criteria}
           bodyMetadataCurrent={bodyMetadataCurrent}
           readEnded={bodyCheckFailed || resultError}
           label={label}
@@ -1181,6 +1213,7 @@ function ChatResult({
   result,
   text,
   projection,
+  criteria,
   label,
   sessionId,
   partial,
@@ -1193,6 +1226,7 @@ function ChatResult({
   result: ResultItem;
   text: string | undefined;
   projection: RunProjection;
+  criteria: ReturnType<typeof criteriaVersions>;
   label: (nodeId: string) => string;
   sessionId: string | null;
   partial: boolean;
@@ -1297,6 +1331,7 @@ function ChatResult({
           ) : review ? (
             <ReviewSummary
               review={review}
+              criteria={criteria}
               artifactLink={artifactLink}
               evidenceLink={(id) => (projection.artifacts[id] ? artifactLink(id) : null)}
               target={

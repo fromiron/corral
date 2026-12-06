@@ -1,12 +1,15 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { availableParallelism, homedir, hostname } from 'node:os';
+import { stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { type AcpBinding, codexReviewer } from '@corral/adapter-acp';
 import { recoverSdkWorkers } from '@corral/adapter-pi';
 import { hasOwnedProcessReservations } from '@corral/adapter-pi/processes';
 import {
   type AgentAdapter,
   AutoModelChoice,
+  CanvasRegistration,
   CaptureCheckpoint,
   type Clock,
   CommandError,
@@ -16,11 +19,10 @@ import {
   CorralDefinitionDraft,
   CreateRunRequest,
   canonicalJson,
+  type DecisionCancellation,
   DocumentCommand,
-  EffortRoutingSettings,
   type ErrorCode,
   GitDiffRequest,
-  GitOid,
   GitWriteCommand,
   HarnessBindingRef,
   HunkPlanRequest,
@@ -31,12 +33,8 @@ import {
   ImageAttachment,
   ImageAttachments,
   ImageInput,
-  LanguageDocumentChange,
-  LanguageInspect,
-  LanguageQuery,
-  LanguageScope,
-  LanguageStart,
   MeetingAdoptDecisionRequest,
+  MeetingBoardRequest,
   MeetingConfig,
   MeetingContinueRequest,
   MeetingRoundRequest,
@@ -47,13 +45,11 @@ import {
   PermissionMode,
   type PullRequestDraft,
   PullRequestDraftRequest,
+  PullRequestImagesConfig,
   QueuedMeetingMessage,
   type Receipt,
-  ResourcePath,
   RestoreCheckpoint,
   ResumeRuntimeRequest,
-  type RoutingBackend,
-  type RoutingEngine,
   type RunEvent,
   RunInput,
   RunReferences,
@@ -78,9 +74,11 @@ import {
   createAutoStarter,
   explainDefinition,
   exportRunArchive,
+  externalTurnViews,
   InProcessTransport,
   type InstallationPolicy,
   MeetingDecisionsService,
+  type MeetingNotesRequest,
   type MeetingResult,
   MeetingService,
   modelShownNames,
@@ -88,6 +86,7 @@ import {
   type ProjectResult,
   parseWorkspaceConfig,
   planRun,
+  routeAdvisorOf,
   type SaveResult,
   SessionAdvisor,
   SessionEntryAuto,
@@ -96,16 +95,14 @@ import {
   ToolRefusal,
   unreadAdvice,
   type WorkSession,
+  withRouteAdvisor,
 } from '@corral/core';
 import {
   BundleBusyError,
   bundledManifest,
-  type D1Engine,
-  d1Threads,
   type LocalAiStatus,
   type LocalIntelligence,
 } from '@corral/local-intelligence';
-import { LangGraphRunner } from '@corral/runner-langgraph';
 import {
   deleteSessionRecords,
   previewSessionDeletion,
@@ -120,16 +117,14 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import packageJson from '../package.json' with { type: 'json' };
+import { externalAgentBinder } from './acp-registry/binder.ts';
+import type { AgentProber } from './acp-registry/probe.ts';
+import { registerExternalAgents } from './acp-registry/routes.ts';
+import { AgentRegistry, type ExternalWriteCheck } from './acp-registry/service.ts';
 import { clientErrorHandler } from './client-errors.ts';
-import {
-  DecisionApis,
-  decisionApiConsent,
-  decisionApiList,
-  decisionApiModel,
-} from './decision-apis.ts';
-import { registerDebugRoutes } from './files/debug-routes.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
+import { gitText } from './files/git.ts';
 import { registerGitAdvancedRoutes } from './files/git-advanced-routes.ts';
 import { type FffModule, FffPathEngine } from './files/path-engine.ts';
 import { ReviewService } from './files/review.ts';
@@ -140,12 +135,13 @@ import { registerHarnessRoutes } from './harness/routes.ts';
 import { HarnessService } from './harness/service.ts';
 import { SkillQualityService } from './harness/skill-quality.ts';
 import { registerSkillQualityRoutes } from './harness/skill-quality-routes.ts';
-import { createHarnessVaultAdapters } from './harness/vault.ts';
+import { registerHarnessDiff } from './harness-diff/routes.ts';
+import { HarnessProposals } from './harness-diff/service.ts';
 import { ImageRefusal, ImageStore } from './images.ts';
 import { ImageProfileStore } from './images-generation/profiles.ts';
 import { ImageGenerationService } from './images-generation/service.ts';
 import { ImportInput, type InputOptions, InputRegistry } from './inputs.ts';
-import { defaultD1Engine } from './local-ai.ts';
+import { registerCanvas } from './interactive-canvas/service.ts';
 import { MeetingHandoffService, registerMeetingHandoffRoutes } from './meeting-handoffs.ts';
 import { ModelCatalogService } from './models/catalog-service.ts';
 import { EndpointModelCache } from './models/endpoint-models.ts';
@@ -162,27 +158,25 @@ import {
   userConfigDir,
 } from './models/index.ts';
 import type { TeamOperationResult } from './models/registry.ts';
-import { prepareDebugBrowser } from './preview/debug-browser.ts';
 import { registerPreviewRoutes } from './preview/routes.ts';
 import { PreviewService } from './preview/service.ts';
 import { PreviewToolsBroker } from './preview/tools.ts';
 import { PTY_INTERACTIVE_ROUTES, registerTerminalRoutes } from './processes/pty-routes.ts';
 import { registerAgentLibraryRoutes } from './projects/agent-library-routes.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
-import { materialsVaultAdapters } from './projects/vault.ts';
-import { type GhRunner, ghRunner } from './pull-requests/gh.ts';
+import { ProofBriefService } from './proof-brief/service.ts';
+import { recordedRuns } from './pull-requests/evidence.ts';
+import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.ts';
+import { PrImagesError, PullRequestImages } from './pull-requests/images.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
 import { PullRequestService } from './pull-requests/service.ts';
 import { PullRequestWatcher } from './pull-requests/watch.ts';
 import { drainRejectedBody } from './rejected-body.ts';
+import { FeatureError, missing, registerSharedConfig } from './repo-config/routes.ts';
+import { SharedConfig } from './repo-config/service.ts';
 import { onceResourceCleanup } from './resource-cleanup.ts';
-import { routingEngines } from './routing-engines.ts';
 import { RandomIdFactory, systemClock, systemTimers } from './runtime.ts';
 import { InputError } from './safe-http.ts';
-import { registerScheduleRoutes } from './schedules/routes.ts';
-import { ScheduleService } from './schedules/service.ts';
-import { ScheduleStore } from './schedules/store.ts';
-import { scheduleVaultAdapter } from './schedules/vault.ts';
 import {
   assertLoopback,
   boundaryFor,
@@ -198,19 +192,12 @@ import { createSessionQueue } from './session-queue.ts';
 import { SessionSearch } from './session-search.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
 import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
-import { openSubSession } from './sub-sessions.ts';
-import { providersVaultAdapter } from './vault/providers.ts';
-import { registerVaultRoutes } from './vault/routes.ts';
-import { VaultService } from './vault/service.ts';
-import { createSubagentsVaultAdapter } from './vault/subagents.ts';
-import { registerVoiceRoutes } from './voice/routes.ts';
+import { openSubSession, recordBranchRequest } from './sub-sessions.ts';
 import {
   configRevision,
-  currentEffortRouting,
   openWorkspaceDatabase,
   prepareWorkspace,
   readWorkspaceConfig,
-  writeEffortRouting,
   writeModelConfig,
   writeModelContextWindow,
 } from './workspace.ts';
@@ -227,19 +214,17 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral', 'worktrees');
 }
 export interface ServerOptions {
+  externalAgentProber?: AgentProber;
+  externalAgentWriteCheck?: ExternalWriteCheck;
   workspace: string;
   /** The local AI engine for meeting analysis; the server closes it on shutdown. */
   localIntelligence?: LocalIntelligence;
-  /** Decision APIs and their keys; live servers otherwise open them on their credentials. */
-  decisionApis?: DecisionApis;
-  /** Effort routing engines in place of the server's own; tests pass fakes. */
-  routingBackend?: (engine: RoutingEngine) => RoutingBackend | null;
-  /** The Local effort routing engine; a server with real models makes its own, null none. */
-  localRouting?: D1Engine | null;
+  simulatedMeetingNotes?: (request: MeetingNotesRequest) => string;
   host?: string;
   /** 0 picks a free port. */
   port?: number;
   agents: AgentAdapter;
+  acpReviewer?: Omit<AcpBinding, 'snapshot'> & { snapshotPaths: readonly string[] };
   clock?: Clock;
   ids?: IdFactory;
   timers?: Scheduler;
@@ -291,9 +276,15 @@ export interface LiveModels {
 }
 
 /** Simulated agents for mock runs, real ones for live runs (fixed per run in its snapshot). */
-function routeByMode(mock: AgentAdapter, live: AgentAdapter | null): AgentAdapter {
+function routeByMode(
+  mock: AgentAdapter,
+  live: AgentAdapter | null,
+  externalAdapter: AgentAdapter,
+  binding?: AcpBinding,
+): AgentAdapter {
   return {
     start: async (input, host) => {
+      if (input.role.externalAgentId) return externalAdapter.start(input, host);
       if (input.mode === 'mock') {
         if (input.harness) {
           if (!host.simulateHarness) throw new Error('harness simulation is unavailable');
@@ -301,6 +292,8 @@ function routeByMode(mock: AgentAdapter, live: AgentAdapter | null): AgentAdapte
         }
         return mock.start(input, host);
       }
+      if (binding && input.role.id === binding.roleId)
+        return codexReviewer(binding).start(input, host);
       if (!live) return Promise.reject(new Error('this server has no live model connection'));
       return live.start(input, host);
     },
@@ -310,6 +303,7 @@ function routeByMode(mock: AgentAdapter, live: AgentAdapter | null): AgentAdapte
 export interface CorralServer {
   closeIfIdle(backupForUpdate?: boolean): Promise<boolean>;
   desktopStorageVersion(): number;
+  desktopCanvasTarget(id: string): string | null;
   url: string;
   bootstrapUrl: string;
   policy: InstallationPolicy;
@@ -467,10 +461,16 @@ const fail = (
   code: ErrorCode,
   message: string,
   owner?: CommandError['owner'],
+  reason?: string,
 ) =>
-  reply
-    .code(STATUS[code])
-    .send({ error: { code, message, ...(owner ? { owner } : {}) } satisfies CommandError });
+  reply.code(STATUS[code]).send({
+    error: {
+      code,
+      message,
+      ...(owner ? { owner } : {}),
+      ...(reason ? { reason } : {}),
+    } satisfies CommandError,
+  });
 
 const receiptStatus = (receipt: Receipt) => {
   if (receipt.error) return STATUS[receipt.error.code];
@@ -586,38 +586,26 @@ async function createCorralServer(
           }),
         }
       : {}),
-    debugPreview: async (sessionId, leaseId, target, open) => {
-      const current = () =>
-        canonicalJson(files.workspaceTarget(sessionId)) === canonicalJson(target);
-      const lease = previews.list(sessionId).find((item) => item.leaseId === leaseId);
-      if (!current() || !lease || lease.runId || lease.state !== 'ready')
-        throw new WorkspaceError('REVISION_CONFLICT', 'the managed preview target changed');
-      const privateTarget = await previews.desktopTarget(sessionId, leaseId);
-      if (!privateTarget || !current())
-        throw new WorkspaceError('TARGET_NOT_FOUND', 'the managed preview is unavailable');
-      return {
-        url: privateTarget.url,
-        ...(open
-          ? {
-              prepare: (endpoint: string) =>
-                prepareDebugBrowser(endpoint, privateTarget, async () => {
-                  if (!current()) return false;
-                  const live = await previews.desktopTarget(sessionId, leaseId);
-                  return (
-                    current() &&
-                    live?.url === privateTarget.url &&
-                    live.origin === privateTarget.origin
-                  );
-                }),
-            }
-          : {}),
-      };
-    },
   });
   // Startup has already confirmed termination of recovered SDK workers above. Only leases
   // without unresolved file, command, or checkpoint effects may now be released.
-  files.confirmWorkerRecovery();
+  const now = () => clock.nowIso();
+  const newFeatureId = () => ids.next('artifact');
+  const externalAgents = new AgentRegistry(
+    db,
+    newFeatureId,
+    now,
+    options.externalAgentProber,
+    options.externalAgentWriteCheck,
+  );
+  const external = externalAgentBinder(
+    externalAgents,
+    files,
+    join(workspace.root, '.corral', 'acp'),
+  );
+  files.confirmWorkerRecovery(external.protectedRuns());
   resources.defer(() => files.dispose());
+  await files.recoverRetiredLanguageProcesses();
 
   const previews: PreviewService = new PreviewService({
     readSnapshot: (_sessionId, runId, path) => files.readPreviewSnapshot(runId, path),
@@ -640,10 +628,6 @@ async function createCorralServer(
     },
   });
   resources.defer(() => previews.dispose());
-  const removeDebugPreviewListener = previews.onStop((leaseId) => files.stopDebugPreview(leaseId));
-  resources.defer(() => {
-    removeDebugPreviewListener();
-  });
   const previewTools = new PreviewToolsBroker(previews, {
     sessionOfRun: (runId) => files.sessionOfRun(runId),
     directory: join(workspace.root, '.corral', 'previews'),
@@ -680,36 +664,6 @@ async function createCorralServer(
     const damage = credentialsDamage(error);
     if (damage) console.warn(damage.message);
   });
-  const decisionApis =
-    options.decisionApis ??
-    (options.live
-      ? await DecisionApis.open({
-          credentials: options.live.credentials,
-          attempts: modelAttempts,
-          now: () => clock.nowIso(),
-        })
-      : undefined);
-  const localRouting =
-    options.localRouting !== undefined
-      ? (options.localRouting ?? undefined)
-      : options.live
-        ? defaultD1Engine()
-        : undefined;
-  // Manual + Local readies the engine ahead of the first request; it never downloads.
-  const prepareLocal = () => {
-    const saved = currentEffortRouting(workspace.root);
-    if (
-      localRouting &&
-      saved.mode === 'manual' &&
-      saved.engine.kind === 'local' &&
-      localRouting.installed(saved.engine.device.kind)
-    )
-      localRouting.prepare(saved.engine.device.threads, saved.engine.device.kind);
-  };
-  if (localRouting) {
-    resources.defer(() => localRouting.close());
-    prepareLocal();
-  }
   const imageProfiles = new ImageProfileStore(db, () => registry);
   const imageGeneration = new ImageGenerationService(
     db,
@@ -721,6 +675,7 @@ async function createCorralServer(
   imageGeneration.cleanupOrphans();
   // Bound once the auto start path exists; runs cannot end before the server is ready.
   let sessionQueue: ReturnType<typeof createSessionQueue> | null = null;
+  const acpPaths = [...(options.acpReviewer?.snapshotPaths ?? [])];
   const coordinator = new Coordinator({
     onRunEnded: (runId) => {
       void sessionQueue?.onRunEnded(runId);
@@ -754,18 +709,26 @@ async function createCorralServer(
     runtimeRecovery: {
       confirm: async () => {
         await recoverSdkWorkers(workerLeaseDirectory);
-        files.confirmWorkerRecovery();
+        files.confirmWorkerRecovery(external.protectedRuns());
       },
     },
     images,
     clock,
     ids,
     timers: options.timers ?? systemTimers,
+    admitExternalRoles: external.admit,
     agents: routeByMode(
       options.agents,
       registry && options.live
         ? options.live.agents(registry, harnesses, workerLeaseDirectory)
         : null,
+      external.adapter,
+      options.acpReviewer
+        ? {
+            ...options.acpReviewer,
+            snapshot: (input) => files.reviewSnapshot(input.runId, acpPaths),
+          }
+        : undefined,
     ),
     ...(registry ? { models: registry, modelAttempts } : {}),
     store,
@@ -773,14 +736,9 @@ async function createCorralServer(
     files,
     workspaceRoots: (runId) => files.runWorkspaceRoots(runId),
     harnesses,
-    runner: new LangGraphRunner(),
     corrals,
     policy: workspace.policy,
     sessionId: backendSessionId,
-    effortRouting: {
-      settings: () => currentEffortRouting(workspace.root),
-      backend: options.routingBackend ?? routingEngines({ decisionApis, local: localRouting }),
-    },
   });
   registry?.configureRequests({
     store: modelAttempts,
@@ -791,6 +749,7 @@ async function createCorralServer(
   });
   // meeting rounds start each answer as its own Run through the same Coordinator.
   const meetings = new MeetingService({
+    meetingReadsAllowed: (id) => files.meetingReadsAllowed(id),
     ...(local
       ? {
           selectParticipants: (input: import('@corral/contracts').MeetingSelectionInput) =>
@@ -803,6 +762,32 @@ async function createCorralServer(
       const shown = registry?.shownModel(profileId);
       return shown ? modelShownNames(shown) : [];
     },
+    ...(registry || options.simulatedMeetingNotes
+      ? {
+          takeNotes: async (request: MeetingNotesRequest, cancellation: DecisionCancellation) => {
+            if (request.mode !== 'live') return options.simulatedMeetingNotes?.(request) ?? null;
+            if (!registry) return null;
+            const stop = new AbortController();
+            const off = cancellation.onCancel(() => stop.abort());
+            try {
+              const answer = await registry.requestOneText(
+                {
+                  systemPrompt: request.systemPrompt,
+                  content: request.content,
+                  operationId: `meeting_notes_${request.roundId}`,
+                  profileId: request.modelProfile,
+                  exactProfile: true,
+                },
+                stop.signal,
+              );
+              if (!answer.ok) throw new Error(answer.code);
+              return answer.text;
+            } finally {
+              off();
+            }
+          },
+        }
+      : {}),
     random: Math.random,
     repository: corrals,
     transport: new InProcessTransport(coordinator),
@@ -810,6 +795,7 @@ async function createCorralServer(
     newRoundId: () => `round_${globalThis.crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`,
   });
   const meetingDecisions = new MeetingDecisionsService({
+    transport: new InProcessTransport(coordinator),
     repository: corrals,
     clock,
     newDecisionId: () => `decision_${crypto.randomUUID().replaceAll('-', '')}`,
@@ -1020,6 +1006,15 @@ async function createCorralServer(
     return null;
   };
 
+  function externalRoleRefusal(roles: readonly import('@corral/contracts').AgentRole[]) {
+    try {
+      for (const role of roles) externalAgents.admit(role, false);
+      return null;
+    } catch (e) {
+      if (e instanceof FeatureError) return e.message;
+      throw e;
+    }
+  }
   app.get('/api/v1/corrals', async () => corrals.list());
   app.post('/api/v1/corrals', async (request, reply) => {
     const body = parse(CreateCorral, request, reply);
@@ -1027,6 +1022,8 @@ async function createCorralServer(
     if (body.createId !== undefined && body.createId !== body.definition.id) {
       return fail(reply, 'SCHEMA_INVALID', 'createId does not match definition.id');
     }
+    const refusal = externalRoleRefusal(body.definition.roles);
+    if (refusal) return fail(reply, 'CAPABILITY_DENIED', refusal);
     const result = await corrals.save({ ...body, expectedDefinitionRevision: null });
     return saveReply(reply, result, true);
   });
@@ -1065,6 +1062,8 @@ async function createCorralServer(
     if (body.definition.id !== request.params.corralId) {
       return fail(reply, 'SCHEMA_INVALID', 'definition.id does not match the address');
     }
+    const refusal = externalRoleRefusal(body.definition.roles);
+    if (refusal) return fail(reply, 'CAPABILITY_DENIED', refusal);
     const result = await corrals.save({ ...body, expectedDefinitionRevision } as never);
     return saveReply(reply, result, false);
   });
@@ -1135,6 +1134,10 @@ async function createCorralServer(
       corrals.getDefinition(corralId, revision) ?? undefined;
     const compiled = compileDefinition(body.definition, { resolveTeam });
     const runnable = compiled.ok ? planRun(compiled.definition, { resolveTeam }) : null;
+    if (compiled.ok) {
+      const refusal = externalRoleRefusal(compiled.definition.roles);
+      if (refusal) return fail(reply, 'CAPABILITY_DENIED', refusal);
+    }
     return {
       diagnostics: compiled.diagnostics,
       runnable: runnable?.ok ?? false,
@@ -1183,6 +1186,42 @@ async function createCorralServer(
     }
   });
 
+  const sharedConfig = new SharedConfig(db, files.projectTools);
+  registerSharedConfig(app, sharedConfig, (id) => {
+    const row = db
+      .prepare(
+        'SELECT b.root_path FROM projects p LEFT JOIN workspace_bindings b ON b.project_id=p.id WHERE p.id=?',
+      )
+      .get(id) as { root_path: string | null } | undefined;
+    if (!row) throw missing('No such project');
+    return row.root_path;
+  });
+  registerExternalAgents(app, externalAgents);
+  registerHarnessDiff(
+    app,
+    new HarnessProposals({
+      db,
+      now,
+      id: newFeatureId,
+      corrals,
+      harness: harnesses,
+      sharedItem: (session, path) => sharedConfig.sessionItem(session, path),
+      worktree: (id) => files.copyOf(id)?.worktree ?? null,
+      assertWritable: (id) => {
+        if (!files.sessionTrusted(id))
+          throw new FeatureError(
+            403,
+            'CAPABILITY_DENIED',
+            'Trust the linked folder before writing a working copy',
+          );
+        if (files.hasUnsafeWorktreeOwner(id))
+          throw new FeatureError(409, 'REVISION_CONFLICT', 'A writer holds this working copy');
+      },
+      run: (id) => store.getRun(id),
+    }),
+    now,
+    (id) => !!db.prepare('SELECT 1 FROM work_sessions WHERE id=?').get(id),
+  );
   registerHarnessRoutes(app, harnesses, files);
   const skillQuality = new SkillQualityService({
     db,
@@ -1341,157 +1380,6 @@ async function createCorralServer(
       return bundleRefusal(reply, error);
     }
   });
-  // ── decision APIs (features/decision-apis.md) ─────────────────────
-  type DecisionApiParams = { Params: { id: string } };
-  const listDecisionApis = () => decisionApis?.list() ?? decisionApiList();
-  app.get('/api/v1/decision-apis', async () => listDecisionApis());
-  const knownApi = (id: string) => decisionApiModel(id)?.id ?? null;
-  app.put<DecisionApiParams>('/api/v1/decision-apis/:id/api-key', async (request, reply) => {
-    const id = knownApi(request.params.id);
-    if (!id) return fail(reply, 'TARGET_NOT_FOUND', 'unknown decision API');
-    if (!decisionApis)
-      return fail(reply, 'CAPABILITY_DENIED', 'decision API keys need a server with real models');
-    const parsed = z
-      .strictObject({ key: z.string().trim().min(1).max(4096) })
-      .safeParse(request.body);
-    if (!parsed.success) return fail(reply, 'SCHEMA_INVALID', 'enter an API key');
-    try {
-      await decisionApis.setKey(id, parsed.data.key);
-    } catch (error) {
-      return damagedCredentials(reply, error);
-    }
-    return decisionApis.list();
-  });
-  app.delete<DecisionApiParams>('/api/v1/decision-apis/:id/api-key', async (request, reply) => {
-    const id = knownApi(request.params.id);
-    if (!id) return fail(reply, 'TARGET_NOT_FOUND', 'unknown decision API');
-    try {
-      await decisionApis?.deleteKey(id);
-    } catch (error) {
-      return damagedCredentials(reply, error);
-    }
-    return listDecisionApis();
-  });
-
-  // ── effort routing (features/effort-routing.md) ───────────────────
-  const noLocal = {
-    model: null,
-    host: hostname(),
-    supported: false,
-    reason: 'the Local engine is not available on this server',
-    install: 'absent',
-    runtime: 'stopped',
-    downloadBytes: null,
-    installedBytes: null,
-    progress: null,
-    error: null,
-    device: { requested: 'cpu', active: null },
-    devices: [],
-    threads: null,
-    defaultThreads: d1Threads(availableParallelism()),
-  } as const;
-  const effortRoutingView = () => ({
-    settings: currentEffortRouting(workspace.root),
-    revision: configRevision(workspace.root),
-    local: localRouting?.status() ?? noLocal,
-    // No decision API has been checked against its provider yet.
-    apis: listDecisionApis().map((api) => ({
-      id: api.id,
-      keyConfigured: api.keyConfigured,
-      noticeRevision: decisionApiConsent(api.id),
-      verified: false,
-    })),
-  });
-  const routingDenied = (reply: FastifyReply) =>
-    fail(reply, 'CAPABILITY_DENIED', 'effort routing needs a server with real models');
-  app.get('/api/v1/effort-routing', async (_request, reply) =>
-    options.live ? effortRoutingView() : routingDenied(reply),
-  );
-  app.put('/api/v1/effort-routing', async (request, reply) => {
-    if (!options.live) return routingDenied(reply);
-    const parsed = z
-      .strictObject({ settings: EffortRoutingSettings, revision: z.string().min(1) })
-      .safeParse(request.body);
-    if (!parsed.success)
-      return fail(reply, 'SCHEMA_INVALID', 'the effort routing setting is invalid');
-    const { settings, revision } = parsed.data;
-    const engine = settings.mode === 'manual' ? settings.engine : null;
-    if (engine?.kind === 'api') {
-      const api = listDecisionApis().find((a) => a.id === engine.id);
-      if (!api?.keyConfigured)
-        return fail(reply, 'SCHEMA_INVALID', 'connect this decision API before choosing it');
-      if (engine.consentRevision !== decisionApiConsent(engine.id))
-        return fail(reply, 'SCHEMA_INVALID', 'agree to the current notice for this decision API');
-    }
-    if (engine?.kind === 'local' && !localRouting?.supports(engine.device.kind))
-      return fail(reply, 'SCHEMA_INVALID', 'the Local engine is not available on this computer');
-    const written = writeEffortRouting(workspace.root, settings, revision);
-    if (!written.ok)
-      return fail(
-        reply,
-        written.conflict ? 'REVISION_CONFLICT' : 'SCHEMA_INVALID',
-        written.errors.join('; '),
-      );
-    workspace.config = readWorkspaceConfig(workspace.root).config;
-    workspace.configRevision = written.revision;
-    // Saving never downloads; leaving Local ends the child Corral started.
-    if (engine?.kind === 'local') localRouting?.prepare(engine.device.threads, engine.device.kind);
-    else await localRouting?.stop();
-    return effortRoutingView();
-  });
-  app.post('/api/v1/effort-routing/local/install', async (request, reply) => {
-    if (!options.live) return routingDenied(reply);
-    if (!localRouting?.status().supported)
-      return fail(reply, 'CAPABILITY_DENIED', 'the Local engine is not available on this computer');
-    const parsed = z
-      .strictObject({ device: z.enum(['cpu', 'vulkan', 'cuda']).optional() })
-      .safeParse(request.body ?? {});
-    if (!parsed.success)
-      return fail(reply, 'SCHEMA_INVALID', 'the Local runtime is not available on this computer');
-    const device = parsed.data.device ?? 'cpu';
-    if (!localRouting.supports(device))
-      return fail(reply, 'SCHEMA_INVALID', 'the Local runtime is not available on this computer');
-    localRouting.install(device);
-    void localRouting.installing()?.then(() => {
-      const saved = currentEffortRouting(workspace.root);
-      if (
-        saved.mode === 'manual' &&
-        saved.engine.kind === 'local' &&
-        saved.engine.device.kind === device
-      )
-        prepareLocal();
-    });
-    return reply.code(202).send(effortRoutingView());
-  });
-  app.delete('/api/v1/effort-routing/local/install', async (_request, reply) => {
-    if (!options.live) return routingDenied(reply);
-    await localRouting?.cancelInstall();
-    return effortRoutingView();
-  });
-  app.delete('/api/v1/effort-routing/local', async (_request, reply) => {
-    if (!options.live) return routingDenied(reply);
-    if (!localRouting?.status().supported)
-      return fail(reply, 'CAPABILITY_DENIED', 'the Local engine is not available on this computer');
-    try {
-      await localRouting.remove();
-    } catch (error) {
-      return bundleRefusal(reply, error);
-    }
-    return effortRoutingView();
-  });
-  app.post('/api/v1/effort-routing/local/start', async (_request, reply) => {
-    if (!options.live) return routingDenied(reply);
-    const saved = currentEffortRouting(workspace.root);
-    if (
-      saved.mode !== 'manual' ||
-      saved.engine.kind !== 'local' ||
-      !localRouting?.installed(saved.engine.device.kind)
-    )
-      return fail(reply, 'SCHEMA_INVALID', 'save Manual with the installed Local engine first');
-    localRouting.prepare(saved.engine.device.threads, saved.engine.device.kind);
-    return reply.code(202).send(effortRoutingView());
-  });
-
   // ── model settings ────────────────────────────────────────────────
   // Providers and models to choose from; never credentials or sign-in status.
   app.get('/api/v1/model-catalog', async () => registry?.catalog() ?? []);
@@ -1635,13 +1523,7 @@ async function createCorralServer(
     catalog: modelCatalog,
   });
   registerPreviewRoutes(app, previews, previewTools);
-  const projectServices = registerProjectRoutes(app, { root: workspace.root, repository: corrals });
-  registerVoiceRoutes(app, {
-    registry,
-    usageStore: modelAttempts,
-    hasSession: async (id) => Boolean(await corrals.getSession(id)),
-    hasRun: async (sessionId, runId) => files.sessionOfRun(runId) === sessionId,
-  });
+  registerProjectRoutes(app, { root: workspace.root, repository: corrals });
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/processes',
     async (request, reply) => {
@@ -1680,15 +1562,82 @@ async function createCorralServer(
 
   // A team proposal's admission record and its single in-flight request, by operation id.
   const teamOperations = new Map<string, Promise<unknown>>();
+  const proofDirectory = join(workspace.root, '.corral', 'proof-brief');
+  const proofBriefs = new ProofBriefService({
+    db,
+    files,
+    store,
+    clock,
+    timers: options.timers ?? systemTimers,
+    directory: proofDirectory,
+  });
   const pullRequestData = join(workspace.root, '.corral', 'pull-requests');
   mkdirSync(pullRequestData, { recursive: true, mode: 0o700 });
   let pullRequestWatch: PullRequestWatcher | null = null;
+  const gh = options.gh ?? ghRunner({ cwd: pullRequestData });
+  const prImages = new PullRequestImages({
+    db,
+    gh,
+    now,
+    project: async (projectId) => {
+      const binding = db
+        .prepare('SELECT trusted,root_path FROM workspace_bindings WHERE project_id=?')
+        .get(projectId) as { trusted: number; root_path: string } | undefined;
+      if (!binding) return null;
+      const url = await gitText(binding.root_path, ['config', '--get', 'remote.origin.url']).catch(
+        () => '',
+      );
+      const origin = parseGitHubRemote(url);
+      return {
+        trusted: binding.trusted === 1,
+        originRepository: origin ? origin.owner + '/' + origin.name : null,
+      };
+    },
+  });
   const pullRequests = new PullRequestService({
+    images: prImages,
+    projectOf: async (sessionId) => (await corrals.getSession(sessionId))?.projectId ?? null,
+    image: (sessionId, id) => proofBriefs.image(sessionId, id),
+    imageSize: async (sessionId, id) => {
+      if (!/^capture_[a-f0-9-]{36}$/.test(id))
+        throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
+      const directory = createHash('sha256').update(sessionId).digest('hex');
+      const file = await stat(join(proofDirectory, 'images', directory, id + '.png')).catch(
+        () => null,
+      );
+      if (!file?.isFile()) throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
+      return file.size;
+    },
     observe: (sessionId, context, prs, source) =>
       pullRequestWatch?.observe(sessionId, context, prs, source),
     copyOf: (sessionId) => files.copyOf(sessionId),
-    gh: options.gh ?? ghRunner({ cwd: pullRequestData }),
+    gh,
     dataDir: pullRequestData,
+    evidence: async (sessionId) => {
+      const session = await corrals.getSession(sessionId);
+      const handoff = meetingHandoffs
+        .list(sessionId)
+        .find((receipt) => receipt.targetSessionId === sessionId && receipt.state === 'started');
+      const source = handoff ? await corrals.getSession(handoff.sourceSessionId) : null;
+      const content = source?.meeting?.decisions?.find(
+        (version) => version.versionId === handoff?.decisionVersionId,
+      )?.content;
+      return {
+        registered: (session
+          ? (files.projectTools.latest(session.projectId)?.checks ?? [])
+          : []
+        ).map((check) => ({ id: check.id, name: check.name })),
+        proof: session ? await proofBriefs.view(sessionId, session.projectId) : null,
+        runsNewestFirst: recordedRuns(files.verifications(sessionId, null)),
+        decision: content
+          ? {
+              goal: content.goal,
+              acceptanceCriteria: content.acceptanceCriteria,
+              rejectedAlternatives: content.rejectedAlternatives,
+            }
+          : null,
+      };
+    },
     draft: async (input, context) => {
       const current = registry;
       if (!current) return null;
@@ -1808,9 +1757,10 @@ async function createCorralServer(
         limit: z.coerce.number().int().min(1).max(100).optional(),
       })
       .safeParse(request.query);
-    return query.success
-      ? modelAttempts.page(query.data)
-      : fail(reply, 'SCHEMA_INVALID', 'invalid request history query');
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid request history query');
+    const page = modelAttempts.page(query.data);
+    const projection = query.data.runId ? store.getRun(query.data.runId)?.projection : null;
+    return projection ? { ...page, externalTurns: externalTurnViews(projection.usage) } : page;
   });
   app.get<{ Params: { commandId: string } }>(
     '/api/v1/start-commands/:commandId',
@@ -1827,6 +1777,15 @@ async function createCorralServer(
       };
     },
   );
+  const flowHarness = (sessionId: string | undefined, mode: 'mock' | 'live' | undefined) => ({
+    sessionHarness:
+      mode === 'live' &&
+      sessionId &&
+      files.sessionFiles(sessionId).mode !== 'none' &&
+      files.sessionTrusted(sessionId)
+        ? harnesses.sessionDefault()
+        : null,
+  });
   app.post('/api/v1/runs', async (request, reply) => {
     const parsed = CreateRunRequest.safeParse(request.body);
     if (!parsed.success) {
@@ -1844,6 +1803,9 @@ async function createCorralServer(
           message: 'Meeting start commands belong to the meeting service.',
         }),
       });
+    const forkFrom = parsed.data.forkFrom;
+    if (forkFrom && 'files' in forkFrom && !coordinator.hasStartCommand(parsed.data.commandId))
+      return startStepStartFork(parsed.data, forkFrom, reply);
     const resend = coordinator.hasStartCommand(parsed.data.commandId);
     // a run joins a session of its Corral's project only.
     if (parsed.data.sessionId && !resend) {
@@ -1876,14 +1838,126 @@ async function createCorralServer(
           owner: setup,
         }),
       });
-    const startTree =
-      parsed.data.sessionId && !resend ? await files.currentTree(parsed.data.sessionId) : null;
-    const result = coordinator.startRun(parsed.data);
-    if (result.runId && startTree && parsed.data.sessionId)
-      await trackRunFiles(result.runId, parsed.data.sessionId, startTree);
+    const result = coordinator.startRun(
+      parsed.data,
+      undefined,
+      undefined,
+      flowHarness(parsed.data.sessionId, parsed.data.mode),
+    );
+    if (result.runId && !resend && parsed.data.sessionId)
+      await trackRunFiles(result.runId, parsed.data.sessionId);
     const status = result.receipt.error ? STATUS[result.receipt.error.code] : resend ? 200 : 201;
     return reply.code(status).send(result);
   });
+  app.post('/api/v1/runs/fork/preview', async (request, reply) => {
+    const body = parse(CreateRunRequest, request, reply);
+    if (!body) return reply;
+    const checked = await checkStepStartFork(body);
+    return 'error' in checked ? { eligible: false, error: checked.error } : { eligible: true };
+  });
+
+  async function checkStepStartFork(body: CreateRunRequest) {
+    const originId = body.sessionId;
+    const origin = originId ? await corrals.getSession(originId) : null;
+    const corral = await corrals.get(body.corralId);
+    if (!originId || !origin || origin.meeting || (corral && corral.projectId !== origin.projectId))
+      return {
+        error: {
+          code: 'TARGET_NOT_FOUND',
+          message: 'no such session in this project',
+        } satisfies CommandError,
+      };
+    const checked = coordinator.stepStartFork(body);
+    if ('error' in checked) return { error: checked.error };
+    if (!(await files.stepStartResolves(originId, checked.files)))
+      return {
+        error: {
+          code: 'TARGET_NOT_FOUND',
+          forkReason: 'files_unavailable',
+          message: 'the files from when the step started are no longer kept',
+        } satisfies CommandError,
+      };
+    return { files: checked.files, originId };
+  }
+  async function startStepStartFork(
+    body: CreateRunRequest,
+    fork: { runId: string; nodeId: string; title: string; round?: number },
+    reply: FastifyReply,
+  ) {
+    const checked = await checkStepStartFork(body);
+    if (checked.error)
+      return reply
+        .code(STATUS[checked.error.code])
+        .send({ runId: null, receipt: refusedStart(body, checked.error) });
+    const { originId } = checked;
+    let sessionId: string;
+    try {
+      ({ sessionId } = await openSubSession(
+        db,
+        clock,
+        files,
+        originId,
+        { commandId: `fork:${body.commandId}`, title: fork.title },
+        {
+          runId: fork.runId,
+          files: checked.files,
+          start: createHash('sha256').update(canonicalJson(body)).digest('hex'),
+        },
+      ));
+    } catch (error) {
+      return workspaceFail(reply, error);
+    }
+    const setup = files.setupHolder(sessionId);
+    if (setup)
+      return reply.code(409).send({
+        runId: null,
+        sessionId,
+        receipt: refusedStart(body, {
+          code: 'RUN_ALREADY_ACTIVE',
+          message: 'this working copy is being set up',
+          owner: setup,
+        }),
+      });
+    const startTree = await files.currentTree(sessionId);
+    if (!coordinator.hasStartCommand(body.commandId) && startTree !== checked.files.tree)
+      return reply.code(409).send({
+        runId: null,
+        sessionId,
+        receipt: refusedStart(body, {
+          code: 'REVISION_CONFLICT',
+          message: 'the files of the branch conversation changed after they were set from then',
+        }),
+      });
+    const result = coordinator.startRun(
+      body,
+      undefined,
+      { runId: fork.runId, nodeId: fork.nodeId, round: fork.round, sessionId },
+      flowHarness(sessionId, body.mode),
+    );
+    if (result.runId) {
+      const snapshot = coordinator.getRunSnapshot(result.runId);
+      if (snapshot?.meetingHandoff) {
+        const saved = await recordBranchRequest(
+          corrals,
+          sessionId,
+          result.runId,
+          body.commandId,
+          snapshot.definition.input.brief,
+          snapshot.meetingHandoff,
+        );
+        if (!saved.ok)
+          return fail(
+            reply,
+            'STORAGE_UNAVAILABLE',
+            'The fork started but its entry could not be saved; retry the request.',
+          );
+      }
+      if (startTree) await trackRunFiles(result.runId, sessionId, startTree);
+    }
+    return reply
+      .code(result.receipt.error ? STATUS[result.receipt.error.code] : 201)
+      .send({ ...result, sessionId });
+  }
   // A question about a result: its own one-agent run, in the asking session.
   app.post('/api/v1/runs/explain', async (request, reply) => {
     const body = parse(ExplainRequest, request, reply);
@@ -1925,7 +1999,13 @@ async function createCorralServer(
 
   // An auto session's request: one capped choice request, then one run of the chosen
   // template. A resend returns the first start; a dropped connection while choosing starts none.
-  const handoffStarts = new Map<string, AbortController>();
+  const handoffStarts = new Map<
+    string,
+    {
+      controller: AbortController;
+      meetingHandoff?: import('@corral/contracts').MeetingHandoffOrigin;
+    }
+  >();
   const activeSessionRun = (sessionId: string) =>
     coordinator
       .listRuns()
@@ -1940,8 +2020,11 @@ async function createCorralServer(
         : { mode: 'none' as const, reason: 'unlinked' as const },
     corral: (corralId) => corrals.get(corralId),
     // a session turn in a trusted folder works in the built-in work style by default.
-    sessionHarness: () => harnesses.sessionDefault(),
-    startRun: async (request, signal, models) => {
+    sessionHarness: (request) =>
+      request.sessionId && files.sessionTrusted(request.sessionId)
+        ? harnesses.sessionDefault()
+        : null,
+    startRun: async (request, signal, models, options) => {
       // Choosing can take 30 seconds; edits before the run belong to its starting tree.
       const startTree = request.sessionId ? await files.currentTree(request.sessionId) : null;
       if (signal?.aborted) throw new Error('the auto request was cancelled before a run started');
@@ -1961,29 +2044,38 @@ async function createCorralServer(
       const workspace = request.sessionId
         ? files.sessionFiles(request.sessionId)
         : { mode: 'none' as const, reason: 'unlinked' as const };
+      const outrider = route ? routeAdvisorOf(request.definition) : null;
+      const rebuilt = route
+        ? autoDefinition({
+            id: request.definition.id,
+            template: route.template,
+            brief: request.definition.input.brief,
+            criteria: request.definition.input.criteria,
+            taskScope: request.definition.input.taskScope,
+            verificationScope: request.definition.input.verificationScope,
+            choice: {
+              modelProfile: route.modelProfile,
+              ...(route.reasoning ? { reasoning: route.reasoning } : {}),
+            },
+            fileTools: workspace.mode !== 'none',
+            workspace,
+            ...(route.harness ? { harness: route.harness, commandTools: true } : {}),
+            ...(route.reasoningChoice ? { routeLevel: route.reasoningChoice.level } : {}),
+          })
+        : null;
       const result = coordinator.startRun(
-        route
+        rebuilt
           ? {
               ...request,
-              definition: autoDefinition({
-                id: request.definition.id,
-                template: route.template,
-                brief: request.definition.input.brief,
-                criteria: request.definition.input.criteria,
-                taskScope: request.definition.input.taskScope,
-                verificationScope: request.definition.input.verificationScope,
-                choice: {
-                  modelProfile: route.modelProfile,
-                  ...(route.reasoning ? { reasoning: route.reasoning } : {}),
-                },
-                fileTools: workspace.mode !== 'none',
-                workspace,
-                ...(route.harness ? { harness: route.harness, commandTools: true } : {}),
-                ...(route.reasoningChoice ? { routeLevel: route.reasoningChoice.level } : {}),
-              }),
+              definition: outrider ? withRouteAdvisor(rebuilt, outrider) : rebuilt,
             }
           : request,
         models,
+        undefined,
+        {
+          ...(options?.flow ? flowHarness(request.sessionId, request.mode) : {}),
+          meetingHandoff: handoffStarts.get(request.commandId)?.meetingHandoff,
+        },
       );
       if (result.runId && startTree && request.sessionId)
         await trackRunFiles(result.runId, request.sessionId, startTree);
@@ -2048,24 +2140,31 @@ async function createCorralServer(
       : null;
   };
   const meetingHandoffs = new MeetingHandoffService(db, corrals, {
+    registeredScenarioIds: (projectId) =>
+      (files.projectTools.latest(projectId)?.visualScenarios ?? []).map((s) => s.scenarioId),
     clock,
     activeRun: activeSessionRun,
     previous: recordedAuto,
     start: async (input) => {
       const controller = new AbortController();
-      handoffStarts.set(input.commandId, controller);
+      handoffStarts.set(input.commandId, { controller, meetingHandoff: input.meetingHandoff });
       try {
-        if (input.execution.kind === 'auto')
+        if (input.execution.kind === 'auto' && !input.definition)
           return await autoStarter.start(
             {
               commandId: input.commandId,
               sessionId: input.sessionId,
               brief: input.brief,
               criteria: input.criteria,
+              ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
               mode: input.mode,
               choice: input.execution.choice,
             },
-            { fileTools: false, signal: controller.signal },
+            {
+              fileTools: false,
+              signal: controller.signal,
+              ...(input.execution.advisor ? { routeAdvisor: input.execution.advisor } : {}),
+            },
           );
         const startTree = await files.currentTree(input.sessionId);
         if (controller.signal.aborted)
@@ -2079,27 +2178,34 @@ async function createCorralServer(
             }),
           };
         if (!input.definition) throw new Error('The pinned Corral definition is missing.');
-        const result = coordinator.startRun({
-          schemaVersion: SCHEMA_VERSION,
-          commandId: input.commandId,
-          sessionId: input.sessionId,
-          mode: input.mode,
-          definition: {
-            ...input.definition,
-            input: { ...input.definition.input, brief: input.brief, criteria: input.criteria },
+        const result = coordinator.startRun(
+          {
+            schemaVersion: SCHEMA_VERSION,
+            commandId: input.commandId,
+            sessionId: input.sessionId,
+            mode: input.mode,
+            ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
+            ...(input.breakpoints ? { breakpoints: input.breakpoints } : {}),
+            definition: {
+              ...input.definition,
+              input: { ...input.definition.input, brief: input.brief, criteria: input.criteria },
+            },
           },
-        });
+          undefined,
+          undefined,
+          { ...flowHarness(input.sessionId, input.mode), meetingHandoff: input.meetingHandoff },
+        );
         if (result.runId && startTree)
           await trackRunFiles(result.runId, input.sessionId, startTree);
         return result;
       } finally {
-        if (handoffStarts.get(input.commandId) === controller)
+        if (handoffStarts.get(input.commandId)?.controller === controller)
           handoffStarts.delete(input.commandId);
       }
     },
     cancelStart: async (commandId, sessionId) => {
       const result = coordinator.cancelAutoStart(commandId, sessionId);
-      handoffStarts.get(commandId)?.abort();
+      handoffStarts.get(commandId)?.controller.abort();
       if (result.receipt.error) throw new Error(result.receipt.error.message);
       if (
         result.runId &&
@@ -2129,71 +2235,8 @@ async function createCorralServer(
   });
   registerMeetingHandoffRoutes(app, meetingHandoffs);
   resources.defer(() => {
-    for (const controller of handoffStarts.values()) controller.abort();
+    for (const { controller } of handoffStarts.values()) controller.abort();
   });
-  const schedules = new ScheduleService(new ScheduleStore(db), {
-    now: () => clock.nowIso(),
-    id: () => `schedule_${crypto.randomUUID().replaceAll('-', '')}`,
-    repository: corrals,
-    // a scheduled request is admitted like a typed one: with the session's current criteria.
-    // It runs without the session's advisor (features/advisor.md, 두는 곳 › 대화).
-    start: async (request, signal) => {
-      const sessionCriteria = request.sessionId
-        ? (await corrals.getSession(request.sessionId))?.criteria
-        : undefined;
-      return autoStarter.start(request, {
-        fileTools: false,
-        signal,
-        ...(sessionCriteria?.length ? { sessionCriteria } : {}),
-      });
-    },
-    previous: recordedAuto,
-    isRunActive: (id) => {
-      const run = coordinator.listRuns().find((item) => item.runId === id);
-      return Boolean(run && !TERMINAL_RUN_STATUSES.has(run.status));
-    },
-  });
-  registerScheduleRoutes(app, schedules);
-  app.addHook('onReady', () => schedules.start());
-  resources.defer(() => schedules.stop());
-  const vaultDirectory = join(
-    mcpConfigDir,
-    'vault',
-    createHash('sha256').update(workspace.root).digest('hex'),
-  );
-  const vault = new VaultService({
-    directory: vaultDirectory,
-    adapters: (bindings) => ({
-      automation: scheduleVaultAdapter(schedules),
-      ...createHarnessVaultAdapters({
-        harness: harnesses,
-        ...(bindings.mcp?.projectId ? { projectId: bindings.mcp.projectId } : {}),
-      }),
-      ...materialsVaultAdapters(projectServices.materials, corrals),
-      ...(registry && options.live
-        ? { providers: providersVaultAdapter({ workspace, registry, live: options.live }) }
-        : {}),
-      ...(bindings.subagents?.corralId
-        ? {
-            subagents: createSubagentsVaultAdapter({
-              repository: corrals,
-              corralId: bindings.subagents.corralId,
-              profiles: async () =>
-                (registry?.profilesView() ?? []).map((profile) => ({
-                  profileId: profile.profileId,
-                  available:
-                    profile.available &&
-                    profile.method !== null &&
-                    !(profile.method === 'oauth' && profile.subscriptionSupported === false),
-                })),
-              resolveHarness: async (binding, projectId) =>
-                harnesses.preview(binding, projectId).snapshot,
-            }),
-          }
-        : {}),
-    }),
-  });
-  registerVaultRoutes(app, { vault, directory: vaultDirectory });
   type AutoRunBody = z.infer<typeof AutoRunRequest>;
   /**
    * Admits one auto request the way `POST /runs/auto` does; the server queue calls it too.
@@ -2442,8 +2485,9 @@ async function createCorralServer(
 
   // ── Work folders and file changes ───────────────────────────────────
   /** A run's start snapshot is recorded, and its end snapshot taken when it ends. */
-  async function trackRunFiles(runId: string, sessionId: string, startTree: string) {
+  async function trackRunFiles(runId: string, sessionId: string, startTree?: string) {
     const baseline = (await files.startBaseline(runId)) ?? startTree;
+    if (!baseline) return;
     await files.recordRunStart(runId, sessionId, baseline);
     const stop = coordinator.subscribe(runId, 0, (event) => {
       if (event.type === 'run.state_changed' && TERMINAL_RUN_STATUSES.has(event.payload.to)) {
@@ -2719,6 +2763,36 @@ async function createCorralServer(
     });
   }
 
+  const prImagesPath = '/api/v1/projects/:projectId/pr-images';
+  const projectExists = (id: string) => db.prepare('SELECT 1 FROM projects WHERE id=?').get(id);
+  const inspectPrImages = async (id: string) => {
+    const inspection = await prImages.inspectDestination(id);
+    return { config: inspection.config, inspection };
+  };
+  app.get<ProjectParams>(prImagesPath, async (request, reply) => {
+    const { projectId } = request.params;
+    if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+    return prImages.settings(projectId);
+  });
+  app.put<ProjectParams>(prImagesPath, async (request, reply) => {
+    const { projectId } = request.params;
+    if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+    const config = parse(PullRequestImagesConfig, request, reply);
+    if (!config) return reply;
+    try {
+      prImages.save(projectId, config);
+    } catch (error) {
+      if (error instanceof PrImagesError)
+        return fail(reply, error.code, error.message, undefined, error.reason);
+      throw error;
+    }
+    return inspectPrImages(projectId);
+  });
+  app.post<ProjectParams>(prImagesPath + '/check', async (request, reply) => {
+    const { projectId } = request.params;
+    if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+    return inspectPrImages(projectId);
+  });
   app.get<ProjectParams>('/api/v1/projects/:projectId/workspace', async (request, reply) => {
     try {
       return { binding: await files.view(request.params.projectId) };
@@ -2897,7 +2971,6 @@ async function createCorralServer(
     return fail(reply, 'STORAGE_UNAVAILABLE', 'the document operation failed');
   };
   registerFileEditRoutes(app, files, documentFail);
-  registerDebugRoutes(app, files, documentFail);
   registerDeploymentRoutes(app, files, documentFail);
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/worktree/search-contents',
@@ -2916,93 +2989,6 @@ async function createCorralServer(
         return documentFail(reply, error);
       } finally {
         reply.raw.off('close', onClose);
-      }
-    },
-  );
-  app.get<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language',
-    async (request, reply) => {
-      try {
-        return await files.languageState(request.params.sessionId);
-      } catch (error) {
-        return documentFail(reply, error);
-      }
-    },
-  );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language/inspect',
-    async (request, reply) => {
-      const input = parse(LanguageInspect, request, reply);
-      if (!input) return reply;
-      try {
-        return await files.inspectLanguage(request.params.sessionId, input);
-      } catch (error) {
-        return documentFail(reply, error);
-      }
-    },
-  );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language/start',
-    async (request, reply) => {
-      const input = parse(LanguageStart, request, reply);
-      if (!input) return reply;
-      try {
-        return await files.startLanguage(request.params.sessionId, input);
-      } catch (error) {
-        return documentFail(reply, error);
-      }
-    },
-  );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language/document',
-    { bodyLimit: 7 * 1024 * 1024 },
-    async (request, reply) => {
-      const input = parse(LanguageDocumentChange, request, reply);
-      if (!input) return reply;
-      try {
-        return await files.syncLanguage(request.params.sessionId, input);
-      } catch (error) {
-        return documentFail(reply, error);
-      }
-    },
-  );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language/query',
-    async (request, reply) => {
-      const input = parse(LanguageQuery, request, reply);
-      if (!input) return reply;
-      const dropped = new AbortController();
-      const onClose = () => {
-        if (!reply.raw.writableEnded) dropped.abort();
-      };
-      reply.raw.once('close', onClose);
-      if (reply.raw.destroyed || request.raw.aborted) dropped.abort();
-      try {
-        return await files.queryLanguage(request.params.sessionId, input, {
-          get aborted() {
-            return dropped.signal.aborted;
-          },
-          onCancel(listener) {
-            dropped.signal.addEventListener('abort', listener, { once: true });
-            return () => dropped.signal.removeEventListener('abort', listener);
-          },
-        });
-      } catch (error) {
-        return documentFail(reply, error);
-      } finally {
-        reply.raw.off('close', onClose);
-      }
-    },
-  );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/worktree/language/stop',
-    async (request, reply) => {
-      const input = parse(LanguageScope, request, reply);
-      if (!input) return reply;
-      try {
-        return await files.stopLanguage(request.params.sessionId, input);
-      } catch (error) {
-        return documentFail(reply, error);
       }
     },
   );
@@ -3206,6 +3192,57 @@ async function createCorralServer(
       return workspaceFail(reply, error);
     }
   });
+  app.get<SessionParams>('/api/v1/sessions/:sessionId/proof-brief', async (request, reply) => {
+    const session = await sessionOr404(reply, request.params.sessionId);
+    if (!session) return reply;
+    try {
+      return await proofBriefs.view(session.sessionId, session.projectId);
+    } catch (error) {
+      return workspaceFail(reply, error);
+    }
+  });
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/proof-brief/capture',
+    async (request, reply) => {
+      const body = parse(z.strictObject({ scenarioId: Identifier }), request, reply);
+      if (!body) return reply;
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      reply.raw.once('close', cancel);
+      try {
+        const launch = sharedConfig.scenarioLaunch(session.projectId, body.scenarioId);
+        if (launch && !launch.trusted)
+          return fail(reply, 'CAPABILITY_DENIED', 'Trust this scenario launch before capture');
+        return await proofBriefs.capture(
+          session.sessionId,
+          session.projectId,
+          body.scenarioId,
+          controller.signal,
+        );
+      } catch (error) {
+        return workspaceFail(reply, error);
+      } finally {
+        reply.raw.off('close', cancel);
+      }
+    },
+  );
+  app.get<{ Params: { sessionId: string; captureId: string } }>(
+    '/api/v1/sessions/:sessionId/proof-brief/captures/:captureId/image',
+    async (request, reply) => {
+      try {
+        const bytes = await proofBriefs.image(request.params.sessionId, request.params.captureId);
+        return reply
+          .type('image/png')
+          .header('cache-control', 'private, no-store')
+          .header('x-content-type-options', 'nosniff')
+          .send(bytes);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
   app.get<SessionParams>('/api/v1/sessions/:sessionId/verifications', async (request, reply) => {
     try {
       const tree = await files.currentTree(request.params.sessionId);
@@ -3585,7 +3622,9 @@ async function createCorralServer(
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;
     const opened = await pullRequests.open(session.sessionId, body);
-    return opened.ok ? { pr: opened.pr } : fail(reply, opened.code, opened.message);
+    return opened.ok
+      ? { pr: opened.pr }
+      : fail(reply, opened.code, opened.message, undefined, opened.reason);
   });
   app.get<SessionParams>('/api/v1/sessions/:sessionId/deletion', async (request, reply) => {
     const preview = previewSessionDeletion(db, request.params.sessionId);
@@ -3629,8 +3668,6 @@ async function createCorralServer(
         return workspaceFail(reply, error);
       }
     }
-    // A refused delete leaves the schedules' in-flight dispatches running.
-    const releaseDispatches = schedules.sessionDispatches(sessionId);
     const removed = deleteSessionRecords(db, sessionId, body.expectedRevision, worktreeRoot);
     if (!removed.ok) {
       if (removed.error === 'not_found') return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
@@ -3642,7 +3679,7 @@ async function createCorralServer(
         );
       return fail(reply, 'RUN_ALREADY_ACTIVE', 'a run in this session has not finished');
     }
-    releaseDispatches();
+    await proofBriefs.removeImages(sessionId);
     return reply.code(204).send();
   });
   // ── Meetings ──────────────────────────────────────────────────────
@@ -3680,6 +3717,15 @@ async function createCorralServer(
       if (!body) return reply;
       const { sessionId } = request.params;
       return meetingReply(reply, sessionId, await meetings.send(sessionId, body));
+    },
+  );
+  app.post<{ Params: { sessionId: string } }>(
+    '/api/v1/sessions/:sessionId/meeting/board',
+    async (request, reply) => {
+      const body = parse(MeetingBoardRequest, request, reply);
+      if (!body) return reply;
+      const { sessionId } = request.params;
+      return meetingReply(reply, sessionId, await meetings.board(sessionId, body));
     },
   );
   app.post<{ Params: { sessionId: string } }>(
@@ -3799,16 +3845,27 @@ async function createCorralServer(
     const sessionId = result.runId ? store.getRun(result.runId)?.sessionId : null;
     if (result.runId && sessionId) {
       if (!resend) {
-        const tree = coordinator.getRunSnapshot(result.runId)?.branchedFrom?.tree;
+        const tree =
+          coordinator.getRunSnapshot(result.runId)?.branchedFrom?.tree ??
+          (await files.currentTree(sessionId));
         if (tree) await trackRunFiles(result.runId, sessionId, tree);
       }
-      const saved = await corrals.addSessionEntry(sessionId, {
-        intent: 'next',
-        state: 'started',
-        text: 'Continue from the selected message',
-        runId: result.runId,
-        commandId: body.commandId,
-      });
+      const source = store.getRun(body.sourceRunId);
+      const asked = source?.sessionId
+        ? (await corrals.getSession(source.sessionId))?.entries.find(
+            (entry) => entry.runId === body.sourceRunId && entry.intent !== 'steer',
+          )?.text
+        : undefined;
+      const meetingHandoff = coordinator.getRunSnapshot(result.runId)?.meetingHandoff;
+      const saved = await recordBranchRequest(
+        corrals,
+        sessionId,
+        result.runId,
+        body.commandId,
+        (body.requestStart && (asked || source?.snapshot.definition.input.brief)) ||
+          'Continue from the selected message',
+        meetingHandoff,
+      );
       if (!saved.ok)
         return fail(
           reply,
@@ -3944,6 +4001,41 @@ async function createCorralServer(
         .send(stored.bytes);
     },
   );
+  const canvases = new Map<string, Awaited<ReturnType<typeof registerCanvas>>>();
+  resources.defer(async () => {
+    await Promise.all([...canvases.values()].map((canvas) => canvas.close()));
+  });
+  app.post('/api/v1/interactive-canvases', async (request, reply) => {
+    const registration = parse(CanvasRegistration, request, reply);
+    if (!registration) return reply;
+    if (canvases.size >= 32) return fail(reply, 'RESOURCE_CAPACITY', 'Canvas capacity reached');
+    const canvas = await registerCanvas(`http://127.0.0.1:${port}`, registration);
+    if (canvases.size >= 32) {
+      await canvas.close();
+      return fail(reply, 'RESOURCE_CAPACITY', 'Canvas capacity reached');
+    }
+    canvases.set(canvas.descriptor.id, canvas);
+    return canvas.descriptor;
+  });
+  app.delete<{ Params: { id: string } }>(
+    '/api/v1/interactive-canvases/:id',
+    async (request, reply) => {
+      const canvas = canvases.get(request.params.id);
+      if (canvas) {
+        canvases.delete(request.params.id);
+        await canvas.close();
+      }
+      return reply.code(204).send();
+    },
+  );
+  app.get<RunParams>('/api/v1/runs/:runId/export', async (request, reply) => {
+    if (!coordinator.getRunSnapshot(request.params.runId))
+      return fail(reply, 'TARGET_NOT_FOUND', 'no such run');
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Content-Disposition', 'attachment; filename="corral-run.json"')
+      .send(exportRunArchive(store, request.params.runId));
+  });
   app.post<RunParams>('/api/v1/runs/:runId/export', async (request, reply) => {
     const body = parse(
       z.strictObject({ privateTranscript: z.boolean().optional() }),
@@ -4175,6 +4267,7 @@ async function createCorralServer(
     bootstrapUrl: `${url}/#bootstrap=${token}`,
     policy: workspace.policy,
     coordinator,
+    desktopCanvasTarget: (id) => canvases.get(id)?.url ?? null,
     desktopPreviewTarget: (sessionId, leaseId) => previews.desktopTarget(sessionId, leaseId),
     desktopStorageVersion: () => Number(db.pragma('user_version', { simple: true })),
     async closeIfIdle(backupForUpdate = false) {
@@ -4185,8 +4278,7 @@ async function createCorralServer(
         !coordinator.admitting ||
         files.hasPendingProcesses() ||
         hasOwnedProcessReservations() ||
-        coordinator.listRuns().some((run) => !TERMINAL_RUN_STATUSES.has(run.status)) ||
-        !schedules.pauseIfIdle()
+        coordinator.listRuns().some((run) => !TERMINAL_RUN_STATUSES.has(run.status))
       )
         return false;
       // No await may separate the idle checks and the admission gate.
@@ -4216,7 +4308,6 @@ async function createCorralServer(
           );
         } catch (error) {
           restartClosing = false;
-          schedules.resumeAfterIdle();
           throw error;
         }
       }

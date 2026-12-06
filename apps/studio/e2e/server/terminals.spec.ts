@@ -36,14 +36,14 @@ async function api(page: Page, path: string, method: string, body?: unknown) {
 }
 
 // The ⋯ menu's input row is one line: a row's second line is only an unavailable row's reason,
-// and the composer's notice is what says the terminal holds the Paddock.
+// and the composer's notice is what says the terminal holds the worktree.
 async function expectInputRowAlone(page: Page) {
   await terminalScreen(page).getByRole('button', { name: 'Terminal actions', exact: true }).click();
   const menu = page.getByRole('menu');
   await expect(
     menu.getByRole('menuitem', { name: /^(Release input|Take control|Take over input)$/ }),
   ).toBeVisible();
-  await expect(menu).not.toContainText('free the Paddock');
+  await expect(menu).not.toContainText('free the worktree');
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
 }
@@ -220,7 +220,7 @@ test('terminal guidance follows observed active, uncertain and ended ownership w
   await terminalAction(page, 'Refresh terminals');
   await closeDock(page);
   const notice = page.getByTestId('terminal-writer-notice');
-  await expect(notice).toContainText('A terminal is holding this Paddock');
+  await expect(notice).toContainText('A terminal is holding this worktree');
   await notice.getByRole('link', { name: 'Open terminal controls' }).click();
   await expect(panel).toBeVisible();
   await expectInputRowAlone(page);
@@ -288,15 +288,15 @@ test('terminal ownership explains refusal and explicit stop restores sending wit
     });
     const sessionId = created.session.sessionId as string;
     await corral.open(`/sessions/${sessionId}`);
-    // No Paddock yet: the empty dock says so in one line, with the way to set one up.
+    // No worktree yet: the empty dock says so in one line, with the way to set one up.
     await openDock(page);
-    await expect(bottomDock(page)).toContainText('This conversation has no Paddock');
+    await expect(bottomDock(page)).toContainText('This conversation has no worktree');
     await expect(
-      bottomDock(page).getByRole('button', { name: 'Set up a Paddock', exact: true }),
+      bottomDock(page).getByRole('button', { name: 'Set up a worktree', exact: true }),
     ).toBeVisible();
     await openPanelTab(page, 'Changes');
-    await page.getByRole('button', { name: /Make a Paddock from/ }).click();
-    // The list is read again once the Paddock is made: the dock's body lists 터미널.
+    await page.getByRole('button', { name: /Make a worktree from/ }).click();
+    // The list is read again once the worktree is made: the dock's body lists 터미널.
     await makeTerminalFromDock(page);
     await expect(dockTab(page, 'Terminal 1')).toHaveAccessibleDescription('Running');
     const panel = terminalScreen(page);
@@ -307,7 +307,7 @@ test('terminal ownership explains refusal and explicit stop restores sending wit
     await expectInputRowAlone(page);
     await closeDock(page);
     await expect(page.getByTestId('terminal-writer-notice')).toContainText(
-      'A terminal is holding this Paddock',
+      'A terminal is holding this worktree',
     );
     await page
       .getByTestId('terminal-writer-notice')
@@ -324,7 +324,7 @@ test('terminal ownership explains refusal and explicit stop restores sending wit
       .locator('[data-chat-item]')
       .filter({ hasText: 'Summarize the fixture' })
       .getByTestId('entry-status');
-    await expect(refusal).toContainText('A terminal is holding this Paddock');
+    await expect(refusal).toContainText('A terminal is holding this worktree');
     await expect(page.getByTestId('refusal')).toHaveCount(0);
     const sidebarSession = page
       .getByTestId('app-sidebar')
@@ -333,7 +333,7 @@ test('terminal ownership explains refusal and explicit stop restores sending wit
     await expect(
       page.getByTestId('app-sidebar').getByRole('img', { name: 'Failed', exact: true }),
     ).toHaveCount(0);
-    await expect(refusal).toContainText('A terminal is holding this Paddock');
+    await expect(refusal).toContainText('A terminal is holding this worktree');
     await expect(refusal.getByText(/working copy terminal writer/)).not.toBeVisible();
     await refusal.getByRole('link', { name: 'Open terminal controls' }).click();
     await expect(panel).toBeVisible();

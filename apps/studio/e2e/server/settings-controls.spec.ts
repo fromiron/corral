@@ -34,19 +34,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(language).toBeVisible();
     expect(await controlHeight(language)).toBe(36);
 
-    await page.getByRole('link', { name: 'Settings vault', exact: true }).click();
-    const project = page.getByRole('combobox', { name: 'Choose local project', exact: true });
-    const team = page.getByRole('combobox', { name: 'Choose Corral for agents', exact: true });
-    const bindings = page.getByRole('button', { name: 'Use these bindings', exact: true });
-    await expect(bindings).toBeEnabled();
-    for (const control of [project, team, bindings]) {
-      await expect(control).toBeVisible();
-    }
-    await project.click();
-    await page.getByRole('option', { name: 'My project', exact: true }).click();
-    await bindings.click();
-    await expect(project).toContainText('My project');
-
     await page.getByRole('link', { name: 'Models', exact: true }).click();
     const panel = await openImport(page);
     const sources = panel.getByRole('tablist', { name: 'Source', exact: true });

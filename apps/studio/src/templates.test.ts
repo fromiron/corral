@@ -50,7 +50,7 @@ function memoryRepository() {
 }
 
 describe('library templates (docs/specs/features/library.md)', () => {
-  it('are the eleven the library shows, in its order', () => {
+  it('are the twelve the library shows, in its order', () => {
     expect([...WORKSPACE_TEMPLATES]).toEqual([
       'starter',
       'implement-review',
@@ -58,6 +58,7 @@ describe('library templates (docs/specs/features/library.md)', () => {
       'bug-fix',
       'refactor',
       'performance',
+      'build-and-break',
       'adversarial-review',
       'tech-decision',
       'code-investigation',
@@ -121,6 +122,7 @@ describe('library templates (docs/specs/features/library.md)', () => {
     ['bug-fix', ['fix'], ['investigate', 'fix', 'verify']],
     ['refactor', ['pin', 'reshape'], ['pin', 'reshape', 'verify']],
     ['performance', ['improve'], ['baseline', 'improve', 'measure']],
+    ['build-and-break', ['build'], ['build', 'break']],
     ['adversarial-review', [], ['scope', 'attack_a', 'attack_b']],
     ['tech-decision', [], []],
     ['code-investigation', [], ['scope', 'trace', 'history']],
@@ -185,6 +187,7 @@ describe('library templates (docs/specs/features/library.md)', () => {
         'refactor/pin': ['behavior-pin'],
         'refactor/reshape': ['behavior-pin'],
         'performance/improve': ['measure-first'],
+        'build-and-break/break': ['corral-browser-verification'],
       };
       for (const text of [english, korean]) {
         for (const role of templateDefinition(id, 'x', text).roles) {
@@ -263,7 +266,7 @@ describe('library templates (docs/specs/features/library.md)', () => {
     },
   );
 
-  // library.md's table of the eleven templates, as the picture on each card draws it.
+  // library.md's table of the twelve templates, as the picture on each card draws it.
   const loop = (...steps: TeamShapeStep[]): TeamShapeStep => ({ kind: 'loop', rounds: 2, steps });
   const together = (...names: string[]): TeamShapeStep => ({
     kind: 'together',
@@ -276,6 +279,10 @@ describe('library templates (docs/specs/features/library.md)', () => {
     ['bug-fix', [role('Cause investigation'), loop(role('Fix'), role('Verification'))]],
     ['refactor', [role('Behavior pin'), loop(role('Restructuring'), role('Verification'))]],
     ['performance', [role('Baseline'), loop(role('Improvement'), role('Re-measurement'))]],
+    [
+      'build-and-break',
+      [{ kind: 'loop', rounds: 3, steps: [role('Build'), role('Break'), role('Verdict')] }],
+    ],
     [
       'adversarial-review',
       [role('Scope'), together('Challenge A', 'Challenge B'), role('Verdict')],

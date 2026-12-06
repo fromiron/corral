@@ -1,11 +1,15 @@
+import { runCheckLines } from '@corral/react';
 import {
   Button,
   type ComparedRun,
   EmptyState,
+  focusRing,
   fontWeights,
   RunComparison,
+  type RunEvidence,
   ThinkingIndicator,
 } from '@corral/react/components';
+import { ChevronRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -13,19 +17,43 @@ import { useModelPrices } from '../../prices.ts';
 import { currentProject } from '../../projects.ts';
 import { compareRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
-import { runIdentity, runIdentityText } from '../../workbench/runIdentity.ts';
+import { DefinitionProposals } from '../../workbench/HarnessActions.tsx';
+import { changedInstructions, parentRunOf } from '../../workbench/harnessProposal.ts';
+import { runIdentity } from '../../workbench/runIdentity.ts';
 
+type Compared = ComparedRun & { sessionId: string | null };
 type Read =
   | { state: 'loading' }
-  | { state: 'ready'; runs: [ComparedRun, ComparedRun] }
+  | { state: 'ready'; runs: [Compared, Compared] }
   | { state: 'refused'; missing: string[]; failed: boolean };
+
+function CompareProposals({ runs }: { runs: readonly [Compared, Compared] }) {
+  const [first, second] = runs;
+  const derived =
+    parentRunOf(second.projection) === first.projection.runId
+      ? second
+      : parentRunOf(first.projection) === second.projection.runId
+        ? first
+        : null;
+  if (!derived?.sessionId) return null;
+  const original = derived === second ? first : second;
+  const definition = derived.definition ?? null;
+  return (
+    <DefinitionProposals
+      sessionId={derived.sessionId}
+      runId={derived.projection.runId}
+      roles={changedInstructions(original.definition ?? null, definition)}
+      definition={definition}
+    />
+  );
+}
 
 /** `/compare?a=&b=`: two runs side by side. Reads only; nothing is started. */
 export function ComparePage() {
   const t = useTranslations('Compare');
   const identityText = useTranslations('RunIdentity');
   const { a, b } = compareRoute.useSearch();
-  const { transport, repository } = useServices();
+  const { transport, repository, workspaces } = useServices();
   const prices = useModelPrices();
   const [read, setRead] = useState<Read>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -37,11 +65,33 @@ export function ComparePage() {
     if (incomplete) return;
     let active = true;
     const summaries = transport.listRuns().catch(() => []);
-    const load = async (runId: string): Promise<ComparedRun> => {
+    const evidence = async (
+      sessionId: string,
+      runId: string,
+      project: string | null,
+    ): Promise<RunEvidence | undefined> => {
+      if (!workspaces) return undefined;
+      const [changes, snapshots, records, binding] = await Promise.all([
+        workspaces.changes(sessionId, { kind: 'run', runId }).catch(() => null),
+        workspaces.runSnapshots(sessionId).catch(() => null),
+        workspaces.verifications(sessionId).catch(() => null),
+        project ? workspaces.binding(project).catch(() => null) : null,
+      ]);
+      const end = snapshots?.find((item) => item.runId === runId && item.phase === 'end')?.tree;
+      return {
+        changes:
+          changes && !changes.unavailable
+            ? changes.files.map(({ path, status }) => ({ path, status }))
+            : null,
+        checks: end && records ? runCheckLines(binding?.verifyCommands ?? [], records, end) : null,
+      };
+    };
+    const load = async (runId: string): Promise<Compared> => {
       const { projection } = await transport.getSnapshot(runId);
       const outputId = projection.output?.artifactVersionIds[0];
+      const released = !!outputId && projection.artifacts[outputId]?.bodyAvailable === false;
       const [output, definition, all] = await Promise.all([
-        outputId ? transport.getArtifactText(runId, outputId) : Promise.resolve(null),
+        outputId && !released ? transport.getArtifactText(runId, outputId) : Promise.resolve(null),
         transport.getRunDefinition(runId).catch(() => null),
         summaries,
       ]);
@@ -53,21 +103,39 @@ export function ComparePage() {
         sessionId: null,
         projectId: null,
       };
-      const session = summary.sessionId
-        ? await repository.getSession(summary.sessionId).catch(() => null)
-        : null;
+      const [session, left] = await Promise.all([
+        summary.sessionId ? repository.getSession(summary.sessionId).catch(() => null) : null,
+        summary.sessionId ? evidence(summary.sessionId, runId, summary.projectId) : undefined,
+      ]);
       const identity = runIdentity(summary, all, session ? [session] : [], definition);
+      const inConversation = identity.sessionName !== null;
       return {
         projection,
         output,
-        name: runIdentityText(identity, identityText('unnamed'), (number) =>
-          identityText('number', { number }),
-        ),
+        released,
+        definition,
+        evidence: left,
+        sessionId: summary.sessionId,
+        request: inConversation
+          ? session?.entries
+              .find((entry) => entry.runId === runId && entry.intent !== 'steer')
+              ?.text.trim() ||
+            definition?.input.brief.trim() ||
+            null
+          : null,
+        name: inConversation
+          ? [
+              identity.sessionName,
+              identity.number ? identityText('number', { number: identity.number }) : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : (identity.name ?? identityText('unnamed')),
       };
     };
     const outcome = (
       runId: string,
-    ): Promise<{ run: ComparedRun } | { missing: string } | { failed: true }> =>
+    ): Promise<{ run: Compared } | { missing: string } | { failed: true }> =>
       load(runId).then(
         (run) => ({ run }),
         async () => {
@@ -89,7 +157,12 @@ export function ComparePage() {
     return () => {
       active = false;
     };
-  }, [a, b, incomplete, transport, repository, identityText, attempt]);
+  }, [a, b, incomplete, transport, repository, workspaces, identityText, attempt]);
+  const sessionOf = (run: ComparedRun) =>
+    read.state === 'ready'
+      ? (read.runs.find((item) => item.projection.runId === run.projection.runId)?.sessionId ??
+        null)
+      : null;
   const chooseRuns = (
     <Link to="/projects/$projectId" params={{ projectId }} hash="runs" className="underline">
       {t('chooseRuns')}
@@ -135,7 +208,54 @@ export function ComparePage() {
           </div>
         </div>
       ) : read.state === 'ready' ? (
-        <RunComparison a={read.runs[0]} b={read.runs[1]} prices={prices} />
+        <>
+          <RunComparison
+            a={read.runs[0]}
+            b={read.runs[1]}
+            prices={prices}
+            nameAs={(run, name) => (
+              <Link
+                to="/runs/$runId"
+                params={{ runId: run.projection.runId }}
+                className="underline"
+              >
+                {name}
+              </Link>
+            )}
+            changesAction={(run) => {
+              const sessionId = sessionOf(run);
+              return sessionId ? (
+                <Link
+                  to="/sessions/$sessionId/review"
+                  params={{ sessionId }}
+                  search={{ scope: 'run', runId: run.projection.runId }}
+                  className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
+                >
+                  {t('viewChanges')}
+                  <ChevronRight aria-hidden="true" className="size-3.5" />
+                </Link>
+              ) : null;
+            }}
+            checkAs={(run, verdict, label) => {
+              const sessionId = sessionOf(run);
+              return sessionId ? (
+                <Link
+                  to="/sessions/$sessionId"
+                  params={{ sessionId }}
+                  search={{ panel: 'checks' }}
+                  aria-label={label}
+                  className={`inline-flex min-h-7 items-center gap-1 rounded-full pointer-coarse:min-h-11 ${focusRing}`}
+                >
+                  {verdict}
+                  <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                </Link>
+              ) : (
+                verdict
+              );
+            }}
+          />
+          <CompareProposals runs={read.runs} />
+        </>
       ) : (
         <ThinkingIndicator labels={{ status: t('loading'), words: [t('loading')] }} />
       )}

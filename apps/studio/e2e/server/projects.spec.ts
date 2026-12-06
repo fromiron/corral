@@ -13,7 +13,7 @@ import { expect, test } from './harness.ts';
 // Projects against the local server: saved in the
 // workspace database, so they survive reloads, and a run stays where it started.
 
-test('a run stays in the project it started in when its Corral moves', async ({ page, corral }) => {
+test('a run stays in the project it started in when its Crew moves', async ({ page, corral }) => {
   await corral.open('/projects');
   await page.getByRole('button', { name: 'New project', exact: true }).click();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Client A');
@@ -36,11 +36,11 @@ test('a run stays in the project it started in when its Corral moves', async ({ 
 
   // Move the Corral to the default project: it goes, its finished run stays.
   await openLibraryTeams(page, 'Client A');
-  const detail = await chooseTeam(page, 'Untitled Corral');
+  const detail = await chooseTeam(page, 'Untitled Crew');
   await detail.getByRole('button', { name: 'Move to…', exact: true }).click();
   await page.getByRole('menuitem', { name: 'My project', exact: true }).click();
   await expect(savedTeams(page)).toHaveCount(0);
-  await expect(page.getByText('No Corrals yet', { exact: true })).toBeVisible();
+  await expect(page.getByText('No Crews yet', { exact: true })).toBeVisible();
   await page.goto(`${corral.server.url}${projectPath}`);
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: 'Client A' })).toBeVisible();

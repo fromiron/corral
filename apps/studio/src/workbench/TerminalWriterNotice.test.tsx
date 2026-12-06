@@ -54,7 +54,7 @@ it('shows current ownership before sending, retains it after input release, and 
         </IntlProvider>,
       ),
     );
-    expect(container.textContent).toContain('A terminal is holding this Paddock');
+    expect(container.textContent).toContain('A terminal is holding this worktree');
     expect(container.querySelector('a')?.getAttribute('href')).toContain('terminal=pty');
     expect(refresh).toHaveBeenCalledWith('session');
     await act(async () =>
@@ -111,7 +111,7 @@ async function sharedNotice(state: TerminalView['state']) {
   }
 }
 
-// A host that shares the Paddock takes a request beside a terminal (workbench.md 공유 개발 모드):
+// A host that shares the worktree takes a request beside a terminal (workbench.md 공유 개발 모드):
 // a warning that a send would be refused would be wrong there.
 it('says nothing about a running terminal on a host that shares the copy', async () => {
   expect(await sharedNotice('running')).toBe('');

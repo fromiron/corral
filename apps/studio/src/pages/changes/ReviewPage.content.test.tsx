@@ -179,8 +179,8 @@ it('selects review files through the Changes tab that holds the review', async (
 });
 
 // glossary.md, "Terms with an explanation": in the Changes pane the pane's own setup view is the place
-// for the Paddock term (FilesViews), so the review draws no Paddock icon.
-it('without a Paddock, draws no Paddock icon', async () => {
+// for the worktree term (FilesViews), so the review draws no worktree icon.
+it('without a worktree, draws no worktree icon', async () => {
   const view = await mount({ noCopy: true });
   expect(view.container.querySelectorAll('[data-term-hint]')).toHaveLength(0);
 });

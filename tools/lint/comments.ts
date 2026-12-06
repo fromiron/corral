@@ -136,7 +136,6 @@ const PACKAGES = [
   'contracts',
   'core',
   'local-intelligence',
-  'runner-langgraph',
   'storage-sqlite',
   'testkit',
 ];

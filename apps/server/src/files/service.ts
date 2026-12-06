@@ -39,11 +39,6 @@ import {
   ContentSearch,
   type ContentSearchResult,
   canonicalJson,
-  type DebugBreakpoints,
-  type DebugCommand,
-  type DebugInspect,
-  type DebugQuery,
-  type DebugStart,
   type DeploymentAction,
   type DeploymentInspect,
   type DeploymentStart,
@@ -87,11 +82,6 @@ import {
   HunkPlanRequest,
   HunkRequest,
   type HunkSet,
-  type LanguageDocumentChange,
-  type LanguageInspect,
-  type LanguageQuery,
-  type LanguageScope,
-  type LanguageStart,
   type LspExecution,
   LspProposal,
   LspProposalContent,
@@ -100,6 +90,7 @@ import {
   LspReport,
   PiEditInput,
   PiWriteInput,
+  type PreviewServiceRegistration,
   ProjectToolConfig,
   type RegisteredCheck,
   type RegisteredMcpServer,
@@ -120,7 +111,6 @@ import {
 } from '@corral/contracts';
 import {
   type FileTools,
-  type RunProjection,
   rankFuzzy,
   type SessionFiles,
   type ToolCancellation,
@@ -140,7 +130,6 @@ import { commandEnvironment, listShells, resolveShellCommand } from '../processe
 import { systemTimers } from '../runtime.ts';
 import { isolatedChecksAvailable } from './check-isolation.ts';
 import { redactToolText } from './check-output.ts';
-import { type DebugOptions, DebugSessions } from './debug-sessions.ts';
 import { DeploymentTasks } from './deployment-tasks.ts';
 import { FileEditProposals } from './file-edit-proposals.ts';
 import { checkGitEnvironment, GitError, git, gitText } from './git.ts';
@@ -152,7 +141,6 @@ import {
   mergeHashlineEvidence,
   readHashline,
 } from './hashline.ts';
-import { LanguageSessions, type LanguageTransport } from './language-sessions.ts';
 import { checkLaunchFingerprint, launchFingerprint } from './launch-fingerprint.ts';
 import { removeLegacyCandidateCopies } from './legacy-candidate-copies.ts';
 import { LspRunner } from './lsp.ts';
@@ -196,6 +184,7 @@ import { WorkspaceAccessStore } from './workspace-access.ts';
 // there only through the broker below, which records what it is about to do before doing it.
 // Snapshots are git trees written from a temporary index, pinned under refs/corral/.
 
+const retiredLanguageReservations = new Map<string, HostProcessReservation>();
 const MAX_TEXT = 1024 * 1024;
 const ADVANCED_GIT_KINDS = [
   'git.stage_hunks',
@@ -221,6 +210,7 @@ export interface BindingView {
   verifyCommands: VerifyCommand[];
   setupCommand: string | null;
   setupRevision: number;
+  lastSetupMs: number | null;
   status: { branch: string | null; head: string | null; changed: number } | null;
   /** The folder is no longer where it was linked. */
   missing: boolean;
@@ -521,8 +511,6 @@ export class WorkspaceService implements FileTools {
   private readonly preparingRuns = new Map<string, Promise<void>>();
   private readonly criteria = new Map<string, ReviewRecipeRevision['criteriaFiles']>();
   private readonly lsp: Pick<LspRunner, 'query'>;
-  private readonly language: LanguageSessions;
-  private readonly debugger: DebugSessions;
   private readonly deploymentTasks: DeploymentTasks;
   private readonly setups: PaddockSetups;
   private readonly fileEdits: FileEditProposals;
@@ -578,9 +566,6 @@ export class WorkspaceService implements FileTools {
     io?: Partial<MutationIo>;
     pty?: Pick<PtyRuntimeOptions, 'spawn' | 'capture' | 'cleanup' | 'shells' | 'newGeneration'>;
     lsp?: Pick<LspRunner, 'query'>;
-    language?: LanguageTransport;
-    debug?: Pick<DebugOptions, 'transport' | 'bridge'>;
-    debugPreview?: DebugOptions['preview'];
     edit?: (request: EditTextRequest, cancellation: ToolCancellation) => Promise<EditTextResult>;
     pathEngine?: FffPathEngine;
     setup?: SetupOptions;
@@ -624,83 +609,6 @@ export class WorkspaceService implements FileTools {
     this.lsp =
       options.lsp ??
       new LspRunner({ clock: options.clock, timers: options.timers ?? systemTimers });
-    this.language = new LanguageSessions({
-      clock: this.clock,
-      timers: this.timers,
-      tools: this.projectTools,
-      operations: this.workbenchOperations,
-      transport: options.language,
-      context: (sessionId, expected) => {
-        const current = this.documentTarget(sessionId, expected);
-        return {
-          target: current.target,
-          path: current.row.worktree_path,
-          trusted: Boolean(current.binding.trusted),
-          closing: this.disposing || this.removingWorktrees.has(sessionId),
-        };
-      },
-      safePath: safeRelative,
-      plainPath: assertPlainPath,
-      read: async (root, path) => {
-        const text = decodeText(await textBytes(root, path), true);
-        if (text === null)
-          throw new ToolRefusal('CAPABILITY_DENIED', 'language documents require UTF-8 text');
-        return text;
-      },
-    });
-    this.debugger = new DebugSessions({
-      clock: this.clock,
-      timers: this.timers,
-      tools: this.projectTools,
-      operations: this.workbenchOperations,
-      ...options.debug,
-      context: (sessionId, expected) => {
-        const current = this.documentTarget(sessionId, expected);
-        return {
-          target: current.target,
-          path: current.row.worktree_path,
-          trusted: Boolean(current.binding.trusted),
-          closing: this.disposing || this.removingWorktrees.has(sessionId),
-        };
-      },
-      safePath: safeRelative,
-      plainPath: assertPlainPath,
-      read: async (root, path) => {
-        const text = decodeText(await textBytes(root, path), true);
-        if (text === null)
-          throw new ToolRefusal('CAPABILITY_DENIED', 'debug source requires UTF-8 text');
-        return text;
-      },
-      sources: async (root) => {
-        // Generated source maps can be Git-ignored. Include them without scanning dependency trees.
-        const scan = await this.folderPaths(root, '', true);
-        const paths = scan.paths.slice(0, 500);
-        const sources: Record<string, string> = {};
-        let bytes = 0;
-        let complete = !scan.truncated;
-        for (const path of paths) {
-          try {
-            const { bytes: content, size } = await boundedFile(root, path, 1024 * 1024);
-            bytes += size;
-            if (bytes > 8 * 1024 * 1024) {
-              complete = false;
-              break;
-            }
-            if (content && decodeText(content, true) !== null) sources[path] = sha256(content);
-            else if (path.endsWith('.map')) complete = false;
-          } catch {
-            if (path.endsWith('.map')) complete = false;
-          }
-        }
-        return { hashes: sources, complete };
-      },
-      task: (sessionId, operationId, target) =>
-        this.userTaskRunning(sessionId, operationId) &&
-        canonicalJson(this.workbenchOperations.get(operationId)?.target) === canonicalJson(target),
-      attest: (sessionId, operationId, port, peerPort) =>
-        this.attestCommandConnection(sessionId, operationId, port, peerPort),
-      preview: options.debugPreview,
-    });
     this.deploymentTasks = new DeploymentTasks({
       db: this.db,
       operations: this.workbenchOperations,
@@ -852,6 +760,7 @@ export class WorkspaceService implements FileTools {
       verifyCommands: this.projectTools.latest(projectId)?.checks ?? [],
       setupCommand: row.setup_command,
       setupRevision: row.setup_revision,
+      lastSetupMs: this.setups.lastDuration(row.id, row.setup_command),
       status,
       missing,
     };
@@ -958,10 +867,8 @@ export class WorkspaceService implements FileTools {
           checks: change.verifyCommands,
           lspServers: previous?.lspServers ?? [],
           ...(previous?.mcpServers ? { mcpServers: previous.mcpServers } : {}),
-          ...(previous?.debugAdapters ? { debugAdapters: previous.debugAdapters } : {}),
-          ...(previous?.debugConfigurations
-            ? { debugConfigurations: previous.debugConfigurations }
-            : {}),
+          ...(previous?.visualScenarios ? { visualScenarios: previous.visualScenarios } : {}),
+          ...(previous?.previewServices ? { previewServices: previous.previewServices } : {}),
           ...(previous?.deployments ? { deployments: previous.deployments } : {}),
         });
       }
@@ -976,10 +883,6 @@ export class WorkspaceService implements FileTools {
           row.id,
         );
     })();
-    if (!trusted || change.verifyCommands) {
-      this.language.invalidate(projectId);
-      this.debugger.invalidate(projectId);
-    }
     if (!trusted) await this.setups.revokeTrust(projectId);
     return (await this.view(projectId)) as BindingView;
   }
@@ -997,6 +900,26 @@ export class WorkspaceService implements FileTools {
     const prior = this.projectTools.latest(projectId);
     if ((prior?.revision ?? 0) !== expectedRevision)
       throw new WorkspaceError('REVISION_CONFLICT', 'project tool revision changed');
+    for (const scenario of config.visualScenarios ?? []) {
+      const previous = this.projectTools
+        .history(projectId)
+        .find((rev) => rev.visualScenarios?.some((s) => s.scenarioId === scenario.scenarioId));
+      const old = previous?.visualScenarios?.find((s) => s.scenarioId === scenario.scenarioId);
+      if (!old) continue;
+      const service = config.previewServices?.find((s) => s.id === scenario.serviceCommandId);
+      const oldService = previous?.previewServices?.find((s) => s.id === old.serviceCommandId);
+      if (
+        scenario.revision < old.revision ||
+        (scenario.revision === old.revision &&
+          (canonicalJson(old) !== canonicalJson(scenario) ||
+            canonicalJson(oldService) !== canonicalJson(service)))
+      ) {
+        throw new WorkspaceError(
+          'REVISION_CONFLICT',
+          'Update the visual scenario revision when changing its capture configuration',
+        );
+      }
+    }
     const removed = (prior?.mcpServers ?? []).filter(
       (server) => !config.mcpServers?.some((next) => next.id === server.id),
     );
@@ -1041,7 +964,7 @@ export class WorkspaceService implements FileTools {
   }
 
   configureProjectTools(projectId: string, expectedRevision: number, raw: ProjectToolConfig) {
-    const saved = this.db.transaction(() => {
+    return this.db.transaction(() => {
       const config = this.validateProjectTools(projectId, expectedRevision, raw);
       const binding = this.binding(projectId);
       if (!binding) throw new WorkspaceError('TARGET_NOT_FOUND', 'workspace binding missing');
@@ -1051,9 +974,6 @@ export class WorkspaceService implements FileTools {
         .run(JSON.stringify(saved.checks), this.clock.nowIso(), binding.id);
       return saved;
     })();
-    this.language.invalidate(projectId);
-    this.debugger.invalidate(projectId);
-    return saved;
   }
 
   mcpUsages(projectId: string, serverId: string) {
@@ -1248,7 +1168,6 @@ export class WorkspaceService implements FileTools {
     }
     const target = { projectId, kind, id: commandId, fingerprint };
     this.projectTools.setTrust(target, trusted);
-    if (kind === 'lsp' && !trusted) this.language.invalidate(projectId, commandId, fingerprint);
     return { fingerprint, trustedAt: this.projectTools.trust(target) };
   }
 
@@ -1461,8 +1380,6 @@ export class WorkspaceService implements FileTools {
     try {
       // Before the folder goes; a failed close never blocks the removal.
       this.pathEngine?.close(`copy:${sessionId}:${row.copy_generation}`);
-      await this.language.stopCopy(sessionId);
-      await this.debugger.stopCopy(sessionId);
       await this.lease(row.worktree_path, async () => {
         const path = existsSync(row.worktree_path)
           ? realpathSync.native(row.worktree_path)
@@ -1523,33 +1440,6 @@ export class WorkspaceService implements FileTools {
     return { row, binding, target };
   }
 
-  languageState(sessionId: string) {
-    return this.language.state(sessionId);
-  }
-  debugState(sessionId: string) {
-    return this.debugger.state(sessionId);
-  }
-  stopDebugPreview(leaseId: string) {
-    return this.debugger.previewStopped(leaseId);
-  }
-  inspectDebug(sessionId: string, input: DebugInspect) {
-    return this.debugger.inspect(sessionId, input);
-  }
-  startDebug(sessionId: string, input: DebugStart) {
-    return this.debugger.start(sessionId, input);
-  }
-  setDebugBreakpoints(sessionId: string, input: DebugBreakpoints) {
-    return this.debugger.breakpoints(sessionId, input);
-  }
-  queryDebug(sessionId: string, input: DebugQuery, cancellation?: ToolCancellation) {
-    return this.debugger.query(sessionId, input, cancellation);
-  }
-  commandDebug(sessionId: string, input: DebugCommand) {
-    return this.debugger.command(sessionId, input);
-  }
-  debugCommand(sessionId: string, generation: string, commandId: string) {
-    return this.debugger.commandReceipt(sessionId, generation, commandId);
-  }
   inspectDeployment(sessionId: string, input: DeploymentInspect) {
     return this.deploymentTasks.inspect(sessionId, input);
   }
@@ -1567,21 +1457,6 @@ export class WorkspaceService implements FileTools {
   }
   stopDeployment(sessionId: string, operationId: string, input: DeploymentAction) {
     return this.deploymentTasks.stop(sessionId, operationId, input);
-  }
-  inspectLanguage(sessionId: string, input: LanguageInspect) {
-    return this.language.inspect(sessionId, input);
-  }
-  startLanguage(sessionId: string, input: LanguageStart) {
-    return this.language.start(sessionId, input);
-  }
-  syncLanguage(sessionId: string, input: LanguageDocumentChange) {
-    return this.language.sync(sessionId, input);
-  }
-  queryLanguage(sessionId: string, input: LanguageQuery, cancellation?: ToolCancellation) {
-    return this.language.query(sessionId, input, cancellation);
-  }
-  stopLanguage(sessionId: string, input: LanguageScope) {
-    return this.language.stop(sessionId, input);
   }
 
   /** The session copy's current identity, as a person's effect names it. */
@@ -1926,84 +1801,62 @@ export class WorkspaceService implements FileTools {
     const requestHash = sha256(Buffer.from(canonicalJson(input)));
     const existing = this.fileEdits.forRequest(sessionId, input.requestId, requestHash);
     if (existing.length) return { proposals: existing, unavailable: [] };
-    let source: FileEditProposalContent['source'];
-    let actions: { title: string; files: FileEditProposalContent['files'] }[];
-    let unavailable: FileEditPreviewResult['unavailable'] = [];
-    if (input.kind === 'replace') {
-      const replacement = Buffer.from(input.replacement, 'utf8');
-      if (decodeText(replacement, true) !== input.replacement || replacement.length > MAX_TEXT)
-        throw new ToolRefusal('SCHEMA_INVALID', 'replacement must be bounded UTF-8 text');
-      const aborted = new AbortController();
-      const off = cancellation?.onCancel(() => aborted.abort());
-      let result: ContentSearchResult;
-      try {
-        result = await this.searchContents(
-          sessionId,
-          {
-            target: input.target,
-            queryId: input.requestId,
-            query: input.query,
-            caseSensitive: input.caseSensitive,
-          },
-          aborted.signal,
-        );
-      } finally {
-        off?.();
-      }
-      if (result.truncated)
-        throw new ToolRefusal(
-          'LIMIT_REACHED',
-          'search results are incomplete; narrow the search before replacing all matches',
-        );
-      const paths = [
-        ...new Map(result.matches.map((match) => [match.path, match.sha256])).entries(),
-      ];
-      if (paths.length > 32)
-        throw new ToolRefusal('LIMIT_REACHED', 'a proposal changes at most 32 files');
-      const matcher = new RegExp(
-        input.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-        input.caseSensitive ? 'gu' : 'giu',
+    const replacement = Buffer.from(input.replacement, 'utf8');
+    if (decodeText(replacement, true) !== input.replacement || replacement.length > MAX_TEXT)
+      throw new ToolRefusal('SCHEMA_INVALID', 'replacement must be bounded UTF-8 text');
+    const aborted = new AbortController();
+    const off = cancellation?.onCancel(() => aborted.abort());
+    let result: ContentSearchResult;
+    try {
+      result = await this.searchContents(
+        sessionId,
+        {
+          target: input.target,
+          queryId: input.requestId,
+          query: input.query,
+          caseSensitive: input.caseSensitive,
+        },
+        aborted.signal,
       );
-      const files: FileEditProposalContent['files'] = [];
-      for (const [path, beforeHash] of paths) {
-        cancelled();
-        const bytes = await textBytes(row.worktree_path, path);
-        const before = decodeText(bytes, true);
-        if (before === null || sha256(bytes) !== beforeHash)
-          throw new ToolRefusal('REVISION_CONFLICT', 'a search result changed before its preview');
-        const after = before.replaceAll(matcher, () => input.replacement);
-        if (after !== before)
-          files.push({ path, before, beforeHash, after, afterHash: sha256(Buffer.from(after)) });
-      }
-      source = {
-        kind: 'replace',
-        query: input.query,
-        caseSensitive: input.caseSensitive,
-        replacement: input.replacement,
-      };
-      actions = files.length ? [{ title: `Replace “${input.query}”`, files }] : [];
-    } else {
-      const { requestId: _requestId, ...query } = input;
-      const result = await this.language.propose(sessionId, query, cancellation);
-      source = { kind: 'language', operation: input.kind, language: result.source };
-      actions = result.actions;
-      unavailable = result.unavailable;
+    } finally {
+      off?.();
     }
-    let bytes = 0;
-    for (const action of actions) {
-      this.assertFileEditContent(action.files);
-      bytes += action.files.reduce(
-        (sum, file) => sum + Buffer.byteLength(file.before) + Buffer.byteLength(file.after),
-        0,
+    if (result.truncated)
+      throw new ToolRefusal(
+        'LIMIT_REACHED',
+        'search results are incomplete; narrow the search before replacing all matches',
       );
-      if (bytes > 8 * 1024 * 1024)
-        throw new ToolRefusal('LIMIT_REACHED', 'proposal batch exceeds text limits');
+    const paths = [...new Map(result.matches.map((match) => [match.path, match.sha256])).entries()];
+    if (paths.length > 32)
+      throw new ToolRefusal('LIMIT_REACHED', 'a proposal changes at most 32 files');
+    const matcher = new RegExp(
+      input.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+      input.caseSensitive ? 'gu' : 'giu',
+    );
+    const files: FileEditProposalContent['files'] = [];
+    for (const [path, beforeHash] of paths) {
+      cancelled();
+      const bytes = await textBytes(row.worktree_path, path);
+      const before = decodeText(bytes, true);
+      if (before === null || sha256(bytes) !== beforeHash)
+        throw new ToolRefusal('REVISION_CONFLICT', 'a search result changed before its preview');
+      const after = before.replaceAll(matcher, () => input.replacement);
+      if (after !== before)
+        files.push({ path, before, beforeHash, after, afterHash: sha256(Buffer.from(after)) });
+    }
+    const source = {
+      kind: 'replace' as const,
+      query: input.query,
+      caseSensitive: input.caseSensitive,
+      replacement: input.replacement,
+    };
+    if (files.length) {
+      this.assertFileEditContent(files);
       await this.assertEditablePaths(
         row.worktree_path,
-        action.files.map((file) => file.path),
+        files.map((file) => file.path),
       );
-      for (const file of action.files)
-        await expectFile(row.worktree_path, file.path, file.beforeHash);
+      for (const file of files) await expectFile(row.worktree_path, file.path, file.beforeHash);
     }
     this.documentTarget(sessionId, input.target);
     cancelled();
@@ -2011,23 +1864,24 @@ export class WorkspaceService implements FileTools {
       .transaction(() => {
         const concurrent = this.fileEdits.forRequest(sessionId, input.requestId, requestHash);
         if (concurrent.length) return concurrent;
-        return actions.map((action, index) =>
+        if (!files.length) return [];
+        return [
           this.fileEdits.put(
             FileEditProposalContent.parse({
-              proposalId: `edit_${sha256(Buffer.from(canonicalJson({ target: input.target, requestId: input.requestId, index }))).slice(0, 32)}`,
+              proposalId: `edit_${sha256(Buffer.from(canonicalJson({ target: input.target, requestId: input.requestId, index: 0 }))).slice(0, 32)}`,
               target: input.target,
-              title: action.title.slice(0, 400),
+              title: `Replace “${input.query}”`.slice(0, 400),
               source,
-              files: action.files,
+              files,
               createdAt: this.clock.nowIso(),
             }),
             input.requestId,
             requestHash,
           ),
-        );
+        ];
       })
       .immediate();
-    return { proposals, unavailable };
+    return { proposals, unavailable: [] };
   }
 
   fileEditProposals(sessionId: string): FileEditProposalSummary[] {
@@ -2080,6 +1934,11 @@ export class WorkspaceService implements FileTools {
       target: input.target,
       proposalHash: input.proposalHash,
     });
+    if (proposal.source.kind === 'language')
+      throw new ToolRefusal(
+        'REVISION_CONFLICT',
+        'the language session that produced this proposal has ended',
+      );
     const { row } = this.documentTarget(sessionId, input.target, true);
     return this.lease(row.worktree_path, async () => {
       this.documentTarget(sessionId, input.target, true);
@@ -2117,18 +1976,8 @@ export class WorkspaceService implements FileTools {
         );
         for (const file of proposal.files)
           await expectFile(row.worktree_path, file.path, file.beforeHash);
-        const languageGuard =
-          proposal.source.kind === 'language'
-            ? await this.language.assertRefactorSource(
-                sessionId,
-                proposal.source.language,
-                input.target,
-                proposal.files.map((file) => file.path),
-              )
-            : () => {};
         const tree = await this.snapshotTree(row.worktree_path);
         this.workspaceAccess.pin(owner, tree);
-        languageGuard();
         for (const [index, file] of proposal.files.entries()) {
           let attempted = false;
           result.outcomes[index] = { path: file.path, state: 'uncertain' };
@@ -2142,7 +1991,6 @@ export class WorkspaceService implements FileTools {
               file.after,
               () => {
                 this.documentTarget(sessionId, input.target, true);
-                languageGuard();
                 attempted = true;
               },
             );
@@ -2696,6 +2544,7 @@ export class WorkspaceService implements FileTools {
         if (
           checkpoint.pinned ||
           checkpoint.kind === 'runtime' ||
+          checkpoint.kind === 'step_start' ||
           referenced.has(checkpoint.checkpointId) ||
           Date.parse(checkpoint.createdAt) >= cutoff
         )
@@ -4568,6 +4417,14 @@ export class WorkspaceService implements FileTools {
     return { mode: 'direct' };
   }
 
+  meetingReadsAllowed(sessionId: string) {
+    return this.sessionTrusted(sessionId) && this.sessionFiles(sessionId).mode !== 'none';
+  }
+
+  sessionTrusted(sessionId: string): boolean {
+    return !!this.bindingOfSession(sessionId)?.trusted;
+  }
+
   private bindingOfSession(sessionId: string): BindingRow | null {
     const session = this.db
       .prepare('SELECT project_id FROM work_sessions WHERE id=?')
@@ -5217,6 +5074,18 @@ export class WorkspaceService implements FileTools {
       cancellation,
       approvedFingerprint,
       input.isolation,
+      () => {
+        const checked = this.checkContext(input);
+        if (
+          checked.row.copy_generation !== row.copy_generation ||
+          checked.config.revision !== plan.configRevision ||
+          canonicalJson(checked.command) !== canonicalJson(command) ||
+          (input.targetLease &&
+            (this.ownedWorktree(input.runId) !== input.targetLease ||
+              this.projectTools.latest(config.projectId)?.revision !== plan.configRevision))
+        )
+          throw new Error('check target or registration changed');
+      },
     );
     const report = await this.waitVerification(id);
     return {
@@ -5240,6 +5109,7 @@ export class WorkspaceService implements FileTools {
     parentCancellation?: ToolCancellation,
     approvedFingerprint?: string | null,
     isolation?: 'linux-bwrap',
+    revalidate?: () => void,
   ): string {
     const id = this.newVerificationId();
     this.db
@@ -5280,6 +5150,7 @@ export class WorkspaceService implements FileTools {
               command,
               isolation,
             );
+            revalidate?.();
             if (current.fingerprint !== fingerprint) throw new Error('launch fingerprint changed');
             if (
               owner.kind === 'execution' &&
@@ -5358,10 +5229,6 @@ export class WorkspaceService implements FileTools {
     const pendingGit = [...this.liveGit.values()];
     for (const operation of pendingGit) operation.cancel();
     await Promise.allSettled(pendingGit.map((operation) => operation.done));
-    const languageClosing = this.language.dispose();
-    const debugClosing = this.debugger.dispose();
-    void debugClosing.catch(() => {});
-    void languageClosing.catch(() => {});
     await this.terminals.close();
     await this.commandRuntime.close();
     await this.taskRuntime.close();
@@ -5381,15 +5248,11 @@ export class WorkspaceService implements FileTools {
       ...this.preparingRuns.values(),
       ...this.leases.values(),
     ]);
-    await languageClosing;
-    await debugClosing;
   }
 
   /** Updating the desktop must wait for file checkpoints as well as owned processes. */
   hasPendingProcesses(): boolean {
     if (
-      this.language.hasPending() ||
-      this.debugger.hasPending() ||
       this.checks.size ||
       this.pendingCommands.size ||
       this.pendingSnapshots.size ||
@@ -5566,14 +5429,53 @@ export class WorkspaceService implements FileTools {
     });
   }
 
+  resolvePreviewService(runId: string, id: string): PreviewServiceRegistration {
+    const found = this.worktreeOfRun(runId);
+    const project = found && this.bindingOfSession(found.sessionId);
+    if (!project || !this.ownedWorktree(runId))
+      throw new ToolRefusal('CAPABILITY_DENIED', 'preview service requires an owned working copy');
+    const config = this.projectTools.latest(project.project_id);
+    const registration = config?.previewServices?.find((item) => item.id === id);
+    if (!config || !registration)
+      throw new ToolRefusal('TARGET_NOT_FOUND', 'preview service is not registered');
+    const { id: serviceId, ...request } = registration;
+    return {
+      id: serviceId,
+      configRevision: config.revision,
+      request: { ...request, mode: 'service' },
+    };
+  }
+
+  runPreviewService(
+    input: CommandExecution,
+    plan: CommandPlan,
+    registration: PreviewServiceRegistration,
+    approvedFingerprint: string | null,
+    cancellation: ToolCancellation,
+  ) {
+    return this.launchCommand(input, plan, approvedFingerprint, cancellation, registration);
+  }
+
   runCommand(
+    input: CommandExecution,
+    plan: CommandPlan,
+    approvedFingerprint: string | null,
+    cancellation: ToolCancellation,
+  ) {
+    return this.launchCommand(input, plan, approvedFingerprint, cancellation);
+  }
+
+  private launchCommand(
     input: CommandExecution,
     rawPlan: CommandPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    registration?: PreviewServiceRegistration,
   ): Promise<CommandReport> {
     const plan = CommandPlan.parse(rawPlan);
-    const requestHash = sha256(Buffer.from(canonicalJson(input)));
+    const requestHash = sha256(
+      Buffer.from(canonicalJson(registration ? { input, registration } : input)),
+    );
     const saved = this.db
       .prepare('SELECT request_hash FROM command_operations WHERE id=?')
       .get(plan.operationId) as { request_hash: string } | undefined;
@@ -5601,14 +5503,26 @@ export class WorkspaceService implements FileTools {
     };
     const completion = this.lease(row.worktree_path, async () => {
       if (folderKey) this.assertFolderFree(folderKey);
+      const beforeTree = plan.tree ?? (await this.commandTree(row.worktree_path, gitSnapshot));
       const current = await this.commandPlanAt(input);
+      if (
+        registration &&
+        (canonicalJson(registration) !==
+          canonicalJson(this.resolvePreviewService(input.runId, registration.id)) ||
+          canonicalJson(input.request) !== canonicalJson(registration.request))
+      )
+        throw new ToolRefusal('REVISION_CONFLICT', 'registered service launch changed');
       if (canonicalJson(current) !== canonicalJson(plan))
         throw new ToolRefusal('REVISION_CONFLICT', 'command target or launch identity changed');
       if (approvedFingerprint !== plan.fingerprint) {
         const run = this.db
           .prepare('SELECT snapshot_json FROM runs WHERE id=?')
           .get(input.runId) as { snapshot_json: string };
-        if (approvedFingerprint !== null || JSON.parse(run.snapshot_json).permissionMode !== 'auto')
+        const mode = JSON.parse(run.snapshot_json).permissionMode;
+        if (
+          approvedFingerprint !== null ||
+          !(mode === 'auto' || (registration && mode === 'accept_checks'))
+        )
           throw new ToolRefusal('CAPABILITY_DENIED', 'command requires exact launch approval');
       }
       if (
@@ -5617,8 +5531,6 @@ export class WorkspaceService implements FileTools {
         epoch !== (this.commandEpochs.get(input.runId) ?? 0)
       )
         throw new ToolRefusal('TARGET_TERMINAL', 'command cancelled');
-      // The tree the command starts from: its plan's, or a shared copy's as it launches.
-      const beforeTree = plan.tree ?? (await this.commandTree(row.worktree_path, gitSnapshot));
       if (folderKey && folderOwner) {
         this.assertFolderFree(folderKey);
         this.workspaceAccess.acquire(folderOwner, sessionId, row.worktree_path, true, 1);
@@ -6117,6 +6029,38 @@ export class WorkspaceService implements FileTools {
     return row ? { row, sessionId } : null;
   }
 
+  trustedCheckFingerprints(selection: CheckExecution['selection']): string[] {
+    const trusted = this.db
+      .prepare(
+        "SELECT fingerprint FROM project_tool_trust WHERE project_id=? AND kind='check' AND tool_id IN (SELECT value FROM json_each(?)) AND trusted_at IS NOT NULL",
+      )
+      .all(selection.projectId, JSON.stringify(selection.checkIds)) as { fingerprint: string }[];
+    return trusted.map((item) => item.fingerprint);
+  }
+
+  ownedWorktree(runId: string): string | null {
+    const access = this.runAccess.get(runId);
+    const found = this.worktreeOfRun(runId);
+    if (
+      !found ||
+      !access ||
+      access.state !== 'active' ||
+      access.session_id !== found.sessionId ||
+      access.copy_generation !== found.row.copy_generation ||
+      access.worktree_key !== accessKey(found.row.worktree_path) ||
+      !this.bindingOfSession(found.sessionId)?.trusted
+    )
+      return null;
+    return (
+      'copy_' +
+      sha256(
+        Buffer.from(
+          canonicalJson([runId, found.sessionId, access.worktree_key, access.copy_generation]),
+        ),
+      )
+    );
+  }
+
   available(runId: string): boolean {
     const sessionId = this.sessionOfRun(runId);
     if (!sessionId) return false;
@@ -6276,9 +6220,80 @@ export class WorkspaceService implements FileTools {
     const tree = this.runAccess.get(runId)?.tree;
     const row = this.worktree(access.session_id);
     if (!tree || !row) throw new ToolRefusal('TARGET_NOT_FOUND', 'run input snapshot unavailable');
+    return this.readTreeFile(row.worktree_path, tree, path);
+  }
+
+  async reviewSnapshot(runId: string, paths?: readonly string[]) {
+    if (paths?.length === 0) return [];
+    if (paths && paths.length > 4096)
+      throw new ToolRefusal(
+        'LIMIT_REACHED',
+        `ACP snapshot requested ${paths.length} files (limit 4096 files)`,
+      );
+    const access = this.runAccess.get(runId);
+    const found = this.worktreeOfRun(runId);
+    if (!access || access.state !== 'active' || !found)
+      throw new ToolRefusal('CAPABILITY_DENIED', 'ACP requires an active snapshot owner');
+    const tree = await this.currentTreeForRun(runId, 'linux-bwrap');
+    if (!tree) throw new ToolRefusal('TARGET_NOT_FOUND', 'ACP input tree unavailable');
+    if (!paths) {
+      const { stdout } = await git(found.row.worktree_path, ['ls-tree', '-rzl', tree], {
+        maxBuffer: 5 * 1024 * 1024,
+      });
+      const entries = stdout
+        .toString('utf8')
+        .split('\0')
+        .flatMap((line) => {
+          const match = /^100(?:644|755) blob ([a-f0-9]+)\s+(\d+)\t([\s\S]+)$/.exec(line);
+          const [, oid, size, path] = match ?? [];
+          if (!oid || !path || path.split('/', 1)[0]?.toLowerCase() === '.corral') return [];
+          return [{ oid, size: Number(size), path: safeRelative(path) }];
+        });
+      const totalBytes = entries.reduce((total, entry) => total + entry.size, 0);
+      if (
+        entries.length > 4096 ||
+        entries.some((e) => e.size > 8 * 1024 * 1024) ||
+        totalBytes > 32 * 1024 * 1024
+      )
+        throw new ToolRefusal(
+          'LIMIT_REACHED',
+          `ACP snapshot contains ${entries.length} files, ${totalBytes} bytes (limits: 4096 files, 32 MiB total, 8 MiB per file)`,
+        );
+      if (!entries.length) return [];
+      const batch = await git(found.row.worktree_path, ['cat-file', '--batch'], {
+        input: Buffer.from(`${entries.map((e) => e.oid).join('\n')}\n`),
+        maxBuffer: 33 * 1024 * 1024,
+      });
+      let offset = 0;
+      return entries.map(({ oid, size, path }) => {
+        const header = Buffer.from(`${oid} blob ${size}\n`);
+        if (!batch.stdout.subarray(offset, offset + header.length).equals(header))
+          throw new ToolRefusal('REVISION_CONFLICT', 'ACP snapshot object unavailable');
+        offset += header.length;
+        const data = batch.stdout.subarray(offset, offset + size);
+        offset += size + 1;
+        return { path, data };
+      });
+    }
+    const files = [];
+    let bytes = 0;
+    for (const path of paths) {
+      const data = await this.readTreeFile(found.row.worktree_path, tree, path);
+      bytes += data.byteLength;
+      if (bytes > 32 * 1024 * 1024)
+        throw new ToolRefusal(
+          'LIMIT_REACHED',
+          `ACP snapshot read ${files.length + 1} files, ${bytes} bytes (limit 32 MiB total)`,
+        );
+      files.push({ path, data });
+    }
+    return files;
+  }
+
+  private async readTreeFile(worktree: string, tree: string, path: string) {
     const rel = safeRelative(path);
     const entries = (
-      await git(row.worktree_path, ['ls-tree', '-r', '-z', '-l', tree, '--', `:(literal)${rel}`])
+      await git(worktree, ['ls-tree', '-r', '-z', '-l', tree, '--', `:(literal)${rel}`])
     ).stdout
       .toString('utf8')
       .split('\0');
@@ -6290,7 +6305,7 @@ export class WorkspaceService implements FileTools {
     if (Number(entry[2]) > 8 * 1024 * 1024)
       throw new ToolRefusal('LIMIT_REACHED', 'preview asset exceeds 8 MiB');
     return (
-      await git(row.worktree_path, ['cat-file', 'blob', entry[1]], {
+      await git(worktree, ['cat-file', 'blob', entry[1]], {
         maxBuffer: 8 * 1024 * 1024 + 1,
       })
     ).stdout;
@@ -6302,11 +6317,53 @@ export class WorkspaceService implements FileTools {
     this.directRuns.delete(runId);
   }
 
-  /** Call only after the adapter has positively recovered every prior worker/process group. */
-  confirmWorkerRecovery(): void {
+  async recoverRetiredLanguageProcesses() {
+    for (const receipt of this.workbenchOperations.list('language')) {
+      if (receipt.state !== 'uncertain') continue;
+      const stored = receipt.result as { kind?: string; identity?: PtySessionIdentity } | null;
+      const identity = stored?.identity;
+      const key = canonicalJson([this.hostId, receipt.operationId]);
+      if (
+        stored?.kind === 'language' &&
+        identity?.owner === receipt.operationId &&
+        identity.startTicks &&
+        (await cleanupPtySession(identity, this.timers))
+      ) {
+        this.workbenchOperations.reconcile(receipt.operationId, ['language'], 'cancelled', stored);
+        retiredLanguageReservations.get(key)?.releaseConfirmed();
+        retiredLanguageReservations.delete(key);
+      } else if (!retiredLanguageReservations.has(key)) {
+        retiredLanguageReservations.set(key, restoreHostProcessGroupReservation());
+      }
+    }
+  }
+
+  reconcileUncertainWriter(runId: string, executionId: string, removeMarker: () => void) {
     this.db
+      .transaction(() => {
+        const settled = this.db
+          .prepare(
+            `SELECT 1 FROM runs, json_each(runs.projection_json, '$.executions') e
+         WHERE runs.id=? AND runs.status IN (SELECT value FROM json_each(?))
+         AND e.key=? AND json_extract(e.value,'$.status') IN ('succeeded','failed','cancelled')`,
+          )
+          .get(runId, JSON.stringify([...TERMINAL_RUN_STATUSES]), executionId);
+        if (!settled || !this.confirmWorkerRecovery([], runId))
+          throw new ToolRefusal(
+            'REVISION_CONFLICT',
+            'The ACP writer still has active or unresolved work',
+          );
+        removeMarker();
+      })
+      .immediate();
+  }
+
+  /** Call only after the adapter has positively recovered every prior worker/process group. */
+  confirmWorkerRecovery(excludedRuns: readonly string[] = [], onlyRunId: string | null = null) {
+    return this.db
       .prepare(`UPDATE workspace_access SET state='released'
       WHERE owner_kind='run' AND state='uncertain'
+        AND (? IS NULL OR owner_id=?) AND owner_id NOT IN (SELECT value FROM json_each(?))
         AND NOT EXISTS (SELECT 1 FROM command_operations c
           WHERE (c.run_id=workspace_access.owner_id OR c.id=workspace_access.owner_id)
             AND c.state IN ('running','uncertain'))
@@ -6315,7 +6372,7 @@ export class WorkspaceService implements FileTools {
         AND NOT EXISTS (SELECT 1 FROM checkpoint_restores r
           WHERE r.session_id=workspace_access.session_id
             AND json_extract(r.result_json,'$.state') IN ('applying','partial','uncertain'))`)
-      .run();
+      .run(onlyRunId, onlyRunId, JSON.stringify(excludedRuns)).changes;
   }
 
   async readPinnedRun(
@@ -6411,11 +6468,10 @@ export class WorkspaceService implements FileTools {
       : null;
   }
 
-  async branchRuntimeFiles(
+  async runStartPoint(
     sourceRunId: string,
     reference: import('@corral/contracts').RuntimeFiles,
-    sessionId: string,
-  ): Promise<string> {
+  ): Promise<{ head: string; tree: string }> {
     const source = this.worktreeOfRun(sourceRunId);
     if (!source)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'the source working copy is unavailable');
@@ -6432,31 +6488,21 @@ export class WorkspaceService implements FileTools {
       (checkpoint.target ?? 'working_copy') !== 'working_copy' ||
       (await gitText(row.worktree_path, [
         'rev-parse',
+        '--verify',
+        '--quiet',
         this.checkpointRef(source.sessionId, reference.checkpointId),
-      ])) !== reference.tree
+      ]).catch(() => null)) !== reference.tree
     )
       throw new WorkspaceError('REVISION_CONFLICT', 'the source checkpoint changed');
-    const binding = this.db
-      .prepare('SELECT project_id FROM workspace_bindings WHERE id=?')
-      .get(row.binding_id) as { project_id: string };
-    const target = this.db
-      .prepare('SELECT project_id FROM work_sessions WHERE id=?')
-      .get(sessionId) as { project_id: string } | undefined;
-    if (!target || target.project_id !== binding.project_id || sessionId === source.sessionId)
-      throw new WorkspaceError(
-        'CAPABILITY_DENIED',
-        'a branch requires a separate session in the same project',
-      );
-    return this.seedCopy(sessionId, {
-      projectId: binding.project_id,
-      head: row.base_commit,
-      tree: reference.tree,
-      checkpointId: `branch_${reference.checkpointId}`,
-      label: 'Message branch baseline',
-    });
+    return { head: row.base_commit, tree: reference.tree };
   }
 
-  async branchFromCopy(parentId: string, sessionId: string, branchTitle: string): Promise<string> {
+  async branchFromCopy(
+    parentId: string,
+    sessionId: string,
+    branchTitle: string,
+    from?: { head: string; tree: string },
+  ): Promise<string> {
     const checkpointId = `sub_${sessionId}`;
     const session = this.db
       .prepare('SELECT project_id FROM work_sessions WHERE id=?')
@@ -6471,6 +6517,7 @@ export class WorkspaceService implements FileTools {
     const started = this.subSessionStart(sessionId);
     if (started && this.worktree(sessionId)?.base_tree === started) return started;
     if (started) return this.seedCopy(sessionId, { ...seed, head: '', tree: started });
+    if (from) return this.seedCopy(sessionId, { ...seed, head: from.head, tree: from.tree });
     const parent = this.worktree(parentId);
     if (!parent)
       throw new WorkspaceError('CAPABILITY_DENIED', 'the parent session has no working copy');
@@ -6652,6 +6699,62 @@ export class WorkspaceService implements FileTools {
       if (!checkpoint.tree || !checkpoint.manifestHash) throw new Error('runtime files incomplete');
       return { checkpointId, manifestHash: checkpoint.manifestHash, tree: checkpoint.tree };
     });
+  }
+
+  async captureStepStart(
+    runId: string,
+    checkpointId: string,
+  ): Promise<import('@corral/contracts').StepStart['files']> {
+    const found = this.worktreeOfRun(runId);
+    const access = this.runAccess.get(runId);
+    if (
+      !found ||
+      access?.session_id !== found.sessionId ||
+      access.copy_generation !== found.row.copy_generation
+    )
+      return null;
+    const row = await this.checkpointTarget(found.sessionId, 'working_copy');
+    return this.lease(row.worktree_path, async () => {
+      const checkpoint = await this.checkpointAt(row, {
+        checkpointId,
+        runId,
+        label: 'Step start',
+        kind: 'step_start',
+        pinned: true,
+        ...(this.runAccess.get(runId)?.writer === 0
+          ? { tree: this.runAccess.get(runId)?.tree ?? undefined }
+          : {}),
+      });
+      if (!checkpoint.tree || !checkpoint.manifestHash) throw new Error('step files incomplete');
+      const head = await gitText(row.worktree_path, ['rev-parse', '--verify', 'HEAD^{commit}']);
+      return { checkpointId, manifestHash: checkpoint.manifestHash, tree: checkpoint.tree, head };
+    });
+  }
+
+  async stepStartResolves(
+    sessionId: string,
+    files: NonNullable<import('@corral/contracts').StepStart['files']>,
+  ): Promise<boolean> {
+    const row = this.worktree(sessionId);
+    const checkpoint = this.checkpoints(sessionId).find(
+      (item) => item.checkpointId === files.checkpointId,
+    );
+    if (
+      !row ||
+      !existsSync(row.worktree_path) ||
+      checkpoint?.kind !== 'step_start' ||
+      checkpoint.state !== 'ready' ||
+      checkpoint.tree !== files.tree ||
+      checkpoint.manifestHash !== files.manifestHash
+    )
+      return false;
+    const pinned = await gitText(row.worktree_path, [
+      'rev-parse',
+      '--verify',
+      '-q',
+      `${this.checkpointRef(sessionId, files.checkpointId)}^{tree}`,
+    ]).catch(() => '');
+    return pinned === files.tree;
   }
 
   async verifyRuntimeFiles(
@@ -7146,7 +7249,7 @@ export class WorkspaceService implements FileTools {
   }
 
   /** Non-Git folders have the same bounded picker and never follow directory symlinks. */
-  private async folderPaths(root: string, folder: string, excludeDependencies = false) {
+  private async folderPaths(root: string, folder: string) {
     const pending = [folder];
     const paths: string[] = [];
     let visited = 0;
@@ -7154,7 +7257,6 @@ export class WorkspaceService implements FileTools {
       const rel = pending.shift() as string;
       const dir = await opendir(join(root, rel));
       for await (const entry of dir) {
-        if (excludeDependencies && entry.name === 'node_modules') continue;
         if (++visited >= 2000) break;
         const path = rel ? `${rel}/${entry.name}` : entry.name;
         try {

@@ -19,10 +19,29 @@ import {
   assertRelocatableRuntime,
   assertRuntimeIdentity,
   copyCorrespondingSource,
+  macSigningOptions,
   nodeLicensePath,
   packageManagerCommand,
   runtimeTarget,
 } from '../scripts/packaging.ts';
+
+it('keeps builds without a Developer ID ad hoc and requests notarization only with all credentials', () => {
+  const apple = {
+    APPLE_ID: 'owner',
+    APPLE_TEAM_ID: 'team',
+    APPLE_APP_SPECIFIC_PASSWORD: 'fixture',
+  };
+  expect(macSigningOptions(apple)).toMatchObject({ identity: '-', notarize: false });
+  for (const key of Object.keys(apple)) {
+    const partial: NodeJS.ProcessEnv = { ...apple, CSC_LINK: 'fixture' };
+    delete partial[key];
+    expect(macSigningOptions(partial)).toMatchObject({ forceCodeSigning: true, notarize: false });
+  }
+  expect(macSigningOptions({ ...apple, CSC_LINK: 'fixture' })).toMatchObject({
+    forceCodeSigning: true,
+    notarize: true,
+  });
+});
 
 it('keeps the PTY native dependency on the server Node side', () => {
   const require = createRequire(new URL('../../server/package.json', import.meta.url));

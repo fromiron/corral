@@ -1,5 +1,8 @@
 import {
   Button,
+  ContextMenu,
+  ContextMenuPopup,
+  ContextMenuTrigger,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -291,54 +294,69 @@ export function AppearanceSettings({
               </p>
             ) : null}
             <PreviewCardGrid>
-              {personal.map((theme, index) => (
-                <PreviewCard
-                  key={theme.id}
-                  index={firstPersonal + index}
-                  value={personalPaletteId(theme.id)}
-                  label={theme.palette.name}
-                  preview={<ThemeThumbnail palette={theme.palette} base={theme.palette.base} />}
-                  action={
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <Button
-                            variant="ghost"
-                            size="icon-compact"
-                            aria-label={tt('actionsNamed', { name: theme.palette.name })}
-                          />
-                        }
-                      >
-                        <Ellipsis />
-                      </MenuTrigger>
-                      <MenuPopup align="end" className="w-44">
-                        <MenuItem
-                          onClick={() => {
-                            setImportError(null);
-                            onEdit(
-                              { kind: 'edit', id: theme.id, palette: theme.palette },
-                              { kind: 'card', id: theme.id },
-                            );
-                          }}
-                        >
-                          {tt('edit')}
-                        </MenuItem>
-                        <MenuItem onClick={() => download(theme.palette)}>{tt('export')}</MenuItem>
-                        <MenuSeparator />
-                        <MenuItem
-                          onClick={() => {
-                            afterDelete.current = null;
-                            setDeleteFailed(false);
-                            setDeleting(theme);
-                          }}
-                        >
-                          {tt('delete')}
-                        </MenuItem>
-                      </MenuPopup>
-                    </Menu>
-                  }
-                />
-              ))}
+              {personal.map((theme, index) => {
+                const items = (
+                  <>
+                    <MenuItem
+                      onClick={() => {
+                        setImportError(null);
+                        onEdit(
+                          { kind: 'edit', id: theme.id, palette: theme.palette },
+                          { kind: 'card', id: theme.id },
+                        );
+                      }}
+                    >
+                      {tt('edit')}
+                    </MenuItem>
+                    <MenuItem onClick={() => download(theme.palette)}>{tt('export')}</MenuItem>
+                    <MenuSeparator />
+                    <MenuItem
+                      onClick={() => {
+                        afterDelete.current = null;
+                        setDeleteFailed(false);
+                        setDeleting(theme);
+                      }}
+                    >
+                      {tt('delete')}
+                    </MenuItem>
+                  </>
+                );
+                return (
+                  <ContextMenu key={theme.id}>
+                    <ContextMenuTrigger
+                      render={
+                        <PreviewCard
+                          index={firstPersonal + index}
+                          value={personalPaletteId(theme.id)}
+                          label={theme.palette.name}
+                          preview={
+                            <ThemeThumbnail palette={theme.palette} base={theme.palette.base} />
+                          }
+                          action={
+                            <Menu>
+                              <MenuTrigger
+                                render={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-compact"
+                                    aria-label={tt('actionsNamed', { name: theme.palette.name })}
+                                  />
+                                }
+                              >
+                                <Ellipsis />
+                              </MenuTrigger>
+                              <MenuPopup align="end" className="w-44">
+                                {items}
+                              </MenuPopup>
+                            </Menu>
+                          }
+                        />
+                      }
+                    />
+                    <ContextMenuPopup className="w-44">{items}</ContextMenuPopup>
+                  </ContextMenu>
+                );
+              })}
               <PreviewCardButton
                 index={firstPersonal + personal.length}
                 data-theme-new

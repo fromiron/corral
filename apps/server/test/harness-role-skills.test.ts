@@ -545,8 +545,9 @@ it('a library skill revoked after a run started is left out of a later worker st
 it('library skills are marked, and a library change alone does not refuse a branch', async () => {
   db.prepare(
     `INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, entries_json)
-     VALUES ('branch_session', 'default', 'Branch', 'Branch', 0, 1, ?, ?, '[]')`,
-  ).run(new Date(0).toISOString(), new Date(0).toISOString());
+     VALUES ('branch_session', 'default', 'Branch', 'Branch', 0, 1, ?, ?, '[]'),
+            ('source_session', 'default', 'Source', 'Source', 0, 1, ?, ?, '[]')`,
+  ).run(...Array.from({ length: 4 }, () => new Date(0).toISOString()));
   const store = new InMemoryRunStore();
   const coordinator = new Coordinator({
     clock: new FakeClock(),
@@ -567,6 +568,7 @@ it('library skills are marked, and a library change alone does not refuse a bran
     commandId: 'source',
     definition,
     mode: 'mock',
+    sessionId: 'source_session',
   });
   expect(source.receipt.error).toBeUndefined();
   await ended(source.runId!);

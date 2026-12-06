@@ -168,13 +168,10 @@ describe('local AI install from the settings panel', () => {
     await li.close();
   });
 
-  it('removes only the meeting release and leaves the judge model', async () => {
+  it('removes only the meeting release folders', async () => {
     const root = tempDir();
     const bundle = testBundle();
     markInstalled(root, bundle);
-    const judge = join(root, 'd1', 'd1-test');
-    mkdirSync(judge, { recursive: true });
-    writeFileSync(join(judge, 'keep'), 'judge');
     const older = join(root, 'corral-local-ai-1');
     mkdirSync(older, { recursive: true });
     writeFileSync(
@@ -213,12 +210,10 @@ describe('local AI install from the settings panel', () => {
     expect(launcher.last().killed).toBe(true);
     expect(existsSync(bundleDir(root, bundle))).toBe(false);
     expect(existsSync(older)).toBe(false);
-    expect(existsSync(join(judge, 'keep'))).toBe(true);
     expect(existsSync(join(notes, 'keep'))).toBe(true);
 
     await li.remove();
     expect(li.status().state).toBe('missing');
-    expect(existsSync(join(judge, 'keep'))).toBe(true);
     expect(existsSync(join(notes, 'keep'))).toBe(true);
     await li.close();
   });
@@ -297,9 +292,9 @@ describe('local AI install from the settings panel', () => {
 
   it('refuses to remove a meeting bundle while it is installing', async () => {
     const root = tempDir();
-    const judge = join(root, 'd1', 'd1-test');
-    mkdirSync(judge, { recursive: true });
-    writeFileSync(join(judge, 'keep'), 'judge');
+    const other = join(root, 'other');
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, 'keep'), 'keep');
     const held = heldFetch();
     const li = localAi(root, held.fetchFn);
     li.install();
@@ -309,16 +304,16 @@ describe('local AI install from the settings panel', () => {
 
     expect(li.status().state).toBe('installing');
     expect(held.aborted).toEqual([]);
-    expect(existsSync(join(judge, 'keep'))).toBe(true);
+    expect(existsSync(join(other, 'keep'))).toBe(true);
     await li.close();
   });
 
   it('drops a late install completion after the meeting bundle is removed', async () => {
     const root = tempDir();
     const bundle = testBundle();
-    const judge = join(root, 'd1', 'd1-test');
-    mkdirSync(judge, { recursive: true });
-    writeFileSync(join(judge, 'keep'), 'judge');
+    const other = join(root, 'other');
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, 'keep'), 'keep');
     let entered = false;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -352,7 +347,7 @@ describe('local AI install from the settings panel', () => {
 
     expect(li.status().state).toBe('missing');
     expect(existsSync(bundleDir(root, bundle))).toBe(false);
-    expect(existsSync(join(judge, 'keep'))).toBe(true);
+    expect(existsSync(join(other, 'keep'))).toBe(true);
     await li.close();
   });
 

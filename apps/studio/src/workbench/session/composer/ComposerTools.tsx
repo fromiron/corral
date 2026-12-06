@@ -1,9 +1,9 @@
-import type { VoiceTranscript, VoiceTranscriptReceipt } from '@corral/client';
 import type { AutoModelChoice, PermissionMode } from '@corral/contracts';
 import type { CorralSummary, SessionIntent } from '@corral/core';
 
 import {
   Button,
+  formatClock,
   Menu,
   MenuItem,
   MenuPopup,
@@ -19,13 +19,9 @@ import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { FOLD_CHIP, FOLD_MARK } from '../../chipFold.ts';
-import { LiveVoice } from '../../LiveVoice.tsx';
 import { PermissionModePicker } from '../../PermissionModePicker.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
-import { type FolderAccess, FolderAccessNotice } from '../../WorkFolderNotice.tsx';
-
-// The composer's tool row choices: the team, the model and reasoning, the permission mode and
-// live voice.
+import { FolderAccessNotice, type FolderState } from '../../WorkFolderNotice.tsx';
 
 /** The kit home's start suggestions: a saved team picks the team chip, never a prompt. */
 export function StartSuggestions({
@@ -127,20 +123,85 @@ export function AttachMenu({
   );
 }
 
+export type WorkPlace = 'worktree' | 'direct';
+
+export function WorkPlaceChoice({
+  value,
+  git,
+  setup,
+  disabled,
+  onChange,
+}: {
+  value: WorkPlace;
+  git: boolean;
+  setup: FolderState['setup'];
+  disabled: boolean;
+  onChange: (value: WorkPlace) => void;
+}) {
+  const t = useTranslations('Sessions');
+  const tc = useTranslations('Composer');
+  const setupNote = !setup
+    ? null
+    : setup.lastMs === null
+      ? tc('workPlace.setup')
+      : `${tc('workPlace.setup')} · ${tc('workPlace.lastTime', { duration: formatClock(setup.lastMs) })}`;
+  return (
+    <Select
+      variant="chip"
+      label={tc('workPlace.label')}
+      value={git ? value : 'direct'}
+      disabled={disabled}
+      onValueChange={onChange}
+      options={[
+        {
+          value: 'worktree',
+          label: tc('workPlace.worktree'),
+          disabled: !git,
+          hint: git ? (
+            <>
+              <span className="block">{tc('workPlace.worktreeHint')}</span>
+              {setupNote ? <span className="block">{setupNote}</span> : null}
+            </>
+          ) : (
+            tc('workPlace.needsRepo')
+          ),
+        },
+        { value: 'direct', label: tc('workPlace.direct'), hint: t('agentDirect') },
+      ]}
+    />
+  );
+}
+
 /** Whether the agent can work with files, or the entry to set up a work folder. */
 export function WorkFolderEntry({
-  access,
+  folder,
+  place,
+  placeDisabled,
+  onPlace,
   onAction,
   onWorkFolder,
 }: {
-  access: FolderAccess;
+  folder: FolderState;
+  place: WorkPlace;
+  placeDisabled: boolean;
+  onPlace: (value: WorkPlace) => void;
   onAction: (() => void) | undefined;
   onWorkFolder: (() => void) | undefined;
 }) {
   const td = useTranslations('Desktop');
-  if (access !== 'unknown') return <FolderAccessNotice access={access} onAction={onAction} />;
+  if (folder.access === 'direct')
+    return (
+      <WorkPlaceChoice
+        value={place}
+        git={folder.git}
+        setup={folder.setup}
+        disabled={placeDisabled}
+        onChange={onPlace}
+      />
+    );
+  if (folder.access !== 'unknown')
+    return <FolderAccessNotice access={folder.access} onAction={onAction} />;
   if (!onWorkFolder) return null;
-  // The kit home's "work in a folder" entry, while the project has none.
   return (
     <Tooltip content={td('workFolder')}>
       <Button
@@ -211,7 +272,7 @@ export function TeamChoice({
               className: FOLD_CHIP,
             }
           : {})}
-        // The choice explains Corral in its tooltip (glossary.md); its open menu speaks for itself.
+        // The choice explains Crew in its tooltip (glossary.md); its open menu speaks for itself.
         // A saved team's whole name is the tooltip's state, beside the term (a cut name stays
         // readable); the chip's own name stays.
         trigger={(control) => (
@@ -226,7 +287,6 @@ export function TeamChoice({
         onValueChange={(value) => {
           const choice = String(value);
           if (choice === 'manage')
-            // The library's teams for this project, coming back to this session.
             void navigate({
               to: '/library/teams',
               search: {
@@ -242,32 +302,52 @@ export function TeamChoice({
         }}
         options={[
           { value: 'none', label: tc('teamNone'), hint: tc('teamNoneHint') },
-          // Corral: the automatic team first, then each saved Corral.
           {
             value: 'auto',
             label: tc('teamAuto'),
             hint: tc('teamAutoHint'),
           },
           // Each saved team names its revision, so the selected one says which it runs.
-          ...corrals.map((corral) => ({
+          ...corrals.map((corral, index) => ({
             value: `corral:${corral.corralId}`,
             label: corral.name,
             hint: `r${corral.definitionRevision} · ${tc('teamCorralHint')}`,
+            separatorBefore: index === 0,
           })),
-          // Creating or editing a Corral happens in the library.
-          { value: 'manage', label: tc('manageCorrals') },
+          { value: 'manage', label: tc('manageCorrals'), separatorBefore: true },
         ]}
       />
     </span>
   );
 }
 
-/**
- * The model chip, the permission mode and live voice. `only` renders the request's settings
- * (model and permission) or the voice alone, so the key hint can sit between them.
- */
+export function TeamUse({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: 'roles' | 'flow';
+  disabled: boolean;
+  onChange: (value: 'roles' | 'flow') => void;
+}) {
+  const tc = useTranslations('Composer');
+  return (
+    <Select
+      variant="chip"
+      label={tc('teamUseLabel')}
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => onChange(next === 'flow' ? 'flow' : 'roles')}
+      options={[
+        { value: 'roles', label: tc('teamUseRoles'), hint: tc('teamUseRolesHint') },
+        { value: 'flow', label: tc('teamUseFlow'), hint: tc('teamUseFlowHint') },
+      ]}
+    />
+  );
+}
+
+/** The request's settings: the model chip and the permission mode. */
 export function RequestTools({
-  only,
   intent,
   showModel,
   browserMode,
@@ -279,12 +359,9 @@ export function RequestTools({
   onAutoChange,
   permissionMode,
   onPermissionMode,
-  voice,
-  voiceTarget,
-  voiceLabel,
-  onTranscript,
+  projectId,
+  harnesses,
 }: {
-  only?: 'settings' | 'voice';
   intent: SessionIntent;
   /** The session runs auto or with a saved team. */
   showModel: boolean;
@@ -295,22 +372,16 @@ export function RequestTools({
   modelOpen: boolean;
   onModelOpenChange: (open: boolean) => void;
   onAutoChange: (value: AutoModelChoice) => void;
+  projectId: string;
+  harnesses: import('@corral/client').HarnessApi | null;
   permissionMode: PermissionMode | undefined;
   onPermissionMode: (value: PermissionMode | undefined) => void;
-  voice: Parameters<typeof LiveVoice>[0]['api'];
-  voiceTarget: Parameters<typeof LiveVoice>[0]['target'];
-  voiceLabel: string;
-  onTranscript: (utterance: VoiceTranscript) => Promise<VoiceTranscriptReceipt>;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
-  const settings = only !== 'voice';
   return (
     <>
-      {settings &&
-      showModel &&
-      (intent === 'next' || intent === 'queue') &&
-      (profiles || browserMode) ? (
+      {showModel && (intent === 'next' || intent === 'queue') && (profiles || browserMode) ? (
         profiles ? (
           <AutoModelMenu
             value={autoChoice}
@@ -341,15 +412,14 @@ export function RequestTools({
           />
         )
       ) : null}
-      {settings && (intent === 'next' || intent === 'queue') ? (
-        <PermissionModePicker value={permissionMode} onChange={onPermissionMode} disabled={busy} />
-      ) : null}
-      {only !== 'settings' ? (
-        <LiveVoice
-          api={voice}
-          target={voiceTarget}
-          targetLabel={voiceLabel}
-          onTranscript={onTranscript}
+      {intent === 'next' || intent === 'queue' ? (
+        <PermissionModePicker
+          variant="chip"
+          projectId={projectId}
+          harnesses={harnesses}
+          value={permissionMode}
+          onChange={onPermissionMode}
+          disabled={busy}
         />
       ) : null}
     </>

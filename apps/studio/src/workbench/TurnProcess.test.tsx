@@ -6,6 +6,7 @@ import { IntlProvider } from 'use-intl';
 import { expect, it } from 'vitest';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
+import { RunTabShownContext, showRunView } from './shownRunView.ts';
 import { TurnProcess } from './TurnProcess.tsx';
 
 it.each(['en', 'ko'] as const)(
@@ -125,6 +126,20 @@ it.each(['en', 'ko'] as const)(
     const events = [
       ...lifecycle('call_first', false),
       ...lifecycle('call_again', true),
+      ...lifecycle('call_mode', true).map((event) =>
+        event.type === 'tool.authorized'
+          ? {
+              ...event,
+              payload: {
+                executionId: 'lead',
+                toolCallId: 'call_mode',
+                mode: 'accept_checks',
+                fingerprint: 'a'.repeat(64),
+                configRevision: 2,
+              },
+            }
+          : event,
+      ),
     ] as unknown as RunEvent[];
     const messages = locale === 'en' ? en : ko;
     const container = document.createElement('div');
@@ -144,7 +159,8 @@ it.each(['en', 'ko'] as const)(
       (row) => row.textContent ?? '',
     );
     const done = messages.Transcript.tool.finished;
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
+    expect(rows[2]).toContain(locale === 'en' ? 'Allowed by mode' : '모드로 허용');
     expect(rows[0]).toContain(`npm test · ${done}`);
     expect(rows[0]).not.toContain(messages.Turn.allowedForRun);
     // The agent's own words for why, first on the line, when it gave them (llm-runtime.md).
@@ -155,7 +171,7 @@ it.each(['en', 'ko'] as const)(
   },
 );
 
-it('shows a judged request on its row and keeps other reasoning in the request details', () => {
+it('keeps a request’s reasoning in its request details', () => {
   const projection = emptyProjection('run_reasoning');
   projection.status = 'succeeded';
   projection.executionOrder = ['lead'];
@@ -163,60 +179,30 @@ it('shows a judged request on its row and keeps other reasoning in the request d
     executionId: 'lead',
     nodeId: 'lead',
     status: 'succeeded',
-    modelCallIds: ['c1', 'c2'],
+    modelCallIds: ['c1'],
   } as unknown as (typeof projection.executions)[string];
   projection.modelCalls = {
     c1: { modelCallId: 'c1', executionId: 'lead', finished: true },
-    c2: { modelCallId: 'c2', executionId: 'lead', finished: true },
   } as unknown as typeof projection.modelCalls;
-  const HASH = 'a'.repeat(64);
-  const prepared = (modelCallId: string, reasoning: Record<string, unknown>, runSeq: number) => ({
-    type: 'model.request_prepared',
-    runSeq,
-    actor: { kind: 'agent', id: 'lead' },
-    payload: {
-      executionId: 'lead',
-      modelCallId,
-      directiveIds: [],
-      inputArtifactVersionIds: [],
-      profile: 'model-a',
-      reasoning,
-    },
-  });
   const events = [
-    prepared(
-      'c1',
-      {
-        preparationId: 'prep_1',
-        requested: { mode: 'auto' },
-        resolved: 'low',
-        source: 'router',
-        route: {
-          routeId: 'route_1',
-          engine: 'local',
-          application: 'active',
-          settingsRevision: HASH,
-          candidates: ['low', 'medium', 'high'],
-          recommended: 'low',
-          probabilities: null,
-          probabilityMeaning: null,
-          engineIdentity: null,
-          questionVersion: 'effort-v1',
-          questionHash: HASH,
-          serializerVersion: 'd1-systemone-v1',
-          frame: null,
-          timing: { deadlineMs: 5000, packMs: 3, countMs: 12, engineMs: 405, callerWaitMs: 420 },
-          device: { requested: 'cpu', actual: 'cpu', host: null, threads: 4 },
-          usage: null,
+    {
+      type: 'model.request_prepared',
+      runSeq: 1,
+      actor: { kind: 'agent', id: 'lead' },
+      payload: {
+        executionId: 'lead',
+        modelCallId: 'c1',
+        directiveIds: [],
+        inputArtifactVersionIds: [],
+        profile: 'model-a',
+        reasoning: {
+          preparationId: 'prep_1',
+          requested: { mode: 'fixed', level: 'low' },
+          resolved: 'low',
+          source: 'fixed',
         },
       },
-      1,
-    ),
-    prepared(
-      'c2',
-      { preparationId: 'prep_2', requested: { mode: 'auto' }, resolved: null, source: 'off' },
-      2,
-    ),
+    },
   ] as unknown as RunEvent[];
   const container = document.createElement('div');
   container.innerHTML = renderToStaticMarkup(
@@ -231,18 +217,15 @@ it('shows a judged request on its row and keeps other reasoning in the request d
       />
     </IntlProvider>,
   );
-  const [judged, off] = container.querySelectorAll('[data-testid="reasoning-summary"]');
-  expect(judged?.textContent).toBe('Local · CPU · Recommended low → applied low · 420ms');
-  // The judged line opens its own detail, so it is not folded away.
-  expect(judged?.closest('[hidden]')).toBeNull();
-  expect(off?.textContent).toBe('Off · Not judged');
-  expect(off?.closest('[hidden]')).not.toBeNull();
-  // The judged row has no details to open; the other row is itself the way to its details.
-  const details = 'button[aria-label^="Details of"]';
-  expect(judged?.closest('.turn-process-row')?.querySelector(details)).toBeNull();
-  const opener = off?.closest('.turn-process-row')?.querySelector(details);
+  const summary = container.querySelector('[data-testid="reasoning-summary"]');
+  expect(summary?.textContent).toContain('low → low · Manual');
+  expect(summary?.closest('[hidden]')).not.toBeNull();
+  // The row is itself the way to its details.
+  const opener = summary
+    ?.closest('.turn-process-row')
+    ?.querySelector('button[aria-label^="Details of"]');
   expect(opener?.getAttribute('aria-expanded')).toBe('false');
-  expect(opener?.getAttribute('aria-label')).toBe('Details of Model request 2 · Response complete');
+  expect(opener?.getAttribute('aria-label')).toBe('Details of Model request 1 · Response complete');
   expect(container.textContent).not.toContain('Request details');
 });
 
@@ -293,9 +276,9 @@ it('shows each request’s applied level and wire check without opening the row'
     }),
     prepared('plain', 2, {
       preparationId: 'prep_plain',
-      requested: { mode: 'auto' },
+      requested: { mode: 'provider_default' },
       resolved: null,
-      source: 'off',
+      source: 'provider-default',
     }),
     prepared('missing', 3),
   ] as unknown as RunEvent[];
@@ -326,7 +309,7 @@ it('shows each request’s applied level and wire check without opening the row'
   const summaries = [...container.querySelectorAll('[data-testid="reasoning-summary"]')];
   expect(summaries.map((summary) => summary.textContent)).toEqual([
     '추론 노력: high → high · 수동 · 요청 확인: high',
-    '끄기 · 판정 안 함',
+    '추론 노력: 공급자 기본값 → 공급자 기본값 · 공급자 기본 · 요청 확인: 공급자 기본값',
   ]);
   for (const summary of summaries) expect(summary.closest('[hidden]')).not.toBeNull();
   expect(container.textContent).not.toContain('생략');
@@ -485,3 +468,50 @@ it.each(['en', 'ko'] as const)(
     expect(header).toBe(locale === 'en' ? '5s' : '5초');
   },
 );
+
+function teamLog(shownRunId: string | null) {
+  const projection = emptyProjection('run_team');
+  projection.status = 'running';
+  projection.executionOrder = ['lead', 'helper'];
+  for (const id of ['lead', 'helper'])
+    projection.executions[id] = {
+      executionId: id,
+      nodeId: id,
+      status: 'running',
+    } as unknown as (typeof projection.executions)[string];
+  const container = document.createElement('div');
+  container.innerHTML = renderToStaticMarkup(
+    <IntlProvider locale="en" messages={en}>
+      <RunTabShownContext.Provider value={shownRunId}>
+        <TurnProcess
+          events={[]}
+          projection={projection}
+          streams={{}}
+          label={(id) => id}
+          open
+          onOpenChange={() => {}}
+        />
+      </RunTabShownContext.Provider>
+    </IntlProvider>,
+  );
+  const row = container.querySelector('[data-chat-part="role:helper"]');
+  return {
+    word: row?.querySelector('[data-presence-label="execution:helper"]')?.textContent ?? null,
+    mark: row?.querySelector('[data-presence]')?.getAttribute('aria-label') ?? null,
+  };
+}
+
+it('a role row says its state in words while no work flow of its run is on screen', () => {
+  expect(teamLog(null)).toEqual({ word: 'Working', mark: null });
+  // The run's tab is selected, but a detail or a result covers its views.
+  expect(teamLog('run_team')).toEqual({ word: 'Working', mark: null });
+  showRunView('run_team', 'graph');
+  expect(teamLog('run_team')).toEqual({ word: 'Working', mark: null });
+  showRunView('run_team', 'flow');
+  expect(teamLog('run_other')).toEqual({ word: 'Working', mark: null });
+});
+
+it('a role row yields its state word to the work flow shown beside it, keeping the mark', () => {
+  showRunView('run_team', 'flow');
+  expect(teamLog('run_team')).toEqual({ word: null, mark: 'Working' });
+});

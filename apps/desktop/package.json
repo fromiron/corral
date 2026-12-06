@@ -1,6 +1,6 @@
 {
   "name": "@corral/desktop",
-  "version": "0.0.1-alpha.1",
+  "version": "0.0.1-alpha.2",
   "private": true,
   "type": "module",
   "description": "Corral desktop workbench",
@@ -60,8 +60,12 @@
     },
     "mac": {
       "icon": "build/icon.png",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Corral uses your microphone for live voice only when you start a call."
+        "NSMicrophoneUsageDescription": "Corral uses your microphone only when a page in its browser tab asks and you allow it."
       },
       "target": [
         "dmg",

@@ -51,13 +51,13 @@ test('Settings imports selected models and keeps reasoning capability', async ({
   const imported = (await modelSettingsTab(page, 'Profiles')).getByRole('button', {
     name: /^Model of import-[0-9a-f]+: /,
   });
-  await expect(imported).toHaveAccessibleName(/: Test A$/);
+  await expect(imported).toHaveAccessibleName(/: Test A · Not connected$/);
   await page.reload();
   await expect(
     (await modelSettingsTab(page, 'Profiles')).getByRole('button', {
       name: /^Model of import-[0-9a-f]+: /,
     }),
-  ).toHaveAccessibleName(/: Test A$/);
+  ).toHaveAccessibleName(/: Test A · Not connected$/);
   // The models.dev catalog is under the Connections menu.
   await modelSettingsTab(page, 'Connections');
   await page.getByRole('button', { name: 'More connection actions', exact: true }).click();

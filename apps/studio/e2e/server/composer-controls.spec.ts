@@ -9,7 +9,7 @@ test('attachment inputs survive their menu, the draft and a reload', async ({ pa
   await requestBox(page).fill('Keep my draft');
   await page.getByRole('button', { name: 'Attachments', exact: true }).click({ timeout: 3000 });
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('menuitem', { name: 'Attach text files', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
   await (await chooser).setFiles({
     name: 'notes.txt',
     mimeType: 'text/plain',

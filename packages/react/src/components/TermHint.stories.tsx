@@ -51,7 +51,7 @@ export const InTitle: Story = {
     await expect(box(withHint?.querySelector('[data-below]'))?.top).toBe(
       box(without?.querySelector('[data-below]'))?.top,
     );
-    const icon = canvas.getByRole('button', { name: 'About Corral' });
+    const icon = canvas.getByRole('button', { name: 'About Crew' });
     const target = box(icon);
     await expect(target?.width).toBeGreaterThanOrEqual(24);
     await expect(target?.height).toBeGreaterThanOrEqual(24);
@@ -83,7 +83,7 @@ export const InTitle: Story = {
 export const Open: Story = {
   render: () => <Titles />,
   play: async ({ canvasElement }) => {
-    const icon = within(canvasElement).getByRole('button', { name: 'About Corral' });
+    const icon = within(canvasElement).getByRole('button', { name: 'About Crew' });
     await userEvent.click(icon);
     await waitFor(() =>
       expect(document.querySelector('[data-term-popup] [data-term-meaning]')).toHaveTextContent(
@@ -106,7 +106,7 @@ export const OpenKorean: Story = {
     </IntlProvider>
   ),
   play: async ({ canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: '코랄 설명' }));
+    await userEvent.click(within(canvasElement).getByRole('button', { name: '크루 설명' }));
     await waitFor(() =>
       expect(document.querySelector('[data-term-popup] [data-term-meaning]')).toHaveTextContent(
         koMessages.Terms.corral.meaning,
@@ -176,7 +176,7 @@ export const SameSurface: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole('button', { name: 'About Corral' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'About Crew' }));
     const popup = () => document.querySelector('[data-term-popup]');
     await waitFor(() => expect(popup()).toBeVisible());
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -267,7 +267,7 @@ export const KeyboardAround: Story = {
   render: () => <Between />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const icon = canvas.getByRole('button', { name: 'About Corral' });
+    const icon = canvas.getByRole('button', { name: 'About Crew' });
     const before = canvas.getByRole('button', { name: 'Before' });
     const after = canvas.getByRole('button', { name: 'After' });
     before.focus();
@@ -294,7 +294,7 @@ export const FocusOutlastsPointer: Story = {
   render: () => <Between />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const icon = canvas.getByRole('button', { name: 'About Corral' });
+    const icon = canvas.getByRole('button', { name: 'About Crew' });
     canvas.getByRole('button', { name: 'Before' }).focus();
     await userEvent.tab();
     await waitFor(() => expect(hintPopup()).not.toBeNull());
@@ -315,7 +315,7 @@ export const PressThenTabBack: Story = {
   render: () => <Between />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const icon = canvas.getByRole('button', { name: 'About Corral' });
+    const icon = canvas.getByRole('button', { name: 'About Crew' });
     await userEvent.click(icon);
     await waitFor(() => expect(hintPopup()).not.toBeNull());
     await userEvent.click(icon);
@@ -334,7 +334,7 @@ export const PressThenTabBack: Story = {
 export const PressOutsideStaysClosed: Story = {
   render: () => <Between />,
   play: async ({ canvasElement }) => {
-    const icon = within(canvasElement).getByRole('button', { name: 'About Corral' });
+    const icon = within(canvasElement).getByRole('button', { name: 'About Crew' });
     await userEvent.click(icon);
     await waitFor(() => expect(hintPopup()).not.toBeNull());
     await userEvent.click(canvasElement.querySelector('[data-below]') as HTMLElement);
@@ -352,7 +352,7 @@ export const DragOffThenTabBack: Story = {
   render: () => <Between />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const icon = canvas.getByRole('button', { name: 'About Corral' });
+    const icon = canvas.getByRole('button', { name: 'About Crew' });
     const below = canvas.getByText('Release review · 3 roles');
     await userEvent.pointer([
       { keys: '[MouseLeft>]', target: icon },
@@ -374,7 +374,7 @@ export const DragOffThenTabBack: Story = {
 export const FocusLeavesForNowhere: Story = {
   render: () => <Between />,
   play: async ({ canvasElement }) => {
-    const icon = within(canvasElement).getByRole('button', { name: 'About Corral' });
+    const icon = within(canvasElement).getByRole('button', { name: 'About Crew' });
     icon.focus();
     await waitFor(() => expect(hintPopup()).not.toBeNull());
     icon.blur();
@@ -386,7 +386,7 @@ export const FocusLeavesForNowhere: Story = {
 export const FocusIntoExplanation: Story = {
   render: () => <Between />,
   play: async ({ canvasElement }) => {
-    const icon = within(canvasElement).getByRole('button', { name: 'About Corral' });
+    const icon = within(canvasElement).getByRole('button', { name: 'About Crew' });
     icon.focus();
     await waitFor(() => expect(hintPopup()).not.toBeNull());
     (hintPopup() as HTMLElement).focus();

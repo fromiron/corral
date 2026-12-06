@@ -1,0 +1,277 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  type Clock,
+  ProofBriefView,
+  type ProofProvenance,
+  type Scheduler,
+  VerificationReport,
+  VisualCompareBlock,
+} from '@corral/contracts';
+import { externalTurnViews, publicProof, type RunStore } from '@corral/core';
+import type { Db } from '@corral/storage-sqlite';
+import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
+import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
+import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
+import { browserCapture } from './browser.ts';
+import { metricRecords, reportMetrics } from './metrics.ts';
+import { CaptureFailure, capturePair, unavailable } from './pair-capture.ts';
+import { extraBlocks } from './visual-artifacts.ts';
+
+type Dependencies = {
+  db: Db;
+  files: WorkspaceService;
+  store: RunStore;
+  directory: string;
+  clock: Clock;
+  timers: Scheduler;
+};
+export class ProofBriefService {
+  private readonly active = new Set<string>();
+  private readonly deps: Dependencies;
+  constructor(deps: Dependencies) {
+    this.deps = deps;
+  }
+  private imageDirectory(sessionId: string) {
+    return join(
+      this.deps.directory,
+      'images',
+      createHash('sha256').update(sessionId).digest('hex'),
+    );
+  }
+  removeImages(sessionId: string) {
+    return rm(this.imageDirectory(sessionId), { force: true, recursive: true });
+  }
+  private async trees(sessionId: string) {
+    const { files } = this.deps;
+    const copy = files.copyOf(sessionId);
+    const generation = files.worktreeView(sessionId)?.copyGeneration;
+    const headTree = await files.currentTree(sessionId, 'linux-bwrap');
+    if (!copy || !headTree)
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
+    return { baseTree: copy.baseTree, headTree, directory: copy.worktree, generation };
+  }
+  async view(sessionId: string, projectId: string): Promise<ProofBriefView> {
+    const { db, files, store } = this.deps;
+    const { baseTree, headTree, directory } = await this.trees(sessionId);
+    const latest = db
+      .prepare('SELECT id FROM runs WHERE session_id=? ORDER BY started_at DESC,rowid DESC LIMIT 1')
+      .get(sessionId) as { id: string } | undefined;
+    const run = latest ? store.getRun(latest.id) : null;
+    const inputs = run
+      ? reviewInputs(
+          run.projection,
+          run.snapshot.definition,
+          run.snapshot.criteriaVersionId,
+          (id) => store.getArtifactText(run.runId, id),
+        )
+      : { lines: [], findings: [], verdict: null, itemMap: [] };
+    const config = files.projectTools.latest(projectId);
+    const rows = db
+      .prepare(
+        `SELECT json_extract(command_json,'$.name') AS name, CASE WHEN instr(report_json, 'corralMetrics') > 0
+         THEN report_json ELSE json_set(report_json, '$.output.text', '') END AS report FROM verifications
+       WHERE session_id=? AND report_json IS NOT NULL AND json_extract(report_json,'$.state')='completed'
+       ORDER BY json_extract(report_json,'$.endedAt') DESC, rowid DESC`,
+      )
+      .iterate(sessionId) as Iterable<{ name: string; report: string }>;
+    const reports = [];
+    for (const row of rows) {
+      const report = VerificationReport.parse(JSON.parse(row.report));
+      const measurements = reportMetrics(report);
+      report.output.text = '';
+      reports.push({ name: row.name, report, measurements });
+    }
+    const extras = await extraBlocks(
+      directory,
+      headTree,
+      metricRecords(baseTree, headTree, config?.checks ?? [], reports),
+      store,
+      run,
+    );
+    const criteria = criteriaMatrix(
+      inputs.lines,
+      inputs.findings,
+      inputs.verdict,
+      headTree,
+      reports,
+      inputs.itemMap,
+    );
+    const checks = checksCompare(baseTree, headTree, config?.checks ?? [], reports);
+    const blocks = (config?.visualScenarios ?? []).map((scenario) => {
+      const saved = db
+        .prepare(
+          'SELECT scenario_revision,block_json FROM proof_captures WHERE session_id=? AND scenario_id=? ORDER BY id DESC LIMIT 1',
+        )
+        .get(sessionId, scenario.scenarioId) as
+        | { scenario_revision: number; block_json: string }
+        | undefined;
+      let block = unavailable('not_run');
+      if (saved && saved.scenario_revision !== scenario.revision)
+        block = unavailable('fixture_mismatch');
+      else if (saved) {
+        block = VisualCompareBlock.parse(JSON.parse(saved.block_json));
+        for (const pair of block.pairs) {
+          pair.base.provenance = recheck(pair.base.provenance, baseTree);
+          pair.head.provenance = recheck(pair.head.provenance, headTree);
+          pair.provenance =
+            pair.base.provenance.kind === 'stale' ? pair.base.provenance : pair.head.provenance;
+        }
+        block.provenance = block.pairs[0]?.provenance ?? block.provenance;
+      }
+      return { scenario, block };
+    });
+    let visual = blocks[0]?.block ?? unavailable('scenario_not_configured');
+    if (blocks.length > 1) {
+      const statuses = blocks.map(({ scenario, block }) => ({
+        scenarioId: scenario.scenarioId,
+        scenarioRevision: scenario.revision,
+        provenance: block.provenance,
+      }));
+      visual = {
+        kind: 'visual_compare',
+        pairs: blocks.flatMap(({ block }) => block.pairs),
+        scenarioStatuses: statuses,
+        provenance:
+          statuses.find((s) => s.provenance.kind !== 'observed')?.provenance ?? visual.provenance,
+      };
+    }
+    const sources = [criteria.provenance, checks.provenance, visual.provenance];
+    const overall =
+      [...sources, ...extras.map((b) => b.provenance)].find((p) => p.kind === 'stale') ??
+      sources.find((p) => p.kind === 'agent_summary') ??
+      sources.find((p) => p.kind === 'observed') ??
+      extras.find((b) => b.provenance.kind === 'observed')?.provenance ??
+      extras[0]?.provenance ??
+      checks.provenance;
+    const view = ProofBriefView.parse({
+      ...(run ? { externalTurns: externalTurnViews(run.projection.usage) } : {}),
+      sessionId,
+      baseTree,
+      headTree,
+      latestVerdict: criteria.latestVerdict,
+      overallProvenance: overall,
+      criteriaMatrix: criteria,
+      checksCompare: checks,
+      visualCompare: visual,
+      extraBlocks: extras,
+    });
+    if (run) {
+      const proof = JSON.stringify(publicProof(view));
+      db.prepare(`INSERT INTO run_public_proofs(run_id,proof_json)
+        SELECT @id,@proof WHERE @proof IS NOT (
+          SELECT proof_json FROM run_public_proofs WHERE run_id=@id ORDER BY id DESC LIMIT 1
+        )`).run({ id: run.runId, proof });
+    }
+    return view;
+  }
+  async capture(
+    sessionId: string,
+    projectId: string,
+    scenarioId: string,
+    signal?: AbortSignal,
+  ): Promise<VisualCompareBlock> {
+    const { files, db, directory, clock, timers } = this.deps;
+    const config = files.projectTools.latest(projectId);
+    const scenario = config?.visualScenarios?.find((s) => s.scenarioId === scenarioId);
+    const service = config?.previewServices?.find((s) => s.id === scenario?.serviceCommandId);
+    if (!scenario || !service) return unavailable('scenario_not_configured');
+    if (this.active.has(sessionId))
+      throw new WorkspaceError('REVISION_CONFLICT', 'A comparison is running');
+    this.active.add(sessionId);
+    try {
+      await files.resolvePreviewRoot(sessionId);
+      const trees = await this.trees(sessionId);
+      let executable = '';
+      const current = async () => {
+        if (
+          !files.sessionTrusted(sessionId) ||
+          files.projectTools.latest(projectId)?.revision !== config?.revision
+        )
+          return false;
+        const next = await this.trees(sessionId).catch(() => null);
+        return (
+          next?.generation === trees.generation &&
+          next?.baseTree === trees.baseTree &&
+          next?.headTree === trees.headTree
+        );
+      };
+      const result = await capturePair({
+        scenario,
+        signal,
+        ...trees,
+        sourceDirectory: trees.directory,
+        copyRoot: join(directory, 'copies'),
+        now: () => clock.nowIso(),
+        current,
+        preflight: async () => {
+          const result = await verifyPreviewBrowserPreflight({
+            directory: join(directory, 'browser'),
+          });
+          if (result.ok) executable = result.executablePath;
+          else if (result.code === 'shutdown_check')
+            throw new CaptureFailure('cleanup_unconfirmed');
+          return result.ok;
+        },
+        capture: (input) => browserCapture(service, executable, timers, signal)(input),
+      });
+      if (
+        signal?.aborted &&
+        !(
+          result.block.provenance.kind === 'unavailable' &&
+          result.block.provenance.reason === 'cleanup_unconfirmed'
+        )
+      )
+        return unavailable('not_run');
+      const stored: string[] = [];
+      try {
+        if (result.images.size) {
+          await mkdir(this.imageDirectory(sessionId), { recursive: true, mode: 0o700 });
+          for (const [id, bytes] of result.images) {
+            const path = join(this.imageDirectory(sessionId), id + '.png');
+            await writeFile(path, bytes, { mode: 0o600, flag: 'wx' });
+            stored.push(path);
+          }
+          if (!(await current())) throw new CaptureFailure('source_drift');
+        }
+        db.transaction(() => {
+          const row = db
+            .prepare(
+              'INSERT INTO proof_captures(session_id,scenario_id,scenario_revision,block_json) VALUES(?,?,?,?)',
+            )
+            .run(sessionId, scenarioId, scenario.revision, JSON.stringify(result.block));
+          for (const id of result.images.keys())
+            db.prepare('INSERT INTO proof_images(id,capture) VALUES(?,?)').run(
+              id,
+              row.lastInsertRowid,
+            );
+        })();
+      } catch (error) {
+        await Promise.all(stored.map((path) => rm(path, { force: true })));
+        if (error instanceof CaptureFailure) return unavailable(error.reason);
+        throw error;
+      }
+      return result.block;
+    } finally {
+      this.active.delete(sessionId);
+    }
+  }
+  async image(sessionId: string, id: string) {
+    if (
+      !/^capture_[a-f0-9-]{36}$/.test(id) ||
+      !this.deps.db
+        .prepare(
+          'SELECT 1 FROM proof_images i JOIN proof_captures c ON c.id=i.capture WHERE i.id=? AND c.session_id=?',
+        )
+        .get(id, sessionId)
+    )
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'No such capture');
+    return readFile(join(this.imageDirectory(sessionId), id + '.png'));
+  }
+}
+function recheck(p: ProofProvenance, currentTree: string): ProofProvenance {
+  if (p.kind !== 'observed' || p.tree === currentTree) return p;
+  const { tree, ...source } = p;
+  return { ...source, kind: 'stale', recordedTree: tree, currentTree };
+}

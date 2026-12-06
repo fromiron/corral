@@ -118,7 +118,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await details.getByLabel('Purpose').fill('Keep notes in the repository');
     // this journey runs the imported team; the session's lead calls its writer, whose
     // node is team_writer_role.
-    await details.getByRole('combobox', { name: 'Corral', exact: true }).click();
+    await details.getByRole('combobox', { name: 'Crew', exact: true }).click();
     await page.getByRole('option', { name: 'Writer with files', exact: true }).click();
     await details.getByRole('button', { name: 'Start chat' }).click();
     await expect(page).toHaveURL(/\/sessions\/session_/);
@@ -137,11 +137,11 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     writeFileSync(join(original, 'README.md'), 'hello\n');
     await openPanelTab(page, 'Changes');
 
-    const copy = page.getByRole('region', { name: 'Paddock' });
-    await copy.getByRole('button', { name: /Make a Paddock from/ }).click();
+    const copy = page.getByRole('region', { name: 'Worktree' });
+    await copy.getByRole('button', { name: /Make a worktree from/ }).click();
     await expect(copy.getByRole('link', { name: 'Review changes' })).toBeVisible();
     await closePanel(page);
-    await expect(page.getByTestId('pre-run')).toContainText('can change the Paddock');
+    await expect(page.getByTestId('pre-run')).toContainText('can change the worktree');
 
     await requestBox(page).fill('Write the notes');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -160,15 +160,22 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       /scope=run/,
     );
 
-    // With changes to read, the Changes view opens on its review (workbench.md: "변경 화면은
-    // 검토 보기로 열린다").
+    // With a worktree the Changes view opens on the Brief (workbench.md: "변경 화면은 대화에
+    // Worktree가 있으면 브리프 보기로"), and the review is one tab away.
     await openPanelTab(page, 'Changes');
     const views = page.getByRole('tablist', { name: 'Changes views', exact: true });
+    await expect(views.getByRole('tab', { name: 'Brief', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('proof-brief')).toBeVisible();
+    await expect(page).toHaveURL(new URL(`${sessionPath}?panel=changes`, corral.server.url).href);
+    await views.getByRole('tab', { name: 'Review', exact: true }).click();
     await expect(views.getByRole('tab', { name: 'Review', exact: true })).toHaveAttribute(
       'aria-selected',
       'true',
     );
-    await expect(page).toHaveURL(new URL(`${sessionPath}?panel=changes`, corral.server.url).href);
+    await expect(page).toHaveURL(/[?&]review=true(?:&|$)/);
     const file = (await showReviewFiles(page)).getByRole('button', {
       name: /notes\/team_writer_role\.md/,
     });
@@ -307,15 +314,15 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await baseline.getByRole('button', { name: 'Preview restore' }).click();
     const preview = checkpoints.getByRole('region', { name: 'Preview restore' });
     await expect(preview).toContainText('notes/team_writer_role.md');
-    await preview.getByRole('button', { name: 'Restore Paddock' }).click();
+    await preview.getByRole('button', { name: 'Restore worktree' }).click();
     await expect(
-      checkpoints.getByTestId('checkpoint-restore').filter({ hasText: 'Paddock' }).first(),
+      checkpoints.getByTestId('checkpoint-restore').filter({ hasText: 'Worktree' }).first(),
     ).toContainText('Restore: Applied');
     await expect(
       checkpoints
         .getByTestId('checkpoint-row')
         .filter({ hasText: 'Before restore' })
-        .filter({ hasText: 'Paddock' }),
+        .filter({ hasText: 'Worktree' }),
     ).toBeVisible();
     expect(corral.errors).toEqual([]);
   } finally {

@@ -33,6 +33,7 @@ export const DEMO_WORKSPACE_METHODS = [
   'verify',
   'fileOperations',
   'runSnapshots',
+  'exportRunArchive',
   'listComments',
   'addComment',
   'setCommentState',

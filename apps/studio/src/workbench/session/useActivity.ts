@@ -23,6 +23,7 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { createStore } from 'zustand/vanilla';
 import { useServices } from '../../services.tsx';
+import { useWorkFlowShownBeside } from '../shownRunView.ts';
 import { currentAgentExecutions, toolRows } from '../widgets/selectors.ts';
 import { type ChatWidgetModel, useChatWidget } from '../widgets/useChatWidgets.tsx';
 import { type TrayPlacement, usePendingTray } from './pendingTrayState.ts';
@@ -468,8 +469,9 @@ export function useActivity({
   const model = useChatWidget();
   const connection = useSessionConnection();
   const tray = usePendingTray();
-  const visible = useVisibleLabels(anchor);
+  const inConversation = useVisibleLabels(anchor);
   const runId = ownActive?.runId ?? null;
+  const cardsBeside = useWorkFlowShownBeside(runId ?? '');
   // The composer's target list already follows and retains this run's store.
   const store = runId ? runFor(runId) : null;
   const state = useStore(
@@ -615,6 +617,13 @@ export function useActivity({
           roles: 0,
         }
       : null;
+  const visible = useMemo(
+    () =>
+      cardsBeside && roles.length
+        ? new Set([...inConversation, ...roles.map((role) => `execution:${role.id}`)])
+        : inConversation,
+    [cardsBeside, inConversation, roles],
+  );
   const recordLost = runId ? state.failed : model?.readState === 'error';
   const input: ActivityInput = {
     connection: connection?.lost ? 'lost' : recordLost ? 'record' : 'ok',

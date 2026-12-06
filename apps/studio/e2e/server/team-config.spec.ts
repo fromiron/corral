@@ -4,6 +4,7 @@ import {
   closePanel,
   editorSettings,
   maximizePanel,
+  openFlowGraph,
   requestBox,
   startTestRun,
   teamNode,
@@ -37,6 +38,7 @@ test('click, keyboard and pointer drag make the same next-step connection', asyn
     definition: linearCorral(['planner', 'writer']),
   });
   await page.goto(`${corral.server.url}/corrals/${record.corralId}/edit`);
+  await openFlowGraph(page);
   const canvas = page.locator('[data-team-canvas]');
   const source = teamNode(page, 'planner');
   const target = teamNode(page, 'output');
@@ -95,6 +97,7 @@ test('panning, palette drop and dragging a loose step into a box still work', as
   await corral.open('/');
   const { record } = await call(page, '/corrals', { definition: linearCorral(['writer']) });
   await page.goto(`${corral.server.url}/corrals/${record.corralId}/edit`);
+  await openFlowGraph(page);
   const canvas = page.locator('[data-team-canvas]');
   const stage = canvas.locator('[data-graph-stage]');
   const transform = () => stage.evaluate((el) => getComputedStyle(el).transform);
@@ -115,7 +118,7 @@ test('panning, palette drop and dragging a loose step into a box still work', as
       .getByRole('button', { name: `Add ${kind}`, exact: true })
       .dragTo(canvas, { targetPosition: { x: 55, y: box.height - 110 } });
   }
-  const outline = page.getByRole('complementary', { name: 'Corral structure' });
+  const outline = page.getByRole('complementary', { name: 'Crew structure' });
   const loose = outline.getByRole('button', { name: /^Agent [0-9]+$/ });
   await loose.dragTo(outline.getByRole('button', { name: 'Loop', exact: true }));
   await outline.getByRole('button', { name: 'Collapse Loop' }).click();
@@ -142,8 +145,9 @@ for (const entry of ['editor', 'session'] as const) {
       });
       await page.goto(`${corral.server.url}/sessions/${session.sessionId}`);
       await page.getByRole('banner').getByRole('button', { name: 'Actions for Writing' }).click();
-      await page.getByRole('menuitem', { name: 'Open Corral design' }).click();
+      await page.getByRole('menuitem', { name: 'Open Crew design' }).click();
     } else await page.goto(`${corral.server.url}/corrals/${record.corralId}/edit`);
+    await openFlowGraph(page);
     const card = teamNode(page, 'writer');
     await card.scrollIntoViewIfNeeded();
     const scroller = page.locator('[data-layout="stacked"]');
@@ -174,6 +178,7 @@ test('shared Outrider settings survive reload and removal is reversible in the e
     definition: linearCorral(['planner', 'writer']),
   });
   await page.goto(`${corral.server.url}/corrals/${record.corralId}/edit`);
+  await openFlowGraph(page);
   const add = page.getByRole('button', { name: 'Add shared Outrider', exact: true });
   await expect(add).toBeVisible();
   await add.click();
@@ -209,6 +214,7 @@ test('automatic observation can be saved for one worker and switched off indepen
     definition: linearCorral(['planner', 'writer']),
   });
   await page.goto(`${corral.server.url}/corrals/${record.corralId}/edit`);
+  await openFlowGraph(page);
   await page.getByRole('button', { name: 'Add shared Outrider', exact: true }).click();
   const settings = editorSettings(page);
   const toggle = settings.getByRole('checkbox', { name: 'Observe work in progress', exact: true });
@@ -294,6 +300,7 @@ test('a required output review checks the saved candidate before publishing it',
   };
   const { record } = await call(page, '/corrals', { definition });
   await page.goto(`${corral.server.url}/corrals/${record.corralId}/edit`);
+  await openFlowGraph(page);
   await teamNode(page, 'output').click();
   const gate = editorSettings(page).getByRole('switch', { name: 'Submit after review passes' });
   await expect(gate).toHaveAccessibleDescription(/writer/);
@@ -359,7 +366,7 @@ async function teamLine(page: Page, title: string) {
     .getByRole('banner')
     .getByRole('button', { name: `Actions for ${title}`, exact: true })
     .click();
-  return page.getByRole('menuitem', { name: /^Choose a Corral/ });
+  return page.getByRole('menuitem', { name: /^Choose a Crew/ });
 }
 
 test('a saved-team conversation keeps its team name and revision after later edits', async ({
@@ -394,8 +401,8 @@ test('a saved-team conversation keeps its team name and revision after later edi
   const facts = page.getByTestId('run-facts');
   await page.getByRole('button', { name: 'Run info', exact: true }).click();
   await expect(facts).toContainText('Saved writing team · r1');
-  await expect(page.getByText('Team composed for this run · not a saved Corral')).toHaveCount(0);
-  await expect(facts.getByRole('link', { name: 'Edit Corral', exact: true })).toBeVisible();
+  await expect(page.getByText('Team composed for this run · not a saved Crew')).toHaveCount(0);
+  await expect(facts.getByRole('link', { name: 'Edit Crew', exact: true })).toBeVisible();
   await page.evaluate(
     async ({ record }) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
@@ -443,10 +450,11 @@ test.describe('saved team roles', () => {
         .getByRole('banner')
         .getByRole('button', { name: 'Actions for Role refresh', exact: true })
         .click();
-      await page.getByRole('menuitem', { name: 'Open Corral design', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Open Crew design', exact: true }).click();
       // The design opens in the Files tab beside the conversation; maximized, its canvas has the
       // room for the step and the settings sheet side by side.
       await maximizePanel(page);
+      await openFlowGraph(page);
       await teamNode(page, 'writer').click();
       await editorSettings(page)
         .getByRole('textbox', { name: 'Name', exact: true })

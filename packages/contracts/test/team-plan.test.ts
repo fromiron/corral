@@ -67,6 +67,9 @@ describe('TeamPlan patterns', () => {
   });
 
   it('refuses an unknown pattern, more than three roles, and review rounds without a review loop', () => {
+    expect(
+      TeamPlan.safeParse({ ...planFor('single'), permissionMode: 'accept_checks' }).success,
+    ).toBe(false);
     expect(TeamPlan.safeParse({ ...planFor('single'), pattern: 'Single' }).success).toBe(false);
     for (const removed of ['bug_fix', 'feature', 'implement_review', 'tech_decision'])
       expect(TeamPlan.safeParse({ ...planFor('write_review'), pattern: removed }).success).toBe(

@@ -20,9 +20,9 @@ const entry: SessionEntry = {
   runId: null,
   executionId: null,
   detail: null,
-  permissionMode: 'ask',
+  permissionMode: 'accept_checks',
   start: {
-    permissionMode: 'ask',
+    permissionMode: 'accept_checks',
     choice: { modelProfile: 'model-a' },
     team: 'auto',
     mode: 'live',
@@ -101,7 +101,7 @@ describe('starting a queued request', () => {
     await startQueued(h.deps, entry);
     expect(h.startAuto).toHaveBeenCalledTimes(1);
     expect(h.startAuto.mock.calls[0]?.[0]).toEqual({
-      permissionMode: 'ask',
+      permissionMode: 'accept_checks',
       choice: { modelProfile: 'model-a' },
       team: 'auto',
       mode: 'live',
@@ -112,7 +112,7 @@ describe('starting a queued request', () => {
     });
   });
 
-  it('started now while the Paddock is set up, it stays queued and says why', async () => {
+  it('started now while the worktree is set up, it stays queued and says why', async () => {
     const h = deps();
     h.startAuto.mockRejectedValueOnce(
       new ApiError(409, 'RUN_ALREADY_ACTIVE', 'this working copy is being set up', {
@@ -141,7 +141,7 @@ describe('starting a queued request', () => {
     await startQueued(h.deps, entry, true);
     expect(h.startAuto).toHaveBeenCalledTimes(1);
     expect(h.startAuto.mock.calls[0]?.[0]).toMatchObject({
-      permissionMode: 'ask',
+      permissionMode: 'accept_checks',
       choice: { modelProfile: 'model-b' },
       team: 'none',
       brief: 'Run the tests too',
@@ -151,7 +151,7 @@ describe('starting a queued request', () => {
       expect.objectContaining({
         intent: 'next',
         start: {
-          permissionMode: 'ask',
+          permissionMode: 'accept_checks',
           choice: { modelProfile: 'model-b' },
           team: 'none',
           mode: 'live',

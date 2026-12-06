@@ -1,7 +1,8 @@
 import type { MeetingView } from '@corral/contracts';
 import { ActivityBar, type ActivityBarLine, type ActivityBarRole } from '@corral/react/components';
-import { useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { CenteredEmptyContext } from './centeredEmpty.ts';
 import { answerLabel, meetingLine, meetingRows } from './meetingActivity.ts';
 import { useVisibleLabels } from './session/useActivity.ts';
 
@@ -47,6 +48,7 @@ export function MeetingActivity({
   stopping: boolean;
 }) {
   const t = useTranslations('Meetings');
+  const tb = useTranslations('MeetingBoard');
   const ta = useTranslations('Activity');
   const tp = useTranslations('Presence');
   // Answering, or, once its message was stopped and until it ends, stopping (features/presence.md).
@@ -54,6 +56,7 @@ export function MeetingActivity({
     stopping ? tp('state.stopping') : t('status.running');
   const anchor = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const centeredEmpty = useContext(CenteredEmptyContext);
   const visible = useVisibleLabels(anchor);
   // When this page first saw each answer running: its clock (the meeting keeps no start time).
   const seen = useRef(new Map<string, number>());
@@ -61,6 +64,13 @@ export function MeetingActivity({
   for (const row of rows)
     if (row.runId && !seen.current.has(row.runId)) seen.current.set(row.runId, Date.now());
   const line = meetingLine(view, { visible, open });
+  const lastBlind = view.rounds.findLast((round) => round.blind);
+  const sealed = lastBlind?.answers.some(
+    (answer) => answer.status === 'waiting' || answer.status === 'running',
+  )
+    ? lastBlind
+    : undefined;
+  const revealed = lastBlind && !sealed && view.rounds.at(-1) === lastBlind;
   const revealAnswer = (runId: string) =>
     goTo(
       timelineOf(anchor.current)
@@ -76,6 +86,15 @@ export function MeetingActivity({
     ) : undefined;
 
   const said = ((): ActivityBarLine | null => {
+    if (sealed)
+      return {
+        glyph: 'running',
+        tone: 'active',
+        text: tb('blindProgress', {
+          answered: sealed.answers.filter((answer) => answer.status === 'answered').length,
+          total: sealed.answers.length,
+        }),
+      };
     if (!line) return null;
     switch (line.kind) {
       case 'hold':
@@ -146,9 +165,17 @@ export function MeetingActivity({
   });
 
   return (
-    <div ref={anchor} data-testid="activity-bar" data-line={line?.kind ?? 'none'}>
+    <div
+      ref={anchor}
+      data-testid="activity-bar"
+      data-line={sealed ? 'blind' : (line?.kind ?? 'none')}
+    >
+      <p role="status" className="sr-only">
+        {sealed ? tb('blindStarted') : revealed ? tb('blindRevealed') : ''}
+      </p>
       <ActivityBar
         line={said}
+        keepLine={!centeredEmpty}
         roles={roles}
         controls={
           onStop ? { paused: false, stopDisabled: stopping, disabled: stopping, onStop } : undefined

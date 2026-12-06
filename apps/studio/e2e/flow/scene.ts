@@ -35,6 +35,8 @@ export const MARKS = {
   inputPx: 0,
   /** Top bar + idle composer (with the session totals line). */
   chromePx: 200,
+  /** The same in a meeting, whose composer carries the recipients row. */
+  meetingChromePx: 220,
   columnMinPx: 720,
   columnMaxPx: 760,
 } as const;
@@ -414,6 +416,7 @@ export async function checkChrome(
   page: Page,
   scene: string,
   where: string,
+  markPx: number = MARKS.chromePx,
 ): Promise<ChromeMeasure> {
   await waitForStill(page);
   const chrome = await measureChrome(page);
@@ -425,7 +428,7 @@ export async function checkChrome(
     };
   });
   const label = `${scene} ${where}`;
-  expect.soft(fixed, `${label}: top bar + idle composer`).toBeLessThanOrEqual(MARKS.chromePx);
+  expect.soft(fixed, `${label}: top bar + idle composer`).toBeLessThanOrEqual(markPx);
   expect
     .soft(chrome.columnWidthPx ?? 0, `${label}: column width`)
     .toBeGreaterThanOrEqual(MARKS.columnMinPx);

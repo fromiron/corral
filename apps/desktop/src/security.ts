@@ -225,3 +225,22 @@ export function recentWorkspaces(list: unknown, added: string): string[] {
     .filter((path, index, all) => all.indexOf(path) === index)
     .slice(0, 5);
 }
+
+export function canvasRequestAllowed(
+  shell: string,
+  document: string,
+  url: string,
+  resource: string,
+  method: string,
+) {
+  if (
+    method === 'GET' &&
+    ((resource === 'image' && (url.startsWith('data:') || url.startsWith('blob:null/'))) ||
+      (resource === 'font' && url.startsWith('data:')))
+  )
+    return true;
+  return (
+    method === 'GET' &&
+    ((resource === 'mainFrame' && url === shell) || (resource === 'subFrame' && url === document))
+  );
+}

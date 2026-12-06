@@ -6,6 +6,7 @@ export { focusRing, focusRingInset } from '../lib/focus.ts';
 export { fontWeights } from '../lib/font-weight.ts';
 export { useShape } from '../lib/shape-context.tsx';
 export { useSize } from '../lib/size-context.tsx';
+export { resolvedThemeColors } from '../lib/theme-colors.ts';
 export { UIProvider as DesignKitProvider } from '../lib/ui-provider.tsx';
 export { cn } from '../lib/utils.ts';
 export {
@@ -162,6 +163,7 @@ export {
   type ToolCallStatus,
 } from './agent/tool-call-card.tsx';
 export { executionAgentStatus, runAgentStatus } from './agentStatus.ts';
+export { type AnswerHost, AnswerHostContext } from './answerHost.ts';
 export {
   EmptyState,
   Page,
@@ -189,6 +191,7 @@ export {
   ExecutionToolGroup,
   ExecutionTranscript,
 } from './ExecutionTranscript.tsx';
+export { ExternalAccess, type ExternalAccessLevel } from './ExternalAccess.tsx';
 export { FailureNotice } from './FailureNotice.tsx';
 export { HarnessDetails } from './HarnessDetails.tsx';
 export { answeredExtensionNotices, InteractionPanel } from './InteractionPanel.tsx';
@@ -210,6 +213,13 @@ export {
   presenceTextClass,
   usePresenceWord,
 } from './PresenceBadge.tsx';
+export {
+  Provenance,
+  type ProvenanceLabels,
+  shortTree,
+  type UnobservedProvenance,
+  useProvenanceLabels,
+} from './Provenance.tsx';
 export { QuestionsPanel } from './QuestionsPanel.tsx';
 export { ReasoningSelect } from './ReasoningSelect.tsx';
 export { ReasoningLevelLabel, ReasoningSummary } from './ReasoningSummary.tsx';
@@ -221,10 +231,10 @@ export {
   type RequestRun,
   RequestRunContext,
 } from './RequestCard.tsx';
-export { RoutingTally } from './RoutingTally.tsx';
+export { ExternalTurns } from './RequestInputs.tsx';
 export { RunActions } from './RunActions.tsx';
 export { RunCanvas } from './RunCanvas.tsx';
-export { type ComparedRun, RunComparison } from './RunComparison.tsx';
+export { type ComparedRun, RunComparison, type RunEvidence } from './RunComparison.tsx';
 export { RunControls } from './RunControls.tsx';
 export {
   DecisionDetail,
@@ -258,6 +268,7 @@ export {
   TermTooltip,
 } from './TermHint.tsx';
 export { Timeline } from './Timeline.tsx';
+export { TrustMark, type TrustState } from './TrustMark.tsx';
 export { UsageInspector } from './UsageInspector.tsx';
 export {
   Accordion,

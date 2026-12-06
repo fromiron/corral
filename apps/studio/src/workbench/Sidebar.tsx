@@ -3,6 +3,9 @@ import type { CorralSummary, ProjectSummary, RunSummary, WorkSession } from '@co
 import { type Presence, sessionGroupOf } from '@corral/react';
 import {
   Button,
+  ContextMenu,
+  ContextMenuPopup,
+  ContextMenuTrigger,
   CorralSymbol,
   CorralWordmark,
   cn,
@@ -19,6 +22,7 @@ import {
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
+  SidebarGroupAction,
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
@@ -34,21 +38,19 @@ import {
   SidebarSearchField,
   SidebarWorkspaceHeader,
   Tooltip,
-  usePresenceWord,
   useSize,
 } from '@corral/react/components';
 import {
   BookOpen,
   ChevronDown,
-  Clock3,
   Ellipsis,
   Folder,
   Inbox,
   MessageCircle,
   PanelLeft,
   Pin,
+  Plus,
   Settings,
-  Sparkles,
   SquarePen,
   Users,
 } from '@corral/react/icons';
@@ -92,11 +94,6 @@ import { RenameSessionDialog } from './RenameSessionDialog.tsx';
 import { watchRunList } from './runList.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
 import {
-  completedScheduleRuns,
-  type ScheduledRunOutcome,
-  scheduledRunOutcomes,
-} from './scheduledRuns.ts';
-import {
   needsYouCount,
   sessionLiveStates,
   sessionRunOpen,
@@ -113,8 +110,6 @@ const COUNTS_ONLY = new Set<InboxItemView['kind']>(['unreviewed', 'lsp_proposal'
 export function useCorralSidebar() {
   const { repository, transport, workspaces, terminals } = useServices();
   const td = useTranslations('Desktop');
-  const scheduledText = useTranslations('Schedules');
-  const statusText = usePresenceWord();
   const navigate = useNavigate();
   const href = useRouterState({ select: (s) => workHref(s.location.href) ?? s.location.href });
   const version = useProjectsVersion();
@@ -131,18 +126,11 @@ export function useCorralSidebar() {
     setTerminalAttention([]);
   }, [terminals]);
   const [error, setError] = useState<string | null>(null);
-  const [scheduledResults, setScheduledResults] = useState<ScheduledRunOutcome[]>([]);
-  const scheduledSeen = useRef<{
-    transport: typeof transport;
-    runs: RunSummary[];
-  } | null>(null);
   useEffect(() => {
     void href;
     void version;
-    if (scheduledSeen.current?.transport !== transport) setScheduledResults([]);
     let seen: NotificationTarget[] | null = null;
     let runKey: string | null = null;
-    let latestSessions: WorkSession[] = [];
     const watcher = watchRunList(transport, async (result, currentRead, force) => {
       try {
         if ('error' in result) throw result.error;
@@ -163,7 +151,7 @@ export function useCorralSidebar() {
             activeProjects.map((project) => repository.listSessions(project.projectId)),
           );
           if (!currentRead()) return;
-          latestSessions = lists.flat().filter((session) => !session.archivedAt);
+          const latestSessions = lists.flat().filter((session) => !session.archivedAt);
           setProjects(activeProjects);
           setCorrals(teams);
           setSessions(latestSessions);
@@ -173,26 +161,6 @@ export function useCorralSidebar() {
         if (terminalItems) setTerminalAttention(terminalItems);
         setRuns(latestRuns);
         setError(null);
-        const outcomes = scheduledRunOutcomes(latestSessions, latestRuns);
-        const completed = completedScheduleRuns(
-          outcomes,
-          scheduledSeen.current?.transport === transport ? scheduledSeen.current.runs : null,
-        );
-        scheduledSeen.current = { transport, runs: latestRuns };
-        if (completed.length) {
-          setScheduledResults((previous) => [
-            ...completed,
-            ...previous.filter((run) => !completed.some((next) => next.runId === run.runId)),
-          ]);
-          if (preferences.getState().notify && !document.hasFocus())
-            for (const run of completed)
-              void desktop
-                ?.notify(
-                  scheduledText('resultTitle'),
-                  scheduledText('result', { status: statusText(run.status) }),
-                )
-                .catch(() => {});
-        }
         if (items) {
           setInbox(items.length);
           setWaiting([
@@ -213,18 +181,7 @@ export function useCorralSidebar() {
       }
     });
     return watcher.dispose;
-  }, [
-    repository,
-    transport,
-    workspaces,
-    terminals,
-    current,
-    href,
-    version,
-    td,
-    scheduledText,
-    statusText,
-  ]);
+  }, [repository, transport, workspaces, terminals, current, href, version, td]);
   useEffect(() => {
     if (!desktop?.onNotification || !workspaces) return;
     let version = 0;
@@ -259,9 +216,6 @@ export function useCorralSidebar() {
     terminalAttention,
     error,
     current,
-    scheduledResults,
-    dismissScheduled: (runId: string) =>
-      setScheduledResults((results) => results.filter((run) => run.runId !== runId)),
   };
 }
 
@@ -316,20 +270,16 @@ export const Sidebar = memo(function Sidebar({
   const router = useRouter();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const previewReturn = useRouterState({
-    select: (s) =>
-      workHref(
-        s.location.pathname.startsWith('/preview')
-          ? (s.location.search as Record<string, unknown>).returnTo
-          : s.location.href,
-      ),
-  });
   const settingsNavigation = useSettingsNavigation();
   const [editing, setEditing] = useState<WorkSession | null>(null);
   const [deleting, setDeleting] = useState<WorkSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [contextRow, setContextRow] = useState<
+    { session: WorkSession; working: boolean } | { projectId: string } | null
+  >(null);
+  const [contextOpen, setContextOpen] = useState(false);
   const [collapsed, setCollapsed] = useRemembered<Record<string, boolean>>(
     'corral:sidebar-collapsed:v1',
     {},
@@ -523,6 +473,32 @@ export const Sidebar = memo(function Sidebar({
       setBusy(false);
     }
   };
+
+  const projectItems = (projectId: string) => (
+    <MenuItem onClick={() => openNewMeeting(projectId)}>{shell('newMeeting')}</MenuItem>
+  );
+  const sessionItems = (session: WorkSession, working: boolean) => (
+    <>
+      <MenuItem onClick={() => setEditing(session)}>{t('rename')}</MenuItem>
+      <MenuItem disabled={busy} onClick={() => void update(session, { pinned: !session.pinned })}>
+        {session.pinned ? ts('unpin') : ts('pin')}
+      </MenuItem>
+      <MenuItem disabled={busy || working} onClick={() => void update(session, { archived: true })}>
+        {ts('archive')}
+      </MenuItem>
+      {sessionDeletion ? (
+        <MenuItem disabled={busy} onClick={() => setDeleting(session)}>
+          {ts('delete')}
+        </MenuItem>
+      ) : null}
+    </>
+  );
+  const contextProject = contextRow && 'projectId' in contextRow ? contextRow.projectId : null;
+  const contextSession =
+    contextRow && 'session' in contextRow
+      ? (model.sessions.find((item) => item.sessionId === contextRow.session.sessionId) ??
+        contextRow.session)
+      : null;
 
   // One reading of whether requests reach a real model, said once: the header's word, which
   // only no model, the demo and simulation have; a normal connection shows none. The full form
@@ -727,311 +703,340 @@ export const Sidebar = memo(function Sidebar({
                   {shell('library')}
                 </SidebarMenuButton>
               </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  icon={Clock3}
-                  isActive={path === '/schedules'}
-                  render={<Link to="/schedules" />}
-                >
-                  {shell('automation')}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroup>
           <SidebarGroup>
             <SidebarGroupLabel>{tw('sidebarProjects')}</SidebarGroupLabel>
+            <Tooltip content={shell('newProject')}>
+              <SidebarGroupAction
+                aria-label={shell('newProject')}
+                render={<Link to="/projects" hash="new-project" />}
+              >
+                <Plus />
+              </SidebarGroupAction>
+            </Tooltip>
             {/* Whole-list navigation must include rows the virtualizer has not mounted. */}
-            <SidebarMenu
-              ref={list}
-              style={{ height: virtual.getTotalSize() }}
-              onKeyDown={(event) => {
-                if (
-                  event.defaultPrevented ||
-                  !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) ||
-                  !(event.target instanceof HTMLElement)
-                )
-                  return;
-                if (
-                  !event.target.matches(
-                    '[data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]',
-                  )
-                ) {
-                  // Native Home/End scrolling would unmount a focused virtual
-                  // action before its menu can open. It is not a row command.
+            <ContextMenu open={contextOpen} onOpenChange={setContextOpen}>
+              <ContextMenuTrigger
+                onContextMenu={(event) => {
+                  const target = event.target as Element;
+                  const sessionId = target
+                    .closest('[data-session-row]')
+                    ?.getAttribute('data-session-row');
+                  const projectId = target
+                    .closest('[data-project-row]')
+                    ?.getAttribute('data-project-row');
+                  const row = rows.find((item) =>
+                    sessionId
+                      ? item.kind === 'session' && item.session.sessionId === sessionId
+                      : item.kind === 'project' && item.project.projectId === projectId,
+                  );
+                  if (row?.kind === 'session') {
+                    const live = livePresence.get(row.session.sessionId)?.presence;
+                    setContextRow({
+                      session: row.session,
+                      working: Boolean(live && sessionRunOpen(live)),
+                    });
+                  } else if (row?.kind === 'project')
+                    setContextRow({ projectId: row.project.projectId });
+                  else event.preventBaseUIHandler();
+                }}
+                render={<SidebarMenu ref={list} />}
+                style={{ height: virtual.getTotalSize() }}
+                onKeyDown={(event) => {
                   if (
-                    event.target.closest('[data-sidebar="menu-action"]') &&
-                    ['Home', 'End'].includes(event.key)
+                    event.defaultPrevented ||
+                    !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) ||
+                    !(event.target instanceof HTMLElement)
                   )
-                    event.preventDefault();
-                  return;
-                }
-                const current = event.target.closest<HTMLElement>('[data-sidebar-index]');
-                if (!current) return;
-                let index =
-                  Number(current.dataset.sidebarIndex) + (event.key === 'ArrowDown' ? 1 : -1);
-                if (event.key === 'Home') index = 0;
-                if (event.key === 'End') index = rows.length - 1;
-                const step = event.key === 'ArrowUp' || event.key === 'End' ? -1 : 1;
-                while (rows[index]?.kind === 'empty') index += step;
-                if (!rows[index]) return;
-                event.preventDefault();
-                event.stopPropagation();
-                virtual.scrollToIndex(index, { align: 'auto' });
-                requestAnimationFrame(() =>
-                  scroll.current
-                    ?.querySelector<HTMLElement>(`[data-sidebar-index="${index}"] a`)
-                    ?.focus(),
-                );
-              }}
-            >
-              {[...visibleGroups].map(([group, items]) => {
-                const project = group.project;
-                const name = projectName(project, tp('defaultName'));
-                const folded = collapsed?.[project.projectId] === true;
-                const projectActive = path === `/projects/${project.projectId}`;
-                const projectMenu = `project:${project.projectId}`;
-                return (
-                  <SidebarMenuItem
-                    key={project.projectId}
-                    data-sidebar-index={group.index}
-                    style={{ position: 'absolute', top: group.start, left: 0, width: '100%' }}
-                    onKeyDownCapture={(event) =>
-                      returnFocusOnClose(
-                        event,
-                        openMenu === projectMenu,
-                        '[data-project-menu]',
-                        () => setOpenMenu(null),
-                      )
-                    }
-                  >
-                    <SidebarMenuButton
-                      icon={Folder}
-                      isActive={projectActive}
-                      render={
-                        <Link to="/projects/$projectId" params={{ projectId: project.projectId }} />
+                    return;
+                  if (
+                    !event.target.matches(
+                      '[data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]',
+                    )
+                  ) {
+                    // Native Home/End scrolling would unmount a focused virtual
+                    // action before its menu can open. It is not a row command.
+                    if (
+                      event.target.closest('[data-sidebar="menu-action"]') &&
+                      ['Home', 'End'].includes(event.key)
+                    )
+                      event.preventDefault();
+                    return;
+                  }
+                  const current = event.target.closest<HTMLElement>('[data-sidebar-index]');
+                  if (!current) return;
+                  let index =
+                    Number(current.dataset.sidebarIndex) + (event.key === 'ArrowDown' ? 1 : -1);
+                  if (event.key === 'Home') index = 0;
+                  if (event.key === 'End') index = rows.length - 1;
+                  const step = event.key === 'ArrowUp' || event.key === 'End' ? -1 : 1;
+                  while (rows[index]?.kind === 'empty') index += step;
+                  if (!rows[index]) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  virtual.scrollToIndex(index, { align: 'auto' });
+                  requestAnimationFrame(() =>
+                    scroll.current
+                      ?.querySelector<HTMLElement>(`[data-sidebar-index="${index}"] a`)
+                      ?.focus(),
+                  );
+                }}
+              >
+                {[...visibleGroups].map(([group, items]) => {
+                  const project = group.project;
+                  const name = projectName(project, tp('defaultName'));
+                  const folded = collapsed?.[project.projectId] === true;
+                  const projectActive = path === `/projects/${project.projectId}`;
+                  const projectMenu = `project:${project.projectId}`;
+                  return (
+                    <SidebarMenuItem
+                      key={project.projectId}
+                      data-sidebar-index={group.index}
+                      style={{ position: 'absolute', top: group.start, left: 0, width: '100%' }}
+                      onKeyDownCapture={(event) =>
+                        returnFocusOnClose(
+                          event,
+                          openMenu === projectMenu,
+                          '[data-project-menu]',
+                          () => setOpenMenu(null),
+                        )
                       }
                     >
-                      {name}
-                    </SidebarMenuButton>
-                    <SidebarMenuActions showOnHover={!projectActive}>
-                      <Menu
-                        open={openMenu === projectMenu}
-                        onOpenChange={(open) => setOpenMenu(open ? projectMenu : null)}
+                      <SidebarMenuButton
+                        icon={Folder}
+                        isActive={projectActive}
+                        data-project-row={project.projectId}
+                        render={
+                          <Link
+                            to="/projects/$projectId"
+                            params={{ projectId: project.projectId }}
+                          />
+                        }
                       >
-                        <Tooltip content={shell('projectActions', { name })}>
-                          <MenuTrigger
-                            render={
-                              <SidebarMenuAction
-                                data-project-menu
-                                aria-label={shell('projectActions', { name })}
-                              />
-                            }
-                          >
-                            <Ellipsis />
-                          </MenuTrigger>
-                        </Tooltip>
-                        <MenuPopup align="start" side="right">
-                          <MenuItem onClick={() => openNewMeeting(project.projectId)}>
-                            {shell('newMeeting')}
-                          </MenuItem>
-                        </MenuPopup>
-                      </Menu>
-                      <Tooltip content={t('toggleProject', { name })}>
-                        <SidebarMenuAction
-                          aria-label={t('toggleProject', { name })}
-                          aria-expanded={!folded}
-                          onClick={() =>
-                            setCollapsed({ ...collapsed, [project.projectId]: !folded })
-                          }
+                        {name}
+                      </SidebarMenuButton>
+                      <SidebarMenuActions
+                        showOnHover={
+                          !projectActive && !(contextOpen && contextProject === project.projectId)
+                        }
+                        data-project-row={project.projectId}
+                      >
+                        <Menu
+                          open={openMenu === projectMenu}
+                          onOpenChange={(open) => setOpenMenu(open ? projectMenu : null)}
                         >
-                          <ChevronDown className={folded ? '-rotate-90' : undefined} />
-                        </SidebarMenuAction>
-                      </Tooltip>
-                    </SidebarMenuActions>
-                    <SidebarMenuSub
-                      // Turn the guide into the last row's title line, or the empty line.
-                      elbow
-                      open={!folded}
-                      style={{ height: group.size - group.projectSize }}
-                    >
-                      {items.map((item) => {
-                        const row = rows[item.index];
-                        if (!row || row.kind === 'project') return null;
-                        const position = {
-                          position: 'absolute' as const,
-                          top: item.start - scrollMargin - group.start - group.projectSize,
-                          // Keep the source submenu's pl-2 content inset for
-                          // absolutely positioned virtual rows; a sub-session sits deeper.
-                          left:
-                            row.kind === 'session' && row.depth
-                              ? `calc(var(--spacing) * ${2 + row.depth * 3})`
-                              : '0.5rem',
-                          right: 0,
-                          height: item.size,
-                        };
-                        if (row.kind === 'empty')
-                          return (
-                            <li
-                              key={item.key}
-                              style={position}
-                              className={cn(
-                                size.type.caption,
-                                'flex items-center px-2 text-muted-foreground',
-                              )}
-                            >
-                              <span data-sidebar-guide-line="">{tw('noSessions')}</span>
-                            </li>
-                          );
-                        const session = row.session;
-                        const active = path.startsWith(`/sessions/${session.sessionId}`);
-                        const live = livePresence.get(session.sessionId)?.presence;
-                        const presence = shownPresence.get(session.sessionId) ?? live;
-                        const working = Boolean(live && sessionRunOpen(live));
-                        const terminal = uncertainSessionTerminal(
-                          session.sessionId,
-                          model.terminalAttention,
-                        );
-                        const calm =
-                          !active &&
-                          !terminal &&
-                          !model.waiting.includes(session.sessionId) &&
-                          Boolean(presence && CALM.has(presence.kind));
-                        const lastRun = livePresence.get(session.sessionId)?.runId ?? null;
-                        const seen =
-                          Boolean(session.meeting) ||
-                          lastRun === null ||
-                          sawRun(readSeenMemory(deviceStorage(), session.sessionId), lastRun);
-                        return (
-                          <SidebarMenuSubItem
-                            key={item.key}
-                            data-sidebar-index={item.index}
-                            data-session-row={session.sessionId}
-                            data-session-group={
-                              presence ? sessionGroupOf(presence, Boolean(terminal)) : undefined
-                            }
-                            data-session-kind={session.meeting ? 'meeting' : 'session'}
-                            style={position}
-                            onKeyDownCapture={(event) =>
-                              returnFocusOnClose(
-                                event,
-                                openMenu === session.sessionId,
-                                '[data-session-menu]',
-                                () => setOpenMenu(null),
-                              )
-                            }
-                          >
-                            <SidebarMenuSubButton
-                              tabIndex={item.index === sessionTabIndex ? 0 : -1}
-                              aria-describedby="session-list-keys"
-                              aria-description={row.depth ? ts('subSession') : undefined}
-                              isActive={active}
-                              // Two full lines: the icon sits on the title's line.
-                              className={cn(
-                                SESSION_ROW[size.variant],
-                                'items-start py-1 [&>svg]:mt-0.5',
-                              )}
-                              icon={session.meeting ? Users : MessageCircle}
+                          <Tooltip content={shell('projectActions', { name })}>
+                            <MenuTrigger
                               render={
-                                <Link
-                                  to="/sessions/$sessionId"
-                                  params={{ sessionId: session.sessionId }}
-                                  // A conversation opens as it was left; a terminal to
-                                  // check opens that terminal (features/session-panel.md).
-                                  {...(terminal ? { search: { panel: 'terminal', terminal } } : {})}
+                                <SidebarMenuAction
+                                  data-project-menu
+                                  aria-label={shell('projectActions', { name })}
                                 />
                               }
                             >
-                              <span className="flex min-w-0 flex-1 flex-col">
-                                <span
-                                  data-session-line="title"
-                                  data-sidebar-guide-line=""
-                                  className={cn(
-                                    size.type.body,
-                                    'truncate',
-                                    !(calm && seen) && 'text-foreground',
-                                  )}
-                                  style={{
-                                    fontVariationSettings: active
-                                      ? fontWeights.semibold
-                                      : fontWeights.normal,
-                                  }}
-                                >
-                                  {session.title}
-                                </span>
-                                <span
-                                  data-session-line="state"
-                                  className={cn(
-                                    size.type.caption,
-                                    'truncate text-muted-foreground',
-                                  )}
-                                >
-                                  {/* The state is the kit mark and its name, never words: the
+                              <Ellipsis />
+                            </MenuTrigger>
+                          </Tooltip>
+                          <MenuPopup align="start" side="right">
+                            {projectItems(project.projectId)}
+                          </MenuPopup>
+                        </Menu>
+                        <Tooltip content={t('toggleProject', { name })}>
+                          <SidebarMenuAction
+                            aria-label={t('toggleProject', { name })}
+                            aria-expanded={!folded}
+                            onClick={() =>
+                              setCollapsed({ ...collapsed, [project.projectId]: !folded })
+                            }
+                          >
+                            <ChevronDown className={folded ? '-rotate-90' : undefined} />
+                          </SidebarMenuAction>
+                        </Tooltip>
+                      </SidebarMenuActions>
+                      <SidebarMenuSub
+                        // Turn the guide into the last row's title line, or the empty line.
+                        elbow
+                        open={!folded}
+                        style={{ height: group.size - group.projectSize }}
+                      >
+                        {items.map((item) => {
+                          const row = rows[item.index];
+                          if (!row || row.kind === 'project') return null;
+                          const position = {
+                            position: 'absolute' as const,
+                            top: item.start - scrollMargin - group.start - group.projectSize,
+                            // Keep the source submenu's pl-2 content inset for
+                            // absolutely positioned virtual rows; a sub-session sits deeper.
+                            left:
+                              row.kind === 'session' && row.depth
+                                ? `calc(var(--spacing) * ${2 + row.depth * 3})`
+                                : '0.5rem',
+                            right: 0,
+                            height: item.size,
+                          };
+                          if (row.kind === 'empty')
+                            return (
+                              <li
+                                key={item.key}
+                                style={position}
+                                className={cn(
+                                  size.type.caption,
+                                  'flex items-center px-2 text-muted-foreground',
+                                )}
+                              >
+                                <span data-sidebar-guide-line="">{tw('noSessions')}</span>
+                              </li>
+                            );
+                          const session = row.session;
+                          const active = path.startsWith(`/sessions/${session.sessionId}`);
+                          const live = livePresence.get(session.sessionId)?.presence;
+                          const presence = shownPresence.get(session.sessionId) ?? live;
+                          const working = Boolean(live && sessionRunOpen(live));
+                          const terminal = uncertainSessionTerminal(
+                            session.sessionId,
+                            model.terminalAttention,
+                          );
+                          const calm =
+                            !active &&
+                            !terminal &&
+                            !model.waiting.includes(session.sessionId) &&
+                            Boolean(presence && CALM.has(presence.kind));
+                          const lastRun = livePresence.get(session.sessionId)?.runId ?? null;
+                          const seen =
+                            Boolean(session.meeting) ||
+                            lastRun === null ||
+                            sawRun(readSeenMemory(deviceStorage(), session.sessionId), lastRun);
+                          return (
+                            <SidebarMenuSubItem
+                              key={item.key}
+                              data-sidebar-index={item.index}
+                              data-session-row={session.sessionId}
+                              data-session-group={
+                                presence ? sessionGroupOf(presence, Boolean(terminal)) : undefined
+                              }
+                              data-session-kind={session.meeting ? 'meeting' : 'session'}
+                              style={position}
+                              onKeyDownCapture={(event) =>
+                                returnFocusOnClose(
+                                  event,
+                                  openMenu === session.sessionId,
+                                  '[data-session-menu]',
+                                  () => setOpenMenu(null),
+                                )
+                              }
+                            >
+                              <SidebarMenuSubButton
+                                tabIndex={item.index === sessionTabIndex ? 0 : -1}
+                                aria-describedby="session-list-keys"
+                                aria-description={row.depth ? ts('subSession') : undefined}
+                                isActive={active}
+                                // Two full lines: the icon sits on the title's line.
+                                className={cn(
+                                  SESSION_ROW[size.variant],
+                                  'items-start py-1 [&>svg]:mt-0.5',
+                                )}
+                                icon={session.meeting ? Users : MessageCircle}
+                                render={
+                                  <Link
+                                    to="/sessions/$sessionId"
+                                    params={{ sessionId: session.sessionId }}
+                                    // A conversation opens as it was left; a terminal to
+                                    // check opens that terminal (features/session-panel.md).
+                                    {...(terminal
+                                      ? { search: { panel: 'terminal', terminal } }
+                                      : {})}
+                                  />
+                                }
+                              >
+                                <span className="flex min-w-0 flex-1 flex-col">
+                                  <span
+                                    data-session-line="title"
+                                    data-sidebar-guide-line=""
+                                    className={cn(
+                                      size.type.body,
+                                      'truncate',
+                                      !(calm && seen) && 'text-foreground',
+                                    )}
+                                    style={{
+                                      fontVariationSettings: active
+                                        ? fontWeights.semibold
+                                        : fontWeights.normal,
+                                    }}
+                                  >
+                                    {session.title}
+                                  </span>
+                                  <span
+                                    data-session-line="state"
+                                    className={cn(
+                                      size.type.caption,
+                                      'truncate text-muted-foreground',
+                                    )}
+                                  >
+                                    {/* The state is the kit mark and its name, never words: the
                                       body says it (docs/specs/features/presence.md). The slot
                                       stays without a mark, so the time never moves. */}
-                                  <span className="mr-1.5 inline-flex align-middle">
-                                    <PresenceMark presence={presence} />
+                                    <span className="mr-1.5 inline-flex align-middle">
+                                      <PresenceMark presence={presence} />
+                                    </span>
+                                    {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
+                                    {ago(session.updatedAt)}
                                   </span>
-                                  {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
-                                  {ago(session.updatedAt)}
+                                  {calm && !seen ? (
+                                    <span className="sr-only">{ts('unread')}</span>
+                                  ) : null}
                                 </span>
-                                {calm && !seen ? (
-                                  <span className="sr-only">{ts('unread')}</span>
+                                {session.pinned ? (
+                                  <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" />
                                 ) : null}
-                              </span>
-                              {session.pinned ? (
-                                <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" />
-                              ) : null}
-                            </SidebarMenuSubButton>
-                            <Menu
-                              open={openMenu === session.sessionId}
-                              onOpenChange={(open) => setOpenMenu(open ? session.sessionId : null)}
-                            >
-                              <Tooltip content={t('sessionActions', { title: session.title })}>
-                                <MenuTrigger
-                                  render={
-                                    <SidebarMenuAction
-                                      // The open conversation keeps its menu in view.
-                                      showOnHover={!active}
-                                      className="top-1/2 -translate-y-1/2"
-                                      data-session-menu
-                                      aria-label={t('sessionActions', { title: session.title })}
-                                    />
-                                  }
-                                >
-                                  <Ellipsis />
-                                </MenuTrigger>
-                              </Tooltip>
-                              <MenuPopup align="start" side="right">
-                                <MenuItem onClick={() => setEditing(session)}>
-                                  {t('rename')}
-                                </MenuItem>
-                                <MenuItem
-                                  disabled={busy}
-                                  onClick={() => void update(session, { pinned: !session.pinned })}
-                                >
-                                  {session.pinned ? ts('unpin') : ts('pin')}
-                                </MenuItem>
-                                <MenuItem
-                                  disabled={busy || working}
-                                  onClick={() => void update(session, { archived: true })}
-                                >
-                                  {ts('archive')}
-                                </MenuItem>
-                                {sessionDeletion ? (
-                                  <MenuItem disabled={busy} onClick={() => setDeleting(session)}>
-                                    {ts('delete')}
-                                  </MenuItem>
-                                ) : null}
-                              </MenuPopup>
-                            </Menu>
-                          </SidebarMenuSubItem>
-                        );
-                      })}
-                    </SidebarMenuSub>
-                  </SidebarMenuItem>
-                );
-              })}
-            </SidebarMenu>
+                              </SidebarMenuSubButton>
+                              <Menu
+                                open={openMenu === session.sessionId}
+                                onOpenChange={(open) =>
+                                  setOpenMenu(open ? session.sessionId : null)
+                                }
+                              >
+                                <Tooltip content={t('sessionActions', { title: session.title })}>
+                                  <MenuTrigger
+                                    render={
+                                      <SidebarMenuAction
+                                        // The open conversation keeps its menu in view.
+                                        showOnHover={
+                                          !active &&
+                                          !(
+                                            contextOpen &&
+                                            contextSession?.sessionId === session.sessionId
+                                          )
+                                        }
+                                        className="top-1/2 -translate-y-1/2"
+                                        data-session-menu
+                                        aria-label={t('sessionActions', { title: session.title })}
+                                      />
+                                    }
+                                  >
+                                    <Ellipsis />
+                                  </MenuTrigger>
+                                </Tooltip>
+                                <MenuPopup align="start" side="right">
+                                  {sessionItems(session, working)}
+                                </MenuPopup>
+                              </Menu>
+                            </SidebarMenuSubItem>
+                          );
+                        })}
+                      </SidebarMenuSub>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </ContextMenuTrigger>
+              <ContextMenuPopup>
+                {contextRow && 'session' in contextRow && contextSession
+                  ? sessionItems(contextSession, contextRow.working)
+                  : contextRow && 'projectId' in contextRow
+                    ? projectItems(contextRow.projectId)
+                    : null}
+              </ContextMenuPopup>
+            </ContextMenu>
           </SidebarGroup>
         </SidebarContent>
       </nav>
@@ -1042,17 +1047,6 @@ export const Sidebar = memo(function Sidebar({
       ) : null}
       <SidebarFooter>
         <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              icon={Sparkles}
-              isActive={path === '/preview' || path.startsWith('/preview/')}
-              render={
-                <Link to="/preview" search={previewReturn ? { returnTo: previewReturn } : {}} />
-              }
-            >
-              {shell('featurePreviews')}
-            </SidebarMenuButton>
-          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton
               icon={Settings}

@@ -83,7 +83,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       // Resting bounds may be quiet; keyboard focus must remain a strong visible cue.
       await expect.poll(() => boundaryContrast(field)).toBeGreaterThanOrEqual(3);
     }
-    await details.getByRole('combobox', { name: 'Corral', exact: true }).focus();
+    await details.getByRole('combobox', { name: 'Crew', exact: true }).focus();
     await page.keyboard.press('Tab');
     await expect(name).toBeFocused();
     expect(await name.evaluate((input) => input.matches(':focus-visible'))).toBe(true);

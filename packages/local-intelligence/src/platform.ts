@@ -20,7 +20,7 @@ export function cpuThreads(arch: string, logicalCores: number): number {
 
 /**
  * The OS's standard per-user data directory (Linux $XDG_DATA_HOME or ~/.local/share, macOS
- * ~/Library/Application Support, Windows %LOCALAPPDATA%), the same base the effort judge used.
+ * ~/Library/Application Support, Windows %LOCALAPPDATA%).
  */
 export function dataBase(
   env: NodeJS.ProcessEnv = process.env,
@@ -37,19 +37,4 @@ export function dataBase(
 /** Where local AI bundles are installed, one folder per release. */
 export function defaultLocalAiDir(base: string = dataBase()): string {
   return join(base, 'corral', 'local-ai');
-}
-
-/** Where the Local effort routing engine installs, one folder per manifest. */
-export function defaultD1Dir(base: string = dataBase()): string {
-  return join(base, 'corral', 'local-ai', 'd1');
-}
-
-/** The Local engine's default CPU threads: what the machine offers, at most 4. */
-export function d1Threads(availableCores: number): number {
-  return Math.max(1, Math.min(4, Math.floor(availableCores)));
-}
-
-/** Where the removed effort judge installed its model. */
-export function legacyJudgeDir(base: string = dataBase()): string {
-  return join(base, 'corral', 'effort-judge');
 }

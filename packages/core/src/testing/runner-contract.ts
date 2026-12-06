@@ -11,10 +11,6 @@ import {
   type RunnerCallbacks,
 } from '../runner.ts';
 
-/**
- * Behaviour every GraphRunner must share (runner parity, v0.2 supplement §5). The reference
- * runner in @corral/core and the LangGraph runner run the same scenarios on the same IR.
- */
 export function describeGraphRunnerContract(name: string, makeRunner: () => GraphRunner) {
   const planOf = (definition: unknown): CompiledPlan => {
     const result = compileDefinition(definition);

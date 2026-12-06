@@ -71,7 +71,7 @@ vi.mock('../RefusalHelp.tsx', async (original) => ({
 }));
 vi.mock('../MessageBranch.tsx', () => ({
   MessageBranch: ({ runId }: { runId: string }) => (
-    <button type="button" aria-label="Branch before this request" data-run={runId} />
+    <button type="button" aria-label="Run this request again" data-run={runId} />
   ),
 }));
 vi.mock('@tanstack/react-router', () => ({
@@ -685,7 +685,7 @@ it('the source message takes the carried request’s edit and branch when the re
   expect(edit).toBeDefined();
   await act(async () => edit?.click());
   expect(fixture.editRequest).toHaveBeenCalledWith(carriedStarted.text, carriedStarted);
-  expect(f.button('Branch before this request')?.dataset.run).toBe('run_next');
+  expect(f.button('Run this request again')?.dataset.run).toBe('run_next');
   // The instruction itself has no run row: the carried request's row follows it.
   expect(f.container.querySelector('[data-testid="turn-run"]')).toBeNull();
 });
@@ -694,7 +694,7 @@ it('with another item between, the source says the same words but has no request
   const f = await show(entry(), { record: record('expired'), carried: carriedStarted });
   expect(f.status()?.textContent).toBe(m.carriedStarted);
   expect(f.button(messages.MessageBody.editAsNew)).toBeUndefined();
-  expect(f.button('Branch before this request')).toBeUndefined();
+  expect(f.button('Run this request again')).toBeUndefined();
 });
 
 it('a carried request without its source here draws its own message, saying it started', async () => {

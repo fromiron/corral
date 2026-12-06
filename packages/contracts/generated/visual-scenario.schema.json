@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "scenarioId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "revision": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "route": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^\\/(?!\\/)[^\\\\\\s]*$"
+    },
+    "serviceCommandId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "viewports": {
+      "minItems": 1,
+      "maxItems": 4,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3840
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2160
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "label"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "themes": {
+      "minItems": 1,
+      "maxItems": 2,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "light",
+          "dark"
+        ]
+      }
+    },
+    "readiness": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "selector",
+            "text"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 60000
+        }
+      },
+      "required": [
+        "kind",
+        "value",
+        "timeoutMs"
+      ],
+      "additionalProperties": false
+    },
+    "fixtureNote": {
+      "type": "string",
+      "maxLength": 1000
+    }
+  },
+  "required": [
+    "scenarioId",
+    "name",
+    "revision",
+    "route",
+    "serviceCommandId",
+    "viewports",
+    "themes",
+    "readiness"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:visual-scenario:0.1",
+  "title": "VisualScenarioConfig"
+}

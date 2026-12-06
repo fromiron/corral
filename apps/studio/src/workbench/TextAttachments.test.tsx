@@ -183,3 +183,97 @@ it('a quote chip is removed by its own named button, like another chip', async (
     await disabled.cleanup();
   }
 });
+
+/** A one-page PDF drawing `content` with Helvetica; `size` overrides the file's reported size. */
+function pdfFile(
+  content: string,
+  { trailer = '/Root 1 0 R', size }: { trailer?: string; size?: number } = {},
+) {
+  const body = [
+    '%PDF-1.4',
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+    '3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj',
+    `4 0 obj << /Length ${content.length} >>\nstream\n${content}\nendstream\nendobj`,
+    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+    `trailer << ${trailer} >>`,
+    '%%EOF',
+  ].join('\n');
+  const file = new File([body], 'notes.pdf', { type: 'application/pdf' });
+  Object.defineProperty(file, 'arrayBuffer', {
+    value: async () => new TextEncoder().encode(body).buffer,
+  });
+  if (size !== undefined) Object.defineProperty(file, 'size', { value: size });
+  return file;
+}
+
+async function pick(file: File) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onChange = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        <TextAttachmentPicker
+          value={[]}
+          onChange={onChange}
+          onLoading={() => {}}
+          disabled={false}
+          enabled
+        />,
+      ),
+    );
+    const input = container.querySelector('input');
+    if (!input) throw new Error('Missing file picker');
+    expect(input.accept).toContain('application/pdf');
+    Object.defineProperty(input, 'files', { value: [file] });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    await vi.waitFor(() =>
+      expect(onChange.mock.calls.length + container.querySelectorAll('[role="alert"]').length).toBe(
+        1,
+      ),
+    );
+    return { onChange, alert: container.querySelector('[role="alert"]')?.textContent ?? null };
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+}
+
+it('attaches the text a PDF holds, under its own name and type', async () => {
+  const { onChange, alert } = await pick(pdfFile('BT /F1 12 Tf 72 720 Td (Quarterly plan) Tj ET'));
+  expect(alert).toBeNull();
+  expect(onChange).toHaveBeenCalledExactlyOnceWith([
+    createTextAttachment('notes.pdf', 'application/pdf', 'Quarterly plan'),
+  ]);
+});
+
+it.each([
+  [
+    'a password-protected PDF',
+    pdfFile('BT /F1 12 Tf (x) Tj ET', { trailer: '/Root 1 0 R /Encrypt << /V 2 >>' }),
+    'pdfEncrypted',
+  ],
+  ['a PDF with no text', pdfFile('q 10 0 0 10 0 0 cm Q'), 'pdfNoText'],
+  [
+    'a PDF over 10 MiB',
+    pdfFile('BT /F1 12 Tf (x) Tj ET', { size: 10 * 1024 * 1024 + 1 }),
+    'pdfTooLarge',
+  ],
+  [
+    'a PDF whose text is over 64 KiB',
+    pdfFile(`BT /F1 12 Tf (${'a'.repeat(70_000)}) Tj ET`),
+    'pdfTextTooLong',
+  ],
+  [
+    'a PDF whose text runs on far past 64 KiB',
+    pdfFile(`BT /F1 12 Tf (${'a'.repeat(140_000)}) Tj ET`),
+    'pdfTextTooLong',
+  ],
+])('refuses %s with its reason and attaches nothing', async (_case, file, reason) => {
+  const { onChange, alert } = await pick(file);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(alert).toBe(reason);
+});

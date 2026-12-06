@@ -370,7 +370,7 @@ describe('review loop and approvals', () => {
           verdict: 'revise',
           issues: [
             {
-              criterionId: 'criterion_1',
+              criterionId: 'c1',
               reason: 'Cite the source.',
               severity: 'required',
               evidenceRefs: [draft, 'note_7'],
@@ -389,7 +389,7 @@ describe('review loop and approvals', () => {
     const [review] = Object.values(reviewed.reviews);
     expect(review?.issues).toEqual([
       {
-        criterionId: 'criterion_1',
+        criterionId: 'c1',
         reason: 'Cite the source.',
         severity: 'required',
         evidenceRefs: [review?.targetVersionId, 'note_7'],

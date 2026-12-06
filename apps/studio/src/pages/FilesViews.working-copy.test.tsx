@@ -62,7 +62,7 @@ it('without a copy, the panel is the shared empty view with the one next step in
     expect(frame?.className).toContain('border-dashed');
     const make = frame?.lastElementChild;
     expect(make?.tagName).toBe('BUTTON');
-    expect(make?.textContent).toBe('Make a Paddock from main');
+    expect(make?.textContent).toBe('Make a worktree from main');
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -88,9 +88,9 @@ it('an open copy card follows creation and removal from another entry point', as
     fixture.copy = { baseCommit: 'a'.repeat(40), missing: false };
     await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
     expect(container.querySelector('a[href="/sessions/session/review"]')).not.toBeNull();
-    // Under the Paddock's title, the line says where it was made from without naming it again.
+    // Under the worktree's title, the line says where it was made from without naming it again.
     expect(container.textContent).toContain('Made from commit aaaaaaaa');
-    expect(container.textContent).not.toContain('Paddock from commit');
+    expect(container.textContent).not.toContain('Worktree from commit');
     fixture.copy = null;
     await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
     expect(container.querySelector('a[href="/sessions/session/review"]')).toBeNull();
@@ -101,17 +101,17 @@ it('an open copy card follows creation and removal from another entry point', as
   }
 });
 
-// glossary.md, "Terms with an explanation": the Paddock's title explains the term by one icon right after
-// it; without a Paddock, the empty state's title is the place.
+// glossary.md, "Terms with an explanation": the worktree's title explains the term by one icon right after
+// it; without a worktree, the empty state's title is the place.
 const terms = messages.Terms as Record<string, string | { name: string; meaning: string }>;
-const about = messages.Terms.about.replace('{term}', 'Paddock');
+const about = messages.Terms.about.replace('{term}', 'Worktree');
 const described = (hint: Element) =>
   document.getElementById(hint.getAttribute('aria-describedby') ?? '')?.textContent;
 
 it.each([
-  ['without a Paddock', null, () => messages.Files.noCopyTitle, '[data-slot="empty-state"] *'],
+  ['without a worktree', null, () => messages.Files.noCopyTitle, '[data-slot="empty-state"] *'],
   [
-    'with a Paddock',
+    'with a worktree',
     { baseCommit: 'a'.repeat(40), missing: false },
     () => messages.Files.copyHeading,
     'h3#copy-heading',
@@ -144,7 +144,7 @@ it.each([
     expect(heading?.contains(hint)).toBe(false);
     expect(heading?.nextElementSibling).toBe(hint);
     // The empty title may wrap in a narrow pane: its icon stands on the first line
-    // (features/term-hints.md). The Paddock heading is one fixed word.
+    // (features/term-hints.md). The worktree heading is one fixed word.
     if (copy === null) {
       expect(hint.classList.contains('my-[calc((1lh-1.5rem)/2)]')).toBe(true);
       expect(heading?.parentElement?.classList.contains('items-start')).toBe(true);
@@ -157,7 +157,7 @@ it.each([
 });
 
 it.each([true, false])(
-  'a folder that is not a Git repository (trusted: %s) cannot make a Paddock and says why',
+  'a folder that is not a Git repository (trusted: %s) cannot make a worktree and says why',
   async (trusted) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     fixture.copy = null;

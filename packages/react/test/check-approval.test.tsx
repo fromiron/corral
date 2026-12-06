@@ -265,14 +265,22 @@ const summaries: [string, Record<string, unknown>][] = [
 // The labels each summary shows, in both catalogs, word for word.
 const summaryLabels = {
   en: [
-    ['Run command', 'Shell', 'Working directory', 'Paddock root', 'Mode', 'Foreground', 'Timeout'],
+    ['Run command', 'Shell', 'Working directory', 'Worktree root', 'Mode', 'Foreground', 'Timeout'],
     ['Run command', 'Mode', 'Service'],
     ['Proposed file content'],
     ['Requested replacements', 'Before', 'After'],
     ['Edit file'],
   ],
   ko: [
-    ['명령 실행', '셸', '작업 디렉터리', '패독의 루트', '실행 방식', '완료까지 실행', '시간 제한'],
+    [
+      '명령 실행',
+      '셸',
+      '작업 디렉터리',
+      '워크트리의 루트',
+      '실행 방식',
+      '완료까지 실행',
+      '시간 제한',
+    ],
     ['명령 실행', '실행 방식', '서비스'],
     ['쓸 파일 내용'],
     ['요청한 교체 내용', '교체 전', '교체 후'],

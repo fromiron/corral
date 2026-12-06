@@ -1,3 +1,4 @@
+import type { WorkspaceBindingView } from '@corral/client';
 import { Button, cn, focusRing, Tooltip } from '@corral/react/components';
 import { Folder, FolderOpen, FolderPen } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
@@ -8,20 +9,36 @@ import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 /** What the composer can say about this session's files. A failed lookup stays unknown. */
 export type FolderAccess = 'unknown' | 'unlinked' | 'untrusted' | 'missing' | 'direct' | 'copy';
 
+export interface FolderState {
+  access: FolderAccess;
+  git: boolean;
+  setup: { lastMs: number | null } | null;
+}
+
+export const UNKNOWN_FOLDER: FolderState = { access: 'unknown', git: false, setup: null };
+
 export function useFolderAccess(
   sessionId: string,
   projectId: string,
   revision: string,
-): FolderAccess {
+): FolderState {
   const { workspaces, mode, workspaceId } = useServices();
   const of = `${mode}\n${workspaceId}\n${projectId}\n${sessionId}`;
-  const [read, setRead] = useState<{ of: string; access: FolderAccess } | null>(null);
+  const [read, setRead] = useState<{ of: string; state: FolderState } | null>(null);
   useEffect(() => {
     void revision;
     let current = true;
     let request = 0;
     if (mode !== 'server' || !workspaces) return;
-    const settle = (access: FolderAccess) => setRead({ of, access });
+    const settle = (access: FolderAccess, binding?: WorkspaceBindingView | null) =>
+      setRead({
+        of,
+        state: {
+          access,
+          git: binding?.isGit ?? false,
+          setup: binding?.setupCommand ? { lastMs: binding.lastSetupMs ?? null } : null,
+        },
+      });
     const refresh = async () => {
       const version = ++request;
       try {
@@ -31,11 +48,11 @@ export function useFolderAccess(
         ]);
         if (!current || request !== version) return;
         const usable = Boolean(copy && !copy.missing && !copy.removedAt);
-        if (usable) settle('copy');
+        if (usable) settle('copy', binding);
         else if (!binding) settle('unlinked');
-        else if (binding.missing) settle('missing');
-        else if (!binding.trusted) settle('untrusted');
-        else settle('direct');
+        else if (binding.missing) settle('missing', binding);
+        else if (!binding.trusted) settle('untrusted', binding);
+        else settle('direct', binding);
       } catch {
         if (current && request === version) settle('unknown');
       }
@@ -47,7 +64,7 @@ export function useFolderAccess(
       window.removeEventListener(WORKSPACE_CHANGED, refresh);
     };
   }, [workspaces, mode, of, sessionId, projectId, revision]);
-  return read?.of === of ? read.access : 'unknown';
+  return read?.of === of ? read.state : UNKNOWN_FOLDER;
 }
 
 /**
@@ -69,8 +86,6 @@ export function FolderAccessNotice({
   // tooltip can be read.
   if (access === 'copy' || access === 'direct') {
     const sentence = t(access === 'copy' ? 'agentCopy' : 'agentDirect');
-    // One folder family in every state: open with a next step, plain when read, with a pen when
-    // the working copy can be changed.
     const Glyph = access === 'copy' ? FolderPen : Folder;
     return (
       <Tooltip content={sentence}>
@@ -91,7 +106,6 @@ export function FolderAccessNotice({
       </Tooltip>
     );
   }
-  // No usable folder: the folder icon alone, its sentence and next step its name and tooltip.
   const fact = access === 'missing' ? 'agentFolderMissing' : 'agentNoFiles';
   const next = access === 'missing' ? t('checkFolder') : tf('makeCopyThere');
   // The fact is a sentence with its own full stop; the next step becomes one.

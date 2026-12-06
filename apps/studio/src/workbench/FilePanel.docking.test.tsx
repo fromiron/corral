@@ -275,7 +275,7 @@ const withoutCopy = () =>
 const refreshButtons = (container: HTMLElement) =>
   container.querySelectorAll(`button[aria-label="${messages.Desktop.refreshFiles}"]`);
 
-it('without a Paddock the Files tab says why it is read-only and links to set up file work', async () => {
+it('without a worktree the Files tab says why it is read-only and links to set up file work', async () => {
   fixture.files = withoutCopy();
   fixture.state = { documents: {} };
   await panel(
@@ -316,7 +316,7 @@ it.each([false, true])(
         });
         if (hasCopy) {
           const select = [...container.querySelectorAll('button')].find(
-            (button) => button.textContent === 'Select a Paddock',
+            (button) => button.textContent === 'Select a worktree',
           );
           expect(select).toBeDefined();
           await act(async () => select?.click());

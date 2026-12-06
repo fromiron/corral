@@ -96,12 +96,14 @@ export function forkPlan(
   plan: CompiledPlan,
   nodeId: string,
   reached: ReadonlySet<string>,
+  entryRound?: number,
 ): CompiledPlan {
   const keep = <T>(record: Record<string, T>) =>
     Object.fromEntries(Object.entries(record).filter(([id]) => reached.has(id)));
   return {
     ...plan,
     entryNodeId: nodeId,
+    ...(entryRound ? { entryRound } : {}),
     order: plan.order.filter((id) => reached.has(id)),
     steps: keep(plan.steps),
     loops: keep(plan.loops),

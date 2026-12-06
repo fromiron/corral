@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { openLibraryTeams, startTestRun, teamCanvas } from '../workbench.ts';
+import { openFlowGraph, openLibraryTeams, startTestRun, teamCanvas } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 const EXAMPLES = join(import.meta.dirname, '..', '..', '..', '..', 'examples');
@@ -14,6 +14,7 @@ test('one run shows two delegated helpers and a question answered by a new respo
     .locator('input[type=file]')
     .setInputFiles([join(EXAMPLES, 'research-brief.corral.json')]);
   await expect(page).toHaveURL(/\/edit$/);
+  await openFlowGraph(page);
   // Call links are named on the canvas by what they let the caller do.
   await expect(
     teamCanvas(page)

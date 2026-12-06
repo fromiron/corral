@@ -32,6 +32,7 @@ import {
   Plus,
   Route,
   Terminal,
+  Users,
 } from '@corral/react/icons';
 import { type ReactNode, type Ref, useCallback, useSyncExternalStore } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -57,6 +58,7 @@ import {
   useTerminalPlusRow,
   useTerminalTabState,
 } from './SessionDock.tsx';
+import { tabCloseItems } from './tabCloseItems.tsx';
 
 // The panel beside the conversation (features/session-panel.md): its head — the strip of tabs,
 // "+" after the last one, maximize at the far right — and one panel per open tab. With no tab
@@ -74,6 +76,7 @@ const ICONS = {
   changes: FileDiff,
   run: History,
   artifacts: FileText,
+  plan: Users,
   browser: Globe,
 } as const;
 const PLUS_ICONS: Record<PlusItem, (typeof ICONS)[Kind]> = {
@@ -82,6 +85,7 @@ const PLUS_ICONS: Record<PlusItem, (typeof ICONS)[Kind]> = {
   changes: FileDiff,
   'run-history': History,
   artifacts: FileText,
+  plan: Users,
   tools: ListChecks,
   browser: Globe,
 };
@@ -98,7 +102,9 @@ export function usePanelTabName(
   const t = useTranslations('Docking');
   const tw = useTranslations('Workbench');
   const tp = useTranslations('SessionPanel');
+  const tplan = useTranslations('PlanPanel');
   return (tab: PanelTab): { label: string; shortLabel?: string } => {
+    if (tab.kind === 'plan') return { label: tplan('heading') };
     if (tab.kind === 'document') return { label: tab.path.split('/').at(-1) ?? tab.path };
     if (tab.kind === 'graph') return { label: teamNames[tab.corralId] || t('team') };
     if (tab.kind === 'terminal') {
@@ -164,7 +170,9 @@ function useBrowserTabName() {
 
 export function usePlusLabel() {
   const t = useTranslations('Docking');
-  return (item: PlusItem) => t(item === 'run-history' ? 'history' : item);
+  const tplan = useTranslations('PlanPanel');
+  return (item: PlusItem) =>
+    item === 'plan' ? tplan('heading') : t(item === 'run-history' ? 'history' : item);
 }
 
 /** One run of the "+" list's run history: its state's mark, its number and its request. */
@@ -299,6 +307,7 @@ export function SessionPanelSide({
   runNames,
   onSelect,
   onClose,
+  onCloseMany,
   onReorder,
   onMoveOut,
   onMoveIn,
@@ -324,6 +333,7 @@ export function SessionPanelSide({
   strip: Ref<TabsClosableHandle>;
   onSelect: (key: TabKey) => void;
   onClose: (key: TabKey) => void;
+  onCloseMany: (keys: TabKey[], from: TabKey) => void;
   /** A tab dragged, or moved by Mod+Shift+←/→, to `toIndex` in the strip. */
   onReorder: (key: TabKey, toIndex: number) => void;
   /** A terminal's tab dragged out into the bottom dock: it leaves as a close, ending nothing. */
@@ -482,6 +492,16 @@ export function SessionPanelSide({
           onSelect={(id) => onSelect(id as TabKey)}
           onClose={(id) => onClose(id as TabKey)}
           closeLabel={(tab) => t('close', { name: tab.label })}
+          tabMenu={(tab) =>
+            tabCloseItems({
+              t,
+              idPrefix: PANEL_ID_PREFIX,
+              id: tab.id as TabKey,
+              stripOrder: tabs.map((item) => item.id as TabKey),
+              onClose,
+              onCloseMany,
+            })
+          }
           onTabDragChange={tabDrag}
           onReorder={(id, toIndex) =>
             onReorder(id as TabKey, Math.min(placeOf(toIndex), state.tabs.length - 1))

@@ -298,6 +298,7 @@ export function TeamEditor({
   const [inserted, setInserted] = useState<{ sourceId: string; outputId: string } | null>(null);
 
   const [settingsDismissed, setSettingsDismissed] = useState(false);
+  const [graphFocusRequests, setGraphFocusRequests] = useState(0);
   const settingsOrigin = useRef<{ id: string; scrollTop: number } | null>(null);
   const select = useCallback((next: TeamSelection) => {
     setPlacementError('');
@@ -862,6 +863,14 @@ export function TeamEditor({
           onViewChange('graph');
         }
       : undefined;
+  const editFlow =
+    showInGraph &&
+    (() => {
+      setGraphFocusRequests((count) => count + 1);
+      const [only, ...more] = selection.nodes;
+      if (only && !more.length) showInGraph(only);
+      else onViewChange?.('graph');
+    });
   const sheet = (
     <InspectorSheet
       key={view === 'sharedOutrider' ? outriderFormKey : 'inspector'}
@@ -1073,6 +1082,7 @@ export function TeamEditor({
           >
             <TeamGraphCanvas
               active={!composition}
+              focusRequests={graphFocusRequests}
               definition={definition}
               diagnostics={diagnostics}
               selection={selection}
@@ -1195,6 +1205,7 @@ export function TeamEditor({
                   reveal();
                 }}
                 onShowInGraph={showInGraph}
+                onEditFlow={editFlow}
                 onDelete={remove}
                 resultOffer={resultOffer}
               />

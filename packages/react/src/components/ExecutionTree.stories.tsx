@@ -125,7 +125,7 @@ export const SelectAndFold: Story = {
     await waitFor(() => expect(canvas.queryByTestId('execution-exec_retry')).toBeNull());
     await userEvent.click(canvas.getByRole('button', { name: 'Show 3 executions under research' }));
     await waitFor(() => expect(canvas.getByTestId('execution-exec_retry')).toBeVisible());
-    await expect(canvas.getByRole('link', { name: 'exec_review' })).toHaveAttribute(
+    await expect(canvas.getByRole('link', { name: 'reviewer' })).toHaveAttribute(
       'href',
       '#execution-exec_review',
     );

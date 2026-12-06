@@ -29,7 +29,7 @@ describe('refused start (UX-04)', () => {
     expect(refusalKind({ message: 'model-a: sign in to OpenAI under Settings → Models' })).toBe(
       'signin',
     );
-    expect(refusalKind({ message: 'Choose a Corral before continuing.' })).toBe('other');
+    expect(refusalKind({ message: 'Choose a Crew before continuing.' })).toBe('other');
   });
 
   it('calls a lost answer a network failure, not a refusal', () => {
@@ -136,9 +136,7 @@ it('names the holder of the copy, and only another run is busy', () => {
   expect(refusalKind(holder('task'))).toBe('heldTask');
   expect(refusalKind(holder('operation', 'active', 'document.save'))).toBe('heldDocument');
   expect(refusalKind(holder('operation', 'active', 'git.commit'))).toBe('heldGit');
-  expect(refusalKind(holder('operation', 'active', 'debug'))).toBe('heldDebug');
   expect(refusalKind(holder('operation', 'active', 'deployment'))).toBe('heldDeployment');
-  expect(refusalKind(holder('operation', 'active', 'language'))).toBe('heldLanguage');
   expect(refusalKind(holder('operation', 'active', 'setup'))).toBe('heldSetup');
   expect(refusalKind(holder('operation', 'active', 'something.new'))).toBe('heldOperation');
   expect(refusalKind(holder('run', 'uncertain'))).toBe('runUncertain');

@@ -28,29 +28,6 @@ export function registerPreviewRoutes(
     if (!parsed.success) return reply.code(400).send({ code: 'SCHEMA_INVALID' });
     return previews.list(parsed.data.sessionId);
   });
-  app.post('/api/v1/sessions/:sessionId/previews/:leaseId/delegations', async (request, reply) => {
-    const parsed = params.extend({ leaseId: z.string().min(1).max(200) }).safeParse(request.params);
-    const input = z
-      .strictObject({ delegationId: z.string().min(1).max(200).optional() })
-      .safeParse(request.body ?? {});
-    if (!parsed.success || !input.success) return reply.code(400).send({ code: 'SCHEMA_INVALID' });
-    try {
-      return reply
-        .header('cache-control', 'no-store')
-        .send(
-          await previews.delegate(
-            parsed.data.sessionId,
-            parsed.data.leaseId,
-            input.data.delegationId,
-          ),
-        );
-    } catch {
-      return reply.code(403).send({
-        code: 'CAPABILITY_DENIED',
-        message: 'Preview delegation is unavailable or expired.',
-      });
-    }
-  });
   app.post('/api/v1/sessions/:sessionId/previews', async (request, reply) => {
     const parsed = params.safeParse(request.params);
     const input = z

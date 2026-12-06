@@ -61,6 +61,7 @@ it('a Markdown Edit callable exposes real Hashline schemas when delegated throug
           tasks: [
             {
               targetNodeId: 'import_worker_schema',
+              title: 'Editing contract',
               brief: 'Report the available editing contract.',
             },
           ],

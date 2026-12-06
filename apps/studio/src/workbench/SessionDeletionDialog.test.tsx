@@ -49,7 +49,6 @@ const summary = (patch: Partial<SessionDeletionSummary> = {}): SessionDeletionSu
   unfinishedRunIds: [],
   generatedMedia: 1,
   inputImages: 0,
-  schedules: [{ id: 'sched', title: 'Nightly' }],
   handoffs: [
     {
       commandId: 'handoff_1',
@@ -161,7 +160,6 @@ it('lists what this session would lose and waits while a run is unfinished', asy
   expect(text).toContain('src/a.ts');
   expect(text).not.toContain('src/b.ts');
   expect(text).toContain('src/old.ts');
-  expect(text).toContain('Nightly');
   expect(view.button(messages.Sessions.deleteConfirm)?.disabled).toBe(true);
   await act(async () => view.button(messages.Sessions.deleteStop)?.click());
   expect(view.sendCommand).toHaveBeenCalledWith(

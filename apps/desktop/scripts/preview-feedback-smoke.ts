@@ -264,9 +264,7 @@ try {
   await preview.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(preview.getByText('Count: 1', { exact: true })).toBeVisible();
   assert.equal(
-    await preview.evaluate(
-      () => 'corralDesktop' in window || 'corralRemote' in window || 'require' in window,
-    ),
+    await preview.evaluate(() => 'corralDesktop' in window || 'require' in window),
     false,
   );
   const isolated = await application.evaluate(

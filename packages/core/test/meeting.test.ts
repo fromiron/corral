@@ -1,6 +1,7 @@
 import {
   type AgentStartInput,
   canonicalJson,
+  type ImageAttachment,
   type MeetingConfig,
   MeetingRound,
   type MeetingSelectionInput,
@@ -18,9 +19,12 @@ import {
   createTextAttachment,
   InMemoryRunStore,
   InProcessTransport,
+  type MeetingNotesRequest,
   MeetingService,
+  type MeetingServiceDeps,
   meetingAnswerDefinition,
 } from '../src/index.ts';
+import { liveNotesRequest } from '../src/meeting-live-notes.ts';
 
 // chat correction: user messages carry the conversation; legacy request IDs and
 // reply batches still preserve cancellation, replay and saved answer references.
@@ -73,6 +77,9 @@ async function fixture(
     scoreParticipants?: (input: MeetingSelectionInput) => Promise<MeetingSelectorResult | null>;
     meetingPolicy?: { needsReplyThreshold: number };
     modelNames?: (profileId: string) => readonly string[];
+    /** Images stored in the meeting's session; every model reads images when given. */
+    images?: ImageAttachment[];
+    takeNotes?: MeetingServiceDeps['takeNotes'];
   } = {},
 ) {
   const { selectParticipants: chosen } = options;
@@ -92,7 +99,30 @@ async function fixture(
     appendNotes: false,
     reply: (_turn, input) => options.reply?.(input) ?? `${input.role.name} answers`,
   });
+  const stored = options.images;
   const coordinator = new Coordinator({
+    ...(stored
+      ? {
+          images: {
+            read: (_sessionId: string, reference: ImageAttachment) => {
+              const image = stored.find((item) => item.imageId === reference.imageId);
+              return image ? { ...image, data: 'AQID' } : null;
+            },
+          },
+          models: {
+            resolve: (profile: string) => ({
+              ok: true as const,
+              snapshot: {
+                profile,
+                provider: null,
+                modelId: null,
+                auth: 'mock' as const,
+                imageInput: true,
+              },
+            }),
+          },
+        }
+      : {}),
     ...(options.persistent
       ? {
           runtimeRecovery: { confirm: async () => {} },
@@ -171,6 +201,7 @@ async function fixture(
       ...(scoreParticipants ? { selectParticipants: scoreParticipants } : {}),
       ...(options.meetingPolicy ? { meetingPolicy: options.meetingPolicy } : {}),
       ...(options.modelNames ? { modelNames: options.modelNames } : {}),
+      ...(options.takeNotes ? { takeNotes: options.takeNotes } : {}),
       ...(options.persistent
         ? {
             continuation: (
@@ -465,7 +496,7 @@ describe('local meeting participant selection', () => {
   });
 });
 
-describe('meeting selection record and no recipients', () => {
+describe('meeting selection record', () => {
   const named = {
     ...CONFIG,
     participants: CONFIG.participants.map((person) =>
@@ -475,76 +506,21 @@ describe('meeting selection record and no recipients', () => {
   const selectionOf = async (f: Awaited<ReturnType<typeof fixture>>, n: number) =>
     (await f.meetings.view(f.sessionId))!.rounds[n]!.selection;
 
-  it('posts a message with no recipients: no answer, no model call, no selector, same on replay', async () => {
+  it('refuses a message that asks for no recipients: nothing is posted and no one is asked', async () => {
     const select = vi.fn(async () => ['tester']);
     const f = await fixture({ selectParticipants: select });
-    const none = {
-      kind: 'message' as const,
-      commandId: 'nobody',
-      mode: 'mock' as const,
-      text: 'Just noting this.',
-      recipients: 'none' as const,
-    };
-    const first = await f.meetings.send(f.sessionId, none);
-    expect(first).toMatchObject({ ok: true, outcome: 'started' });
-    await f.meetings.idle(f.sessionId);
-    const view = (await f.meetings.view(f.sessionId))!;
-    expect(MeetingView.safeParse(view).success).toBe(true);
-    expect(view.rounds).toHaveLength(1);
-    expect(view.rounds[0]).toMatchObject({
-      kind: 'all',
-      message: 'Just noting this.',
-      participantIds: [],
-      answers: [],
-      active: false,
-      selection: { strategy: 'none', reason: 'no_recipients' },
-    });
-    expect(view.rounds[0]!.selection!.scores).toBeUndefined();
-    expect(f.seen).toHaveLength(0);
-    expect(f.coordinator.listRuns()).toHaveLength(0);
-    expect(select).not.toHaveBeenCalled();
-    expect(await f.meetings.send(f.sessionId, none)).toEqual(first);
-    expect((await f.meetings.view(f.sessionId))!.rounds).toHaveLength(1);
-    // The same command without "none" is a different request.
-    expect(await f.send('nobody', 'Just noting this.')).toMatchObject({
-      ok: false,
-      error: 'conflict',
-    });
-    expect(f.seen).toHaveLength(0);
-  });
-
-  it('refuses no recipients together with a recipient', async () => {
-    const f = await fixture();
-    for (const request of [
-      { text: 'Noted.', mentions: ['builder'] },
-      { text: '@Builder noted.' },
-      { text: 'Noted.', mentions: [SECRETARY_ID] },
-    ])
-      expect(
-        await f.meetings.send(f.sessionId, {
-          kind: 'message',
-          commandId: 'both',
-          mode: 'mock',
-          recipients: 'none',
-          ...request,
-        }),
-      ).toMatchObject({ ok: false, error: 'invalid' });
+    expect(
+      await f.meetings.send(f.sessionId, {
+        kind: 'message',
+        commandId: 'nobody',
+        mode: 'mock',
+        text: 'Just noting this.',
+        recipients: 'none',
+      } as never),
+    ).toMatchObject({ ok: false, error: 'invalid' });
     expect((await f.meetings.view(f.sessionId))!.rounds).toHaveLength(0);
-  });
-
-  it('a later message after no recipients still gets an answer', async () => {
-    const f = await fixture({ selectParticipants: async () => ['tester'] });
-    await f.meetings.send(f.sessionId, {
-      kind: 'message',
-      commandId: 'nobody',
-      mode: 'mock',
-      text: 'Noted.',
-      recipients: 'none',
-    });
-    await f.meetings.idle(f.sessionId);
-    await f.send('next', 'Now what?');
-    await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Tester']);
+    expect(f.seen).toHaveLength(0);
+    expect(select).not.toHaveBeenCalled();
   });
 
   it('records a composer choice as explicit and a typed mention as mention', async () => {
@@ -718,8 +694,7 @@ describe('meeting selection record and no recipients', () => {
     };
     const valid = (selection: unknown) => MeetingRound.safeParse({ ...round, selection }).success;
     expect(valid({ strategy: 'selector', reason: 'top_score' })).toBe(true);
-    expect(valid({ strategy: 'none', reason: 'no_recipients' })).toBe(true);
-    expect(valid({ strategy: 'none', reason: 'top_score' })).toBe(false);
+    expect(valid({ strategy: 'none', reason: 'no_recipients' })).toBe(false);
     expect(valid({ strategy: 'explicit', reason: 'mention' })).toBe(false);
     expect(valid({ strategy: 'fallback', reason: 'addressed' })).toBe(false);
     expect(valid({ strategy: 'mention', reason: 'rotation' })).toBe(false);
@@ -1796,6 +1771,89 @@ describe('meeting messages', () => {
     expect(f.seen).toHaveLength(3);
   });
 
+  it('attached images reach every participant of their message and pin it for replays', async () => {
+    const image: ImageAttachment = {
+      kind: 'image_attachment',
+      imageId: 'image_screen',
+      name: 'screen.png',
+      mime: 'image/png',
+      bytes: 3,
+      sha256: 'a'.repeat(64),
+      width: 1,
+      height: 1,
+    };
+    const f = await fixture({ images: [image] });
+    const request = {
+      kind: 'message' as const,
+      commandId: 'c1',
+      mode: 'mock' as const,
+      text: 'What do you see?',
+      images: [image],
+    };
+    expect(await f.meetings.send(f.sessionId, request)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen).toHaveLength(3);
+    for (const input of f.seen) {
+      expect(input.images).toEqual([{ ...image, data: 'AQID' }]);
+      expect(brief(input)).toContain('Attached images: ["screen.png"]');
+    }
+    const first = (await viewOf(f)).rounds[0]!;
+    expect(first.images).toEqual([image]);
+    expect(first.answers.map((answer) => answer.status)).toEqual([
+      'answered',
+      'answered',
+      'answered',
+    ]);
+    expect((await f.service().view(f.sessionId))!.rounds[0]!.images).toEqual([image]);
+    expect(await f.meetings.send(f.sessionId, request)).toEqual({
+      ok: true,
+      outcome: 'started',
+      roundId: first.roundId,
+    });
+    expect(await f.meetings.send(f.sessionId, { ...request, images: [] })).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    expect(f.seen).toHaveLength(3);
+    await f.send('c2', 'And the next step?');
+    await f.meetings.idle(f.sessionId);
+    const later = f.seen.slice(3);
+    expect(later.length).toBeGreaterThan(0);
+    for (const input of later) {
+      expect(input.images).toBeUndefined();
+      expect(brief(input)).toContain('Attached images: ["screen.png"]');
+    }
+  });
+
+  it('an image this meeting does not hold refuses each answer instead of sending without it', async () => {
+    const f = await fixture({ images: [] });
+    expect(
+      await f.meetings.send(f.sessionId, {
+        kind: 'message',
+        commandId: 'c1',
+        mode: 'mock',
+        text: 'Look at this.',
+        images: [
+          {
+            kind: 'image_attachment',
+            imageId: 'image_elsewhere',
+            name: 'elsewhere.png',
+            mime: 'image/png',
+            bytes: 3,
+            sha256: 'b'.repeat(64),
+            width: 1,
+            height: 1,
+          },
+        ],
+      }),
+    ).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen).toHaveLength(0);
+    const answers = (await viewOf(f)).rounds[0]!.answers;
+    expect(answers.map((answer) => answer.status)).toEqual(['refused', 'refused', 'refused']);
+    expect(answers[0]!.detail).toContain('image input is unavailable');
+  });
+
   it('total saved rounds have no meeting usage cap', async () => {
     const f = await fixture();
     const session = (await f.repository.getSession(f.sessionId))!;
@@ -1890,24 +1948,13 @@ describe('meeting mention chain hold', () => {
             : 'Done.',
     });
   };
-  /** Mention rounds after the person's last message that asked for replies. */
+  /** Mention rounds after the person's last message. */
   const chainAfterLastMessage = (view: MeetingView) => {
-    const last = view.rounds.findLastIndex(
-      (round) => round.message !== null && round.selection?.strategy !== 'none',
-    );
+    const last = view.rounds.findLastIndex((round) => round.message !== null);
     return view.rounds
       .slice(last + 1)
       .filter((round) => round.kind === 'mention' && round.message === null).length;
   };
-  const postOnly = (f: Awaited<ReturnType<typeof fixture>>, commandId: string, text: string) =>
-    f.meetings.send(f.sessionId, {
-      kind: 'message',
-      commandId,
-      mode: 'mock',
-      text,
-      recipients: 'none',
-    });
-
   it('stops before the ninth mention response and keeps the hold after a restart', async () => {
     const f = await pingPong(100);
     await f.send('c1', 'Go', ['architect']);
@@ -1952,45 +1999,6 @@ describe('meeting mention chain hold', () => {
     expect(chainAfterLastMessage(view)).toBe(8);
     expect(view.hold).toEqual({ kind: 'chain', after: view.rounds.at(-1)?.roundId });
     expect(view.hold).not.toEqual(first);
-  });
-
-  it('a message without recipients leaves the hold, and continue still resumes it', async () => {
-    const f = await pingPong(10);
-    await f.send('c1', 'Go', ['architect']);
-    await f.meetings.idle(f.sessionId);
-    const held = (await viewOf(f)).hold;
-    expect(held).toBeDefined();
-    expect(await postOnly(f, 'note', 'Posted while held.')).toMatchObject({ ok: true });
-    await f.meetings.idle(f.sessionId);
-    expect((await viewOf(f)).hold).toEqual(held);
-    expect(f.seen).toHaveLength(9);
-    expect(await f.meetings.continueChain(f.sessionId, { commandId: 'k1' })).toMatchObject({
-      ok: true,
-      outcome: 'started',
-    });
-    await f.meetings.idle(f.sessionId);
-    expect(f.seen).toHaveLength(11);
-    expect(f.seen[9]?.role.name).toBe('Builder');
-    expect(brief(f.seen[9])).toContain('Posted while held.');
-    expect((await viewOf(f)).hold).toBeUndefined();
-  });
-
-  it('a message without recipients posted mid-chain neither breaks nor restarts the count', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let starts = 0;
-    const f = await pingPong(100, { onStart: () => (++starts === 5 ? held : undefined) });
-    await f.send('c1', 'Go', ['architect']);
-    await vi.waitFor(() => expect(f.seen).toHaveLength(5));
-    await postOnly(f, 'note', 'Posting a note only.');
-    release();
-    await f.meetings.idle(f.sessionId);
-    expect(f.seen).toHaveLength(9);
-    const view = await viewOf(f);
-    expect(chainAfterLastMessage(view)).toBe(8);
-    expect(view.hold).toEqual({ kind: 'chain', after: view.rounds.at(-1)?.roundId });
   });
 
   it('continue follows every mention left unfollowed in the chain, and only the first round carries the command', async () => {
@@ -2179,60 +2187,586 @@ describe('meeting mention chain hold', () => {
   });
 });
 
-describe('a message without recipients keeps replies going', () => {
-  const post = (f: Awaited<ReturnType<typeof fixture>>, text: string) =>
-    f.meetings.send(f.sessionId, {
+it('broadcasts a blind message on one shared snapshot with selection disabled', async () => {
+  const f = await fixture();
+  expect(
+    await f.meetings.send(f.sessionId, {
       kind: 'message',
-      commandId: 'note',
       mode: 'mock',
-      text,
-      recipients: 'none',
-    });
+      commandId: 'blind1',
+      blind: true,
+      text: 'Independent assessment',
+    }),
+  ).toMatchObject({ ok: true });
+  await f.meetings.idle(f.sessionId);
+  expect(f.seen).toHaveLength(CONFIG.participants.length);
+  expect(new Set(f.seen.map(brief)).size).toBe(1);
+  expect((await viewOf(f)).rounds[0]).toMatchObject({
+    blind: true,
+    active: false,
+    synthesisReady: true,
+  });
+});
 
-  it('a waiting reply still answers and reads the posted message', async () => {
+it('pins sourced passages, groups alternatives, challenges a card and records a disposition', async () => {
+  const f = await fixture();
+  await f.send('s1', 'Evaluate', [CONFIG.participants[0]!.participantId]);
+  await f.meetings.idle(f.sessionId);
+  const view = () => viewOf(f);
+  const round = (await view()).rounds[0]!;
+  const ref = { roundId: round.roundId, participantId: round.answers[0]!.participantId };
+  const update = async (command: import('@corral/contracts').MeetingBoardAction, id: string) =>
+    f.meetings.board(f.sessionId, {
+      commandId: id,
+      expectedRevision: (await view()).revision,
+      action: command,
+    });
+  for (const [i, text] of ['answers', CONFIG.participants[0]!.name].entries())
+    expect(await update({ kind: 'pin_passage', source: ref, text }, `pin${i}`)).toMatchObject({
+      ok: true,
+    });
+  const [a, b] = (await view()).board!.cards.map((c) => c.cardId);
+  expect(
+    await update({ kind: 'group_alternatives', label: 'Options', cardIds: [a!, b!] }, 'group'),
+  ).toMatchObject({ ok: true });
+  expect(
+    await update(
+      {
+        kind: 'challenge_card',
+        cardId: a!,
+        participantIds: [CONFIG.participants[1]!.participantId],
+        mode: 'mock',
+      },
+      'challenge',
+    ),
+  ).toMatchObject({ ok: true });
+  await f.meetings.idle(f.sessionId);
+  expect((await view()).rounds.at(-1)).toMatchObject({
+    challengeCardId: a,
+    participantIds: [CONFIG.participants[1]!.participantId],
+  });
+  expect(
+    await update(
+      {
+        kind: 'set_card_disposition',
+        cardId: a!,
+        field: 'acceptanceCriteria',
+        disposition: 'adopted',
+      },
+      'use',
+    ),
+  ).toMatchObject({ ok: true });
+  expect(
+    await update({ kind: 'set_card_disposition', cardId: b!, disposition: 'rejected' }, 'reject'),
+  ).toMatchObject({ ok: true });
+  expect((await view()).board?.cardDispositions).toHaveLength(2);
+  expect(
+    await f.meetings.board(f.sessionId, {
+      expectedRevision: 1,
+      commandId: 'stale',
+      action: { kind: 'pin_passage', source: ref, text: 'answers' },
+    }),
+  ).toMatchObject({ ok: false, error: 'conflict' });
+});
+
+it('starts the whole blind batch while an earlier speaker is still answering', async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const f = await fixture({ onStart: () => held });
+  try {
+    await f.send('prior', 'Original question', ['architect']);
+    await f.meetings.send(f.sessionId, {
+      kind: 'message',
+      text: 'Independent follow-up',
+      commandId: 'blind_now',
+      mode: 'mock',
+      blind: true,
+    });
+    const latest = (await viewOf(f)).rounds.at(-1)!;
+    expect(latest.answers.map((a) => a.status)).toEqual(CONFIG.participants.map(() => 'running'));
+  } finally {
+    release();
+    await f.meetings.idle(f.sessionId);
+  }
+});
+
+it('chooses one alternative for the whole group, reopens it, and ungroups without losing cards', async () => {
+  const f = await fixture();
+  await f.send('s1', 'Evaluate', ['architect']);
+  await f.meetings.idle(f.sessionId);
+  const round = (await viewOf(f)).rounds[0]!;
+  const source = { roundId: round.roundId, participantId: 'architect' };
+  const update = async (action: import('@corral/contracts').MeetingBoardAction, id: string) =>
+    f.meetings.board(f.sessionId, {
+      commandId: id,
+      expectedRevision: (await viewOf(f)).revision,
+      action,
+    });
+  for (const [i, text] of ['Architect', 'answers', 'Architect answers'].entries())
+    await update({ kind: 'pin_passage', source, text }, `pin${i}`);
+  const [a, b, c] = (await viewOf(f)).board!.cards.map((card) => card.cardId);
+  await update({ kind: 'group_alternatives', label: 'Options', cardIds: [a!, b!] }, 'group');
+  const groupId = (await viewOf(f)).board!.alternativeGroups[0]!.groupId;
+
+  expect(
+    await update({ kind: 'choose_alternative', groupId, cardId: c!, field: 'scope' }, 'outside'),
+  ).toMatchObject({ ok: false, error: 'invalid' });
+  expect(
+    await update(
+      { kind: 'choose_alternative', groupId: 'group_missing', cardId: a!, field: 'scope' },
+      'missing',
+    ),
+  ).toMatchObject({ ok: false, error: 'invalid' });
+
+  const choose = {
+    commandId: 'choose',
+    expectedRevision: (await viewOf(f)).revision,
+    action: { kind: 'choose_alternative', groupId, cardId: b!, field: 'scope' },
+  } as const;
+  expect(await f.meetings.board(f.sessionId, choose)).toMatchObject({ ok: true });
+  expect(await f.meetings.board(f.sessionId, choose)).toMatchObject({ ok: true });
+  expect((await viewOf(f)).board!.cardDispositions).toEqual([
+    expect.objectContaining({ cardId: a, disposition: 'rejected' }),
+    expect.objectContaining({ cardId: b, disposition: 'adopted', field: 'scope' }),
+  ]);
+
+  expect(
+    await update({ kind: 'clear_card_disposition', cardIds: [a!, 'card_missing'] }, 'bad_clear'),
+  ).toMatchObject({ ok: false, error: 'invalid' });
+  expect(
+    await update({ kind: 'clear_card_disposition', cardIds: [a!, b!] }, 'reopen'),
+  ).toMatchObject({ ok: true });
+  expect((await viewOf(f)).board!.cardDispositions).toEqual([]);
+
+  await update({ kind: 'set_card_disposition', cardId: a!, disposition: 'rejected' }, 'reject');
+  expect(await update({ kind: 'ungroup_alternatives', groupId }, 'ungroup')).toMatchObject({
+    ok: true,
+  });
+  const board = (await viewOf(f)).board!;
+  expect(board.alternativeGroups).toEqual([]);
+  expect(board.cards.map((card) => card.cardId)).toEqual([a, b, c]);
+  expect(board.cardDispositions).toEqual([expect.objectContaining({ cardId: a })]);
+  expect(await update({ kind: 'ungroup_alternatives', groupId }, 'ungroup_again')).toMatchObject({
+    ok: false,
+    error: 'invalid',
+  });
+});
+
+describe('secretary live notes', () => {
+  const ref = (roundId: string, participantId: string) => ({ roundId, participantId });
+  const notesOf = (request: MeetingNotesRequest) => {
+    const [first, second] = request.answers.filter((a) => a.roundId === request.roundId);
+    return JSON.stringify({
+      decisionPoints:
+        first && second
+          ? [
+              {
+                title: `Which way for ${request.roundId}?`,
+                options: [
+                  { title: 'A', text: `${first.name} way ${request.roundId}`, sources: [first] },
+                  { text: `${second.name} way ${request.roundId}`, sources: [second] },
+                ].map(({ sources, ...option }) => ({
+                  ...option,
+                  sources: sources.map((a) => ref(a.roundId, a.participantId)),
+                })),
+              },
+            ]
+          : [],
+      agreements: first
+        ? [
+            {
+              title: 'Tests first',
+              text: 'Run the tests before release',
+              supporters: [ref(first.roundId, first.participantId)],
+            },
+          ]
+        : [],
+      remainingDissent: [],
+      unverifiedFacts: [{ text: `Unchecked in ${request.roundId}` }],
+    });
+  };
+
+  it('reads a finished round once with the secretary model and only adds cards', async () => {
+    const takeNotes = vi.fn(async (request: MeetingNotesRequest) => notesOf(request));
+    const f = await fixture({ takeNotes });
+    await f.send('s1', 'Compare the two designs', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    expect(takeNotes).toHaveBeenCalledTimes(1);
+    const request = takeNotes.mock.calls[0]![0];
+    expect(request).toMatchObject({ roundId: 'round_1', modelProfile: 'model-b', mode: 'mock' });
+    expect(request.content).toContain('Newest replies:');
+    expect(request.content).toContain('[roundId=round_1] Architect [participantId=architect]');
+    const view = await viewOf(f);
+    expect(view.board).toMatchObject({
+      cards: [
+        { kind: 'agreement', title: 'Tests first', text: 'Run the tests before release' },
+        { kind: 'unverified', text: 'Unchecked in round_1' },
+        { kind: 'claim', title: 'A', sourceRefs: [ref('round_1', 'architect')] },
+        { kind: 'claim', sourceRefs: [ref('round_1', 'builder')] },
+      ],
+      alternativeGroups: [{ label: 'Which way for round_1?', proposedBy: 'secretary' }],
+      cardDispositions: [],
+    });
+    expect(view.decisions).toEqual([]);
+    expect(view.liveNotes).toMatchObject({
+      available: true,
+      paused: false,
+      readingRoundId: null,
+      readings: [{ roundId: 'round_1', error: null }],
+    });
+    expect(view.liveNotes!.readings[0]!.cardIds).toEqual(view.board!.cards.map((c) => c.cardId));
+
+    await f.meetings.view(f.sessionId);
+    const restarted = f.service();
+    await restarted.view(f.sessionId);
+    await restarted.idle(f.sessionId);
+    expect(takeNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes no notes and reports none available when no secretary note-taker is wired', async () => {
+    const f = await fixture();
+    await f.send('s1', 'Compare', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(view.liveNotes).toEqual({
+      available: false,
+      paused: false,
+      readingRoundId: null,
+      readings: [],
+    });
+    expect(view.board?.cards).toEqual([]);
+  });
+
+  it('waits for every blind answer before reading, and never shows a sealed answer', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const takeNotes = vi.fn(async (request: MeetingNotesRequest) => notesOf(request));
     const f = await fixture({
-      onStart: (input) => (input.role.name === 'Builder' ? held : undefined),
-      reply: (input) =>
-        input.role.name === 'Architect' ? '@Builder @Tester what do you think?' : 'Fine.',
+      takeNotes,
+      onStart: (input) => (input.role.name === 'Tester' ? held : undefined),
     });
-    await f.send('c1', 'Pick one', ['architect']);
-    await vi.waitFor(() => expect(f.seen.map((input) => input.role.name)).toContain('Builder'));
-    expect(await post(f, 'Just so you know: budget is small.')).toMatchObject({ ok: true });
+    await f.meetings.send(f.sessionId, {
+      kind: 'message',
+      commandId: 'blind1',
+      mode: 'mock',
+      blind: true,
+      text: 'Independent assessment',
+    });
+    await vi.waitFor(async () =>
+      expect(
+        (await viewOf(f)).rounds[0]!.answers.filter((a) => a.status === 'answered'),
+      ).toHaveLength(2),
+    );
+    expect(takeNotes).not.toHaveBeenCalled();
+    const sealed = (await viewOf(f)).rounds;
+    const early = liveNotesRequest({
+      sessionId: f.sessionId,
+      config: CONFIG,
+      board: {
+        cards: [],
+        alternativeGroups: [],
+        challenges: [],
+        cardDispositions: [],
+        commands: [],
+      },
+      rounds: [
+        ...sealed,
+        { ...sealed[0]!, roundId: 'round_later', blind: false, answers: [], participantIds: [] },
+      ],
+      coveredRoundIds: new Set(),
+    });
+    expect(early.answers).toEqual([]);
+    expect(early.content).not.toContain('answers');
+
     release();
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Builder', 'Tester']);
-    expect(brief(f.seen[2])).toContain('Just so you know: budget is small.');
-    const view = await viewOf(f);
-    expect(view.rounds[1]?.answers.map((answer) => answer.status)).toEqual([
-      'answered',
-      'answered',
+    expect(takeNotes).toHaveBeenCalledTimes(1);
+    expect(takeNotes.mock.calls[0]![0].answers.map((a) => a.participantId).sort()).toEqual([
+      'architect',
+      'builder',
+      'tester',
     ]);
   });
 
-  it('a running reply’s mention is still followed', async () => {
+  it('drops only the items that cite someone who did not answer successfully', async () => {
+    const takeNotes = vi.fn(async () =>
+      JSON.stringify({
+        decisionPoints: [
+          {
+            title: 'Kept with two real options',
+            options: [
+              { text: 'Option one', sources: [ref('round_1', 'architect')] },
+              { text: 'Option two', sources: [ref('round_1', 'builder')] },
+              { text: 'Option from nobody', sources: [ref('round_1', 'tester')] },
+            ],
+          },
+          {
+            title: 'Dropped: one real option left',
+            options: [
+              { text: 'Only real', sources: [ref('round_1', 'architect')] },
+              { text: 'Invented', sources: [ref('round_9', 'architect')] },
+            ],
+          },
+        ],
+        agreements: [
+          {
+            text: 'Silence is not agreement',
+            supporters: [ref('round_1', 'architect'), ref('round_1', 'tester')],
+          },
+          { text: 'The secretary agrees', supporters: [ref('round_1', SECRETARY_ID)] },
+          { text: 'Real agreement', supporters: [ref('round_1', 'architect')] },
+        ],
+        remainingDissent: [
+          { ...ref('round_1', 'builder'), text: 'Real dissent' },
+          { ...ref('round_1', 'builder') },
+          { ...ref('round_2', 'builder'), text: 'Future round' },
+        ],
+        unverifiedFacts: [
+          { text: 'Fact with no source' },
+          { text: 'Fact from nobody', sources: [ref('round_1', 'tester')] },
+          'not an object',
+        ],
+        extra: 'ignored',
+      }),
+    );
+    const f = await fixture({
+      takeNotes,
+      reply: (input) => {
+        if (input.role.name === 'Tester') throw new Error('tester failed');
+        return `${input.role.name} answers`;
+      },
+    });
+    await f.send('s1', 'Compare', ['architect', 'builder', 'tester']);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(view.rounds[0]!.answers.find((a) => a.participantId === 'tester')?.status).toBe(
+      'failed',
+    );
+    expect(view.board!.cards.map((card) => card.text)).toEqual([
+      'Real agreement',
+      'Real dissent',
+      'Fact with no source',
+      'Option one',
+      'Option two',
+    ]);
+    expect(view.board!.alternativeGroups.map((group) => group.label)).toEqual([
+      'Kept with two real options',
+    ]);
+    expect(view.liveNotes!.readings).toMatchObject([{ roundId: 'round_1', error: null }]);
+  });
+
+  it('keeps the meeting going when the notes are unreadable, unavailable or declined', async () => {
+    const answers: (() => Promise<string | null>)[] = [
+      async () => 'Sure! Here are my notes: nothing.',
+      async () => {
+        throw new Error('provider outage');
+      },
+      async () => null,
+      async () => '```json\n{"agreements":"none"}\n```',
+    ];
+    const takeNotes = vi.fn((_request: MeetingNotesRequest) => answers.shift()!());
+    const f = await fixture({ takeNotes });
+    for (const id of ['s1', 's2', 's3', 's4']) {
+      expect(await f.send(id, `Message ${id}`, ['architect'])).toMatchObject({ ok: true });
+      await f.meetings.idle(f.sessionId);
+    }
+    const view = await viewOf(f);
+    expect(view.rounds.map((round) => round.answers[0]!.status)).toEqual([
+      'answered',
+      'answered',
+      'answered',
+      'answered',
+    ]);
+    expect(view.board?.cards).toEqual([]);
+    expect(view.liveNotes!.readings).toMatchObject([
+      { roundId: 'round_1', error: 'unreadable', cardIds: [] },
+      { roundId: 'round_2', error: 'unavailable', cardIds: [] },
+      { roundId: 'round_4', error: null, cardIds: [] },
+    ]);
+    const retried = takeNotes.mock.calls[3]![0];
+    const newest = retried.content.slice(retried.content.indexOf('Newest replies:'));
+    expect(newest).toContain('[roundId=round_1]');
+    expect(newest).toContain('[roundId=round_3]');
+  });
+
+  it('never repeats what the board already holds, across rounds and the secretary minutes', async () => {
+    const takeNotes = vi.fn(async (request: MeetingNotesRequest) => notesOf(request));
+    const f = await fixture({
+      takeNotes,
+      reply: (input) =>
+        input.role.name === 'Secretary'
+          ? JSON.stringify({
+              issues: [{ title: 'Timing', text: 'When to release' }],
+              claims: [],
+              agreements: [
+                {
+                  text: 'run the tests before RELEASE.',
+                  supporters: [ref('round_1', 'architect')],
+                },
+              ],
+              remainingDissent: [],
+              unverifiedFacts: ['Unchecked in round_1'],
+              decisionPoints: [
+                {
+                  title: 'which way for round_1',
+                  options: [
+                    { text: 'Architect way round_1', sources: [ref('round_1', 'architect')] },
+                    { text: 'Builder way round_1', sources: [ref('round_1', 'builder')] },
+                  ],
+                },
+              ],
+              candidates: [],
+            })
+          : `${input.role.name} answers`,
+    });
+    await f.send('s1', 'Compare', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    const first = (await viewOf(f)).board!;
+    await f.send('s2', 'And again', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    const second = (await viewOf(f)).board!;
+    expect(
+      second.cards.filter((card) => card.text === 'Run the tests before release'),
+    ).toHaveLength(1);
+    expect(second.cards).toHaveLength(first.cards.length + 3);
+    expect(second.alternativeGroups).toHaveLength(2);
+
+    await f.send('s3', 'Summarise', [SECRETARY_ID]);
+    await f.meetings.idle(f.sessionId);
+    expect(takeNotes).toHaveBeenCalledTimes(2);
+    const third = (await viewOf(f)).board!;
+    expect(third.cards.slice(0, second.cards.length)).toEqual(second.cards);
+    expect(third.cards.slice(second.cards.length)).toMatchObject([
+      { kind: 'issue', title: 'Timing', text: 'When to release' },
+    ]);
+    expect(third.alternativeGroups).toEqual(second.alternativeGroups);
+  });
+
+  it('keeps what the person did while the secretary was reading, and blocks nothing', async () => {
+    let finish!: (text: string) => void;
+    const reading = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const requests: MeetingNotesRequest[] = [];
+    const takeNotes = vi.fn((request: MeetingNotesRequest) => {
+      requests.push(request);
+      return requests.length === 1 ? reading : Promise.resolve(notesOf(request));
+    });
+    const f = await fixture({ takeNotes });
+    await f.send('s1', 'Compare', ['architect', 'builder']);
+    await vi.waitFor(async () =>
+      expect((await viewOf(f)).liveNotes!.readingRoundId).toBe('round_1'),
+    );
+    const update = async (action: import('@corral/contracts').MeetingBoardAction, id: string) =>
+      f.meetings.board(f.sessionId, {
+        commandId: id,
+        expectedRevision: (await viewOf(f)).revision,
+        action,
+      });
+    const source = ref('round_1', 'architect');
+    expect(await update({ kind: 'pin_passage', source, text: 'Architect' }, 'pin1')).toMatchObject({
+      ok: true,
+    });
+    expect(await update({ kind: 'pin_passage', source, text: 'answers' }, 'pin2')).toMatchObject({
+      ok: true,
+    });
+    const [a, b] = (await viewOf(f)).board!.cards.map((card) => card.cardId);
+    await update({ kind: 'group_alternatives', label: 'Mine', cardIds: [a!, b!] }, 'group');
+    await update({ kind: 'set_card_disposition', cardId: a!, disposition: 'rejected' }, 'reject');
+    expect(await f.send('s2', 'Next question', ['tester'])).toMatchObject({ ok: true });
+    await vi.waitFor(async () =>
+      expect((await viewOf(f)).rounds[1]!.answers[0]!.status).toBe('answered'),
+    );
+
+    finish(notesOf(requests[0]!));
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(view.board!.cards.slice(0, 2).map((card) => card.kind)).toEqual(['pin', 'pin']);
+    expect(view.board!.alternativeGroups[0]).toMatchObject({ label: 'Mine', cardIds: [a, b] });
+    expect(view.board!.alternativeGroups[0]).not.toHaveProperty('proposedBy');
+    expect(view.board!.cardDispositions).toEqual([
+      expect.objectContaining({ cardId: a, disposition: 'rejected' }),
+    ]);
+    expect(view.board!.commands.map((command) => command.commandId)).toEqual([
+      'pin1',
+      'pin2',
+      'group',
+      'reject',
+    ]);
+    expect(view.board!.cards.map((card) => card.text)).toContain('Run the tests before release');
+    expect(view.liveNotes!.readings.map((r) => r.roundId)).toEqual(['round_1', 'round_2']);
+  });
+
+  it('pausing discards the reading in flight and reads nothing until resumed', async () => {
+    let cancelled = false;
+    const takeNotes = vi.fn(
+      (request: MeetingNotesRequest, signal: { onCancel(fn: () => void): () => void }) =>
+        takeNotes.mock.calls.length === 1
+          ? new Promise<string>((resolve) => {
+              signal.onCancel(() => {
+                cancelled = true;
+                resolve(notesOf(request));
+              });
+            })
+          : Promise.resolve(notesOf(request)),
+    );
+    const f = await fixture({ takeNotes });
+    const pause = async (paused: boolean, id: string) =>
+      f.meetings.board(f.sessionId, {
+        commandId: id,
+        expectedRevision: (await viewOf(f)).revision,
+        action: { kind: 'set_live_notes', paused },
+      });
+    await f.send('s1', 'Compare', ['architect', 'builder']);
+    await vi.waitFor(async () =>
+      expect((await viewOf(f)).liveNotes!.readingRoundId).toBe('round_1'),
+    );
+    expect(await pause(true, 'pause')).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect(cancelled).toBe(true);
+    await f.send('s2', 'While paused', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    expect(takeNotes).toHaveBeenCalledTimes(1);
+    expect(await viewOf(f)).toMatchObject({
+      board: { cards: [] },
+      liveNotes: { paused: true, readings: [] },
+    });
+
+    expect(await pause(false, 'resume')).toMatchObject({ ok: true });
+    await f.send('s3', 'After resuming', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    expect(takeNotes).toHaveBeenCalledTimes(2);
+    const view = await viewOf(f);
+    expect(view.liveNotes).toMatchObject({ paused: false, readings: [{ roundId: 'round_3' }] });
+    expect(view.board!.cards.length).toBeGreaterThan(0);
+  });
+
+  it('reads neither the secretary round nor a round the person stopped', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const takeNotes = vi.fn(async (request: MeetingNotesRequest) => notesOf(request));
     const f = await fixture({
-      onStart: (input) => (input.role.name === 'Architect' ? held : undefined),
-      reply: (input) => (input.role.name === 'Architect' ? '@Tester your view?' : 'Mine.'),
+      takeNotes,
+      onStart: (input) => (input.role.name === 'Builder' ? held : undefined),
     });
-    await f.send('c1', 'Pick one', ['architect']);
-    await vi.waitFor(() => expect(f.seen).toHaveLength(1));
-    expect(await post(f, 'A side note.')).toMatchObject({ ok: true });
+    await f.send('s1', 'Compare', ['architect', 'builder']);
+    await vi.waitFor(async () =>
+      expect(
+        (await viewOf(f)).rounds[0]!.answers.find((a) => a.participantId === 'architect')?.status,
+      ).toBe('answered'),
+    );
+    await f.meetings.stop(f.sessionId, 'round_1');
     release();
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Tester']);
-    expect(brief(f.seen[1])).toContain('A side note.');
-    const view = await viewOf(f);
-    expect(view.rounds.at(-1)).toMatchObject({
-      kind: 'mention',
-      replyTo: { roundId: view.rounds[0]?.roundId, participantId: 'architect' },
-    });
+    await f.send('s2', 'Summarise', [SECRETARY_ID]);
+    await f.meetings.idle(f.sessionId);
+    expect(takeNotes).not.toHaveBeenCalled();
+    expect((await viewOf(f)).liveNotes!.readings).toEqual([]);
   });
 });

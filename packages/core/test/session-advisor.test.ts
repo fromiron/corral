@@ -20,6 +20,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type AutoStart,
   type AutoStartContext,
+  autoDefinition,
   Coordinator,
   canonicalJson,
   compileDefinition,
@@ -27,8 +28,10 @@ import {
   type HarnessResolver,
   InMemoryRunStore,
   isSessionAdvisor,
+  routeAdvisorOf,
   SESSION_ADVISOR_NAME,
   SESSION_ADVISOR_PROMPT,
+  withRouteAdvisor,
   withSessionAdvisor,
 } from '../src/index.ts';
 
@@ -412,6 +415,134 @@ describe('the conversation definition with the session advisor', () => {
   });
 });
 
+describe('a routed start with an Outrider chosen for it (a meeting handoff)', () => {
+  const routed = async (
+    template: string,
+    context: Partial<AutoStartContext> = { routeAdvisor: ON },
+    prepareModels?: Parameters<typeof createAutoStarter>[0]['prepareModels'],
+  ) => {
+    const requests: StartRunRequest[] = [];
+    let asked = 0;
+    const starter = createAutoStarter({
+      ...(prepareModels ? { prepareModels } : {}),
+      route: () => {
+        asked += 1;
+        return Promise.resolve({
+          ok: true,
+          text: JSON.stringify({ template, reason: 'x' }),
+          usage: null,
+        });
+      },
+      startRun: (start) => {
+        requests.push(start);
+        return accepted(start.commandId);
+      },
+    });
+    const result = await starter.start(
+      {
+        commandId: 'cmd_handoff',
+        sessionId: 'session_target',
+        brief: 'Ship the guide',
+        criteria: ['Cites sources.'],
+        mode: prepareModels ? 'live' : 'mock',
+        choice,
+      },
+      { fileTools: false, ...context },
+    );
+    return { result, definition: requests[0]?.definition, asked: () => asked };
+  };
+
+  for (const template of ['single', 'write_review', 'research_write_review'])
+    it(`${template}: one Outrider watches every working role and no reviewer`, async () => {
+      const { definition } = await routed(template);
+      if (!definition) throw new Error('no start');
+      expect(compileDefinition(definition).ok).toBe(true);
+      const observers = definition.nodes.filter(
+        (n) => n.type === 'agent' && n.invocation === 'observer',
+      );
+      expect(observers).toHaveLength(1);
+      expect(isSessionAdvisor(definition, observers[0]?.id ?? '')).toBe(true);
+      const role = definition.roles.find((r) => r.id === observers[0]?.id);
+      expect(role).toMatchObject({ modelProfile: 'model-b', prompt: SESSION_ADVISOR_PROMPT });
+      expect(role?.allowedWorkTools).toEqual([]);
+      const reviewers = new Set(
+        definition.roles.filter((r) => r.outputContract === 'review').map((r) => r.id),
+      );
+      const working = definition.nodes
+        .filter(
+          (n) => n.type === 'agent' && n.invocation !== 'observer' && !reviewers.has(n.roleId),
+        )
+        .map((n) => n.id);
+      expect(working.length).toBeGreaterThan(0);
+      expect(
+        definition.capabilityLinks
+          .filter((l) => l.kind === 'advise')
+          .map((l) => l.targetNodeId)
+          .sort(),
+      ).toEqual([...working].sort());
+    });
+
+  it('a template built again for the target’s folder keeps the Outrider, reading no further than its roles', async () => {
+    const { definition } = await routed('write_review');
+    if (!definition) throw new Error('no start');
+    const chosen = routeAdvisorOf(definition);
+    expect(chosen).toEqual(ON);
+    const again = withRouteAdvisor(
+      autoDefinition({
+        id: definition.id,
+        template: 'write_review',
+        brief: definition.input.brief,
+        criteria: definition.input.criteria,
+        choice,
+        fileTools: true,
+      }),
+      chosen as typeof ON,
+    );
+    expect(compileDefinition(again).ok).toBe(true);
+    const role = again.roles.find((r) => isSessionAdvisor(again, r.id));
+    const held = new Set(
+      again.roles.filter((r) => r.id !== role?.id).flatMap((r) => r.allowedWorkTools),
+    );
+    expect(role?.allowedWorkTools.length).toBeGreaterThan(0);
+    expect(role?.allowedWorkTools.every((tool) => held.has(tool))).toBe(true);
+    expect(
+      routeAdvisorOf(
+        autoDefinition({ id: 'x', template: 'single', brief: 'b', choice, fileTools: false }),
+      ),
+    ).toBe(null);
+  });
+
+  it('adds none when none was chosen, whatever the target session holds', async () => {
+    const { definition } = await routed('write_review', { sessionAdvisor: ON });
+    expect(definition?.nodes.some((n) => n.type === 'agent' && n.invocation === 'observer')).toBe(
+      false,
+    );
+  });
+
+  it('refuses before choosing a template when the Outrider’s model cannot be prepared', async () => {
+    const { result, definition, asked } = await routed(
+      'write_review',
+      { routeAdvisor: ON },
+      (_request, profiles = ['model-a']) =>
+        profiles.includes('model-b')
+          ? { ok: false, error: { code: 'MODEL_UNAVAILABLE', message: 'model-b: no credentials' } }
+          : {
+              ok: true,
+              models: {
+                'model-a': { profile: 'model-a', provider: 'f', modelId: 'f', auth: 'api_key' },
+              },
+            },
+    );
+    expect(result.runId).toBeNull();
+    expect(result.receipt.error).toEqual({
+      code: 'MODEL_UNAVAILABLE',
+      message: 'Advisor model model-b: no credentials',
+    });
+    expect(definition).toBeUndefined();
+    expect(asked()).toBe(0);
+  });
+});
+
 // ── on a Coordinator ────────────────────────────────────────────────────────────────────────
 
 async function until(done: () => boolean, what = 'the condition') {
@@ -507,6 +638,71 @@ async function conversation(options: Run = {}) {
     });
   return { coordinator, store, runId, projection, ended, permits };
 }
+
+describe('a handoff’s Outrider on a Coordinator', () => {
+  it('reviews the writer of a write-and-review run, names a criterion, and the run still ends by its review', async () => {
+    let reviews = 0;
+    const advisorAgent = new ScriptedAgentAdapter({
+      turns: 1,
+      advise: () =>
+        ++reviews === 1
+          ? [{ severity: 'concern', note: 'No source for the claim.', criterion: 'c1' }]
+          : [],
+    });
+    const workers = new ScriptedAgentAdapter({ turns: 3 });
+    const store = new InMemoryRunStore();
+    const coordinator = new Coordinator({
+      store,
+      clock: new FakeClock(),
+      ids: new SequentialIdFactory(),
+      agents: {
+        start: (input, host) =>
+          (input.assignment.kind === 'advisor' ? advisorAgent : workers).start(input, host),
+      },
+    });
+    const starter = createAutoStarter({
+      startRun: (request) => coordinator.startRun(request),
+      route: () =>
+        Promise.resolve({
+          ok: true,
+          text: '{"template":"write_review","reason":"x"}',
+          usage: null,
+        }),
+    });
+    const result = await starter.start(
+      {
+        commandId: 'cmd_handoff',
+        sessionId: 'session_target',
+        brief: 'Ship the guide',
+        criteria: ['Cites sources.', 'One page.'],
+        mode: 'mock',
+        choice,
+      },
+      { fileTools: false, routeAdvisor: ON },
+    );
+    const runId = result.runId ?? '';
+    const projection = () => coordinator.getSnapshot(runId).projection;
+    await until(
+      () => ['succeeded', 'failed', 'cancelled'].includes(projection().status),
+      'the run to end',
+    );
+    expect(projection().status).toBe('succeeded');
+    const admitted = store
+      .readEvents(runId, 0)
+      .flatMap((event) => (event.type === 'advice.admitted' ? [event.payload] : []));
+    expect(admitted).toHaveLength(1);
+    expect(admitted[0]?.criterion).toEqual({
+      criterionId: 'c1',
+      criteriaVersionId: projection().currentCriteriaVersionId,
+    });
+    const target = projection().executions[admitted[0]?.targetExecutionId ?? ''];
+    const definition = coordinator.getRunSnapshot(runId)?.definition;
+    const node = definition?.nodes.find((n) => n.id === target?.nodeId);
+    const role = definition?.roles.find((r) => node?.type === 'agent' && r.id === node.roleId);
+    expect(role?.outputContract).not.toBe('review');
+    expect(Object.values(projection().reviews).length).toBeGreaterThan(0);
+  });
+});
 
 describe('a conversation with the session advisor on a Coordinator', () => {
   it('a steer to the conversation’s Outrider is refused and makes no directive', async () => {

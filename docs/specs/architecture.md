@@ -7,8 +7,8 @@
 | 사용자 인터페이스 | `apps/studio`, `packages/react` | 편집 draft, 조회 캐시, 실행 projection, 대화·결과·Reins |
 | Desktop | `apps/desktop` | Electron 셸, 로컬 runtime 수명과 패키징 |
 | 서버·클라이언트 | `apps/server`, `packages/client` | 설정·프로젝트 서비스, HTTP·SSE와 클라이언트 계약 |
-| 도메인 | `packages/core`, `packages/contracts` | Coordinator, 명령·이벤트·상태·사용량, 검증 가능한 타입 |
-| 실행 어댑터 | `packages/adapter-pi`, `packages/runner-langgraph` | 모델·도구 실행과 정적 제어 흐름을 기존 Coordinator 경로에 연결 |
+| 도메인 | `packages/core`, `packages/contracts` | Coordinator, 실행 계획 순회, 명령·이벤트·상태·사용량, 검증 가능한 타입 |
+| 실행 어댑터 | `packages/adapter-pi` | 모델·도구 실행을 Coordinator 경로에 연결 |
 | 관리형 모델 요청 | `apps/server/src/models/request-runtime.ts`, `packages/pi-runtime-port` | host 전송·attempt 정산·공유 context/stream 정책 |
 | 저장 | `packages/storage-sqlite` | 영속 기록·투영·재열람 |
 | 도구 | `packages/cli`, `packages/testkit`, `tools/release` | CLI, 결정적 시험 대역, 출시 검사 |
@@ -27,7 +27,7 @@ Studio의 화면은 `apps/studio/src/pages/<기능>/` 기능 폴더에 있고, �
 새 파일은 다음 자리에 둔다.
 
 - 한 기능 폴더만 쓰는 파일은 그 폴더에 둔다. 다른 기능이 쓸 것은 입구 파일에서 export한다.
-- 화면(라우트의 화면이거나, 다른 화면이 통째로 그리는 화면)은 자기 기능 폴더를 가지고, 그 `<이름>Page.tsx`가 입구다. 화면은 부품 폴더(`workbench/session/`, `workbench/harness/`, `feature-preview/`)에 두지 않는다.
+- 화면(라우트의 화면이거나, 다른 화면이 통째로 그리는 화면)은 자기 기능 폴더를 가지고, 그 `<이름>Page.tsx`가 입구다. 화면은 부품 폴더(`workbench/session/`, `workbench/harness/`)에 두지 않는다.
 - 두 기능 폴더 이상이 쓰는 파일은 그 부품이 속한 `workbench/`의 폴더에 두고, 맞는 폴더가 없으면 `pages/` 맨 위에 둔다.
 - 테스트는 검사하는 파일과 같은 폴더에 `<파일>.<관점>.test.tsx`로 두고, fixture는 그것을 쓰는 테스트의 폴더에 둔다.
 
@@ -35,7 +35,7 @@ Studio의 화면은 `apps/studio/src/pages/<기능>/` 기능 폴더에 있고, �
 
 Run·Task·Execution·Approval, event sequence, control revision, 실행 효과의 permit·사용량·완료는 Coordinator 경로에서 확정한다. Pi와 GraphRunner는 실행 어댑터이며, UI store는 관찰용 투영이다. 스트리밍 delta나 어댑터 반환만으로 Run 성공을 확정하지 않는다.
 
-정의·설정·import·금고의 저장은 각 기존 서비스의 revision·원자 저장 경로를 따른다. 모든 설정 변경을 새로운 Coordinator 원장으로 옮기거나, 반대로 설정 저장소가 실행 효과를 직접 확정하게 만들지 않는다.
+정의·설정·import의 저장은 각 기존 서비스의 revision·원자 저장 경로를 따른다. 모든 설정 변경을 새로운 Coordinator 원장으로 옮기거나, 반대로 설정 저장소가 실행 효과를 직접 확정하게 만들지 않는다.
 
 영속 이벤트와 현재 SQL 투영의 트랜잭션 경계를 지킨다. 실행 당시 snapshot과 산출물 버전은 불변이다. 편집 draft나 미래 설정 변경은 과거 Run의 입력을 바꾸지 않는다.
 

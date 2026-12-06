@@ -383,3 +383,24 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
 );
 
 import { createHash } from 'node:crypto';
+
+it('Darwin teardown kills remaining group members and requires group disappearance', async () => {
+  const { confirmDarwinGroupShutdown } = await import('../src/mcp-transport.ts');
+  const calls: [number, string | number][] = [];
+  const gone = Object.assign(new Error(), { code: 'ESRCH' });
+  await confirmDarwinGroupShutdown(2345, (pid, signal) => {
+    calls.push([pid, signal]);
+    if (calls.length === 3) throw gone;
+    return true;
+  });
+  expect(calls).toEqual([
+    [-2345, 0],
+    [-2345, 'SIGKILL'],
+    [-2345, 0],
+  ]);
+  await expect(
+    confirmDarwinGroupShutdown(2345, () => {
+      throw Object.assign(Error(), { code: 'EPERM' });
+    }),
+  ).rejects.toThrow();
+});

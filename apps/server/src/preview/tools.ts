@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BROWSER_TOOLS, createPreviewBrowserTransport } from '@corral/adapter-pi';
 import { canonicalJson } from '@corral/contracts';
@@ -7,6 +7,7 @@ import type { ToolCancellation } from '@corral/core';
 import { ToolRefusal } from '@corral/core';
 import { McpClient } from '@earendil-works/pi-mcp';
 import { z } from 'zod';
+import { createPreviewBrowserVerifier } from './preflight.ts';
 import type { PreviewService } from './service.ts';
 
 type Execution = {
@@ -23,7 +24,6 @@ type Browser = {
 };
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
-/** Coordinator is the only caller of execute; public HTTP exposes no browser action endpoint. */
 export class PreviewToolsBroker {
   private readonly previews: PreviewService;
   private readonly options: {
@@ -41,14 +41,20 @@ export class PreviewToolsBroker {
     string,
     { runId: string; executionId: string; sessionId: string }
   >();
+  readonly verifyBrowserPreflight: ReturnType<typeof createPreviewBrowserVerifier>;
   private readonly unsubscribe: () => void;
   constructor(previews: PreviewService, options: PreviewToolsBroker['options']) {
     this.previews = previews;
     this.options = options;
+    this.verifyBrowserPreflight = createPreviewBrowserVerifier(options);
     this.unsubscribe = previews.onStop((leaseId) => this.closeBrowser(leaseId));
   }
 
-  execute(input: Execution, cancellation: ToolCancellation): Promise<Record<string, unknown>> {
+  execute(
+    input: Execution,
+    cancellation: ToolCancellation,
+    authorizeTarget?: (leaseId: string) => void,
+  ): Promise<Record<string, unknown>> {
     const key = `${input.runId}:${input.executionId}:${input.attemptNo}:${input.effectId}`;
     const signature = canonicalJson(input);
     const existing = this.effects.get(key);
@@ -61,8 +67,8 @@ export class PreviewToolsBroker {
     const result = leaseKey
       ? (this.actionTails.get(leaseKey) ?? Promise.resolve())
           .catch(() => {})
-          .then(() => this.perform(input, cancellation))
-      : this.perform(input, cancellation);
+          .then(() => this.perform(input, cancellation, authorizeTarget))
+      : this.perform(input, cancellation, authorizeTarget);
     if (leaseKey)
       this.actionTails.set(
         leaseKey,
@@ -78,6 +84,7 @@ export class PreviewToolsBroker {
   private async perform(
     input: Execution,
     cancellation: ToolCancellation,
+    authorizeTarget?: (leaseId: string) => void,
   ): Promise<Record<string, unknown>> {
     const sessionId = this.options.sessionOfRun(input.runId);
     if (!sessionId || cancellation.aborted)
@@ -92,6 +99,7 @@ export class PreviewToolsBroker {
               port: Number(input.args.port),
               ...(input.args.entryPath ? { entryPath: String(input.args.entryPath) } : {}),
             },
+        { runId: input.runId, authorizeTarget },
       );
       if (cancellation.aborted || lease.runId !== input.runId) {
         await this.previews.stop(sessionId, lease.leaseId);
@@ -126,6 +134,7 @@ export class PreviewToolsBroker {
       ['filename', 'paths', 'time'].some((name) => name in args)
     )
       throw new ToolRefusal('CAPABILITY_DENIED', 'preview action is not available');
+    authorizeTarget?.(leaseId);
     const cancel = cancellation.onCancel(() => {
       void this.previews.stop(sessionId, leaseId).catch(() => {});
     });
@@ -257,7 +266,9 @@ export class PreviewToolsBroker {
     const starting = (async () => {
       const target = await this.previews.desktopTarget(sessionId, leaseId);
       if (!target) throw new Error('preview is no longer available');
-      const executablePath = await findBrowser(this.options.browserExecutable);
+      const preflight = await this.verifyBrowserPreflight();
+      if (!preflight.ok) throw new ToolRefusal('CAPABILITY_DENIED', preflight.message);
+      const executablePath = preflight.executablePath;
       const directory = join(this.options.directory, 'browsers', leaseId);
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const transport = createPreviewBrowserTransport(target, {
@@ -325,31 +336,4 @@ export class PreviewToolsBroker {
         }),
     );
   }
-}
-
-async function findBrowser(explicit?: string): Promise<string> {
-  const candidates = [
-    explicit,
-    process.env.CORRAL_BROWSER_EXECUTABLE,
-    ...(process.platform === 'win32'
-      ? [
-          join(
-            process.env.ProgramFiles ?? 'C:\\Program Files',
-            'Google/Chrome/Application/chrome.exe',
-          ),
-          join(
-            process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)',
-            'Microsoft/Edge/Application/msedge.exe',
-          ),
-        ]
-      : ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome']),
-  ].filter((value): value is string => !!value);
-  for (const candidate of candidates) {
-    try {
-      if ((await stat(candidate)).isFile()) return candidate;
-    } catch {
-      /* Try installed candidates. */
-    }
-  }
-  throw new Error('Install a supported Chromium browser or configure CORRAL_BROWSER_EXECUTABLE.');
 }

@@ -24,16 +24,19 @@ export function conversationRequest(
     brief: string;
     choice: AutoModelChoice;
     team: 'none' | 'auto';
+    flow?: boolean;
     throughRunId?: string;
     permissionMode?: PermissionMode;
     references?: RunReference[];
   },
 ): AutoRunStart {
-  const { team, throughRunId, ...request } = input;
+  const { team, flow, throughRunId, ...request } = input;
   return {
     ...request,
     sessionId: session.sessionId,
-    team: session.corralId ? { corralId: session.corralId } : team,
+    team: session.corralId
+      ? { corralId: session.corralId, ...(flow ? { flow: true as const } : {}) }
+      : team,
     mode: sessionRunMode(services.mode, services.live),
     ...(throughRunId ? { conversation: { throughRunId } } : {}),
   };

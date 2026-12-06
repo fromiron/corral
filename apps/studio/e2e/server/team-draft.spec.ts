@@ -205,7 +205,7 @@ test('a composed proposal is refined in the conversation, fills the unsaved draf
   expect(await savedTeams(page)).toHaveLength(1);
   await expect(page.getByRole('button', { name: 'No problems', exact: true })).toBeVisible();
   await openFlowGraph(page);
-  await expect(page.getByRole('application', { name: 'Corral graph' })).toContainText(
+  await expect(page.getByRole('application', { name: 'Crew graph' })).toContainText(
     'Secrets check',
   );
   await teamNode(page, 'output').press('Enter');
@@ -261,7 +261,7 @@ test('a team that starts with work in parallel is applied, saved without problem
   await saveNewTeam(page);
   await expect(page.getByRole('button', { name: 'No problems', exact: true })).toBeVisible();
   await openFlowGraph(page);
-  const graph = page.getByRole('application', { name: 'Corral graph' });
+  const graph = page.getByRole('application', { name: 'Crew graph' });
   for (const seat of ['Injection check', 'Secrets check', 'Summary writer'])
     await expect(graph).toContainText(seat);
 });
@@ -338,7 +338,7 @@ test('without a usable model the request opens the model settings and sends noth
     if (r.url().endsWith('/api/v1/team-assistant')) requests.push(r.url());
   });
   await openLibrary(page, 'Teams');
-  await page.getByRole('link', { name: 'New Corral', exact: true }).click();
+  await page.getByRole('link', { name: 'New Crew', exact: true }).click();
   const assistant = page.getByRole('region', { name: 'Build the team with AI', exact: true });
   const connect = assistant.getByRole('button', { name: 'Connect a model', exact: true });
   await expect(connect).toBeVisible();

@@ -34,7 +34,7 @@ describe('session run mode', () => {
 
 describe('the auto model choice', () => {
   it('a saved choice wins; otherwise the first connected model', () => {
-    const saved = { modelProfile: 'model-a', reasoning: { mode: 'auto' as const } };
+    const saved = { modelProfile: 'model-a', reasoning: { mode: 'route' as const } };
     expect(autoChoiceFor(saved, profiles)).toEqual(saved);
     expect(autoChoiceFor(null, profiles)).toEqual({ modelProfile: 'model-b' });
     expect(autoChoiceFor(null, [profiles[0] as ProfileInfo])).toEqual({ modelProfile: 'model-a' });
@@ -65,7 +65,6 @@ describe('per-request reasoning', () => {
   it('the reasoning chip round-trips route, modes and levels', () => {
     for (const policy of [
       { mode: 'route' as const },
-      { mode: 'auto' as const },
       { mode: 'provider_default' as const },
       { mode: 'fixed' as const, level: 'low' as const },
     ])

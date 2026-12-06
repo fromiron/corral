@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Identifier } from './ids.ts';
 
 export const ModelRequestOwner = z.strictObject({
-  kind: z.enum(['execution', 'chooser', 'draft', 'voice', 'image', 'evaluation', 'judge']),
+  kind: z.enum(['execution', 'chooser', 'draft', 'image', 'evaluation']),
   id: z.string().min(1).max(256),
   runId: Identifier.optional(),
   sessionId: Identifier.optional(),
@@ -13,20 +13,14 @@ export const ModelRequestIntent = z.strictObject({
   requestId: z.string().min(1).max(256),
   retryIndex: z.int().min(0).max(2).optional(),
   owner: ModelRequestOwner,
-  purpose: z.enum([
-    'turn',
-    'retry',
-    'compaction',
-    'extension',
-    'chooser',
-    'draft',
-    'voice',
-    'image',
-    'reasoning_effort',
-  ]),
+  purpose: z.enum(['turn', 'retry', 'compaction', 'extension', 'chooser', 'draft', 'image']),
   revision: z.int().nonnegative(),
 });
 export type ModelRequestIntent = z.infer<typeof ModelRequestIntent>;
+export const RequestPreparation = z.strictObject({
+  presentQuestionIds: z.array(Identifier).max(256).optional(),
+});
+export type RequestPreparation = z.infer<typeof RequestPreparation>;
 export const RequestPolicySnapshotV2 = z.strictObject({
   version: z.literal(2),
   provider: z.string(),
@@ -105,7 +99,22 @@ export const ModelAttempt = z.strictObject({
   prepared: PreparedModelRequest.optional(),
 });
 export type ModelAttempt = z.infer<typeof ModelAttempt>;
+export const ExternalTurnView = z.strictObject({
+  label: z.literal('External agent unobserved area'),
+  executionId: Identifier,
+  attemptNo: z.int().positive(),
+  unobserved: z.tuple([
+    z.literal('model_request_payload'),
+    z.literal('provider_cost'),
+    z.literal('per_call_permits'),
+  ]),
+  inputTokens: z.int().nonnegative().nullable(),
+  outputTokens: z.int().nonnegative().nullable(),
+  totalTokens: z.int().nonnegative().nullable(),
+});
+export type ExternalTurnView = z.infer<typeof ExternalTurnView>;
 export interface ModelAttemptPage {
+  externalTurns?: ExternalTurnView[];
   items: ModelAttempt[];
   nextCursor: number | null;
 }

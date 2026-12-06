@@ -8,7 +8,9 @@ import {
   unreadAdviceOf,
   useAgentName,
 } from '../run/advisor.ts';
+import { criteriaVersions } from '../run/criteria.ts';
 import { useRunDisplay } from '../run/display.tsx';
+import { externalTurnsOf, type RequestInputs, requestInputs } from '../run/request-inputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
 import { AdviceBlock } from './AdviceLine.tsx';
@@ -26,7 +28,7 @@ import {
   ToolCallGroup,
   type ToolCallLabels,
 } from './index.ts';
-import { ReasoningSummary } from './ReasoningSummary.tsx';
+import { ExternalTurns, type ReadSkillBody, RequestLine } from './RequestInputs.tsx';
 import { ReviewVersion } from './ReviewVersion.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 
@@ -41,10 +43,12 @@ export function ExecutionTranscript({
   onOpenArtifact,
   compact = false,
   failureShown = false,
+  readSkillBody,
 }: {
   session: RunSessionStore;
   executionId: string;
   onOpenArtifact?: (artifactVersionId: string) => void;
+  readSkillBody?: ReadSkillBody;
   /** Fold each model reply until the reader opens it. The full run page stays expanded. */
   compact?: boolean;
   /** The host already leads with why the execution failed; its end keeps only the outcome. */
@@ -59,7 +63,25 @@ export function ExecutionTranscript({
     () => buildTranscript(events, projection, streams, executionId),
     [events, projection, streams, executionId],
   );
+  const requests = useMemo(
+    () =>
+      new Map(
+        requestInputs(events, projection, definition, executionId).map((item) => [
+          item.modelCallId,
+          item,
+        ]),
+      ),
+    [events, projection, definition, executionId],
+  );
+  const external = useMemo(
+    () => externalTurnsOf(projection, executionId),
+    [projection, executionId],
+  );
   const labelOf = useAgentName(definition);
+  const criteria = useMemo(
+    () => criteriaVersions(projection, definition),
+    [projection, definition],
+  );
   const tm = useTranslations('Sessions.meta');
   const ta = useTranslations('Advice');
   // The advice this execution was given: delivered or on its way, by its directive, and what it
@@ -111,7 +133,10 @@ export function ExecutionTranscript({
       }}
       className="flex min-h-0 flex-col gap-4 overflow-auto p-4 text-body"
     >
-      {entries.length === 0 ? <p className="text-muted-foreground">{t('empty')}</p> : null}
+      <ExternalTurns turns={external} />
+      {entries.length === 0 && external.length === 0 ? (
+        <p className="text-muted-foreground">{t('empty')}</p>
+      ) : null}
       {groupTools(entries).map((entry) =>
         !Array.isArray(entry) && entry.kind === 'advice' ? (
           // An advice's line where it was accepted; one its target never read is at the end.
@@ -122,6 +147,7 @@ export function ExecutionTranscript({
               items={[delivered.get(entry.directiveId) as DeliveredAdvice]}
               name={adviserOf(delivered.get(entry.directiveId) as DeliveredAdvice)}
               nameOf={adviserOf}
+              criteria={criteria}
               status={tm((delivered.get(entry.directiveId) as DeliveredAdvice).state)}
             />
           ) : null
@@ -137,6 +163,8 @@ export function ExecutionTranscript({
             session={session}
             entry={entry}
             labelOf={labelOf}
+            requests={requests}
+            readSkillBody={readSkillBody}
             {...(onOpenArtifact ? { onOpenArtifact } : {})}
             compact={compact}
             failureShown={failureShown}
@@ -155,6 +183,7 @@ export function ExecutionTranscript({
               : adviserOf(unread[0] as AdviceEntry)
           }
           nameOf={adviserOf}
+          criteria={criteria}
           unread
         />
       ) : null}
@@ -163,11 +192,6 @@ export function ExecutionTranscript({
 }
 
 type ToolEntry = Extract<TranscriptEntry, { kind: 'tool' }>;
-
-const instructions = (entry: Extract<TranscriptEntry, { kind: 'request' }>) =>
-  entry.directives.filter((directive) => directive.origin === 'user').length;
-const advices = (entry: Extract<TranscriptEntry, { kind: 'request' }>) =>
-  entry.directives.filter((directive) => directive.origin === 'advice').length;
 
 /** Consecutive tool calls fold into one kit tool-call group. */
 function groupTools(entries: TranscriptEntry[]): (TranscriptEntry | ToolEntry[])[] {
@@ -238,6 +262,16 @@ function useToolCalls(
             .filter(Boolean)
             .join(' · '),
     args: tool.args,
+    ...(tool.modeAuthorization
+      ? {
+          badge: <Badge color="gray">{t('allowedByMode')}</Badge>,
+          detailContent: (
+            <pre className="whitespace-pre-wrap break-all">
+              {JSON.stringify(tool.modeAuthorization, null, 2)}
+            </pre>
+          ),
+        }
+      : {}),
     ...(tool.detail ? { error: tool.detail } : {}),
     ...(tool.resultRef
       ? {
@@ -283,6 +317,8 @@ function Entry({
   session,
   entry,
   labelOf,
+  requests,
+  readSkillBody,
   onOpenArtifact,
   compact = false,
   failureShown = false,
@@ -290,11 +326,15 @@ function Entry({
   session: RunSessionStore;
   entry: TranscriptEntry;
   labelOf: (nodeId: string) => string;
+  requests: Map<string, RequestInputs>;
+  readSkillBody?: ReadSkillBody | undefined;
   onOpenArtifact?: (id: string) => void;
   compact?: boolean;
   failureShown?: boolean;
 }) {
   const t = useTranslations('Transcript');
+  const projection = useRunDisplay(session, (s) => s.projection);
+  const live = useStore(session, (s) => s.projection);
   switch (entry.kind) {
     case 'started':
       return (
@@ -319,15 +359,14 @@ function Entry({
       return <p className="text-caption text-muted-foreground">{t('corralNote')}</p>;
     case 'request':
       return (
-        <p className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
-          <span>{t('request', { no: entry.no })}</span>
-          <ReasoningSummary call={entry} open={entry.open} />
-          {/* The person's instructions and an advisor's advice, each said as what it is. */}
-          {instructions(entry) > 0 ? (
-            <Badge>{t('withInstructions', { count: instructions(entry) })}</Badge>
-          ) : null}
-          {advices(entry) > 0 ? <Badge>{t('withAdvice', { count: advices(entry) })}</Badge> : null}
-        </p>
+        <RequestLine
+          entry={entry}
+          inputs={requests.get(entry.modelCallId)}
+          projection={projection}
+          live={live}
+          onOpenArtifact={onOpenArtifact}
+          readSkillBody={readSkillBody}
+        />
       );
     case 'reply': {
       const body = (

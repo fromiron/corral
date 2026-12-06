@@ -1,6 +1,6 @@
 // The 작업 tab's way into the browser tab (features/browser-tab.md 여는 곳): where the desktop's
 // browser tab is, a ready preview lease opens in its own preview tab, or the one already open
-// for it is chosen. Without it (a remote host's window, web mode) the context is null and the
+// for it is chosen. Without it (web mode) the context is null and the
 // previews keep their separate window or inline frame.
 import { createContext, useContext } from 'react';
 

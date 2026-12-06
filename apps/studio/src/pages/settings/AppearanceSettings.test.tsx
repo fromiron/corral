@@ -365,6 +365,8 @@ function importReason() {
   return alert?.textContent ?? '';
 }
 
+const SLOW = { timeout: 10_000 };
+
 describe('the personal themes in the gallery', () => {
   it('are their label, Import and the New theme tile while there are none', async () => {
     await show();
@@ -389,8 +391,12 @@ describe('the personal themes in the gallery', () => {
       // The menu is the card's neighbour, never inside the radio.
       expect(menu.closest('[role="radio"]')).toBeNull();
       await click(menu);
-      expect(all('[role="menuitem"]').map(itemLabel)).toEqual([T.edit, T.export, T.delete]);
+      await vi.waitFor(
+        () => expect(all('[role="menuitem"]').map(itemLabel)).toEqual([T.edit, T.export, T.delete]),
+        SLOW,
+      );
       await pressEscape(must(document.activeElement as HTMLElement, 'focus in the menu'));
+      await vi.waitFor(() => expect(all('[role="menuitem"]')).toHaveLength(0), SLOW);
     }
   });
 });

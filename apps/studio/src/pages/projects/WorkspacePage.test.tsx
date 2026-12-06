@@ -101,6 +101,7 @@ const binding: WorkspaceBindingView = {
   verifyCommands: [],
   setupCommand: null,
   setupRevision: 0,
+  lastSetupMs: null,
   status: { branch: 'main', head: 'abc1234', changed: 2 },
   missing: false,
 };
@@ -190,7 +191,6 @@ async function render() {
       }),
       stub('/inbox'),
       stub('/library/teams'),
-      stub('/preview/$feature'),
       stub('/sessions/$sessionId'),
     ]),
     history: createMemoryHistory({ initialEntries: ['/projects/alpha'] }),
@@ -235,7 +235,7 @@ it('has Conversations, Runs, Environment and Instructions & memory tabs, and no 
   );
   expect(messages.Projects.tabsLabel).not.toBe(messages.Projects.label);
   expect(
-    [...container.querySelectorAll('button')].some((button) => button.textContent === 'New Corral'),
+    [...container.querySelectorAll('button')].some((button) => button.textContent === 'New Crew'),
   ).toBe(false);
 });
 
@@ -477,9 +477,9 @@ it('shows the source folder and each working copy, saying where nothing is known
   expect(panel.textContent).not.toContain(messages.Workspace.folder.ready);
 });
 
-// glossary.md, "Terms with an explanation": the Paddock list's section label explains the term by one
+// glossary.md, "Terms with an explanation": the worktree list's section label explains the term by one
 // icon right after it, outside the heading.
-it('explains the Paddock once, after the label of the Paddock list', async () => {
+it('explains the worktree once, after the label of the worktree list', async () => {
   const { container } = await render();
   const environment = tabs(container).find((tab) => tabName(tab) === 'Environment');
   await act(async () => environment?.click());
@@ -490,7 +490,7 @@ it('explains the Paddock once, after the label of the Paddock list', async () =>
   const hint = hints[0] as HTMLElement;
   expect(hint.dataset.termHint).toBe('paddock');
   const terms = messages.Terms as Record<string, string | { name: string; meaning: string }>;
-  expect(hint.getAttribute('aria-label')).toBe(messages.Terms.about.replace('{term}', 'Paddock'));
+  expect(hint.getAttribute('aria-label')).toBe(messages.Terms.about.replace('{term}', 'Worktree'));
   expect(document.getElementById(hint.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
     (terms.paddock as { meaning: string } | undefined)?.meaning,
   );

@@ -587,37 +587,51 @@ describe('run session', () => {
     expect(missing.getState().missingRunId).toBe('run_gone');
   });
 
-  it('starts from a saved revision when one is given', async () => {
-    const requests: unknown[] = [];
-    const inner = new InProcessTransport(
-      new Coordinator({
-        clock: new FakeClock(),
-        ids: new SequentialIdFactory(),
-        agents: new ScriptedAgentAdapter({ turns: 1 }),
-        corrals: { getDefinition: () => linearCorral(['writer'], 'saved') },
-      }),
-    );
-    const transport = Object.assign(Object.create(inner), {
-      startRun: (request: Parameters<typeof inner.startRun>[0]) => {
-        requests.push(request);
-        return inner.startRun(request);
-      },
-    }) as typeof inner;
-    const store = createRunSession(transport, () => 'cmd_saved');
-    await store
-      .getState()
-      .start(linearCorral(['writer'], 'saved'), { corralId: 'saved', definitionRevision: 3 });
-    expect(requests).toEqual([
-      {
-        schemaVersion: '0.1',
-        commandId: 'cmd_saved',
-        corralId: 'saved',
-        definitionRevision: 3,
-        mode: 'mock',
-      },
-    ]);
-    expect(store.getState().runId).toMatch(/^run_/);
-  });
+  it.each([true, false])(
+    'forwards the human permission mode for a standalone start (saved=%s)',
+    async (saved) => {
+      const requests: unknown[] = [];
+      const inner = new InProcessTransport(
+        new Coordinator({
+          clock: new FakeClock(),
+          ids: new SequentialIdFactory(),
+          agents: new ScriptedAgentAdapter({ turns: 1 }),
+          corrals: { getDefinition: () => linearCorral(['writer'], 'saved') },
+        }),
+      );
+      const transport = Object.assign(Object.create(inner), {
+        startRun: (request: Parameters<typeof inner.startRun>[0]) => {
+          requests.push(request);
+          return inner.startRun(request);
+        },
+      }) as typeof inner;
+      const store = createRunSession(transport, () => 'cmd_saved');
+      await store
+        .getState()
+        .start(
+          linearCorral(['writer'], 'saved'),
+          saved ? { corralId: 'saved', definitionRevision: 3 } : undefined,
+          'mock',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          'accept_checks',
+        );
+      expect(requests).toEqual([
+        {
+          schemaVersion: '0.1',
+          commandId: 'cmd_saved',
+          ...(saved
+            ? { corralId: 'saved', definitionRevision: 3 }
+            : { definition: linearCorral(['writer'], 'saved') }),
+          permissionMode: 'accept_checks',
+          mode: 'mock',
+        },
+      ]);
+      expect(store.getState().runId).toMatch(/^run_/);
+    },
+  );
 
   it('keeps every committed event, in order, next to the projection they build', async () => {
     const store = session();

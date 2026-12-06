@@ -1,0 +1,189 @@
+import type { WorkSession } from '@corral/core';
+import {
+  Button,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+  Tooltip,
+} from '@corral/react/components';
+import { Ellipsis, PanelRight } from '@corral/react/icons';
+import { useRouter } from '@tanstack/react-router';
+import { type RefObject, useState } from 'react';
+import { useTranslations } from 'use-intl';
+import { useRegisterCommands } from '../../commandRegistry.ts';
+import { projectsChanged } from '../../projects.ts';
+import { useServices } from '../../services.tsx';
+import { useChatDensityRow } from '../../workbench/ChatView.tsx';
+import { RenameSessionDialog } from '../../workbench/RenameSessionDialog.tsx';
+import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
+import { TopbarActions } from '../../workbench/TopbarSlot.tsx';
+
+export function MeetingActions({
+  session,
+  recordsOpen,
+  recordsToggle,
+  onToggleRecords,
+}: {
+  session: WorkSession;
+  recordsOpen: boolean;
+  recordsToggle: RefObject<HTMLButtonElement | null>;
+  onToggleRecords(): void;
+}) {
+  const { repository, sessionDeletion } = useServices();
+  const router = useRouter();
+  const t = useTranslations('Sessions');
+  const tm = useTranslations('Meetings');
+  const td = useTranslations('Desktop');
+  const chatDensityRow = useChatDensityRow();
+  const command = useTranslations('Commands');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const update = async (change: { title?: string; pinned?: boolean; archived?: boolean }) => {
+    if (busy) return false;
+    setBusy(true);
+    setError('');
+    try {
+      const current = await repository.getSession(session.sessionId);
+      if (!current) {
+        setError(t('notFound'));
+        return false;
+      }
+      const result = await repository.updateSession(session.sessionId, {
+        ...change,
+        expectedRevision: current.revision,
+      });
+      if (!result.ok) {
+        setError(result.message);
+        return false;
+      }
+      projectsChanged();
+      await router.invalidate();
+      return true;
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const group = command('groups.session');
+  useRegisterCommands('session', [
+    {
+      id: 'session:rename',
+      title: command('rename'),
+      group,
+      slash: 'rename',
+      disabled: busy,
+      run: () => setRenaming(session.title),
+    },
+    {
+      id: 'session:pin',
+      title: command(session.pinned ? 'unpin' : 'pin'),
+      group,
+      slash: session.pinned ? 'unpin' : 'pin',
+      disabled: busy,
+      run: async () => {
+        await update({ pinned: !session.pinned });
+      },
+    },
+    {
+      id: 'session:archive',
+      title: command(session.archivedAt ? 'restore' : 'archive'),
+      group,
+      slash: session.archivedAt ? 'restore' : 'archive',
+      disabled: busy,
+      run: async () => {
+        await update({ archived: !session.archivedAt });
+      },
+    },
+    ...(sessionDeletion
+      ? [
+          {
+            id: 'session:delete',
+            title: command('deleteSession'),
+            group,
+            slash: 'delete',
+            disabled: busy,
+            run: () => setDeleting(true),
+          },
+        ]
+      : []),
+  ]);
+  return (
+    <TopbarActions>
+      {error ? (
+        <p role="alert" className="max-w-64 truncate text-caption text-danger" title={error}>
+          {error}
+        </p>
+      ) : null}
+      <Tooltip content={tm('records')}>
+        <Button
+          ref={recordsToggle}
+          variant="ghost"
+          size="icon-compact"
+          aria-label={tm('records')}
+          aria-pressed={recordsOpen}
+          onClick={onToggleRecords}
+        >
+          <PanelRight />
+        </Button>
+      </Tooltip>
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              aria-label={td('sessionActions', { title: session.title })}
+            />
+          }
+        >
+          <Ellipsis />
+        </MenuTrigger>
+        <MenuPopup align="end" className="min-w-52">
+          {chatDensityRow()}
+          <MenuSeparator />
+          <MenuItem disabled={busy} onClick={() => setRenaming(session.title)}>
+            {td('rename')}
+          </MenuItem>
+          <MenuItem disabled={busy} onClick={() => void update({ pinned: !session.pinned })}>
+            {t(session.pinned ? 'unpin' : 'pin')}
+          </MenuItem>
+          <MenuItem disabled={busy} onClick={() => void update({ archived: !session.archivedAt })}>
+            {t(session.archivedAt ? 'restore' : 'archive')}
+          </MenuItem>
+          {sessionDeletion ? (
+            <MenuItem disabled={busy} onClick={() => setDeleting(true)}>
+              {t('delete')}
+            </MenuItem>
+          ) : null}
+        </MenuPopup>
+      </Menu>
+      <RenameSessionDialog
+        title={renaming}
+        busy={busy}
+        onSave={(title) => update({ title })}
+        onClose={() => setRenaming(null)}
+      />
+      <SessionDeletionDialog
+        open={deleting}
+        sessionId={session.sessionId}
+        projectId={session.projectId}
+        onClose={() => setDeleting(false)}
+        onDeleted={() => {
+          setDeleting(false);
+          projectsChanged();
+          void router.invalidate();
+          void router.navigate({
+            to: '/projects/$projectId',
+            params: { projectId: session.projectId },
+          });
+        }}
+      />
+    </TopbarActions>
+  );
+}

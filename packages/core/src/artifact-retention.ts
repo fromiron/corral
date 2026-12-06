@@ -1,4 +1,10 @@
-import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import {
+  type CorralDefinition,
+  TERMINAL_EXECUTION_STATUSES,
+  TERMINAL_RUN_STATUSES,
+} from '@corral/contracts';
+import type { CompiledPlan } from './compiler/index.ts';
+import { carriedSources, forkSteps } from './fork.ts';
 import type { RunProjection } from './projection.ts';
 
 /** Shared reader/cache policy. Runtime storage keeps operational data until every owner settles. */
@@ -60,7 +66,10 @@ export function stepResult(projection: RunProjection, nodeId: string): string[] 
     if (task?.status === 'completed') return task.submittedArtifactVersionIds;
   }
   if (executions.length) return [];
-  return projection.forkedFrom?.carried.find((c) => c.nodeId === nodeId)?.artifactVersionIds ?? [];
+  return (
+    projection.forkedFrom?.carried.find((c) => !c.previousRound && c.nodeId === nodeId)
+      ?.artifactVersionIds ?? []
+  );
 }
 
 /**
@@ -71,7 +80,35 @@ export function stepResultIds(projection: RunProjection): string[] {
   return [
     ...new Set([
       ...Object.keys(projection.nodeExecutions).flatMap((nodeId) => stepResult(projection, nodeId)),
+      ...Object.values(projection.iterations).flatMap((i) =>
+        i.start?.files ? i.start.inputs.flatMap((input) => input.artifactVersionIds) : [],
+      ),
       ...(projection.forkedFrom?.carried.flatMap((c) => c.artifactVersionIds) ?? []),
     ]),
   ];
+}
+
+export function forkResultsKept(
+  projection: RunProjection,
+  definition: CorralDefinition,
+  plan: CompiledPlan,
+  nodeId: string,
+  files?: 'step_start',
+): boolean {
+  const steps = forkSteps(definition, plan, nodeId);
+  if ('error' in steps) return false;
+  const first = projection.nodeExecutions[nodeId]?.[0];
+  const start = files ? projection.executions[first ?? '']?.start : undefined;
+  for (const [source, required] of carriedSources(definition, plan, steps.reached)) {
+    if (!required) continue;
+    const received = (start?.inputs ?? []).filter(
+      (input) => input.kind === 'task_output' && input.sourceNodeId === source,
+    );
+    const ids = received.length
+      ? received.flatMap((input) => input.artifactVersionIds)
+      : stepResult(projection, source);
+    if (!ids.length || ids.some((id) => projection.artifacts[id]?.bodyAvailable === false))
+      return false;
+  }
+  return true;
 }

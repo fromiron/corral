@@ -31,7 +31,6 @@ export type FileEditClient = Pick<
   | 'inverseFileEdits'
   | 'fileEditOperation'
   | 'reconcileFileEdits'
-  | 'languageState'
 >;
 interface Props {
   api: FileEditClient;
@@ -263,22 +262,7 @@ function ProposalReview({
       setDetail(fresh);
       const id = fresh.operationId ?? operationId;
       if (action === 'apply' && !id) {
-        if (fresh.dismissed) throw new Error(t('stale'));
-        if (fresh.source.kind === 'language') {
-          const language = await api.languageState(target.sessionId);
-          if (!isCurrent(revision)) return;
-          const source = fresh.source.language;
-          if (
-            canonicalJson(language.target) !== scope ||
-            language.session?.state !== 'running' ||
-            language.session.generation !== source.generation ||
-            language.session.clientId !== source.clientId ||
-            language.session.serverId !== source.serverId ||
-            language.session.configRevision !== source.configRevision ||
-            language.session.fingerprint !== source.fingerprint
-          )
-            throw new Error(t('stale'));
-        }
+        if (fresh.dismissed || fresh.source.kind === 'language') throw new Error(t('stale'));
         protectDrafts(fresh);
         // The immutable hash keeps a lost response on the same command after reopening or reloading.
         const nextId = `file_edit_${fresh.hash}`;

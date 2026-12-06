@@ -15,6 +15,7 @@ import { defaultRangeExtractor, observeElementRect, useVirtualizer } from '@tans
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { CenteredEmptyContext } from './centeredEmpty.ts';
 import { READING_TOP_PAD, readingLanding } from './ported/readingLanding.ts';
 import { changePreferences, preferences } from './preferences.ts';
 
@@ -903,7 +904,7 @@ export function ChatView({
               // on the page's own floor; the scrollbar beside it stays uncovered.
               'absolute bottom-0 left-0 right-(--timeline-gutter) z-10 bg-(--chat-floor) pt-2'
             : // The home and the expanded records place the composer in the flow.
-              `relative ${centered ? 'mb-auto pt-6' : 'pt-2'}`,
+              `relative ${centered ? 'mb-auto pt-6' : 'mt-auto pt-2'}`,
         )}
       >
         {floating ? (
@@ -932,7 +933,11 @@ export function ChatView({
           </div>
         ) : null}
         <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1">
-          <div className="mx-auto w-full max-w-(--chat-composer-width)">{composer}</div>
+          <div className="mx-auto w-full max-w-(--chat-composer-width)">
+            <CenteredEmptyContext.Provider value={centered}>
+              {composer}
+            </CenteredEmptyContext.Provider>
+          </div>
         </div>
       </div>
       {aside === undefined ? null : (

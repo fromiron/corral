@@ -1,6 +1,5 @@
 export { type Bundle, bundledManifest, validBundle } from './bundle.ts';
 export { BundleBusyError, type BundleBusyReason } from './busy.ts';
-export * from './d1/index.ts';
 export {
   type Backend,
   type Device,
@@ -35,7 +34,6 @@ export {
   installState,
   removeMeetingReleases,
 } from './install.ts';
-export { cleanupLegacyJudge } from './legacy.ts';
 export {
   blendedScores,
   LocalMeetingSelector,
@@ -45,10 +43,7 @@ export {
 } from './meeting/selector.ts';
 export {
   cpuThreads,
-  d1Threads,
   dataBase,
-  defaultD1Dir,
   defaultLocalAiDir,
-  legacyJudgeDir,
   runtimeTarget,
 } from './platform.ts';

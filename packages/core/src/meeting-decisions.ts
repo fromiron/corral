@@ -1,8 +1,10 @@
 import {
   type Clock,
   canonicalJson,
+  DecisionField,
   MeetingAdoptDecisionRequest,
   type MeetingAnswerReference,
+  type MeetingDecisionItemMeta,
   type MeetingDecisionVersion,
   type MeetingDecisionWithdrawal,
   type MeetingMinutes,
@@ -11,6 +13,7 @@ import {
   MeetingWithdrawDecisionRequest,
   SECRETARY_ID,
 } from '@corral/contracts';
+import { boardWithMinutes, meetingCommandHash } from './meeting-board.ts';
 import type { CorralRepository, SessionResult } from './repository/index.ts';
 import type { RuntimeTransport } from './transport.ts';
 
@@ -25,11 +28,12 @@ export interface MeetingDecisionsServiceDeps {
   repository: Repository;
   clock: Clock;
   newDecisionId(): string;
+  transport?: Pick<RuntimeTransport, 'getSnapshot'>;
 }
 
 export const SECRETARY_MINUTES_INSTRUCTIONS = `Return only one JSON object (no prose or Markdown fences), with exactly these fields:
-{"issues":["issue"],"claims":[{"roundId":"source round ID","participantId":"speaker ID","text":"claim"}],"agreements":[{"text":"agreement","supporters":[{"roundId":"source round ID","participantId":"speaker ID"}]}],"remainingDissent":[{"roundId":"source round ID","participantId":"speaker ID","text":"remaining disagreement"}],"unverifiedFacts":["fact to check"],"candidates":[{"candidateId":"candidate_1","content":{"goal":"goal","scope":["scope"],"excludedScope":["excluded scope"],"acceptanceCriteria":["completion criterion"],"remainingDissent":["remaining disagreement"],"evidence":["selected evidence"],"risks":["risk"],"actions":["proposed action"],"rejectedAlternatives":["rejected background"]}}]}
-Use the actual roundId and participantId references supplied with the messages. Claims, agreements and remaining dissent may only cite participants whose answers succeeded; silence or failure is never agreement. Preserve all unresolved disagreements in remainingDissent and relevant decision candidates. Keep uncertain statements in unverifiedFacts. Use empty arrays when nothing is supported, including candidates when the conversation has not reached a proposed conclusion. For a requested development plan, actions describe implementation steps supported by the discussion; an everyday conversation does not need software architecture or verification sections. Candidates and actions are proposals, never adopted decisions or instructions to execute. Do not invent sources, evidence or agreements.`;
+{"issues":[{"title":"short label","text":"issue"}],"claims":[{"roundId":"source round ID","participantId":"speaker ID","title":"short label","text":"claim"}],"agreements":[{"title":"short label","text":"agreement","supporters":[{"roundId":"source round ID","participantId":"speaker ID"}]}],"remainingDissent":[{"roundId":"source round ID","participantId":"speaker ID","title":"short label","text":"remaining disagreement"}],"unverifiedFacts":[{"title":"short label","text":"fact to check"}],"decisionPoints":[{"title":"the open choice as a short question","options":[{"title":"short label","text":"what choosing this means","sources":[{"roundId":"source round ID","participantId":"speaker ID"}]}]}],"candidates":[{"candidateId":"candidate_1","content":{"goal":"goal","scope":["scope"],"excludedScope":["excluded scope"],"acceptanceCriteria":["completion criterion"],"remainingDissent":["remaining disagreement"],"evidence":["selected evidence"],"risks":["risk"],"actions":["proposed action"],"rejectedAlternatives":["rejected background"]}}]}
+Use the actual roundId and participantId references supplied with the messages. Claims, agreements, remaining dissent and decision point options may only cite participants whose answers succeeded; silence or failure is never agreement. A title is at most eight words and its text one or two sentences; write each point once. A decision point is a choice still open between two to six alternatives that participants actually raised; leave decisionPoints empty when there is none. Preserve all unresolved disagreements in remainingDissent and relevant decision candidates. Keep uncertain statements in unverifiedFacts. Use empty arrays when nothing is supported, including candidates when the conversation has not reached a proposed conclusion. For a requested development plan, actions describe implementation steps supported by the discussion; an everyday conversation does not need software architecture or verification sections. Candidates and actions are proposals, never adopted decisions or instructions to execute. Do not invent sources, evidence or agreements.`;
 
 const failure = (error: Failure['error'], message: string): Failure => ({
   ok: false,
@@ -109,6 +113,9 @@ export async function recordMeetingMinutes(
         ...document.claims,
         ...document.remainingDissent,
         ...document.agreements.flatMap((item) => item.supporters),
+        ...(document.decisionPoints ?? []).flatMap((point) =>
+          point.options.flatMap((option) => option.sources),
+        ),
       ];
       const checked = new Set<string>();
       for (const reference of references) {
@@ -154,7 +161,11 @@ export async function recordMeetingMinutes(
     };
     const saved = await deps.repository.updateSession(sessionId, {
       expectedRevision: session.revision,
-      meeting: { ...meeting, minutes: [...(meeting.minutes ?? []), minutes] },
+      meeting: {
+        ...meeting,
+        ...(document ? { board: boardWithMinutes(meeting, minutes) } : {}),
+        minutes: [...(meeting.minutes ?? []), minutes],
+      },
     });
     if (saved.ok) return { ok: true, minutes };
     if (saved.error !== 'revision_conflict') return saveFailure(saved);
@@ -163,6 +174,90 @@ export async function recordMeetingMinutes(
     'conflict',
     'The meeting changed while its minutes were being recorded. Try again.',
   );
+}
+
+export function meetingDecisionCriteria(decision: MeetingDecisionVersion) {
+  return decision.content.acceptanceCriteria.map((text, index) => {
+    const meta = decision.itemMetadata?.find(
+      (m) => m.field === 'acceptanceCriteria' && m.index === index,
+    );
+    return {
+      text,
+      itemId:
+        meta?.itemId ??
+        `item_${meetingCommandHash([decision.versionId, 'acceptanceCriteria', index])}`,
+    };
+  });
+}
+
+function decisionItems(
+  meeting: MeetingState,
+  request: MeetingAdoptDecisionRequest,
+  versionId: string,
+) {
+  const previous = meeting.decisions?.find((d) => d.versionId === request.supersedesVersionId);
+  const prior = previous?.itemMetadata ?? [];
+  const claims = request.itemMetadata ?? [];
+  const byId = new Set(claims.map((m) => m.itemId));
+  if (
+    byId.size !== claims.length ||
+    new Set(claims.map((m) => `${m.field}:${m.index}`)).size !== claims.length
+  )
+    return null;
+  for (const m of claims) {
+    const old = prior.find((i) => i.itemId === m.itemId);
+    const disposition = meeting.board?.cardDispositions.find((d) => d.itemId === m.itemId);
+    if (
+      !old &&
+      (!disposition ||
+        (disposition.disposition === 'adopted' ? disposition.field : 'rejectedAlternatives') !==
+          m.field)
+    )
+      return null;
+    if (
+      m.index >= request.content[m.field].length ||
+      (m.boardCardId && m.boardCardId !== (old?.boardCardId ?? disposition?.cardId))
+    )
+      return null;
+  }
+  const items: MeetingDecisionItemMeta[] = [];
+  for (const field of DecisionField.options) {
+    for (const [index, text] of request.content[field].entries()) {
+      const claim = claims.find((m) => m.field === field && m.index === index);
+      const old = claim
+        ? prior.find((m) => m.itemId === claim.itemId)
+        : (prior.find(
+            (m) =>
+              !byId.has(m.itemId) &&
+              m.field === field &&
+              previous?.content[field][m.index] === text,
+          ) ??
+          prior.find(
+            (m) =>
+              !byId.has(m.itemId) &&
+              m.field === field &&
+              m.index === index &&
+              previous?.content[field].length === request.content[field].length &&
+              !request.content[field].includes(previous.content[field][m.index]!),
+          ));
+      const disposition =
+        claim && meeting.board?.cardDispositions.find((d) => d.itemId === claim.itemId);
+      const boardCardId = old?.boardCardId ?? disposition?.cardId;
+      const card = meeting.board?.cards.find((c) => c.cardId === boardCardId);
+      const itemId =
+        claim?.itemId ?? old?.itemId ?? `item_${meetingCommandHash([versionId, field, index])}`;
+      const sourceRefs = claim?.sourceRefs ?? old?.sourceRefs ?? card?.sourceRefs;
+      items.push({
+        itemId,
+        field,
+        index,
+        ...(sourceRefs ? { sourceRefs } : {}),
+        ...(boardCardId ? { boardCardId } : {}),
+      });
+      byId.add(itemId);
+    }
+  }
+  return items;
 }
 
 export class MeetingDecisionsService {
@@ -185,6 +280,10 @@ export class MeetingDecisionsService {
       const meeting = session.meeting;
       const previous = meeting.decisions?.find((item) => item.commandId === request.commandId);
       if (previous) {
+        if (previous.adoptionHash || request.itemMetadata)
+          return previous.adoptionHash === meetingCommandHash(request)
+            ? { ok: true, decision: previous }
+            : failure('conflict', 'This command already adopted a different decision.');
         const identity = {
           minutesId: previous.minutesId,
           candidateId: previous.candidateId,
@@ -214,9 +313,37 @@ export class MeetingDecisionsService {
         !activeMeetingDecision(meeting, request.supersedesVersionId)
       )
         return failure('conflict', 'Only a decision still in force can be replaced.');
+      const versionId = this.deps.newDecisionId();
+      const itemMetadata = decisionItems(meeting, request, versionId);
+      if (!itemMetadata) return failure('invalid', 'Invalid decision item identity or position.');
+      const checked = new Set<string>();
+      for (const ref of (request.itemMetadata ?? []).flatMap((m) => m.sourceRefs ?? [])) {
+        const answer = meeting.rounds
+          .find((r) => r.roundId === ref.roundId)
+          ?.answers.find((a) => a.participantId === ref.participantId);
+        if (
+          ref.participantId === SECRETARY_ID ||
+          answer?.state !== 'started' ||
+          !answer.runId ||
+          !this.deps.transport
+        )
+          return failure('invalid', 'Invalid source answer.');
+        if (checked.has(answer.runId)) continue;
+        try {
+          if (
+            (await this.deps.transport.getSnapshot(answer.runId)).projection.status !== 'succeeded'
+          )
+            return failure('invalid', 'The cited answer did not succeed.');
+        } catch {
+          return failure('storage_unavailable', 'The cited answer is unavailable.');
+        }
+        checked.add(answer.runId);
+      }
       const decision: MeetingDecisionVersion = {
         ...request,
-        versionId: this.deps.newDecisionId(),
+        versionId,
+        itemMetadata,
+        adoptionHash: meetingCommandHash(request),
         supersedesVersionId: request.supersedesVersionId ?? null,
         createdAt: this.deps.clock.nowIso(),
       };

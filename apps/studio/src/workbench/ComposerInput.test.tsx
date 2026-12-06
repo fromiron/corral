@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Gauge } from '@corral/react/icons';
 import { act, createRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -276,6 +277,7 @@ async function withCommands(sendKey: 'enter' | 'mod-enter', initial: string) {
       title: 'Set the context window',
       group: 'Request',
       slash: 'autocompaction',
+      icon: Gauge,
       takesValue: true,
       run: takes,
     },
@@ -323,6 +325,23 @@ async function withCommands(sendKey: 'enter' | 'mod-enter', initial: string) {
   };
   return { input, onSend, takes, compact, press, dispose, text: () => text };
 }
+
+it('leads each `/` row with its command’s own icon, and a command without one with the command mark, never `/`', async () => {
+  const view = await withCommands('enter', '/');
+  try {
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('/autocompaction'),
+      expect.stringContaining('/compact'),
+    ]);
+    const marks = rows.map((row) => row.querySelector('svg')?.getAttribute('class') ?? '');
+    expect(marks[0]).toContain('lucide-gauge');
+    expect(marks[1]).toContain('lucide-command');
+    expect(document.querySelector('[role="listbox"] .lucide-slash')).toBeNull();
+  } finally {
+    await view.dispose();
+  }
+});
 
 it('picking a command that takes a value leaves its name and a space, and runs nothing yet', async () => {
   const view = await withCommands('enter', '/autoc');

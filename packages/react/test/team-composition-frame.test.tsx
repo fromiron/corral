@@ -362,3 +362,25 @@ it('opens the graph at the fan-out node, not the first parallel branch', async (
   expect(card('attack_a')).toHaveAttribute('aria-pressed', 'false');
   expect(editor.getState().past).toHaveLength(0);
 });
+
+it('Edit flow opens the graph on the one chosen step and focuses its card, leaving the draft and undo alone', async () => {
+  const draft = research();
+  const { editor, user } = mount(draft);
+  await user.click(row('write'));
+  await user.click(screen.getByRole('button', { name: messages.TeamEditor.composition.editFlow }));
+  expect(screen.getByRole('application', { name: messages.TeamEditor.canvas })).toBeVisible();
+  expect(card('write')).toHaveAttribute('aria-pressed', 'true');
+  expect(card('write')).toHaveFocus();
+  expect(editor.getState().draft).toBe(draft);
+  expect(editor.getState().past).toEqual([]);
+});
+
+it('Edit flow with no step chosen opens the graph with the canvas focused', async () => {
+  const { editor, user } = mount();
+  await user.click(screen.getByRole('button', { name: messages.TeamEditor.composition.editFlow }));
+  const graph = screen.getByRole('application', { name: messages.TeamEditor.canvas });
+  expect(graph).toBeVisible();
+  expect(graph).toHaveFocus();
+  expect(graph.querySelector('[data-node][aria-pressed="true"]')).toBeNull();
+  expect(editor.getState().past).toEqual([]);
+});

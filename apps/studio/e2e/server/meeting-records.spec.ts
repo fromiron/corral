@@ -29,6 +29,10 @@ async function openLongRecords(
     if (!response.ok) throw new Error('Could not create meeting fixture');
     return (await response.json()).session.sessionId as string;
   });
+  const issues = Array.from(
+    { length: 40 },
+    (_, index) => `Discussion point ${index + 1}: a longer explanation that needs space to read.`,
+  );
   await page.route(`**/api/v1/sessions/${id}/meeting`, async (route) => {
     const response = await route.fetch();
     const view = await response.json();
@@ -36,6 +40,16 @@ async function openLongRecords(
       response,
       json: {
         ...view,
+        // The server files each line of the minutes as a card of the board; so does this view.
+        board: {
+          ...view.board,
+          cards: issues.map((text, index) => ({
+            cardId: `reading_card_${index + 1}`,
+            kind: 'issue',
+            text,
+            sourceRefs: [],
+          })),
+        },
         rounds: [
           {
             roundId: 'reading_round',
@@ -65,11 +79,7 @@ async function openLongRecords(
             createdAt: '2026-01-01T00:00:00.000Z',
             error: null,
             document: {
-              issues: Array.from(
-                { length: 40 },
-                (_, index) =>
-                  `Discussion point ${index + 1}: a longer explanation that needs space to read.`,
-              ),
+              issues,
               claims: [],
               agreements: [],
               remainingDissent: [],
@@ -99,6 +109,7 @@ test('expanded meeting records stay scrollable with the composer reachable', asy
   await expect(page.getByRole('button', { name: 'Compact records', exact: true })).toBeInViewport();
   const last = page.getByText(
     'Discussion point 40: a longer explanation that needs space to read.',
+    { exact: true },
   );
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
@@ -120,6 +131,7 @@ test('meeting records open as a drawer on a narrow screen and leave the send but
   await expect(drawer.getByRole('button', { name: 'Expand records', exact: true })).toHaveCount(0);
   const last = drawer.getByText(
     'Discussion point 40: a longer explanation that needs space to read.',
+    { exact: true },
   );
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();

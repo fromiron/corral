@@ -454,7 +454,7 @@ describe('editing a role shared by two seats', () => {
   it.each([
     { prompt: 'Different work.' },
     { modelProfile: 'other' },
-    { reasoning: { mode: 'auto' } },
+    { reasoning: { mode: 'provider_default' } },
     { fileTools: true },
     { runCommand: true },
     { generateImage: true },

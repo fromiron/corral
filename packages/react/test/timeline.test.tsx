@@ -26,6 +26,8 @@ beforeAll(() => {
 });
 afterAll(() => vi.restoreAllMocks());
 
+const SLOW = { timeout: 10_000 };
+
 const execution = (
   executionId: string,
   nodeId: string,
@@ -118,7 +120,9 @@ it('shows elapsed time per row and opens details only for a chosen event', async
 it('filters executions by agent name and attempt rather than by identifier', async () => {
   const writer = renderEvents();
   await act(async () => fireEvent.click(screen.getByRole('combobox', { name: 'Execution' })));
-  const options = screen.getAllByRole('option').map((option) => option.textContent ?? '');
+  const options = (await screen.findAllByRole('option', undefined, SLOW)).map(
+    (option) => option.textContent ?? '',
+  );
   expect(options.some((option) => option.includes(`${writer} · attempt 2`))).toBe(true);
   expect(options.some((option) => option.includes('exec_'))).toBe(false);
 });
@@ -152,7 +156,7 @@ it('inside its tab, names nothing the tab says and counts only while a filter is
   expect(screen.queryByTestId('timeline-count')).toBeNull();
   expect(screen.getByRole('region', { name: 'Events' })).toBeInTheDocument();
   await user.click(screen.getByRole('combobox', { name: 'Execution' }));
-  await user.click(screen.getByRole('option', { name: `${writer} · attempt 2` }));
+  await user.click(await screen.findByRole('option', { name: `${writer} · attempt 2` }, SLOW));
   expect(screen.getByTestId('timeline-count').textContent).toBe('1 event of 2');
 });
 
@@ -168,7 +172,7 @@ it('follows a cause to its event even when the filters hide it', async () => {
   const user = userEvent.setup();
   const writer = renderEvents(true);
   await user.click(screen.getByRole('combobox', { name: 'Execution' }));
-  await user.click(screen.getByRole('option', { name: `${writer} · attempt 2` }));
+  await user.click(await screen.findByRole('option', { name: `${writer} · attempt 2` }, SLOW));
   const rows = screen.getAllByTestId('timeline-row');
   expect(rows).toHaveLength(1);
   await act(async () => fireEvent.click(within(rows[0] as HTMLElement).getByRole('button')));
@@ -192,3 +196,66 @@ it('opens the execution an event belongs to', async () => {
   );
   expect(open).toHaveBeenCalledWith('exec_b');
 });
+
+function renderAt(cursorSeq: number | undefined, onViewAt: (seq: number) => void) {
+  const { definition } = researchTeamDraft();
+  render(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <Timeline
+        fill
+        headed={false}
+        onViewAt={onViewAt}
+        {...(cursorSeq === undefined ? {} : { cursorSeq })}
+        session={sessionStore({
+          runId: 'run_events',
+          definition,
+          projection: projectionWith({ startedAt: '2026-11-07T00:00:00.000Z' }),
+          events: [event(1, 'exec_a', 0), event(2, 'exec_b', 65), event(3, 'exec_b', 70)],
+        })}
+      />
+    </IntlProvider>,
+  );
+}
+
+it(
+  'choosing an event only opens its details; viewing the run there is its own action',
+  SLOW,
+  async () => {
+    const viewed: number[] = [];
+    renderAt(undefined, (seq) => viewed.push(seq));
+    const rows = screen.getAllByTestId('timeline-row');
+    await userEvent.click(within(rows[1] as HTMLElement).getByRole('button'));
+    expect(viewed).toEqual([]);
+    const detail = screen.getByTestId('timeline-selected');
+    await userEvent.click(
+      within(detail).getByRole('button', { name: 'View the run at this step' }),
+    );
+    expect(viewed).toEqual([2]);
+  },
+);
+
+it(
+  'while a past step is viewed, later events stay listed and choosable, set apart from the rest',
+  SLOW,
+  async () => {
+    const viewed: number[] = [];
+    renderAt(2, (seq) => viewed.push(seq));
+    const rows = screen.getAllByTestId('timeline-row');
+    expect(rows.map((row) => row.hasAttribute('data-after-cursor'))).toEqual([false, false, true]);
+    expect(rows[1]?.getAttribute('aria-current')).toBe('step');
+    // The step already viewed offers nothing to move to.
+    await userEvent.click(within(rows[1] as HTMLElement).getByRole('button'));
+    expect(
+      within(screen.getByTestId('timeline-selected')).queryByRole('button', {
+        name: 'View the run at this step',
+      }),
+    ).toBeNull();
+    await userEvent.click(within(rows[2] as HTMLElement).getByRole('button'));
+    await userEvent.click(
+      within(screen.getByTestId('timeline-selected')).getByRole('button', {
+        name: 'View the run at this step',
+      }),
+    );
+    expect(viewed).toEqual([3]);
+  },
+);

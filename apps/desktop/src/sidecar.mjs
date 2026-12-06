@@ -127,6 +127,12 @@ process.on('message', (message) => {
         });
     }
   }
+  if (message?.type === 'canvas-target')
+    send({
+      type: 'canvas-target',
+      id: message.id,
+      target: server?.desktopCanvasTarget(message.canvasId),
+    });
   if (message?.type === 'preview-target') {
     void Promise.resolve()
       .then(() => server?.desktopPreviewTarget(message.sessionId, message.leaseId))

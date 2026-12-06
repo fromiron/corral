@@ -162,14 +162,16 @@ for (const locale of ['en', 'ko']) {
       await page.getByRole('button', { name: m.MeetingsDecisions.adopt, exact: true }).click();
       await expect.poll(async () => (await state(page, id)).decisions.length).toBe(1);
       const decision = (await state(page, id)).decisions[0];
+      // The gate names the decision by its version and its goal; the IDs stay in its details.
+      const gate = page.locator('[data-decision-gate="decision"]');
+      await expect(gate.locator('[data-gate-state]')).toHaveText(
+        m.MeetingsDecisions.version.replace('{number}', '1'),
+      );
       await expect(
-        page.getByRole('heading', {
-          name: m.MeetingsDecisions.decisionLabel
-            .replace('{number}', '1')
-            .replace('{goal}', decision.content.goal),
-          exact: true,
-        }),
+        gate.getByRole('heading', { name: decision.content.goal, exact: true }),
       ).toBeVisible();
+      await expect(gate).not.toContainText(decision.versionId, { useInnerText: true });
+      await gate.locator('details[data-gate-content] > summary').click();
       const diagnostic = page
         .locator('details')
         .filter({ has: page.locator('pre').filter({ hasText: decision.versionId }) })

@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { ProjectClones } from '../src/projects/clones.ts';
 import { ProjectMaterials } from '../src/projects/materials.ts';
-import { materialsVaultAdapters } from '../src/projects/vault.ts';
 
 const roots: string[] = [];
 const temp = () => {
@@ -15,102 +14,6 @@ const temp = () => {
 };
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
-
-it.each([
-  ['instructions', 'archived'],
-  ['instructions', 'removed'],
-  ['memory', 'archived'],
-  ['memory', 'removed'],
-] as const)(
-  '%s import refuses a project %s after preview without writing documents',
-  async (kind, state) => {
-    const store = new ProjectMaterials(temp());
-    let projects = [
-      {
-        projectId: 'project_a',
-        name: 'A',
-        description: '',
-        revision: 1,
-        createdAt: '',
-        updatedAt: '',
-        archivedAt: null as string | null,
-      },
-    ];
-    const adapter = materialsVaultAdapters(store, { listProjects: async () => projects })[kind];
-    const before = await adapter.capture();
-    const preview = await adapter.preview(
-      {
-        documents: [
-          { id: 'material_import', projectId: 'source', name: 'Rules', text: 'Imported' },
-        ],
-      },
-      { 'project:source': 'project_a' },
-    );
-    projects =
-      state === 'removed'
-        ? []
-        : projects.map((project) => ({ ...project, archivedAt: '2026-10-21T00:00:00Z' }));
-    await expect(adapter.apply(preview.value, before.revision, 'apply_stale')).rejects.toThrow(
-      /active local project/,
-    );
-    expect(await adapter.capture()).toEqual(before);
-    expect(await adapter.receipt?.('apply_stale')).toBeNull();
-  },
-);
-
-it('material vault apply and rollback append versions with explicit project binding', async () => {
-  const root = temp();
-  const store = new ProjectMaterials(root);
-  const original = store.save('project_a', {
-    kind: 'instructions',
-    name: 'Rules',
-    text: 'Original',
-  });
-  const originalAttachment = store.attachment('project_a', original.id, 1);
-  store.save('project_a', {
-    kind: 'instructions',
-    name: 'Keep this document',
-    text: 'Unrelated material',
-  });
-  let archivedAt: string | null = null;
-  const repository = {
-    listProjects: async () => [
-      {
-        projectId: 'project_a',
-        name: 'A',
-        description: '',
-        revision: 1,
-        createdAt: '',
-        updatedAt: '',
-        archivedAt,
-      },
-    ],
-  };
-  const adapter = materialsVaultAdapters(store, repository).instructions;
-  const before = await adapter.capture();
-  const incoming = {
-    documents: [{ id: original.id, projectId: 'source', name: 'Rules', text: 'Imported' }],
-  };
-  await expect(adapter.preview(incoming, {})).rejects.toThrow(/Choose/);
-  const preview = await adapter.preview(incoming, { 'project:source': 'project_a' });
-  const applied = await adapter.apply(preview.value, before.revision, 'apply_a');
-  archivedAt = '2026-10-21T00:00:00Z';
-  expect(await adapter.apply(preview.value, before.revision, 'apply_a')).toEqual(applied);
-  await expect(adapter.apply({ documents: [] }, before.revision, 'apply_a')).rejects.toThrow(
-    'reused',
-  );
-  archivedAt = null;
-  expect(store.list('project_a')[0]?.text).toBe('Imported');
-  expect(store.list('project_a').map((item) => item.text)).toContain('Unrelated material');
-  const restored = await adapter.restore(before, applied.revision, 'restore_a');
-  expect(store.list('project_a')[0]?.text).toBe('Original');
-  expect(store.attachment('project_a', original.id, 1)).toEqual(originalAttachment);
-  const restarted = materialsVaultAdapters(new ProjectMaterials(root), repository).instructions;
-  expect(await restarted.receipt?.('apply_a')).toEqual(applied);
-  expect(await restarted.receipt?.('restore_a')).toEqual(restored);
-  expect(await restarted.receipt?.('never_applied')).toBeNull();
-  expect(await restarted.restore(before, applied.revision, 'restore_a')).toEqual(restored);
 });
 
 it('explicit material snapshots survive edit, deletion and restart', () => {

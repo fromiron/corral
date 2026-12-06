@@ -179,7 +179,7 @@ it("reads the file again when its conversation's tree is refreshed; another conv
   expect(container.querySelector('[data-source]')?.textContent).toBe('changed outside Corral\n');
 });
 
-it('without a Paddock, says under its head why it is read-only and links to the file-work setup', async () => {
+it('without a worktree, says under its head why it is read-only and links to the file-work setup', async () => {
   const { container } = await mount('README.md', vi.fn(), true);
   const note = container.querySelector('[data-slot="banner"]');
   expect(note?.textContent).toContain(messages.Files.noCopyReadOnly);
@@ -192,7 +192,7 @@ it('without a Paddock, says under its head why it is read-only and links to the 
   expect(host.readFile).toHaveBeenCalledTimes(1);
 });
 
-it('with a Paddock, has no setup note', async () => {
+it('with a worktree, has no setup note', async () => {
   const { container } = await mount('README.md');
   expect(container.querySelector('[data-slot="banner"]')).toBeNull();
 });

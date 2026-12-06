@@ -8,7 +8,6 @@ import type {
   OAuthCredential,
 } from '@earendil-works/pi-ai';
 import { privatePermissions } from '../private-files.ts';
-import type { VaultCredentialOwner } from './credential-store.ts';
 import { DEFAULT_PROFILES, type ProfileConfig } from './registry.ts';
 
 // reuse the Codex CLI login, read only. Its access token works with pi-ai's
@@ -109,41 +108,6 @@ export class LayeredCredentialStore implements CredentialStore {
   private readonly ownCache = new Map<string, boolean>();
   private hasOwn(providerId: string): boolean {
     return this.ownCache.get(providerId) === true;
-  }
-
-  private vaultOwner(): VaultCredentialOwner {
-    const owner = this.own as CredentialStore & Partial<VaultCredentialOwner>;
-    if (
-      !owner.readOwnForVault ||
-      !owner.applyForVault ||
-      !owner.receiptForVault ||
-      !owner.fingerprintForVault
-    )
-      throw new Error('This credential store does not support recoverable vault operations.');
-    return owner as CredentialStore & VaultCredentialOwner;
-  }
-  readOwnForVault() {
-    return this.vaultOwner().readOwnForVault();
-  }
-  fingerprintForVault(value: unknown) {
-    return this.vaultOwner().fingerprintForVault(value);
-  }
-  receiptForVault(operationId: string) {
-    return this.vaultOwner().receiptForVault(operationId);
-  }
-  async applyForVault(input: Parameters<VaultCredentialOwner['applyForVault']>[0]) {
-    const owner = this.vaultOwner();
-    const previous = await owner.readOwnForVault();
-    if (
-      !previous[this.codexProvider] &&
-      input.credentials[this.codexProvider] &&
-      this.codex(this.codexProvider)
-    )
-      throw new Error('Borrowed Codex login cannot be replaced by vault import.');
-    const receipt = await owner.applyForVault(input);
-    for (const id of new Set([...Object.keys(previous), ...Object.keys(input.credentials)]))
-      this.ownCache.set(id, Boolean(input.credentials[id]));
-    return receipt;
   }
 
   /** Where a provider's credential comes from right now. */

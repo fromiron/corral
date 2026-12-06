@@ -25,7 +25,24 @@ export class SqliteRunStore implements RunStore {
     const hasRetention = !!db
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_turns'")
       .get();
+    const hasForkBranches = !!db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fork_branches'")
+      .get();
+    const hasPublicProof = !!db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_public_proofs'")
+      .get();
     this.sql = {
+      publicProof: hasPublicProof
+        ? db.prepare(
+            'SELECT proof_json AS proof FROM run_public_proofs WHERE run_id=? ORDER BY id DESC LIMIT 1',
+          )
+        : null,
+      forkBranch: hasForkBranches
+        ? db.prepare(
+            `SELECT 1 FROM fork_branches f JOIN work_sessions s ON s.id = f.session_id
+              WHERE f.origin_run_id = ? LIMIT 1`,
+          )
+        : null,
       getConversation: hasRetention
         ? db.prepare('SELECT turn_json FROM conversation_turns WHERE run_id=?')
         : null,
@@ -150,6 +167,11 @@ export class SqliteRunStore implements RunStore {
     );
   }
 
+  getPublicProof(runId: string) {
+    return (
+      (this.sql.publicProof?.get(runId) as { proof: string | null } | undefined)?.proof ?? null
+    );
+  }
   putArtifactText(runId: string, artifactVersionId: string, text: string) {
     this.sql.insertArtifact.run(runId, artifactVersionId, text);
   }
@@ -188,6 +210,10 @@ export class SqliteRunStore implements RunStore {
     if (!this.sql.insertConversation)
       throw new Error('conversation writes require the current database schema');
     this.sql.insertConversation.run(runId, JSON.stringify(turn));
+  }
+
+  hasForkBranch(runId: string): boolean {
+    return !!this.sql.forkBranch?.get(runId);
   }
 
   getConversationTurn(runId: string): StoredConversationTurn | null {

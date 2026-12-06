@@ -562,3 +562,56 @@ describe('artifacts across tasks', () => {
     );
   });
 });
+
+it('records what a delegating role called each task and keeps it out of the child input', async () => {
+  const refusals: string[] = [];
+  const { transport, started } = runtime({
+    collaborate: false,
+    script: async (input, host) => {
+      if (input.nodeId !== 'research') return null;
+      const refused = await host.invokeTool({
+        name: 'spawn_subagents',
+        args: { tasks: [{ targetNodeId: 'helper', brief: 'Read.', title: 7 }] },
+      });
+      if (!refused.ok) refusals.push(refused.error.code);
+      const spawned = await host.invokeTool({
+        name: 'spawn_subagents',
+        args: {
+          tasks: [
+            {
+              targetNodeId: 'helper',
+              brief: 'Read the notes.',
+              title: `  Summarise\n the   notes ${'가'.repeat(100)}`,
+            },
+            { targetNodeId: 'helper', brief: 'Check the dates.' },
+            { targetNodeId: 'helper', brief: 'List the names.', title: '   ' },
+          ],
+        },
+      });
+      if (!spawned.ok) throw new Error(spawned.error.message);
+      const waited = await host.invokeTool({
+        name: 'await_tasks',
+        args: { taskIds: spawned.result.taskIds },
+      });
+      if (!waited.ok) throw new Error(waited.error.message);
+      return null;
+    },
+  });
+  const { runId, events } = await run(transport);
+  const projection = await waitForProjection(transport, runId, settled);
+  const label = `Summarise the notes ${'가'.repeat(60)}`;
+  expect(refusals).toEqual(['SCHEMA_INVALID']);
+  expect(
+    events.flatMap((event) =>
+      event.type === 'task.created' && event.payload.nodeId === 'helper'
+        ? [event.payload.label]
+        : [],
+    ),
+  ).toEqual([label, undefined, undefined]);
+  expect(
+    byNode(projection, 'helper').map((execution) => projection.tasks[execution!.taskId]?.label),
+  ).toEqual([label, undefined, undefined]);
+  expect(JSON.stringify(started.filter((input) => input.nodeId === 'helper'))).not.toContain(
+    'Summarise',
+  );
+});

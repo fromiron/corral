@@ -30,7 +30,7 @@ test('sidebar reentry opens the conversation and search highlights its exact mes
   await page.reload();
   await page
     .getByRole('button', {
-      name: 'The agent cannot read or change files. Set up a Paddock.',
+      name: 'The agent cannot read or change files. Set up a worktree.',
       exact: true,
     })
     .click();
@@ -46,7 +46,7 @@ test('sidebar reentry opens the conversation and search highlights its exact mes
   await expect(page).toHaveURL(/[?&]panel=changes(?:&|$)/);
   await page
     .getByRole('button', {
-      name: 'The agent cannot read or change files. Set up a Paddock.',
+      name: 'The agent cannot read or change files. Set up a worktree.',
       exact: true,
     })
     .click();

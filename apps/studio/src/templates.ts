@@ -31,6 +31,7 @@ export const WORKSPACE_TEMPLATES: readonly WorkspaceTemplateId[] = [
   'bug-fix',
   'refactor',
   'performance',
+  'build-and-break',
   'adversarial-review',
   'tech-decision',
   'code-investigation',

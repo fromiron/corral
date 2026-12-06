@@ -112,6 +112,6 @@ it('a fixed library resolves to one recorded snapshot', async () => {
   ]);
   expect(snapshot.diagnostics).toEqual([]);
   expect(snapshot.snapshotHash).toBe(
-    'c4da36fd2d51574ff32a6afb4b90273c4278cf4b6aaa7c4f200a8364f5f75e2e',
+    'fb2eb1244f76373c1e1a8e6c8f91b2f336e81aee6f8c0d7b59796b342c955057',
   );
 });

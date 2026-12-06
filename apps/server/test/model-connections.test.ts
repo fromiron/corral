@@ -1007,7 +1007,7 @@ describe('endpoint models over HTTP', () => {
     expect(context.responses.join('\n')).not.toContain('fixture-router-key');
   });
 
-  it('saving the reasoning judgment settings while the models are fetched keeps the fetched list', async () => {
+  it('saving another setting while the models are fetched keeps the fetched list', async () => {
     let release!: () => void;
     const released = new Promise<void>((resolve) => {
       release = resolve;
@@ -1034,10 +1034,10 @@ describe('endpoint models over HTTP', () => {
       body: JSON.stringify({ key: 'fixture-router-key' }),
     });
     await arrived;
-    const { revision } = (await context.json('/effort-routing')).body;
-    const saved = await context.json('/effort-routing', {
+    const { revision } = (await context.json('/model-config')).body;
+    const saved = await context.json('/model-config', {
       method: 'PUT',
-      body: JSON.stringify({ settings: { mode: 'off' }, revision }),
+      body: JSON.stringify({ revision, modelProfiles: [], modelProviders: [ROUTER] }),
     });
     expect(saved.status).toBe(200);
     expect(saved.body.revision).not.toBe(revision);

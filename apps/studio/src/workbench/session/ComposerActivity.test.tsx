@@ -8,6 +8,8 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
+import { CenteredEmptyContext } from '../centeredEmpty.ts';
+import { forgetRunView, RunTabShownContext, showRunView } from '../shownRunView.ts';
 import { type ContextCall, presentContext } from '../widgets/selectors.ts';
 import type { ChatWidgetModel } from '../widgets/useChatWidgets.tsx';
 import { ChangesTabShownContext, ComposerActivity } from './ComposerActivity.tsx';
@@ -202,7 +204,13 @@ async function mount(
     targets = [],
     floating = false,
     changesShown = false,
+    centeredEmpty = false,
+    besideRun = null,
   }: {
+    /** The run whose tab the session panel shows beside the conversation. */
+    besideRun?: string | null;
+    /** Nothing was sent: the composer stands under the centered title. */
+    centeredEmpty?: boolean;
     /** The composer floats over the timeline's bottom edge. */
     floating?: boolean;
     /** The session panel shows its changes tab (features/composer-flow.md 활동 바, rule 4). */
@@ -241,43 +249,47 @@ async function mount(
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <SessionConnectionContext.Provider value={{ lost: connectionLost, retry }}>
-            <PendingTrayContext.Provider value={{ store: tray, respond }}>
-              <div data-chat-view>
-                <div data-testid="chat-timeline">
-                  {/* The run row's head, when the conversation shows it. */}
-                  {rowShown ? (
-                    <div data-chat-item>
-                      <span data-chat-part="head">
-                        <span data-presence-label={`run:${initial.runId}`}>run row</span>
-                      </span>
+            <CenteredEmptyContext.Provider value={centeredEmpty}>
+              <PendingTrayContext.Provider value={{ store: tray, respond }}>
+                <div data-chat-view>
+                  <div data-testid="chat-timeline">
+                    {/* The run row's head, when the conversation shows it. */}
+                    {rowShown ? (
+                      <div data-chat-item>
+                        <span data-chat-part="head">
+                          <span data-presence-label={`run:${initial.runId}`}>run row</span>
+                        </span>
+                      </div>
+                    ) : null}
+                    {conversation}
+                  </div>
+                  <div
+                    data-testid="chat-composer"
+                    {...(floating ? { 'data-composer-surface': 'floating' } : {})}
+                  >
+                    <ChangesTabShownContext.Provider value={changesShown}>
+                      <RunTabShownContext.Provider value={besideRun}>
+                        <ComposerActivity
+                          sessionId="session_plan"
+                          ownActive={active}
+                          target={target}
+                          targets={targets as never}
+                          onJoin={onJoin}
+                          onStop={onStop}
+                          onPause={onPause}
+                          onResume={onResume}
+                          {...(onViewRun ? { onViewRun } : {})}
+                          {...(revealRun ? { revealRun } : {})}
+                        />
+                      </RunTabShownContext.Provider>
+                    </ChangesTabShownContext.Provider>
+                    <div data-testid="input-surface">
+                      <textarea aria-label="Request" />
                     </div>
-                  ) : null}
-                  {conversation}
-                </div>
-                <div
-                  data-testid="chat-composer"
-                  {...(floating ? { 'data-composer-surface': 'floating' } : {})}
-                >
-                  <ChangesTabShownContext.Provider value={changesShown}>
-                    <ComposerActivity
-                      sessionId="session_plan"
-                      ownActive={active}
-                      target={target}
-                      targets={targets as never}
-                      onJoin={onJoin}
-                      onStop={onStop}
-                      onPause={onPause}
-                      onResume={onResume}
-                      {...(onViewRun ? { onViewRun } : {})}
-                      {...(revealRun ? { revealRun } : {})}
-                    />
-                  </ChangesTabShownContext.Provider>
-                  <div data-testid="input-surface">
-                    <textarea aria-label="Request" />
                   </div>
                 </div>
-              </div>
-            </PendingTrayContext.Provider>
+              </PendingTrayContext.Provider>
+            </CenteredEmptyContext.Provider>
           </SessionConnectionContext.Provider>
         </IntlProvider>,
       ),
@@ -697,6 +709,24 @@ it("says a live run's tool as the work log names it, and its state only off scre
   expect(controls?.textContent).toContain(messages.Activity.stop);
 });
 
+it("leaves a role's state to the run's work flow while that is shown beside the conversation", async () => {
+  fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection(), events: [] });
+  const away = await mount(model({ live: true }, { runStatus: 'running' }), { ownActive: ownRun });
+  expect(visibleText(away.line())).toContain(messages.Presence.state.working);
+  showRunView('run_plan', 'flow');
+  cleanup.push(() => forgetRunView('run_plan'));
+  const beside = await mount(model({ live: true }, { runStatus: 'running' }), {
+    ownActive: ownRun,
+    besideRun: 'run_plan',
+  });
+  // The role's card beside says its state: the line speaks of the run, not of the role again,
+  // and the panel's row does not write the state.
+  expect(beside.bar()?.querySelector('[data-presence-label^="execution:"]')).toBeNull();
+  expect(away.bar()?.querySelector('[data-presence-label^="execution:"]')).not.toBeNull();
+  await act(async () => beside.toggle()?.click());
+  expect(visibleText(beside.panel())).not.toContain(messages.Presence.state.working);
+});
+
 it('says nothing of a bare tool name, or of a call whose approval card tells it', async () => {
   // No target: a tool name alone is not an activity, and the line keeps no orphan dot.
   fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
@@ -952,6 +982,25 @@ it('keeps its one line with no run, saying nothing', async () => {
   expect(visibleText(view.line())).toBe('');
   expect(view.toggle()).toBeNull();
   expect(view.line()?.textContent).not.toContain('Overview');
+});
+
+it('takes no line under the centered title while it says nothing, and stands when it speaks', async () => {
+  const quiet = await mount(model({ runId: null } as Partial<ChatWidgetModel>), {
+    centeredEmpty: true,
+  });
+  expect(quiet.bar()?.dataset.line).toBe('none');
+  expect(quiet.line()?.classList.contains('h-8')).toBe(false);
+  expect(quiet.line()?.classList.contains('h-2')).toBe(true);
+  // The handles a walk waits on stay.
+  expect(quiet.bar()?.dataset.run).toBe('none');
+  expect(quiet.container.querySelector('[data-activity-bar]')).not.toBeNull();
+  const lost = await mount(model({ runId: null } as Partial<ChatWidgetModel>), {
+    centeredEmpty: true,
+    lost: true,
+  });
+  expect(lost.bar()?.dataset.line).toBe('disconnected');
+  expect(lost.line()?.classList.contains('h-8')).toBe(true);
+  expect(visibleText(lost.line())).toContain(messages.Activity.connectionLost);
 });
 
 /** A running run whose executions are given by id: node and status, in run order. */

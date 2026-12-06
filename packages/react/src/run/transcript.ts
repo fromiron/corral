@@ -6,7 +6,7 @@ import {
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import { canReadArtifactBody, type ReasoningSettledView, type RunProjection } from '@corral/core';
+import { canReadArtifactBody, type RunProjection } from '@corral/core';
 import type { StreamText } from './session.ts';
 
 // One execution's conversation, in commit order (roadmap UX-A3). Built only from committed
@@ -36,7 +36,6 @@ export type TranscriptEntry =
       kind: 'request';
       reasoning?: ReasoningResolution;
       reasoningWire?: ReasoningWire;
-      reasoningSettled?: ReasoningSettledView;
       seq: number;
       modelCallId: string;
       no: number;
@@ -70,6 +69,12 @@ export type TranscriptEntry =
       args: Record<string, unknown>;
       /** It passed without asking on an earlier approval of this run for the same call. */
       allowedForRun?: true;
+      modeAuthorization?: {
+        mode: 'accept_checks';
+        fingerprint: string;
+        targetLease: string;
+        configRevision?: number | undefined;
+      };
       intent?: string;
     }
   | {
@@ -148,14 +153,12 @@ export function buildTranscript(
       case 'model.request_prepared': {
         if (event.payload.executionId !== executionId) break;
         const call = event.payload.modelCallId;
-        const settled = projection.modelCalls[call]?.reasoningSettled;
         entries.push({
           kind: 'request',
           ...(event.payload.reasoning ? { reasoning: event.payload.reasoning } : {}),
           ...(projection.modelCalls[call]?.reasoningWire
             ? { reasoningWire: projection.modelCalls[call]!.reasoningWire! }
             : {}),
-          ...(settled ? { reasoningSettled: settled } : {}),
           seq: event.runSeq,
           modelCallId: call,
           no: ++requests,
@@ -275,7 +278,10 @@ function updateTool(tool: ToolEntry, event: ToolUpdate): void {
       tool.status = 'allowed';
       return;
     case 'tool.authorized':
-      tool.allowedForRun = true;
+      if ('mode' in event.payload) {
+        const { mode, fingerprint, targetLease, configRevision } = event.payload;
+        tool.modeAuthorization = { mode, fingerprint, targetLease, configRevision };
+      } else tool.allowedForRun = true;
       return;
     case 'tool.blocked':
       tool.status = 'blocked';

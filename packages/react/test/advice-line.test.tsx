@@ -358,6 +358,55 @@ describe('the line', () => {
     expect(line.querySelectorAll('bdi')[1]?.className).toContain('truncate');
   });
 
+  it('names the criterion an advice named: its number on the line, its text over the words; nothing for an advice that named none', () => {
+    const criteria = new Map([
+      [
+        'crit_1',
+        { criteriaVersionId: 'crit_1', lines: ['Cites sources.', 'One page.'], numbered: true },
+      ],
+    ]);
+    const named = (criterionId: string) => ({
+      ...item('No source for the claim.', 'concern'),
+      criterion: { criterionId, criteriaVersionId: 'crit_1' },
+    });
+    const view = (entry: ReturnType<typeof item>, open = true) =>
+      wrap(
+        <>
+          <AdviceSummary
+            name="Reviewer"
+            items={[entry]}
+            open={open}
+            controls="w"
+            onToggle={() => {}}
+            criteria={criteria}
+          />
+          <AdviceText id="w" open items={[entry]} nameOf={() => ''} criteria={criteria} />
+        </>,
+      );
+    const { rerender } = render(view(named('c2'), false));
+    expect(document.querySelector('[data-advice-line]')?.textContent).toBe(
+      'Reviewer·Concern·Criterion 2·No source for the claim.',
+    );
+    rerender(view(named('c2')));
+    expect(document.querySelector('[data-advice-line]')?.textContent).toBe('Reviewer·Concern');
+    expect(document.querySelector('[data-advice-text]')?.textContent).toBe(
+      'Criterion 2 · One page.No source for the claim.',
+    );
+    rerender(view(named('c9')));
+    expect(document.querySelector('[data-advice-line]')?.textContent).toBe('Reviewer·Concern');
+    expect(document.querySelector('[data-advice-text]')?.textContent).toBe(
+      'No such criterion (c9)No source for the claim.',
+    );
+    rerender(view(named('general')));
+    expect(document.querySelector('[data-advice-text]')?.textContent).toBe(
+      'No such criterion (general)No source for the claim.',
+    );
+    rerender(view(item('No source for the claim.', 'concern')));
+    expect(document.querySelector('[data-advice-text]')?.textContent).toBe(
+      'No source for the claim.',
+    );
+  });
+
   it('names several advice by their gravest severity and how many there are', () => {
     render(
       wrap(

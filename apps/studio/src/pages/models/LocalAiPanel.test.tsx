@@ -117,7 +117,7 @@ it('cancels back to not installed, and shows a failure with the install button a
   expect(button(failed, 'Install')).toBeDefined();
 });
 
-it('confirms the size freed before removing the meeting model and leaves the judge model alone', async () => {
+it('confirms the size freed before removing the meeting model', async () => {
   const localAi = vi.fn().mockResolvedValue(view({ state: 'idle' }));
   const removeLocalAi = vi.fn().mockResolvedValue(view({ state: 'missing' }));
   fixture.services = {
@@ -126,9 +126,7 @@ it('confirms the size freed before removing the meeting model and leaves the jud
   const container = await render();
   await act(async () => button(container, 'Remove')?.click());
   expect(removeLocalAi).not.toHaveBeenCalled();
-  expect(document.body.textContent).toContain(
-    'Frees about 198 MB on this computer. The judge model stays.',
-  );
+  expect(document.body.textContent).toContain('Frees about 198 MB on this computer.');
   const confirm = [...document.querySelectorAll('button')].filter(
     (node) => node.textContent === 'Remove',
   );

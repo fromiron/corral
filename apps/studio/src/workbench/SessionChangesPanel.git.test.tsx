@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { SessionChangesPanel } from './SessionChangesPanel.tsx';
 
 // The changes tab's Git view with the real Git panel (workbench.md 읽기 전용 Git 관찰, and a
-// changes screen without a Paddock showing its title and one next action).
+// changes screen without a worktree showing its title and one next action).
 
 Element.prototype.getAnimations ??= () => [];
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
@@ -34,6 +34,7 @@ vi.mock('./CheckpointPanel.tsx', () => ({ CheckpointPanel: () => null }));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
   ReviewContent: () => null,
   Checks: () => null,
+  ProofBriefPanel: () => null,
 }));
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -58,7 +59,7 @@ const project: GitStatus = {
   entries: [],
 };
 
-it('without a copy, says so once, shows the project’s Git first, and still offers Paddock', async () => {
+it('without a copy, says so once, shows the project’s Git first, and still offers worktree', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -107,7 +108,7 @@ it('without a copy, says so once, shows the project’s Git first, and still off
   expect(gitStatus.mock.calls.map((call) => call[0])).toEqual([{ kind: 'project', id: 'project' }]);
   expect(text()).toContain('Git.unborn');
 
-  // The source picker stays: Paddock is one choice away, and nothing of it is read without a copy.
+  // The source picker stays: worktree is one choice away, and nothing of it is read without a copy.
   const picker = container.querySelector<HTMLButtonElement>('[role=combobox]');
   expect(picker).not.toBeNull();
   await act(async () => picker?.click());

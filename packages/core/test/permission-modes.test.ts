@@ -102,3 +102,53 @@ describe('permission presets (ABS-02)', () => {
     expect(toolPermission(undefined, { name: 'write_file', args: {} }, undefined)).toBe('allow');
   });
 });
+
+it('accept_checks only delegates registered checks and previews to their owned brokers', () => {
+  expect(
+    toolPermission(undefined, { name: 'preview_file', args: {} }, undefined, 'accept_checks'),
+  ).toBe('ask');
+  expect(
+    toolPermission(
+      undefined,
+      { name: 'update_plan', args: {} },
+      undefined,
+      'accept_checks',
+      {
+        name: 'update_plan',
+        schemaHash: 'a'.repeat(64),
+        source: 'corral',
+        exposure: 'direct',
+        sideEffect: 'unknown',
+      },
+      'owned_worktree',
+    ),
+  ).toBe('ask');
+  for (const name of ['write_file', 'run_check', 'preview_app', 'preview_action']) {
+    const call = { name, args: {} };
+    expect(
+      toolPermission(undefined, call, undefined, 'accept_checks', undefined, 'owned_worktree'),
+    ).toBe('allow');
+    expect(toolPermission(undefined, call, undefined, 'accept_checks')).toBe('ask');
+    for (const action of ['ask', 'deny'] as const)
+      expect(
+        toolPermission(
+          [{ default: action, rules: [] }],
+          call,
+          undefined,
+          'accept_checks',
+          undefined,
+          'owned_worktree',
+        ),
+      ).toBe(action);
+  }
+  expect(
+    toolPermission(
+      undefined,
+      { name: 'run_command', args: { mode: 'service', command: 'node server.js' } },
+      undefined,
+      'accept_checks',
+      undefined,
+      'owned_worktree',
+    ),
+  ).toBe('ask');
+});

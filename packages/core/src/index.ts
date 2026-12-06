@@ -35,18 +35,8 @@ export {
   ToolRefusal,
   ToolTerminationUnconfirmed,
 } from './coordinator.ts';
-export { definitionHash } from './definition-hash.ts';
+export { definitionHash, sha256Hex } from './definition-hash.ts';
 export * from './directive-carry.ts';
-export { SERIALIZER_VERSION } from './effort-routing/frame.ts';
-export {
-  type EffortRoutingDeps,
-  effortQuestion,
-  FRAME_LIMITS,
-  QUESTION_VERSION,
-  ROUTING_OFF,
-  routingRevision,
-} from './effort-routing/index.ts';
-export { sha256Hex } from './effort-routing/question.ts';
 export * from './evaluation.ts';
 export * from './fork.ts';
 export * from './fuzzy.ts';
@@ -72,13 +62,21 @@ export {
   type MeetingServiceDeps,
   meetingAnswerDefinition,
 } from './meeting.ts';
+export { meetingBoardDraft, meetingNoteLine } from './meeting-board.ts';
+export { revisedMeetingCriteria } from './meeting-criteria.ts';
 export {
   activeMeetingDecision,
   type MeetingDecisionResult,
   MeetingDecisionsService,
   type MeetingDecisionsServiceDeps,
+  meetingDecisionCriteria,
   recordMeetingMinutes,
 } from './meeting-decisions.ts';
+export {
+  type MeetingNotesRequest,
+  readLiveNotes,
+  SECRETARY_LIVE_NOTES_INSTRUCTIONS,
+} from './meeting-live-notes.ts';
 export {
   DEFAULT_MEETING_POLICY,
   fallbackSpeaker,
@@ -88,6 +86,7 @@ export {
 } from './meeting-policy.ts';
 export * from './model-label.ts';
 export type { PartialOutput, RuntimeSnapshot } from './partial-output.ts';
+export * from './plan-compiler.ts';
 export * from './profile-context.ts';
 export * from './projection.ts';
 export * from './pull-request-watch.ts';

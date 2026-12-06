@@ -85,15 +85,15 @@ async function startSession(page: Page, team?: string) {
   if (team) {
     // A team is chosen in the new conversation's details before it starts.
     const details = await openConversationDetails(page);
-    await details.getByRole('combobox', { name: 'Corral', exact: true }).click();
+    await details.getByRole('combobox', { name: 'Crew', exact: true }).click();
     await page.getByRole('option', { name: team, exact: true }).click();
     await details.getByRole('button', { name: 'Start chat', exact: true }).click();
   } else await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const sessionId = new URL(page.url()).pathname.split('/')[2] as string;
   await openPanelTab(page, 'Changes');
-  const copy = page.getByRole('region', { name: 'Paddock' });
-  await copy.getByRole('button', { name: /Make a Paddock from/ }).click();
+  const copy = page.getByRole('region', { name: 'Worktree' });
+  await copy.getByRole('button', { name: /Make a worktree from/ }).click();
   await expect(copy.getByRole('link', { name: 'Review changes' })).toBeVisible();
   return { sessionId, url: page.url().split('?')[0] as string };
 }
@@ -191,12 +191,9 @@ test('without a model: edit, task, preview, check, review, stage, commit and pus
   const preview = await api('/previews', { operationId: serve?.operationId, port });
   expect(preview.status()).toBe(201);
   const lease = (await preview.json()) as { leaseId: string };
-  const delegation = (await (await api(`/previews/${lease.leaseId}/delegations`)).json()) as {
-    target: { url: string; headers: Record<string, string> };
-  };
-  const served = await page.request.get(delegation.target.url, {
-    headers: delegation.target.headers,
-  });
+  const target = await corral.server.desktopPreviewTarget(sessionId, lease.leaseId);
+  if (!target) throw new Error('The ready preview has no desktop target.');
+  const served = await page.request.get(target.url, { headers: target.headers });
   expect(await served.text()).toContain('hello from alpha');
   await tasks.getByRole('button', { name: 'Stop serve', exact: true }).click();
   await expect(tasks.getByRole('button', { name: 'Run serve', exact: true })).toBeVisible();

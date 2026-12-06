@@ -723,6 +723,7 @@ export class ModelRegistry implements ModelResolver {
       content: string;
       operationId: string;
       profileId: string | null;
+      exactProfile?: boolean;
     },
     signal?: AbortSignal,
   ): Promise<
@@ -740,7 +741,7 @@ export class ModelRegistry implements ModelResolver {
     const views = this.profilesView();
     const profile =
       views.find((view) => view.profileId === request.profileId && runnable(view)) ??
-      views.find(runnable);
+      (request.exactProfile ? undefined : views.find(runnable));
     const resolution = profile ? this.resolve(profile.profileId, 'live') : null;
     if (!resolution?.ok || !resolution.snapshot.provider || !resolution.snapshot.modelId) {
       return {

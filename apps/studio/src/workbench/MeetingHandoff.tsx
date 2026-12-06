@@ -7,10 +7,15 @@ import {
   RunStatus,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import { activeMeetingDecision, type CorralSummary, type WorkSession } from '@corral/core';
-import { Button, fontWeights, Input, Select } from '@corral/react/components';
+import {
+  activeMeetingDecision,
+  type CorralSummary,
+  meetingDecisionCriteria,
+  type WorkSession,
+} from '@corral/core';
+import { Button, fontWeights, Input, Select, Switch } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
@@ -21,6 +26,9 @@ import {
   autoReasoningUnsupported,
   sessionRunMode,
 } from './autoChoice.ts';
+import { PermissionModePicker } from './PermissionModePicker.tsx';
+import { PlanOptionsPanel, type PlanState } from './plan/PlanOptionsPanel.tsx';
+import { CRITERIA_MAX } from './plan/planOptions.ts';
 import { watchRefresh } from './refresh.ts';
 import { reveal } from './reviewNavigation.ts';
 import { readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
@@ -71,17 +79,24 @@ export function MeetingHandoff({
   session,
   decision,
   onChange,
+  lead = false,
+  beside,
 }: {
   session: WorkSession;
   decision: NonNullable<MeetingView['decisions']>[number];
   onChange(): Promise<void>;
+  lead?: boolean;
+  beside?: ReactNode;
 }) {
   const t = useTranslations('MeetingsHandoff');
+  const tc = useTranslations('Composer');
+  const tplan = useTranslations('PlanPanel');
   const services = useServices();
   const api = services.meetingHandoffs;
   const profiles = useModelProfiles();
   const key = pendingKey(session.sessionId, decision.versionId);
   const [pending, setPending] = useState(() => loadPending(key));
+  const [permissionMode, setPermissionMode] = useState(pending?.permissionMode);
   const [open, setOpen] = useState(!!pending);
   const [targets, setTargets] = useState<WorkSession[]>([]);
   const format = useFormatter();
@@ -104,9 +119,27 @@ export function MeetingHandoff({
   const choice = autoChoiceFor(savedChoice, profiles);
   const mode = sessionRunMode(services.mode, services.live);
   const [modelMenu, setModelMenu] = useState(false);
+  const [outrider, setOutrider] = useState<{ modelProfile: string } | null>(
+    pending?.execution.kind === 'auto' ? (pending.execution.advisor ?? null) : null,
+  );
+  const [outriderMenu, setOutriderMenu] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState<MeetingHandoffReceipt | null>(null);
+  const [planShown, setPlanShown] = useState(Boolean(pending?.planOptions));
+  const [scenarios, setScenarios] = useState<{ id: string; name: string }[]>([]);
+  const criteria = useMemo(() => meetingDecisionCriteria(decision), [decision]);
+  const planSource = useMemo(
+    () => ({
+      corralId: `plan_${decision.versionId}`,
+      name: decision.content.goal.slice(0, 80),
+      brief: decision.content.goal,
+      criteria,
+    }),
+    [decision, criteria],
+  );
+  const planForced = criteria.length > CRITERIA_MAX;
+  const planned = execution === 'auto' && (planShown || planForced);
   // Opened from its button, the form comes into view with focus on its first field. A handoff
   // reopened from a saved command takes no focus.
   const form = useRef<HTMLDivElement>(null);
@@ -137,10 +170,21 @@ export function MeetingHandoff({
   );
   const autoBlocked =
     execution === 'auto' &&
-    (autoNotReady(choice, profiles, mode) || autoReasoningUnsupported(choice, profiles, mode));
+    (autoNotReady(choice, profiles, mode) ||
+      autoReasoningUnsupported(choice, profiles, mode) ||
+      (outrider !== null && autoNotReady(outrider, profiles, mode)));
   useEffect(() => {
     if (!open || !api) return;
     let active = true;
+    void services.harnesses?.projectTools(session.projectId).then(
+      (config) => {
+        if (active)
+          setScenarios(
+            (config?.visualScenarios ?? []).map((s) => ({ id: s.scenarioId, name: s.name })),
+          );
+      },
+      () => {},
+    );
     void Promise.all([
       services.repository.listSessions(session.projectId),
       services.repository.list(),
@@ -162,7 +206,7 @@ export function MeetingHandoff({
     return () => {
       active = false;
     };
-  }, [api, open, services.repository, session.projectId]);
+  }, [api, open, services.repository, services.harnesses, session.projectId]);
   const savePending = (request: MeetingHandoffRequest | null) => {
     setPending(request);
     try {
@@ -178,7 +222,7 @@ export function MeetingHandoff({
     window.dispatchEvent(new Event(changed));
     await onChange();
   };
-  const send = async (action: 'draft' | 'start') => {
+  const send = async (action: 'draft' | 'start', plan: PlanState | null = null) => {
     if (!api || busy) return;
     const request: MeetingHandoffRequest = pending ?? {
       commandId: newCommandId(),
@@ -189,8 +233,12 @@ export function MeetingHandoff({
           : { kind: 'existing', sessionId: target },
       action,
       execution:
-        execution === 'auto' ? { kind: 'auto', choice } : { kind: 'corral', corralId: execution },
+        execution === 'auto'
+          ? { kind: 'auto', choice, ...(outrider ? { advisor: outrider } : {}) }
+          : { kind: 'corral', corralId: execution },
+      ...(plan && execution === 'auto' ? { planOptions: plan.options } : {}),
       mode,
+      ...(permissionMode ? { permissionMode } : {}),
       targetHasDraft: target !== 'new' && hasUnsentInput(target),
     };
     setBusy(true);
@@ -235,11 +283,83 @@ export function MeetingHandoff({
     }
   };
   if (!api) return <p className="text-muted-foreground">{t('serverRequired')}</p>;
+  const permissionPicker = (
+    <PermissionModePicker
+      variant="field"
+      projectId={session.projectId}
+      harnesses={services.harnesses}
+      value={permissionMode}
+      onChange={setPermissionMode}
+      disabled={busy || !!pending}
+    />
+  );
+  const blocked = (plan: PlanState | null) =>
+    busy ||
+    !loaded ||
+    (target === 'new' && !title.trim()) ||
+    autoBlocked ||
+    (plan !== null && !plan.launchable);
+  const footer = (plan: PlanState | null) => (
+    <>
+      <p className="text-muted-foreground">{t('draftHint')}</p>
+      {autoBlocked ? (
+        <p className="text-warning" role="status">
+          {t('modelUnavailable')}
+        </p>
+      ) : null}
+      {pending ? (
+        <div>
+          <p role="status">{t('pending')}</p>
+          <Button variant="tertiary" disabled={busy} onClick={() => void send(pending.action)}>
+            {t('retry')}
+          </Button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="tertiary"
+            disabled={blocked(plan)}
+            onClick={() => void send('draft', plan)}
+          >
+            {t('draft')}
+          </Button>
+          <Button disabled={blocked(plan)} onClick={() => void send('start', plan)}>
+            {t('start')}
+          </Button>
+        </div>
+      )}
+      {error ? (
+        <p className="text-danger wrap-anywhere" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {receipt ? (
+        <p role="status">
+          {t(`state.${receipt.state}`)}{' '}
+          {receipt.targetDeleted ? (
+            <span>
+              {t('deletedSession', {
+                title: receipt.targetTitle || t('untitledSession'),
+              })}
+            </span>
+          ) : (
+            <Link
+              to="/sessions/$sessionId"
+              params={{ sessionId: receipt.targetSessionId }}
+              className="underline"
+            >
+              {t('targetLink')}
+            </Link>
+          )}
+        </p>
+      ) : null}
+    </>
+  );
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Button
-          variant="tertiary"
+          variant={lead && !open ? 'primary' : 'tertiary'}
           ref={toggle}
           onClick={() => {
             bringForm.current = !open;
@@ -251,6 +371,7 @@ export function MeetingHandoff({
         >
           {t('open')}
         </Button>
+        {beside}
       </div>
       {open ? (
         <div ref={form} className="flex min-w-0 flex-col gap-3">
@@ -303,62 +424,68 @@ export function MeetingHandoff({
                 onChange={setChoice}
               />
             ) : null}
-          </fieldset>
-          <p className="text-muted-foreground">{t('draftHint')}</p>
-          {autoBlocked ? (
-            <p className="text-warning" role="status">
-              {t('modelUnavailable')}
-            </p>
-          ) : null}
-          {pending ? (
-            <div>
-              <p role="status">{t('pending')}</p>
-              <Button variant="tertiary" disabled={busy} onClick={() => void send(pending.action)}>
-                {t('retry')}
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="tertiary"
-                disabled={busy || !loaded || (target === 'new' && !title.trim()) || autoBlocked}
-                onClick={() => void send('draft')}
+            {execution === 'auto' && !planned ? (
+              <div
+                data-slot="handoff-outrider"
+                className="flex min-w-0 flex-wrap items-center gap-2"
               >
-                {t('draft')}
-              </Button>
-              <Button
-                disabled={busy || !loaded || (target === 'new' && !title.trim()) || autoBlocked}
-                onClick={() => void send('start')}
-              >
-                {t('start')}
-              </Button>
-            </div>
-          )}
-          {error ? (
-            <p className="text-danger wrap-anywhere" role="alert">
-              {error}
-            </p>
-          ) : null}
-          {receipt ? (
-            <p role="status">
-              {t(`state.${receipt.state}`)}{' '}
-              {receipt.targetDeleted ? (
-                <span>
-                  {t('deletedSession', {
-                    title: receipt.targetTitle || t('untitledSession'),
-                  })}
-                </span>
-              ) : (
-                <Link
-                  to="/sessions/$sessionId"
-                  params={{ sessionId: receipt.targetSessionId }}
-                  className="underline"
+                <Switch
+                  label={tc('advisor.name')}
+                  checked={outrider !== null}
+                  disabled={busy || !!pending}
+                  onToggle={() =>
+                    setOutrider(outrider ? null : { modelProfile: choice.modelProfile })
+                  }
+                />
+                {outrider ? (
+                  <AutoModelMenu
+                    value={outrider}
+                    profiles={menuProfiles}
+                    showReasoning={false}
+                    missingName={tc('advisor.unavailable')}
+                    disabled={busy || !!pending}
+                    open={outriderMenu}
+                    onOpenChange={setOutriderMenu}
+                    onChange={(next) => setOutrider({ modelProfile: next.modelProfile })}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            {execution === 'auto' && !planForced ? (
+              <div>
+                <Button
+                  variant="tertiary"
+                  aria-expanded={planned}
+                  disabled={busy || !!pending}
+                  onClick={() => setPlanShown(!planShown)}
                 >
-                  {t('targetLink')}
-                </Link>
-              )}
-            </p>
-          ) : null}
+                  {tplan('heading')}
+                </Button>
+              </div>
+            ) : null}
+          </fieldset>
+          {planned ? (
+            <PlanOptionsPanel
+              source={planSource}
+              initial={pending?.planOptions}
+              models={menuProfiles.map((profile) => ({
+                id: profile.profileId,
+                name: profile.label,
+                description: '',
+              }))}
+              scenarios={scenarios}
+              disabled={busy || !!pending}
+              permission={permissionPicker}
+              titled
+            >
+              {(plan) => footer(plan)}
+            </PlanOptionsPanel>
+          ) : (
+            <>
+              {permissionPicker}
+              {footer(null)}
+            </>
+          )}
         </div>
       ) : null}
     </div>

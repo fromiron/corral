@@ -446,7 +446,7 @@ export function ModelProfilesEditor({
           // Something else was saved since this draft began: read what is there now.
           const latest = await models.config();
           if (!same(latest.modelProfiles, base.modelProfiles)) throw new ProfilesMoved(latest);
-          // Only the revision moved (effort routing, an endpoint): the edits go onto it.
+          // Only the revision moved (an endpoint, say): the edits go onto it.
           try {
             return await send(latest);
           } catch (again) {

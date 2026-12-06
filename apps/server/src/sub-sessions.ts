@@ -1,8 +1,20 @@
 import { createHash } from 'node:crypto';
-import { type Clock, canonicalJson, type SubSessionRequest } from '@corral/contracts';
-import { planSessionCreate } from '@corral/core';
+import {
+  type Clock,
+  canonicalJson,
+  type MeetingHandoffOrigin,
+  type SubSessionRequest,
+} from '@corral/contracts';
+import { type CorralRepository, planSessionCreate } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { WorkspaceError, type WorkspaceService } from './files/service.ts';
+
+interface ForkOrigin {
+  runId: string;
+  files: { head: string; tree: string } | null;
+  start: string;
+  paddock?: 'as_parent';
+}
 
 interface Parent {
   title: string;
@@ -17,9 +29,10 @@ export async function openSubSession(
   files: WorkspaceService,
   parentId: string,
   request: SubSessionRequest,
+  fork?: ForkOrigin,
 ): Promise<{ sessionId: string; created: boolean }> {
   const requestHash = createHash('sha256')
-    .update(canonicalJson({ parentId, ...request }))
+    .update(canonicalJson({ parentId, ...request, ...(fork ? { fork } : {}) }))
     .digest('hex');
   const prior = db
     .prepare('SELECT request_hash, session_id FROM sub_session_commands WHERE command_id=?')
@@ -36,14 +49,19 @@ export async function openSubSession(
     )
     .get(parentId) as Parent | undefined;
   if (!parent) throw new WorkspaceError('TARGET_NOT_FOUND', 'the parent session is unavailable');
-  if (!prior) {
+  const bare = fork?.paddock === 'as_parent' && !fork.files && !files.worktreeView(parentId);
+  if (prior && bare) return { sessionId: prior.session_id, created: false };
+  if (!prior && !bare) {
     const copy = files.worktreeView(parentId);
     if (!copy) throw new WorkspaceError('CAPABILITY_DENIED', 'the parent session has no Paddock');
     if (copy.missing)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'the parent working copy is missing');
   }
-  const sessionId = prior?.session_id ?? insert(db, clock, parentId, parent, request, requestHash);
-  await files.branchFromCopy(parentId, sessionId, parent.title);
+  const sessionId =
+    prior?.session_id ?? insert(db, clock, parentId, parent, request, requestHash, fork);
+  if (bare) return { sessionId, created: true };
+  if (fork) await files.branchFromCopy(parentId, sessionId, request.title, fork.files ?? undefined);
+  else await files.branchFromCopy(parentId, sessionId, parent.title);
   return { sessionId, created: !prior };
 }
 
@@ -54,6 +72,7 @@ function insert(
   parent: Parent,
   request: SubSessionRequest,
   requestHash: string,
+  fork?: ForkOrigin,
 ): string {
   const id = `session_sub_${createHash('sha256').update(request.commandId).digest('hex').slice(0, 32)}`;
   const created = planSessionCreate(
@@ -61,7 +80,7 @@ function insert(
       projectId: parent.project_id,
       title: request.title,
       corralId: parent.corral_id,
-      autoTitle: true,
+      autoTitle: !fork,
     },
     { now: clock.nowIso(), sessionId: id },
   );
@@ -71,7 +90,7 @@ function insert(
     db.prepare(
       `INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision,
          created_at, updated_at, archived_at, entries_json, auto_json, auto_title, parent_session_id)
-       VALUES (?, ?, ?, ?, '', 0, 1, ?, ?, NULL, '[]', ?, 1, ?)`,
+       VALUES (?, ?, ?, ?, '', 0, 1, ?, ?, NULL, '[]', ?, ?, ?)`,
     ).run(
       id,
       session.projectId,
@@ -80,6 +99,7 @@ function insert(
       session.createdAt,
       session.updatedAt,
       parent.auto_json,
+      Number(session.autoTitle),
       parentId,
     );
     db.prepare('INSERT INTO sub_session_commands VALUES (?, ?, ?, ?, ?)').run(
@@ -89,6 +109,30 @@ function insert(
       id,
       session.createdAt,
     );
+    if (fork)
+      db.prepare('INSERT INTO fork_branches VALUES (?, ?, ?)').run(
+        fork.runId,
+        id,
+        session.createdAt,
+      );
   })();
   return id;
+}
+
+export function recordBranchRequest(
+  repository: CorralRepository,
+  sessionId: string,
+  runId: string,
+  commandId: string,
+  text: string,
+  meetingHandoff?: MeetingHandoffOrigin,
+) {
+  return repository.addSessionEntry(sessionId, {
+    intent: 'next',
+    state: 'started',
+    runId,
+    commandId,
+    text,
+    ...(meetingHandoff ? { meetingHandoff } : {}),
+  });
 }
