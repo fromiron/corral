@@ -7039,7 +7039,8 @@
           "capture_unavailable": "캡처 파일이 없어 PR을 열지 않았습니다. 캡처 없이 열려면 선택을 푸세요.",
           "body_too_large": "설명이 GitHub에서 받는 길이보다 깁니다. 줄인 뒤 PR을 여세요.",
           "pr_create_failed_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸지만 GitHub가 PR을 만들지 못했습니다. 다시 열면 올린 캡처를 그대로 씁니다.",
-          "pr_outcome_unknown_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸습니다. PR이 열렸는지 확인하는 중…"
+          "pr_outcome_unknown_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸습니다. PR이 열렸는지 확인하는 중…",
+          "upload_outcome_unknown": "캡처가 {repository} 저장소의 {branch} 브랜치에 올라갔는지 Corral이 확인하지 못해 PR을 열지 않았습니다. 그 브랜치를 확인하거나 다시 시도하세요."
         }
       }
     }

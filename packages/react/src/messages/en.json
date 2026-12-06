@@ -7039,7 +7039,8 @@
           "capture_unavailable": "A capture file is missing, so the pull request was not opened. Clear the box to open it without them.",
           "body_too_large": "The description is longer than GitHub allows. Shorten it, then open the pull request.",
           "pr_create_failed_after_upload": "The captures were uploaded to {branch} in {repository}, but GitHub did not create the pull request. Open it again to use the same captures.",
-          "pr_outcome_unknown_after_upload": "The captures were uploaded to {branch} in {repository}. Checking whether the pull request opened…"
+          "pr_outcome_unknown_after_upload": "The captures were uploaded to {branch} in {repository}. Checking whether the pull request opened…",
+          "upload_outcome_unknown": "Corral could not confirm whether the captures were uploaded to {branch} in {repository}, so the pull request was not opened. Check that branch, or try again."
         }
       }
     }

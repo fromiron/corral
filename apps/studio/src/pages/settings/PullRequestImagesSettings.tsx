@@ -112,13 +112,13 @@ export function PullRequestImagesSettings({ projectId }: { projectId: string }) 
     current.branch.trim() !== '' &&
     !PullRequestImagesBranch.safeParse(current.branch.trim()).success;
   const shown = dirty || busy ? null : inspection;
+  const refusal = shown ? reasonText(shown.errorReason, shown.branch) : null;
   const facts = shown
     ? [
         shown.visibility ? t(`visibility.${shown.visibility}`) : null,
-        reasonText(shown.errorReason, shown.branch) ??
-          (shown.branchState === 'absent' || shown.branchState === 'marker_verified'
-            ? t(`branchState.${shown.branchState}`, { branch: shown.branch ?? '' })
-            : null),
+        !refusal && (shown.branchState === 'absent' || shown.branchState === 'marker_verified')
+          ? t(`branchState.${shown.branchState}`, { branch: shown.branch ?? '' })
+          : null,
       ]
         .filter(Boolean)
         .join(' ')
@@ -193,13 +193,15 @@ export function PullRequestImagesSettings({ projectId }: { projectId: string }) 
             )}
           </div>
           {shown?.resolvedRepository && shown.branch ? (
-            <p className="break-all font-mono text-caption">
+            <p className="font-mono text-caption wrap-anywhere">
               {t('destination', { repository: shown.resolvedRepository, branch: shown.branch })}
             </p>
           ) : null}
-          <p role="status" className="empty:hidden">
-            {busy ? t('checking') : facts}
-          </p>
+          <div role="status" className="flex flex-col gap-1 empty:hidden">
+            {busy ? <p>{t('checking')}</p> : null}
+            {facts ? <p>{facts}</p> : null}
+            {refusal ? <p className="text-danger">{refusal}</p> : null}
+          </div>
         </form>
       )}
       {error ? (

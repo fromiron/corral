@@ -14,6 +14,16 @@ const REASONS = new Set([
   'unreadable',
 ]);
 
+const blank = (char: string | undefined) => char === ' ' || char === '\t';
+
+function withoutClosingHashes(text: string) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '#') end--;
+  let start = end;
+  while (start > 0 && blank(text[start - 1])) start--;
+  return end < text.length && start < end ? text.slice(0, start) : text;
+}
+
 export function hasProofSection(body: string) {
   let fence = '';
   for (const line of body.split('\n')) {
@@ -28,12 +38,7 @@ export function hasProofSection(body: string) {
       continue;
     }
     const heading = /^ {0,3}##[ \t]+(.*)$/.exec(trimmed);
-    if (
-      heading?.[1]
-        ?.replace(/[ \t]+#+$/, '')
-        .trim()
-        .toLowerCase() === 'proof brief'
-    )
+    if (heading?.[1] && withoutClosingHashes(heading[1]).trim().toLowerCase() === 'proof brief')
       return true;
   }
   return false;

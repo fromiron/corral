@@ -43,7 +43,9 @@ const CAPTURE_ERRORS = new Set([
   'capture_unavailable',
   'body_too_large',
   'pr_create_failed_after_upload',
+  'upload_outcome_unknown',
 ]);
+const LEFT_OUT = new Set(['uncommitted', 'base_differs']);
 
 const newId = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll('-', '')}`;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -132,7 +134,7 @@ export function PullRequestRow({
               draft,
               title: current.edited ? current.title : draft.title,
               body,
-              upload: uploadable(draft.proofImages) && hasProofSection(body),
+              upload: uploadable(draft.proofImages),
               phase: current.phase === 'drafting' ? 'ready' : current.phase,
             };
           }),
@@ -205,6 +207,10 @@ export function PullRequestRow({
         onChanged();
         return;
       }
+      if (reason && CAPTURE_ERRORS.has(reason)) {
+        step('ready', t(`dialog.captures.errors.${reason}`, where));
+        return;
+      }
       if (code === 'REQUEST_OUTCOME_UNKNOWN') {
         step('checking', t('dialog.checking'));
         onChanged();
@@ -212,8 +218,8 @@ export function PullRequestRow({
       }
       step(
         'ready',
-        reason && CAPTURE_ERRORS.has(reason)
-          ? t(`dialog.captures.errors.${reason}`, where)
+        reason && LEFT_OUT.has(reason)
+          ? t(`dialog.captures.unavailable.${reason}`)
           : (imageReason(reason, where.branch) ??
               (code === 'REVISION_CONFLICT'
                 ? t('dialog.moved')
@@ -356,16 +362,7 @@ export function PullRequestRow({
                 placeholder={dialog?.phase === 'drafting' ? t('dialog.drafting') : undefined}
                 onChange={(event) => {
                   const body = event.target.value;
-                  setDialog((value) =>
-                    value
-                      ? {
-                          ...value,
-                          body,
-                          edited: true,
-                          upload: value.upload && hasProofSection(body),
-                        }
-                      : value,
-                  );
+                  setDialog((value) => (value ? { ...value, body, edited: true } : value));
                 }}
               />
               <PullRequestCaptures

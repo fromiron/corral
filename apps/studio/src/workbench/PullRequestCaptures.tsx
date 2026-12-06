@@ -57,28 +57,38 @@ export function PullRequestCaptures({
         onToggle={onToggle}
       />
       {destination ? (
-        <p className={cn(caption, 'break-all font-mono')}>
+        <p className={cn(caption, 'font-mono wrap-anywhere')}>
           {ti('destination', { repository: destination.repository, branch: destination.branch })}
         </p>
       ) : null}
       {destination?.visibility ? (
-        <p className={caption}>{ti(`visibility.${destination.visibility}`)}</p>
+        <p
+          className={cn(
+            'text-caption',
+            destination.visibility === 'public' ? 'text-foreground' : 'text-muted-foreground',
+          )}
+        >
+          {ti(`visibility.${destination.visibility}`)}
+        </p>
       ) : null}
       <section
         aria-label={t('dialog.captures.pairs')}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a row of capture pairs wider than the dialog scrolls inside itself and must be reachable by keyboard
         tabIndex={0}
         data-capture-pairs=""
-        className={cn('flex min-w-0 gap-3 overflow-x-auto rounded-lg pb-1', focusRing)}
+        className={cn(
+          'flex min-w-0 gap-3 overflow-x-auto rounded-lg pb-1 contain-inline-size',
+          focusRing,
+        )}
       >
         {images.eligiblePairs.map((pair) => (
           <PairThumbnails key={pair.pairKey} pair={pair} imageUrl={imageUrl} />
         ))}
       </section>
       {stale}
-      {heading ? null : (
-        <p className={caption}>{t('dialog.captures.headingRemoved', { heading: PROOF_HEADING })}</p>
-      )}
+      <p role="status" className={cn(caption, 'empty:hidden')}>
+        {heading ? null : t('dialog.captures.headingRemoved', { heading: PROOF_HEADING })}
+      </p>
       {images.consentFingerprint ? null : (
         <p className={caption}>{t('dialog.captures.notReady')}</p>
       )}
@@ -112,6 +122,7 @@ function PairThumbnails({
               theme,
             })}
             loading="lazy"
+            style={{ aspectRatio: `${pair.viewport.width} / ${pair.viewport.height}` }}
             className="block h-20 w-auto max-w-36 rounded-lg bg-muted object-contain object-top"
           />
         ))}

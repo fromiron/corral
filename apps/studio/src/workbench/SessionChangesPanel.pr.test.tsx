@@ -469,18 +469,28 @@ it('turns the upload off when the Proof Brief heading leaves the description, al
   expect(f.sent()).not.toHaveProperty('proofImages');
 });
 
-it('lets the person check the box again once the heading is back', async () => {
+it('checks the box again once the heading is back', async () => {
   const f = await openWithCaptures(proofImages());
   await f.editBody('## Summary');
+  expect(f.checkbox()?.getAttribute('aria-checked')).toBe('false');
   await f.editBody(`## Summary\n\n  ## proof brief ##`);
   expect(f.checkbox()?.getAttribute('aria-disabled')).toBeNull();
-  expect(f.checkbox()?.getAttribute('aria-checked')).toBe('false');
-  await f.toggle();
   expect(f.checkbox()?.getAttribute('aria-checked')).toBe('true');
   await f.submit();
   expect(f.sent()).toMatchObject({
     proofImages: { consentFingerprint: FINGERPRINT },
   });
+});
+
+it('keeps a box the person cleared clear when the heading leaves and comes back', async () => {
+  const f = await openWithCaptures(proofImages());
+  await f.toggle();
+  await f.editBody('## Summary');
+  await f.editBody(PROOF_BODY);
+  expect(f.checkbox()?.getAttribute('aria-disabled')).toBeNull();
+  expect(f.checkbox()?.getAttribute('aria-checked')).toBe('false');
+  await f.submit();
+  expect(f.sent()).not.toHaveProperty('proofImages');
 });
 
 it.each([
@@ -517,6 +527,7 @@ it.each([
   ['consent_changed', 'REVISION_CONFLICT'],
   ['upload_failed', 'CAPABILITY_DENIED'],
   ['pr_create_failed_after_upload', 'POLICY_ERROR'],
+  ['upload_outcome_unknown', 'REQUEST_OUTCOME_UNKNOWN'],
 ])('names the %s refusal in the screen language, not the server message', async (reason, code) => {
   const openPullRequest = vi.fn(async () => {
     throw Object.assign(new Error('Captures were uploaded. GitHub could not create the PR.'), {
@@ -532,17 +543,23 @@ it.each([
   expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
 });
 
-it('names a destination refusal found while opening with the settings wording', async () => {
-  const openPullRequest = vi.fn(async () => {
-    throw Object.assign(new Error('no_push_permission'), {
-      code: 'CAPABILITY_DENIED',
-      reason: 'no_push_permission',
+it.each([
+  ['no_push_permission', 'PullRequestImages.reasons.no_push_permission(owner/name,gh auth login)'],
+  ['untrusted_project', 'PullRequestImages.reasons.untrusted_project(owner/name,gh auth login)'],
+  ['uncommitted', 'PullRequests.dialog.captures.unavailable.uncommitted'],
+  ['base_differs', 'PullRequests.dialog.captures.unavailable.base_differs'],
+])(
+  'names the %s refusal found while opening with the wording the dialog already uses',
+  async (reason, line) => {
+    const openPullRequest = vi.fn(async () => {
+      throw Object.assign(new Error(reason), { code: 'CAPABILITY_DENIED', reason });
     });
-  });
-  const f = await openWithCaptures(proofImages(), openPullRequest);
-  await f.submit();
-  expect(f.alert()).toBe('PullRequestImages.reasons.no_push_permission(owner/name,gh auth login)');
-});
+    const f = await openWithCaptures(proofImages(), openPullRequest);
+    await f.submit();
+    expect(f.alert()).toBe(line);
+    expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+  },
+);
 
 it('after an upload whose pull request is unconfirmed, says where the captures went and reads GitHub again', async () => {
   const openPullRequest = vi.fn(async () => {

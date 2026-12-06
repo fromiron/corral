@@ -105,7 +105,11 @@ async function mount(
     [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (node) => node.textContent === label,
     );
-  const status = () => container.querySelector('[role="status"]')?.textContent ?? '';
+  const status = () =>
+    [...container.querySelectorAll('[role="status"] p')].map((line) => ({
+      text: line.textContent,
+      refusal: line.classList.contains('text-danger'),
+    }));
   const alert = () => container.querySelector('[role="alert"]')?.textContent ?? '';
   const choose = async (mode: string) => {
     const node = select() as HTMLSelectElement;
@@ -160,9 +164,12 @@ it('saves a branch of this repository and shows what the check found', async () 
   await f.click('Save');
   expect(savePrImages).toHaveBeenCalledWith('project', SAME);
   expect(f.container.textContent).toContain('acme/widgets · corral-proof-assets');
-  expect(f.status()).toBe(
-    'Public repository. Anyone can open captures uploaded here. Corral makes the branch corral-proof-assets on the first upload.',
-  );
+  expect(f.status()).toEqual([
+    {
+      text: 'Public repository. Anyone can open captures uploaded here. Corral makes the branch corral-proof-assets on the first upload.',
+      refusal: false,
+    },
+  ]);
   expect(f.button('Save')?.disabled).toBe(true);
   expect(f.button('Check again')).toBeDefined();
 });
@@ -196,9 +203,12 @@ it('saves another repository with its branch and reads a private, ready destinat
     branch: 'captures',
   });
   expect(f.input('repository')?.value).toBe('acme/assets');
-  expect(f.status()).toBe(
-    "Private repository. People who can read it can open the captures. captures is Corral's capture branch, ready for uploads.",
-  );
+  expect(f.status()).toEqual([
+    {
+      text: "Private repository. People who can read it can open the captures. captures is Corral's capture branch, ready for uploads.",
+      refusal: false,
+    },
+  ]);
 });
 
 it('refuses a branch name Git does not accept before saving', async () => {
@@ -229,17 +239,20 @@ it.each([
   [
     'an unmarked branch',
     inspection({ branchState: 'unmarked_conflict', errorReason: 'unmarked_conflict' }),
-    'Public repository. Anyone can open captures uploaded here. corral-proof-assets already holds other files. Choose a branch Corral can keep for captures.',
+    'Public repository. Anyone can open captures uploaded here.',
+    'corral-proof-assets already holds other files. Choose a branch Corral can keep for captures.',
   ],
   [
     'an empty repository',
     inspection({ visibility: 'private', branchState: 'empty_repo', errorReason: 'empty_repo' }),
-    'Private repository. People who can read it can open the captures. The repository has no commits yet. Captures can be uploaded after its first commit.',
+    'Private repository. People who can read it can open the captures.',
+    'The repository has no commits yet. Captures can be uploaded after its first commit.',
   ],
   [
     'a sign-in without push permission',
     inspection({ canPush: false, branchState: 'unknown', errorReason: 'no_push_permission' }),
-    'Public repository. Anyone can open captures uploaded here. This GitHub sign-in cannot push to the repository.',
+    'Public repository. Anyone can open captures uploaded here.',
+    'This GitHub sign-in cannot push to the repository.',
   ],
   [
     'an untrusted project',
@@ -249,14 +262,18 @@ it.each([
       branchState: 'unknown',
       errorReason: 'untrusted_project',
     }),
+    null,
     'Trust the project source folder to upload captures.',
   ],
-])('checks again and reports %s', async (_name, found, line) => {
+])('checks again and reports %s apart from the visibility', async (_name, found, fact, refusal) => {
   const checkPrImages = vi.fn(async () => ({ config: SAME, inspection: found }));
   const f = await mount(SAME, { checkPrImages });
   await f.click('Check again');
   expect(checkPrImages).toHaveBeenCalledWith('project');
-  expect(f.status()).toBe(line);
+  expect(f.status()).toEqual([
+    ...(fact ? [{ text: fact, refusal: false }] : []),
+    { text: refusal, refusal: true },
+  ]);
 });
 
 it('names a repository that is not on GitHub instead of the server message', async () => {
