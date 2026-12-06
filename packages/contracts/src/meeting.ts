@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { TextAttachments } from './attachments.ts';
+import { ImageAttachments, TextAttachments } from './attachments.ts';
 import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 
@@ -136,6 +136,7 @@ const MeetingRoundFields = z.strictObject({
   commandId: Identifier,
   mode: z.enum(['mock', 'live']).optional(),
   attachments: TextAttachments.optional(),
+  images: ImageAttachments.optional(),
   /** all: no mention; mention: only the mentioned; rebuttal: answers the round before; secretary. */
   kind: z.enum(['all', 'mention', 'rebuttal', 'secretary']),
   /** The person's message; null for a rebuttal round, which has none. */
@@ -171,6 +172,7 @@ export const QueuedMeetingMessage = z.strictObject({
   mode: z.enum(['mock', 'live']),
   text: z.string().min(1).max(20000),
   attachments: TextAttachments.optional(),
+  images: ImageAttachments.optional(),
   mentions: z.array(Identifier).max(7),
 });
 export type QueuedMeetingMessage = z.infer<typeof QueuedMeetingMessage>;
@@ -389,6 +391,7 @@ export const MeetingRoundRequest = z.discriminatedUnion('kind', [
     mode: z.enum(['mock', 'live']),
     text: z.string().trim().min(1).max(20000),
     attachments: TextAttachments.optional(),
+    images: ImageAttachments.optional(),
     /** Participant IDs or the secretary chosen in the composer, besides `@name` in the text. */
     mentions: z.array(Identifier).max(7).optional(),
   }),

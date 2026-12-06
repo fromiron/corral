@@ -239,7 +239,13 @@ export function MeetingPage({ session }: { session: WorkSession }) {
                       {
                         id: `${round.roundId}:message`,
                         order: roundOrder(round, index),
-                        content: <MeetingMessage round={round} config={view.config} />,
+                        content: (
+                          <MeetingMessage
+                            sessionId={sessionId}
+                            round={round}
+                            config={view.config}
+                          />
+                        ),
                       },
                     ]),
                 ...round.answers.flatMap((answer, n) =>

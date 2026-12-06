@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { MeetingView } from '@corral/contracts';
+import type { ImageAttachment, MeetingView } from '@corral/contracts';
 import { createLocalIntelligence } from '@corral/local-intelligence';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
@@ -452,6 +452,120 @@ it('calls a participant by the model names the server shows for its profile', as
     ]);
     expect(view.rounds[1]!.selection).toEqual({ strategy: 'address', reason: 'addressed' });
     expect((await send('by_part', '@Test 어떻게 생각해?')).status).toBe(400);
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(configDir, { recursive: true, force: true });
+  }
+});
+
+it('gives an image uploaded to the meeting to the answers of its message, and refuses another session’s', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-meeting-images-'));
+  await mkdir(join(root, '.corral'), { recursive: true });
+  writeFileSync(
+    join(root, '.corral', 'config.json'),
+    JSON.stringify({ schemaVersion: '0.1', modelProfiles: FAKE_PROFILES }),
+  );
+  const token = 'test-bootstrap-token-0123456789abcdef';
+  const configDir = mkdtempSync(join(tmpdir(), 'corral-meeting-images-config-'));
+  const fake = fakeOpenAI({ configDir, codexLogin: {}, imageInput: true });
+  const server = await startCorralServer({
+    workspace: root,
+    worktreeRoot: join(root, 'copies'),
+    port: 0,
+    bootstrapToken: token,
+    live: fake.live,
+    agents: new ScriptedAgentAdapter({ turns: 1, collaborate: false, appendNotes: false }),
+  });
+  try {
+    const login = await fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.url },
+      body: JSON.stringify({ token }),
+    });
+    const headers = {
+      cookie: (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '',
+      origin: server.url,
+      'x-corral-csrf': login.headers.get('x-corral-csrf') ?? '',
+    };
+    const call = (path: string, init: RequestInit = {}) =>
+      fetch(`${server.url}/api/v1${path}`, {
+        ...init,
+        headers: { ...headers, 'content-type': 'application/json', ...init.headers },
+      });
+    const created = async (body: unknown) =>
+      (await (await call('/sessions', { method: 'POST', body: JSON.stringify(body) })).json())
+        .session.sessionId as string;
+    const meetingId = await created({
+      projectId: 'default',
+      title: 'Screens',
+      meeting: {
+        version: 1,
+        participants: [
+          { participantId: 'sol', name: 'Sol', prompt: '', modelProfile: 'model-a' },
+          { participantId: 'luna', name: 'Luna', prompt: '', modelProfile: 'model-b' },
+        ],
+        secretary: { modelProfile: 'model-a' },
+      },
+    });
+    const otherId = await created({ projectId: 'default', title: 'Elsewhere' });
+    const upload = async (sessionId: string, png: string) =>
+      (await (
+        await call(`/sessions/${sessionId}/images?name=screen.png`, {
+          method: 'POST',
+          headers: { 'content-type': 'image/png' },
+          body: Buffer.from(png, 'base64'),
+        })
+      ).json()) as ImageAttachment;
+    const image = await upload(
+      meetingId,
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==',
+    );
+    const foreign = await upload(
+      otherId,
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWNgYPj/HwADAgH/FAeIXAAAAABJRU5ErkJggg==',
+    );
+    const send = async (commandId: string, images: ImageAttachment[]) => {
+      const response = await call(`/sessions/${meetingId}/meeting/rounds`, {
+        method: 'POST',
+        body: JSON.stringify({
+          commandId,
+          kind: 'message',
+          mode: 'live',
+          text: 'What is this?',
+          mentions: ['sol'],
+          images,
+        }),
+      });
+      expect(response.ok).toBe(true);
+      const until = Date.now() + 10_000;
+      for (;;) {
+        const view: MeetingView = await (await call(`/sessions/${meetingId}/meeting`)).json();
+        const round = view.rounds.find((item) => item.commandId === commandId);
+        if ((round && !round.active) || Date.now() > until) return round;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+    fake.answerWith('A single pixel.');
+    const shown = await send('with_image', [image]);
+    expect(shown?.images).toEqual([image]);
+    const [answer] = shown?.answers ?? [];
+    expect(answer).toMatchObject({
+      participantId: 'sol',
+      status: 'answered',
+      text: 'A single pixel.',
+    });
+    expect(server.coordinator.getRunSnapshot(answer?.runId ?? '')?.definition.input.images).toEqual(
+      [image],
+    );
+    const refused = await send('foreign_image', [foreign]);
+    expect(refused?.answers).toEqual([
+      expect.objectContaining({
+        status: 'refused',
+        runId: null,
+        detail: 'image input is unavailable or its identity changed',
+      }),
+    ]);
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });

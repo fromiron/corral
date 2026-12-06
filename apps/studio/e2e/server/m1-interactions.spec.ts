@@ -81,7 +81,7 @@ test('attachments survive settings; the owned plan and question lead to one comp
   await expect(model).toBeFocused();
   await requestBox(page).fill('Read the attachment and use my chosen format');
   await page
-    .getByLabel('Attach text files', { exact: true })
+    .getByLabel('Attach files', { exact: true })
     .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from(source) });
   await expect(page.getByRole('button', { name: 'Remove notes.txt' })).toBeVisible();
   await page.getByLabel('Attach images', { exact: true }).setInputFiles({

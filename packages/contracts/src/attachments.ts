@@ -162,7 +162,13 @@ export const TextAttachment = z
       .min(1)
       .max(120)
       .regex(/^[^/\\\p{Cc}]+$/u),
-    mime: z.enum(['text/plain', 'text/markdown', 'application/json', 'text/csv']),
+    mime: z.enum([
+      'text/plain',
+      'text/markdown',
+      'application/json',
+      'text/csv',
+      'application/pdf',
+    ]),
     bytes: z.int().min(0).max(TEXT_ATTACHMENT_MAX_BYTES),
     sha256: ContentHash,
     provenance: TextAttachmentProvenance.optional(),

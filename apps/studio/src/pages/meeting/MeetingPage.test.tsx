@@ -305,13 +305,13 @@ async function mount(
     });
     return event.defaultPrevented;
   };
-  /** Opens the composer's add menu and chooses Attach evidence. */
+  /** Opens the composer's add menu and chooses Attach result. */
   const openEvidence = async () => {
     await act(async () => button('attachmentActions')?.click());
     let item: HTMLElement | undefined;
     await vi.waitFor(() => {
       item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (entry) => entry.getAttribute('aria-label') === 'evidence',
+        (entry) => entry.getAttribute('aria-label') === 'evidenceResults',
       );
       expect(item).toBeDefined();
     });
@@ -667,6 +667,63 @@ it('starts with a compact composer; evidence is attached from its add menu and s
   await act(async () => f.button('attachEvidence')?.click());
   await act(async () => f.button('removeEvidence')?.click());
   expect(chosen()).toBeNull();
+});
+
+it('the add menu attaches images, files and a result each in one step, and images go with the message', async () => {
+  const image = {
+    kind: 'image_attachment' as const,
+    imageId: 'image_screen',
+    name: 'screen.png',
+    mime: 'image/png' as const,
+    bytes: 3,
+    sha256: 'a'.repeat(64),
+    width: 1,
+    height: 1,
+  };
+  writeComposerDraft('session_1', {
+    text: '',
+    intent: null,
+    target: null,
+    targetLabel: null,
+    references: [],
+    images: [image],
+  });
+  const f = await mount(view(), {}, { extra: { mode: 'server', workspaces: {} } });
+  const picked = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+  cleanups.push(async () => picked.mockRestore());
+  const menuItem = async (label: string) => {
+    if (!document.body.querySelector('[role="menuitem"]'))
+      await act(async () => f.button('attachmentActions')?.click());
+    let found: HTMLElement | undefined;
+    await vi.waitFor(() => {
+      const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      expect(items.map((item) => item.getAttribute('aria-label') ?? item.textContent)).toEqual([
+        'attachImages',
+        'attachText',
+        'evidenceResults',
+      ]);
+      found = items.find((item) => (item.getAttribute('aria-label') ?? item.textContent) === label);
+    });
+    await act(async () => found?.click());
+  };
+  await menuItem('attachText');
+  expect(picked).toHaveBeenCalledOnce();
+  expect((picked.mock.contexts[0] as HTMLInputElement).accept).toContain('.pdf');
+  await menuItem('attachImages');
+  expect(picked).toHaveBeenCalledTimes(2);
+  expect((picked.mock.contexts[1] as HTMLInputElement).accept).toContain('image/gif');
+  await f.openEvidence();
+  expect(f.button('attachEvidence')).toBeDefined();
+  await act(async () => f.button('attachEvidence')?.click());
+  await f.type('What is on this screen?');
+  await act(async () => f.button('send')?.click());
+  expect(f.meetings.send).toHaveBeenLastCalledWith(
+    'session_1',
+    expect.objectContaining({
+      images: [image],
+      attachments: [expect.objectContaining({ name: 'brief.txt' })],
+    }),
+  );
 });
 
 it('names the reviewed minutes once, where the secretary posted them, and not in the composer', async () => {

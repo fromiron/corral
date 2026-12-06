@@ -3,6 +3,7 @@ import {
   type CorralDefinition,
   canonicalJson,
   DEFAULT_LIMITS,
+  type ImageAttachment,
   type MeetingAnswer,
   type MeetingAnswerView,
   MeetingBoardRequest,
@@ -147,6 +148,7 @@ export function meetingAnswerDefinition(
   roundId: string,
   brief: string,
   repositoryReads = false,
+  images: readonly ImageAttachment[] = [],
 ): CorralDefinition {
   const participant = config.participants.find((p) => p.participantId === participantId);
   const name = nameOf(config, participantId);
@@ -158,7 +160,11 @@ export function meetingAnswerDefinition(
     id: `meeting_${roundId}`,
     name: `Meeting · ${name}`,
     entryNodeId: 'answer',
-    input: { brief, criteria: [`Reply as ${name} to the latest message using the conversation.`] },
+    input: {
+      brief,
+      criteria: [`Reply as ${name} to the latest message using the conversation.`],
+      ...(images.length ? { images: [...images] } : {}),
+    },
     roles: [
       {
         id: 'participant',
@@ -380,7 +386,9 @@ export class MeetingService {
             (mentions.length
               ? previous.kind !== 'all' && sameParticipants(previous.participantIds, participantIds)
               : previous.kind === 'all') &&
-            canonicalJson(previous.attachments ?? []) === canonicalJson(request.attachments ?? [])
+            canonicalJson(previous.attachments ?? []) ===
+              canonicalJson(request.attachments ?? []) &&
+            canonicalJson(previous.images ?? []) === canonicalJson(request.images ?? [])
             ? { ok: true, outcome: 'started', roundId: previous.roundId }
             : err('conflict', 'This command was already sent with different arguments.');
         if (meeting.queued?.commandId === request.commandId)
@@ -389,7 +397,8 @@ export class MeetingService {
             meeting.queued.mode === request.mode &&
             sameParticipants(meeting.queued.mentions, mentions) &&
             canonicalJson(meeting.queued.attachments ?? []) ===
-              canonicalJson(request.attachments ?? [])
+              canonicalJson(request.attachments ?? []) &&
+            canonicalJson(meeting.queued.images ?? []) === canonicalJson(request.images ?? [])
             ? { ok: true, outcome: 'queued' }
             : err('conflict', 'This command was already sent with different arguments.');
         return this.start(session, {
@@ -400,6 +409,7 @@ export class MeetingService {
           message: request.text,
           participantIds,
           ...(request.attachments ? { attachments: request.attachments } : {}),
+          ...(request.images ? { images: request.images } : {}),
           basedOnRoundId: null,
           rebuttalNo: null,
           ...(!request.blind && request.mentions?.length
@@ -731,7 +741,7 @@ export class MeetingService {
       if (past.message !== null)
         messages.push({
           order: roundOrder(past, index),
-          text: `Message ${index + 1} [roundId=${past.roundId}] — Person: ${past.message}\n${formatMeetingEvidence(past.attachments)}`,
+          text: `Message ${index + 1} [roundId=${past.roundId}] — Person: ${past.message}\n${formatMeetingEvidence(past.attachments)}${past.images?.length ? `\nAttached images: ${JSON.stringify(past.images.map((image) => image.name))}` : ''}`,
         });
       const view = await this.roundView(session.sessionId, past);
       for (const [n, answer] of view.answers.entries()) {
@@ -961,6 +971,7 @@ export class MeetingService {
           roundId,
           brief.render(),
           this.deps.meetingReadsAllowed?.(sessionId),
+          round.images,
         );
         let contextSource: MeetingRunOrigin['contextSource'];
         if (!round.blind && this.deps.continuation) {
@@ -1197,6 +1208,7 @@ export class MeetingService {
         commandId: queued.commandId,
         mode: queued.mode,
         ...(queued.attachments ? { attachments: queued.attachments } : {}),
+        ...(queued.images ? { images: queued.images } : {}),
         kind: mentions.includes(SECRETARY_ID) ? 'secretary' : mentions.length ? 'mention' : 'all',
         message: queued.text,
         participantIds: mentions.length

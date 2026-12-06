@@ -1,12 +1,21 @@
 import type { MeetingConfig, MeetingView } from '@corral/contracts';
 import { ChatMessage, CopyTextButton } from '@corral/react/components';
 import { useFormatter, useTranslations } from 'use-intl';
+import { ImageAttachmentList } from '../../workbench/ImageAttachments.tsx';
 import { MeetingRoundStatus } from '../../workbench/MeetingRoundStatus.tsx';
 import { TextAttachmentList } from '../../workbench/TextAttachments.tsx';
 
 type RoundView = MeetingView['rounds'][number];
 
-export function MeetingMessage({ round, config }: { round: RoundView; config: MeetingConfig }) {
+export function MeetingMessage({
+  sessionId,
+  round,
+  config,
+}: {
+  sessionId: string;
+  round: RoundView;
+  config: MeetingConfig;
+}) {
   const t = useTranslations('Meetings');
   const format = useFormatter();
   const created = new Date(round.createdAt);
@@ -36,6 +45,9 @@ export function MeetingMessage({ round, config }: { round: RoundView; config: Me
       >
         <span className="sr-only">{t('you')}</span>
         <p className="wrap-anywhere">{round.message}</p>
+        {round.images?.length ? (
+          <ImageAttachmentList sessionId={sessionId} images={round.images} />
+        ) : null}
         {round.attachments?.length ? <TextAttachmentList attachments={round.attachments} /> : null}
       </ChatMessage>
     </div>

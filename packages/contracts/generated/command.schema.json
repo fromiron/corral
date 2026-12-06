@@ -290,7 +290,8 @@
                       "text/plain",
                       "text/markdown",
                       "application/json",
-                      "text/csv"
+                      "text/csv",
+                      "application/pdf"
                     ]
                   },
                   "bytes": {

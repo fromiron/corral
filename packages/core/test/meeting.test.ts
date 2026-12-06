@@ -1,6 +1,7 @@
 import {
   type AgentStartInput,
   canonicalJson,
+  type ImageAttachment,
   type MeetingConfig,
   MeetingRound,
   type MeetingSelectionInput,
@@ -73,6 +74,8 @@ async function fixture(
     scoreParticipants?: (input: MeetingSelectionInput) => Promise<MeetingSelectorResult | null>;
     meetingPolicy?: { needsReplyThreshold: number };
     modelNames?: (profileId: string) => readonly string[];
+    /** Images stored in the meeting's session; every model reads images when given. */
+    images?: ImageAttachment[];
   } = {},
 ) {
   const { selectParticipants: chosen } = options;
@@ -92,7 +95,30 @@ async function fixture(
     appendNotes: false,
     reply: (_turn, input) => options.reply?.(input) ?? `${input.role.name} answers`,
   });
+  const stored = options.images;
   const coordinator = new Coordinator({
+    ...(stored
+      ? {
+          images: {
+            read: (_sessionId: string, reference: ImageAttachment) => {
+              const image = stored.find((item) => item.imageId === reference.imageId);
+              return image ? { ...image, data: 'AQID' } : null;
+            },
+          },
+          models: {
+            resolve: (profile: string) => ({
+              ok: true as const,
+              snapshot: {
+                profile,
+                provider: null,
+                modelId: null,
+                auth: 'mock' as const,
+                imageInput: true,
+              },
+            }),
+          },
+        }
+      : {}),
     ...(options.persistent
       ? {
           runtimeRecovery: { confirm: async () => {} },
@@ -1738,6 +1764,89 @@ describe('meeting messages', () => {
       }),
     ).toMatchObject({ ok: false, error: 'invalid' });
     expect(f.seen).toHaveLength(3);
+  });
+
+  it('attached images reach every participant of their message and pin it for replays', async () => {
+    const image: ImageAttachment = {
+      kind: 'image_attachment',
+      imageId: 'image_screen',
+      name: 'screen.png',
+      mime: 'image/png',
+      bytes: 3,
+      sha256: 'a'.repeat(64),
+      width: 1,
+      height: 1,
+    };
+    const f = await fixture({ images: [image] });
+    const request = {
+      kind: 'message' as const,
+      commandId: 'c1',
+      mode: 'mock' as const,
+      text: 'What do you see?',
+      images: [image],
+    };
+    expect(await f.meetings.send(f.sessionId, request)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen).toHaveLength(3);
+    for (const input of f.seen) {
+      expect(input.images).toEqual([{ ...image, data: 'AQID' }]);
+      expect(brief(input)).toContain('Attached images: ["screen.png"]');
+    }
+    const first = (await viewOf(f)).rounds[0]!;
+    expect(first.images).toEqual([image]);
+    expect(first.answers.map((answer) => answer.status)).toEqual([
+      'answered',
+      'answered',
+      'answered',
+    ]);
+    expect((await f.service().view(f.sessionId))!.rounds[0]!.images).toEqual([image]);
+    expect(await f.meetings.send(f.sessionId, request)).toEqual({
+      ok: true,
+      outcome: 'started',
+      roundId: first.roundId,
+    });
+    expect(await f.meetings.send(f.sessionId, { ...request, images: [] })).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    expect(f.seen).toHaveLength(3);
+    await f.send('c2', 'And the next step?');
+    await f.meetings.idle(f.sessionId);
+    const later = f.seen.slice(3);
+    expect(later.length).toBeGreaterThan(0);
+    for (const input of later) {
+      expect(input.images).toBeUndefined();
+      expect(brief(input)).toContain('Attached images: ["screen.png"]');
+    }
+  });
+
+  it('an image this meeting does not hold refuses each answer instead of sending without it', async () => {
+    const f = await fixture({ images: [] });
+    expect(
+      await f.meetings.send(f.sessionId, {
+        kind: 'message',
+        commandId: 'c1',
+        mode: 'mock',
+        text: 'Look at this.',
+        images: [
+          {
+            kind: 'image_attachment',
+            imageId: 'image_elsewhere',
+            name: 'elsewhere.png',
+            mime: 'image/png',
+            bytes: 3,
+            sha256: 'b'.repeat(64),
+            width: 1,
+            height: 1,
+          },
+        ],
+      }),
+    ).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen).toHaveLength(0);
+    const answers = (await viewOf(f)).rounds[0]!.answers;
+    expect(answers.map((answer) => answer.status)).toEqual(['refused', 'refused', 'refused']);
+    expect(answers[0]!.detail).toContain('image input is unavailable');
   });
 
   it('total saved rounds have no meeting usage cap', async () => {
