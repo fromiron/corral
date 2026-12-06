@@ -61,6 +61,8 @@ Every block says where it came from: **Observed · `<sha>`** for a record Corral
 
 A pull request opened through your signed-in GitHub CLI (`gh`) carries sections the server writes from its records, not from a model: `## Testing` from the checks recorded for the head commit, `## Decision` from the adopted meeting decision when the work came from one, and `## Proof Brief` for the head and merge-base trees. Before opening, the server compares the head on GitHub with your commit, refuses a pull request whose remote head moved, and marks what it could not confirm as Stale.
 
+Projects on GitHub can attach the Brief's capture pairs too. **Captures in pull requests**, under **Settings › Project › Folders & tools**, is off by default; it can upload them through `gh` to a dedicated branch of the same GitHub repository or to another GitHub repository. The pull request dialog then shows each pair, where it goes and whether that repository is public, and clearing its box opens the pull request without them.
+
 What a run taught can go back into the harness without a model call:
 
 - **Propose an update.** **Propose an update from this instruction** on a delivered Reins instruction, **Propose an update from these findings** on a criterion in the Brief, and **Propose this change for *role*** where two compared runs differ in that role's instructions each draft an edit and show it as a diff you can change. It can go to the worktree's `AGENTS.md` or a shared skill's `.corral/skills/<name>/SKILL.md`, or become a new version of a Library skill or a new revision of a saved Crew. Runs already started keep what they used.

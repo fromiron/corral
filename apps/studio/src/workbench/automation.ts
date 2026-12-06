@@ -23,6 +23,9 @@ export type ProjectAutomationClient = Pick<
   | 'updateExternalAgent'
   | 'removeExternalAgent'
   | 'checkExternalAgent'
+  | 'prImages'
+  | 'savePrImages'
+  | 'checkPrImages'
 >;
 
 export const shortHash = (hash: string | null | undefined) => (hash ? hash.slice(0, 7) : '');

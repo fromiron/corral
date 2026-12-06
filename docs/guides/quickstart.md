@@ -73,6 +73,8 @@ On a criterion's findings, **Propose an update from these findings** drafts a ha
 
 The **Changes** tab shows what the run changed in the worktree. Its Git view commits in the worktree, puts the commits on a branch and pushes it. A pull request line in the same tab then opens a pull request through your signed-in GitHub CLI (`gh`). The server writes its `## Testing`, `## Decision` and `## Proof Brief` sections from the records for the commit you push, and refuses to open it if the branch on GitHub has moved. Pull requests work only with repositories on github.com.
 
+To attach the Brief's capture pairs as well, choose a destination under **Captures in pull requests** in **Settings › Project › Folders & tools**. It is off by default and can use a dedicated branch of the same GitHub repository or another GitHub repository, uploading through `gh`. The pull request dialog then shows the pairs, where they go and whether that repository is public; clear its box to open the pull request without them.
+
 ## 9. Share a replay
 
 On a finished run, choose **Export replay** to save a public record of it on this computer. It leaves out request bodies, your messages, local paths and credentials. **Open a replay file** in the command palette opens a record at `/replay` with no server or model, where you can step through its events.

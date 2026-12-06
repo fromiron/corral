@@ -12,6 +12,7 @@ import { useSettingsSectionLabel } from '../../workbench/SettingsNavigation.tsx'
 import { WorkFolderSection } from '../FilesViews.tsx';
 import { AppearanceSettings, type ThemeListFocus } from './AppearanceSettings.tsx';
 import { WorkspaceToolSettings } from './ProjectToolSettings.tsx';
+import { PullRequestImagesSettings } from './PullRequestImagesSettings.tsx';
 import { SettingsFormDialog } from './SettingsRow.tsx';
 import { SettingsScroll } from './SettingsScroll.tsx';
 import { SharedConfigSettings } from './SharedConfigSettings.tsx';
@@ -194,6 +195,7 @@ export function SettingsPage({
             <>
               <WorkFolderSection key={`folder:${project}`} projectId={project} />
               <SharedConfigSettings key={`shared:${project}`} projectId={project} />
+              <PullRequestImagesSettings key={`pr-images:${project}`} projectId={project} />
               <WorkspaceToolSettings key={`tools:${project}`} projectId={project} />
             </>
           ) : null

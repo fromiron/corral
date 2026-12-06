@@ -7020,7 +7020,63 @@
       "open": "PR 열기",
       "pushAndOpen": "올리고 PR 열기",
       "moved": "이 창을 연 뒤 브랜치가 바뀌었습니다. 닫고 다시 여세요.",
-      "checking": "PR이 열렸는지 확인하는 중…"
+      "checking": "PR이 열렸는지 확인하는 중…",
+      "captures": {
+        "upload": "캡처 쌍 {count}개 올리기",
+        "pairs": "캡처 쌍",
+        "alt": "{side} · {scenario}, {width, number}×{height, number}, {theme}",
+        "stale": "낡은 캡처 쌍 {count}개는 올리지 않습니다.",
+        "headingRemoved": "설명에 {heading} 절이 없으면 캡처를 올리지 않습니다.",
+        "notReady": "캡처를 올릴 곳이 준비되지 않았습니다. 폴더 및 도구 설정에서 다시 확인하세요.",
+        "unavailable": {
+          "uncommitted": "워크트리에 커밋하지 않은 변경이 있어 캡처가 이 커밋의 것이 아닙니다.",
+          "base_differs": "브리프의 Base가 이 PR의 Base와 달라 캡처를 올리지 않습니다."
+        },
+        "errors": {
+          "consent_changed": "이 창을 연 뒤 캡처가 바뀌었습니다. 닫고 다시 여세요.",
+          "upload_failed": "캡처를 올리지 못해 PR을 열지 않았습니다. 캡처 없이 열려면 선택을 푸세요.",
+          "image_too_large": "캡처가 너무 커서 올릴 수 없습니다. 하나에 8 MiB, 모두 합쳐 32 MiB까지입니다. 캡처 없이 열려면 선택을 푸세요.",
+          "capture_unavailable": "캡처 파일이 없어 PR을 열지 않았습니다. 캡처 없이 열려면 선택을 푸세요.",
+          "body_too_large": "설명이 GitHub에서 받는 길이보다 깁니다. 줄인 뒤 PR을 여세요.",
+          "pr_create_failed_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸지만 GitHub가 PR을 만들지 못했습니다. 다시 열면 올린 캡처를 그대로 씁니다.",
+          "pr_outcome_unknown_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸습니다. PR이 열렸는지 확인하는 중…"
+        }
+      }
+    }
+  },
+  "PullRequestImages": {
+    "title": "PR에 올리는 캡처 쌍",
+    "modes": {
+      "off": "올리지 않음",
+      "same_repo_branch": "이 GitHub 저장소의 브랜치",
+      "dedicated_repo": "다른 GitHub 저장소"
+    },
+    "repository": "저장소",
+    "repositoryHint": "{example} 또는 GitHub 주소",
+    "branch": "브랜치",
+    "branchInvalid": "Git에서 쓸 수 없는 브랜치 이름입니다.",
+    "save": "저장",
+    "checkAgain": "다시 확인",
+    "checking": "저장소를 확인하는 중…",
+    "destination": "{repository} · {branch}",
+    "visibility": {
+      "public": "공개 저장소입니다. 올린 캡처는 누구나 열 수 있습니다.",
+      "private": "비공개 저장소입니다. 이 저장소를 읽을 수 있는 사람은 올린 캡처를 열 수 있습니다."
+    },
+    "branchState": {
+      "absent": "처음 올릴 때 Corral이 {branch} 브랜치를 만듭니다.",
+      "marker_verified": "{branch} 브랜치는 Corral의 캡처 브랜치이며 바로 올릴 수 있습니다.",
+      "unmarked_conflict": "{branch} 브랜치에 이미 다른 파일이 있습니다. 캡처만 둘 브랜치 이름을 정하세요.",
+      "empty_repo": "저장소에 아직 커밋이 없습니다. 첫 커밋이 생긴 뒤에 캡처를 올릴 수 있습니다."
+    },
+    "reasons": {
+      "not_github": "GitHub 저장소를 {example} 형식이나 주소로 입력하세요.",
+      "gh_missing": "캡처를 올리려면 GitHub CLI(gh)를 설치하세요.",
+      "gh_signed_out": "터미널에서 {command}을 실행한 뒤 다시 시도하세요.",
+      "untrusted_project": "캡처를 올리려면 프로젝트 원본 폴더를 신뢰하세요.",
+      "repo_not_found": "그 이름의 저장소가 GitHub에 없거나 지금 GitHub 로그인으로는 볼 수 없습니다.",
+      "no_push_permission": "지금 GitHub 로그인으로는 이 저장소에 올릴 수 없습니다.",
+      "unreadable": "GitHub 응답을 읽지 못했습니다. 잠시 뒤 다시 확인하세요."
     }
   },
   "RequestInputs": {

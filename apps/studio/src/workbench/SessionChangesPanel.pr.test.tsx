@@ -330,3 +330,234 @@ it('under StrictMode, the GitHub read that the first effect dropped is made agai
     'PullRequests.number(12)',
   );
 });
+
+const prHead = { branch: 'corral/fix-abc123', commit: 'a'.repeat(40) };
+const PROOF_BODY = '## Summary\n\n- Fix the login check\n\n## Proof Brief\n\nRecorded by Corral';
+const FINGERPRINT = 'f'.repeat(64);
+const pair = (n: number, width: number, height: number, theme: 'light' | 'dark') => ({
+  pairKey: `capture_b${n}/capture_h${n}`,
+  scenarioId: 'login',
+  scenarioRevision: 1,
+  viewport: { width, height },
+  theme,
+  baseCaptureId: `capture_b${n}`,
+  headCaptureId: `capture_h${n}`,
+  pixelDiffRatio: null,
+});
+const proofImages = (extra: Record<string, unknown> = {}) => ({
+  configured: true,
+  destination: { repository: 'acme/widgets', branch: 'corral-proof-assets', visibility: 'public' },
+  eligiblePairs: [pair(1, 1280, 800, 'light'), pair(2, 390, 844, 'dark')],
+  stalePairCount: 0,
+  unavailableReason: null,
+  consentFingerprint: FINGERPRINT,
+  ...extra,
+});
+
+async function openWithCaptures(
+  images: Record<string, unknown> | undefined,
+  openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null })),
+) {
+  const pullRequestDraft = vi.fn(async () => ({
+    title: 'Fix',
+    body: PROOF_BODY,
+    head: prHead,
+    base: 'main',
+    source: 'model',
+    ...(images ? { proofImages: images } : {}),
+  }));
+  const f = await render(
+    { kind: 'none', branch: prHead.branch, base: 'main', action: 'open', previous: null },
+    {
+      pullRequestDraft,
+      openPullRequest,
+      proofCaptureImageUrl: (sessionId: string, captureId: string) =>
+        `/api/v1/sessions/${sessionId}/proof-brief/captures/${captureId}/image`,
+    },
+  );
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  const captures = () => document.querySelector<HTMLElement>('[data-pull-request-captures]');
+  const checkbox = () =>
+    document.querySelector<HTMLElement>('[data-pull-request-captures] [role="checkbox"]');
+  const alert = () => document.querySelector('[role="alert"]')?.textContent ?? '';
+  const submit = async () => {
+    await act(async () => f.button('PullRequests.dialog.open')?.click());
+    await settle();
+  };
+  const toggle = async () => {
+    await act(async () => checkbox()?.click());
+  };
+  const editBody = async (body: string) => {
+    const node = document.querySelector<HTMLTextAreaElement>('#pull-request-body');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+        node,
+        body,
+      );
+      node?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const sent = () => (openPullRequest.mock.calls.at(-1) as unknown[] | undefined)?.[1];
+  return { ...f, openPullRequest, captures, checkbox, alert, submit, toggle, editBody, sent };
+}
+
+it('shows each capture pair with its destination and uploads them by default with the exact consent', async () => {
+  const f = await openWithCaptures(proofImages());
+  const block = f.captures();
+  expect(block?.dataset.pullRequestCaptures).toBe('ready');
+  expect(block?.textContent).toContain(
+    'PullRequestImages.destination(acme/widgets,corral-proof-assets)',
+  );
+  expect(block?.textContent).toContain('PullRequestImages.visibility.public');
+  const strip = block?.querySelector<HTMLElement>('[data-capture-pairs]');
+  expect(strip?.tagName).toBe('SECTION');
+  expect(strip?.getAttribute('aria-label')).toBe('PullRequests.dialog.captures.pairs');
+  expect(strip?.tabIndex).toBe(0);
+  const images = [...(strip?.querySelectorAll('img') ?? [])];
+  expect(images.map((image) => image.getAttribute('src'))).toEqual([
+    '/api/v1/sessions/s1/proof-brief/captures/capture_b1/image',
+    '/api/v1/sessions/s1/proof-brief/captures/capture_h1/image',
+    '/api/v1/sessions/s1/proof-brief/captures/capture_b2/image',
+    '/api/v1/sessions/s1/proof-brief/captures/capture_h2/image',
+  ]);
+  expect(images[0]?.alt).toBe(
+    'PullRequests.dialog.captures.alt(ProofBrief.visual.base,login,1280,800,ProofBrief.visual.themes.light)',
+  );
+  expect(images[3]?.alt).toBe(
+    'PullRequests.dialog.captures.alt(ProofBrief.visual.head,login,390,844,ProofBrief.visual.themes.dark)',
+  );
+  expect(f.checkbox()?.getAttribute('aria-label')).toBe('PullRequests.dialog.captures.upload(2)');
+  expect(f.checkbox()?.getAttribute('aria-checked')).toBe('true');
+  await f.submit();
+  expect(f.sent()).toEqual({
+    operationId: expect.any(String),
+    title: 'Fix',
+    body: PROOF_BODY,
+    head: prHead,
+    proofImages: {
+      consentFingerprint: FINGERPRINT,
+      pairCaptureIds: [
+        ['capture_b1', 'capture_h1'],
+        ['capture_b2', 'capture_h2'],
+      ],
+    },
+  });
+});
+
+it('opens without the captures once the person clears the box', async () => {
+  const f = await openWithCaptures(proofImages({ stalePairCount: 1 }));
+  expect(f.captures()?.textContent).toContain('PullRequests.dialog.captures.stale(1)');
+  await f.toggle();
+  expect(f.checkbox()?.getAttribute('aria-checked')).toBe('false');
+  await f.submit();
+  expect(f.openPullRequest).toHaveBeenCalledTimes(1);
+  expect(f.sent()).not.toHaveProperty('proofImages');
+});
+
+it('turns the upload off when the Proof Brief heading leaves the description, also into a code fence', async () => {
+  const f = await openWithCaptures(proofImages());
+  await f.editBody('## Summary\n\n- Fix the login check');
+  expect(f.checkbox()?.getAttribute('aria-checked')).toBe('false');
+  expect(f.checkbox()?.getAttribute('aria-disabled')).toBe('true');
+  expect(f.captures()?.textContent).toContain(
+    'PullRequests.dialog.captures.headingRemoved(## Proof Brief)',
+  );
+  await f.editBody('## Summary\n\n```md\n## Proof Brief\n```\n\n~~~\n## Proof Brief\n~~~');
+  expect(f.checkbox()?.getAttribute('aria-disabled')).toBe('true');
+  await f.submit();
+  expect(f.sent()).not.toHaveProperty('proofImages');
+});
+
+it('lets the person check the box again once the heading is back', async () => {
+  const f = await openWithCaptures(proofImages());
+  await f.editBody('## Summary');
+  await f.editBody(`## Summary\n\n  ## proof brief ##`);
+  expect(f.checkbox()?.getAttribute('aria-disabled')).toBeNull();
+  expect(f.checkbox()?.getAttribute('aria-checked')).toBe('false');
+  await f.toggle();
+  expect(f.checkbox()?.getAttribute('aria-checked')).toBe('true');
+  await f.submit();
+  expect(f.sent()).toMatchObject({
+    proofImages: { consentFingerprint: FINGERPRINT },
+  });
+});
+
+it.each([
+  ['uncommitted', 'PullRequests.dialog.captures.unavailable.uncommitted'],
+  ['base_differs', 'PullRequests.dialog.captures.unavailable.base_differs'],
+  ['untrusted_project', 'PullRequestImages.reasons.untrusted_project(owner/name,gh auth login)'],
+])('says in one line why %s captures are left out', async (reason, line) => {
+  const f = await openWithCaptures(
+    proofImages({ unavailableReason: reason, eligiblePairs: [], consentFingerprint: null }),
+  );
+  expect(f.captures()?.textContent).toBe(line);
+  expect(f.checkbox()).toBeNull();
+  await f.submit();
+  expect(f.sent()).not.toHaveProperty('proofImages');
+});
+
+it('shows no capture block when nothing was captured or uploads are off', async () => {
+  const none = await openWithCaptures(
+    proofImages({
+      unavailableReason: 'none_captured',
+      eligiblePairs: [],
+      consentFingerprint: null,
+    }),
+  );
+  expect(none.captures()).toBeNull();
+  await act(async () => none.button('PullRequests.dialog.cancel')?.click());
+  const off = await openWithCaptures(
+    proofImages({ configured: false, destination: null, consentFingerprint: null }),
+  );
+  expect(off.captures()).toBeNull();
+});
+
+it.each([
+  ['consent_changed', 'REVISION_CONFLICT'],
+  ['upload_failed', 'CAPABILITY_DENIED'],
+  ['pr_create_failed_after_upload', 'POLICY_ERROR'],
+])('names the %s refusal in the screen language, not the server message', async (reason, code) => {
+  const openPullRequest = vi.fn(async () => {
+    throw Object.assign(new Error('Captures were uploaded. GitHub could not create the PR.'), {
+      code,
+      reason,
+    });
+  });
+  const f = await openWithCaptures(proofImages(), openPullRequest);
+  await f.submit();
+  expect(f.alert()).toBe(
+    `PullRequests.dialog.captures.errors.${reason}(acme/widgets,corral-proof-assets)`,
+  );
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+});
+
+it('names a destination refusal found while opening with the settings wording', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw Object.assign(new Error('no_push_permission'), {
+      code: 'CAPABILITY_DENIED',
+      reason: 'no_push_permission',
+    });
+  });
+  const f = await openWithCaptures(proofImages(), openPullRequest);
+  await f.submit();
+  expect(f.alert()).toBe('PullRequestImages.reasons.no_push_permission(owner/name,gh auth login)');
+});
+
+it('after an upload whose pull request is unconfirmed, says where the captures went and reads GitHub again', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw Object.assign(new Error('Captures were uploaded. PR creation is unconfirmed.'), {
+      code: 'REQUEST_OUTCOME_UNKNOWN',
+      reason: 'pr_outcome_unknown_after_upload',
+    });
+  });
+  const f = await openWithCaptures(proofImages(), openPullRequest);
+  const reads = f.pullRequest.mock.calls.length;
+  await f.submit();
+  expect(f.alert()).toBe(
+    'PullRequests.dialog.captures.errors.pr_outcome_unknown_after_upload(acme/widgets,corral-proof-assets)',
+  );
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  expect(f.pullRequest.mock.calls.length).toBeGreaterThan(reads);
+  expect(f.pullRequest.mock.calls.at(-1)?.[1]).toBe(true);
+});

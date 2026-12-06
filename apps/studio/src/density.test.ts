@@ -39,6 +39,8 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/pages/review/BriefReviewPage.tsx',
     'apps/studio/src/workbench/HarnessProposalDialog.tsx',
     'apps/studio/src/workbench/RegressionEvalDialog.tsx',
+    'apps/studio/src/workbench/PullRequestRow.tsx',
+    'apps/studio/src/workbench/PullRequestCaptures.tsx',
   ],
   files: [
     'apps/studio/src/workbench/FilePanel.tsx',

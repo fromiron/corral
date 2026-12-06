@@ -286,18 +286,20 @@ export class ApiError extends Error {
   readonly code: ApiErrorCode;
   readonly retryAfterMs?: number;
   readonly owner?: CommandError['owner'];
+  readonly reason?: string;
 
   constructor(
     status: number,
     code: ApiErrorCode,
     message: string,
-    options: { retryAfterMs?: number; owner?: CommandError['owner'] } = {},
+    options: { retryAfterMs?: number; owner?: CommandError['owner']; reason?: string } = {},
   ) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAfterMs = options.retryAfterMs;
     this.owner = options.owner;
+    this.reason = options.reason;
   }
 }
 
@@ -350,8 +352,10 @@ function retryAfterMs(response: Response): number | undefined {
 async function apiError(response: Response): Promise<ApiError> {
   try {
     const body = (await response.json()) as {
-      error?: { code?: ApiErrorCode; message?: string; owner?: unknown };
-      receipt?: { error?: { code?: ErrorCode; message?: string; owner?: unknown } };
+      error?: { code?: ApiErrorCode; message?: string; owner?: unknown; reason?: unknown };
+      receipt?: {
+        error?: { code?: ErrorCode; message?: string; owner?: unknown; reason?: unknown };
+      };
     };
     const error = body.error ?? body.receipt?.error;
     return new ApiError(
@@ -361,6 +365,7 @@ async function apiError(response: Response): Promise<ApiError> {
       {
         retryAfterMs: retryAfterMs(response),
         owner: CommandError.shape.owner.safeParse(error?.owner).data,
+        reason: typeof error?.reason === 'string' ? error.reason : undefined,
       },
     );
   } catch {

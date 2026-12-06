@@ -54,6 +54,9 @@ export function createDemoAutomation({
     editHarnessProposal: needsServer('Harness proposals'),
     applyHarnessProposal: needsServer('Harness proposals'),
     dismissHarnessProposal: needsServer('Harness proposals'),
+    prImages: async () => ({ config: { mode: 'off' }, originRepository: null }),
+    savePrImages: needsServer('Captures in pull requests'),
+    checkPrImages: needsServer('Captures in pull requests'),
     regressionEvals: async (sessionId) => evals.get(sessionId) ?? [],
     createRegressionEval: async (sessionId, input) => {
       const saved = evals.get(sessionId) ?? [];

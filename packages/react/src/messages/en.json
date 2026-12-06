@@ -7020,7 +7020,63 @@
       "open": "Open PR",
       "pushAndOpen": "Push and open PR",
       "moved": "The branch moved since this opened. Close it and open again.",
-      "checking": "Checking whether the pull request opened…"
+      "checking": "Checking whether the pull request opened…",
+      "captures": {
+        "upload": "Upload {count, plural, one {# capture pair} other {# capture pairs}}",
+        "pairs": "Capture pairs",
+        "alt": "{side} · {scenario}, {width, number}×{height, number}, {theme}",
+        "stale": "{count, plural, one {# stale pair is} other {# stale pairs are}} left out.",
+        "headingRemoved": "Captures are not uploaded without the {heading} section in the description.",
+        "notReady": "The capture destination is not ready. Check it again in Folders & tools settings.",
+        "unavailable": {
+          "uncommitted": "The worktree has uncommitted changes, so its captures are not this commit's.",
+          "base_differs": "The Brief compares from a different Base than this pull request, so its captures are left out."
+        },
+        "errors": {
+          "consent_changed": "The captures changed since this opened. Close it and open again.",
+          "upload_failed": "The captures were not uploaded, so the pull request was not opened. Clear the box to open it without them.",
+          "image_too_large": "The captures are too large to upload: up to 8 MiB each and 32 MiB in all. Clear the box to open it without them.",
+          "capture_unavailable": "A capture file is missing, so the pull request was not opened. Clear the box to open it without them.",
+          "body_too_large": "The description is longer than GitHub allows. Shorten it, then open the pull request.",
+          "pr_create_failed_after_upload": "The captures were uploaded to {branch} in {repository}, but GitHub did not create the pull request. Open it again to use the same captures.",
+          "pr_outcome_unknown_after_upload": "The captures were uploaded to {branch} in {repository}. Checking whether the pull request opened…"
+        }
+      }
+    }
+  },
+  "PullRequestImages": {
+    "title": "Captures in pull requests",
+    "modes": {
+      "off": "Not uploaded",
+      "same_repo_branch": "A branch of this GitHub repository",
+      "dedicated_repo": "Another GitHub repository"
+    },
+    "repository": "Repository",
+    "repositoryHint": "{example} or a GitHub URL",
+    "branch": "Branch",
+    "branchInvalid": "Git does not accept this branch name.",
+    "save": "Save",
+    "checkAgain": "Check again",
+    "checking": "Checking the repository…",
+    "destination": "{repository} · {branch}",
+    "visibility": {
+      "public": "Public repository. Anyone can open captures uploaded here.",
+      "private": "Private repository. People who can read it can open the captures."
+    },
+    "branchState": {
+      "absent": "Corral makes the branch {branch} on the first upload.",
+      "marker_verified": "{branch} is Corral's capture branch, ready for uploads.",
+      "unmarked_conflict": "{branch} already holds other files. Choose a branch Corral can keep for captures.",
+      "empty_repo": "The repository has no commits yet. Captures can be uploaded after its first commit."
+    },
+    "reasons": {
+      "not_github": "Enter a GitHub repository as {example} or its URL.",
+      "gh_missing": "Install the GitHub CLI (gh) to upload captures.",
+      "gh_signed_out": "Run {command} in a terminal, then try again.",
+      "untrusted_project": "Trust the project source folder to upload captures.",
+      "repo_not_found": "GitHub has no repository by that name, or this GitHub sign-in cannot see it.",
+      "no_push_permission": "This GitHub sign-in cannot push to the repository.",
+      "unreadable": "GitHub's answer could not be read. Check again later."
     }
   },
   "RequestInputs": {
