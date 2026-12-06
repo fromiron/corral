@@ -286,8 +286,15 @@ const count = (db: ReturnType<typeof database>['db'], sql: string, ...args: unkn
 it('removes one session’s rows and leaves the other session, its runs and the team', async () => {
   const { db, dir, alpha, beta } = await seed();
   const before = count(db, 'SELECT COUNT(*) AS n FROM runs WHERE session_id=?', beta.sessionId);
+  const receipt = db.prepare(
+    "INSERT INTO pull_request_upload_receipts VALUES (?, 'open', 'fingerprint', 'acme/images', 'assets', ?, '[]', 'uploaded', ?)",
+  );
+  for (const id of [alpha.sessionId, beta.sessionId]) receipt.run(id, tree, now);
   const removed = deleteSessionRecords(db, alpha.sessionId, 1, dir);
   expect(removed).toEqual({ ok: true });
+  expect(db.prepare('SELECT session_id FROM pull_request_upload_receipts').all()).toEqual([
+    { session_id: beta.sessionId },
+  ]);
   expect(count(db, 'SELECT COUNT(*) AS n FROM work_sessions WHERE id=?', alpha.sessionId)).toBe(0);
   expect(count(db, 'SELECT COUNT(*) AS n FROM work_sessions WHERE id=?', beta.sessionId)).toBe(1);
   expect(count(db, 'SELECT COUNT(*) AS n FROM runs WHERE session_id=?', beta.sessionId)).toBe(

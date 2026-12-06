@@ -249,6 +249,28 @@ describe('the PR row', () => {
     expect(await f.service.view('s1', true)).toEqual({ kind: 'read_failed' });
   });
 
+  it.each(['list', 'create'])(
+    'reports signed-out gh 2.106.1 responses from PR %s',
+    async (command) => {
+      const f = fixture();
+      const commit = f.commit('change', 'new commit');
+      const auth = { code: 1, stdout: '', stderr: 'HTTP 401: Requires authentication' };
+      f.setGh((args) => (args[1] === command ? auth : { code: 0, stdout: '[]' }));
+      if (command === 'list') {
+        expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_signed_out' });
+        return;
+      }
+      expect(
+        await f.service.open('s1', {
+          operationId: 'open',
+          head: { branch: git(f.copy, 'branch', '--show-current'), commit },
+          title: 'Title',
+          body: '',
+        }),
+      ).toMatchObject({ ok: false, code: 'CAPABILITY_DENIED', reason: 'gh_signed_out' });
+    },
+  );
+
   it('hides the row for a non-GitHub remote, a detached copy, the default branch or no Paddock', async () => {
     expect(
       await fixture({ remote: 'https://gitlab.com/acme/widgets.git' }).service.view('s1', true),

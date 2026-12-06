@@ -140,3 +140,42 @@ export const OpenPullRequest = z.strictObject({
   head: PullRequestHead,
 });
 export type OpenPullRequest = z.infer<typeof OpenPullRequest>;
+
+export function* pullRequestSections(body: string) {
+  let previous: { start: number; name: string } | undefined;
+  let fence = '';
+  let offset = 0;
+  for (const raw of body.split('\n')) {
+    const start = offset;
+    offset += raw.length + 1;
+    const line = raw.trimEnd();
+    if (/[\r\u2028\u2029]/.test(line)) continue;
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (mark?.[1]?.startsWith(fence) && line.length === mark[0].length) fence = '';
+      continue;
+    }
+    if (mark?.[1] && !(mark[1][0] === '`' && line.includes('`', mark[0].length))) {
+      fence = mark[1];
+      continue;
+    }
+    const heading = /^ {0,3}(#{1,2})[ \t]+/.exec(line);
+    if (!heading) continue;
+    let end = line.length;
+    while (end > heading[0].length && line[end - 1] === '#') end--;
+    if (line[end - 1] !== ' ' && line[end - 1] !== '\t') end = line.length;
+    if (previous) yield { ...previous, end: start };
+    previous = {
+      start,
+      name: heading[1] === '##' ? line.slice(heading[0].length, end).trim().toLowerCase() : '',
+    };
+  }
+  if (previous) yield { ...previous, end: body.length };
+}
+
+export function hasProofBriefHeading(body: string): boolean {
+  for (const section of pullRequestSections(body)) {
+    if (section.name === 'proof brief') return true;
+  }
+  return false;
+}

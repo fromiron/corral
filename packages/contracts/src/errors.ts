@@ -34,6 +34,10 @@ export type ErrorCode = z.infer<typeof ErrorCode>;
 
 export const CommandError = z.strictObject({
   code: ErrorCode,
+  reason: z
+    .string()
+    .regex(/^[a-z0-9_]{1,64}$/)
+    .optional(),
   forkReason: z.enum(['round_start_missing', 'files_unavailable', 'input_unavailable']).optional(),
   message: z.string().min(1),
   /**

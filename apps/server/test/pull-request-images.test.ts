@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  hasProofBriefHeading,
   type ProofBriefView,
   PullRequestImagesBranch,
   type PullRequestImagesConfig,
@@ -76,13 +77,16 @@ function github() {
   };
   return { state, gh, writes };
 }
-function fixture(config: PullRequestImagesConfig = { mode: 'same_repo_branch', branch: 'assets' }) {
+function fixture(
+  config: PullRequestImagesConfig = { mode: 'same_repo_branch', branch: 'assets' },
+  wrap: (gh: GhRunner) => GhRunner = (gh) => gh,
+) {
   const db = openDatabase(':memory:');
   close.push(() => db.close());
   const g = github();
   const images = new PullRequestImages({
     db,
-    gh: g.gh,
+    gh: wrap(g.gh),
     now: () => new Date(0).toISOString(),
     project: async () => ({ trusted: g.state.trusted, originRepository: 'acme/widgets' }),
   });
@@ -474,4 +478,136 @@ it('preserves fenced headings around the rewritten section', async () => {
   expect(f.state.body.startsWith(before)).toBe(true);
   expect(f.state.body.endsWith(after)).toBe(true);
   expect(f.state.body).not.toContain('Fake section');
+});
+
+it.each([
+  [
+    'public',
+    {
+      code: 0,
+      stdout: JSON.stringify({ default_branch: 'main', visibility: 'public', permissions: null }),
+    },
+  ],
+  ['private', { code: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' }],
+] as const)('identifies a signed-out account inspecting a %s repository', async (_, response) => {
+  const f = fixture(undefined, () => async (args) => {
+    if (args[0] === 'api') return response;
+    expect(args).toEqual(['auth', 'status', '--hostname', 'github.com']);
+    return { code: 1, stdout: '', stderr: 'You are not logged into any GitHub hosts.' };
+  });
+  expect(await f.images.inspectDestination('default')).toMatchObject({
+    errorReason: 'gh_signed_out',
+  });
+});
+
+it.each(['published', 'different', 'unreadable'] as const)(
+  'reconciles a lost PATCH response when the tip is %s',
+  async (outcome) => {
+    let submitted: string | undefined;
+    let readsAfterPatch = 0;
+    const f = fixture(
+      { mode: 'same_repo_branch', branch: 'proof/assets' },
+      (gh) => async (args, input) => {
+        if (args.includes('PATCH')) {
+          submitted = JSON.parse(input!).sha;
+          return { code: 'timeout', stdout: '' };
+        }
+        if (submitted) {
+          readsAfterPatch++;
+          expect(args).toEqual([
+            'api',
+            'repos/acme/widgets/git/ref/heads/proof%2Fassets',
+            '--hostname',
+            'github.com',
+          ]);
+          if (outcome === 'unreadable') return { code: 1, stdout: '', stderr: 'connection lost' };
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              object: { type: 'commit', sha: outcome === 'published' ? submitted : tip },
+            }),
+          };
+        }
+        return gh(args, input);
+      },
+    );
+    f.state.exists = true;
+    const expected = await f.images.inspectDestination('default', 'topic');
+    const upload = f.images.uploadPairs(
+      'default',
+      'topic',
+      expected,
+      sha('head'),
+      new Map([['a.png', Buffer.from('png')]]),
+    );
+    if (outcome === 'published') expect(await upload).toBe(submitted);
+    else
+      await expect(upload).rejects.toMatchObject({
+        code: 'REQUEST_OUTCOME_UNKNOWN',
+        reason: 'upload_outcome_unknown',
+      });
+    expect(readsAfterPatch).toBe(1);
+  },
+);
+
+it.each([
+  ['blobs', 'gh: Requires authentication (HTTP 401)', 'gh_signed_out'],
+  ['blobs', 'connection lost', 'upload_failed'],
+  ['blobs', 'gh: Git Repository is empty. (HTTP 409)', 'empty_repo'],
+  ['commits', 'gh: Write access to repository not granted. (HTTP 403)', 'no_push_permission'],
+  ['trees', 'gh: validation failed (HTTP 422)', 'upload_failed'],
+  ['commits', 'connection lost', 'upload_failed'],
+])('reports a failed %s write (%s) before updating the ref', async (resource, stderr, reason) => {
+  const f = fixture(
+    undefined,
+    (gh) => (args, input) =>
+      args[1]?.endsWith('/git/' + resource) && input
+        ? Promise.resolve({ code: 1, stdout: '', stderr })
+        : gh(args, input),
+  );
+  const expected = await f.images.inspectDestination('default', 'topic');
+  await expect(
+    f.images.uploadPairs(
+      'default',
+      'topic',
+      expected,
+      sha('head'),
+      new Map([['a.png', Buffer.from('png')]]),
+    ),
+  ).rejects.toMatchObject({ reason });
+  expect(f.writes.some((w) => w.path.startsWith('/git/refs'))).toBe(false);
+});
+
+it.each(['uncommitted', 'base_differs', 'untrusted_project'] as const)(
+  'explains %s when opening with previously eligible captures',
+  async (reason) => {
+    const f = await sessionFixture();
+    if (reason === 'uncommitted') f.proof.headTree = sha('dirty');
+    if (reason === 'base_differs') f.proof.baseTree = sha('different');
+    if (reason === 'untrusted_project') f.githubState.trusted = false;
+    expect(await f.service.open('s', f.request)).toMatchObject({ ok: false, reason });
+    expect(f.writes).toHaveLength(0);
+  },
+);
+
+it('rejects an oversize input even when rewriting the Proof Brief would shrink it', async () => {
+  const f = await sessionFixture();
+  f.request.body = '## Proof Brief\n' + '한'.repeat(21846);
+  expect(await f.service.open('s', f.request)).toMatchObject({
+    ok: false,
+    code: 'SCHEMA_INVALID',
+    reason: 'body_too_large',
+  });
+  expect(f.state.reads).toBe(0);
+  expect(f.writes).toHaveLength(0);
+});
+
+it('recognizes the editable Proof Brief heading outside fences in bounded time', () => {
+  const body =
+    '~~~md\n## Proof Brief\n~~~\n## Example' + ' '.repeat(60000) + 'notes\n  ## Proof Brief\t###';
+  const start = performance.now();
+  const present = hasProofBriefHeading(body);
+  expect(performance.now() - start).toBeLessThan(50);
+  expect(present).toBe(true);
+  expect(hasProofBriefHeading('~~~md\n## Proof Brief\n~~~\n## Proof Brief###')).toBe(false);
 });

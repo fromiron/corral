@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { CommandError } from '@corral/contracts';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -112,7 +113,9 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     }),
   });
   expect(bad.status).toBe(400);
-  expect(await bad.json()).toMatchObject({ error: { reason: 'not_github' } });
+  const { error } = await bad.json();
+  expect(CommandError.parse(error)).toMatchObject({ reason: 'not_github' });
+  expect(CommandError.safeParse({ ...error, reason: 'invalid reason' }).success).toBe(false);
   expect(
     await automation.savePrImages('default', {
       mode: 'dedicated_repo',

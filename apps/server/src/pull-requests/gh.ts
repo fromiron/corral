@@ -3,6 +3,15 @@ import { spawn } from 'node:child_process';
 export type GhResult = { code: number | 'missing' | 'timeout'; stdout: string; stderr?: string };
 export type GhRunner = (args: string[], input?: string) => Promise<GhResult>;
 
+export function isGhSignedOut(result: GhResult) {
+  return (
+    result.code === 4 ||
+    (typeof result.code === 'number' &&
+      result.code !== 0 &&
+      /\bHTTP\s+401\b/i.test(result.stderr ?? ''))
+  );
+}
+
 const GITHUB_REMOTE =
   /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;
 

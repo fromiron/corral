@@ -9,7 +9,7 @@ import {
 import type { Db } from '@corral/storage-sqlite';
 import { z } from 'zod';
 import { observedPair } from './evidence.ts';
-import { type GhResult, type GhRunner, parseGitHubRemote } from './gh.ts';
+import { type GhResult, type GhRunner, isGhSignedOut, parseGitHubRemote } from './gh.ts';
 
 type Inspection = PullRequestImagesInspection;
 type Reason = NonNullable<Inspection['errorReason']>;
@@ -21,10 +21,11 @@ const markerSha = createHash('sha1')
   .digest('hex');
 const oid = z.string().regex(/^[a-f0-9]{40}$/);
 const object = z.object({ sha: oid });
+const commitRef = z.object({ object: z.object({ sha: oid, type: z.literal('commit') }) });
 const metadata = z.object({
   default_branch: z.string().min(1),
   visibility: z.enum(['public', 'private']),
-  permissions: z.object({ push: z.boolean() }),
+  permissions: z.object({ push: z.boolean() }).nullish(),
   full_name: z.string().optional(),
 });
 export class PrImagesError extends Error {
@@ -51,20 +52,25 @@ export function repositoryName(value: string) {
 function status(result: GhResult) {
   return Number(/HTTP\s+(\d{3})/i.exec(result.stderr ?? '')?.[1]);
 }
-function read<T>(result: GhResult, schema: z.ZodType<T>): T {
+function read<T>(result: GhResult, schema: z.ZodType<T>, fallback = 'unreadable'): T {
   if (result.code !== 0)
     throw new PrImagesError(
-      result.code === 'missing'
-        ? 'gh_missing'
-        : result.code === 4 || status(result) === 401
-          ? 'gh_signed_out'
-          : 'unreadable',
+      result.code === 'missing' ? 'gh_missing' : isGhSignedOut(result) ? 'gh_signed_out' : fallback,
     );
   try {
     return schema.parse(JSON.parse(result.stdout));
   } catch {
-    throw new PrImagesError('unreadable');
+    throw new PrImagesError(fallback);
   }
+}
+
+function writtenSha(result: GhResult) {
+  const message = result.stderr ?? '';
+  if (status(result) === 409 && /repository is empty/i.test(message))
+    throw new PrImagesError('empty_repo');
+  if (status(result) === 403 && /write access to repository not granted/i.test(message))
+    throw new PrImagesError('no_push_permission');
+  return read(result, object, 'upload_failed').sha;
 }
 
 export interface ImageLinks {
@@ -114,6 +120,14 @@ export class PullRequestImages {
     if (method) args.push('--method', method, '--input', '-');
     return this.deps.gh(args, body === undefined ? undefined : JSON.stringify(body));
   }
+  private async ambiguousRepositoryError(
+    fallback: 'repo_not_found' | 'unreadable',
+  ): Promise<Reason> {
+    const auth = await this.deps.gh(['auth', 'status', '--hostname', 'github.com']);
+    if (auth.code === 'missing') return 'gh_missing';
+    if (auth.code === 'timeout') return 'unreadable';
+    return auth.code === 0 ? fallback : 'gh_signed_out';
+  }
   private async inspect(
     projectId: string,
     headBranch?: string,
@@ -148,8 +162,10 @@ export class PullRequestImages {
     const path = 'repos/' + repository;
     try {
       const response = await this.api(path);
-      if (status(response) === 404) return fail('repo_not_found');
+      if (status(response) === 404)
+        return fail(await this.ambiguousRepositoryError('repo_not_found'));
       const repo = read(response, metadata);
+      if (!repo.permissions) return fail(await this.ambiguousRepositoryError('unreadable'));
       const canonical = repo.full_name ? repositoryName(repo.full_name) : repository;
       if (!canonical) return fail('not_github');
       inspection.resolvedRepository = canonical;
@@ -173,8 +189,7 @@ export class PullRequestImages {
         inspection.branchState = 'absent';
         return { inspection, tip: null };
       }
-      const tip = read(ref, z.object({ object: z.object({ sha: oid, type: z.literal('commit') }) }))
-        .object.sha;
+      const tip = read(ref, commitRef).object.sha;
       const tree = read(await this.api(path + '/git/commits/' + tip), z.object({ tree: object }))
         .tree.sha;
       const entries = read(
@@ -247,33 +262,30 @@ export class PullRequestImages {
         const digest = createHash('sha256').update(bytes).digest('hex');
         let sha = blobs.get(digest);
         if (!sha) {
-          sha = read(
+          sha = writtenSha(
             await this.api(path + '/blobs', 'POST', {
               content: bytes.toString('base64'),
               encoding: 'base64',
             }),
-            object,
-          ).sha;
+          );
           blobs.set(digest, sha);
         }
         entries.push({ path: file, type: 'blob', mode: '100644', sha });
       }
       entries.push({ path: markerPath, type: 'blob', mode: '100644', content: marker });
-      const tree = read(
+      const tree = writtenSha(
         await this.api(path + '/trees', 'POST', {
           ...(tip ? { base_tree: tip.tree } : {}),
           tree: entries,
         }),
-        object,
-      ).sha;
-      const commit = read(
+      );
+      const commit = writtenSha(
         await this.api(path + '/commits', 'POST', {
           message: 'Add Proof Brief captures for ' + headTree.slice(0, 8),
           parents: tip ? [tip.tip] : [],
           tree,
         }),
-        object,
-      ).sha;
+      );
       const updated = tip
         ? await this.api(path + '/refs/heads/' + encodeURIComponent(inspection.branch), 'PATCH', {
             sha: commit,
@@ -284,6 +296,22 @@ export class PullRequestImages {
             sha: commit,
           });
       if (updated.code === 0) return commit;
+      if (isGhSignedOut(updated)) throw new PrImagesError('gh_signed_out');
+      if (updated.code === 'missing') throw new PrImagesError('gh_missing');
+      if (!Number.isFinite(status(updated))) {
+        const ref = await this.api(path + '/ref/heads/' + encodeURIComponent(inspection.branch));
+        const reason = 'upload_outcome_unknown';
+        try {
+          if (read(ref, commitRef).object.sha === commit) return commit;
+        } catch (error) {
+          if (!(error instanceof PrImagesError)) throw error;
+        }
+        throw new PrImagesError(
+          reason,
+          'REQUEST_OUTCOME_UNKNOWN',
+          'Could not confirm whether the captures were published.',
+        );
+      }
       if (attempt || ![409, 422].includes(status(updated)))
         throw new PrImagesError('upload_failed');
     }

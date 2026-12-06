@@ -1,9 +1,10 @@
-import type {
-  ProofBriefView,
-  ProofProvenance,
-  PullRequestDraft,
-  VerificationReport,
-  VisualCapturePair,
+import {
+  type ProofBriefView,
+  type ProofProvenance,
+  type PullRequestDraft,
+  pullRequestSections,
+  type VerificationReport,
+  type VisualCapturePair,
 } from '@corral/contracts';
 
 export interface PullRequestEvidence {
@@ -82,45 +83,11 @@ export function withoutRecordedSections(body: string): string {
   return replaceSections(body, ['testing', 'decision', 'proof brief'], '').trim();
 }
 
-function sections(body: string) {
-  const headings: { start: number; end: number; name: string }[] = [];
-  let fence = '';
-  let offset = 0;
-  for (const line of body.split('\n')) {
-    const start = offset;
-    offset += line.length + 1;
-    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.trimEnd());
-    if (fence) {
-      if (mark?.[1]?.startsWith(fence) && !mark[2]?.trim()) fence = '';
-      continue;
-    }
-    if (mark?.[1] && !(mark[1][0] === '`' && mark[2]?.includes('`'))) {
-      fence = mark[1];
-      continue;
-    }
-    const heading = /^ {0,3}(#{1,2})[ \t]+(.*)$/.exec(line.trimEnd());
-    if (!heading) continue;
-    const prev = headings.at(-1);
-    if (prev) prev.end = start;
-    headings.push({
-      start,
-      end: body.length,
-      name:
-        heading[1] === '##'
-          ? (heading[2] ?? '')
-              .replace(/[ \t]+#+$/, '')
-              .trim()
-              .toLowerCase()
-          : '',
-    });
-  }
-  return headings;
-}
 function replaceSections(body: string, names: string[], replacement: string) {
   let result = '';
   let cursor = 0;
   let inserted = false;
-  for (const heading of sections(body)) {
+  for (const heading of pullRequestSections(body)) {
     if (!names.includes(heading.name)) continue;
     result += body.slice(cursor, heading.start);
     if (!inserted && replacement) result += replacement + (heading.end < body.length ? '\n\n' : '');
@@ -129,8 +96,6 @@ function replaceSections(body: string, names: string[], replacement: string) {
   }
   return result + body.slice(cursor);
 }
-export const hasProofSection = (body: string) =>
-  sections(body).some((h) => h.name === 'proof brief');
 export const replaceProofSection = (body: string, text: string) =>
   replaceSections(body, ['proof brief'], text);
 export const unverifiedTesting = (body: string) =>

@@ -1,17 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type {
-  ErrorCode,
-  OpenPullRequest,
-  PullRequestDraft,
-  PullRequestSummary,
-  PullRequestView,
+import {
+  type ErrorCode,
+  hasProofBriefHeading,
+  type OpenPullRequest,
+  type PullRequestDraft,
+  type PullRequestSummary,
+  type PullRequestView,
 } from '@corral/contracts';
 import { git, gitText } from '../files/git.ts';
 import {
   decisionSection,
-  hasProofSection,
   type PullRequestEvidence,
   proofSection,
   renderImageTable,
@@ -20,7 +20,7 @@ import {
   unverifiedTesting,
   withoutRecordedSections,
 } from './evidence.ts';
-import { type GhResult, type GhRunner, parseGitHubRemote } from './gh.ts';
+import { type GhResult, type GhRunner, isGhSignedOut, parseGitHubRemote } from './gh.ts';
 
 import {
   consentChanged,
@@ -109,7 +109,7 @@ type Failure = Extract<PullRequestView, { kind: 'gh_missing' | 'gh_signed_out' |
 const failure = (result: GhResult): Failure =>
   result.code === 'missing'
     ? { kind: 'gh_missing' }
-    : result.code === 4
+    : isGhSignedOut(result)
       ? { kind: 'gh_signed_out' }
       : { kind: 'read_failed' };
 
@@ -308,9 +308,15 @@ export class PullRequestService {
     const settled = this.opened.get(key);
     if (settled) return settled;
     try {
+      checkBody(request.body);
       const projectId = await this.deps.projectOf?.(sessionId);
       const run = () => this.openOnce(sessionId, request, key, projectId);
-      if (!projectId || !this.deps.images || !request.proofImages || !hasProofSection(request.body))
+      if (
+        !projectId ||
+        !this.deps.images ||
+        !request.proofImages ||
+        !hasProofBriefHeading(request.body)
+      )
         return await run();
       return await this.deps.images.withDestination(projectId, run);
     } catch (error) {
@@ -352,7 +358,7 @@ export class PullRequestService {
     const bodyFile = join(this.deps.dataDir, `pr-body-${randomUUID()}.md`);
     let body = request.body;
     let uploaded = false;
-    if (hasProofSection(body)) {
+    if (hasProofBriefHeading(body)) {
       const lookup = async (path: string, field: string) => {
         const response = await this.deps.gh(['api', `repos/${local.repo}/${path}`, '--jq', field]);
         const value = response.stdout.trim();
@@ -399,6 +405,8 @@ export class PullRequestService {
         )
           throw consentChanged();
         const info = draftImages(inspection, evidence?.proof, baseTree, headTree);
+        if (info.unavailableReason === 'uncommitted' || info.unavailableReason === 'base_differs')
+          throw new PrImagesError(info.unavailableReason, 'REVISION_CONFLICT');
         const ids = info.eligiblePairs.map((p) => [p.baseCaptureId, p.headCaptureId]);
         if (
           !info.destination ||
@@ -484,7 +492,7 @@ export class PullRequestService {
         message: 'gh did not finish; read the branch again to see whether the PR opened',
       };
     if (created.code !== 0) {
-      if (created.code === 'missing' || created.code === 4) return refused(failure(created));
+      if (created.code === 'missing' || isGhSignedOut(created)) return refused(failure(created));
       return {
         ok: false,
         code: 'POLICY_ERROR',
@@ -612,6 +620,7 @@ function refused(reason: Failure): OpenResult {
   return {
     ok: false,
     code: 'CAPABILITY_DENIED',
+    ...(reason.kind === 'gh_signed_out' ? { reason: reason.kind } : {}),
     message:
       reason.kind === 'gh_missing'
         ? 'install the GitHub CLI (gh)'
