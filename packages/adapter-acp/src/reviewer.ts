@@ -171,6 +171,11 @@ export async function runReview(options: Review) {
   });
   const kill = () => {
     force = true;
+    if (child.pid) {
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {}
+    }
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     fail('ACP worker stopped');
   };
@@ -271,14 +276,27 @@ export async function runReview(options: Review) {
     clearTimeout(timer);
     await rm(root, { recursive: true, force: true });
     if (child.pid) {
-      try {
-        process.kill(-child.pid, 0);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
-          throw new Error('ACP termination unconfirmed');
-        return;
+      const deadlineMs = Date.now() + 500;
+      let killed = false;
+      for (;;) {
+        try {
+          process.kill(-child.pid, 0);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+            throw new Error('ACP termination unconfirmed');
+          return;
+        }
+        if (!killed) {
+          killed = true;
+          try {
+            process.kill(-child.pid, 'SIGKILL');
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+          }
+        }
+        if (Date.now() >= deadlineMs) throw new Error('ACP termination unconfirmed');
+        await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      throw new Error('ACP termination unconfirmed');
     }
   };
   const result = prompt()
