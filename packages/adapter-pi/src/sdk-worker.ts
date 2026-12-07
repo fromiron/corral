@@ -75,6 +75,7 @@ import {
 } from './reasoning.ts';
 import { providerRequestFence } from './request-fence.ts';
 import {
+  assertAnswerAttachmentPayload,
   assertImagePayload,
   assertProtectedPayload,
   checkpointContext,
@@ -82,11 +83,16 @@ import {
   requestRecord,
   resumedMessages,
   withProtectedContext,
+  withRequiredAnswerAttachments,
   withRequiredImages,
 } from './request-record.ts';
 import { managedRetryStream, streamedText } from './request-retry.ts';
 import { brokerParameters, describeTool } from './static-tools.ts';
-import { corralToolResultContent } from './tool-result-content.ts';
+import {
+  type AnswerAttachmentContent,
+  corralToolResultContent,
+  createAnswerAttachmentDelivery,
+} from './tool-result-content.ts';
 import { normalizeUsage } from './usage.ts';
 import type { WorkerDeps } from './worker.ts';
 import {
@@ -364,6 +370,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         if (event.type === 'error') return { ...event, error: proxyMessage(event.error) };
         return event;
       };
+      const answerAttachments = createAnswerAttachmentDelivery();
       const oneRequest = (
         _model: Model<string>,
         context: Context,
@@ -372,6 +379,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         logicalRequestId: string,
         retryIndex: number,
         attempts: { modelCallId?: string },
+        requiredAnswers: AnswerAttachmentContent[],
       ) => {
         const out = createAssistantMessageEventStream();
         // The turn this attempt answers; only a turn response can be cut by an interrupt.
@@ -404,7 +412,10 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               `Skill resources: skills/${skill.name}/\n${skill.content}`;
           }
         }
-        let requestContext = pruneToolResults(normalizeContext(owned));
+        let requestContext = withRequiredAnswerAttachments(
+          pruneToolResults(normalizeContext(owned)),
+          requiredAnswers,
+        );
         if (session && supportsFixedToolDeclarations(model)) {
           const catalog = session
             .getAllTools()
@@ -584,11 +595,17 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               maxTokens: outputCap,
               onPayload: async (payload, payloadModel) => {
                 const updated = await options?.onPayload?.(payload, payloadModel);
-                const actual = cleanJson(updated ?? payload);
-                const serialized = canonicalJson(actual);
+                const actual = structuredClone(updated ?? payload);
+                const json = cleanJson(actual);
+                const serialized = canonicalJson(json);
                 assertProtectedPayload(actual, protectedSections, serialized);
                 if (requestPurpose === 'turn' || requestPurpose === 'retry')
                   assertImagePayload(actual, start.images);
+                assertAnswerAttachmentPayload(
+                  model.api === 'bedrock-converse-stream' ? actual : json,
+                  requiredAnswers,
+                  model.api,
+                );
                 const wire = verifyReasoningWire(
                   model,
                   actual,
@@ -693,6 +710,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         streamSimple: (selected, context, options) => {
           const requestPurpose = nativeDepth ? 'extension' : purpose;
           const logicalRequestId = `request_${++logicalRequests}`;
+          const requiredAnswers = requestPurpose === 'turn' ? answerAttachments.take() : [];
           const attempts: { modelCallId?: string } = {};
           // Only a turn response can be cut by an interrupt; a cut is never retried.
           const flight: TurnFlight | null =
@@ -750,6 +768,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 logicalRequestId,
                 attempt,
                 attempts,
+                requiredAnswers,
               ),
           });
           if (flight)
@@ -900,7 +919,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               (name === 'reply' && replyCompletesAssignment(start.assignment, reply.result ?? {}))
             )
               completionAccepted = true;
-            return corralToolResultContent(name, reply.result ?? {});
+            return corralToolResultContent(name, reply.result ?? {}, answerAttachments.record);
           },
         };
       });

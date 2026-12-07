@@ -221,6 +221,52 @@ it('lets a person skip ahead but marks missing answers and holds Send until they
   expect(sendCommand).not.toHaveBeenCalled();
 });
 
+it('keeps dropped and pasted files on their own questions through review and one receipt', async () => {
+  const { sendCommand } = setup({
+    key: 'files',
+    questions: [
+      { id: 'one', prompt: 'First source?', kind: 'text' },
+      { id: 'two', prompt: 'Second source?', kind: 'text' },
+    ],
+  });
+  const file = (name: string, value: string) =>
+    Object.assign(new File([value], name, { type: 'text/plain' }), {
+      arrayBuffer: async () => new TextEncoder().encode(value).buffer,
+    });
+  fireEvent.drop(form(), { dataTransfer: { files: [file('first.txt', 'first body')] } });
+  expect(await screen.findByRole('button', { name: 'Remove first.txt' })).toBeVisible();
+  await userEvent.click(next());
+  expect(screen.queryByRole('button', { name: 'Remove first.txt' })).not.toBeInTheDocument();
+  fireEvent.paste(screen.getByRole('textbox', { name: 'Your answer' }), {
+    clipboardData: { files: [file('second.txt', 'second body')] },
+  });
+  expect(await screen.findByRole('button', { name: 'Remove second.txt' })).toBeVisible();
+  await userEvent.click(next());
+  expect(within(form()).getByRole('list', { name: 'Review answers' })).toHaveTextContent(
+    /first.txt.*second.txt/,
+  );
+  expect(sendCommand).not.toHaveBeenCalled();
+  await userEvent.click(send());
+  expect(sendCommand).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      type: 'answer_user',
+      expectedControlRevision: 4,
+      payload: expect.objectContaining({
+        answers: [
+          {
+            questionId: 'one',
+            attachments: [expect.objectContaining({ name: 'first.txt', text: 'first body' })],
+          },
+          {
+            questionId: 'two',
+            attachments: [expect.objectContaining({ name: 'second.txt', text: 'second body' })],
+          },
+        ],
+      }),
+    }),
+  );
+});
+
 it('disables every question fieldset and the step controls while the answer is being sent', async () => {
   let settle: (receipt: Receipt) => void = () => {};
   const sendCommand = vi.fn(
@@ -284,6 +330,36 @@ it('a composing Enter neither advances nor sends; a plain Enter in a text answer
   await userEvent.type(second, 'b{Enter}');
   expect(title()).toHaveTextContent('Review answers');
   expect(sendCommand).not.toHaveBeenCalled();
+});
+
+it('sends a single answer with a file only when the Send answer button is activated', async () => {
+  const { sendCommand } = setup({
+    key: 'one_file',
+    questions: [{ id: 'source', kind: 'text', prompt: 'Attach the source?' }],
+  });
+  const file = Object.assign(new File(['Evidence'], 'evidence.txt', { type: 'text/plain' }), {
+    arrayBuffer: async () => new TextEncoder().encode('Evidence').buffer,
+  });
+  fireEvent.drop(form(), { dataTransfer: { files: [file] } });
+  expect(await screen.findByRole('button', { name: 'Remove evidence.txt' })).toBeVisible();
+  await userEvent.type(screen.getByRole('textbox', { name: 'Your answer' }), 'Here{Enter}');
+  expect(sendCommand).not.toHaveBeenCalled();
+  send().focus();
+  await userEvent.keyboard('{Enter}');
+  expect(sendCommand).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      type: 'answer_user',
+      payload: expect.objectContaining({
+        answers: [
+          {
+            questionId: 'source',
+            text: 'Here',
+            attachments: [expect.objectContaining({ name: 'evidence.txt', text: 'Evidence' })],
+          },
+        ],
+      }),
+    }),
+  );
 });
 
 it('names who asks only where it tells something, and carries no execution id', () => {

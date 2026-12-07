@@ -40,6 +40,7 @@ import { ComposerHeader, ComposerStatus, PreRun } from './ComposerStatus.tsx';
 import { AdvisorControl, openAdvisorControl } from './composer/AdvisorControl.tsx';
 import { AdmissionFailed, useWorktreeAdmission } from './composer/admission.tsx';
 import { composerAvailability } from './composer/availability.ts';
+import { CompareLaunch } from './composer/CompareLaunch.tsx';
 import {
   ComposerCard,
   type ComposerStop,
@@ -796,7 +797,32 @@ function SessionComposer({
           )}
         </>
       }
-      settings={loading ? null : <RequestTools {...requestTools} />}
+      settings={
+        loading ? null : (
+          <>
+            <RequestTools {...requestTools} />
+            {runMode === 'live' &&
+            services.workspaces?.compareLaunch &&
+            (intent === 'next' || intent === 'queue') ? (
+              <CompareLaunch
+                sessionId={session.sessionId}
+                prompt={text.trim()}
+                withAttachments={Boolean(
+                  attachments.length ||
+                    images.length ||
+                    picked.length ||
+                    references.length ||
+                    missingChips.length,
+                )}
+                profiles={profiles}
+                preferred={autoChoice.modelProfile}
+                permissionMode={permissionMode}
+                disabled={attachBusy}
+              />
+            ) : null}
+          </>
+        )
+      }
       // One raised surface the column's width: the activity bar, what waits to start, the
       // notes for the next request, and the input with its tool line.
       activity={

@@ -151,7 +151,9 @@ import {
 } from './artifact-retention.ts';
 import {
   directiveWithAttachments,
+  type NormalizeAnswerImage,
   namedTextAttachment,
+  prepareUserAnswer,
   textAttachmentSource,
   validTextAttachments,
 } from './attachments.ts';
@@ -470,6 +472,7 @@ export interface CoordinatorDeps {
   };
   runtimeRecovery?: { confirm(): Promise<void> };
   images?: { read(sessionId: string, reference: ImageAttachment): ImageInput | null };
+  normalizeAnswerImage?: NormalizeAnswerImage;
   tools?: ExternalTools;
   files?: FileTools;
   /** The work folders a Run's paths may name; a review shows them as `[workspace]`. */
@@ -1007,6 +1010,7 @@ export class Coordinator {
   private readonly files: FileTools | undefined;
   private readonly workspaceRoots: CoordinatorDeps['workspaceRoots'];
   private readonly images: CoordinatorDeps['images'];
+  private readonly normalizeAnswerImage: NormalizeAnswerImage | undefined;
   private readonly imageGeneration: CoordinatorDeps['imageGeneration'];
   private readonly previewTools: CoordinatorDeps['previewTools'];
   private readonly harnesses: HarnessResolver | undefined;
@@ -1049,6 +1053,7 @@ export class Coordinator {
     this.files = deps.files;
     this.workspaceRoots = deps.workspaceRoots;
     this.images = deps.images;
+    this.normalizeAnswerImage = deps.normalizeAnswerImage;
     this.imageGeneration = deps.imageGeneration;
     this.previewTools = deps.previewTools;
     this.harnesses = deps.harnesses;
@@ -9205,8 +9210,18 @@ export class Coordinator {
     )
       return refuse('SCHEMA_INVALID', 'the answer does not match the question schema');
     const answers = command.payload.answers;
+    if (
+      answers.some((item) => item.attachments?.some((file) => file.kind === 'image_attachment')) &&
+      (!this.normalizeAnswerImage || (input.mode === 'live' && input.model.imageInput !== true))
+    )
+      return refuse('CAPABILITY_DENIED', 'the waiting model cannot receive image attachments');
+    let prepared: ReturnType<typeof prepareUserAnswer>;
+    try {
+      prepared = prepareUserAnswer(answers, this.ids, this.normalizeAnswerImage);
+    } catch {
+      return refuse('SCHEMA_INVALID', 'an answer attachment is invalid or exceeds its limit');
+    }
     const answerRef = this.ids.next('artifact_version');
-    const result = { status: 'answered', answers };
     const receipt = this.controlReceipt(
       run,
       command,
@@ -9215,17 +9230,27 @@ export class Coordinator {
         {
           type: 'user_input.answered',
           executionId,
-          payload: { requestId, executionId, attemptNo, answerRef, answerHash: hashOf(result) },
+          payload: {
+            requestId,
+            executionId,
+            attemptNo,
+            answerRef,
+            answerHash: hashOf(prepared.record),
+          },
         },
         ...tool.closing(answerRef),
         ...this.uiContinuation(run, pending),
       ],
       'applied',
       'immediate',
-      () => this.store.putArtifactText(run.runId, answerRef, canonicalJson(result)),
+      () => {
+        for (const [ref, file] of prepared.files)
+          this.store.putArtifactText(run.runId, ref, canonicalJson(file));
+        this.store.putArtifactText(run.runId, answerRef, canonicalJson(prepared.record));
+      },
     );
     run.userInputs.delete(requestId);
-    pending.finish(result);
+    pending.finish(prepared.result);
     this.wake(run);
     return receipt;
   }

@@ -950,6 +950,19 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     CREATE INDEX IF NOT EXISTS pull_request_wake_events_by_session
       ON pull_request_wake_events (session_id, event_id);`,
   },
+  {
+    name: '0062_sub_session_delegation_origin',
+    sql: `ALTER TABLE work_sessions ADD COLUMN delegation_origin_json TEXT CHECK(json_valid(delegation_origin_json));
+ALTER TABLE work_sessions ADD COLUMN comparison_origin_json TEXT CHECK(json_valid(comparison_origin_json));
+CREATE UNIQUE INDEX work_sessions_delegation_origin
+  ON work_sessions(parent_session_id, delegation_origin_json) WHERE delegation_origin_json IS NOT NULL;
+CREATE TABLE comparison_commands (
+  command_id TEXT PRIMARY KEY,
+  parent_session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+  request_hash TEXT NOT NULL,
+  source_json TEXT CHECK(json_valid(source_json))
+) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

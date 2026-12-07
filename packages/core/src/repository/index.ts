@@ -5,8 +5,10 @@ import {
   AutoRouteLevel,
   type Clock,
   CommandError,
+  type ComparisonOrigin,
   CorralDefinition,
   CorralDefinitionDraft,
+  type DelegationOrigin,
   HarnessBindingRef,
   Identifier,
   type ImageAttachment,
@@ -224,6 +226,8 @@ export interface WorkSession {
    */
   advisor?: SessionAdvisor | null;
   parentSessionId?: string | null;
+  delegationOrigin?: DelegationOrigin | null;
+  comparisonOrigin?: ComparisonOrigin | null;
   entries: SessionEntry[];
   /** present only for a meeting; changed only by the meeting service. */
   meeting?: MeetingState;

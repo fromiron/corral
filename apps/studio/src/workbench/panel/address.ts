@@ -55,6 +55,8 @@ export const FRAME_PARAMS = [
   'corral',
   'browser',
   'message',
+  'delegationRun',
+  'delegationTask',
   'respond',
   'advice',
   'compose',
@@ -64,7 +66,7 @@ export function readAddress(search: SessionSearch): AddressCase {
   // A message without `panel` is going to that message; with `panel` the address is a panel
   // address and the conversation is only placed at the message.
   const bringForward = Boolean(
-    search.respond || search.advice || (search.message && !search.panel),
+    search.respond || search.advice || ((search.message || search.delegationTask) && !search.panel),
   );
   // A request to respond is answered in the conversation and never opens a tab.
   if (search.respond) return { kind: 'neither', bringForward };
@@ -151,7 +153,12 @@ export function nextSearch(
   const { tab: _legacy, ...unread } = withoutFrameParams(current as Record<string, unknown>);
   const rest = unread as SessionSearch;
   // A message to go to stays, on entry too: the conversation is placed at it after restoring.
-  const message = current.message ? { message: current.message } : {};
+  const message = {
+    ...(current.message ? { message: current.message } : {}),
+    ...(current.delegationRun && current.delegationTask
+      ? { delegationRun: current.delegationRun, delegationTask: current.delegationTask }
+      : {}),
+  };
   const address = result.address;
   if ('compose' in address) return { ...rest, ...message, compose: true };
   const source = own ?? (addressedTab(current) === result.state.selected ? current : {});

@@ -148,11 +148,17 @@ export function exportRunArchive(
         event.type === 'runtime.checkpoint_created' ? [event.payload.contextRef] : [],
       ),
     );
+    const userAnswerRefs = new Set(
+      events.flatMap((event) =>
+        event.type === 'user_input.answered' ? [event.payload.answerRef] : [],
+      ),
+    );
     const artifacts: Record<string, string> = {};
     const media: Record<string, { descriptor: BinaryArtifact; dataHex: string }> = {};
     for (const id of versionIds) {
       // Export only the available current result; operational contexts and old versions are not archives.
       if (
+        userAnswerRefs.has(id) ||
         !run.projection.output?.artifactVersionIds.includes(id) ||
         !canReadArtifactBody(run.projection, id)
       )

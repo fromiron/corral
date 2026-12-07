@@ -384,7 +384,7 @@ function WorkSessionPage() {
     // The tree shared by the 파일 tab and the tree column is one visit's.
     onEnter: forgetTreeState,
     onBringForward: (arrived) => {
-      if (arrived.respond) revealPendingTray(tray, session.sessionId);
+      if (arrived.respond) revealPendingTray(tray, session.sessionId, arrived.run);
       // The frame consumes `advice` from the address as it brings the conversation forward: the
       // arrival is taken from here, never from a later read of the address.
       const runId = arrived.advice;
@@ -1490,6 +1490,7 @@ function WorkSessionPage() {
                               runs={runs}
                               active={active}
                               liveRunId={liveRunId}
+                              canOpenDelegation={Boolean(copyNow.copy)}
                               conversationInoperable={!operable}
                               onChange={refresh}
                               sessionReads={sessionReads}

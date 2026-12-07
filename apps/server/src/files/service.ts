@@ -6540,6 +6540,49 @@ export class WorkspaceService implements FileTools {
     branchTitle: string,
     from?: { head: string; tree: string },
   ): Promise<string> {
+    return this.lease(`sub-session:${sessionId}`, () =>
+      this.seedSubSession(parentId, sessionId, branchTitle, from),
+    );
+  }
+
+  async comparisonSource(parentId: string, projectId: string) {
+    const binding = this.binding(projectId);
+    if (!binding?.is_git) return null;
+    if (!binding.trusted)
+      throw new WorkspaceError('CAPABILITY_DENIED', 'trust the repository before making copies');
+    const parent = this.worktree(parentId);
+    const path = parent?.worktree_path ?? binding.root_path;
+    if ((parent && parent.binding_id !== binding.id) || !existsSync(path))
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'the source working folder is unavailable');
+    return this.lease(path, async () => {
+      const head = await gitText(path, ['rev-parse', '--verify', 'HEAD^{commit}']);
+      const tree = parent
+        ? await this.snapshotTree(path)
+        : await gitText(path, ['rev-parse', `${head}^{tree}`]);
+      return { bindingId: binding.id, head, tree };
+    });
+  }
+
+  async prepareComparisonCopy(
+    parentId: string,
+    sessionId: string,
+    title: string,
+    source: { bindingId: string; head: string; tree: string },
+    signal: AbortSignal,
+  ) {
+    const binding = this.bindingOfSession(sessionId);
+    if (binding?.id !== source.bindingId || !binding.trusted)
+      throw new WorkspaceError('REVISION_CONFLICT', 'the comparison repository changed');
+    await this.branchFromCopy(parentId, sessionId, title, source);
+    await this.setups.requireReady(sessionId, signal);
+  }
+
+  private async seedSubSession(
+    parentId: string,
+    sessionId: string,
+    branchTitle: string,
+    from?: { head: string; tree: string },
+  ): Promise<string> {
     const checkpointId = `sub_${sessionId}`;
     const session = this.db
       .prepare('SELECT project_id FROM work_sessions WHERE id=?')

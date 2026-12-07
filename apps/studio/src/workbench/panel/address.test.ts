@@ -95,6 +95,8 @@ describe('reading the session address (주소와 기억)', () => {
         'corral',
         'browser',
         'message',
+        'delegationRun',
+        'delegationTask',
         'respond',
         'advice',
         'compose',

@@ -77,6 +77,8 @@ test('a long conversation restores the request anchor without mounting the whole
     .toBeLessThan(4);
   await page.getByRole('button', { name: 'Jump to latest' }).click();
   await expect(timeline).toContainText('Request 999');
+  const target = timeline.locator('[data-chat-item="entry_fixture123"]');
+  await expect(target).toHaveCount(0);
   // The sidebar's search field opens the palette, whose last entry searches message text.
   const search = await openTextSearch(page);
   await search.getByRole('textbox', { name: 'Search text' }).fill('Request 123 한국어');
@@ -84,7 +86,8 @@ test('a long conversation restores the request anchor without mounting the whole
   await search.getByRole('switch', { name: 'Include private messages and results' }).check();
   await expect(search).toContainText('1 matches');
   await search.getByRole('link').filter({ hasText: 'request 123' }).click();
-  await expect(timeline.locator('[data-chat-item="entry_fixture123"]')).toBeVisible();
+  await expect(target).toBeVisible();
+  await expect(target).toBeFocused();
   expect(corral.errors).toEqual([]);
 });
 

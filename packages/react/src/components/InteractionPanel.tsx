@@ -2,8 +2,11 @@ import {
   type EventOf,
   ExtensionUiNotice,
   ExtensionUiRequest,
+  IMAGE_MAX_COUNT,
   type RunEvent,
-  UserAnswers,
+  TEXT_ATTACHMENT_MAX_COUNT,
+  UserAnswerRecords,
+  type UserAnswers,
   UserInputRequest,
   validUserAnswers,
 } from '@corral/contracts';
@@ -16,12 +19,19 @@ import {
 import { type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import {
+  BROWSER_IMAGE_TYPES,
+  prepareQuestionAttachment,
+  questionAttachmentKey,
+} from '../answer-files.ts';
+import { File as FileIcon, X } from '../icons.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import {
   AnswerDraftTarget,
   keepUnsentAnswer,
   settleUnsentAnswer,
   unsentAnswer,
+  unsentQuestionAnswers,
 } from '../run/unsentAnswers.ts';
 import { FirstRow } from './FirstRow.tsx';
 import { useFreshDecisions } from './freshDecisions.ts';
@@ -74,7 +84,7 @@ function answerSummary(requestText: string | undefined, answerText: string | und
   if (!requestText || !answerText) return null;
   try {
     const request = UserInputRequest.parse(JSON.parse(requestText));
-    const answers = UserAnswers.parse(JSON.parse(answerText)?.answers);
+    const answers = UserAnswerRecords.parse(JSON.parse(answerText)?.answers);
     const words = answers
       .map((answer) => {
         const question = request.questions.find((q) => q.id === answer.questionId);
@@ -83,6 +93,7 @@ function answerSummary(requestText: string | undefined, answerText: string | und
             .filter((option) => answer.optionIds?.includes(option.id))
             .map((option) => option.label),
           ...(answer.text ? [answer.text] : []),
+          ...(answer.attachments ?? []).map((file) => file.name),
         ].join(', ');
       })
       .filter(Boolean)
@@ -567,16 +578,20 @@ function UserQuestionPrompt({
   const stepHeading = useRef<HTMLParagraphElement>(null);
   const headingId = useId();
   const draftTarget = useContext(AnswerDraftTarget);
-  const [values, setValues] = useState<Record<string, UserAnswers[number]>>(() =>
-    Object.fromEntries(
-      Object.entries(unsentAnswer(session, event.payload.requestId)).map(([id, text]) => [
-        id,
-        { questionId: id, text },
-      ]),
-    ),
+  const [values, setValues] = useState<Record<string, UserAnswers[number]>>(
+    () =>
+      unsentQuestionAnswers(session, event.payload.requestId) ??
+      Object.fromEntries(
+        Object.entries(unsentAnswer(session, event.payload.requestId)).map(([id, text]) => [
+          id,
+          { questionId: id, text },
+        ]),
+      ),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [reading, setReading] = useState(false);
+  const readInFlight = useRef(false);
   // With two or more questions, one question per step and then a review step (index = count).
   const [step, setStep] = useState(0);
   const moved = useRef(false);
@@ -599,11 +614,83 @@ function UserQuestionPrompt({
           return typed ? [[question.id, typed]] : [];
         }),
       ),
+      next,
     );
+  };
+  const requestId = event.payload.requestId;
+  const unconfirmed = useStore(session, (state) =>
+    Object.values(state.unconfirmedCommands ?? {}).find(
+      ({ command }) =>
+        command.type === 'answer_user' &&
+        command.runId === event.runId &&
+        command.payload.requestId === requestId,
+    ),
+  );
+  const pickFiles = async (q: UserInputRequest['questions'][number], files: File[]) => {
+    if (busy || unconfirmed || readInFlight.current || !files.length) return;
+    const previous = Object.values(values).flatMap((value) => value.attachments ?? []);
+    const newImages = files.filter((file) => BROWSER_IMAGE_TYPES.includes(file.type)).length;
+    const oldImages = previous.filter((file) => file.kind === 'image_attachment').length;
+    if (
+      newImages + oldImages > IMAGE_MAX_COUNT ||
+      previous.length - oldImages + files.length - newImages > TEXT_ATTACHMENT_MAX_COUNT
+    ) {
+      setError(t('answerAttachmentLimit'));
+      return;
+    }
+    const projection = session.getState().projection;
+    const profile = projection?.executions[event.payload.executionId]?.modelProfile;
+    if (
+      newImages &&
+      projection?.mode === 'live' &&
+      (!profile || projection.modelProfiles[profile]?.imageInput !== true)
+    ) {
+      setError(t('answerImageUnsupported'));
+      return;
+    }
+    readInFlight.current = true;
+    setReading(true);
+    setError('');
+    try {
+      const prepared = await Promise.all(files.map(prepareQuestionAttachment));
+      const state = session.getState();
+      if (
+        !form.current ||
+        !pendingInteractions(state.events, state.projection).some(
+          (item) => item.kind === 'question' && item.event.payload.requestId === requestId,
+        )
+      )
+        return;
+      const current = values[q.id] ?? { questionId: q.id };
+      const attachments = new Map(
+        [...(current.attachments ?? []), ...prepared].map((file) => [
+          questionAttachmentKey(file),
+          file,
+        ]),
+      );
+      answer({
+        ...values,
+        [q.id]: {
+          ...current,
+          ...(q.kind === 'single' ? { optionIds: [] } : {}),
+          attachments: [...attachments.values()],
+        },
+      });
+    } catch {
+      setError(t('answerAttachmentFailed'));
+    } finally {
+      readInFlight.current = false;
+      setReading(false);
+    }
   };
   const count = request?.questions.length ?? 0;
   const stepped = count >= 2;
   const reviewing = stepped && step >= count;
+  const currentQuestion = request?.questions[step];
+  const fileTarget =
+    currentQuestion?.kind === 'text' || currentQuestion?.allowFreeText
+      ? currentQuestion
+      : undefined;
   useEffect(() => {
     void step;
     // Only a step change moves focus; the first render leaves it where the person is.
@@ -617,8 +704,9 @@ function UserQuestionPrompt({
     const state = session.getState();
     if (
       busy ||
+      readInFlight.current ||
       !request ||
-      !validUserAnswers(request, answers) ||
+      (!unconfirmed && !validUserAnswers(request, answers)) ||
       !state.projection ||
       state.runId !== event.runId
     )
@@ -633,17 +721,19 @@ function UserQuestionPrompt({
     setBusy(true);
     setError('');
     try {
-      const receipt = await state.sendCommand({
-        type: 'answer_user',
-        expectedControlRevision: state.projection.controlRevision,
-        payload: {
-          requestId: event.payload.requestId,
-          executionId: event.payload.executionId,
-          attemptNo: event.payload.attemptNo,
-          schemaHash: event.payload.schemaHash,
-          answers,
-        },
-      });
+      const receipt = await (unconfirmed
+        ? state.retryCommand(unconfirmed.command.commandId)
+        : state.sendCommand({
+            type: 'answer_user',
+            expectedControlRevision: state.projection.controlRevision,
+            payload: {
+              requestId: event.payload.requestId,
+              executionId: event.payload.executionId,
+              attemptNo: event.payload.attemptNo,
+              schemaHash: event.payload.schemaHash,
+              answers,
+            },
+          }));
       if (receipt.error) setError(receipt.error.message);
       else settleUnsentAnswer(session, event.payload.requestId, 'answered');
       if (!receipt.error && ownedFocus)
@@ -685,10 +775,12 @@ function UserQuestionPrompt({
   );
   const questionFieldset = (q: UserInputRequest['questions'][number], hidden = false) => {
     const value = values[q.id] ?? { questionId: q.id };
+    const freeText = q.kind === 'text' || q.allowFreeText;
+    const inputId = `${headingId}-files-${q.id}`;
     return (
       <fieldset
         key={q.id}
-        disabled={busy}
+        disabled={busy || reading || Boolean(unconfirmed)}
         hidden={hidden}
         aria-label={q.prompt}
         className="flex min-w-0 flex-col gap-2"
@@ -733,7 +825,7 @@ function UserQuestionPrompt({
             </span>
           </label>
         ))}
-        {q.kind === 'text' || q.allowFreeText ? (
+        {freeText ? (
           <label
             className="flex flex-col gap-1"
             htmlFor={`${event.payload.requestId}-${q.id}-text`}
@@ -757,11 +849,69 @@ function UserQuestionPrompt({
                       ? { optionIds: value.optionIds }
                       : {}),
                     ...(content.trim() ? { text: content } : {}),
+                    ...(value.attachments?.length ? { attachments: value.attachments } : {}),
                   },
                 });
               }}
             />
           </label>
+        ) : null}
+        {freeText && !readOnly ? (
+          <div className="flex flex-wrap items-center gap-1">
+            <input
+              id={inputId}
+              type="file"
+              multiple
+              accept={[
+                ...BROWSER_IMAGE_TYPES,
+                '.txt',
+                '.md',
+                '.markdown',
+                '.json',
+                '.csv',
+                'text/plain',
+                'text/markdown',
+                'application/json',
+                'text/csv',
+              ].join(',')}
+              hidden
+              onChange={(e) => {
+                const files = [...(e.currentTarget.files ?? [])];
+                e.currentTarget.value = '';
+                void pickFiles(q, files);
+              }}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              onClick={() => document.getElementById(inputId)?.click()}
+            >
+              <FileIcon />
+              {t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
+            </Button>
+            {value.attachments?.map((file) => (
+              <Button
+                key={questionAttachmentKey(file)}
+                type="button"
+                variant="tertiary"
+                size="compact"
+                aria-label={t('answerRemoveAttachment', { name: file.name })}
+                className="min-w-0 max-w-full"
+                onClick={() => {
+                  const attachments = value.attachments?.filter((item) => item !== file) ?? [];
+                  answer({
+                    ...values,
+                    [q.id]: { ...value, attachments: attachments.length ? attachments : undefined },
+                  });
+                  setError('');
+                }}
+              >
+                <span className="truncate">{file.name}</span>
+                <X />
+              </Button>
+            ))}
+          </div>
         ) : null}
       </fieldset>
     );
@@ -803,6 +953,20 @@ function UserQuestionPrompt({
     <AgentCard data-question={event.payload.requestId} className="text-caption">
       <form
         ref={form}
+        onPaste={(e) => {
+          const files = [...e.clipboardData.files];
+          if (!fileTarget || !files.length) return;
+          e.preventDefault();
+          void pickFiles(fileTarget, files);
+        }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.files.length) return;
+          e.preventDefault();
+          if (fileTarget) void pickFiles(fileTarget, [...e.dataTransfer.files]);
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229))
             event.preventDefault();
@@ -810,9 +974,9 @@ function UserQuestionPrompt({
         className="flex min-w-0 flex-col"
         onSubmit={(e) => {
           e.preventDefault();
+          if (readInFlight.current) return;
           // A question step's submit (Next, or Enter in a text answer) only moves on.
           if (stepped && !reviewing) goTo(step + 1);
-          else void submit();
         }}
         // Each question's form is its own landmark, told apart by its first question, and by its
         // run where several runs' requests stand together.
@@ -861,17 +1025,23 @@ function UserQuestionPrompt({
               <Button
                 type="button"
                 variant="tertiary"
-                disabled={busy}
+                disabled={busy || reading}
                 onClick={() => goTo(step - 1)}
               >
                 {t('previousQuestion')}
               </Button>
             ) : null}
             {stepped && !reviewing ? (
-              <Button type="submit">{t('nextQuestion')}</Button>
+              <Button type="submit" disabled={reading}>
+                {t('nextQuestion')}
+              </Button>
             ) : (
-              <Button type="submit" disabled={busy || !validUserAnswers(request, answers)}>
-                {t('sendAnswer')}
+              <Button
+                type="button"
+                disabled={busy || reading || (!unconfirmed && !validUserAnswers(request, answers))}
+                onClick={() => void submit()}
+              >
+                {t(unconfirmed ? 'answerCheckReceipt' : 'sendAnswer')}
               </Button>
             )}
           </RequestCardFoot>
@@ -903,6 +1073,7 @@ function ReviewRow({
       .filter((option) => given.optionIds?.includes(option.id))
       .map((option) => option.label),
     ...(given.text ? [given.text] : []),
+    ...(given.attachments ?? []).map((file) => file.name),
   ].join(', ');
   return (
     <li className="flex items-start gap-2 py-2">
