@@ -190,6 +190,27 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     repository: draft.repository,
     mergeBase: draft.mergeBase,
   };
+  const comparison = {
+    head: request.head,
+    base: request.base,
+    repository: request.repository,
+    mergeBase: request.mergeBase,
+  };
+  const readsBefore = ghReads.length;
+  expect(await workspaces.checkPullRequestPush(sessionId, comparison)).toEqual({ ok: true });
+  await expect(
+    workspaces.checkPullRequestPush(sessionId, {
+      ...comparison,
+      head: { branch, commit: '0'.repeat(40) },
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT', reason: 'branch_moved' });
+  git(original, 'remote', 'set-url', 'origin', 'https://github.com/someone/widgets.git');
+  await expect(workspaces.checkPullRequestPush(sessionId, comparison)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+    reason: 'repository_changed',
+  });
+  git(original, 'remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
+  expect(ghReads).toHaveLength(readsBefore);
   await expect(
     workspaces.openPullRequest(sessionId, {
       ...request,
@@ -347,13 +368,15 @@ it('drafts a sub-session PR from where its copy forked from the parent, and forg
     ],
   });
   expect(parentObserved()).toBe(observed);
-  const badBase = await call(`${server.url}/api/v1/sessions/${sessionId}/pull-request/draft`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ operationId: 'pr_draft_bad', base: '--upload-pack=touch' }),
-  });
-  expect(badBase.status).toBe(400);
-  expect((await badBase.json()).error).toMatchObject({ code: 'SCHEMA_INVALID' });
+  for (const base of ['--upload-pack=touch', 'HEAD']) {
+    const badBase = await call(`${server.url}/api/v1/sessions/${sessionId}/pull-request/draft`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ operationId: 'pr_draft_bad', base }),
+    });
+    expect(badBase.status).toBe(400);
+    expect((await badBase.json()).error).toMatchObject({ code: 'SCHEMA_INVALID' });
+  }
   expect(
     await workspaces.pullRequestDraft(sessionId, {
       operationId: 'pr_draft_parent',

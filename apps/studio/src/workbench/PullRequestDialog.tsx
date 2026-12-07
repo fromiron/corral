@@ -73,6 +73,7 @@ export async function pushBranch(
   sessionId: string,
   branch: string,
   operationId: string,
+  head?: string,
 ) {
   let operation = await (async () => workspaces.gitOperation(sessionId, operationId))().catch(
     () => null,
@@ -85,7 +86,7 @@ export async function pushBranch(
       operationId,
       kind: 'push',
       target,
-      expect: { head: status.head.oid, indexHash: status.indexHash },
+      expect: { head: head ?? status.head.oid, indexHash: status.indexHash },
       remote: 'origin',
       branch,
       runHooks: true,
@@ -161,15 +162,17 @@ function Comparisons({
           className="m-0 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1"
         >
           {chooser}
-          <span className="inline-flex min-w-0 gap-1.5">
+          <span className="flex min-w-0 max-w-full items-baseline gap-1.5 whitespace-nowrap">
             <span>←</span>
-            <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{head}</span>
-          </span>
-          {draft && draft.base === base ? (
-            <span className="whitespace-nowrap">
-              · <span className="font-mono">{shortTree(draft.head.commit)}</span>
+            <span className="min-w-0 truncate font-mono" title={head}>
+              {head}
             </span>
-          ) : null}
+            {draft && draft.base === base ? (
+              <span className="shrink-0">
+                · <span className="font-mono">{shortTree(draft.head.commit)}</span>
+              </span>
+            ) : null}
+          </span>
         </dd>
       </dl>
     </div>
@@ -312,12 +315,17 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
       const unread = !read || UNREAD.has(read.kind);
       const here =
         (read?.kind === 'open' || read?.kind === 'none') && read.branch === draft.head.branch;
-      if (here && read?.kind === 'open' && read.pr.baseRefName !== draft.base) {
+      const found = here && read?.kind === 'open' ? read.pr : null;
+      if (found && found.baseRefName !== draft.base) {
         step('blocked', t('dialog.otherBase'));
         return;
       }
-      if ((here && read?.kind === 'open') || (opened && !unread)) {
+      if ((found && (opened || found.headSha === draft.head.commit)) || (opened && !unread)) {
         done();
+        return;
+      }
+      if (found) {
+        step('ready', t('dialog.moved'));
         return;
       }
       if (!here) {
@@ -344,7 +352,19 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
     try {
       if (current.action === 'push_and_open') {
         step('pushing');
-        await pushBranch(workspaces, sessionId, draft.head.branch, current.pushOperationId);
+        await workspaces.checkPullRequestPush(sessionId, {
+          head: draft.head,
+          base: draft.base,
+          repository: draft.repository,
+          mergeBase: draft.mergeBase,
+        });
+        await pushBranch(
+          workspaces,
+          sessionId,
+          draft.head.branch,
+          current.pushOperationId,
+          draft.head.commit,
+        );
       }
       step('opening');
       sent = true;

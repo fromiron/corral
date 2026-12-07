@@ -7148,13 +7148,13 @@
         "truncated": "Partly read"
       },
       "reason": {
-        "forked": "Two open pull requests share a branch here, so positions aren't counted.",
+        "forked": "More than one open pull request shares a branch here, so positions aren't counted.",
         "cycle": "The base branches of these pull requests loop back on each other, so the stack has no bottom.",
         "broken": "{root} has no open pull request and is not the default branch, so what it sits on is unknown.",
         "truncated": "GitHub listed as many open pull requests as Corral reads, so the stack may go on beyond what is shown."
       },
       "unknown": "Unknown",
-      "pr": "{branch} · {commit} · read {time}",
+      "pr": "{branch} · {commit} · <read>read {time}</read>",
       "commits": "{count, plural, one {+# commit} other {+# commits}}",
       "decision": {
         "approved": "Approved",

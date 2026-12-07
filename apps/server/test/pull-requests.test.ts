@@ -51,6 +51,7 @@ function fixture(
     parentOf?: PullRequestDeps['parentOf'];
     left?: PullRequestDeps['left'];
     ancestorsOf?: PullRequestDeps['ancestorsOf'];
+    watched?: PullRequestDeps['watched'];
   } = {},
 ) {
   const root = temp();
@@ -124,6 +125,7 @@ function fixture(
     ...(options.wakeLog ? { wakeLog: options.wakeLog } : {}),
     ...(options.parentOf ? { parentOf: options.parentOf } : {}),
     ...(options.left ? { left: options.left } : {}),
+    ...(options.watched ? { watched: options.watched } : {}),
     now: () => OBSERVED_AT,
     gh: async (args) => {
       const bodyFile = args.includes('--body-file') ? args[args.indexOf('--body-file') + 1] : null;
@@ -167,6 +169,21 @@ const stacked = (number: number, base: string, head: string, owner = 'acme', nam
   headRepositoryOwner: { login: owner },
   headRepository: { name },
 });
+const listing =
+  (all: readonly Record<string, unknown>[]) =>
+  (args: string[]): GhResult => {
+    if (args[1] !== 'list') return { code: 1, stdout: '' };
+    const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+    const head = flag('--head');
+    const base = flag('--base');
+    const found = all.filter(
+      (item) =>
+        (!head || item.headRefName === head) &&
+        (!base || item.baseRefName === base) &&
+        (flag('--state') !== 'open' || item.state === 'OPEN'),
+    );
+    return { code: 0, stdout: JSON.stringify(found.slice(0, Number(flag('--limit')))) };
+  };
 const stackList = (calls: Call[]) =>
   calls.filter((call) => call.args[1] === 'list' && !call.args.includes('--head'));
 
@@ -219,7 +236,6 @@ const pr = (state: 'OPEN' | 'MERGED' | 'CLOSED', number: number, extra = {}) => 
   ...extra,
 });
 
-/** An open request for the comparison a draft against main would return. */
 const opening = (
   f: ReturnType<typeof fixture>,
   commit: string,
@@ -632,6 +648,20 @@ describe('the lineage rail', () => {
     });
   });
 
+  it('says the list was cut short when this branch’s PR fell outside it', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    const others = Array.from({ length: 100 }, (_, i) => stacked(100 + i, 'main', `corral/o${i}`));
+    f.setGh(listing([...others, stacked(21, 'main', BRANCH)]));
+    expect((await read(f))?.stack).toMatchObject({
+      status: 'truncated',
+      root: 'main',
+      openAbove: true,
+      layers: [{ branch: BRANCH, pr: { number: 21 }, current: true }],
+      position: null,
+    });
+  });
+
   it('picks no number and no base for this branch when two open PRs share it as head', async () => {
     const f = fixture();
     f.commit('b.txt', 'one');
@@ -847,6 +877,24 @@ describe('the base of a sub-session PR', () => {
     });
     expect(await f.service.view('s1', true)).toMatchObject({ kind: 'open', pr: { number: 10 } });
     expect(observe.mock.calls.at(-1)?.[2]).toMatchObject({ number: 10, baseRefName: PARENT });
+  });
+
+  it('finds the PR into the requested base however far down a crowded branch list it is', async () => {
+    const { f, own } = subSession();
+    const forks = Array.from({ length: 19 }, (_, i) => ({
+      ...pr('OPEN', 100 + i, { baseRefName: PARENT }),
+      headRefName: BRANCH,
+      headRepositoryOwner: { login: `fork${i}` },
+    }));
+    f.setGh(
+      listing([
+        { ...pr('OPEN', 30), headRefName: BRANCH },
+        ...forks,
+        { ...pr('OPEN', 21, { headRefOid: own, baseRefName: PARENT }), headRefName: BRANCH },
+      ]),
+    );
+    expect(await retry(f, own)).toMatchObject({ ok: true, pr: { number: 21 } });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
   });
 
   it('pins the draft to commits and never reads the working tree, saying so when the base cannot be pinned', async () => {
@@ -1276,6 +1324,57 @@ it('leaves the review and remarks item after a passive read, and clears it after
   expect(watcher.inboxItems(await session())).toMatchObject([{ detail: '#12 remarks' }]);
   await f.service.view(sessionId, true);
   expect(watcher.inboxItems(await session())).toEqual([]);
+});
+
+it('keeps watching the PR it opened after the server starts again, beside a newer PR into another base', async () => {
+  const db = openDatabase(':memory:');
+  const repository = new SqliteCorralRepository(db, {
+    clock: new FakeClock(),
+    newCorralId: () => 'corral_x',
+  });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
+  if (!made.ok) throw new Error(made.message);
+  const sessionId = made.session.sessionId;
+  const watching: { current: PullRequestWatcher | null } = { current: null };
+  const f = fixture({
+    sessionId,
+    observe: (id, context, open, source) => watching.current?.observe(id, context, open, source),
+    watched: (id) => watching.current?.watched(id) ?? null,
+  });
+  const head = f.commit('b.txt', 'one');
+  const watcher = new PullRequestWatcher({
+    db,
+    now: () => OBSERVED_AT,
+    timers: { after: () => () => {}, turn: async () => {} },
+    getSession: (id) => repository.getSession(id),
+    addEntry: (id, entry) => repository.addSessionEntry(id, entry),
+    dismissEntry: async () => false,
+    read: async (id) => {
+      await f.service.view(id, true, 'server');
+    },
+    branch: (id) => f.service.branch(id),
+    queued: () => {},
+  });
+  watching.current = watcher;
+  f.setPrs([
+    { ...pr('OPEN', 9, { headRefOid: head, baseRefName: 'release' }), headRefName: BRANCH },
+    { ...pr('OPEN', 21, { headRefOid: head }), headRefName: BRANCH },
+  ]);
+  expect(
+    await f.service.open(sessionId, opening(f, head, { operationId: 'op_open_21' })),
+  ).toMatchObject({ ok: true, pr: { number: 21 } });
+  await f.service.view(sessionId, true);
+  f.restart();
+  await watcher.onRunEnded(sessionId);
+  expect(await f.service.view(sessionId, false)).toMatchObject({
+    kind: 'open',
+    pr: { number: 21 },
+  });
+  expect(
+    db
+      .prepare('SELECT number, ended_at FROM pull_request_watches WHERE session_id=?')
+      .get(sessionId),
+  ).toEqual({ number: 21, ended_at: null });
 });
 
 // features/pull-requests.md 감시: the server's own read ends the watch of an archived session.

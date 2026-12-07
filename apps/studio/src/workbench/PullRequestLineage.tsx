@@ -54,7 +54,12 @@ function Layer({ layer, time }: { layer: PullRequestStackLayer; time: string }) 
       </span>
     );
   const detail = pr
-    ? t('pr', { branch: layer.branch, commit: pr.headSha ? shortTree(pr.headSha) : '?', time })
+    ? t.rich('pr', {
+        branch: layer.branch,
+        commit: pr.headSha ? shortTree(pr.headSha) : '?',
+        time,
+        read: (chunks) => <span className="whitespace-nowrap">{chunks}</span>,
+      })
     : layer.branch;
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -68,7 +73,7 @@ function Layer({ layer, time }: { layer: PullRequestStackLayer; time: string }) 
             className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
           >
             {name}
-            <span className="sr-only">{` ${detail}`}</span>
+            <span className="sr-only"> {detail}</span>
           </a>
         </Tooltip>
       ) : (

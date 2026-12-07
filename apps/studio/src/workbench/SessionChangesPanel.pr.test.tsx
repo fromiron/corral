@@ -88,6 +88,7 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
         indexHash: 'b'.repeat(64),
       })),
       parentMerge: vi.fn(async () => null),
+      checkPullRequestPush: vi.fn(async () => ({ ok: true })),
       pullRequest,
       ...extra,
     },
@@ -202,6 +203,8 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
       body: '## Summary',
       head,
       base: 'main',
+      repository: 'acme/widgets',
+      mergeBase: null,
       source: 'model',
     };
   });
@@ -209,6 +212,12 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
     operationId: command.operationId,
     state: 'succeeded',
     result: { kind: 'applied' },
+  }));
+  const checkPullRequestPush = vi.fn(async () => ({ ok: true }));
+  const gitStatus = vi.fn(async () => ({
+    target: { kind: 'session', hostId: 'h', sessionId: 's1', copyGeneration: 1 },
+    head: { branch: head.branch, oid: 'e'.repeat(40) },
+    indexHash: 'b'.repeat(64),
   }));
   const openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null }));
   const f = await render(
@@ -220,7 +229,7 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
       previous: null,
       ...seen,
     },
-    { pullRequestDraft, gitChange, openPullRequest },
+    { pullRequestDraft, gitChange, gitStatus, checkPullRequestPush, openPullRequest },
   );
   await act(async () => f.button('PullRequests.pushAndOpen')?.click());
   await settle();
@@ -228,9 +237,20 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
   expect(title?.value).toBe('Fix the login check');
   await act(async () => f.button('PullRequests.dialog.pushAndOpen')?.click());
   await settle();
+  expect(checkPullRequestPush).toHaveBeenCalledWith('s1', {
+    head,
+    base: 'main',
+    repository: 'acme/widgets',
+    mergeBase: null,
+  });
   expect(gitChange).toHaveBeenCalledWith(
     's1',
-    expect.objectContaining({ kind: 'push', remote: 'origin', branch: head.branch }),
+    expect.objectContaining({
+      kind: 'push',
+      remote: 'origin',
+      branch: head.branch,
+      expect: expect.objectContaining({ head: head.commit }),
+    }),
   );
   expect(openPullRequest).toHaveBeenCalledWith(
     's1',
@@ -616,7 +636,10 @@ it('after an upload whose pull request is unconfirmed, reads the branch from Git
     'PullRequests.dialog.captures.errors.pr_not_found_after_upload(acme/widgets,corral-proof-assets)',
   );
   expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
-  f.pullRequest.mockResolvedValue(open);
+  f.pullRequest.mockResolvedValue({
+    ...open,
+    pr: { ...open.pr, headSha: prHead.commit },
+  } as PullRequestView);
   await f.submit();
   const ids = openPullRequest.mock.calls.map(
     (call) => ((call as unknown[])[1] as { operationId: string }).operationId,
@@ -975,6 +998,72 @@ it('opens only with the draft of the latest base choice, even after switching aw
   await act(async () => waiting[1]?.());
   await settle();
   expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+});
+
+it('pushes nothing when origin points at another repository than the draft', async () => {
+  const pullRequestDraft = vi.fn(async () => ({
+    title: 'Fix',
+    body: '',
+    head: prHead,
+    base: 'main',
+    repository: 'acme/widgets',
+    mergeBase: null,
+    source: 'commits',
+  }));
+  const checkPullRequestPush = vi.fn(async () => {
+    throw Object.assign(new Error('this copy pushes to another repository now'), {
+      code: 'REVISION_CONFLICT',
+      reason: 'repository_changed',
+    });
+  });
+  const gitChange = vi.fn();
+  const openPullRequest = vi.fn();
+  const f = await render(
+    {
+      kind: 'none',
+      branch: prHead.branch,
+      base: 'main',
+      action: 'push_and_open',
+      previous: null,
+      ...seen,
+    },
+    { pullRequestDraft, checkPullRequestPush, gitChange, openPullRequest },
+  );
+  await act(async () => f.button('PullRequests.pushAndOpen')?.click());
+  await settle();
+  await act(async () => f.button('PullRequests.dialog.pushAndOpen')?.click());
+  await settle();
+  expect(checkPullRequestPush).toHaveBeenCalledTimes(1);
+  expect(gitChange).not.toHaveBeenCalled();
+  expect(openPullRequest).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'PullRequests.dialog.repositoryChanged',
+  );
+});
+
+it('does not take an open PR at another head as the outcome of a lost open', async () => {
+  const pullRequestDraft = vi.fn(async () => ({
+    title: 'Fix',
+    body: '',
+    head: prHead,
+    base: 'main',
+    mergeBase: null,
+    source: 'commits',
+  }));
+  const openPullRequest = vi.fn(async () => {
+    throw new TypeError('Failed to fetch');
+  });
+  const f = await render(
+    { kind: 'none', branch: prHead.branch, base: 'main', action: 'open', previous: null, ...seen },
+    { pullRequestDraft, openPullRequest },
+  );
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  f.pullRequest.mockResolvedValue(open);
+  await act(async () => f.button('PullRequests.dialog.open')?.click());
+  await settle();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('PullRequests.dialog.moved');
+  expect(document.querySelector('[role="dialog"]')?.hasAttribute('data-closed')).toBe(false);
 });
 
 it('does not take an open PR into another base as the outcome of a lost open', async () => {

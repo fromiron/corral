@@ -147,7 +147,7 @@ export const PullRequestBaseBranch = z
   .string()
   .max(255)
   .regex(
-    /^(?![-/.])(?!@$)(?!.*(?:\.\.|@\{|\/\.|\/\/|\.lock(?:\/|$)|[/.]$))[^\p{Cc}\s~^:?*\[\\]+$/u,
+    /^(?![-/.])(?!@$)(?!HEAD$)(?!.*(?:\.\.|@\{|\/\.|\/\/|\.lock(?:\/|$)|[/.]$))[^\p{Cc}\s~^:?*\[\\]+$/u,
   );
 export const isGitBranchName = (value: string) => PullRequestBaseBranch.safeParse(value).success;
 
@@ -258,6 +258,14 @@ export const OpenPullRequest = z.strictObject({
   mergeBase: CommitSha.nullable(),
 });
 export type OpenPullRequest = z.infer<typeof OpenPullRequest>;
+
+export const PullRequestPushCheck = OpenPullRequest.pick({
+  head: true,
+  base: true,
+  repository: true,
+  mergeBase: true,
+});
+export type PullRequestPushCheck = z.infer<typeof PullRequestPushCheck>;
 
 export function* pullRequestSections(body: string) {
   let previous: { start: number; name: string } | undefined;

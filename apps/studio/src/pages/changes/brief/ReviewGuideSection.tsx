@@ -283,7 +283,7 @@ export function ReviewGuideSection({
                         size="compact"
                         className={cn(
                           pathText,
-                          '-mx-2 h-auto max-w-full justify-start whitespace-normal px-2 py-1 text-left',
+                          '-mx-2 h-auto max-w-full justify-start whitespace-normal px-2 py-1 text-left underline',
                         )}
                         onClick={() => open(filePath, startLine, endLine)}
                       >

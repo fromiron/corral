@@ -245,6 +245,11 @@ export class PullRequestWatcher {
       }));
   }
 
+  watched(sessionId: string): { branch: string; number: number } | null {
+    const row = this.row(sessionId);
+    return row && !row.ended_at ? { branch: row.branch, number: row.number } : null;
+  }
+
   wakeLog(sessionId: string, number: number): PullRequestWakeEvent[] {
     const rows = this.deps.db
       .prepare(

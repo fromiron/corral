@@ -46,6 +46,7 @@ import {
   type PullRequestDraft,
   PullRequestDraftRequest,
   PullRequestImagesConfig,
+  PullRequestPushCheck,
   QueuedMeetingMessage,
   type Receipt,
   RestoreCheckpoint,
@@ -1653,6 +1654,7 @@ async function createCorralServer(
     now: () => clock.nowIso(),
     wakeLog: (sessionId, number) => pullRequestWatch?.wakeLog(sessionId, number) ?? [],
     left: (sessionId, branch) => pullRequestWatch?.leave(sessionId, branch),
+    watched: (sessionId) => pullRequestWatch?.watched(sessionId) ?? null,
     ancestorsOf: async (sessionId) => {
       const found: Ancestor[] = [];
       let session = await corrals.getSession(sessionId);
@@ -3755,6 +3757,19 @@ async function createCorralServer(
       ? { pr: opened.pr }
       : fail(reply, opened.code, opened.message, undefined, opened.reason);
   });
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/pull-request/push-check',
+    async (request, reply) => {
+      const body = parse(PullRequestPushCheck, request, reply);
+      if (!body) return reply;
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      const checked = await pullRequests.checkPush(session.sessionId, body);
+      return checked.ok
+        ? { ok: true }
+        : fail(reply, checked.code, checked.message, undefined, checked.reason);
+    },
+  );
   app.get<SessionParams>('/api/v1/sessions/:sessionId/deletion', async (request, reply) => {
     const preview = previewSessionDeletion(db, request.params.sessionId);
     if (!preview) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');

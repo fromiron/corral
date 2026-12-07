@@ -65,6 +65,7 @@ export function createDemoWorkspaces(
     pullRequestPassive: async () => ({ kind: 'hidden', reason: 'no_paddock' }) as const,
     pullRequestDraft: noGit,
     openPullRequest: noGit,
+    checkPullRequestPush: noGit,
     openSubSession: noGit,
     parentMerge: noGit,
     commandReport: noCheckpoints,

@@ -142,7 +142,7 @@ const pullRequestDraft = () =>
   vi.fn(async () => ({
     title: 'Fix the login check',
     body: '',
-    head: { branch: 'corral/fix-abc123', commit: 'a'.repeat(40) },
+    head: { branch: 'corral/fix-abc123', commit: PR_HEAD },
     base: 'main',
     source: 'commits',
   }));
