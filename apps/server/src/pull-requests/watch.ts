@@ -106,6 +106,13 @@ const sameCopy = (row: Row, context: PullRequestWatchContext) =>
   row.branch === context.branch &&
   row.copy_generation === context.copyGeneration &&
   row.repository === context.repo;
+const repoFromPrUrl = (url: string) => {
+  const match =
+    /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/\d+(?:[/?#].*)?$/i.exec(
+      url.trim(),
+    );
+  return match?.[1] && match[2] ? `${match[1]}/${match[2]}`.toLowerCase() : null;
+};
 const watchState = (row: Row): PullRequestWatchState => ({
   headSha: row.head_sha,
   failedChecks: JSON.parse(row.failed_checks_json) as string[],
@@ -150,12 +157,15 @@ export class PullRequestWatcher {
         };
       return;
     }
+    const legacyRepo = row ? repoFromPrUrl(row.url) : null;
     if (
       row?.copy_generation === null &&
       row.repository === null &&
       !row.ended_at &&
       row.branch === context.branch &&
-      row.number === open.number
+      row.number === open.number &&
+      legacyRepo !== null &&
+      legacyRepo === context.repo.toLowerCase()
     ) {
       const head = open.headRefOid === context.head ? context.head : null;
       this.deps.db

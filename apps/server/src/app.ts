@@ -2764,6 +2764,8 @@ async function createCorralServer(
         merged.generation,
       );
       await sessionTriage.refresh(id);
+    } else if (view.commits !== null && view.commits > 0) {
+      sessionTriage.clearParentMerge(id, parentId);
     }
     return view;
   };

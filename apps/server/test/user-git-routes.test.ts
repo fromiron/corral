@@ -262,6 +262,59 @@ it('invalidates deferred parent merge evidence when the same child is one commit
   }
 });
 
+it('discards deferred parent merge evidence when the parent switches away from the child commit', async () => {
+  const clock = new FakeClock();
+  const s = await fixture({ clock });
+  const [parent] = s.copies;
+  assert(parent);
+  const { sessionId } = await s.workspaces.openSubSession(parent.sessionId, {
+    commandId: 'open_child_for_parent_switch',
+    title: 'Child after parent branch switch',
+  });
+  const child = join(s.root, 'copies', s.binding.bindingId, sessionId);
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const evidence = db.prepare(
+    "SELECT observed_at FROM session_triage_observations WHERE session_id=? AND kind='parent_merged'",
+  );
+  try {
+    const pass = deferWithFailedVerification(db, sessionId, clock);
+    const parentBefore = git(parent.path, 'rev-parse', 'HEAD').toString().trim();
+    git(child, 'commit', '--allow-empty', '-qm', 'Child commit');
+    const childBranch = git(child, 'branch', '--show-current').toString().trim();
+    git(parent.path, 'merge', '--ff-only', childBranch);
+    expect(await s.workspaces.parentMerge(sessionId)).toMatchObject({ commits: 0 });
+    const firstMerge = evidence.get(sessionId) as { observed_at: string } | undefined;
+    expect(firstMerge).toBeDefined();
+
+    clock.advance(1000);
+    git(parent.path, 'checkout', '-qb', 'without-child', parentBefore);
+    expect(await s.workspaces.parentMerge(sessionId)).toMatchObject({ commits: 1 });
+    expect(evidence.get(sessionId)).toBeUndefined();
+
+    clock.advance(1000);
+    const added = await s.repository.addSessionEntry(sessionId, {
+      intent: 'next',
+      state: 'started',
+      text: 'Follow up after branch switch',
+    });
+    expect(added.ok).toBe(true);
+    clock.advance(1000);
+    pass();
+    clock.advance(1000);
+    git(parent.path, 'merge', '--ff-only', childBranch);
+    expect(await s.workspaces.parentMerge(sessionId)).toMatchObject({ commits: 0 });
+    const secondMerge = evidence.get(sessionId) as { observed_at: string } | undefined;
+    expect(secondMerge?.observed_at).toBeDefined();
+    expect(secondMerge?.observed_at).not.toBe(firstMerge?.observed_at);
+    expect((await s.repository.getSession(sessionId))?.triage).toMatchObject({
+      settled: true,
+      reason: 'parent_merged',
+    });
+  } finally {
+    db.close();
+  }
+});
+
 it('does not record PR merge evidence for a HEAD that advances during the remote query', async () => {
   const s = await watchedMergeFixture();
   const entered = new Gate();

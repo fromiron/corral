@@ -86,6 +86,17 @@ export class SessionTriage {
       .run({ id, generation, suffix: head === null ? null : `:${head}` });
   }
 
+  clearParentMerge(id: string, parentId: string) {
+    const prefix = `${parentId}:`;
+    this.db
+      .prepare(`
+      DELETE FROM session_triage_observations
+      WHERE session_id=@id AND kind='parent_merged'
+        AND substr(source, 1, length(@prefix))=@prefix
+    `)
+      .run({ id, prefix });
+  }
+
   private evidence(id: string) {
     return this.db
       .prepare(`
