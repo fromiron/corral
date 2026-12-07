@@ -54,7 +54,7 @@
 - **합치기 준비 읽기.** `GET /api/v1/sessions/:sessionId/parent-merge`는 `{ parentSessionId, branch, commits, parentPaddock }`를 돌려준다.
   - `branch`는 서브세션 사본의 브랜치(없으면 null), `commits`는 그 브랜치에 있고 부모 HEAD에 없는 커밋 수(부모에 사본이 없으면 null), `parentPaddock`은 부모에 사본이 있는지다.
   - 부모가 없는 세션은 `TARGET_NOT_FOUND`다. 읽기만 하며 사본을 바꾸지 않는다.
-- **PR의 상속 커밋.** 서브세션 PR 초안의 `inheritedFromParent`는 [풀 리퀘스트](pull-requests.md#계약)가 정한다. 갈라진 지점은 사본의 시작 커밋(`session_worktrees.base_commit`)이고, Brief가 견주는 기준은 사본의 `base_tree`다(부모의 커밋하지 않은 변경을 담으면 시작 커밋의 tree와 다르다). 부모 HEAD가 그 뒤에 서브세션의 커밋을 합쳤어도 이 지점은 바뀌지 않는다. 서브세션의 사본을 지우고 다시 만들면 그 사본은 부모에게서 갈라진 것이 아니므로(시작 체크포인트의 tree와 `base_tree`가 다르다) PR 초안은 부모를 말하지 않는다.
+- **PR의 상속 커밋.** 서브세션 PR 초안의 `inheritedFromParent`는 [풀 리퀘스트](pull-requests.md#계약)가 정한다. 갈라진 지점은 사본의 시작 커밋(`session_worktrees.base_commit`)이고, Brief가 견주는 기준은 사본의 `base_tree`다(부모의 커밋하지 않은 변경을 담으면 시작 커밋의 tree와 다르다). 부모 HEAD가 그 뒤에 서브세션의 커밋을 합쳤어도 이 지점은 바뀌지 않는다. 서브세션의 사본을 지우고 다시 만들면 그 사본은 부모에게서 갈라진 것이 아니므로 PR 초안은 부모를 말하지 않는다. 같은 tree 위에 다시 만들었어도 그 세션의 첫 사본이 아니므로 같다.
 - **합치기.** 새 서버 명령은 없다. 부모 사본의 기존 merge 시작(사람 operation receipt, 고정한 hash와 브랜치 OID)을 그대로 쓴다.
 - **모의 실행.** 브라우저 안의 모의 실행에는 Paddock이 없으므로 "서브세션 열기"는 늘 꺼져 있다.
 

@@ -7135,10 +7135,10 @@
       "inherited": "부모 <parent>{title}</parent>에서 상속된 커밋 {count}개 포함",
       "inheritedUnknown": "부모 <parent>{title}</parent>에서 상속된 커밋이 들어 있을 수 있습니다. <mono>{remoteBase}</mono> 브랜치를 읽지 못해 수를 셀 수 없습니다.",
       "compare": {
-        "session": "세션 Brief",
-        "sessionRange": "갈라진 지점 <mono>{fork}</mono> · 기준 트리 <mono>{baseTree}</mono> → 작업 트리",
+        "session": "세션 브리프",
+        "sessionRange": "<unit>갈라진 지점 <mono>{fork}</mono></unit> <unit>· 기준 트리 <mono>{baseTree}</mono></unit> <unit>→ 작업 트리</unit>",
         "remote": "PR",
-        "remoteRange": "<mono>{base}</mono> → <mono>{head}</mono> · <mono>{commit}</mono>"
+        "remoteRange": "<mono>{base}</mono> <unit>→ <branch>{head}</branch></unit> <unit>· <mono>{commit}</mono></unit>"
       },
       "titleLabel": "제목",
       "bodyLabel": "설명",
@@ -7149,6 +7149,9 @@
       "moved": "이 창을 연 뒤 브랜치가 바뀌었습니다. 닫고 다시 여세요.",
       "checking": "PR이 열렸는지 확인하는 중…",
       "unconfirmed": "GitHub에 이 브랜치의 PR이 아직 보이지 않습니다. 다시 열면 Corral이 그 PR부터 찾습니다.",
+      "unread": "GitHub를 읽지 못해 PR이 열렸는지 아직 알 수 없습니다.",
+      "openedUnread": "PR은 열렸지만 GitHub에서 다시 읽지 못해 아직 감시하지 않습니다.",
+      "readAgain": "다시 읽기",
       "captures": {
         "upload": "캡처 쌍 {count}개 올리기",
         "pairs": "캡처 쌍",

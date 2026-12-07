@@ -1612,7 +1612,7 @@ async function createCorralServer(
       pullRequestWatch?.observe(sessionId, context, prs, source),
     now: () => clock.nowIso(),
     wakeLog: (sessionId, number) => pullRequestWatch?.wakeLog(sessionId, number) ?? [],
-    left: (sessionId) => pullRequestWatch?.leave(sessionId),
+    left: (sessionId, branch) => pullRequestWatch?.leave(sessionId, branch),
     parentOf: async (sessionId) => {
       const session = await corrals.getSession(sessionId);
       const parent = session?.parentSessionId
@@ -1621,10 +1621,12 @@ async function createCorralServer(
       if (!parent || !files.subSessionReady(sessionId)) return null;
       const copy = db
         .prepare(
-          'SELECT base_commit, base_tree FROM session_worktrees WHERE session_id=? AND removed_at IS NULL',
+          'SELECT base_commit, base_tree, copy_generation FROM session_worktrees WHERE session_id=? AND removed_at IS NULL',
         )
-        .get(sessionId) as { base_commit: string; base_tree: string } | undefined;
-      return copy
+        .get(sessionId) as
+        | { base_commit: string; base_tree: string; copy_generation: number }
+        | undefined;
+      return copy?.copy_generation === 1
         ? {
             parentSessionId: parent.sessionId,
             parentTitle: parent.title,
@@ -2388,6 +2390,7 @@ async function createCorralServer(
     read: async (sessionId) => {
       await pullRequests.view(sessionId, true, 'server');
     },
+    branch: (sessionId) => pullRequests.branch(sessionId),
     queued: (sessionId) => void sessionQueue?.onEntryQueued(sessionId),
   });
   pullRequestWatch.resume();

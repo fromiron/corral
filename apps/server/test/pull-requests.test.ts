@@ -71,7 +71,7 @@ function fixture(
   };
   const calls: Call[] = [];
   let prs: Record<string, unknown>[] = [];
-  let gh: (args: string[]) => GhResult = (args) => {
+  let gh: (args: string[]) => GhResult | Promise<GhResult> = (args) => {
     if (args[0] === 'pr' && args[1] === 'list') {
       const state = args[args.indexOf('--state') + 1];
       const listed = state === 'open' ? prs.filter((pr) => pr.state === 'OPEN') : prs;
@@ -409,20 +409,22 @@ describe('the PR row', () => {
     expect(observe.mock.calls[0]?.[3]).toBe('screen');
   });
 
-  it('tells the watch the copy left its branch on a screen or server read, never on a passive one', async () => {
+  it('tells the watch which branch the copy is on before a screen or server read, never on a passive one', async () => {
     const left = vi.fn();
     const f = fixture({ left });
     f.commit('b.txt', 'one');
+    await f.service.view('s1', true);
+    expect(left.mock.calls).toEqual([['s1', BRANCH]]);
     git(f.copy, 'checkout', '-q', '--detach');
     await f.service.view('s1', false, 'passive');
-    expect(left).not.toHaveBeenCalled();
-    await f.service.view('s1', true);
+    expect(left).toHaveBeenCalledTimes(1);
     await f.service.view('s1', true, 'server');
-    expect(left.mock.calls).toEqual([['s1'], ['s1']]);
+    expect(left.mock.calls.at(-1)).toEqual(['s1', null]);
     git(f.root, 'checkout', '-q', '--detach');
     git(f.copy, 'checkout', '-q', 'main');
     await f.service.view('s1', false);
-    expect(left.mock.calls).toHaveLength(3);
+    expect(left.mock.calls.at(-1)).toEqual(['s1', null]);
+    expect(left).toHaveBeenCalledTimes(3);
   });
 
   it('keeps the last GitHub read for local reads, and runs gh only when asked', async () => {
@@ -779,6 +781,7 @@ it('leaves the review and remarks item after a passive read, and clears it after
     read: async (id) => {
       await f.service.view(id, true, 'server');
     },
+    branch: (id) => f.service.branch(id),
     queued: () => {},
   });
   watching.current = watcher;
@@ -821,6 +824,7 @@ it('ends the watch of an archived session through a server read', async () => {
     read: async (id) => {
       await f.service.view(id, true, 'server');
     },
+    branch: (id) => f.service.branch(id),
     queued: () => {},
   });
   watching.current = watcher;
@@ -839,4 +843,82 @@ it('ends the watch of an archived session through a server read', async () => {
   expect(archived.ok).toBe(true);
   await watcher.onRunEnded(sessionId);
   expect(endedAt()).not.toBeNull();
+});
+
+async function wired() {
+  const db = openDatabase(':memory:');
+  const repository = new SqliteCorralRepository(db, {
+    clock: new FakeClock(),
+    newCorralId: () => 'corral_x',
+  });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
+  if (!made.ok) throw new Error(made.message);
+  const sessionId = made.session.sessionId;
+  const watching: { current: PullRequestWatcher | null } = { current: null };
+  const f = fixture({
+    sessionId,
+    observe: (id, context, prs, source) => watching.current?.observe(id, context, prs, source),
+    left: (id, branch) => watching.current?.leave(id, branch),
+  });
+  watching.current = new PullRequestWatcher({
+    db,
+    now: () => OBSERVED_AT,
+    timers: { after: () => () => {}, turn: async () => {} },
+    getSession: (id) => repository.getSession(id),
+    addEntry: (id, entry) => repository.addSessionEntry(id, entry),
+    dismissEntry: async () => false,
+    read: async (id) => {
+      await f.service.view(id, true, 'server');
+    },
+    branch: (id) => f.service.branch(id),
+    queued: () => {},
+  });
+  const watch = () =>
+    db
+      .prepare('SELECT number, branch, ended_at FROM pull_request_watches WHERE session_id=?')
+      .get(sessionId) as { number: number; branch: string; ended_at: string | null };
+  return { f, sessionId, watch };
+}
+
+it('keeps watching the PR of the branch the copy moved to when the old branch’s answer comes late', async () => {
+  const { f, sessionId, watch } = await wired();
+  const head = f.commit('b.txt', 'one');
+  const lists: Record<string, unknown[]> = {
+    [BRANCH]: [pr('OPEN', 12, { headRefOid: head })],
+    'corral/next': [pr('OPEN', 13, { headRefOid: head })],
+  };
+  const held: { release?: () => void; on: boolean } = { on: false };
+  f.setGh((args) => {
+    const branch = args[args.indexOf('--head') + 1] ?? '';
+    const answer = { code: 0, stdout: JSON.stringify(lists[branch] ?? []) };
+    if (!held.on || branch !== BRANCH) return answer;
+    return new Promise((resolve) => {
+      held.release = () => resolve(answer);
+    });
+  });
+  await f.service.view(sessionId, true);
+  expect(watch()).toMatchObject({ number: 12, ended_at: null });
+  held.on = true;
+  const late = f.service.view(sessionId, true);
+  for (let i = 0; i < 400 && !held.release; i++) await new Promise((done) => setTimeout(done, 5));
+  git(f.copy, 'checkout', '-q', '-b', 'corral/next');
+  await f.service.view(sessionId, true);
+  expect(watch()).toMatchObject({ number: 13, branch: 'corral/next', ended_at: null });
+  held.release?.();
+  await late;
+  expect(watch()).toMatchObject({ number: 13, branch: 'corral/next', ended_at: null });
+});
+
+it('ends the old branch’s watch even when GitHub cannot be read on the branch the copy moved to', async () => {
+  const { f, sessionId, watch } = await wired();
+  f.setPrs([pr('OPEN', 12, { headRefOid: f.commit('b.txt', 'one') })]);
+  await f.service.view(sessionId, true);
+  expect(watch()).toMatchObject({ number: 12, ended_at: null });
+  git(f.copy, 'checkout', '-q', '-b', 'corral/next');
+  f.setGh(() => ({ code: 1, stdout: '' }));
+  expect(await f.service.view(sessionId, true)).toEqual({
+    kind: 'read_failed',
+    branch: 'corral/next',
+  });
+  expect(watch().ended_at).not.toBeNull();
 });

@@ -144,6 +144,20 @@ const pullRequestDraft = () =>
     source: 'commits',
   }));
 
+const send = async (f: Awaited<ReturnType<typeof render>>) => {
+  await f.reveal();
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  await act(async () => f.button('PullRequests.dialog.open')?.click());
+  await settle();
+};
+const alert = () => document.querySelector('[role="alert"]')?.textContent;
+const closed = () =>
+  document
+    .querySelector('input[name="pull-request-title"]')
+    ?.closest('[role="dialog"]')
+    ?.hasAttribute('data-closed') ?? true;
+
 it('opens the Changes tab and the same PR dialog from its popover', async () => {
   const f = await render(unopened, { pullRequestDraft: pullRequestDraft() });
   expect(f.chip()?.textContent).not.toContain('#');
@@ -170,7 +184,7 @@ it('reads the branch’s PR from GitHub once the PR is sent, so the watch starts
   await settle();
   expect(openPullRequest).toHaveBeenCalledTimes(1);
   expect(f.pullRequest.mock.calls).toEqual([['s1', true]]);
-  expect(document.querySelector('[role="dialog"]')?.hasAttribute('data-closed')).toBe(true);
+  expect(closed()).toBe(true);
 });
 
 it('settles an unknown outcome by reading the branch, and lets the person send again when no PR is there', async () => {
@@ -191,7 +205,67 @@ it('settles an unknown outcome by reading the branch, and lets the person send a
   f.pullRequest.mockResolvedValue(open);
   await act(async () => f.button('PullRequests.dialog.open')?.click());
   await settle();
-  expect(document.querySelector('[role="dialog"]')?.hasAttribute('data-closed')).toBe(true);
+  expect(closed()).toBe(true);
+});
+
+it('settles a lost response by reading the branch, as it does an unknown outcome', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw new TypeError('Failed to fetch');
+  });
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockResolvedValue(open);
+  await send(f);
+  expect(f.pullRequest.mock.calls).toEqual([['s1', true]]);
+  expect(closed()).toBe(true);
+});
+
+it('stays open and offers another read when the PR opened but could not be read back', async () => {
+  const openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null }));
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockRejectedValue(new TypeError('Failed to fetch'));
+  await send(f);
+  expect(closed()).toBe(false);
+  expect(alert()).toBe('PullRequests.dialog.openedUnread');
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  f.pullRequest.mockResolvedValue({ kind: 'read_failed', branch: 'corral/fix-abc123' });
+  await act(async () => f.button('PullRequests.dialog.readAgain')?.click());
+  await settle();
+  expect(alert()).toBe('PullRequests.dialog.openedUnread');
+  f.pullRequest.mockResolvedValue(open);
+  await act(async () => f.button('PullRequests.dialog.readAgain')?.click());
+  await settle();
+  expect(f.pullRequest).toHaveBeenCalledTimes(3);
+  expect(openPullRequest).toHaveBeenCalledTimes(1);
+  expect(closed()).toBe(true);
+});
+
+it('says GitHub could not be read, never that no PR is there, when the check after an unknown outcome fails', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw Object.assign(new Error('gh did not finish'), { code: 'REQUEST_OUTCOME_UNKNOWN' });
+  });
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockResolvedValue({ kind: 'read_failed', branch: 'corral/fix-abc123' });
+  await send(f);
+  expect(alert()).toBe('PullRequests.dialog.unread');
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  f.pullRequest.mockResolvedValue(unopened);
+  await act(async () => f.button('PullRequests.dialog.readAgain')?.click());
+  await settle();
+  expect(alert()).toBe('PullRequests.dialog.unconfirmed');
+  expect(f.button('PullRequests.dialog.readAgain')).toBeUndefined();
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+  expect(openPullRequest).toHaveBeenCalledTimes(1);
+});
+
+it('offers a retry when the server could not read the copy’s branch at all', async () => {
+  const f = await render({ kind: 'read_failed' });
+  expect(f.chip()?.hasAttribute('data-unavailable')).toBe(true);
+  await f.reveal();
+  expect(document.body.textContent).toContain('PullRequests.readFailed');
+  f.pullRequestPassive.mockResolvedValue(open);
+  await act(async () => f.button('PullRequests.retry')?.click());
+  await settle();
+  expect(f.chip()?.textContent).toContain('#12');
 });
 
 it('says the PR could not be read instead of keeping the last branch and PR', async () => {

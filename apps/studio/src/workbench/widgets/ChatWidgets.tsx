@@ -414,10 +414,10 @@ export function ChangesChip({ model }: { model: ChatWidgetModel }) {
       className={`${chipClass} shrink-0`}
       title={t(model.changesLabel === 'provisional' ? 'changesProvisional' : 'changesFixed')}
     >
-      <FileDiff size={14} className="shrink-0" />
+      <FileDiff size={14} className="shrink-0 @max-sm/composer-surface:hidden" />
       <span className="whitespace-nowrap">{text}</span>
       {model.changeLines ? (
-        <span className="whitespace-nowrap text-micro @max-lg/composer-surface:hidden">
+        <span className="whitespace-nowrap text-micro @max-xl/composer-surface:hidden">
           {t('changesLines', { count: model.changeLines })}
         </span>
       ) : null}

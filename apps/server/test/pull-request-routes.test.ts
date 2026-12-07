@@ -316,3 +316,71 @@ it('drafts a sub-session PR from where its copy forked from the parent, and forg
     await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_again' }),
   ).not.toHaveProperty('inheritedFromParent');
 });
+
+it('forgets the parent for a copy made again on the very tree the sub-session started from', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-pr-again-'));
+  const original = join(root, 'original');
+  execFileSync('git', ['init', '-q', '-b', 'main', original]);
+  writeFileSync(join(original, 'a.txt'), 'one\n');
+  git(original, 'add', '.');
+  git(original, 'commit', '-qm', 'first');
+  git(original, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  const token = 'pull-request-again-fixture-0123456789abcdef';
+  const server = await startCorralServer({
+    workspace: join(root, 'workspace'),
+    worktreeRoot: join(root, 'copies'),
+    bootstrapToken: token,
+    agents: new ScriptedAgentAdapter({ turns: 1 }),
+    port: 0,
+    gh: async (args: string[]): Promise<GhResult> =>
+      args[1] === 'list' ? { code: 0, stdout: '[]' } : { code: 1, stdout: '' },
+  });
+  cleanups.push(async () => {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const login = await fetch(`${server.url}/api/v1/session`, {
+    method: 'POST',
+    headers: { origin: server.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+  const call: typeof fetch = (url, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('origin', server.url);
+    headers.set('cookie', cookie);
+    headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
+    return fetch(url, { ...init, headers });
+  };
+  const options = { baseUrl: server.url, fetch: call };
+  const repository = new RestCorralRepository(options);
+  const workspaces = new WorkspacesApi(options);
+  await workspaces.bind('default', original);
+  await workspaces.configure('default', { trusted: true });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login rework' });
+  assert(made.ok);
+  await workspaces.createWorktree(made.session.sessionId);
+  const { sessionId } = await workspaces.openSubSession(made.session.sessionId, {
+    commandId: 'sub_again_1',
+    title: 'Login rework child',
+  });
+  const copyOf = () => join(root, 'copies', readdirSync(join(root, 'copies'))[0] ?? '', sessionId);
+  const commit = (name: string) => {
+    writeFileSync(join(copyOf(), name), `${name}\n`);
+    git(copyOf(), 'add', name);
+    git(copyOf(), 'commit', '-qm', `Add ${name}`);
+  };
+  commit('c.txt');
+  const first = await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_first' });
+  expect(first.inheritedFromParent).toMatchObject({ commits: 0, parentTitle: 'Login rework' });
+  const baseTree = (await workspaces.proofBrief(sessionId)).baseTree;
+  await workspaces.removeWorktree(sessionId);
+  await workspaces.createWorktree(sessionId);
+  expect((await workspaces.proofBrief(sessionId)).baseTree).toBe(baseTree);
+  commit('d.txt');
+  expect(
+    await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_again' }),
+  ).not.toHaveProperty('inheritedFromParent');
+});

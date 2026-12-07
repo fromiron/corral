@@ -19,6 +19,9 @@ const WAKE_LOG_CHECK_CHARS = 120;
 
 type EndReason = 'pr_closed' | 'branch_changed' | 'pr_replaced' | 'session_archived';
 
+const checkName = (name: string) =>
+  redactCredentialsAndPaths(name, []).slice(0, WAKE_LOG_CHECK_CHARS);
+
 type WakeRecord = Pick<PullRequestWakeEvent, 'outcome' | 'reason' | 'headSha'> & {
   nextHeadSha?: string;
   changes?: readonly PullRequestWatchChange[];
@@ -89,6 +92,7 @@ export interface PullRequestWatcherDeps {
     reason: 'newer_push' | 'watch_ended',
   ): Promise<boolean>;
   read(sessionId: string): Promise<void>;
+  branch(sessionId: string): Promise<string | null>;
   queued(sessionId: string): void;
 }
 
@@ -134,10 +138,10 @@ export class PullRequestWatcher {
     return this.inTurn(sessionId, () => this.transition(sessionId, context, prs, source));
   }
 
-  leave(sessionId: string): Promise<void> {
+  leave(sessionId: string, branch: string | null): Promise<void> {
     return this.inTurn(sessionId, async () => {
       const row = this.row(sessionId);
-      if (row && !row.ended_at) await this.end(row, 'branch_changed');
+      if (row && !row.ended_at && row.branch !== branch) await this.end(row, 'branch_changed');
     });
   }
 
@@ -157,6 +161,7 @@ export class PullRequestWatcher {
     prs: readonly WatchedPr[],
     source: 'screen' | 'server',
   ) {
+    if ((await this.deps.branch(sessionId)) !== context.branch) return;
     const found = this.row(sessionId);
     const row = found && !found.ended_at ? found : null;
     const open = prs.find((pr) => pr.state === 'OPEN');
@@ -228,7 +233,7 @@ export class PullRequestWatcher {
       headSha: row.head_sha,
       nextHeadSha: row.next_head_sha,
       changes: JSON.parse(row.changes_json) as PullRequestWakeEvent['changes'],
-      checks: JSON.parse(row.checks_json) as string[],
+      checks: (JSON.parse(row.checks_json) as string[]).slice(0, WAKE_LOG_CHECKS).map(checkName),
     }));
   }
 
@@ -284,7 +289,7 @@ export class PullRequestWatcher {
     const checks = (event.changes ?? [])
       .flatMap((change) => (change.kind === 'checks_failed' ? change.failed : []))
       .slice(0, WAKE_LOG_CHECKS)
-      .map((check) => redactCredentialsAndPaths(check.name, []).slice(0, WAKE_LOG_CHECK_CHARS));
+      .map((check) => checkName(check.name));
     this.deps.db
       .prepare(
         `INSERT INTO pull_request_wake_events (session_id, number, at, outcome, reason, head_sha,

@@ -1,6 +1,7 @@
 import type { GitWriteCommand, PullRequestDraft, PullRequestView } from '@corral/contracts';
 import {
   Button,
+  cn,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -37,6 +38,7 @@ interface DialogState {
   upload: boolean;
   phase: 'drafting' | 'ready' | 'pushing' | 'opening' | 'checking';
   error: string | null;
+  recheck: (() => void) | null;
 }
 
 const CAPTURE_ERRORS = new Set([
@@ -49,6 +51,7 @@ const CAPTURE_ERRORS = new Set([
   'upload_outcome_unknown',
 ]);
 const LEFT_OUT = new Set(['uncommitted', 'base_differs']);
+const UNREAD = new Set<PullRequestView['kind']>(['read_failed', 'gh_missing', 'gh_signed_out']);
 
 export const newId = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll('-', '')}`;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -90,6 +93,8 @@ export async function pushBranch(
 }
 
 const mono = (chunks: ReactNode) => <span className="font-mono">{chunks}</span>;
+const unit = (chunks: ReactNode) => <span className="whitespace-nowrap">{chunks}</span>;
+const branch = (chunks: ReactNode) => <span className="whitespace-normal font-mono">{chunks}</span>;
 const parent = (chunks: ReactNode) => (
   <span className="text-foreground" style={{ fontVariationSettings: fontWeights.semibold }}>
     {chunks}
@@ -123,6 +128,7 @@ function Comparisons({ draft }: { draft: PullRequestDraft }) {
         <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">
           {t.rich('compare.sessionRange', {
             mono,
+            unit,
             fork: shortTree(inherited.forkCommit),
             baseTree: shortTree(inherited.baseTree),
           })}
@@ -131,6 +137,8 @@ function Comparisons({ draft }: { draft: PullRequestDraft }) {
         <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">
           {t.rich('compare.remoteRange', {
             mono,
+            unit,
+            branch,
             base: draft.base,
             head: draft.head.branch,
             commit: shortTree(draft.head.commit),
@@ -163,6 +171,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
       upload: false,
       phase: 'drafting',
       error: null,
+      recheck: null,
     });
     const mine = (current: DialogState | null) => current?.controller === controller;
     workspaces
@@ -217,24 +226,45 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
             ]),
           }
         : null;
+    const mine = (change: (value: DialogState) => DialogState) =>
+      setDialog((value) => (value?.controller === current.controller ? change(value) : value));
     const step = (phase: DialogState['phase'], error: string | null = null) =>
-      setDialog((value) =>
-        value?.controller === current.controller ? { ...value, phase, error } : value,
-      );
+      mine((value) => ({ ...value, phase, error, recheck: null }));
     const done = () => {
       setDialog((value) => (value?.controller === current.controller ? null : value));
       onChanged();
     };
-    const opened = async () => {
+    const settle = async (opened: boolean, absent: string) => {
       const read = await (async () => workspaces.pullRequest(sessionId, true))().catch(() => null);
-      return read?.kind === 'open' && read.branch === draft.head.branch;
+      const unread = !read || UNREAD.has(read.kind);
+      if ((read?.kind === 'open' && read.branch === draft.head.branch) || (opened && !unread)) {
+        done();
+        return;
+      }
+      if (unread) {
+        const recheck = () => {
+          step('checking', t('dialog.checking'));
+          void settle(opened, absent);
+        };
+        mine((value) => ({
+          ...value,
+          phase: 'ready',
+          error: t(opened ? 'dialog.openedUnread' : 'dialog.unread'),
+          recheck,
+        }));
+        return;
+      }
+      step('ready', absent);
+      onChanged();
     };
+    let sent = false;
     try {
       if (current.action === 'push_and_open') {
         step('pushing');
         await pushBranch(workspaces, sessionId, draft.head.branch, current.pushOperationId);
       }
       step('opening');
+      sent = true;
       await workspaces.openPullRequest(sessionId, {
         operationId: current.operationId,
         title: current.title.trim(),
@@ -242,8 +272,6 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
         head: draft.head,
         ...(consent ? { proofImages: consent } : {}),
       });
-      await opened();
-      done();
     } catch (failure) {
       if (failure instanceof PushFailed)
         setDialog((value) =>
@@ -257,24 +285,19 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
         step('ready', t(`dialog.captures.errors.${reason}`, where));
         return;
       }
-      if (uploaded || code === 'REQUEST_OUTCOME_UNKNOWN') {
+      if (uploaded || (sent && (code === undefined || code === 'REQUEST_OUTCOME_UNKNOWN'))) {
         step(
           'checking',
           uploaded
             ? t('dialog.captures.errors.pr_outcome_unknown_after_upload', where)
             : t('dialog.checking'),
         );
-        if (await opened()) {
-          done();
-          return;
-        }
-        step(
-          'ready',
+        await settle(
+          false,
           uploaded
             ? t('dialog.captures.errors.pr_not_found_after_upload', where)
             : t('dialog.unconfirmed'),
         );
-        onChanged();
         return;
       }
       step(
@@ -288,10 +311,14 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
                   ? failure.message
                   : String(failure))),
       );
+      return;
     }
+    await settle(true, '');
   };
 
-  const busy = dialog !== null && dialog.phase !== 'ready' && dialog.phase !== 'drafting';
+  const busy =
+    dialog !== null &&
+    ((dialog.phase !== 'ready' && dialog.phase !== 'drafting') || dialog.recheck !== null);
   const element = workspaces ? (
     <Dialog open={dialog !== null} onOpenChange={(open) => !open && close()}>
       <DialogContent>
@@ -355,9 +382,19 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
               }
             />
             {dialog?.error ? (
-              <p role="alert" className="text-caption text-danger">
-                {dialog.error}
-              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p
+                  role="alert"
+                  className={cn('text-caption', dialog.recheck ? 'text-warning' : 'text-danger')}
+                >
+                  {dialog.error}
+                </p>
+                {dialog.recheck ? (
+                  <Button variant="tertiary" type="button" onClick={dialog.recheck}>
+                    {t('dialog.readAgain')}
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
           </DialogPanel>
           <DialogFooter>

@@ -73,7 +73,7 @@ export interface PullRequestDeps {
     forkCommit: string;
     baseTree: string;
   } | null>;
-  left?(sessionId: string): Promise<void> | void;
+  left?(sessionId: string, branch: string | null): Promise<void> | void;
 }
 
 export type PullRequestRead = 'screen' | 'server' | 'passive';
@@ -165,6 +165,8 @@ const isAncestor = (cwd: string, ancestor: string, of: string) =>
     () => false,
   );
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const branchAt = (worktree: string) =>
+  gitText(worktree, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '');
 
 interface Local {
   worktree: string;
@@ -192,13 +194,13 @@ export class PullRequestService {
     source: PullRequestRead = 'screen',
   ): Promise<PullRequestView> {
     const local = await this.local(sessionId);
-    if ('kind' in local) {
-      const away =
-        local.kind === 'hidden' &&
-        (local.reason === 'detached' || local.reason === 'default_branch');
-      if (away && source !== 'passive') await this.deps.left?.(sessionId);
-      return local;
-    }
+    const away =
+      'kind' in local &&
+      local.kind === 'hidden' &&
+      (local.reason === 'detached' || local.reason === 'default_branch');
+    const on = away ? null : 'branch' in local ? local.branch : undefined;
+    if (source !== 'passive' && on !== undefined) await this.deps.left?.(sessionId, on);
+    if ('kind' in local) return local;
     const branch = local.branch;
     const ahead = local.baseRef ? await count(local.worktree, `${local.baseRef}..HEAD`) : 1;
     let kept = readRemote ? undefined : this.remote.get(sessionId);
@@ -245,6 +247,11 @@ export class PullRequestService {
       previous,
       ...observed(previous?.number),
     };
+  }
+
+  async branch(sessionId: string): Promise<string | null> {
+    const copy = this.deps.copyOf(sessionId);
+    return (copy && (await branchAt(copy.worktree))) || null;
   }
 
   async draft(
@@ -621,9 +628,7 @@ export class PullRequestService {
   private async local(sessionId: string): Promise<Local | Extract<PullRequestView, object>> {
     const copy = this.deps.copyOf(sessionId);
     if (!copy) return { kind: 'hidden', reason: 'no_paddock' };
-    const branch = await gitText(copy.worktree, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(
-      () => '',
-    );
+    const branch = await branchAt(copy.worktree);
     const url = await gitText(copy.root, ['config', '--get', 'remote.origin.url']).catch(() => '');
     const github = parseGitHubRemote(url);
     if (!github) return { kind: 'hidden', reason: 'not_github', ...(branch ? { branch } : {}) };

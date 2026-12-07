@@ -7136,9 +7136,9 @@
       "inheritedUnknown": "May include commits inherited from <parent>{title}</parent>. The <mono>{remoteBase}</mono> branch was not read, so they can't be counted.",
       "compare": {
         "session": "Session Brief",
-        "sessionRange": "fork point <mono>{fork}</mono> · baseline tree <mono>{baseTree}</mono> → working tree",
+        "sessionRange": "<unit>fork point <mono>{fork}</mono></unit> <unit>· baseline tree <mono>{baseTree}</mono></unit> <unit>→ working tree</unit>",
         "remote": "PR",
-        "remoteRange": "<mono>{base}</mono> → <mono>{head}</mono> · <mono>{commit}</mono>"
+        "remoteRange": "<mono>{base}</mono> <unit>→ <branch>{head}</branch></unit> <unit>· <mono>{commit}</mono></unit>"
       },
       "titleLabel": "Title",
       "bodyLabel": "Description",
@@ -7149,6 +7149,9 @@
       "moved": "The branch moved since this opened. Close it and open again.",
       "checking": "Checking whether the pull request opened…",
       "unconfirmed": "GitHub shows no pull request for this branch yet. Open it again: Corral looks for that pull request first.",
+      "unread": "GitHub couldn't be read, so Corral can't tell yet whether the pull request opened.",
+      "openedUnread": "The pull request opened, but Corral couldn't read it back from GitHub, so it isn't watching it yet.",
+      "readAgain": "Read again",
       "captures": {
         "upload": "Upload {count, plural, one {# capture pair} other {# capture pairs}}",
         "pairs": "Capture pairs",

@@ -30,15 +30,23 @@ export function useWorkView(sessionId: string, shown: boolean, version: string):
     reader ? reader.pullRequestPassive(sessionId) : Promise.resolve(null),
   );
   const view = 'value' in read ? read.value : null;
+  if (view?.kind === 'read_failed' && !view.branch) return { kind: 'unavailable' };
   if (!view?.branch) return null;
   return read.state === 'failed' ? { kind: 'unavailable' } : (view as WorkView);
 }
 
-function BranchName({ branch }: { branch: string }) {
+function BranchName({ branch, alone }: { branch: string; alone: boolean }) {
   const cut = Math.max(0, branch.length - TAIL);
   return (
-    <span className="flex min-w-0 max-w-56 font-mono">
-      <span className="min-w-0 truncate">{branch.slice(0, cut)}</span>
+    <span
+      className={cn(
+        'flex min-w-0 max-w-56 font-mono',
+        !alone && '@max-lg/composer-surface:sr-only',
+      )}
+    >
+      <span className={alone ? (cut > 8 ? 'min-w-[8ch] truncate' : 'shrink-0') : 'sr-only'}>
+        {branch.slice(0, cut)}
+      </span>
       <span data-branch-tail="" className="shrink-0 whitespace-nowrap">
         {branch.slice(cut)}
       </span>
@@ -101,8 +109,12 @@ export function WorkEntry({
             data-stale={stale ? '' : undefined}
             className={trigger}
           >
-            <GitBranch size={14} aria-hidden className="shrink-0" />
-            <BranchName branch={view.branch} />
+            <GitBranch
+              size={14}
+              aria-hidden
+              className={cn('shrink-0', pr && !leading && '@max-lg/composer-surface:hidden')}
+            />
+            <BranchName branch={view.branch} alone={leading} />
             {pr ? (
               <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums">
                 <GitPullRequest size={14} aria-hidden className="shrink-0" />#{pr.number}

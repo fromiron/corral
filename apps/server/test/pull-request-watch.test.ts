@@ -1,3 +1,4 @@
+import { PullRequestWakeEvent } from '@corral/contracts';
 import type { NewSessionEntry, SessionResult, WorkSession } from '@corral/core';
 import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
@@ -85,6 +86,7 @@ async function setup(
       return dismissed.ok;
     },
     read: (id) => watcher.observe(id, { branch, base: 'main' }, listed, 'server'),
+    branch: async () => branch,
     queued,
   });
   const sweep = async () => {
@@ -381,15 +383,33 @@ it('drops the waiting wake when another PR replaces it on the same branch', asyn
   expect(f.watch()).toMatchObject({ number: 13, ended_at: null });
 });
 
-it('ends the watch when the copy leaves its branch for a detached HEAD or the default branch', async () => {
+it('ends the watch when the copy is on another branch, a detached HEAD or the default branch, and keeps it on its own', async () => {
   const f = await setup();
   await queuedWake(f);
-  await f.watcher.leave(f.sessionId);
+  await f.watcher.leave(f.sessionId, 'corral/login-fix');
+  expect(await settled(f)).toEqual([['queued', undefined]]);
+  expect(f.watch().ended_at).toBeNull();
+  await f.watcher.leave(f.sessionId, null);
   expect(await settled(f)).toEqual([['dismissed', 'watch_ended']]);
   expect(log(f, 12)[0]).toEqual(['discarded', 'branch_changed']);
   expect(f.watch().ended_at).not.toBeNull();
-  await f.watcher.leave(f.sessionId);
+  await f.watcher.leave(f.sessionId, 'corral/other');
   expect(log(f, 12)).toHaveLength(2);
+});
+
+it('drops a GitHub answer that comes after the copy left the branch it was asked for', async () => {
+  const f = await setup();
+  await f.watcher.onRunEnded(f.sessionId);
+  f.move('corral/other', [pr({ number: 13, url: 'https://github.com/acme/widgets/pull/13' })]);
+  await f.watcher.onRunEnded(f.sessionId);
+  await f.watcher.observe(
+    f.sessionId,
+    { branch: 'corral/login-fix', base: 'main' },
+    [pr()],
+    'server',
+  );
+  expect(f.watch()).toMatchObject({ number: 13, branch: 'corral/other', ended_at: null });
+  expect(log(f, 13)).toEqual([]);
 });
 
 it('wakes once when two reads see the same new failure at the same time', async () => {
@@ -425,4 +445,29 @@ it('keeps check names in the wake log without credentials, paths or unbounded le
   await f.sweep();
   const [event] = f.watcher.wakeLog(f.sessionId, 12);
   expect(event?.checks).toEqual(['deploy [credential redacted]', 'lint [path]', 'x'.repeat(120)]);
+});
+
+it('reads back an older wake log row in the same redacted, bounded shape', async () => {
+  const f = await setup();
+  const names = [
+    'deploy token=ghp_abcdef123456',
+    'lint /home/dev/acme/cfg.yml',
+    'x'.repeat(300),
+    ...Array.from({ length: 9 }, (_, index) => `check ${index}`),
+  ];
+  f.db
+    .prepare(
+      `INSERT INTO pull_request_wake_events (session_id, number, at, outcome, reason, head_sha,
+         next_head_sha, changes_json, checks_json, entry_id)
+       VALUES (?, 12, '2026-11-25T00:00:00.000Z', 'woke', 'new_change', ?, NULL, '["checks_failed"]', ?, NULL)`,
+    )
+    .run(f.sessionId, HEAD_A, JSON.stringify(names));
+  const events = f.watcher.wakeLog(f.sessionId, 12);
+  expect(events[0]?.checks).toEqual([
+    'deploy [credential redacted]',
+    'lint [path]',
+    'x'.repeat(120),
+    ...Array.from({ length: 7 }, (_, index) => `check ${index}`),
+  ]);
+  expect(events.every((event) => PullRequestWakeEvent.safeParse(event).success)).toBe(true);
 });
