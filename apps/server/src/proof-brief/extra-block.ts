@@ -4,9 +4,11 @@ import { resolveProvenance } from './assemble.ts';
 import { textLineCount } from './tree-file.ts';
 
 export const MAX_EXTRA_BLOCKS = 12;
-export function proofLabel(text: string) {
-  const masked = text.replace(/(?:file:\/\/|[A-Za-z]:[\\/]|\\\\|~\/)[^\s<>"'|]*/gi, '[path]');
-  return redactCredentialsAndPaths(masked, []);
+export function proofLabel(text: string, options?: { preserveLines?: boolean }) {
+  return redactCredentialsAndPaths(text, [], {
+    ...options,
+    additionalPathPattern: /(?:file:\/\/|[A-Za-z]:[\\/]|\\\\|~\/)[^\s<>"'|]*/gi,
+  });
 }
 
 type Extra = ProofBriefView['extraBlocks'][number];

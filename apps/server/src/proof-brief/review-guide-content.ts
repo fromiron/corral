@@ -10,6 +10,7 @@ import type { git } from '../files/git.ts';
 import { WorkspaceError } from '../files/service.ts';
 import { proofLabel } from './extra-block.ts';
 import { fencedJson, parseJson } from './fences.ts';
+import { REVIEW_DIFF_OPTIONS, reviewGuidePatch } from './review-guide-diff.ts';
 import { proofGitEnvironment, textLineCount, treeText } from './tree-file.ts';
 
 export const REVIEW_GUIDE_PROMPT = `Write a visual code review guide for the supplied comparison.
@@ -39,15 +40,6 @@ const ProposedDiagram = z.object({
 });
 const FileBinding = ReviewGuideDiagram.shape.fileBindings.element;
 
-const diffOptions = [
-  'diff',
-  '--no-ext-diff',
-  '--no-textconv',
-  '--no-renames',
-  '--ignore-submodules=none',
-  '--no-relative',
-  '--no-color',
-];
 const truncate = (text: string, limit: number) =>
   text.length <= limit ? text : `${text.slice(0, limit)}\n[Excerpt truncated]`;
 
@@ -58,7 +50,11 @@ export async function reviewGuideInput(
 ) {
   const args = [baseTree, headTree, '--'];
   const options = { env: proofGitEnvironment, signal };
-  const names = await runGit(directory, [...diffOptions, '--name-only', '-z', ...args], options);
+  const names = await runGit(
+    directory,
+    [...REVIEW_DIFF_OPTIONS, '--name-only', '-z', ...args],
+    options,
+  );
   let paths: string[];
   try {
     paths = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -70,11 +66,7 @@ export async function reviewGuideInput(
     throw new WorkspaceError('SCHEMA_INVALID', 'The comparison has file names outside UTF-8.');
   }
   if (!paths.length) throw new WorkspaceError('REVISION_CONFLICT', 'There are no changed files.');
-  const patch = await runGit(
-    directory,
-    [...diffOptions, '--unified=3', '--no-indent-heuristic', '--diff-algorithm=myers', ...args],
-    { ...options, maxBuffer: 256 * 1024 },
-  ).catch(() => null);
+  const patch = await reviewGuidePatch({ directory, baseTree, headTree, paths }, runGit, signal);
   signal.throwIfAborted();
   const excerptFiles: string[] = [];
   let remaining = 12_000;
@@ -90,9 +82,7 @@ export async function reviewGuideInput(
     totalChangedFiles: paths.length,
     changedFiles: excerptFiles,
     omittedChangedFiles: paths.length - excerptFiles.length,
-    patch: patch
-      ? truncate(proofLabel(patch.stdout.toString('utf8')), 24_000)
-      : '[Patch omitted: unable to read it within the size limit]',
+    patch,
     criteria,
     omittedCriteria: lines.length - criteria.length,
   });

@@ -6,15 +6,30 @@
  * Masks credentials and replaces workspace and other absolute paths, in that order. A path inside
  * a workspace keeps its relative part (`[workspace]/src/a.ts`).
  */
-export function redactCredentialsAndPaths(raw: string, workspaceRoots: readonly string[]): string {
+export function redactCredentialsAndPaths(
+  raw: string,
+  workspaceRoots: readonly string[],
+  {
+    preserveLines = false,
+    additionalPathPattern,
+  }: {
+    preserveLines?: boolean;
+    additionalPathPattern?: RegExp;
+  } = {},
+): string {
   let text = raw;
   for (const root of workspaceRoots) if (root) text = text.split(root).join('[workspace]');
-  return text
+  const credentialMask = '[credential redacted]';
+  text = text
     .replace(/(bearer\s+)[\w.+/=-]+/gi, '$1[redacted]')
     .replace(/\b(?:sk-|rt-|eyJ)[\w.-]{8,}/g, '[redacted]')
     .replace(
       /(?:["']|\b)[\w-]*(?:token|secret|password|api[_-]?key)[\w-]*["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gis,
-      '[credential redacted]',
-    )
-    .replace(/(?:[A-Za-z]:\\|(?<![:/\w\]])\/)(?:[^\s:<>"'|]+[\\/])*[^\s:<>"'|]*/g, '[path]');
+      (value) => (preserveLines ? value.replace(/[^\r\n]+/g, credentialMask) : credentialMask),
+    );
+  if (additionalPathPattern) text = text.replace(additionalPathPattern, '[path]');
+  return text.replace(
+    /(?:[A-Za-z]:\\|(?<![:/\w\]])\/)(?:[^\s:<>"'|]+[\\/])*[^\s:<>"'|]*/g,
+    '[path]',
+  );
 }

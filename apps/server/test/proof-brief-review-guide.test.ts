@@ -17,7 +17,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function fixture(reviewGuideModel: CallModel) {
+async function fixture(reviewGuideModel: CallModel, initialEnv?: string) {
   const root = await mkdtemp(join(tmpdir(), 'corral-review-guide-'));
   cleanups.push(() => rm(root, { force: true, recursive: true }));
   const original = join(root, 'original');
@@ -26,6 +26,10 @@ async function fixture(reviewGuideModel: CallModel) {
   await gitText(root, ['init', '-q', '-b', 'main', original]);
   await writeFile(join(original, 'removed.txt'), 'removed\n');
   await gitText(original, ['add', '.']);
+  if (initialEnv !== undefined) {
+    await writeFile(join(original, '.env'), initialEnv);
+    await gitText(original, ['add', '-f', '--', '.env']);
+  }
   await gitText(original, [
     '-c',
     'user.name=Test',
@@ -265,7 +269,7 @@ it('masks all lines of a quoted env secret in the provider prompt and persisted 
   const env = [
     'PUBLIC_HOST="example.test"',
     `DEPLOY_SECRET="${secretLines[0]}`,
-    `${secretLines[1]} with \\"escaped quotes\\"`,
+    `${secretLines[1]} with file:///tmp/synthetic-path\\"escaped quotes\\"`,
     `${secretLines[2]}"`,
     'PUBLIC_MODE="review"',
   ].join('\n');
@@ -287,6 +291,71 @@ it('masks all lines of a quoted env secret in the provider prompt and persisted 
     'PUBLIC_HOST="example.test"\n[credential redacted]\nPUBLIC_MODE="review"',
   );
   expect(persisted).toContain('PUBLIC_MODE');
+});
+
+it.each([
+  { label: 'closing line with the opening quote in context', padding: 0, closing: true },
+  { label: 'closing line far below the opening quote', padding: 10, closing: true },
+  { label: 'middle line far below the opening quote', padding: 10, closing: false },
+])(
+  'masks both sides when editing the $label of an existing credential',
+  async ({ padding, closing }) => {
+    const oldSecret = 'synthetic-original-secret-fragment';
+    const newSecret = 'synthetic-replacement-secret-fragment';
+    const prefix = Array.from({ length: padding }, (_, i) => `synthetic-private-padding-${i}`);
+    const base = [
+      'PUBLIC_HOST="example.test"',
+      'DEPLOY_SECRET="synthetic-opening-credential',
+      ...prefix,
+      closing ? `${oldSecret}"` : oldSecret,
+      ...(closing ? [] : ['synthetic-unmodified-closing-secret"']),
+      'PUBLIC_MODE="review"',
+    ].join('\n');
+    const head = base.replace(oldSecret, newSecret);
+    const line = 3 + padding;
+    const model = vi.fn<CallModel>().mockImplementation(async ({ content }) => {
+      const { patch } = JSON.parse(content);
+      return JSON.stringify({
+        stops: [{ ...stop, filePath: '.env', startLine: line, endLine: line, rationale: patch }],
+      });
+    });
+    const { workspaces, sessionId, copy, stored } = await fixture(model, base);
+    await writeFile(join(copy, '.env'), head);
+    const guide = await workspaces.generateReviewGuide(sessionId);
+    const { patch } = JSON.parse(model.mock.calls[0]?.[0].content ?? '{}');
+    const persisted = stored();
+    for (const fragment of [
+      oldSecret,
+      newSecret,
+      ...prefix,
+      'synthetic-opening-credential',
+      'synthetic-unmodified-closing-secret',
+    ]) {
+      expect(patch).not.toContain(fragment);
+      expect(persisted).not.toContain(fragment);
+    }
+    expect(patch).toContain('-[credential redacted]\n+[credential redacted]');
+    expect(patch).toContain('PUBLIC_MODE="review"');
+    expect(guide.stops[0]?.rationale).toContain('PUBLIC_MODE="review"');
+    expect(persisted).toContain('PUBLIC_MODE');
+  },
+);
+
+it('masks shared diff context when it belongs to a credential on one side only', async () => {
+  const shared = 'synthetic-shared-secret-line';
+  const base = ['DEPLOY_SECRET="', shared, '"', 'PUBLIC_MODE="review"', ''].join('\n');
+  const model = vi.fn<CallModel>().mockImplementation(async ({ content }) => {
+    const { patch } = JSON.parse(content);
+    return JSON.stringify({ stops: [{ ...stop, filePath: '.env', rationale: patch }] });
+  });
+  const { workspaces, sessionId, copy, stored } = await fixture(model, base);
+  await writeFile(join(copy, '.env'), base.replace('DEPLOY_SECRET', 'PUBLIC_NOTE'));
+  await workspaces.generateReviewGuide(sessionId);
+  const { patch } = JSON.parse(model.mock.calls[0]?.[0].content ?? '{}');
+  expect(patch).not.toContain(shared);
+  expect(patch).toContain(' [credential redacted]');
+  expect(patch).toContain('PUBLIC_MODE="review"');
+  expect(stored()).not.toContain(shared);
 });
 
 it('refuses generation for archived sessions and preserves the last guide when archival wins', async () => {
