@@ -858,11 +858,20 @@ it('says on each row only what its group does not', async () => {
   data.sessions = [
     ...data.sessions.map((item) => (item.sessionId === 'E' ? { ...item, pinned: true } : item)),
     { ...session('F', 'Fix the upload'), updatedAt: at(8) },
+    {
+      ...session('S', 'Ship the brief'),
+      updatedAt: at(9),
+      triage: { settled: true, reason: 'proof_approved' },
+    },
   ];
   const { container } = await render();
   const row = (id: string) =>
     container.querySelector<HTMLAnchorElement>(`[role="tabpanel"] [data-session-row="${id}"] > a`);
   const oneRun = '1 run';
+  // Settled: the group says Settled; the row says only what settled it.
+  expect(groups(container).find((group) => group.name === 'Settled')?.rows).toEqual(['S']);
+  expect(row('S')?.textContent).toContain(messages.SessionTriage.reason.proof_approved);
+  expect(row('S')?.textContent).not.toContain(messages.Sessions.listState.settled);
   // Needs attention: why it is there. A session without a run never says it is empty.
   expect(row('A')?.textContent).toMatch(
     rowText('Answer the question', messages.Presence.state.awaiting_user, oneRun),

@@ -88,6 +88,7 @@ function SearchResult({
   const t = useTranslations('SessionSearch');
   const tw = useTranslations('Workbench');
   const sources = hit.sources ?? [hit];
+  const branch = hit.branch && !hit.excerpt.includes(hit.branch) ? hit.branch : null;
   const link = (source: SessionSearchSource, content: ReactNode) => (
     <Link
       to="/sessions/$sessionId"
@@ -122,11 +123,11 @@ function SearchResult({
       <span className="block whitespace-pre-wrap break-words text-caption">
         <SearchExcerpt text={hit.excerpt} query={query} matches={hit.excerptMatches} />
       </span>
-      {hit.branch || hit.pullRequest ? (
+      {branch || hit.pullRequest ? (
         <span className="mt-1 flex flex-wrap gap-1">
-          {hit.branch ? (
+          {branch ? (
             <Badge size="compact" color="gray">
-              {hit.branch}
+              {branch}
             </Badge>
           ) : null}
           {hit.pullRequest ? (

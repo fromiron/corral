@@ -1,7 +1,7 @@
 {
   "CliImport": {
     "title": "CLI 대화 가져오기",
-    "description": "이 프로젝트 폴더에 기록된 클로드 코드와 코덱스 대화를 찾습니다.",
+    "description": "이 프로젝트 폴더에 기록된 Claude Code와 Codex 대화를 찾습니다.",
     "linkProject": "CLI 대화를 찾으려면 프로젝트 폴더를 연결하세요.",
     "scan": "CLI 대화 검색",
     "scanning": "CLI 대화를 검색하고 있습니다.",
@@ -15,7 +15,8 @@
     "limited": "검색 한도에 도달해 일부 결과만 표시합니다.",
     "history": "가져온 대화",
     "provenance": "가져옴 · Corral 미관측",
-    "source": { "claude_code": "클로드 코드", "codex": "코덱스" },
+    "unobserved": "Corral 미관측",
+    "source": { "claude_code": "Claude Code", "codex": "Codex" },
     "importedAt": "{time}에 가져옴",
     "truncated": "이전 메시지 {count, number}개를 생략했습니다.",
     "showMessages": "메시지 {count, number}개 읽기",
@@ -46,9 +47,10 @@
     "observedAt": "{time}에 관측함",
     "checkedAt": "{time}에 확인함",
     "source": { "response_headers": "모델 응답 헤더", "provider_endpoint": "공급자 조회" },
-    "unsupported": "이 연결에는 지원되는 한도 출처가 없습니다.",
+    "unsupported": "아직 한도 헤더가 관측되지 않았습니다. 요청을 보낸 뒤 다시 확인하세요.",
     "notReported": "남은 한도가 보고되지 않았습니다.",
-    "failed": "남은 한도를 확인하지 못했습니다.",
+    "failed": "한도 확인 실패",
+    "failedNext": "연결 상태를 확인한 뒤 다시 시도하세요.",
     "remaining": "{remaining, number} 남음",
     "limit": "전체 한도 {limit, number}",
     "resetAt": "{time}에 초기화",
@@ -2136,7 +2138,7 @@
     }
   },
   "Compare": {
-    "launch": "2개 모델로 비교 실행",
+    "launch": "두 모델 비교",
     "launchDescription": "같은 초안을 별도 서브세션의 두 모델에 보냅니다.",
     "firstModel": "첫 번째 모델",
     "secondModel": "두 번째 모델",
@@ -4269,7 +4271,7 @@
     "unavailable": "실행을 복구할 수 없습니다.",
     "tree": "파일: {tree}",
     "noFiles": "워크트리 없음",
-    "continue": "체크포인트에서 새 Run 시작",
+    "continue": "체크포인트에서 새 실행 시작",
     "blockers": {
       "termination_unverified": "이전 워커의 종료를 확인하지 못했습니다.",
       "source_not_stopped": "원본 실행이 진행 중이거나 이미 성공했습니다.",
@@ -5066,8 +5068,8 @@
     "returnControl": "제어 돌려주기",
     "takingControl": "에이전트 작업을 기다립니다",
     "returningControl": "제어를 돌려주는 중입니다",
-    "agentControls": "에이전트가 미리보기를 제어합니다.",
-    "youControl": "이제 미리보기를 직접 제어할 수 있습니다.",
+    "agentControls": "에이전트가 제어 중",
+    "youControl": "직접 제어 중",
     "controlError": "미리보기 제어권을 바꾸지 못했습니다. 다시 시도하세요.",
     "copyAddress": "주소 복사",
     "loading": "불러오는 중",
@@ -6322,7 +6324,7 @@
     "iteration": "반복 {number}회",
     "attempt": "시도 {number}",
     "lastObserved": "마지막 관측까지",
-    "humanPreviewControl": "사람이 미리보기 제어",
+    "humanPreviewControl": "미리보기 제어",
     "previewControlActive": "제어 중",
     "previewSnapshotReady": "스냅샷 준비됨",
     "previewSnapshotUnavailable": "인계 스냅샷 없음",
@@ -7705,12 +7707,12 @@
     "reason": {
       "manual": "직접 정리",
       "pr_merged": "풀 리퀘스트 병합",
-      "proof_approved": "Proof Brief 승인 기록",
+      "proof_approved": "브리프 승인 기록",
       "parent_merged": "부모 대화에 병합"
     },
     "resurface": {
       "manual": "직접 정리 해제",
-      "activity": "새 대화 또는 Run 활동",
+      "activity": "새 대화 또는 실행 활동",
       "approval": "새 승인 활동",
       "question": "새 질문",
       "pr_attention": "풀 리퀘스트 확인 필요",
@@ -7731,16 +7733,22 @@
     "branchUnavailable": "브랜치 정보 없음",
     "protected": "보호됨",
     "reclaimable": "회수 가능",
+    "dirtyCount": {
+      "staged": "스테이징됨 {count, number}개",
+      "unstaged": "스테이징되지 않은 변경 {count, number}개",
+      "untracked": "추적되지 않는 파일 {count, number}개",
+      "unmerged": "충돌 {count, number}개"
+    },
     "reason": {
       "missing": "워크트리 폴더가 없습니다.",
       "read_failed": "워크트리 상태를 읽지 못했습니다.",
       "detached_head": "분리된 HEAD의 커밋을 보존하는 Git 참조를 확인하지 못했습니다.",
-      "dirty": "커밋하지 않은 파일 · 스테이징 {staged}개, 미스테이징 {unstaged}개, 미추적 {untracked}개, 충돌 {unmerged}개",
+      "dirty": "커밋하지 않은 파일",
       "active_writer": "진행 중인 쓰기 작업이 워크트리를 사용합니다.",
       "active_reader": "진행 중인 읽기 작업이 워크트리를 사용합니다.",
       "uncertain_owner": "워크트리 작업의 종료를 확인해야 합니다.",
       "uncertain_write": "확인되지 않은 쓰기 {count}건",
-      "active_run": "끝나지 않은 Run {count}개",
+      "active_run": "끝나지 않은 실행 {count}개",
       "retained_checkpoint": "보존된 파일 체크포인트 {count}개",
       "draft_comment": "보내지 않은 검토 의견 {count}개"
     }

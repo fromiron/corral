@@ -205,12 +205,15 @@ async function mount(
     floating = false,
     changesShown = false,
     centeredEmpty = false,
+    unsent = false,
     besideRun = null,
   }: {
     /** The run whose tab the session panel shows beside the conversation. */
     besideRun?: string | null;
     /** Nothing was sent: the composer stands under the centered title. */
     centeredEmpty?: boolean;
+    /** Nothing was sent in this conversation, centered or not (an imported one). */
+    unsent?: boolean;
     /** The composer floats over the timeline's bottom edge. */
     floating?: boolean;
     /** The session panel shows its changes tab (features/composer-flow.md 활동 바, rule 4). */
@@ -278,6 +281,7 @@ async function mount(
                           onStop={onStop}
                           onPause={onPause}
                           onResume={onResume}
+                          unsent={unsent}
                           {...(onViewRun ? { onViewRun } : {})}
                           {...(revealRun ? { revealRun } : {})}
                         />
@@ -999,6 +1003,20 @@ it('takes no line under the centered title while it says nothing, and stands whe
     lost: true,
   });
   expect(lost.bar()?.dataset.line).toBe('disconnected');
+  expect(lost.line()?.classList.contains('h-8')).toBe(true);
+  expect(visibleText(lost.line())).toContain(messages.Activity.connectionLost);
+});
+
+it('takes no line in a conversation that has sent nothing, off center too, until it speaks', async () => {
+  const imported = await mount(model({ runId: null } as Partial<ChatWidgetModel>), {
+    unsent: true,
+  });
+  expect(imported.bar()?.dataset.line).toBe('none');
+  expect(imported.line()?.classList.contains('h-2')).toBe(true);
+  const lost = await mount(model({ runId: null } as Partial<ChatWidgetModel>), {
+    unsent: true,
+    lost: true,
+  });
   expect(lost.line()?.classList.contains('h-8')).toBe(true);
   expect(visibleText(lost.line())).toContain(messages.Activity.connectionLost);
 });

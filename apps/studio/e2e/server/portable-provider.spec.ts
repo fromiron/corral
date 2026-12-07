@@ -76,7 +76,7 @@ test('imports a transcript and opens its handoff and source on a narrow screen',
   await dialog.getByRole('button', { name: 'Import Earlier CLI request' }).click();
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const history = page.getByRole('region', { name: 'Imported conversation' });
-  await expect(history).toContainText('Imported · not observed by Corral');
+  await expect(history).toContainText('Not observed by Corral');
   await history.getByText('Read 2 messages').press('Enter');
   await expect(history).toContainText('Earlier CLI reply');
   await expect(history).not.toContainText(corral.workspace);

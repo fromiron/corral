@@ -42,7 +42,7 @@ export function ImportedHistory({
         >
           {t('history')}
         </h2>
-        <Badge>{t('provenance')}</Badge>
+        <Badge>{t('unobserved')}</Badge>
       </div>
       <p className="text-muted-foreground">
         {t(`source.${origin.source}`)}

@@ -5,6 +5,8 @@ import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 
+const DIRTY_COUNTS = ['staged', 'unstaged', 'untracked', 'unmerged'] as const;
+
 export function WorktreeReclaimSettings({ projectId }: { projectId: string }) {
   const t = useTranslations('WorktreeReclaim');
   const { mode, workspaces } = useServices();
@@ -78,7 +80,16 @@ export function WorktreeReclaimSettings({ projectId }: { projectId: string }) {
                           : reason.kind
                       }
                     >
-                      {t(`reason.${reason.kind}`, reason)}
+                      {reason.kind === 'dirty'
+                        ? [
+                            t('reason.dirty'),
+                            DIRTY_COUNTS.filter((part) => reason[part] > 0)
+                              .map((part) => t(`dirtyCount.${part}`, { count: reason[part] }))
+                              .join(', '),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : t(`reason.${reason.kind}`, reason)}
                     </li>
                   ))}
                 </ul>

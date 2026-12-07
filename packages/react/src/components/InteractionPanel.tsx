@@ -890,24 +890,33 @@ function UserQuestionPrompt({
               {t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
             </Button>
             {value.attachments?.map((file) => (
-              <Button
+              <span
                 key={questionAttachmentKey(file)}
-                type="button"
-                variant="tertiary"
-                aria-label={t('answerRemoveAttachment', { name: file.name })}
-                className="min-w-0 max-w-full"
-                onClick={() => {
-                  const attachments = value.attachments?.filter((item) => item !== file) ?? [];
-                  answer({
-                    ...values,
-                    [q.id]: { ...value, attachments: attachments.length ? attachments : undefined },
-                  });
-                  setError('');
-                }}
+                className="flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
               >
-                <span className="truncate">{file.name}</span>
-                <X />
-              </Button>
+                <span className="truncate" title={file.name}>
+                  {file.name}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-compact"
+                  aria-label={t('answerRemoveAttachment', { name: file.name })}
+                  onClick={() => {
+                    const attachments = value.attachments?.filter((item) => item !== file) ?? [];
+                    answer({
+                      ...values,
+                      [q.id]: {
+                        ...value,
+                        attachments: attachments.length ? attachments : undefined,
+                      },
+                    });
+                    setError('');
+                  }}
+                >
+                  <X />
+                </Button>
+              </span>
             ))}
           </div>
         ) : null}

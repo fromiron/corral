@@ -55,11 +55,11 @@ export function RuntimeRecovery({
       <p className="text-muted-foreground">{t('scope')}</p>
       {uncertainEffects ||
       items?.some((item) => item.blockers.some((blocker) => manualChecks.has(blocker))) ? (
-        <p role="status" className="text-warning">
-          {t('manualVerification')}
+        <p role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-warning">
+          <span>{t('manualVerification')}</span>
           {sessionId && verifyFiles ? (
             <Link
-              className="ml-2 underline"
+              className="underline"
               to="/sessions/$sessionId"
               params={{ sessionId }}
               search={{ panel: 'changes', review: true }}

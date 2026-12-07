@@ -1,5 +1,5 @@
 import type { ProviderQuotaSnapshot } from '@corral/contracts';
-import { Button, Meter } from '@corral/react/components';
+import { Banner, BannerDescription, BannerTitle, Button, Meter } from '@corral/react/components';
 import { useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 
@@ -39,9 +39,14 @@ export function ProviderQuotaDetails({ read }: { read: () => Promise<ProviderQuo
       >
         {t(reading ? 'checking' : 'check')}
       </Button>
-      {result && !reading ? (
+      {result && !reading && status === 'failed' ? (
+        <Banner status="error" size="compact">
+          <BannerTitle>{t('failed')}</BannerTitle>
+          <BannerDescription>{t('failedNext')}</BannerDescription>
+        </Banner>
+      ) : result && !reading ? (
         <div role="status" className="grid gap-2 text-caption text-muted-foreground">
-          {snapshot ? (
+          {snapshot && status !== 'unsupported' ? (
             <p>
               {t(observed ? 'observedAt' : 'checkedAt', {
                 time: format.dateTime(new Date(snapshot.observedAt), {
@@ -53,7 +58,7 @@ export function ProviderQuotaDetails({ read }: { read: () => Promise<ProviderQuo
               {t(`source.${snapshot.source}`)}
             </p>
           ) : null}
-          {status === 'unsupported' || status === 'failed' ? <p>{t(status)}</p> : null}
+          {status === 'unsupported' ? <p>{t('unsupported')}</p> : null}
           {observed && !snapshot?.windows.length ? <p>{t('notReported')}</p> : null}
           {snapshot?.windows.length ? (
             <ul className="m-0 grid list-none gap-2 p-0">

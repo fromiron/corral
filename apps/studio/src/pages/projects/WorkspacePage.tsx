@@ -1455,8 +1455,8 @@ function SessionRow({
                 </span>
               ) : null}
               {x.triage?.reason && !x.archivedAt ? (
-                <span className="text-caption text-muted-foreground">
-                  <SessionTriageStatus triage={x.triage} />
+                <span className="text-caption text-muted-foreground first-letter:uppercase">
+                  <SessionTriageStatus triage={x.triage} evidenceOnly />
                 </span>
               ) : null}
             </span>

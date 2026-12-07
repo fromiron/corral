@@ -3,6 +3,7 @@
 // desktop's native view, laid over that place; what the place shows besides (an empty new tab, a
 // page that could not open, one that closed itself, an ended preview) is drawn here.
 import {
+  Badge,
   Button,
   Input,
   Menu,
@@ -325,24 +326,6 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             autoComplete="off"
           />
         </form>
-        {control && control.phase !== 'closed' && b.previewControl ? (
-          <Button
-            size="compact"
-            variant="secondary"
-            aria-disabled={controlBusy || undefined}
-            onClick={changeControl}
-          >
-            {t(
-              control.phase === 'releasing' || controlPending === 'release'
-                ? 'returningControl'
-                : control.phase === 'taking' || controlPending === 'take'
-                  ? 'takingControl'
-                  : control.phase === 'human'
-                    ? 'returnControl'
-                    : 'takeControl',
-            )}
-          </Button>
-        ) : null}
         {annotate ? (
           <Tooltip content={t('annotate')} shortcut={shortcutLabel('browser.annotate')}>
             <Button
@@ -421,6 +404,48 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
           />
         ) : null}
       </div>
+      {control && control.phase !== 'closed' ? (
+        <div
+          data-slot="preview-control"
+          className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1"
+        >
+          <p role="status" className="min-w-0">
+            <Badge
+              variant="dot"
+              size="compact"
+              color={controlBusy ? 'amber' : control.phase === 'human' ? 'green' : 'blue'}
+              className="max-w-full"
+            >
+              <span className="truncate">
+                {t(
+                  control.phase === 'releasing' || controlPending === 'release'
+                    ? 'returningControl'
+                    : control.phase === 'taking' || controlPending === 'take'
+                      ? 'takingControl'
+                      : control.phase === 'human'
+                        ? 'youControl'
+                        : 'agentControls',
+                )}
+              </span>
+            </Badge>
+          </p>
+          {b.previewControl ? (
+            <Button
+              size="compact"
+              variant="secondary"
+              className="ml-auto shrink-0"
+              aria-disabled={controlBusy || undefined}
+              onClick={changeControl}
+            >
+              {t(
+                control.phase === 'human' || control.phase === 'releasing'
+                  ? 'returnControl'
+                  : 'takeControl',
+              )}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {controlError && control?.phase !== 'closed' ? (
         <p role="status" className="px-3 py-1 text-caption text-destructive">
           {t('controlError')}
@@ -438,18 +463,6 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
       <p role="status" className="sr-only">
         {announce(page, t)}
       </p>
-      {control && control.phase !== 'closed' ? (
-        <p role="status" className="sr-only">
-          {t(
-            {
-              agent: 'agentControls',
-              taking: 'takingControl',
-              human: 'youControl',
-              releasing: 'returningControl',
-            }[control.phase],
-          )}
-        </p>
-      ) : null}
       <div
         ref={area}
         data-slot="browser-page"

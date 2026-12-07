@@ -20,6 +20,7 @@ import {
   useNow,
   usePresenceWord,
 } from '@corral/react/components';
+import { Monitor } from '@corral/react/icons';
 import { useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { RunTaskTimeline } from './RunTaskTimeline.tsx';
@@ -206,6 +207,7 @@ function AgentTimeline({
       agents.push({
         id: 'preview-control-observations',
         name: label,
+        logo: Monitor,
         observation: true,
         tasks: previewControls.map((interval) => ({
           id: `preview-${interval.leaseId}-${interval.takenEpoch}`,

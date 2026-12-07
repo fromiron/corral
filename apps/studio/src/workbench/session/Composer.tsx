@@ -902,6 +902,7 @@ function SessionComposer({
           {...(revealRun ? { revealRun } : {})}
           notice={commandFailed?.text ?? null}
           line={going ? null : admission.line}
+          unsent={session.entries.length === 0 && runs.length === 0}
           request={
             ownActive
               ? session.entries.find((entry) => entry.runId === ownActive.runId)?.text.slice(0, 80)

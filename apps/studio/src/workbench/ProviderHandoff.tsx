@@ -6,6 +6,7 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { placeChatRow } from './ChatView.tsx';
 import { IMPORTED_HISTORY_ROW } from './ImportedHistory.tsx';
+import { useModelProfiles } from './useModels.ts';
 
 export function ProviderHandoff({
   runId,
@@ -39,11 +40,16 @@ export function ProviderHandoff({
       setPreview({ state: 'failed' });
     }
   };
+  const profiles = useModelProfiles();
+  const modelName = (providerId: string | undefined, label: string) =>
+    profiles?.find(
+      (profile) => providerId && profile.provider === providerId && profile.modelId === label,
+    )?.label ?? [providerId, label].filter(Boolean).join(' · ');
   const omitted = record.omittedRange;
   const source = record.sourceCli
     ? imported(`source.${record.sourceCli}`)
-    : [record.sourceProviderId, record.sourceLabel].filter(Boolean).join(' · ');
-  const target = [record.targetProviderId, record.targetLabel].filter(Boolean).join(' · ');
+    : modelName(record.sourceProviderId, record.sourceLabel);
+  const target = modelName(record.targetProviderId, record.targetLabel);
   const follow = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
     onNavigate?.();

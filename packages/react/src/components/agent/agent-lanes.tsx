@@ -661,7 +661,7 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
                             height: blockHeight(rowHeight),
                           }}
                         >
-                          {task.label} · {task.observation.detail}
+                          {task.observation.detail}
                         </li>
                       ) : (
                         <LaneBlock

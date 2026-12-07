@@ -656,62 +656,64 @@ function ConnectionDetails({
           read={quota}
         />
       ) : null}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-border pt-2.5">
-        {provider.endpoint ? (
-          <span
-            className="mr-auto min-w-0 truncate font-mono text-caption text-muted-foreground"
-            style={{ fontVariationSettings: fontWeights.normal }}
-          >
-            {provider.endpoint}
-          </span>
-        ) : (
-          <span className="mr-auto" />
-        )}
-        {provider.endpoint ? (
-          <>
+      {provider.endpoint || (borrowed && provider.methods.oauth) || (own && provider.signedIn) ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-border pt-2.5">
+          {provider.endpoint ? (
+            <span
+              className="mr-auto min-w-0 truncate font-mono text-caption text-muted-foreground"
+              style={{ fontVariationSettings: fontWeights.normal }}
+            >
+              {provider.endpoint}
+            </span>
+          ) : (
+            <span className="mr-auto" />
+          )}
+          {provider.endpoint ? (
+            <>
+              <Button
+                variant="tertiary"
+                size="compact"
+                disabled={busy || !config}
+                onClick={onRefresh}
+              >
+                <RefreshCw aria-hidden />
+                {t('refreshModels')}
+              </Button>
+              <Button variant="tertiary" size="compact" disabled={busy} onClick={onEditAddress}>
+                {t('editAddress')}
+              </Button>
+            </>
+          ) : null}
+          {borrowed && provider.methods.oauth ? (
+            <Button variant="tertiary" size="compact" disabled={busy} onClick={onSignInHere}>
+              {t('signInHere')}
+            </Button>
+          ) : null}
+          {own && provider.signedIn ? (
             <Button
               variant="tertiary"
               size="compact"
-              disabled={busy || !config}
-              onClick={onRefresh}
+              disabled={busy}
+              aria-label={t('disconnectNamed', { name: provider.name })}
+              onClick={onDisconnect}
             >
-              <RefreshCw aria-hidden />
-              {t('refreshModels')}
+              {t('disconnect')}
             </Button>
-            <Button variant="tertiary" size="compact" disabled={busy} onClick={onEditAddress}>
-              {t('editAddress')}
+          ) : null}
+          {provider.endpoint ? (
+            <Button
+              variant="ghost"
+              tone="destructive"
+              size="compact"
+              disabled={busy || !config}
+              aria-label={t('removeNamed', { name: provider.name })}
+              onClick={onRemove}
+            >
+              {t('remove')}
             </Button>
-          </>
-        ) : null}
-        {borrowed && provider.methods.oauth ? (
-          <Button variant="tertiary" size="compact" disabled={busy} onClick={onSignInHere}>
-            {t('signInHere')}
-          </Button>
-        ) : null}
-        {own && provider.signedIn ? (
-          <Button
-            variant="tertiary"
-            size="compact"
-            disabled={busy}
-            aria-label={t('disconnectNamed', { name: provider.name })}
-            onClick={onDisconnect}
-          >
-            {t('disconnect')}
-          </Button>
-        ) : null}
-        {provider.endpoint ? (
-          <Button
-            variant="ghost"
-            tone="destructive"
-            size="compact"
-            disabled={busy || !config}
-            aria-label={t('removeNamed', { name: provider.name })}
-            onClick={onRemove}
-          >
-            {t('remove')}
-          </Button>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

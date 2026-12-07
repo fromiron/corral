@@ -162,9 +162,9 @@ test.describe('observed preview control', () => {
       .getByRole('tab', { name: 'Timeline', exact: true })
       .click();
     const interval = page
-      .getByRole('list', { name: 'Human preview control', exact: true })
-      .getByRole('listitem', { name: /Human preview control/ });
-    await expect(interval).toHaveAccessibleName(/Control is active/);
+      .getByRole('list', { name: 'Preview control', exact: true })
+      .getByRole('listitem', { name: /Preview control/ });
+    await expect(interval).toHaveAccessibleName(/Control active/);
     expect(
       coordinator.observePreviewControl(runId, {
         type: 'preview.control_released',
@@ -190,9 +190,7 @@ test.describe('observed preview control', () => {
       .click();
     const seconds = Math.floor((Date.parse(cursor.at) - Date.parse(at)) / 1000);
     const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-    await expect(interval).toHaveAccessibleName(
-      `Human preview control. Control is active. ${elapsed}`,
-    );
+    await expect(interval).toHaveAccessibleName(`Preview control. Control active. ${elapsed}`);
     expect(corral.errors).toEqual([]);
   });
 });

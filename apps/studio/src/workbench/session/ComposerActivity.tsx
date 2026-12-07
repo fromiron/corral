@@ -64,6 +64,7 @@ export function ComposerActivity({
   notice = null,
   request,
   line: composerLine = null,
+  unsent = false,
 }: {
   sessionId: string;
   /** The session's run still going, or null. */
@@ -95,6 +96,7 @@ export function ComposerActivity({
   /** The request that started the running run. */
   request?: string;
   line?: ActivityBarLine | null;
+  unsent?: boolean;
 }) {
   const t = useTranslations('Activity');
   const tp = useTranslations('Presence');
@@ -428,7 +430,7 @@ export function ComposerActivity({
               }
             : (composerLine ?? said)
         }
-        keepLine={!centeredEmpty}
+        keepLine={!centeredEmpty && !unsent}
         end={model?.runId ? <OverviewAccess /> : undefined}
         roles={roles}
         // Only sections with something in them: an ended run with none leaves no empty panel.

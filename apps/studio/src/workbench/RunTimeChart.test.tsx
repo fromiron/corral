@@ -186,8 +186,11 @@ it('renders the observed human preview-control interval and its snapshot cue as 
     ),
   ]);
   const interval = container.querySelector<HTMLElement>('[data-observed-interval]');
-  expect(interval?.textContent).toContain('Human preview control');
-  expect(interval?.getAttribute('aria-label')).toContain('Snapshot ready');
+  // The segment says its state; the lane names it once, by its name and a screen icon.
+  expect(interval?.textContent).toBe('Snapshot ready');
+  expect(interval?.getAttribute('aria-label')).toMatch(/^Preview control\. Snapshot ready\./);
+  const lane = interval?.closest('ul')?.getAttribute('aria-label') ?? '';
+  expect(lane).toContain('Preview control');
   expect(interval?.style.animation).toBe('');
   expect(interval?.style.transition).toBe('');
   expect(interval?.closest('[data-slot="agent-lanes"]')).not.toBeNull();
@@ -218,9 +221,9 @@ it('freezes ongoing human control at the recorded replay cursor', () => {
       START + cursor,
     );
     const interval = container.querySelector('[data-observed-interval]');
-    expect(interval?.getAttribute('aria-label')).toMatch(/Control is active.*0:04/);
+    expect(interval?.getAttribute('aria-label')).toMatch(/Control active.*0:04/);
     act(() => vi.advanceTimersByTime(60_000));
-    expect(interval?.getAttribute('aria-label')).toMatch(/Control is active.*0:04/);
+    expect(interval?.getAttribute('aria-label')).toMatch(/Control active.*0:04/);
   } finally {
     vi.useRealTimers();
   }

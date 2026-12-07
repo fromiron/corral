@@ -264,6 +264,8 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/annotate/StyleView.tsx', near: /<SizeScope size="compact">/ },
   // The copy button over a code block: an icon button inside a field.
   { file: 'packages/react/src/components/CopyTextButton.tsx', near: /code \?/ },
+  // An answer's attachment chip: its remove button sits inside the caption-sized chip.
+  { file: 'packages/react/src/components/InteractionPanel.tsx', near: /answerRemoveAttachment/ },
 ];
 
 /** Fixed kit sizes, also inside a size expression: the compact steps. */
