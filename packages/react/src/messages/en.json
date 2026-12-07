@@ -2824,6 +2824,7 @@
       "worktree_missing": "The worktree is unavailable. Check the worktree setup.",
       "generation_mismatch": "The worktree changed. Refresh this conversation.",
       "editor_unavailable": "This editor is unavailable. Choose another editor.",
+      "preference_save_failed": "Corral could not save the editor preference. Try again.",
       "launch_failed": "Corral could not open the worktree. Try again."
     },
     "rename": "Rename conversation",

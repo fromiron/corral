@@ -48,8 +48,8 @@ interface LauncherOptions {
     ...args: Parameters<CorralServer['desktopEditorTarget']>
   ) => Promise<Awaited<ReturnType<CorralServer['desktopEditorTarget']>> | null>;
   reveal: (path: string) => Promise<string>;
-  preferredEditor: () => EditorId | null;
-  rememberEditor: (editorId: EditorId) => void;
+  preferences: { preferredEditor?: EditorId };
+  persistPreferences: () => boolean;
 }
 
 export function parseEditorId(value: unknown): EditorId | null {
@@ -107,26 +107,34 @@ const spawnEditor: SpawnEditor = (executable, argv, options) =>
   });
 
 const refused = (reason: EditorLaunchFailure): EditorLaunchResult => ({ ok: false, reason });
+const identifier = /^[A-Za-z0-9_-]{1,160}$/;
 
 export function createEditorLauncher({
   detect = detectEditor,
   spawn: start = spawnEditor,
   resolveTarget,
   reveal,
-  preferredEditor,
-  rememberEditor,
+  preferences,
+  persistPreferences,
 }: LauncherOptions) {
   async function withWorktree(
     sessionId: unknown,
     generation: unknown,
+    bindingId: unknown,
     open: (path: string) => Promise<EditorLaunchResult>,
   ): Promise<EditorLaunchResult> {
-    if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(sessionId))
+    if (typeof sessionId !== 'string' || !identifier.test(sessionId))
       return refused('worktree_missing');
-    if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 1)
+    if (
+      typeof generation !== 'number' ||
+      !Number.isSafeInteger(generation) ||
+      generation < 1 ||
+      typeof bindingId !== 'string' ||
+      !identifier.test(bindingId)
+    )
       return refused('generation_mismatch');
     try {
-      const target = await resolveTarget(sessionId, generation);
+      const target = await resolveTarget(sessionId, generation, bindingId);
       if (!target) return refused('launch_failed');
       if (!target.ok) return refused(target.reason);
       if (!localPath(target.path)) return refused('worktree_missing');
@@ -140,31 +148,39 @@ export function createEditorLauncher({
     listEditors(): EditorList {
       return {
         editors: (Object.keys(EDITOR_NAMES) as EditorId[]).filter((id) => detect(id) !== null),
-        preferredEditor: preferredEditor(),
+        preferredEditor: preferences.preferredEditor ?? null,
       };
     },
     preferEditor(value: unknown): EditorLaunchResult {
       const id = parseEditorId(value);
       if (!id || !detect(id)) return refused('editor_unavailable');
-      rememberEditor(id);
-      return { ok: true };
+      const previous = preferences.preferredEditor;
+      preferences.preferredEditor = id;
+      if (persistPreferences()) return { ok: true };
+      preferences.preferredEditor = previous;
+      return refused('preference_save_failed');
     },
     async openWorktree(
       sessionId: unknown,
       editorId: unknown,
       expectedGeneration: unknown,
+      expectedBindingId: unknown,
     ): Promise<EditorLaunchResult> {
       const id = parseEditorId(editorId);
       const command = id && detect(id);
       if (!command) return refused('editor_unavailable');
-      return withWorktree(sessionId, expectedGeneration, async (path) => {
+      return withWorktree(sessionId, expectedGeneration, expectedBindingId, async (path) => {
         const argv = command.appBundle ? ['-a', command.appBundle, path] : [path];
         await start(command.executable, argv, SPAWN_OPTIONS);
         return { ok: true };
       });
     },
-    revealWorktree(sessionId: unknown, expectedGeneration: unknown): Promise<EditorLaunchResult> {
-      return withWorktree(sessionId, expectedGeneration, async (path) =>
+    revealWorktree(
+      sessionId: unknown,
+      expectedGeneration: unknown,
+      expectedBindingId: unknown,
+    ): Promise<EditorLaunchResult> {
+      return withWorktree(sessionId, expectedGeneration, expectedBindingId, async (path) =>
         (await reveal(path)) ? refused('launch_failed') : { ok: true },
       );
     },

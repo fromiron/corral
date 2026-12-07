@@ -293,8 +293,10 @@ const persist = () => {
     mkdirSync(app.getPath('userData'), { recursive: true, mode: 0o700 });
     writeFileSync(`${stateFile}.tmp`, JSON.stringify(saved), { mode: 0o600 });
     renameSync(`${stateFile}.tmp`, stateFile);
+    return true;
   } catch {
     /* A read-only preference directory must not prevent a clean shutdown. */
+    return false;
   }
 };
 
@@ -1107,7 +1109,7 @@ else {
         ),
       );
     const editors = createEditorLauncher({
-      async resolveTarget(sessionId, expectedGeneration) {
+      async resolveTarget(sessionId, expectedGeneration, expectedBindingId) {
         const owner = window;
         const own = generation;
         const active = () =>
@@ -1123,17 +1125,15 @@ else {
           type: 'editor-target',
           sessionId,
           expectedGeneration,
+          expectedBindingId,
         });
         return active()
           ? (target as Awaited<ReturnType<CorralServer['desktopEditorTarget']>>)
           : null;
       },
       reveal: (path) => shell.openPath(path),
-      preferredEditor: () => saved.preferredEditor ?? null,
-      rememberEditor: (id) => {
-        saved.preferredEditor = id;
-        persist();
-      },
+      preferences: saved,
+      persistPreferences: persist,
     });
     handle('list-editors', editors.listEditors);
     handle('prefer-editor', editors.preferEditor);

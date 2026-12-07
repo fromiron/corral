@@ -1250,6 +1250,7 @@ export class WorkspaceService implements FileTools {
   async desktopEditorTarget(
     sessionId: string,
     expectedGeneration: number,
+    expectedBindingId: string,
   ): Promise<DesktopEditorTarget> {
     const missing = { ok: false, reason: 'worktree_missing' } as const;
     const current = (): DesktopEditorRefusal | { ok: true; path: string; original: string } => {
@@ -1257,19 +1258,21 @@ export class WorkspaceService implements FileTools {
       if (!row || this.disposing || this.removingWorktrees.has(sessionId)) return missing;
       const binding = this.bindingOfSession(sessionId);
       if (!binding || binding.id !== row.binding_id) return missing;
-      if (binding.trusted !== 1) return { ok: false, reason: 'untrusted_project' };
-      if (row.copy_generation !== expectedGeneration)
+      if (row.binding_id !== expectedBindingId || row.copy_generation !== expectedGeneration)
         return { ok: false, reason: 'generation_mismatch' };
+      if (binding.trusted !== 1) return { ok: false, reason: 'untrusted_project' };
       const path = join(this.worktreeRoot, binding.id, row.session_id);
       return path === row.worktree_path ? { ok: true, path, original: binding.root_path } : missing;
     };
     const copy = current();
     if (!copy.ok) return copy;
     const path = canonicalEditorWorktree(this.worktreeRoot, copy.path);
-    if (!path || !(await registeredEditorWorktree(path, copy.original))) return missing;
+    if (!path) return missing;
+    const registered = await registeredEditorWorktree(path, copy.original);
     const checked = current();
     if (!checked.ok) return checked;
-    return checked.original === copy.original &&
+    return registered &&
+      checked.original === copy.original &&
       canonicalEditorWorktree(this.worktreeRoot, checked.path) === path
       ? { ok: true, path }
       : missing;

@@ -161,10 +161,10 @@ flowchart LR
 
 ### ABS-08 — 로컬 에디터로 워크트리 열기
 
-- Desktop 브리지는 감지한 로컬 에디터와 저장된 선택을 읽고, 감지한 에디터를 기본값으로 저장한다. 열기는 `(sessionId, editorId, expectedGeneration)`을 받고, 파일 관리자에서 열기는 `(sessionId, expectedGeneration)`을 받는다. 데스크톱 창의 신뢰된 메인 프레임만 이 IPC를 호출할 수 있다. 다른 창, 다른 출처, 하위 프레임의 요청은 처리 전에 거부한다.
-- 열기를 누르면 메인 프로세스가 연결된 로컬 서버 프로세스에 전용 IPC로 대상을 요청한다. 현재 세션에 연결된 프로젝트가 신뢰 상태이고, 활성 사본의 세대가 `expectedGeneration`과 정확히 일치해야 한다. 실경로가 Corral의 관리 루트 안에 있는 해당 세션의 등록된 Git 워크트리일 때만 서버가 메인 프로세스에 경로를 돌려준다. 웹 API와 Studio의 `WorktreeView`에는 `worktree_path`를 싣지 않는다. 사본을 읽지 못하면 원본 폴더도 열지 않는다.
+- Desktop 브리지는 감지한 로컬 에디터와 저장된 선택을 읽고, 감지한 에디터를 기본값으로 저장한다. IPC는 `desktop:open-worktree(sessionId, editorId, expectedGeneration, expectedBindingId)`와 `desktop:reveal-worktree(sessionId, expectedGeneration, expectedBindingId)`를 받는다. 데스크톱 창의 신뢰된 메인 프레임만 이 IPC를 호출할 수 있다. 다른 창, 다른 출처, 하위 프레임의 요청은 처리 전에 거부한다.
+- 열기를 누르면 메인 프로세스가 연결된 로컬 서버 프로세스에 전용 IPC로 대상을 요청한다. 현재 세션에 연결된 프로젝트가 신뢰 상태이고, 활성 사본의 연결 ID와 세대가 각각 `expectedBindingId`, `expectedGeneration`과 정확히 일치해야 한다. 서버는 Git 워크트리 검사 전후에 두 값을 확인한다. 실경로가 Corral의 관리 루트 안에 있는 해당 세션의 등록된 Git 워크트리일 때만 서버가 메인 프로세스에 경로를 돌려준다. 웹 API와 Studio의 `WorktreeView`에는 `worktree_path`를 싣지 않는다. 사본을 읽지 못하면 원본 폴더도 열지 않는다.
 - 메인 프로세스는 VS Code, Cursor, Windsurf, Zed, Antigravity의 고정 실행 후보만 로컬에서 찾는다. 고정 인자와 검증한 디렉터리 하나를 인자 배열로 실행하고 셸을 사용하지 않는다. 파일 관리자는 같은 검증을 거친 디렉터리를 OS 기능으로 연다.
-- 거부 결과는 프로젝트가 신뢰되지 않으면 `untrusted_project`, 사본이 없거나 더 이상 등록된 대상이 아니면 `worktree_missing`, 사본 세대가 다르면 `generation_mismatch`다. 허용 목록 밖이거나 설치를 확인할 수 없는 에디터는 `editor_unavailable`, 실행 요청을 시작할 수 없으면 `launch_failed`다. 성공과 거부 결과에는 호스트 경로가 없다.
+- 거부 결과는 연결 ID나 사본 세대가 다르면 `generation_mismatch`, 프로젝트가 신뢰되지 않으면 `untrusted_project`, 사본이 없거나 더 이상 등록된 대상이 아니면 `worktree_missing`이다. 허용 목록 밖이거나 설치를 확인할 수 없는 에디터는 `editor_unavailable`, 실행 요청을 시작할 수 없으면 `launch_failed`다. 에디터 선택을 디스크에 저장하지 못하면 기존 선택을 되살리고 `preference_save_failed`를 돌려준다. 성공과 거부 결과에는 호스트 경로가 없다.
 
 화면의 버튼과 거부 안내는 [Workbench](workbench.md#외부-에디터로-워크트리-열기)가 정한다.
 
@@ -226,7 +226,7 @@ flowchart LR
 | ABS-05 | 네 소스 import→프로필 선택→payload 확인 | credential 노출/실행 참조 실행, 충돌 overwrite, metadata를 capability로 오인 |
 | ABS-06 | reader+writer+다른 사본 writer 병행 | 로컬 host에서 같은 사본의 두 번째 writer Run, 공유를 허용하지 않는 서버에서 같은 사본 동시 writer, 총 permit 초과, 세션 간 취소/승인/plan 누출 |
 | ABS-07 | OS별 설치→작업→tray/awake→종료/업데이트 | 개발 경로 의존, 활성 작업 중 강제 설치, orphan server, 키보드/IME 회귀 |
-| ABS-08 | 감지한 에디터를 선택하고 같은 세대의 워크트리를 열기 | 신뢰 철회, 사본 유실·교체, 세대 불일치, 임의 실행 파일·인자, 신뢰하지 않는 프레임 |
+| ABS-08 | 감지한 에디터를 선택하고 확인한 워크트리를 열기 | 신뢰 철회, 사본 유실·교체, 새 연결에서 같은 사본 세대를 다시 사용함, 임의 실행 파일·인자, 신뢰하지 않는 프레임, 선택 저장 실패 |
 | ABS-09 | clone→연결→명시 자료 참조 | 기존 폴더 덮기, 자동 신뢰/commit, 지침 자동 권한 상승, 과거 context 변경 |
 | ABS-10 | 이미지 생성→버전/검토/export | review-only 생성, 미지원 provider 대체, bytes 없는 성공, 늦은 결과의 사용량 이중 기록 |
 | ABS-11 | 정의 import→callable→spawn | 알 수 없는 도구 조용한 허용, 부모보다 넓은 권한, depth/spawn 우회 |

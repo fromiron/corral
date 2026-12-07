@@ -13,6 +13,7 @@ export type EditorLaunchFailure =
   | 'worktree_missing'
   | 'generation_mismatch'
   | 'editor_unavailable'
+  | 'preference_save_failed'
   | 'launch_failed';
 
 export type EditorLaunchResult = { ok: true } | { ok: false; reason: EditorLaunchFailure };
@@ -29,6 +30,11 @@ export interface EditorBridge {
     sessionId: string,
     editorId: EditorId,
     expectedGeneration: number,
+    expectedBindingId: string,
   ): Promise<EditorLaunchResult>;
-  revealWorktree(sessionId: string, expectedGeneration: number): Promise<EditorLaunchResult>;
+  revealWorktree(
+    sessionId: string,
+    expectedGeneration: number,
+    expectedBindingId: string,
+  ): Promise<EditorLaunchResult>;
 }

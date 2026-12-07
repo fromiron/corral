@@ -32,10 +32,21 @@ contextBridge.exposeInMainWorld(
     editors: Object.freeze({
       listEditors: () => ipcRenderer.invoke('desktop:list-editors'),
       preferEditor: (editorId) => ipcRenderer.invoke('desktop:prefer-editor', editorId),
-      openWorktree: (sessionId, editorId, expectedGeneration) =>
-        ipcRenderer.invoke('desktop:open-worktree', sessionId, editorId, expectedGeneration),
-      revealWorktree: (sessionId, expectedGeneration) =>
-        ipcRenderer.invoke('desktop:reveal-worktree', sessionId, expectedGeneration),
+      openWorktree: (sessionId, editorId, expectedGeneration, expectedBindingId) =>
+        ipcRenderer.invoke(
+          'desktop:open-worktree',
+          sessionId,
+          editorId,
+          expectedGeneration,
+          expectedBindingId,
+        ),
+      revealWorktree: (sessionId, expectedGeneration, expectedBindingId) =>
+        ipcRenderer.invoke(
+          'desktop:reveal-worktree',
+          sessionId,
+          expectedGeneration,
+          expectedBindingId,
+        ),
     }),
     openExternal: (url) => ipcRenderer.invoke('desktop:external', url),
     retry: () => ipcRenderer.invoke('desktop:retry'),

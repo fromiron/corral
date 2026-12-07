@@ -148,7 +148,11 @@ process.on('message', (message) => {
       .then(() =>
         stopping
           ? null
-          : server?.desktopEditorTarget(message.sessionId, message.expectedGeneration),
+          : server?.desktopEditorTarget(
+              message.sessionId,
+              message.expectedGeneration,
+              message.expectedBindingId,
+            ),
       )
       .then((target) => send({ type: 'editor-target', id: message.id, target, error: !target }))
       .catch(() => send({ type: 'editor-target', id: message.id, error: true }));

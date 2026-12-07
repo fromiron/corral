@@ -29,6 +29,7 @@ import { useChatDensityRow } from '../ChatView.tsx';
 import { forgetDeletedTree } from '../fileTreeState.ts';
 import { OpenInEditorControl } from '../OpenInEditorControl.tsx';
 import { deviceStorage, forgetPanelMemory } from '../panel/memory.ts';
+import type { CopyIdentity } from '../panel/tabs.ts';
 import { PANE_CATALOG, type SessionPanel } from '../panels/registry.ts';
 import { RenameSessionDialog } from '../RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../SessionDeletionDialog.tsx';
@@ -70,11 +71,11 @@ export function SessionActions({
   dockToggle,
   onEditTeam,
   canOpenSubSession = false,
-  copyGeneration,
+  activeCopy = null,
 }: {
   session: WorkSession;
   canOpenSubSession?: boolean;
-  copyGeneration?: number;
+  activeCopy?: CopyIdentity | null;
   corrals: CorralSummary[];
   team: CorralSummary | null;
   /** Opens the saved team as a dock tab; false when it could not, so the route opens it. */
@@ -340,7 +341,7 @@ export function SessionActions({
   return (
     // The selected team is read from the composer's chip and this menu's team line, not the bar.
     <TopbarActions>
-      <OpenInEditorControl sessionId={session.sessionId} copyGeneration={copyGeneration} />
+      <OpenInEditorControl sessionId={session.sessionId} copy={activeCopy} />
       {error ? (
         <p role="alert" className="max-w-64 truncate text-caption text-danger" title={error}>
           {error}

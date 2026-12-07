@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createEditorLauncher } from '../../desktop/src/editor-launcher.ts';
 import { startCorralServer } from '../src/index.ts';
 
 // archiving keeps the copy; removing it is shown first and pinned to its generation.
@@ -24,15 +25,19 @@ afterEach(async () => {
   for (const close of cleanups.splice(0)) await close();
 });
 
+function initRepository(path: string, text: string) {
+  execFileSync('git', ['init', '-q', path]);
+  writeFileSync(join(path, 'a.txt'), text);
+  execFileSync('git', ['add', '.'], { cwd: path });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'first'], {
+    cwd: path,
+  });
+}
+
 async function setup() {
   const root = mkdtempSync(join(tmpdir(), 'corral-copy-life-'));
   const original = join(root, 'original');
-  execFileSync('git', ['init', '-q', original]);
-  writeFileSync(join(original, 'a.txt'), 'one\n');
-  execFileSync('git', ['add', '.'], { cwd: original });
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'first'], {
-    cwd: original,
-  });
+  initRepository(original, 'one\n');
   const token = 'copy-lifecycle-http-fixture-0123456789ab';
   const server = await startCorralServer({
     workspace: join(root, 'workspace'),
@@ -94,7 +99,8 @@ it('archiving keeps the copy, and a removal for an old generation is refused ove
 it('only gives the desktop host the trusted current copy, with no fallback to the original', async () => {
   const { root, server, call, workspaces, sessionId, copy } = await setup();
   const path = realpathSync.native(join(root, 'copies', copy.bindingId, sessionId));
-  const resolveTarget = () => server.desktopEditorTarget(sessionId, copy.copyGeneration);
+  const resolveTarget = () =>
+    server.desktopEditorTarget(sessionId, copy.copyGeneration, copy.bindingId);
   await expect(resolveTarget()).resolves.toEqual({ ok: true, path });
   const response = await call(`${server.url}/api/v1/sessions/${sessionId}/worktree`);
   expect(response.ok).toBe(true);
@@ -106,7 +112,9 @@ it('only gives the desktop host the trusted current copy, with no fallback to th
   await expect(resolveTarget()).resolves.toEqual({ ok: false, reason: 'worktree_missing' });
   const replacement = await workspaces.createWorktree(sessionId);
   await expect(resolveTarget()).resolves.toEqual({ ok: false, reason: 'generation_mismatch' });
-  await expect(server.desktopEditorTarget(sessionId, replacement.copyGeneration)).resolves.toEqual({
+  await expect(
+    server.desktopEditorTarget(sessionId, replacement.copyGeneration, replacement.bindingId),
+  ).resolves.toEqual({
     ok: true,
     path,
   });
@@ -115,7 +123,8 @@ it('only gives the desktop host the trusted current copy, with no fallback to th
 it('refuses a copy whose directory was removed, replaced, or redirected to the original', async () => {
   const { root, original, server, sessionId, copy } = await setup();
   const path = join(root, 'copies', copy.bindingId, sessionId);
-  const resolveTarget = () => server.desktopEditorTarget(sessionId, copy.copyGeneration);
+  const resolveTarget = () =>
+    server.desktopEditorTarget(sessionId, copy.copyGeneration, copy.bindingId);
   renameSync(path, join(root, 'displaced'));
   const refusal = { ok: false, reason: 'worktree_missing' };
   await expect(resolveTarget()).resolves.toEqual(refusal);
@@ -124,4 +133,52 @@ it('refuses a copy whose directory was removed, replaced, or redirected to the o
   rmSync(path, { recursive: true });
   symlinkSync(original, path, 'junction');
   await expect(resolveTarget()).resolves.toEqual(refusal);
+});
+
+it('refuses both desktop actions after a different binding reuses the same generation', async () => {
+  const { root, server, workspaces, sessionId, copy } = await setup();
+  const nextRepository = join(root, 'next-repository');
+  initRepository(nextRepository, 'two\n');
+  await workspaces.removeWorktree(sessionId, copy.copyGeneration);
+  await workspaces.unbind('default');
+  await workspaces.bind('default', nextRepository);
+  await workspaces.configure('default', { trusted: true });
+  const nextCopy = await workspaces.createWorktree(sessionId);
+  expect(copy.copyGeneration).toBe(1);
+  expect(nextCopy.copyGeneration).toBe(copy.copyGeneration);
+  expect(nextCopy.bindingId).not.toBe(copy.bindingId);
+
+  const executable = join(root, 'code');
+  const spawn = vi.fn(async () => {});
+  const reveal = vi.fn(async () => '');
+  const launcher = createEditorLauncher({
+    resolveTarget: server.desktopEditorTarget,
+    detect: () => ({ executable }),
+    spawn,
+    reveal,
+    preferences: {},
+    persistPreferences: () => true,
+  });
+  const oldResults = await Promise.all([
+    launcher.openWorktree(sessionId, 'vscode', copy.copyGeneration, copy.bindingId),
+    launcher.revealWorktree(sessionId, copy.copyGeneration, copy.bindingId),
+  ]);
+  const refused = { ok: false, reason: 'generation_mismatch' };
+  expect(oldResults).toEqual([refused, refused]);
+  expect(spawn).not.toHaveBeenCalled();
+  expect(reveal).not.toHaveBeenCalled();
+
+  const path = realpathSync.native(join(root, 'copies', nextCopy.bindingId, sessionId));
+  await expect(
+    launcher.openWorktree(sessionId, 'vscode', nextCopy.copyGeneration, nextCopy.bindingId),
+  ).resolves.toEqual({ ok: true });
+  await expect(
+    launcher.revealWorktree(sessionId, nextCopy.copyGeneration, nextCopy.bindingId),
+  ).resolves.toEqual({ ok: true });
+  expect(spawn).toHaveBeenCalledExactlyOnceWith(
+    executable,
+    [path],
+    expect.objectContaining({ shell: false }),
+  );
+  expect(reveal).toHaveBeenCalledExactlyOnceWith(path);
 });

@@ -17,23 +17,24 @@ import {
   type EditorLaunchFailure,
   type EditorLaunchResult,
 } from '../../../desktop/src/editor-bridge.ts';
+import type { CopyIdentity } from './panel/tabs.ts';
 import { useReading } from './reading.ts';
 
 export function OpenInEditorControl({
   sessionId,
-  copyGeneration,
+  copy,
 }: {
   sessionId: string;
-  copyGeneration: number | undefined;
+  copy: CopyIdentity | null;
 }) {
   const bridge = typeof window === 'undefined' ? undefined : window.corralDesktop?.editors;
-  if (!bridge || copyGeneration === undefined) return null;
+  if (!bridge || !copy) return null;
   return (
     <EditorActions
-      key={`${sessionId}:${copyGeneration}`}
+      key={`${sessionId}:${copy.bindingId}:${copy.generation}`}
       bridge={bridge}
       sessionId={sessionId}
-      copyGeneration={copyGeneration}
+      copy={copy}
     />
   );
 }
@@ -41,18 +42,20 @@ export function OpenInEditorControl({
 function EditorActions({
   bridge,
   sessionId,
-  copyGeneration,
+  copy: { bindingId, generation },
 }: {
   bridge: EditorBridge;
   sessionId: string;
-  copyGeneration: number;
+  copy: CopyIdentity;
 }) {
   const t = useTranslations('Desktop.openInEditor');
   const [readVersion, setReadVersion] = useState(0);
   const choices = useReading('local-editors', String(readVersion), () => bridge.listEditors());
   const [failure, setFailure] = useState<EditorLaunchFailure | null>(null);
   const [busy, setBusy] = useState(false);
-  const preferred = choices.value?.preferredEditor ?? choices.value?.editors[0];
+  const preferred = choices.value?.editors.length
+    ? (choices.value.preferredEditor ?? choices.value.editors[0])
+    : undefined;
   const refresh = () => setReadVersion((version) => version + 1);
   async function act(operation: () => Promise<EditorLaunchResult>, afterSuccess?: () => void) {
     if (busy) return;
@@ -68,7 +71,7 @@ function EditorActions({
       setBusy(false);
     }
   }
-  const reveal = () => bridge.revealWorktree(sessionId, copyGeneration);
+  const reveal = () => bridge.revealWorktree(sessionId, generation, bindingId);
   const reason = failure ?? (choices.state === 'failed' ? 'launch_failed' : null);
   return (
     <>
@@ -81,7 +84,9 @@ function EditorActions({
           className="rounded-r-none focus-visible:z-10"
           onClick={() =>
             void act(
-              preferred ? () => bridge.openWorktree(sessionId, preferred, copyGeneration) : reveal,
+              preferred
+                ? () => bridge.openWorktree(sessionId, preferred, generation, bindingId)
+                : reveal,
             )
           }
         >
