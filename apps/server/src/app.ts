@@ -123,9 +123,16 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import packageJson from '../package.json' with { type: 'json' };
 import { externalAgentBinder } from './acp-registry/binder.ts';
+import { ExternalAgentCatalogCache } from './acp-registry/catalog.ts';
 import type { AgentProber } from './acp-registry/probe.ts';
 import { registerExternalAgents } from './acp-registry/routes.ts';
-import { AgentRegistry, type ExternalWriteCheck } from './acp-registry/service.ts';
+import {
+  AgentRegistry,
+  catalogBinding,
+  catalogDiscoverer,
+  type ExternalAgentCatalogProvider,
+  type ExternalWriteCheck,
+} from './acp-registry/service.ts';
 import { clientErrorHandler } from './client-errors.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
@@ -224,6 +231,7 @@ export interface ServerOptions {
   desktopPreviewBrowser?: DesktopPreviewBrowser;
   externalAgentProber?: AgentProber;
   externalAgentWriteCheck?: ExternalWriteCheck;
+  externalAgentCatalogProvider?: ExternalAgentCatalogProvider;
   workspace: string;
   /** The local AI engine for meeting analysis; the server closes it on shutdown. */
   localIntelligence?: LocalIntelligence;
@@ -302,7 +310,7 @@ function routeByMode(
         return mock.start(input, host);
       }
       if (binding && input.role.id === binding.roleId)
-        return codexReviewer(binding).start(input, host);
+        return codexReviewer({ ...binding, profileModel: true }).start(input, host);
       if (!live) return Promise.reject(new Error('this server has no live model connection'));
       return live.start(input, host);
     },
@@ -612,6 +620,14 @@ async function createCorralServer(
     now,
     options.externalAgentProber,
     options.externalAgentWriteCheck,
+    {
+      cache: new ExternalAgentCatalogCache(
+        join(options.live?.configDir ?? userConfigDir(), 'external-agent-catalog-v1.json'),
+      ),
+      discover: catalogDiscoverer(options.externalAgentCatalogProvider),
+      workspace: workspace.root,
+      binding: catalogBinding(options.externalAgentCatalogProvider),
+    },
   );
   const external = externalAgentBinder(
     externalAgents,

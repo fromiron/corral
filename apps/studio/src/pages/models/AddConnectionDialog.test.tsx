@@ -171,10 +171,10 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-describe('Add connection', () => {
+describe('Add provider', () => {
   it('finds a provider, marks the connected ones, and offers an address and an import', async () => {
     await show();
-    expect(title()).toBe('Add connection');
+    expect(title()).toBe('Add provider');
     const search = field('Search providers');
     expect(search).toBeDefined();
     const rows = () =>
@@ -201,7 +201,7 @@ describe('Add connection', () => {
     expect(document.body.querySelector('[data-testid="import-face"]')).not.toBeNull();
     await click(control('Back'));
     await faceSettles();
-    expect(title()).toBe('Add connection');
+    expect(title()).toBe('Add provider');
   });
 
   it('leaves the legacy Codex sign-in out of the directory unless it is already in use', async () => {
@@ -371,7 +371,7 @@ describe('Add connection', () => {
     await click(control('Back'));
     await faceSettles();
     expect(fixture.models.cancelLogin).toHaveBeenCalledWith('openai');
-    expect(title()).toBe('Add connection');
+    expect(title()).toBe('Add provider');
   });
 
   it('stays on the connect face when sign-in fails and says what to do', async () => {

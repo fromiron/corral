@@ -1,6 +1,7 @@
 import type {
-  ExternalAgent,
   ExternalAgentList,
+  ExternalAgentObserved,
+  ExternalAgentView,
   RegressionEval,
   SharedScenarioLaunch,
 } from '@corral/contracts';
@@ -17,10 +18,30 @@ const UNCHECKED = {
   accessLevel: 'read_only',
   probeState: 'not_checked',
   detectedVersion: null,
+  authMethods: null,
   writeCheckPassed: null,
   lastCheckedAt: null,
   diagnostics: null,
 } as const;
+
+const NOT_QUERIED: ExternalAgentObserved['catalog'] = {
+  state: 'not_queried',
+  observedAt: null,
+  agentVersion: null,
+  modelConfigId: null,
+  defaultModelId: null,
+  models: [],
+  options: [],
+  probeWarnings: [],
+  failure: null,
+  confirmed: [],
+};
+const OBSERVED: ExternalAgentObserved = {
+  binary: 'unknown',
+  auth: 'unknown',
+  catalog: NOT_QUERIED,
+  runnable: 'unknown',
+};
 
 const needsServer = (what: string) => () =>
   Promise.reject(new Error(`${what} require the local server.`));
@@ -32,14 +53,14 @@ export function createDemoAutomation({
   newId?: () => string;
   now?: () => string;
 } = {}): ProjectAutomationClient {
-  let agents: ExternalAgent[] = [];
+  let agents: ExternalAgentView[] = [];
   const evals = new Map<string, RegressionEval[]>();
   const find = (agentId: string) => {
     const agent = agents.find((item) => item.agentId === agentId);
     if (!agent) throw new Error('No such external agent');
     return agent;
   };
-  const replace = (next: ExternalAgent) => {
+  const replace = (next: ExternalAgentView) => {
     agents = agents.map((item) => (item.agentId === next.agentId ? next : item));
     return next;
   };
@@ -75,18 +96,19 @@ export function createDemoAutomation({
     externalAgents: async () => ({ agents, presets: PRESETS }),
     registerExternalAgent: async (input) => {
       const preset = PRESETS.find((item) => item.preset === input.preset);
-      const agent: ExternalAgent = {
+      const agent: ExternalAgentView = {
         agentId: newId(),
         name: input.name ?? preset?.name ?? 'Custom ACP',
         preset: input.preset,
         command: input.command ?? preset?.command ?? [],
         ...UNCHECKED,
+        observed: OBSERVED,
       };
       agents = [...agents, agent];
       return agent;
     },
     updateExternalAgent: async (agentId, command) =>
-      replace({ ...find(agentId), command, ...UNCHECKED }),
+      replace({ ...find(agentId), command, ...UNCHECKED, observed: OBSERVED }),
     removeExternalAgent: async (agentId) => {
       find(agentId);
       agents = agents.filter((item) => item.agentId !== agentId);
@@ -100,6 +122,21 @@ export function createDemoAutomation({
         accessLevel: 'write_denied',
         lastCheckedAt: now(),
         diagnostics: 'not found',
+        observed: { ...find(agentId).observed, binary: 'missing', runnable: 'blocked' },
       }),
+    discoverExternalAgentCatalog: async (agentId) => {
+      const agent = find(agentId);
+      return replace({
+        ...agent,
+        observed: {
+          ...agent.observed,
+          catalog: {
+            ...agent.observed.catalog,
+            state: 'failed',
+            failure: { reason: 'not_found', at: now(), warnings: [] },
+          },
+        },
+      });
+    },
   };
 }

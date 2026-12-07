@@ -202,6 +202,7 @@ async function fixture() {
     attest,
     writer,
     workspace,
+    configDir: join(root, 'accounts'),
     changeFileAfterPin() {
       onDraft = () => writeFileSync(join(copy, 'target.txt'), 'live edit');
     },
@@ -278,8 +279,9 @@ it('refuses an external writer at HTTP intake if the Paddock directory was lost'
   expect(f.server.coordinator.listRuns()).toHaveLength(0);
 });
 
-it('runs a registered reviewer on isolated pinned bytes and includes external usage in the Proof Brief', async () => {
+it('runs a registered reviewer on isolated pinned bytes without the role profile model and includes external usage in the Proof Brief', async () => {
   const script = `
+    process.stdin.on('data', (chunk) => { if (String(chunk).includes('session/set_config_option')) process.exit(5); });
     if (process.cwd() === '/snapshot') {
       if (existsSync(process.argv[1]) || existsSync(process.argv[2]) || existsSync('.corral') || readFileSync('target.txt','utf8') !== 'pinned') process.exit(9);
       try { accessSync('target.txt', constants.W_OK); process.exit(8); } catch {}
@@ -394,4 +396,61 @@ it('reports actual file and byte counts when a registered reviewer exceeds the w
   const p = await f.finish(f.start(f.team(agent.agentId, true)));
   expect(p.status).toBe('failed');
   expect(JSON.stringify(p)).toMatch(/5 files.*33554438 bytes.*4096 files.*32 MiB/);
+});
+
+it.each([
+  ['high', 'succeeded'],
+  ['unconfirmed', 'failed'],
+])(
+  'sends the role agent model and reasoning %s to the reviewer and records only what the agent confirmed',
+  async (reasoning, status) => {
+    const agent = await f.register(readWorker('worker'));
+    await f.api.checkExternalAgent(agent.agentId);
+    const def = f.team(agent.agentId, true);
+    const role = def.roles.at(-1);
+    if (!role) throw new Error('team has no role');
+    role.externalAgentConfig = {
+      model: { configId: 'model', value: 'gemini-pro' },
+      reasoning: { configId: 'thinking', value: reasoning },
+    };
+    const p = await f.finish(f.start(def));
+    expect(p.status).toBe(status);
+    const usage = Object.values(p.usage).filter((record) => record.kind === 'external_acp');
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({
+      costMicros: null,
+      unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
+    });
+    if (status === 'succeeded') expect(usage[0]).toMatchObject({ totalTokens: 14 });
+    else
+      expect(usage[0]).toMatchObject({ inputTokens: null, outputTokens: null, totalTokens: null });
+    const confirmed = (await f.api.externalAgents()).agents[0]?.observed.catalog.confirmed;
+    expect(
+      confirmed?.map(({ modelId, configId, value }) => `${modelId}:${configId}=${value}`),
+    ).toEqual(
+      status === 'succeeded'
+        ? ['gemini-pro:model=gemini-pro', 'gemini-pro:thinking=high']
+        : ['gemini-pro:model=gemini-pro'],
+    );
+    const cache = readFileSync(join(f.configDir, 'external-agent-catalog-v1.json'), 'utf8');
+    expect(cache).not.toContain(agent.agentId);
+    expect(cache).not.toMatch(/--input-type|createInterface/);
+  },
+);
+
+it('discovers a catalog over HTTP in the default isolation without changing the check result', async () => {
+  const agent = await f.register(readWorker('catalog-worker'));
+  const found = await f.api.discoverExternalAgentCatalog(agent.agentId);
+  expect(found).toMatchObject({ probeState: 'not_checked', writeCheckPassed: null });
+  expect(found.observed).toMatchObject({
+    binary: 'unknown',
+    auth: 'accepted',
+    runnable: 'unknown',
+    catalog: {
+      state: 'reported',
+      agentVersion: '2.0.0',
+      defaultModelId: 'alpha',
+      models: [{ modelId: 'alpha' }, { modelId: 'beta' }],
+    },
+  });
 });

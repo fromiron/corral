@@ -1,32 +1,40 @@
-import type { ExternalAgent, ExternalAgentList } from '@corral/contracts';
+import type {
+  ExternalAgent,
+  ExternalAgentList,
+  ExternalAgentView,
+  RegisterExternalAgent,
+} from '@corral/contracts';
 import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  Badge,
   Button,
   type Connection,
-  Connections,
   ExternalAccess,
-  RadioGroup,
-  RadioItem,
+  Provenance,
+  providerMark,
   Textarea,
 } from '@corral/react/components';
-import { useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import {
-  failureText,
-  type ProjectAutomationClient,
-  runnerCause,
-  useExternalAgents,
-} from '../../workbench/automation.ts';
+import { failureText, runnerCause, useExternalAgents } from '../../workbench/automation.ts';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { SettingsFormDialog } from '../settings/SettingsPage.tsx';
 
-const ACCESS = { read_only: 'read', brokered_write: 'write', write_denied: 'denied' } as const;
-const PROTOCOL: Record<ExternalAgent['protocol'], string> = { 'acp-v1': 'ACP v1' };
+const MARK = {
+  'agy-acp': 'google',
+  'codex-acp': 'openai',
+  'claude-code-acp': 'anthropic',
+} as const;
+const OBSERVED = ['binary', 'auth', 'catalog', 'runnable'] as const;
+
+export type AgentPreset = ExternalAgent['preset'];
+export const agentMark = (preset: AgentPreset) =>
+  preset === 'custom' ? undefined : providerMark(MARK[preset]);
 
 export const argvOf = (text: string) =>
   text
@@ -44,23 +52,63 @@ const provenWrite = (agent: ExternalAgent) =>
 const shownAccess = (agent: ExternalAgent): ExternalAgent['accessLevel'] =>
   agent.accessLevel === 'brokered_write' && !provenWrite(agent) ? 'read_only' : agent.accessLevel;
 
-export function ExternalAgentsSettings() {
+export const allObserved = ({ observed }: ExternalAgentView) =>
+  observed.binary === 'found' &&
+  (observed.auth === 'accepted' || observed.auth === 'not_required') &&
+  observed.catalog.state === 'reported' &&
+  observed.runnable === 'ready';
+
+const asksForModels = ({ observed }: ExternalAgentView) =>
+  observed.catalog.state === 'not_queried' || observed.catalog.state === 'failed';
+
+const failedObservation = ({ observed }: ExternalAgentView) => ({
+  binary: observed.binary === 'missing',
+  auth: observed.auth === 'required',
+  catalog: observed.catalog.state === 'failed',
+  runnable: false,
+});
+
+function useObservedWords() {
+  const t = useTranslations('ExternalAgents');
+  return ({ observed }: ExternalAgentView) => ({
+    binary: t(`observed.binary.${observed.binary}`),
+    auth: t(`observed.auth.${observed.auth}`),
+    catalog:
+      observed.catalog.state === 'reported'
+        ? t('observed.catalog.reported', { count: observed.catalog.models.length })
+        : t(`observed.catalog.${observed.catalog.state}`),
+    runnable: t(`observed.runnable.${observed.runnable}`),
+  });
+}
+
+export type AgentWork = 'check' | 'discover' | 'remove';
+export interface AgentConnections {
+  rows: Connection[];
+  presets: ExternalAgentList['presets'];
+  agents: ExternalAgentView[];
+  busy: ReadonlyMap<string, AgentWork>;
+  errors: Record<string, string>;
+  register: (input: RegisterExternalAgent) => Promise<ExternalAgentView>;
+  discover: (agentId: string) => void;
+  editor: ReactNode;
+}
+
+export function useExternalAgentConnections(): AgentConnections | null {
   const t = useTranslations('ExternalAgents');
   const tc = useTranslations('Connections');
   const ts = useTranslations('SettingsDialog');
   const { automation } = useServices();
   const runTask = useSettingsTask('external-agents');
+  const words = useObservedWords();
   const [tick, setTick] = useState(0);
   const read = useExternalAgents(String(tick));
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<ExternalAgent | null>(null);
-  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const [editing, setEditing] = useState<ExternalAgentView | null>(null);
+  const [busy, setBusy] = useState<ReadonlyMap<string, AgentWork>>(() => new Map());
   const [errors, setErrors] = useState<Record<string, string>>({});
   const list = 'value' in read ? read.value : undefined;
   if (!automation || !list) return null;
-  const act = async (agentId: string, action: () => Promise<unknown>) => {
-    setBusy((all) => new Set(all).add(agentId));
+  const act = async (agentId: string, work: AgentWork, action: () => Promise<unknown>) => {
+    setBusy((all) => new Map(all).set(agentId, work));
     setErrors(({ [agentId]: _, ...rest }) => rest);
     try {
       await runTask(action, agentId);
@@ -74,116 +122,249 @@ export function ExternalAgentsSettings() {
       }));
     } finally {
       setBusy((all) => {
-        const next = new Set(all);
+        const next = new Map(all);
         next.delete(agentId);
         return next;
       });
       setTick((value) => value + 1);
     }
   };
-  const check = (agent: ExternalAgent) =>
-    void act(agent.agentId, () => automation.checkExternalAgent(agent.agentId));
+  const check = (agentId: string) =>
+    act(agentId, 'check', () => automation.checkExternalAgent(agentId));
+  const discover = (agentId: string) =>
+    void act(agentId, 'discover', () => automation.discoverExternalAgentCatalog(agentId));
   const rows: Connection[] = list.agents.map((agent) => {
-    const cause = runnerCause(agent);
-    const working = busy.has(agent.agentId);
-    const access = t(`access.${ACCESS[shownAccess(agent)]}`);
-    const label = t(agent.probeState === 'not_checked' ? 'check' : 'checkAgain');
+    const said = words(agent);
+    const work = busy.get(agent.agentId);
+    const working = work !== undefined;
+    const next =
+      agent.probeState === 'not_checked'
+        ? 'check'
+        : runnerCause(agent)
+          ? 'checkAgain'
+          : asksForModels(agent)
+            ? 'discover'
+            : null;
+    const label = next && t(next);
+    const logo = agentMark(agent.preset);
+    const failed = failedObservation(agent);
     return {
-      id: agent.agentId,
+      id: `acp:${agent.agentId}`,
       name: agent.name,
+      ...(logo ? { logo } : {}),
+      section: {
+        id: 'external-agents',
+        label: t('group'),
+        mark: <Provenance provenance={{ kind: 'unobserved', area: true }} />,
+      },
       status: working
         ? 'connecting'
-        : cause
-          ? cause === 'notChecked'
-            ? 'needs-auth'
-            : 'error'
-          : 'connected',
-      line: cause
-        ? t(`cause.${cause}`)
-        : t('summary', { protocol: PROTOCOL[agent.protocol], access }),
-      action: cause
+        : agent.observed.runnable === 'blocked'
+          ? 'error'
+          : allObserved(agent)
+            ? 'connected'
+            : 'needs-auth',
+      line: OBSERVED.map((key) => said[key]).join(' · '),
+      parts: OBSERVED.map((key) => ({ text: said[key], failed: failed[key] })),
+      action: label
         ? {
             label,
             name: tc('actionNamed', { action: label, name: agent.name }),
             loading: working,
-            run: () => check(agent),
+            run: () => (next === 'discover' ? discover(agent.agentId) : void check(agent.agentId)),
           }
         : null,
       details: (
         <AgentDetails
           agent={agent}
-          busy={working}
+          work={work}
           error={errors[agent.agentId] ?? null}
-          onCheck={() => check(agent)}
+          onCheck={() => void check(agent.agentId)}
+          onDiscover={() => discover(agent.agentId)}
           onEdit={() => setEditing(agent)}
           onRemove={() =>
-            void act(agent.agentId, () => automation.removeExternalAgent(agent.agentId))
+            void act(agent.agentId, 'remove', () => automation.removeExternalAgent(agent.agentId))
           }
         />
       ),
     };
   });
-  return (
-    <section id="models-external-agents" tabIndex={-1} className="outline-none">
-      <Connections
-        connections={rows}
-        expanded={expanded}
-        onExpandedChange={setExpanded}
-        onAdd={() => setAdding(true)}
-        addOpen={adding}
-        labels={{
-          title: t('heading'),
-          add: t('add'),
-          empty: t('empty'),
-          announce: (connection) =>
-            tc('announce.needs', { name: connection.name, line: connection.line }),
-          removed: (name) => tc('announce.removed', { name }),
+  return {
+    rows,
+    presets: list.presets,
+    agents: list.agents,
+    busy,
+    errors,
+    discover,
+    register: async (input) => {
+      const agent = await runTask(() => automation.registerExternalAgent(input));
+      await check(agent.agentId);
+      return agent;
+    },
+    editor: editing ? (
+      <AgentCommandDialog
+        agent={editing}
+        onClose={() => setEditing(null)}
+        onSubmit={async (command) => {
+          const agentId = editing.agentId;
+          await runTask(() => automation.updateExternalAgent(agentId, command));
+          setEditing(null);
+          await check(agentId);
         }}
       />
-      {adding ? (
-        <AgentCommandDialog
-          presets={list.presets}
-          onClose={() => setAdding(false)}
-          onSubmit={async (input) => {
-            const agent = await runTask(() => automation.registerExternalAgent(input));
-            setAdding(false);
-            setExpanded(agent.agentId);
-            await act(agent.agentId, () => automation.checkExternalAgent(agent.agentId));
-          }}
-        />
+    ) : null,
+  };
+}
+
+export function AgentObservations({ agent }: { agent: ExternalAgentView }) {
+  const t = useTranslations('ExternalAgents');
+  const said = useObservedWords()(agent);
+  return (
+    <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-caption">
+      {OBSERVED.map((key) => (
+        <div key={key} className="contents" data-observed={key}>
+          <dt className="text-muted-foreground">{t(`observedLabel.${key}`)}</dt>
+          <dd className="m-0 min-w-0 text-foreground">{said[key]}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?: AgentWork }) {
+  const t = useTranslations('ExternalAgents');
+  const catalog = agent.observed.catalog;
+  const confirmed = (modelId: string, configId: string | null, value: string) =>
+    catalog.confirmed.find(
+      (seen) => seen.modelId === modelId && seen.configId === configId && seen.value === value,
+    );
+  const incomplete = (modelId: string | null) =>
+    catalog.probeWarnings.some(
+      (warning) => warning.code === 'options_incomplete' && warning.modelId === modelId,
+    );
+  const notes = new Map(
+    [...catalog.probeWarnings, ...(catalog.failure?.warnings ?? [])]
+      .filter(
+        (warning) => warning.code === 'restore_failed' || warning.code === 'teardown_unconfirmed',
+      )
+      .map((warning) => [warning.code, warning]),
+  );
+  return (
+    <div className="grid gap-2" data-catalog={catalog.state}>
+      {work === 'discover' ? (
+        <p role="status" className="shimmer-text m-0 text-caption text-muted-foreground">
+          {t('discovering')}
+        </p>
+      ) : work === 'check' ? (
+        <p role="status" className="shimmer-text m-0 text-caption text-muted-foreground">
+          {t('checking')}
+        </p>
+      ) : catalog.failure ? (
+        <p
+          role="alert"
+          className={`m-0 text-caption ${agent.observed.runnable === 'blocked' ? 'text-danger' : 'text-warning'}`}
+        >
+          {t(`failure.${catalog.failure.reason}`)}
+        </p>
       ) : null}
-      {editing ? (
-        <AgentCommandDialog
-          agent={editing}
-          presets={list.presets}
-          onClose={() => setEditing(null)}
-          onSubmit={async (input) => {
-            const agentId = editing.agentId;
-            await runTask(() => automation.updateExternalAgent(agentId, input.command ?? []));
-            setEditing(null);
-            await act(agentId, () => automation.checkExternalAgent(agentId));
-          }}
-        />
+      {catalog.state === 'unsupported' ? (
+        <p className="m-0 text-caption text-muted-foreground">{t('noModelList')}</p>
       ) : null}
-    </section>
+      {incomplete(null) ? (
+        <p className="m-0 text-caption text-warning">{t('optionsIncomplete')}</p>
+      ) : null}
+      {catalog.models.length && catalog.observedAt ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-caption text-muted-foreground">{t('models')}</span>
+            <Provenance
+              provenance={{
+                kind: 'agent_reported',
+                version: catalog.agentVersion,
+                at: catalog.observedAt,
+              }}
+            />
+          </div>
+          <ul aria-label={t('models')} className="m-0 grid list-none gap-1.5 p-0">
+            {catalog.models.map((model) => {
+              const ran = confirmed(model.modelId, catalog.modelConfigId, model.modelId);
+              return (
+                <li key={model.modelId} className="grid min-w-0 gap-0.5" data-model={model.modelId}>
+                  <span className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="truncate text-body text-foreground">{model.name}</span>
+                    {model.name !== model.modelId ? (
+                      <code className="truncate text-caption text-muted-foreground">
+                        {model.modelId}
+                      </code>
+                    ) : null}
+                    {model.modelId === catalog.defaultModelId ? (
+                      <Badge color="gray">{t('defaultModel')}</Badge>
+                    ) : null}
+                    {ran ? <Provenance provenance={{ kind: 'run_confirmed', at: ran.at }} /> : null}
+                  </span>
+                  {incomplete(model.modelId) ? (
+                    <span className="text-caption text-warning">{t('optionsIncomplete')}</span>
+                  ) : null}
+                  {model.options === null ? (
+                    <span className="text-caption text-warning">{t('optionsUnread')}</span>
+                  ) : (
+                    model.options.map((option) => {
+                      const chosen = catalog.confirmed.filter(
+                        (seen) => seen.modelId === model.modelId && seen.configId === option.id,
+                      );
+                      return (
+                        <span
+                          key={option.id}
+                          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground"
+                        >
+                          <span>
+                            {option.name} · {option.choices.map((choice) => choice.name).join(', ')}
+                          </span>
+                          {chosen.map((seen) => (
+                            <span key={seen.value} className="inline-flex items-center gap-1.5">
+                              <span className="text-foreground">{seen.value}</span>
+                              <Provenance provenance={{ kind: 'run_confirmed', at: seen.at }} />
+                            </span>
+                          ))}
+                        </span>
+                      );
+                    })
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      ) : null}
+      {[...notes.values()].map((warning) => (
+        <p key={warning.code} className="m-0 text-caption text-warning">
+          {warning.code === 'restore_failed'
+            ? t('restoreFailed', { model: warning.modelId ?? '' })
+            : t('teardownUnconfirmed')}
+        </p>
+      ))}
+    </div>
   );
 }
 
 function AgentDetails({
   agent,
-  busy,
+  work,
   error,
   onCheck,
+  onDiscover,
   onEdit,
   onRemove,
 }: {
-  agent: ExternalAgent;
-  busy: boolean;
+  agent: ExternalAgentView;
+  work: AgentWork | undefined;
   error: string | null;
   onCheck: () => void;
+  onDiscover: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }) {
+  const busy = work !== undefined;
   const t = useTranslations('ExternalAgents');
   const tc = useTranslations('Connections');
   const tr = useTranslations('Refusal');
@@ -202,7 +383,11 @@ function AgentDetails({
           ? t('accessDetail.unproven', { version: agent.detectedVersion ?? '' })
           : t('accessDetail.read');
   return (
-    <div className="grid gap-3" aria-busy={busy || undefined} data-external-agent={agent.agentId}>
+    <div
+      className="grid gap-3 pt-1"
+      aria-busy={busy || undefined}
+      data-external-agent={agent.agentId}
+    >
       {runnable ? (
         <div className="flex flex-wrap items-center gap-2">
           <ExternalAccess level={shownAccess(agent)} />
@@ -210,14 +395,13 @@ function AgentDetails({
         </div>
       ) : null}
       <p className="m-0 text-caption text-muted-foreground">{t('unobserved')}</p>
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <code className="break-all text-caption">{agent.command.join(' ')}</code>
+      <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-caption">
+        <code className="break-all">{agent.command.join(' ')}</code>
         {agent.detectedVersion ? (
-          <span className="font-mono text-caption text-muted-foreground">
-            {agent.detectedVersion}
-          </span>
+          <span className="font-mono text-muted-foreground">{agent.detectedVersion}</span>
         ) : null}
-      </div>
+      </p>
+      <AgentCatalog agent={agent} work={work} />
       {agent.diagnostics ? (
         <Accordion className="-mx-3 w-[calc(100%+1.5rem)]">
           <AccordionItem value="diagnostics">
@@ -236,8 +420,11 @@ function AgentDetails({
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-border pt-2.5">
+        <Button variant="tertiary" size="compact" disabled={busy} onClick={onDiscover}>
+          {agent.observed.catalog.state === 'not_queried' ? t('discover') : t('discoverAgain')}
+        </Button>
         <Button variant="tertiary" size="compact" disabled={busy} onClick={onCheck}>
-          {t('checkAgain')}
+          {t('checkInstall')}
         </Button>
         {agent.preset === 'custom' ? (
           <Button variant="tertiary" size="compact" disabled={busy} onClick={onEdit}>
@@ -260,38 +447,35 @@ function AgentDetails({
   );
 }
 
-type Preset = ExternalAgentList['presets'][number]['preset'] | 'custom';
-
-function AgentCommandDialog({
-  agent,
+export function AgentRegisterFace({
+  preset,
   presets,
-  onClose,
-  onSubmit,
+  onRegister,
+  onTyped,
+  back,
 }: {
-  agent?: ExternalAgent;
+  preset: AgentPreset;
   presets: ExternalAgentList['presets'];
-  onClose: () => void;
-  onSubmit: (
-    input: Parameters<ProjectAutomationClient['registerExternalAgent']>[0],
-  ) => Promise<void>;
+  onRegister: (input: RegisterExternalAgent) => Promise<void>;
+  onTyped: (typed: boolean) => void;
+  back: ReactNode;
 }) {
   const t = useTranslations('ExternalAgents');
-  const tw = useTranslations('Workspace');
-  const [preset, setPreset] = useState<Preset>(agent ? 'custom' : (presets[0]?.preset ?? 'custom'));
-  const [text, setText] = useState(agent ? agent.command.join('\n') : '');
+  const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const field = useRef<HTMLTextAreaElement>(null);
   const chosen = presets.find((item) => item.preset === preset);
   const argv = chosen ? chosen.command : argvOf(text);
-  const submit = async () => {
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!argv.length || busy) return;
     setBusy(true);
     setError('');
     try {
-      await onSubmit(
-        preset === 'custom'
-          ? { preset, command: argv, name: argv[0]?.split('/').at(-1) ?? t('custom') }
-          : { preset },
+      await onRegister(
+        chosen
+          ? { preset: chosen.preset }
+          : { preset: 'custom', command: argv, name: argv[0]?.split('/').at(-1) ?? t('custom') },
       );
     } catch (failure) {
       setError(failureText(failure));
@@ -299,48 +483,146 @@ function AgentCommandDialog({
       setBusy(false);
     }
   };
-  const choices: { value: Preset; label: string }[] = [
-    ...presets.map((item) => ({ value: item.preset, label: item.name })),
-    { value: 'custom', label: t('custom') },
-  ];
   return (
-    <SettingsFormDialog
-      title={agent ? t('editCommand') : t('add')}
-      busy={busy}
-      error={error}
-      cancelLabel={tw('cancel')}
-      submitLabel={agent ? t('check') : t('add')}
-      submitDisabled={argv.length === 0}
-      onClose={onClose}
-      onSubmit={() => void submit()}
-    >
-      {agent ? null : (
-        <RadioGroup
-          value={preset}
-          aria-label={t('add')}
-          onValueChange={(value) => {
-            setPreset(value as Preset);
-            if (value === 'custom') requestAnimationFrame(() => field.current?.focus());
-          }}
-        >
-          {choices.map((choice, index) => (
-            <RadioItem key={choice.value} index={index} value={choice.value} label={choice.label} />
-          ))}
-        </RadioGroup>
-      )}
-      {preset === 'custom' ? (
+    <form onSubmit={(event) => void submit(event)} className="grid gap-4">
+      <span>
+        <Provenance provenance={{ kind: 'unobserved', area: true }} />
+      </span>
+      {chosen ? null : (
         <label className="flex flex-col gap-1">
           {t('command')}
           <Textarea
-            ref={field}
             rows={4}
             value={text}
             spellCheck={false}
             className="font-mono"
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              setText(event.target.value);
+              onTyped(Boolean(event.target.value.trim()));
+            }}
           />
         </label>
+      )}
+      {argv.length ? (
+        <code data-testid="external-agent-argv" className="break-all text-caption">
+          {argv.join(' ')}
+        </code>
       ) : null}
+      <p className="m-0 text-caption text-muted-foreground">{t('launchHint')}</p>
+      {error ? (
+        <p role="alert" className="m-0 text-body text-danger">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex items-center justify-between gap-2">
+        {back}
+        <Button type="submit" variant="primary" loading={busy} disabled={!argv.length}>
+          {t('register')}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function AgentFoundFace({
+  agent,
+  work,
+  error,
+  onDiscover,
+  onDone,
+  doneLabel,
+}: {
+  agent: ExternalAgentView | undefined;
+  work: AgentWork | undefined;
+  error: string | null;
+  onDiscover: () => void;
+  onDone: () => void;
+  doneLabel: string;
+}) {
+  const t = useTranslations('ExternalAgents');
+  return (
+    <div className="grid gap-4" data-external-agent={agent?.agentId}>
+      {agent ? (
+        <>
+          <AgentObservations agent={agent} />
+          <AgentCatalog agent={agent} work={work} />
+        </>
+      ) : (
+        <p role="status" className="shimmer-text m-0 text-caption text-muted-foreground">
+          {t('checking')}
+        </p>
+      )}
+      {error ? (
+        <p role="alert" className="m-0 text-body text-danger">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex items-center justify-end gap-2">
+        {agent ? (
+          <Button
+            variant="tertiary"
+            loading={work === 'discover'}
+            disabled={work !== undefined}
+            onClick={onDiscover}
+          >
+            {agent.observed.catalog.state === 'not_queried' ? t('discover') : t('discoverAgain')}
+          </Button>
+        ) : null}
+        <Button variant="primary" onClick={onDone}>
+          {doneLabel}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function AgentCommandDialog({
+  agent,
+  onClose,
+  onSubmit,
+}: {
+  agent: ExternalAgent;
+  onClose: () => void;
+  onSubmit: (command: string[]) => Promise<void>;
+}) {
+  const t = useTranslations('ExternalAgents');
+  const tw = useTranslations('Workspace');
+  const [text, setText] = useState(agent.command.join('\n'));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const argv = argvOf(text);
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await onSubmit(argv);
+    } catch (failure) {
+      setError(failureText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SettingsFormDialog
+      title={t('editCommand')}
+      busy={busy}
+      error={error}
+      cancelLabel={tw('cancel')}
+      submitLabel={t('check')}
+      submitDisabled={argv.length === 0}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+    >
+      <label className="flex flex-col gap-1">
+        {t('command')}
+        <Textarea
+          rows={4}
+          value={text}
+          spellCheck={false}
+          className="font-mono"
+          onChange={(event) => setText(event.target.value)}
+        />
+      </label>
       {argv.length ? (
         <code data-testid="external-agent-argv" className="break-all text-caption">
           {argv.join(' ')}

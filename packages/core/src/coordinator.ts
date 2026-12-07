@@ -175,6 +175,7 @@ import { generatedImageInputs } from './generated-image-inputs.ts';
 import { SESSION_CONVERSATION } from './history.ts';
 import { LogicalDeadline, NO_PROGRESS_TURNS } from './limits.ts';
 import { revisedMeetingCriteria } from './meeting-criteria.ts';
+import { piModelProfiles, routerModelProfile, runModelProfiles } from './model-profiles.ts';
 import {
   PartialOutputWriter,
   partialOutputRefs,
@@ -861,41 +862,6 @@ function adviceOutcome(receipt: Receipt, toolCallId: string): ToolOutcome {
       ...(receipt.advice ? { advice: receipt.advice } : {}),
     },
   };
-}
-
-type RouterNode = Extract<CorralDefinition['nodes'][number], { mode: 'router' }>;
-
-/**
- * The model a router's chooser uses: its own profile, else that of the Agent whose output it
- * reads first, else the definition's first role's.
- */
-export function routerModelProfile(definition: CorralDefinition, router: RouterNode): string {
-  if (router.modelProfile) return router.modelProfile;
-  const source = router.inputBindings.find((b) => b.kind === 'task_output')?.sourceNodeId;
-  const agent = definition.nodes.find((n) => n.id === source);
-  const role =
-    agent?.type === 'agent' ? definition.roles.find((r) => r.id === agent.roleId) : undefined;
-  return (role ?? definition.roles[0])?.modelProfile ?? '';
-}
-
-/**
- * Every model profile a run pins at start: its roles', its routers' choosers' and its Loops'
- * upper models.
- */
-export function runModelProfiles(definition: CorralDefinition): string[] {
-  return [
-    ...new Set([
-      ...definition.roles.map((r) => r.modelProfile),
-      ...definition.nodes.flatMap((n) =>
-        n.type === 'decision' && n.mode === 'router' ? [routerModelProfile(definition, n)] : [],
-      ),
-      ...definition.nodes.flatMap((n) =>
-        n.type === 'loop' && n.limitPolicy?.kind === 'upper_model'
-          ? [n.limitPolicy.modelProfile]
-          : [],
-      ),
-    ]),
-  ];
 }
 
 /** The upper models a role's Agents may switch to: those of the Loops that hold them. */
@@ -2146,6 +2112,7 @@ export class Coordinator {
     // Every profile resolves now, so the run never meets an unusable model halfway.
     const models: Record<string, ModelProfileSnapshot> = {};
     const unusable: { code: CommandError['code']; message: string }[] = [];
+    const pinned = new Set(piModelProfiles(planned.definition));
     for (const profile of runModelProfiles(planned.definition)) {
       const frozen = (recovery?.source ?? branch?.source)?.snapshot.models[profile];
       const resolution: ModelResolution = preparedModels
@@ -2161,6 +2128,8 @@ export class Coordinator {
           : this.models.resolve(profile, request.mode);
       if (resolution.ok)
         models[profile] = JSON.parse(canonicalJson(resolution.snapshot)) as ModelProfileSnapshot;
+      else if (!pinned.has(profile))
+        models[profile] = { profile, provider: null, modelId: null, auth: 'mock' };
       else unusable.push({ code: resolution.code, message: `${profile}: ${resolution.reason}` });
     }
     const [firstUnusable] = unusable;

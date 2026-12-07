@@ -952,16 +952,29 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
   },
   {
     name: '0062_sub_session_delegation_origin',
-    sql: `ALTER TABLE work_sessions ADD COLUMN delegation_origin_json TEXT CHECK(json_valid(delegation_origin_json));
-ALTER TABLE work_sessions ADD COLUMN comparison_origin_json TEXT CHECK(json_valid(comparison_origin_json));
-CREATE UNIQUE INDEX work_sessions_delegation_origin
-  ON work_sessions(parent_session_id, delegation_origin_json) WHERE delegation_origin_json IS NOT NULL;
-CREATE TABLE comparison_commands (
+    sql: `CREATE TABLE IF NOT EXISTS comparison_commands (
   command_id TEXT PRIMARY KEY,
   parent_session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
   request_hash TEXT NOT NULL,
   source_json TEXT CHECK(json_valid(source_json))
 ) STRICT;`,
+    data: (db) => {
+      const columns = new Set(
+        (db.prepare('PRAGMA table_info(work_sessions)').all() as { name: string }[]).map(
+          (column) => column.name,
+        ),
+      );
+      if (!columns.has('delegation_origin_json'))
+        db.exec(
+          'ALTER TABLE work_sessions ADD COLUMN delegation_origin_json TEXT CHECK(json_valid(delegation_origin_json))',
+        );
+      if (!columns.has('comparison_origin_json'))
+        db.exec(
+          'ALTER TABLE work_sessions ADD COLUMN comparison_origin_json TEXT CHECK(json_valid(comparison_origin_json))',
+        );
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS work_sessions_delegation_origin
+  ON work_sessions(parent_session_id, delegation_origin_json) WHERE delegation_origin_json IS NOT NULL`);
+    },
   },
 ];
 

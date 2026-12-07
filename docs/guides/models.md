@@ -1,6 +1,6 @@
 # Model connections
 
-Connect model providers on the **Connections** tab of the **Models** settings. To open the built screens from a source checkout, run `pnpm serve` or `pnpm corral dev`; to use them while editing the screens, run `pnpm dev --live`. `pnpm dev --live` does not build Studio; open the `http://localhost:5173/#bootstrap=…` link it prints in the terminal. **Add connection** lists every provider Pi supports. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)). Credentials are stored only in `credentials.json` (mode 0600) in the user configuration folder outside the workspace: `$XDG_CONFIG_HOME/corral` or `~/.config/corral`, and `%APPDATA%\corral` on Windows. They never appear in Corral definitions, SQLite, events, exports or the screens.
+Connect model providers on the **Connections** tab of the **Models** settings. To open the built screens from a source checkout, run `pnpm serve` or `pnpm corral dev`; to use them while editing the screens, run `pnpm dev --live`. `pnpm dev --live` does not build Studio; open the `http://localhost:5173/#bootstrap=…` link it prints in the terminal. **Add provider** lists every provider Pi supports, OpenAI-compatible addresses and external ACP agents. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)). Credentials are stored only in `credentials.json` (mode 0600) in the user configuration folder outside the workspace: `$XDG_CONFIG_HOME/corral` or `~/.config/corral`, and `%APPDATA%\corral` on Windows. They never appear in Corral definitions, SQLite, events, exports or the screens.
 
 A Korean version of this guide is in [models.ko.md](models.ko.md).
 
@@ -33,7 +33,7 @@ Without profiles, Corral uses two OpenAI profiles. If there is no Corral sign-in
 
 ## OpenAI-compatible endpoints (Ollama, LM Studio, OpenRouter)
 
-Declare the endpoint in `modelProviders`, or add it with **Add connection → OpenAI-compatible address**. With only the address and the access method, the server reads the model list from the address's `/models` and fills limits and capabilities from that response and the models.dev catalog. Entries in `models` are added to the fetched list, and for the same ID the written value wins. The fetched list is not written to the settings file. When you need a name or per-model settings, use that ID in a profile.
+Declare the endpoint in `modelProviders`, or add it with **Add provider → OpenAI-compatible address**. With only the address and the access method, the server reads the model list from the address's `/models` and fills limits and capabilities from that response and the models.dev catalog. Entries in `models` are added to the fetched list, and for the same ID the written value wins. The fetched list is not written to the settings file. When you need a name or per-model settings, use that ID in a profile.
 
 ```json
 {

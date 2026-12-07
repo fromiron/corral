@@ -90,7 +90,7 @@ function methodOf(provider: ProviderAuthView): ConnectionMethod {
 }
 
 /**
- * Whether Add connection offers a provider. Pi's legacy Codex subscription reaches the models
+ * Whether Add provider offers a provider. Pi's legacy Codex subscription reaches the models
  * OpenAI's own subscription offers, so it is listed only while a login or a profile uses it.
  */
 export function offeredToAdd(

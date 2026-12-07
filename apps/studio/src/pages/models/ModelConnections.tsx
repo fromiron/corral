@@ -35,6 +35,7 @@ import { withProfileWindow } from '../../workbench/profileWindow.ts';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { AddConnectionDialog, type AddConnectionStart } from './AddConnectionDialog.tsx';
+import { useExternalAgentConnections } from './ExternalAgentsSettings.tsx';
 import { ModelCatalogDialog } from './ModelCatalogDialog.tsx';
 import {
   type ConnectionAction,
@@ -76,6 +77,7 @@ export function ModelConnections({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [adding, setAdding] = useState<AddConnectionStart | null>(null);
   const [catalogView, setCatalogView] = useState<'show' | 'refresh' | null>(null);
+  const agents = useExternalAgentConnections();
   // Each row acts on its own: one row's action neither blocks nor frees another's.
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -245,7 +247,7 @@ export function ModelConnections({
   return (
     <section id="models-providers" tabIndex={-1} className="outline-none">
       <Connections
-        connections={rows}
+        connections={agents ? [...rows, ...agents.rows] : rows}
         expanded={expanded}
         onExpandedChange={setExpanded}
         titleHidden
@@ -288,8 +290,10 @@ export function ModelConnections({
           catalog={catalog}
           config={config}
           profiles={profiles}
+          agents={agents}
         />
       ) : null}
+      {agents?.editor}
       {catalogView ? (
         <ModelCatalogDialog
           refresh={catalogView === 'refresh'}

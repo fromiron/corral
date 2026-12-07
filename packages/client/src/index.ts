@@ -13,8 +13,8 @@ import type {
   DeploymentView,
   DocumentCommand,
   DocumentOperation,
-  ExternalAgent,
   ExternalAgentList,
+  ExternalAgentView,
   FileCheckpoint,
   FileDocument,
   FileEditApply,
@@ -2497,17 +2497,24 @@ export class ProjectAutomationApi {
   externalAgents(): Promise<ExternalAgentList> {
     return this.send(`/external-agents`);
   }
-  registerExternalAgent(input: RegisterExternalAgent): Promise<ExternalAgent> {
+  registerExternalAgent(input: RegisterExternalAgent): Promise<ExternalAgentView> {
     return this.send(`/external-agents`, 'POST', input);
   }
-  updateExternalAgent(agentId: string, command: string[]): Promise<ExternalAgent> {
+  updateExternalAgent(agentId: string, command: string[]): Promise<ExternalAgentView> {
     return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'PATCH', { command });
   }
   removeExternalAgent(agentId: string): Promise<{ removed: boolean }> {
     return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'DELETE');
   }
-  checkExternalAgent(agentId: string): Promise<ExternalAgent> {
+  checkExternalAgent(agentId: string): Promise<ExternalAgentView> {
     return this.send(`/external-agents/${encodeURIComponent(agentId)}/check`, 'POST', {});
+  }
+  discoverExternalAgentCatalog(agentId: string): Promise<ExternalAgentView> {
+    return this.send(
+      `/external-agents/${encodeURIComponent(agentId)}/discover-catalog`,
+      'POST',
+      {},
+    );
   }
   sharedScenarioLaunch(
     projectId: string,

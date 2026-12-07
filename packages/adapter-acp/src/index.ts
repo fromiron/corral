@@ -10,6 +10,7 @@ export interface AcpBinding extends ReviewConfig {
   roleId: string;
   snapshot(input: AgentStartInput): Promise<readonly SnapshotFile[]>;
   mode?: 'read-only';
+  profileModel?: boolean;
 }
 export function codexReviewer(binding: AcpBinding): AgentAdapter {
   return {
@@ -44,7 +45,7 @@ export function codexReviewer(binding: AcpBinding): AgentAdapter {
         ...binding,
         mode: 'read-only',
         files,
-        model: input.model.modelId ?? undefined,
+        model: binding.profileModel ? (input.model.modelId ?? undefined) : undefined,
         prompt: JSON.stringify({
           instruction: input.role.prompt,
           step: input.stepInstruction,
@@ -98,6 +99,12 @@ export function codexReviewer(binding: AcpBinding): AgentAdapter {
   };
 }
 
+export {
+  type CatalogConnect,
+  type CatalogDiscovery,
+  type CatalogPeer,
+  discoverAcpCatalog,
+} from './catalog.ts';
 export { probeAcpAgent } from './probe.ts';
 export {
   ACP_PRESETS,
