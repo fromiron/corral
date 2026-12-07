@@ -7133,7 +7133,8 @@
         "pr_closed": "The PR is no longer open",
         "branch_changed": "The copy left the branch",
         "pr_replaced": "Another PR took its place",
-        "session_archived": "The session was archived"
+        "session_archived": "The session was archived",
+        "base_changed": "The PR's base changed"
       },
       "failed": "Failed: {checks}"
     },
@@ -7141,19 +7142,19 @@
       "label": "Stack on GitHub",
       "position": "PR {position} of {total} in this stack",
       "status": {
-        "forked": "Forked",
+        "forked": "Not linear",
         "cycle": "Cycle",
         "broken": "Chain broken",
         "truncated": "Partly read"
       },
       "reason": {
-        "forked": "A branch in this stack has more than one open pull request on or under it, so its place in the stack is not counted.",
+        "forked": "Two open pull requests share a branch here, so positions aren't counted.",
         "cycle": "The base branches of these pull requests loop back on each other, so the stack has no bottom.",
         "broken": "{root} has no open pull request and is not the default branch, so what it sits on is unknown.",
         "truncated": "GitHub listed as many open pull requests as Corral reads, so the stack may go on beyond what is shown."
       },
       "unknown": "Unknown",
-      "pr": "Pull request #{number}, branch {branch}, head {commit}. Read from GitHub {time}",
+      "pr": "{branch} · {commit} · read {time}",
       "commits": "{count, plural, one {+# commit} other {+# commits}}",
       "decision": {
         "approved": "Approved",
@@ -7167,7 +7168,6 @@
     },
     "dialog": {
       "title": "Pull request",
-      "into": "{head} → {base}",
       "base": "Base",
       "baseDefault": "Default branch",
       "baseParent": "Parent: {title}",
@@ -7179,8 +7179,7 @@
       "compare": {
         "session": "Session Brief",
         "sessionRange": "<unit>fork point <mono>{fork}</mono></unit> <unit>· baseline tree <mono>{baseTree}</mono></unit> <unit>→ working tree</unit>",
-        "remote": "PR",
-        "remoteRange": "<mono>{base}</mono> <unit>→ <branch>{head}</branch></unit> <unit>· <mono>{commit}</mono></unit>"
+        "remote": "PR"
       },
       "titleLabel": "Title",
       "bodyLabel": "Description",
@@ -7217,7 +7216,8 @@
           "pr_not_found_after_upload": "The captures were uploaded to {branch} in {repository}, but GitHub shows no pull request for this branch yet. Open it again to use the same captures.",
           "upload_outcome_unknown": "Corral could not confirm whether the captures were uploaded to {branch} in {repository}, so the pull request was not opened. Check that branch, or try again."
         }
-      }
+      },
+      "repositoryChanged": "This copy now pushes to another repository. Close this and open it again."
     }
   },
   "PullRequestImages": {

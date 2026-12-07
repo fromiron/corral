@@ -25,6 +25,7 @@ function pr(overrides: Partial<WatchedPr> = {}): WatchedPr {
     ...overrides,
   };
 }
+const openOf = (prs: readonly WatchedPr[]) => prs.find((item) => item.state === 'OPEN') ?? null;
 const failing = (...names: string[]) =>
   names.map((name) => ({
     __typename: 'CheckRun',
@@ -86,7 +87,7 @@ async function setup(
       return dismissed.ok;
     },
     read: async (id) => {
-      if (branch) await watcher.observe(id, { branch, base: 'main' }, listed, 'server');
+      if (branch) await watcher.observe(id, { branch, base: 'main' }, openOf(listed), 'server');
     },
     branch: async () => branch,
     queued,
@@ -123,7 +124,12 @@ async function setup(
         .prepare('SELECT number, branch, ended_at FROM pull_request_watches WHERE session_id=?')
         .get(sessionId) as { number: number; branch: string; ended_at: string | null },
     screen: (next: WatchedPr) =>
-      watcher.observe(sessionId, { branch: 'corral/login-fix', base: 'main' }, [next], 'screen'),
+      watcher.observe(
+        sessionId,
+        { branch: 'corral/login-fix', base: 'main' },
+        openOf([next]),
+        'screen',
+      ),
   };
 }
 
@@ -169,6 +175,37 @@ it('watches the base the PR targets on GitHub, not the default branch', async ()
   await f.sweep();
   expect(base()).toBe('main');
 });
+
+it.each(['server', 'screen'] as const)(
+  'retires the old base’s waiting wake and takes a new baseline when a %s read sees the PR retargeted',
+  async (source) => {
+    const f = await setup();
+    await f.watcher.onRunEnded(f.sessionId);
+    f.set(pr({ mergeable: 'CONFLICTING' }));
+    await f.sweep();
+    expect((await f.wakes()).map((wake) => wake.state)).toEqual(['queued']);
+    const retargeted = pr({ baseRefName: 'corral/parent', mergeable: 'CONFLICTING' });
+    if (source === 'server') {
+      f.set(retargeted);
+      await f.sweep();
+    } else await f.screen(retargeted);
+    expect((await f.wakes()).map((wake) => [wake.state, wake.dismissal?.reason])).toEqual([
+      ['dismissed', 'base_changed'],
+    ]);
+    expect(f.watcher.wakeLog(f.sessionId, 12)[0]).toMatchObject({
+      outcome: 'discarded',
+      reason: 'base_changed',
+      headSha: HEAD_A,
+    });
+    expect(f.db.prepare('SELECT base, conflicting FROM pull_request_watches').get()).toEqual({
+      base: 'corral/parent',
+      conflicting: 1,
+    });
+    f.set(retargeted);
+    await f.sweep();
+    expect((await f.wakes()).filter((wake) => wake.state === 'queued')).toEqual([]);
+  },
+);
 
 it('keeps one unstarted wake, and removes it when the head moves', async () => {
   const f = await setup();
@@ -435,7 +472,7 @@ it('drops a GitHub answer that comes after the copy left the branch it was asked
   await f.watcher.observe(
     f.sessionId,
     { branch: 'corral/login-fix', base: 'main' },
-    [pr()],
+    pr(),
     'server',
   );
   expect(f.watch()).toMatchObject({ number: 13, branch: 'corral/other', ended_at: null });

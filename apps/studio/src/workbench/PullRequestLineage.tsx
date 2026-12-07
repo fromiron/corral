@@ -1,9 +1,21 @@
 import type { PullRequestLineage, PullRequestStackLayer } from '@corral/contracts';
-import { Badge, fontWeights, shortTree, Tooltip } from '@corral/react/components';
+import {
+  Badge,
+  cn,
+  focusRing,
+  fontWeights,
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
+  shortTree,
+  Tooltip,
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
+import { useId } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 
-const READ_TIME = { dateStyle: 'short', timeStyle: 'short' } as const;
+export const READ_TIME = { dateStyle: 'medium', timeStyle: 'short' } as const;
+const NOTE = 'max-w-72 [overflow-wrap:anywhere]';
 const strong = { fontVariationSettings: fontWeights.semibold };
 
 function Unknown() {
@@ -42,26 +54,21 @@ function Layer({ layer, time }: { layer: PullRequestStackLayer; time: string }) 
       </span>
     );
   const detail = pr
-    ? t('pr', {
-        number: pr.number,
-        branch: layer.branch,
-        commit: pr.headSha ? shortTree(pr.headSha) : '?',
-        time,
-      })
+    ? t('pr', { branch: layer.branch, commit: pr.headSha ? shortTree(pr.headSha) : '?', time })
     : layer.branch;
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       {pr ? (
-        <Tooltip content={detail}>
+        <Tooltip content={detail} className={NOTE}>
           <a
             href={pr.url}
             target="_blank"
             rel="noopener noreferrer"
             data-lineage-layer={pr.number}
-            className="text-foreground underline-offset-2 hover:underline"
+            className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
           >
             {name}
-            <span className="sr-only">{detail}</span>
+            <span className="sr-only">{` ${detail}`}</span>
           </a>
         </Tooltip>
       ) : (
@@ -99,17 +106,55 @@ function Layer({ layer, time }: { layer: PullRequestStackLayer; time: string }) 
   );
 }
 
+function LineageReason({ status, reason }: { status: string; reason: string }) {
+  const t = useTranslations('PullRequests.lineage');
+  const described = useId();
+  return (
+    <>
+      <Popover>
+        <PopoverTrigger
+          openOnHover
+          delay={200}
+          aria-describedby={described}
+          data-lineage-status={status}
+          render={<button type="button" className={cn('shrink-0 rounded-md', focusRing)} />}
+        >
+          <Badge className="border border-border" style={{ backgroundColor: 'transparent' }}>
+            {t(`status.${status}`)}
+          </Badge>
+        </PopoverTrigger>
+        <PopoverPopup
+          surface="tooltip"
+          side="bottom"
+          align="start"
+          initialFocus={false}
+          finalFocus={false}
+          className={NOTE}
+          data-lineage-reason=""
+        >
+          {reason}
+        </PopoverPopup>
+      </Popover>
+      <span id={described} hidden>
+        {reason}
+      </span>
+    </>
+  );
+}
+
 export function LineageRail({ lineage }: { lineage: PullRequestLineage }) {
   const t = useTranslations('PullRequests.lineage');
   const format = useFormatter();
   const { stack } = lineage;
   const time = format.dateTime(new Date(stack.observedAt), READ_TIME);
   const reason =
-    stack.status === 'linear' ? null : t(`reason.${stack.status}`, { root: stack.root });
+    stack.status === 'linear'
+      ? null
+      : t(`reason.${stack.status}`, { root: stack.root ?? t('unknown') });
   return (
     <div
       data-pull-request-lineage={stack.status}
-      className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1"
+      className="flex min-w-0 basis-full flex-wrap items-baseline gap-x-2 gap-y-1"
     >
       {stack.position !== null && stack.total !== null ? (
         <Badge data-lineage-position="" className="tabular-nums">
@@ -121,24 +166,19 @@ export function LineageRail({ lineage }: { lineage: PullRequestLineage }) {
           </span>
         </Badge>
       ) : reason ? (
-        <Tooltip content={reason}>
-          <Badge variant="dot" color="amber" data-lineage-status={stack.status}>
-            {t(`status.${stack.status}`)}
-            <span className="sr-only">{reason}</span>
-          </Badge>
-        </Tooltip>
+        <LineageReason status={stack.status} reason={reason} />
       ) : null}
       <ol
         aria-label={t('label')}
         className="m-0 flex min-w-0 flex-1 list-none flex-wrap items-center gap-x-1.5 gap-y-1 p-0"
       >
-        {stack.openBelow ? (
+        {stack.openBelow && stack.root !== null ? (
           <li className="inline-flex items-center gap-1.5">
             <Unknown />
             <Arrow />
           </li>
         ) : null}
-        <li className="min-w-0 font-mono [overflow-wrap:anywhere]">{stack.root}</li>
+        <li className="min-w-0 font-mono [overflow-wrap:anywhere]">{stack.root ?? <Unknown />}</li>
         {stack.layers.map((layer) => (
           <li key={layer.branch} className="inline-flex min-w-0 items-center gap-1.5">
             <Arrow />

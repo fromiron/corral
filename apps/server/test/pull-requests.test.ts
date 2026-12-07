@@ -95,6 +95,9 @@ function fixture(
         statusCheckRollup: [],
         reviewDecision: '',
         mergeable: 'MERGEABLE',
+        headRefName: args[args.indexOf('--head') + 1],
+        headRepositoryOwner: { login: 'acme' },
+        headRepository: { name: 'widgets' },
       };
       prs = [...prs, pr];
       return { code: 0, stdout: `${pr.url}\n` };
@@ -168,9 +171,12 @@ const stackList = (calls: Call[]) =>
   calls.filter((call) => call.args[1] === 'list' && !call.args.includes('--head'));
 
 /** A sub-session whose parent copy is on PARENT, two parent commits ahead of main. */
-function subSession(options: { published?: boolean; decision?: boolean } = {}) {
+function subSession(
+  options: { published?: boolean; decision?: boolean; observe?: PullRequestDeps['observe'] } = {},
+) {
   const fork = { parentSessionId: 'p1', parentTitle: 'Login rework', forkCommit: '', baseTree: '' };
   const f = fixture({
+    ...(options.observe ? { observe: options.observe } : {}),
     parentOf: async (id) => (id === 's1' ? fork : null),
     ancestorsOf: async (id) =>
       id === 's1'
@@ -208,6 +214,23 @@ const pr = (state: 'OPEN' | 'MERGED' | 'CLOSED', number: number, extra = {}) => 
   statusCheckRollup: [],
   reviewDecision: '',
   mergeable: 'UNKNOWN',
+  headRepositoryOwner: { login: 'acme' },
+  headRepository: { name: 'widgets' },
+  ...extra,
+});
+
+/** An open request for the comparison a draft against main would return. */
+const opening = (
+  f: ReturnType<typeof fixture>,
+  commit: string,
+  extra: { operationId: string; title?: string; body?: string },
+) => ({
+  title: 't',
+  body: '',
+  head: { branch: BRANCH, commit },
+  base: 'main',
+  repository: 'acme/widgets',
+  mergeBase: git(f.root, 'rev-parse', 'refs/remotes/origin/main'),
   ...extra,
 });
 
@@ -366,14 +389,9 @@ describe('the PR row', () => {
         expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_signed_out', branch: BRANCH });
         return;
       }
-      expect(
-        await f.service.open('s1', {
-          operationId: 'open',
-          head: { branch: git(f.copy, 'branch', '--show-current'), commit },
-          title: 'Title',
-          body: '',
-        }),
-      ).toMatchObject({ ok: false, code: 'CAPABILITY_DENIED', reason: 'gh_signed_out' });
+      expect(await f.service.open('s1', opening(f, commit, { operationId: 'open' }))).toMatchObject(
+        { ok: false, code: 'CAPABILITY_DENIED', reason: 'gh_signed_out' },
+      );
     },
   );
 
@@ -600,6 +618,37 @@ describe('the lineage rail', () => {
     });
   });
 
+  it('says the list was cut short even for a PR that looks alone on it', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    const others = Array.from({ length: 99 }, (_, i) => stacked(100 + i, 'main', `corral/o${i}`));
+    f.setPrs([stacked(42, 'main', BRANCH), ...others]);
+    expect((await read(f))?.stack).toMatchObject({
+      status: 'truncated',
+      root: 'main',
+      openAbove: true,
+      layers: [{ branch: BRANCH, pr: { number: 42 }, current: true }],
+      position: null,
+    });
+  });
+
+  it('picks no number and no base for this branch when two open PRs share it as head', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    f.setPrs([
+      stacked(41, 'main', 'corral/a'),
+      stacked(42, 'main', BRANCH),
+      stacked(43, 'corral/a', BRANCH),
+    ]);
+    expect((await read(f))?.stack).toMatchObject({
+      status: 'forked',
+      root: null,
+      openBelow: true,
+      layers: [{ branch: BRANCH, pr: null, current: true, commits: null }],
+      position: null,
+    });
+  });
+
   it('has no rail for a PR into the default branch with nothing stacked on it', async () => {
     const f = fixture();
     f.commit('b.txt', 'one');
@@ -721,6 +770,7 @@ describe('the base of a sub-session PR', () => {
         body: '',
         head: draft.head,
         base: draft.base,
+        repository: draft.repository,
         mergeBase: draft.mergeBase,
       }),
     ).toMatchObject({ ok: true, pr: { baseRefName: PARENT, headRefName: BRANCH } });
@@ -734,7 +784,13 @@ describe('the base of a sub-session PR', () => {
   it('refuses a base that is not offered, and a base that moved since the draft', async () => {
     const { f, fork } = subSession();
     const draft = await f.service.draft('s1', { signal, operationId: 'op', base: PARENT });
-    const request = { title: 't', body: '', head: draft.head };
+    const request = {
+      title: 't',
+      body: '',
+      head: draft.head,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    };
     expect(
       await f.service.open('s1', { ...request, operationId: 'op_a', base: 'corral/elsewhere' }),
     ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'base_unavailable' });
@@ -753,35 +809,71 @@ describe('the base of a sub-session PR', () => {
         ...request,
         operationId: 'op_b',
         base: PARENT,
-        mergeBase: draft.mergeBase,
       }),
     ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'base_moved' });
     expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
   });
 
+  const retry = (f: ReturnType<typeof fixture>, own: string, operationId = 'op_retry') =>
+    f.service.open('s1', {
+      ...opening(f, own, { operationId }),
+      base: PARENT,
+      mergeBase: git(f.root, 'merge-base', `refs/remotes/origin/${PARENT}`, own),
+    });
+
   it('never takes an open PR into another base as the outcome of a lost open', async () => {
     const { f, own } = subSession();
     f.setPrs([{ ...pr('OPEN', 9, { headRefOid: own }), headRefName: BRANCH }]);
-    expect(
-      await f.service.open('s1', {
-        operationId: 'op_retry',
-        title: 't',
-        body: '',
-        head: { branch: BRANCH, commit: own },
-        base: PARENT,
-      }),
-    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'other_base' });
+    expect(await retry(f, own)).toMatchObject({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+      reason: 'other_base',
+    });
     expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
     f.setPrs([{ ...pr('OPEN', 9, { headRefOid: own, baseRefName: PARENT }), headRefName: BRANCH }]);
+    expect(await retry(f, own)).toMatchObject({ ok: true, pr: { number: 9, baseRefName: PARENT } });
+  });
+
+  it('recovers the PR into the requested base when the branch has open PRs into two bases, and keeps showing and watching it', async () => {
+    const observe = vi.fn();
+    const { f, own } = subSession({ observe });
+    f.setPrs([
+      { ...pr('OPEN', 9, { headRefOid: own }), headRefName: BRANCH },
+      { ...pr('OPEN', 10, { headRefOid: own, baseRefName: PARENT }), headRefName: BRANCH },
+    ]);
+    expect(await retry(f, own)).toMatchObject({
+      ok: true,
+      pr: { number: 10, baseRefName: PARENT },
+    });
+    expect(await f.service.view('s1', true)).toMatchObject({ kind: 'open', pr: { number: 10 } });
+    expect(observe.mock.calls.at(-1)?.[2]).toMatchObject({ number: 10, baseRefName: PARENT });
+  });
+
+  it('pins the draft to commits and never reads the working tree, saying so when the base cannot be pinned', async () => {
+    const { f, fork } = subSession({ published: false });
+    f.setPrs([stacked(41, 'main', PARENT)]);
+    await f.service.view('s1', true);
+    writeFileSync(join(f.copy, 'a.txt'), 'uncommitted edit\n');
+    const unpinned = await f.service.draft('s1', { signal, operationId: 'op_a', base: PARENT });
+    expect(unpinned).toMatchObject({
+      title: BRANCH,
+      base: PARENT,
+      mergeBase: null,
+      source: 'commits',
+      inheritedFromParent: { commits: null },
+    });
+    expect(unpinned.body).toBe(
+      `## Summary\n\nThe comparison with ${PARENT} is not available in this copy, so no commits or changes are listed.\n\n## Testing\n\nNot run`,
+    );
+    expect(f.drafter).not.toHaveBeenCalled();
+    f.setPrs([{ ...stacked(41, 'main', PARENT), headRefOid: fork.forkCommit }]);
+    await f.service.view('s1', true);
     expect(
-      await f.service.open('s1', {
-        operationId: 'op_retry',
-        title: 't',
-        body: '',
-        head: { branch: BRANCH, commit: own },
-        base: PARENT,
-      }),
-    ).toMatchObject({ ok: true, pr: { number: 9, baseRefName: PARENT } });
+      await f.service.draft('s1', { signal, operationId: 'op_b', base: PARENT }),
+    ).toMatchObject({ mergeBase: fork.forkCommit, inheritedFromParent: { commits: 0 } });
+    const input = f.drafter.mock.calls.at(-1)?.[0];
+    expect(input?.diff).toContain('own.txt');
+    expect(input?.diff).not.toContain('uncommitted edit');
   });
 });
 
@@ -800,6 +892,7 @@ describe('the draft', () => {
       body: '## Summary\n\n- Fix the login check\n- Add the check\n\n## Testing\n\nNot run',
       head: { branch: 'corral/login-fix-abc123', commit: head },
       base: 'main',
+      repository: 'acme/widgets',
       mergeBase: git(f.root, 'rev-parse', 'main'),
       source: 'commits',
     });
@@ -1001,12 +1094,14 @@ describe('opening', () => {
   it('opens with the reviewed title and body, from a body file it removes', async () => {
     const f = fixture();
     const head = f.commit('b.txt', 'one');
-    const opened = await f.service.open('s1', {
-      operationId: 'op_open_1',
-      title: 'Fix the login check',
-      body: 'Body text',
-      head: { branch: 'corral/login-fix-abc123', commit: head },
-    });
+    const opened = await f.service.open(
+      's1',
+      opening(f, head, {
+        operationId: 'op_open_1',
+        title: 'Fix the login check',
+        body: 'Body text',
+      }),
+    );
     expect(opened).toMatchObject({ ok: true, pr: { number: 12, state: 'open' } });
     const create = f.calls.find((call) => call.args[1] === 'create');
     expect(create?.args).toEqual(
@@ -1030,13 +1125,76 @@ describe('opening', () => {
     const head = f.commit('b.txt', 'one');
     f.commit('c.txt', 'two');
     expect(
+      await f.service.open('s1', opening(f, head, { operationId: 'op_open_2' })),
+    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'branch_moved' });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
+  });
+
+  it('checks the remote head and merge base before opening, whatever the body says', async () => {
+    const f = fixture();
+    const head = f.commit('b.txt', 'one');
+    const request = opening(f, head, { operationId: 'op_remote_1', body: 'No proof section' });
+    let remote = { head: 'f'.repeat(40), mergeBase: request.mergeBase };
+    f.setGh((args) =>
+      args[0] === 'api' && args[1]?.includes('/commits/')
+        ? { code: 0, stdout: `${remote.head}\n` }
+        : args[0] === 'api' && args[1]?.includes('/compare/')
+          ? { code: 0, stdout: `${remote.mergeBase} ${'e'.repeat(40)}\n` }
+          : { code: 0, stdout: '[]' },
+    );
+    expect(await f.service.open('s1', request)).toMatchObject({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+      reason: 'head_moved',
+    });
+    remote = { head, mergeBase: 'd'.repeat(40) };
+    expect(await f.service.open('s1', { ...request, operationId: 'op_remote_2' })).toMatchObject({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+      reason: 'base_moved',
+    });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
+  });
+
+  it('refuses a draft made for another repository', async () => {
+    const f = fixture();
+    const head = f.commit('b.txt', 'one');
+    expect(
       await f.service.open('s1', {
-        operationId: 'op_open_2',
-        title: 't',
-        body: '',
-        head: { branch: 'corral/login-fix-abc123', commit: head },
+        ...opening(f, head, { operationId: 'op_repo' }),
+        repository: 'acme/gadgets',
       }),
-    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'repository_changed' });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
+  });
+
+  it('opens a PR of its own beside a fork’s PR on a branch of the same name, and neither shows nor watches the fork’s', async () => {
+    const observe = vi.fn();
+    const f = fixture({ observe });
+    const head = f.commit('b.txt', 'one');
+    f.setPrs([
+      {
+        ...pr('OPEN', 9, { headRefOid: head }),
+        headRefName: BRANCH,
+        headRepositoryOwner: { login: 'someone' },
+      },
+    ]);
+    expect(await f.service.view('s1', true)).toMatchObject({ kind: 'none' });
+    expect(observe.mock.calls.at(-1)?.[2]).toBeNull();
+    expect(await f.service.open('s1', opening(f, head, { operationId: 'op_fork' }))).toMatchObject({
+      ok: true,
+      pr: { number: 12 },
+    });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(true);
+  });
+
+  it('takes no open PR whose head is another commit as the outcome of a lost open', async () => {
+    const f = fixture();
+    const head = f.commit('b.txt', 'one');
+    f.setPrs([pr('OPEN', 9, { headRefOid: 'c'.repeat(40) })]);
+    expect(
+      await f.service.open('s1', opening(f, head, { operationId: 'op_other_head' })),
+    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'branch_moved' });
     expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
   });
 
@@ -1044,12 +1202,7 @@ describe('opening', () => {
     const f = fixture();
     const head = f.commit('b.txt', 'one');
     f.setPrs([pr('OPEN', 9, { headRefOid: head })]);
-    const request = {
-      operationId: 'op_open_3',
-      title: 't',
-      body: '',
-      head: { branch: 'corral/login-fix-abc123', commit: head },
-    };
+    const request = opening(f, head, { operationId: 'op_open_3' });
     expect(await f.service.open('s1', request)).toMatchObject({ ok: true, pr: { number: 9 } });
     expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
     f.setPrs([]);
@@ -1065,12 +1218,7 @@ describe('opening', () => {
         : { code: 0, stdout: '[]' },
     );
     expect(
-      await f.service.open('s1', {
-        operationId: 'op_open_url',
-        title: 't',
-        body: '',
-        head: { branch: 'corral/login-fix-abc123', commit: head },
-      }),
+      await f.service.open('s1', opening(f, head, { operationId: 'op_open_url' })),
     ).toMatchObject({ ok: true, pr: { number: 31, headSha: null } });
   });
 
@@ -1081,12 +1229,7 @@ describe('opening', () => {
       args[1] === 'create' ? { code: 'timeout', stdout: '' } : { code: 0, stdout: '[]' },
     );
     expect(
-      await f.service.open('s1', {
-        operationId: 'op_open_4',
-        title: 't',
-        body: '',
-        head: { branch: 'corral/login-fix-abc123', commit: head },
-      }),
+      await f.service.open('s1', opening(f, head, { operationId: 'op_open_4' })),
     ).toMatchObject({ ok: false, code: 'REQUEST_OUTCOME_UNKNOWN' });
     expect(existsSync(f.dataDir) && readdirSync(f.dataDir)).toEqual([]);
   });
@@ -1105,7 +1248,7 @@ it('leaves the review and remarks item after a passive read, and clears it after
   const watching: { current: PullRequestWatcher | null } = { current: null };
   const f = fixture({
     sessionId,
-    observe: (id, context, prs, source) => watching.current?.observe(id, context, prs, source),
+    observe: (id, context, open, source) => watching.current?.observe(id, context, open, source),
   });
   const head = f.commit('b.txt', 'one');
   const watcher = new PullRequestWatcher({
@@ -1148,7 +1291,7 @@ it('ends the watch of an archived session through a server read', async () => {
   const watching: { current: PullRequestWatcher | null } = { current: null };
   const f = fixture({
     sessionId,
-    observe: (id, context, prs, source) => watching.current?.observe(id, context, prs, source),
+    observe: (id, context, open, source) => watching.current?.observe(id, context, open, source),
   });
   f.setPrs([pr('OPEN', 12, { headRefOid: f.commit('b.txt', 'one') })]);
   const watcher = new PullRequestWatcher({
@@ -1195,7 +1338,7 @@ async function wired(options: { originHead?: boolean } = {}) {
   const f = fixture({
     ...options,
     sessionId,
-    observe: (id, context, prs, source) => watching.current?.observe(id, context, prs, source),
+    observe: (id, context, open, source) => watching.current?.observe(id, context, open, source),
     left: (id, branch) => watching.current?.leave(id, branch),
   });
   watching.current = new PullRequestWatcher({

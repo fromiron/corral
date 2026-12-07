@@ -679,10 +679,9 @@ it.each([2, 0, null])(
     expect(comparison?.textContent).toContain(
       'PullRequests.dialog.compare.sessionRange(eeeeeee,fffffff)',
     );
-    expect(comparison?.textContent).toContain(
-      'PullRequests.dialog.compare.remoteRange(main,corral/fix-abc123,aaaaaaa)',
+    expect(comparison?.querySelector('[data-pull-request-range]')?.textContent).toBe(
+      'main←corral/fix-abc123· aaaaaaa',
     );
-    expect(document.body.textContent).not.toContain('PullRequests.dialog.into');
     const inherited = document.querySelector('[data-pull-request-inherited]');
     if (commits)
       expect(inherited?.textContent).toBe('PullRequests.dialog.inherited(2,Rework sign-in)');
@@ -818,11 +817,37 @@ it('says why a stack has no place instead of a position, and marks the unknown e
   } as PullRequestView);
   const rail = f.row()?.querySelector<HTMLElement>('[data-pull-request-lineage="broken"]');
   expect(rail?.querySelector('[data-lineage-position]')).toBeNull();
-  expect(rail?.querySelector('[data-lineage-status="broken"]')?.textContent).toBe(
-    'PullRequests.lineage.status.brokenPullRequests.lineage.reason.broken(corral/gone)',
+  const status = rail?.querySelector<HTMLButtonElement>('button[data-lineage-status="broken"]');
+  expect(status?.textContent).toBe('PullRequests.lineage.status.broken');
+  expect(document.getElementById(status?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+    'PullRequests.lineage.reason.broken(corral/gone)',
+  );
+  await act(async () => status?.click());
+  await settle();
+  expect(document.querySelector('[data-lineage-reason]')?.textContent).toBe(
+    'PullRequests.lineage.reason.broken(corral/gone)',
   );
   expect(rail?.querySelector('li')?.textContent).toBe('?PullRequests.lineage.unknown←');
   expect((await render(open)).row()?.querySelector('[data-pull-request-lineage]')).toBeNull();
+});
+
+it('names no base below a branch that two open PRs share as head', async () => {
+  const f = await render({
+    ...open,
+    lineage: lineage({
+      status: 'forked',
+      root: null,
+      openBelow: true,
+      openAbove: true,
+      layers: [{ ...layer(12, 'corral/fix-abc123', { current: true }), pr: null }],
+    }),
+  } as PullRequestView);
+  const rail = f.row()?.querySelector<HTMLElement>('[data-pull-request-lineage="forked"]');
+  expect([...(rail?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
+    '?PullRequests.lineage.unknown',
+    '←corral/fix-abc123',
+    '←?PullRequests.lineage.unknown',
+  ]);
 });
 
 it('re-drafts against the parent branch picked as the base, and opens the PR into it', async () => {
@@ -834,6 +859,7 @@ it('re-drafts against the parent branch picked as the base, and opens the PR int
       body: '',
       head: prHead,
       base,
+      repository: 'acme/widgets',
       mergeBase: (base === 'main' ? '1' : '2').repeat(40),
       source: 'commits',
       inheritedFromParent: {
@@ -865,29 +891,90 @@ it('re-drafts against the parent branch picked as the base, and opens the PR int
   await settle();
   const comparison = () =>
     document.querySelector<HTMLElement>('[data-pull-request-comparison]')?.textContent;
+  const range = () => document.querySelector<HTMLElement>('[data-pull-request-range]');
   expect(comparison()).toContain('PullRequests.dialog.inherited(2,Rework sign-in)');
-  expect(comparison()).toContain('remoteRange(main,corral/fix-abc123,aaaaaaa)');
-  await act(async () =>
-    document
-      .querySelector<HTMLElement>('#pull-request-base, [data-slot="select-trigger"]')
-      ?.click(),
-  );
-  await settle();
-  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) =>
-    node.textContent?.startsWith(PARENT),
-  );
+  expect(range()?.querySelector('#pull-request-base')?.textContent).toContain('main');
+  expect(range()?.textContent).toContain('←corral/fix-abc123· aaaaaaa');
+  const option = await pick(PARENT);
   expect(option?.textContent).toBe(`${PARENT}PullRequests.dialog.baseParent(Rework sign-in)`);
-  await act(async () => option?.click());
-  await settle();
   expect(pullRequestDraft.mock.calls.map((call) => call[1].base)).toEqual([undefined, PARENT]);
-  expect(comparison()).toContain(`remoteRange(${PARENT},corral/fix-abc123,aaaaaaa)`);
+  expect(range()?.querySelector('#pull-request-base')?.textContent).toContain(PARENT);
   expect(document.querySelector('[data-pull-request-inherited]')).toBeNull();
   await act(async () => f.button('PullRequests.dialog.open')?.click());
   await settle();
   expect(openPullRequest).toHaveBeenCalledWith(
     's1',
-    expect.objectContaining({ base: PARENT, mergeBase: '2'.repeat(40), head: prHead }),
+    expect.objectContaining({
+      base: PARENT,
+      repository: 'acme/widgets',
+      mergeBase: '2'.repeat(40),
+      head: prHead,
+    }),
   );
+});
+
+const pick = async (branch: string) => {
+  await act(async () => document.querySelector<HTMLElement>('#pull-request-base')?.click());
+  await settle();
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) =>
+    node.textContent?.startsWith(branch),
+  );
+  await act(async () => option?.click());
+  await settle();
+  return option;
+};
+
+it('opens only with the draft of the latest base choice, even after switching away and back', async () => {
+  const PARENT = 'corral/parent';
+  const waiting: (() => void)[] = [];
+  let calls = 0;
+  const pullRequestDraft = vi.fn((_s: string, request: { base?: string }) => {
+    const draft = {
+      title: 'Try the cookie fix',
+      body: '',
+      head: prHead,
+      base: request.base ?? 'main',
+      repository: 'acme/widgets',
+      mergeBase: '1'.repeat(40),
+      source: 'commits',
+    };
+    calls += 1;
+    return calls === 1
+      ? Promise.resolve(draft)
+      : new Promise((resolve) => waiting.push(() => resolve(draft)));
+  });
+  const f = await render(
+    {
+      kind: 'none',
+      branch: prHead.branch,
+      base: 'main',
+      action: 'open',
+      previous: null,
+      baseOptions: [
+        { branch: 'main', parent: null },
+        { branch: PARENT, parent: { sessionId: 'parent', title: 'Rework sign-in' } },
+      ],
+      ...seen,
+    },
+    { pullRequestDraft },
+  );
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+  await pick(PARENT);
+  await pick('main');
+  expect(pullRequestDraft.mock.calls.map((call) => call[1].base)).toEqual([
+    undefined,
+    PARENT,
+    undefined,
+  ]);
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  await act(async () => waiting[0]?.());
+  await settle();
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  await act(async () => waiting[1]?.());
+  await settle();
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
 });
 
 it('does not take an open PR into another base as the outcome of a lost open', async () => {

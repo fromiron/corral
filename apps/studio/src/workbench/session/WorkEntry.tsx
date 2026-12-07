@@ -98,7 +98,11 @@ export function WorkEntry({
           : null;
   const opening =
     view.kind === 'none' && (view.action === 'open' || view.action === 'push_and_open')
-      ? { action: view.action, into: { branch: view.branch, base: view.base } }
+      ? {
+          action: view.action,
+          into: { branch: view.branch, base: view.base },
+          options: view.baseOptions,
+        }
       : null;
   return (
     <>
@@ -164,7 +168,7 @@ export function WorkEntry({
               {opening ? (
                 <Button
                   variant="tertiary"
-                  onClick={() => dialog.begin(opening.action, opening.into)}
+                  onClick={() => dialog.begin(opening.action, opening.into, opening.options)}
                 >
                   {t(opening.action === 'push_and_open' ? 'pushAndOpen' : 'open')}
                 </Button>

@@ -38,6 +38,7 @@ interface DialogState {
   options: readonly PullRequestBaseOption[] | null;
   controller: AbortController;
   drafting: AbortController;
+  draftedBy: AbortController | null;
   operationId: string;
   pushOperationId: string;
   draft: PullRequestDraft | null;
@@ -103,20 +104,28 @@ export async function pushBranch(
 
 const mono = (chunks: ReactNode) => <span className="font-mono">{chunks}</span>;
 const unit = (chunks: ReactNode) => <span className="whitespace-nowrap">{chunks}</span>;
-const branch = (chunks: ReactNode) => <span className="whitespace-normal font-mono">{chunks}</span>;
 const parent = (chunks: ReactNode) => (
   <span className="text-foreground" style={{ fontVariationSettings: fontWeights.semibold }}>
     {chunks}
   </span>
 );
 
-function Comparisons({ draft, base }: { draft: PullRequestDraft; base: string }) {
+function Comparisons({
+  draft,
+  base,
+  head,
+  chooser,
+}: {
+  draft: PullRequestDraft | null;
+  base: string;
+  head: string;
+  chooser: ReactNode;
+}) {
   const t = useTranslations('PullRequests.dialog');
-  const inherited = draft.inheritedFromParent;
-  if (!inherited) return null;
+  const inherited = draft?.inheritedFromParent;
   return (
     <div data-pull-request-comparison="" className="flex flex-col gap-2">
-      {inherited.commits !== 0 && draft.base === base ? (
+      {draft && inherited && inherited.commits !== 0 && draft.base === base ? (
         <p data-pull-request-inherited="" className="m-0 text-body text-warning">
           {inherited.commits === null
             ? t.rich('inheritedUnknown', {
@@ -132,26 +141,35 @@ function Comparisons({ draft, base }: { draft: PullRequestDraft; base: string })
               })}
         </p>
       ) : null}
-      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-caption text-muted-foreground">
-        <dt>{t('compare.session')}</dt>
-        <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">
-          {t.rich('compare.sessionRange', {
-            mono,
-            unit,
-            fork: shortTree(inherited.forkCommit),
-            baseTree: shortTree(inherited.baseTree),
-          })}
-        </dd>
+      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-caption text-muted-foreground">
+        {inherited ? (
+          <>
+            <dt>{t('compare.session')}</dt>
+            <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">
+              {t.rich('compare.sessionRange', {
+                mono,
+                unit,
+                fork: shortTree(inherited.forkCommit),
+                baseTree: shortTree(inherited.baseTree),
+              })}
+            </dd>
+          </>
+        ) : null}
         <dt>{t('compare.remote')}</dt>
-        <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">
-          {t.rich('compare.remoteRange', {
-            mono,
-            unit,
-            branch,
-            base,
-            head: draft.head.branch,
-            commit: shortTree(draft.head.commit),
-          })}
+        <dd
+          data-pull-request-range=""
+          className="m-0 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1"
+        >
+          {chooser}
+          <span className="inline-flex min-w-0 gap-1.5">
+            <span>←</span>
+            <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{head}</span>
+          </span>
+          {draft && draft.base === base ? (
+            <span className="whitespace-nowrap">
+              · <span className="font-mono">{shortTree(draft.head.commit)}</span>
+            </span>
+          ) : null}
         </dd>
       </dl>
     </div>
@@ -187,6 +205,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
             return {
               ...current,
               draft,
+              draftedBy: drafting,
               title: current.edited ? current.title : draft.title,
               body: current.edited ? current.body : draft.body,
               upload: uploadable(draft.proofImages),
@@ -222,6 +241,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
       options: options ?? null,
       controller,
       drafting,
+      draftedBy: null,
       operationId: newId('pr'),
       pushOperationId: newId('git'),
       draft: null,
@@ -334,6 +354,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
         body: current.body,
         head: draft.head,
         base: draft.base,
+        repository: draft.repository,
         mergeBase: draft.mergeBase,
         ...(consent ? { proofImages: consent } : {}),
       });
@@ -361,6 +382,10 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
             base: draft.base,
           }),
         );
+        return;
+      }
+      if (reason === 'repository_changed') {
+        step('ready', t('dialog.repositoryChanged'));
         return;
       }
       if (
@@ -413,34 +438,33 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
             <DialogTitle>{t('dialog.title')}</DialogTitle>
           </DialogHeader>
           <DialogPanel className="flex flex-col gap-3">
-            {dialog?.options ? (
-              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                <span aria-hidden className="text-caption text-muted-foreground">
-                  {t('dialog.base')}
-                </span>
-                <Select
-                  id="pull-request-base"
-                  label={t('dialog.base')}
-                  value={dialog.base}
-                  onValueChange={chooseBase}
-                  disabled={busy}
-                  className="min-w-0 max-w-full"
-                  options={dialog.options.map((option) => ({
-                    value: option.branch,
-                    label: <span className="font-mono">{option.branch}</span>,
-                    hint: option.parent
-                      ? t('dialog.baseParent', { title: option.parent.title })
-                      : t('dialog.baseDefault'),
-                  }))}
-                />
-              </div>
-            ) : null}
-            {dialog?.draft?.inheritedFromParent ? (
-              <Comparisons draft={dialog.draft} base={dialog.base} />
-            ) : dialog ? (
-              <p className="font-mono text-caption text-muted-foreground">
-                {t('dialog.into', { head: dialog.into.branch, base: dialog.base })}
-              </p>
+            {dialog ? (
+              <Comparisons
+                draft={dialog.draft}
+                base={dialog.base}
+                head={dialog.into.branch}
+                chooser={
+                  dialog.options ? (
+                    <Select
+                      id="pull-request-base"
+                      label={t('dialog.base')}
+                      value={dialog.base}
+                      onValueChange={chooseBase}
+                      disabled={busy}
+                      className="w-64 max-w-full"
+                      options={dialog.options.map((option) => ({
+                        value: option.branch,
+                        label: <span className="font-mono">{option.branch}</span>,
+                        hint: option.parent
+                          ? t('dialog.baseParent', { title: option.parent.title })
+                          : t('dialog.baseDefault'),
+                      }))}
+                    />
+                  ) : (
+                    <span className="font-mono">{dialog.base}</span>
+                  )
+                }
+              />
             ) : null}
             <InputGroup className="w-full">
               <InputField
@@ -507,7 +531,11 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
             <Button
               type="submit"
               disabled={
-                !dialog?.draft || dialog.draft.base !== dialog.base || !dialog.title.trim() || busy
+                !dialog?.draft ||
+                dialog.draftedBy !== dialog.drafting ||
+                dialog.draft.base !== dialog.base ||
+                !dialog.title.trim() ||
+                busy
               }
             >
               {t(dialog?.action === 'push_and_open' ? 'dialog.pushAndOpen' : 'dialog.open')}

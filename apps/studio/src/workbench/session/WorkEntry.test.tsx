@@ -176,6 +176,23 @@ it('opens the Changes tab and the same PR dialog from its popover', async () => 
   );
 });
 
+it('offers the same base choices as the Changes tab in the dialog it opens', async () => {
+  const f = await render(
+    {
+      ...unopened,
+      baseOptions: [
+        { branch: 'main', parent: null },
+        { branch: 'corral/parent', parent: { sessionId: 'parent', title: 'Rework sign-in' } },
+      ],
+    } as PullRequestView,
+    { pullRequestDraft: pullRequestDraft() },
+  );
+  await f.reveal();
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  expect(document.querySelector('#pull-request-base')).not.toBeNull();
+});
+
 it('reads the branch’s PR from GitHub once the PR is sent, so the watch starts', async () => {
   const openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null }));
   const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });

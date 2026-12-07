@@ -420,7 +420,14 @@ const EntryChange = z.strictObject({
   dismissal: z
     .strictObject({
       by: z.enum(['person', 'corral']),
-      reason: z.enum(['removed', 'edited', 'another_run_ended', 'newer_push', 'watch_ended']),
+      reason: z.enum([
+        'removed',
+        'edited',
+        'another_run_ended',
+        'newer_push',
+        'base_changed',
+        'watch_ended',
+      ]),
     })
     .nullable()
     .optional(),
@@ -1641,8 +1648,8 @@ async function createCorralServer(
       if (!file?.isFile()) throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
       return file.size;
     },
-    observe: (sessionId, context, prs, source) =>
-      pullRequestWatch?.observe(sessionId, context, prs, source),
+    observe: (sessionId, context, open, source) =>
+      pullRequestWatch?.observe(sessionId, context, open, source),
     now: () => clock.nowIso(),
     wakeLog: (sessionId, number) => pullRequestWatch?.wakeLog(sessionId, number) ?? [],
     left: (sessionId, branch) => pullRequestWatch?.leave(sessionId, branch),
@@ -1654,11 +1661,10 @@ async function createCorralServer(
         seen.add(session.parentSessionId);
         session = await corrals.getSession(session.parentSessionId);
         if (!session) break;
-        const [latest] = await review.decisions(session.sessionId).catch(() => []);
         found.push({
           sessionId: session.sessionId,
           title: session.title,
-          decision: latest ? { decision: latest.decision, stale: latest.stale } : null,
+          decision: await review.latestDecision(session.sessionId).catch(() => null),
         });
       }
       return found;

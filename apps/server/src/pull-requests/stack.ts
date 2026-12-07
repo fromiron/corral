@@ -16,12 +16,21 @@ export const STACK_FIELDS =
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
+export function headInRepository(item: unknown, repo: string) {
+  const pr = item as {
+    headRepositoryOwner?: { login?: unknown };
+    headRepository?: { name?: unknown };
+  };
+  const [owner, name] = repo.toLowerCase().split('/');
+  return (
+    text(pr?.headRepositoryOwner?.login).toLowerCase() === owner &&
+    text(pr?.headRepository?.name).toLowerCase() === name
+  );
+}
+
 export function sameRepositoryOpen(listed: unknown, repo: string): StackPr[] | null {
   if (!Array.isArray(listed)) return null;
-  const [owner, name] = repo.toLowerCase().split('/');
   return listed.flatMap((item: Record<string, unknown>) => {
-    const headOwner = text((item?.headRepositoryOwner as { login?: unknown })?.login);
-    const headName = text((item?.headRepository as { name?: unknown })?.name);
     const headRefName = text(item?.headRefName);
     const baseRefName = text(item?.baseRefName);
     const oid = text(item?.headRefOid);
@@ -31,8 +40,7 @@ export function sameRepositoryOpen(listed: unknown, repo: string): StackPr[] | n
       !text(item.url) ||
       !headRefName ||
       !baseRefName ||
-      headOwner.toLowerCase() !== owner ||
-      headName.toLowerCase() !== name
+      !headInRepository(item, repo)
     )
       return [];
     return [
@@ -79,19 +87,19 @@ export function resolveStack(input: {
   let status: Status | null = null;
   const mine = own[0];
   if (!mine && !(input.pending && byHead.has(input.pending.base))) return null;
-  const current: Layer = mine
-    ? { ...layerOf(mine), current: true }
-    : { branch, pr: null, current: true, commits: input.pending?.commits ?? null };
   if (own.length > 1)
     return {
       status: 'forked',
-      root: mine?.baseRefName ?? branch,
+      root: null,
       openBelow: true,
       openAbove: true,
-      layers: [current],
+      layers: [{ branch, pr: null, current: true, commits: null }],
       position: null,
       total: null,
     };
+  const current: Layer = mine
+    ? { ...layerOf(mine), current: true }
+    : { branch, pr: null, current: true, commits: input.pending?.commits ?? null };
 
   const seen = new Set([branch]);
   const down: Layer[] = [];
@@ -131,11 +139,11 @@ export function resolveStack(input: {
     top = child.headRefName;
   }
 
-  if (mine && !down.length && !up.length && status === null) return null;
   if (!input.complete && (status === null || status === 'broken')) {
     status = 'truncated';
     openAbove = true;
   }
+  if (mine && !down.length && !up.length && status === null) return null;
   const linear = status === null;
   return {
     status: status ?? 'linear',
