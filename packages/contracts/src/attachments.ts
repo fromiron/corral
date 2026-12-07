@@ -59,6 +59,16 @@ const TerminalRange = z
     'selection end must follow its start',
   );
 
+const GitHubRepository = z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/);
+const PullRequestNumber = z.int().min(1).max(100_000_000);
+
+export const ContextPinRequest = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('thread'), sessionId: Identifier }),
+  z.strictObject({ kind: z.literal('pull_request'), number: PullRequestNumber }),
+]);
+export type ContextPinRequest = z.infer<typeof ContextPinRequest>;
+export const CONTEXT_PIN_MAX_BYTES = 24 * 1024;
+
 export const REPLY_QUOTE_CONTEXT_MAX = 32;
 export const REPLY_QUOTE_MAX_LENGTH = 8_000;
 
@@ -148,6 +158,25 @@ export const TextAttachmentProvenance = z.discriminatedUnion('kind', [
       suffix: z.string().max(REPLY_QUOTE_CONTEXT_MAX),
     })
     .refine((source) => source.end > source.start, 'selection end must follow its start'),
+  z.strictObject({
+    kind: z.literal('thread'),
+    projectId: Identifier,
+    sessionId: Identifier,
+    revision: z.int().min(0),
+    throughEntryId: Identifier.nullable(),
+    turns: z.int().min(0),
+    snapshotAt: z.iso.datetime(),
+    truncated: z.boolean(),
+  }),
+  z.strictObject({
+    kind: z.literal('pull_request'),
+    repository: GitHubRepository,
+    number: PullRequestNumber,
+    headSha: z.string().regex(/^[a-f0-9]{40}$/),
+    baseRefName: z.string().min(1).max(255),
+    observedAt: z.iso.datetime(),
+    truncated: z.boolean(),
+  }),
 ]);
 export type TextAttachmentProvenance = z.infer<typeof TextAttachmentProvenance>;
 

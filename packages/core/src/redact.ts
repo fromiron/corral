@@ -2,6 +2,17 @@
 // masked, the workspace folders become `[workspace]` and any other absolute path becomes `[path]`.
 // Pure, so the server's check output and the advisor's review input stay the same rule.
 
+export function redactCredentials(raw: string, preserveLines = false): string {
+  const credentialMask = '[credential redacted]';
+  return raw
+    .replace(/(bearer\s+)[\w.+/=-]+/gi, '$1[redacted]')
+    .replace(/\b(?:sk-|rt-|eyJ)[\w.-]{8,}/g, '[redacted]')
+    .replace(
+      /(?:["']|\b)[\w-]*(?:token|secret|password|api[_-]?key)[\w-]*["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gis,
+      (value) => (preserveLines ? value.replace(/[^\r\n]+/g, credentialMask) : credentialMask),
+    );
+}
+
 /**
  * Masks credentials and replaces workspace and other absolute paths, in that order. A path inside
  * a workspace keeps its relative part (`[workspace]/src/a.ts`).
@@ -19,14 +30,7 @@ export function redactCredentialsAndPaths(
 ): string {
   let text = raw;
   for (const root of workspaceRoots) if (root) text = text.split(root).join('[workspace]');
-  const credentialMask = '[credential redacted]';
-  text = text
-    .replace(/(bearer\s+)[\w.+/=-]+/gi, '$1[redacted]')
-    .replace(/\b(?:sk-|rt-|eyJ)[\w.-]{8,}/g, '[redacted]')
-    .replace(
-      /(?:["']|\b)[\w-]*(?:token|secret|password|api[_-]?key)[\w-]*["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gis,
-      (value) => (preserveLines ? value.replace(/[^\r\n]+/g, credentialMask) : credentialMask),
-    );
+  text = redactCredentials(text, preserveLines);
   if (additionalPathPattern) text = text.replace(additionalPathPattern, '[path]');
   return text.replace(
     /(?:[A-Za-z]:\\|(?<![:/\w\]])\/)(?:[^\s:<>"'|]+[\\/])*[^\s:<>"'|]*/g,

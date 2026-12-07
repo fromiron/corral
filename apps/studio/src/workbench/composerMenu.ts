@@ -1,4 +1,4 @@
-import type { RunReference } from '@corral/contracts';
+import type { ContextPinRequest, RunReference } from '@corral/contracts';
 
 // what the composer's `/` and `@` menus read from the text, and what they put back.
 // The text keeps a readable token for each reference; the structured reference travels with
@@ -20,13 +20,23 @@ export interface MentionItem {
 
 export type MentionSource = 'files' | 'results' | 'roles';
 
+export interface PinItem {
+  id: string;
+  kind: 'thread' | 'pull_request';
+  label: string;
+  detail?: string;
+  token: string;
+  request: ContextPinRequest;
+}
+
 export interface MentionSearch {
   items: MentionItem[];
   unread: MentionSource[];
+  pins?: PinItem[];
 }
 
 export interface Trigger {
-  kind: 'slash' | 'mention';
+  kind: 'slash' | 'mention' | 'pull_request';
   query: string;
   start: number;
   end: number;
@@ -42,7 +52,32 @@ export function triggerAt(text: string, caret: number): Trigger | null {
     const start = mention.index + (mention[1]?.length ?? 0);
     return { kind: 'mention', query: (mention[2] ?? '').replace(/^"/, ''), start, end: caret };
   }
+  const pullRequest = /(^|\s)#([1-9]\d{0,8})$/.exec(before);
+  if (pullRequest) {
+    const start = pullRequest.index + (pullRequest[1]?.length ?? 0);
+    return { kind: 'pull_request', query: pullRequest[2] ?? '', start, end: caret };
+  }
   return null;
+}
+
+export function threadPin(session: { sessionId: string; title: string }): PinItem {
+  return {
+    id: `thread:${session.sessionId}`,
+    kind: 'thread',
+    label: session.title,
+    token: `@${quoted(session.title)}`,
+    request: { kind: 'thread', sessionId: session.sessionId },
+  };
+}
+
+export function pullRequestPin(number: number, label: string): PinItem {
+  return {
+    id: `pull_request:${number}`,
+    kind: 'pull_request',
+    label,
+    token: `#${number}`,
+    request: { kind: 'pull_request', number },
+  };
 }
 
 export function valueCommand<

@@ -1,9 +1,11 @@
+import { ApiError } from '@corral/client';
 import {
   type AutoModelChoice,
   IMAGE_MAX_COUNT,
   TERMINAL_RUN_STATUSES,
   TEXT_ATTACHMENT_MAX_BYTES,
   TEXT_ATTACHMENT_MAX_COUNT,
+  type TextAttachment,
   textAttachmentKey,
 } from '@corral/contracts';
 import {
@@ -15,6 +17,7 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { useCancelConfirmation } from '@corral/react';
+import { Archive, CircleHelp } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import {
   type ClipboardEvent,
@@ -26,7 +29,11 @@ import {
   useState,
 } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
-import { useRegisterCommands, useRegisteredCommands } from '../../commandRegistry.ts';
+import {
+  type AppCommand,
+  useRegisterCommands,
+  useRegisteredCommands,
+} from '../../commandRegistry.ts';
 import { useRemembered } from '../../pages/Workbench.tsx';
 import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
@@ -36,10 +43,11 @@ import { usePublishComposerAnnotate } from '../browser/annotate.tsx';
 import { noteNumber } from '../browser/noteChips.ts';
 import { ComposerSurface } from '../ComposerSurface.tsx';
 import type { SendChoice, SendKeyRole } from '../composerIntent.ts';
-import { removeMention, selectMention, valueCommand } from '../composerMenu.ts';
+import { type PinItem, removeMention, selectMention, valueCommand } from '../composerMenu.ts';
 import type { FileReference } from '../FilePanel.tsx';
 import { StopCommandContext } from '../panel/runHeadControls.ts';
 import { usePreferences } from '../preferences.ts';
+import { stashPrompt, takeStashed, withRestored } from '../promptStash.ts';
 import { clearSentComposerDraft, readComposerDraft } from '../sessionDraft.ts';
 import { useMentionSearch } from '../useMentionSearch.ts';
 import { useModelProfiles, useTeamRoles } from '../useModels.ts';
@@ -49,6 +57,7 @@ import { ComposerActivity } from './ComposerActivity.tsx';
 import { ComposerQueue } from './ComposerQueue.tsx';
 import { ComposerHeader, ComposerStatus, PreRun } from './ComposerStatus.tsx';
 import { AdvisorControl, openAdvisorControl } from './composer/AdvisorControl.tsx';
+import { AsideCard, useAside } from './composer/AsideCard.tsx';
 import { AdmissionFailed, useWorktreeAdmission } from './composer/admission.tsx';
 import { composerAvailability, requestTextLimit } from './composer/availability.ts';
 import { CompareLaunch } from './composer/CompareLaunch.tsx';
@@ -83,6 +92,7 @@ import { useComposerKeys } from './composer/keys.ts';
 import { type MeetingComposerProps, MeetingSend } from './composer/meeting.tsx';
 import { useNoteCollector } from './composer/noteCollect.ts';
 import { useNoteSender } from './composer/noteSend.ts';
+import { PromptStash } from './composer/PromptStash.tsx';
 import { useQueuedRequests } from './composer/queue.ts';
 import { menuSends, noTargetReason, SendMenu, TargetChip } from './composer/SendControls.tsx';
 import {
@@ -277,6 +287,7 @@ function SessionComposer({
     sessionId: session.sessionId,
     runs,
     team,
+    pins: mode === 'server',
   });
   const pending = useRef(pendingSessionCommands.get(session.sessionId) ?? null);
   const sending = useRef(false);
@@ -636,6 +647,95 @@ function SessionComposer({
     }
   };
 
+  const addAttachment = (attachment: TextAttachment) => {
+    if (attachments.length >= TEXT_ATTACHMENT_MAX_COUNT) return false;
+    const key = textAttachmentKey(attachment);
+    setAttachments((items) =>
+      items.some((item) => textAttachmentKey(item) === key) ||
+      items.length >= TEXT_ATTACHMENT_MAX_COUNT
+        ? items
+        : [...items, attachment],
+    );
+    return true;
+  };
+  const pinContext = async (item: PinItem) => {
+    const api = services.workspaces;
+    if (!api) return;
+    setNotice(null);
+    if (attachments.length >= TEXT_ATTACHMENT_MAX_COUNT) return setNotice(tc('pin.full'));
+    try {
+      const { attachment } = await api.pinContext(session.sessionId, item.request);
+      if (mounted.current && !addAttachment(attachment)) setNotice(tc('pin.full'));
+    } catch (failure) {
+      if (!mounted.current) return;
+      const code = failure instanceof ApiError ? failure.code : null;
+      setNotice(
+        tc(
+          code === 'CAPABILITY_DENIED'
+            ? 'pin.denied'
+            : code === 'TARGET_NOT_FOUND'
+              ? 'pin.missing'
+              : 'pin.failed',
+        ),
+      );
+    }
+  };
+  const stashNow = (value?: string) => {
+    const result = stashPrompt(session.sessionId, value ?? text, {
+      id: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+    });
+    if (!result.ok) return setNotice(tc(`stash.${result.reason}`));
+    write('');
+    setNotice(attachments.length || images.length ? tc('stash.keptAttachments') : null);
+    input.current?.focus();
+  };
+  const restoreStashed = (id: string) => {
+    const entry = takeStashed(session.sessionId, id);
+    if (!entry) return;
+    write(withRestored(text, entry.text));
+    input.current?.focus();
+  };
+  const aside = useAside({
+    sessionId: session.sessionId,
+    modelProfile: autoChoice.modelProfile,
+    mode: runMode,
+    basis: () => {
+      const endedRuns = runs.filter((run) => TERMINAL_RUN_STATUSES.has(run.status));
+      const last = endedRuns.at(-1);
+      return {
+        turns: endedRuns.length,
+        throughRun: last ? runs.findIndex((run) => run.runId === last.runId) + 1 : null,
+      };
+    },
+  });
+  const contextCommands: AppCommand[] = [
+    {
+      id: 'composer:aside',
+      title: tc('aside.command'),
+      group: tc('groupRequest'),
+      slash: 'aside',
+      icon: CircleHelp,
+      keywords: ['aside', 'btw', '곁질문', '질문'],
+      takesValue: true,
+      disabled: !aside.available,
+      hint: tc('aside.unavailable'),
+      run: (value) => aside.open(value),
+    },
+    {
+      id: 'composer:stash',
+      title: tc('stash.command'),
+      group: tc('groupRequest'),
+      slash: 'stash',
+      icon: Archive,
+      keywords: ['stash', '보관'],
+      takesValue: true,
+      disabled: !text.trim() || busy,
+      hint: tc('stash.empty'),
+      run: (value) => stashNow(value),
+    },
+  ];
+  useRegisterCommands('composer-context', contextCommands);
   useRegisterCommands(
     'composer',
     composerCommands({
@@ -742,6 +842,7 @@ function SessionComposer({
           );
           return selected;
         },
+        ...(mode === 'server' ? { onPin: (item: PinItem) => void pinContext(item) } : {}),
       }}
       notices={
         <>
@@ -791,19 +892,30 @@ function SessionComposer({
         </>
       }
       attach={
-        <AttachMenu
-          onAddReference={() => insertMentionTrigger(input.current, text, write)}
-          serverMode={mode === 'server'}
-          imagesDisabled={attachBusy || images.length >= IMAGE_MAX_COUNT}
-          textDisabled={attachBusy || !textAttachable}
-          onAttachImages={() => imageFiles.current?.click()}
-          onAttachText={() => textFiles.current?.click()}
-          onPasteInline={() => {
-            setPasteStatus('inline');
-            backToInput();
-          }}
-          onAttachMaterials={() => setMaterialsOpen(true)}
-        />
+        <>
+          <AttachMenu
+            onAddReference={() => insertMentionTrigger(input.current, text, write)}
+            onStash={() => stashNow()}
+            stashDisabled={busy || !text.trim()}
+            serverMode={mode === 'server'}
+            imagesDisabled={attachBusy || images.length >= IMAGE_MAX_COUNT}
+            textDisabled={attachBusy || !textAttachable}
+            onAttachImages={() => imageFiles.current?.click()}
+            onAttachText={() => textFiles.current?.click()}
+            onPasteInline={() => {
+              setPasteStatus('inline');
+              backToInput();
+            }}
+            onAttachMaterials={() => setMaterialsOpen(true)}
+          />
+          <PromptStash
+            sessionId={session.sessionId}
+            canStash={Boolean(text.trim())}
+            disabled={busy}
+            onStash={() => stashNow()}
+            onRestore={(entry) => restoreStashed(entry.id)}
+          />
+        </>
       }
       beforeTarget={
         <WorkFolderEntry
@@ -911,6 +1023,12 @@ function SessionComposer({
       }
       above={
         <>
+          <AsideCard
+            aside={aside}
+            modelLabel={autoProfile?.label ?? autoChoice.modelProfile}
+            inputRef={input}
+            onCite={addAttachment}
+          />
           {/* The next request's own notes, only while there are any: the pre-run auto choice, the
             result a question is about, what this send does not carry. */}
           <div

@@ -13,6 +13,7 @@ import { Link } from '@tanstack/react-router';
 import { type ComponentProps, type ReactNode, useId, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import type { SessionSearch } from '../panels/routes.ts';
+import { AttachedReferences } from './AttachedReferences.tsx';
 import { formatCount } from './numbers.ts';
 import { RunStatusAnnouncement } from './RunStatusAnnouncement.tsx';
 import { actionCopy } from './selectors.ts';
@@ -242,6 +243,7 @@ export function ContextDetail({ model }: { model: ChatWidgetModel }) {
           </li>
         ) : null}
       </ul>
+      {model.attached?.length ? <AttachedReferences items={model.attached} /> : null}
       {model.simulated ||
       context.awaitingRefresh ||
       measurementNote ||

@@ -5,10 +5,12 @@ import {
   mentionToken,
   menuPlacement,
   pickedReferences,
+  pullRequestPin,
   removeMention,
   replaceTrigger,
   restoredMentions,
   selectMention,
+  threadPin,
   triggerAt,
   valueCommand,
 } from './composerMenu.ts';
@@ -167,6 +169,32 @@ describe('composer triggers', () => {
     expect(triggerAt('@', 1)).toEqual({ kind: 'mention', query: '', start: 0, end: 1 });
     expect(triggerAt('mail a@b.c', 10)).toBeNull();
     expect(triggerAt('@a done', 7)).toBeNull();
+  });
+
+  it('offers a pull request pin only for `#` and a number after a space or at the start', () => {
+    expect(triggerAt('see #12', 7)).toEqual({
+      kind: 'pull_request',
+      query: '12',
+      start: 4,
+      end: 7,
+    });
+    expect(triggerAt('#3', 2)).toEqual({ kind: 'pull_request', query: '3', start: 0, end: 2 });
+    for (const [text, caret] of [
+      ['#', 1],
+      ['#0', 2],
+      ['#12a', 4],
+      ['issue#12', 8],
+      ['#12 done', 8],
+    ] as const)
+      expect(triggerAt(text, caret), text).toBeNull();
+    expect(pullRequestPin(12, 'PR #12')).toMatchObject({
+      token: '#12',
+      request: { kind: 'pull_request', number: 12 },
+    });
+    expect(threadPin({ sessionId: 'session-b', title: 'Release notes' })).toMatchObject({
+      token: '@"Release notes"',
+      request: { kind: 'thread', sessionId: 'session-b' },
+    });
   });
 
   it('replaces the trigger with the chosen token and a space', () => {

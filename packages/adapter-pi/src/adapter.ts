@@ -600,6 +600,7 @@ class WorkerExecution {
               payloadHash: frame.payloadHash,
               payloadBytes: frame.payloadBytes,
               ...(frame.skills ? { skills: frame.skills } : {}),
+              ...(frame.attachments ? { attachments: frame.attachments } : {}),
               ...(frame.reasoning ? { reasoning: frame.reasoning } : {}),
               ...(frame.contextUsage ? { contextUsage: frame.contextUsage } : {}),
             });

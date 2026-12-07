@@ -37,6 +37,7 @@ type Preview = {
   replace: boolean;
 };
 export function SourceAttachments(props: {
+  sessionId?: string;
   value: TextAttachment[];
   disabled?: boolean;
   onChange(value: TextAttachment[]): void;
@@ -77,7 +78,7 @@ export function SourceAttachments(props: {
       if (!isCurrent()) return;
       state = read.state;
       if (source?.kind === 'code' && state === 'current' && navigation) {
-        const loaded = await recaptureAttachmentSource(services, item);
+        const loaded = await recaptureAttachmentSource(services, item, props.sessionId);
         if (!isCurrent()) return;
         if (
           loaded?.provenance?.kind === 'code' &&
@@ -99,7 +100,7 @@ export function SourceAttachments(props: {
   const replace = async (item: TextAttachment): Promise<TextAttachment | null> => {
     if (current.current.props.disabled) return null;
     if (item.provenance?.kind === 'preview') throw new Error(t('previewRecapture'));
-    const candidate = await recaptureAttachmentSource(services, item);
+    const candidate = await recaptureAttachmentSource(services, item, props.sessionId);
     if (!isCurrent() || current.current.props.disabled) return null;
     if (!candidate) throw new Error(t('replacementFailed'));
     resolve.current?.(null);

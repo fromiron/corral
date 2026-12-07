@@ -133,6 +133,8 @@ export function createDemoWorkspaces(
     listFiles: (scope, path) => as(call('listFiles', scope, path)),
     searchFiles: (scope, query, limit) => as(call('searchFiles', scope, query, limit)),
     searchContents: noDocuments,
+    searchComparison: noGit,
+    pinContext: noGit,
     readFile: (scope, path) => as(call('readFile', scope, path)),
     gitStatus: noGit,
     gitDiff: noGit,

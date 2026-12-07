@@ -49,6 +49,7 @@ import {
   type ToolDefinition,
   type WriteToolInput,
 } from '@earendil-works/pi-coding-agent';
+import { attachmentEvidence } from './attachment-evidence.ts';
 import type { Channel } from './channel.ts';
 import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import { extensionUi } from './extension-ui.ts';
@@ -626,6 +627,13 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                   modelCallId,
                   payloadHash: createHash('sha256').update(serialized).digest('hex'),
                   payloadBytes: Buffer.byteLength(serialized),
+                  attachments: attachmentEvidence(
+                    [
+                      ...start.inputs.map((input) => input.text),
+                      ...[...directives.values()].map((directive) => directive.text),
+                    ],
+                    serialized,
+                  ),
                   skills: [...skillBodies.values()]
                     .filter((skill) => serialized.includes(JSON.stringify(skill.text).slice(1, -1)))
                     .map((skill) => ({

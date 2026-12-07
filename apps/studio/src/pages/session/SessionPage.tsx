@@ -1453,6 +1453,7 @@ function WorkSessionPage() {
               presentationRunId={presentationRunId}
               live={Boolean(liveRunId)}
               runIds={sessionRunIds}
+              entries={session.entries}
             >
               <PendingTrayContext.Provider value={trayContext}>
                 <StopCommandContext.Provider value={routeStop}>

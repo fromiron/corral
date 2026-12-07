@@ -15,8 +15,10 @@ import {
   CommandError,
   CompareLaunchRequest,
   type CompareLaunchSide,
+  ComparisonSearch,
   ContentHash,
   ContentSearch,
+  ContextPinRequest,
   ConversationSource,
   CorralDefinitionDraft,
   CreateRunRequest,
@@ -71,6 +73,7 @@ import {
   WorkspaceTarget,
 } from '@corral/contracts';
 import {
+  asideDefinition,
   autoDefinition,
   Coordinator,
   CorralCreateId,
@@ -135,6 +138,7 @@ import {
   type ExternalWriteCheck,
 } from './acp-registry/service.ts';
 import { clientErrorHandler } from './client-errors.ts';
+import { pinContext } from './context-pins.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
 import { gitText } from './files/git.ts';
@@ -203,7 +207,7 @@ import {
   Sessions,
 } from './security.ts';
 import { prepareBranchSession } from './session-branches.ts';
-import { createSessionQueue } from './session-queue.ts';
+import { conversationRun, createSessionQueue } from './session-queue.ts';
 import { SessionSearch } from './session-search.ts';
 import { SessionTriage } from './session-triage.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
@@ -456,6 +460,7 @@ const ExplainRequest = z.strictObject({
   modelProfile: Identifier,
   mode: z.enum(['mock', 'live']),
   startFrom: StartFrom.optional(),
+  aside: z.literal(true).optional(),
 });
 // a request in an auto session; the runtime chooses the template and builds the team.
 // A queued entry saves the same choices as its start snapshot (SessionEntryStart).
@@ -2129,6 +2134,8 @@ async function createCorralServer(
   app.post('/api/v1/runs/explain', async (request, reply) => {
     const body = parse(ExplainRequest, request, reply);
     if (!body) return reply;
+    if (body.aside && body.startFrom)
+      return fail(reply, 'SCHEMA_INVALID', 'a side question reads the conversation, not a result');
     if (body.commandId.startsWith('meeting_'))
       return fail(
         reply,
@@ -2145,6 +2152,20 @@ async function createCorralServer(
           'CAPABILITY_DENIED',
           'A meeting starts answers through its rounds only.',
         );
+    }
+    if (body.aside) {
+      const throughRunId = conversationRun(coordinator.listRuns(), body.sessionId);
+      const asked = coordinator.startRun({
+        schemaVersion: SCHEMA_VERSION,
+        commandId: body.commandId,
+        definition: asideDefinition(body),
+        mode: body.mode,
+        sessionId: body.sessionId,
+        aside: true,
+        ...(throughRunId ? { conversation: { throughRunId } } : {}),
+      });
+      const code = asked.receipt.error ? STATUS[asked.receipt.error.code] : resend ? 200 : 201;
+      return reply.code(code).send(asked);
     }
     const explainTree = resend ? null : await files.currentTree(body.sessionId);
     const result = coordinator.startRun({
@@ -3193,6 +3214,34 @@ async function createCorralServer(
       }
     },
   );
+  app.post<SessionParams>('/api/v1/sessions/:sessionId/context-pin', async (request, reply) => {
+    const input = parse(ContextPinRequest, request, reply);
+    if (!input) return reply;
+    const pinned = await pinContext(
+      {
+        session: (id) => corrals.getSession(id),
+        runs: () => coordinator.listRuns(),
+        turn: (runId) => coordinator.getConversationTurn(runId),
+        folders: async (id, projectId) => {
+          const copy = files.copyOf(id);
+          const bound = db
+            .prepare('SELECT root_path FROM workspace_bindings WHERE project_id=?')
+            .get(projectId) as { root_path: string } | undefined;
+          return {
+            repository: copy?.worktree ?? bound?.root_path ?? null,
+            roots: [copy?.worktree, copy?.root, bound?.root_path].filter((root): root is string =>
+              Boolean(root),
+            ),
+          };
+        },
+        gh,
+        now,
+      },
+      request.params.sessionId,
+      input,
+    );
+    return pinned.ok ? { attachment: pinned.attachment } : fail(reply, pinned.code, pinned.message);
+  });
   app.get<SessionParams>(
     '/api/v1/sessions/:sessionId/worktree/document',
     async (request, reply) => {
@@ -3383,6 +3432,23 @@ async function createCorralServer(
       );
     } catch (error) {
       return workspaceFail(reply, error);
+    }
+  });
+  app.post<SessionParams>('/api/v1/sessions/:sessionId/review/search', async (request, reply) => {
+    const input = parse(ComparisonSearch, request, reply);
+    if (!input) return reply;
+    const dropped = new AbortController();
+    const onClose = () => {
+      if (!reply.raw.writableEnded) dropped.abort();
+    };
+    reply.raw.once('close', onClose);
+    if (reply.raw.destroyed || request.raw.aborted) dropped.abort();
+    try {
+      return await files.searchComparison(request.params.sessionId, input, dropped.signal);
+    } catch (error) {
+      return workspaceFail(reply, error);
+    } finally {
+      reply.raw.off('close', onClose);
     }
   });
   app.post<SessionParams>('/api/v1/sessions/:sessionId/reviewed', async (request, reply) => {

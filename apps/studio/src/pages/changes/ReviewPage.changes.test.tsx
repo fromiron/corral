@@ -1012,7 +1012,7 @@ it('moves between files with the list and the brace keys, stopping at the ends',
   await press('}', document.activeElement as Element);
   expect(view.searches).toHaveLength(count);
   // A text field keeps its keys.
-  const filter = view.container.querySelector('input[type="search"]');
+  const filter = view.container.querySelector('input[aria-label="Files.filterSearch"]');
   if (!filter) throw new Error('Missing file filter');
   await press('{', filter);
   expect(view.searches).toHaveLength(count);
@@ -1190,7 +1190,9 @@ it('a file in more than one group shows no status or line counts on its rows; on
   );
   expect(single?.querySelector('[title="Files.status.added"]')?.textContent).toBe('A');
   // Counted from the answer, not from the groups left on screen by a filter.
-  const filter = view.container.querySelector<HTMLInputElement>('input[type="search"]');
+  const filter = view.container.querySelector<HTMLInputElement>(
+    'input[aria-label="Files.filterSearch"]',
+  );
   if (!filter) throw new Error('Missing file filter');
   await act(async () => setValue(filter, 'b.ts'));
   expect(rowsOf(view.container, 'b.ts').map(rowName)).toEqual([
@@ -1255,7 +1257,9 @@ it('keeps a list whose files all changed during one run flat', async () => {
 
 it('filters rows inside the groups and hides a group left without rows', async () => {
   const view = await mount({ search: { scope: 'session' }, ...twoRuns });
-  const filter = view.container.querySelector<HTMLInputElement>('input[type="search"]');
+  const filter = view.container.querySelector<HTMLInputElement>(
+    'input[aria-label="Files.filterSearch"]',
+  );
   if (!filter) throw new Error('Missing file filter');
   await act(async () => setValue(filter, 'b.ts'));
   expect(groupsShown(view.container).map(([, rows]) => rows)).toEqual([['b.ts'], ['b.ts']]);

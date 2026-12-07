@@ -8,6 +8,7 @@ import {
 } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import {
+  asideDefinition,
   Coordinator,
   exportRunArchive,
   InMemoryRunStore,
@@ -446,5 +447,69 @@ describe('session conversation continuity', () => {
     const tampered = JSON.parse(JSON.stringify(archive)) as typeof archive;
     tampered.conversationTurn!.request = 'changed';
     expect(() => openRunArchive(tampered)).toThrow(/conversation/);
+  });
+});
+
+describe('side question (features/transparent-context.md 곁질문)', () => {
+  const ask = (s: Setup, commandId: string, question: string, extra: Record<string, unknown>) =>
+    s.coordinator.startRun({
+      schemaVersion: '0.1',
+      commandId,
+      definition: asideDefinition({ sessionId: SESSION, question, modelProfile: 'mock-default' }),
+      mode: 'mock',
+      sessionId: SESSION,
+      ...extra,
+    } as Parameters<Coordinator['startRun']>[0]);
+
+  it('reads the ended turns, and stays out of run lists and the turns a follow-up carries', async () => {
+    const s = setup();
+    const first = await turn(s, 'cmd_first', '첫 요청');
+    const aside = ask(s, 'cmd_aside', '무슨 뜻인가요?', {
+      aside: true,
+      conversation: { throughRunId: first.runId },
+    });
+    expect(aside.receipt.error).toBeUndefined();
+    const asideRunId = aside.runId ?? '';
+    const answered = await waitForProjection(s.transport, asideRunId, (p) => ended(p.status));
+    expect(answered.status).toBe('succeeded');
+    const [asked] = startOf(s, asideRunId);
+    expect(briefOf(asked)).toBe('무슨 뜻인가요?');
+    expect(asked?.conversation?.turns.map((t) => t.request)).toEqual(['첫 요청']);
+
+    expect(s.coordinator.listRuns().map((run) => run.runId)).toEqual([first.runId]);
+    const follow = await turn(s, 'cmd_follow', '다음', {
+      conversation: { throughRunId: first.runId },
+    });
+    expect(startOf(s, follow.runId)[0]?.conversation?.turns.map((t) => t.request)).toEqual([
+      '첫 요청',
+    ]);
+    const throughAside = begin(s, 'cmd_through_aside', '곁질문까지', {
+      conversation: { throughRunId: asideRunId },
+    });
+    expect(throughAside.receipt.error?.code).toBe('TARGET_NOT_FOUND');
+  });
+
+  it('leaves the results of the conversation it answers about readable', async () => {
+    const s = setup();
+    const first = await turn(s, 'cmd_kept', '결과를 남겨요');
+    const output = first.projection?.output?.artifactVersionIds[0] ?? '';
+    expect(s.coordinator.getArtifactText(first.runId, output)).toBe('Answer to: 결과를 남겨요');
+    const aside = ask(s, 'cmd_aside_kept', '요약해 주세요', {
+      aside: true,
+      conversation: { throughRunId: first.runId },
+    });
+    await waitForProjection(s.transport, aside.runId ?? '', (p) => ended(p.status));
+    expect(s.coordinator.getArtifactText(first.runId, output)).toBe('Answer to: 결과를 남겨요');
+    expect(s.coordinator.getConversationTurn(aside.runId ?? '')?.answer).toBe(
+      'Answer to: 요약해 주세요',
+    );
+  });
+
+  it('starts only as an explicit aside, and an aside only with its own definition', () => {
+    const s = setup();
+    expect(ask(s, 'cmd_unflagged', '질문', {}).receipt.error?.code).toBe('CAPABILITY_DENIED');
+    expect(begin(s, 'cmd_flagged', '평범한 요청', { aside: true }).receipt.error?.code).toBe(
+      'CAPABILITY_DENIED',
+    );
   });
 });

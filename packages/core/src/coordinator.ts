@@ -207,6 +207,7 @@ import {
   SequentialPlanRunner,
   type StepOutcome,
 } from './runner.ts';
+import { isAsideRun } from './session-runs.ts';
 import {
   InMemoryRunStore,
   type RunSnapshot,
@@ -1076,7 +1077,10 @@ export class Coordinator {
     if (!shared) {
       const running = this.store
         .listRuns()
-        .find((run) => affected(run.sessionId) && !TERMINAL_RUN_STATUSES.has(run.status));
+        .find(
+          (run) =>
+            !isAsideRun(run) && affected(run.sessionId) && !TERMINAL_RUN_STATUSES.has(run.status),
+        );
       if (running) throw refuse(runHolder(running.runId, running.sessionId));
     }
     if (key === null) this.restoringFiles = true;
@@ -1909,6 +1913,14 @@ export class Coordinator {
       });
     const resolved = this.resolveDefinition(request);
     if ('error' in resolved) return refuse(resolved.error);
+    const aside = 'aside' in request && request.aside === true;
+    if (
+      aside !== isAsideRun({ corralId: String((resolved.definition as CorralDefinition).id ?? '') })
+    )
+      return refuse({
+        code: 'CAPABILITY_DENIED',
+        message: 'a side question starts only through its own route',
+      });
     if (withFiles && !bound)
       return refuse({
         code: 'CAPABILITY_DENIED',
@@ -2474,7 +2486,7 @@ export class Coordinator {
         trustedCheckFingerprints = trustedCheckFingerprints.filter((fingerprint) =>
           policySource.snapshot.trustedCheckFingerprints?.includes(fingerprint),
         );
-      this.files?.acquireRun?.(runId, request.sessionId, writesFiles);
+      this.files?.acquireRun?.(runId, aside ? undefined : request.sessionId, writesFiles);
     } catch (error) {
       return refuse(
         error instanceof ToolRefusal
@@ -3005,7 +3017,7 @@ export class Coordinator {
     };
     const order = this.store
       .listRuns()
-      .filter((summary) => summary.sessionId === sessionId)
+      .filter((summary) => summary.sessionId === sessionId && !isAsideRun(summary))
       .map((summary) => summary.runId)
       .reverse();
     const began = read(order[0] ?? '')?.snapshot.conversation;
@@ -3050,7 +3062,11 @@ export class Coordinator {
         : null;
     };
     const through = read(throughRunId);
-    if (!through || (through.sessionId ?? null) !== sessionId)
+    if (
+      !through ||
+      (through.sessionId ?? null) !== sessionId ||
+      isAsideRun({ corralId: through.snapshot.definition.id })
+    )
       return notFound(`session ${sessionId} has no run ${throughRunId}`);
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
@@ -4902,7 +4918,7 @@ export class Coordinator {
   // ── queries ───────────────────────────────────────────────────────────────
 
   listRuns(): RunSummary[] {
-    return this.store.listRuns();
+    return this.store.listRuns().filter((run) => !isAsideRun(run));
   }
 
   /** Recent finished live runs of one saved revision, step by step. */
@@ -5197,9 +5213,10 @@ export class Coordinator {
             : this.primaryConversationTurn(run),
         );
     const changes: { runId: string; events: RunEvent[]; projection: RunProjection }[] = [];
+    const ordinary = summaries.filter((summary) => !isAsideRun(summary));
     for (const run of candidates) {
       const latest = run.sessionId
-        ? summaries.find((summary) => {
+        ? ordinary.find((summary) => {
             if (summary.sessionId !== run.sessionId || summary.status !== 'succeeded') return false;
             const candidate = this.store.getRun(summary.runId);
             return (
@@ -5211,13 +5228,15 @@ export class Coordinator {
       const branched = this.store.hasForkBranch?.(run.runId) === true;
       const superseded = !branched && !!latest && latest.runId !== run.runId;
       // Step results stay so the run can be forked, until a later run of its session succeeds.
-      const later = summaries.slice(
-        0,
-        Math.max(
-          summaries.findIndex((summary) => summary.runId === run.runId),
+      const later = summaries
+        .slice(
           0,
-        ),
-      );
+          Math.max(
+            summaries.findIndex((summary) => summary.runId === run.runId),
+            0,
+          ),
+        )
+        .filter((summary) => !isAsideRun(summary));
       const stepsSuperseded =
         !branched &&
         (!!run.snapshot.meeting ||

@@ -6,10 +6,14 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ContextAttachments, type ContextSourceStatus } from './ContextAttachments.tsx';
 
-vi.mock('use-intl', () => ({
-  useTranslations: () => (key: string, values?: { name?: string }) =>
-    values?.name ? `${key}:${values.name}` : key,
-}));
+vi.mock('use-intl', async (original) => {
+  const actual = await original<typeof import('use-intl')>();
+  return {
+    useTranslations: () => (key: string, values?: { name?: string }) =>
+      values?.name ? `${key}:${values.name}` : key,
+    useFormatter: () => actual.createFormatter({ locale: 'en', timeZone: 'UTC' }),
+  };
+});
 const capture = (name: string, text: string) =>
   createTextAttachment(name, 'text/plain', text, {
     kind: 'check',

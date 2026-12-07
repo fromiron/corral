@@ -2796,6 +2796,15 @@
       "expandUp": "Expand lines above",
       "expandDown": "Expand lines below",
       "expandBoth": "Expand unmodified lines"
+    },
+    "search": {
+      "title": "Search changed files",
+      "placeholder": "Search changes",
+      "searching": "Searching…",
+      "failed": "Search failed: {message}",
+      "summary": "{matches, plural, one {# match} other {# matches}} · {searched}/{total} files",
+      "truncated": "Results were cut off",
+      "open": "Open {path}, {side} line {line}"
     }
   },
   "Workbench": {
@@ -3012,7 +3021,9 @@
       "folder": "Folders",
       "result": "Results",
       "run": "Runs",
-      "role": "Roles"
+      "role": "Roles",
+      "thread": "Conversations",
+      "pull_request": "Pull requests"
     },
     "fromRun": "from run-{number}",
     "placeholder": "Ask anything… / for commands, @ to reference",
@@ -3202,6 +3213,36 @@
       "full": "All five text attachment slots are in use. Remove an attachment or paste inline.",
       "busy": "Wait for the current attachment or send to finish, then paste again.",
       "invalid": "This paste contains characters that cannot be saved as a text attachment."
+    },
+    "pullRequestPin": "Pull request #{number}",
+    "pinDetail": {
+      "thread": "Pinned snapshot",
+      "pull_request": "Read once from GitHub"
+    },
+    "pin": {
+      "full": "All five text attachment slots are in use. Remove an attachment to pin this.",
+      "denied": "This cannot be pinned. Pin another conversation in this project, or a pull request of a GitHub repository with gh signed in.",
+      "missing": "The conversation or pull request was not found.",
+      "failed": "Could not pin this. Try again."
+    },
+    "stash": {
+      "open": "Stashed prompts: {count}",
+      "title": "Stashed prompts",
+      "save": "Stash current text",
+      "restore": "Restore",
+      "restoreOne": "Restore “{text}”",
+      "delete": "Delete",
+      "deleteOne": "Delete “{text}”",
+      "command": "Stash prompt",
+      "empty": "There is no text to stash.",
+      "full": "The stash holds 20 prompts. Restore or delete one first.",
+      "tooLarge": "This text is over the 32 KiB stash limit.",
+      "unavailable": "This browser could not keep the stash.",
+      "keptAttachments": "Stashed the text. Attachments and images stay in the input."
+    },
+    "aside": {
+      "command": "Ask aside",
+      "unavailable": "An aside needs a server connection."
     }
   },
   "Commands": {
@@ -4591,7 +4632,14 @@
     "actionCompletedWithFailures": "The run completed, but some tool steps failed. Review those steps before relying on the result.",
     "actionOpenFailure": "Review failed steps",
     "planMore": "{count, plural, one {# more} other {# more}}",
-    "questionTitle": "{count, plural, =1 {Question: {title}} other {Question: {title} · # waiting}}"
+    "questionTitle": "{count, plural, =1 {Question: {title}} other {Question: {title} · # waiting}}",
+    "attached": {
+      "title": "Attached references",
+      "plain": "Text attachment",
+      "injected": "Injected · {time}",
+      "not_found": "Offered · not found in the sent request",
+      "unconfirmed": "Offered · no sent request record"
+    }
   },
   "ModelImport": {
     "source": "Source",
@@ -5206,7 +5254,12 @@
       "files_changed": "the file has changed since",
       "config_changed": "the check's settings have changed since",
       "unknown": "not confirmed against the worktree"
-    }
+    },
+    "threadSource": "Conversation",
+    "pullRequestSource": "Pull request",
+    "threadTurns": "{count, plural, one {# turn} other {# turns}}",
+    "truncated": "truncated",
+    "pinned": "Pinned snapshot"
   },
   "Git": {
     "title": "Git",
@@ -7684,5 +7737,26 @@
       "retained_checkpoint": "{count, plural, one {# retained file checkpoint} other {# retained file checkpoints}}",
       "draft_comment": "{count, plural, one {# unsent review comment} other {# unsent review comments}}"
     }
+  },
+  "Aside": {
+    "title": "Aside",
+    "readOnly": "Read-only · does not change the conversation",
+    "close": "Close aside",
+    "question": "Question",
+    "placeholder": "Ask about this conversation",
+    "ask": "Ask",
+    "waiting": "Waiting for the answer…",
+    "stop": "Stop",
+    "retry": "Ask again",
+    "failed": {
+      "refused": "The aside did not start. Check the model settings.",
+      "ended": "The aside ended without an answer.",
+      "unavailable": "Could not send the aside. Try again."
+    },
+    "basis": "From {turns, plural, one {# turn} other {# turns}} · through run {run}",
+    "basisNone": "No ended turns yet",
+    "again": "New question",
+    "cite": "Cite to composer",
+    "citeFull": "All five text attachment slots are in use. Remove an attachment to cite."
   }
 }

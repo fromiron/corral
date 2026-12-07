@@ -2796,6 +2796,15 @@
       "expandUp": "위쪽 줄 펼치기",
       "expandDown": "아래쪽 줄 펼치기",
       "expandBoth": "변경 없는 줄 펼치기"
+    },
+    "search": {
+      "title": "바뀐 파일 내용 찾기",
+      "placeholder": "바뀐 내용 검색",
+      "searching": "찾는 중…",
+      "failed": "찾지 못했습니다: {message}",
+      "summary": "일치 {matches}개 · 파일 {searched}/{total}",
+      "truncated": "결과가 잘렸습니다",
+      "open": "{path}의 {side} {line}번째 줄 열기"
     }
   },
   "Workbench": {
@@ -3012,7 +3021,9 @@
       "folder": "폴더",
       "result": "결과",
       "run": "실행",
-      "role": "역할"
+      "role": "역할",
+      "thread": "대화",
+      "pull_request": "풀 리퀘스트"
     },
     "fromRun": "run-{number}의 결과",
     "placeholder": "메시지를 입력하세요… / 명령, @ 참조",
@@ -3202,6 +3213,36 @@
       "full": "텍스트 첨부가 5개 있습니다. 첨부를 지우거나 입력란에 직접 붙여 넣으세요.",
       "busy": "첨부 또는 전송이 끝난 뒤 다시 붙여 넣으세요.",
       "invalid": "붙여 넣으려는 글에 텍스트 파일로 저장할 수 없는 문자가 있습니다."
+    },
+    "pullRequestPin": "풀 리퀘스트 #{number}",
+    "pinDetail": {
+      "thread": "고정한 스냅샷",
+      "pull_request": "GitHub에서 한 번 읽음"
+    },
+    "pin": {
+      "full": "텍스트 첨부가 5개 있습니다. 첨부를 지운 뒤 고정하세요.",
+      "denied": "고정할 수 없습니다. 이 프로젝트의 다른 대화나, gh로 로그인한 GitHub 저장소의 PR만 고정합니다.",
+      "missing": "대화나 PR을 찾지 못했습니다.",
+      "failed": "고정하지 못했습니다. 다시 시도하세요."
+    },
+    "stash": {
+      "open": "보관한 글 {count}개",
+      "title": "보관함",
+      "save": "지금 글 보관",
+      "restore": "꺼내기",
+      "restoreOne": "“{text}” 꺼내기",
+      "delete": "삭제",
+      "deleteOne": "“{text}” 삭제",
+      "command": "글 보관",
+      "empty": "보관할 글이 없습니다.",
+      "full": "보관함에 글이 20개 있습니다. 하나를 꺼내거나 지운 뒤 보관하세요.",
+      "tooLarge": "보관할 글이 32 KiB를 넘습니다.",
+      "unavailable": "이 브라우저에 보관함을 저장하지 못했습니다.",
+      "keptAttachments": "글을 보관했습니다. 첨부와 이미지는 입력창에 남아 있습니다."
+    },
+    "aside": {
+      "command": "곁질문",
+      "unavailable": "곁질문은 서버에 연결했을 때 쓸 수 있습니다."
     }
   },
   "Commands": {
@@ -4591,7 +4632,14 @@
     "actionCompletedWithFailures": "실행은 완료됐지만 일부 도구 단계가 실패했습니다. 결과를 사용하기 전에 해당 단계를 확인하세요.",
     "actionOpenFailure": "실패한 단계 확인",
     "planMore": "{count}개 더",
-    "questionTitle": "{count, plural, =1 {질문: {title}} other {질문: {title} · 대기 #개}}"
+    "questionTitle": "{count, plural, =1 {질문: {title}} other {질문: {title} · 대기 #개}}",
+    "attached": {
+      "title": "첨부한 참조",
+      "plain": "텍스트 첨부",
+      "injected": "실림 · {time}",
+      "not_found": "제안함 · 보낸 요청에서 찾지 못함",
+      "unconfirmed": "제안함 · 보낸 요청 기록 없음"
+    }
   },
   "ModelImport": {
     "source": "가져올 도구",
@@ -5206,7 +5254,12 @@
       "files_changed": "현재 파일은 이후 변경됨",
       "config_changed": "검사 설정이 이후 바뀜",
       "unknown": "현재 워크트리와 대조하지 못함"
-    }
+    },
+    "threadSource": "대화",
+    "pullRequestSource": "풀 리퀘스트",
+    "threadTurns": "차례 {count}개",
+    "truncated": "잘림",
+    "pinned": "고정한 스냅샷"
   },
   "Git": {
     "title": "Git",
@@ -7684,5 +7737,26 @@
       "retained_checkpoint": "보존된 파일 체크포인트 {count}개",
       "draft_comment": "보내지 않은 검토 의견 {count}개"
     }
+  },
+  "Aside": {
+    "title": "곁질문",
+    "readOnly": "읽기 전용 · 대화에 기록되지 않습니다",
+    "close": "곁질문 닫기",
+    "question": "질문",
+    "placeholder": "이 대화에 대해 물어보세요",
+    "ask": "묻기",
+    "waiting": "답을 기다리는 중…",
+    "stop": "중지",
+    "retry": "다시 묻기",
+    "failed": {
+      "refused": "곁질문을 시작하지 못했습니다. 모델 설정을 확인하세요.",
+      "ended": "곁질문이 답 없이 끝났습니다.",
+      "unavailable": "곁질문을 보내지 못했습니다. 다시 시도하세요."
+    },
+    "basis": "차례 {turns}개 · 실행 {run}까지",
+    "basisNone": "끝난 차례 없음",
+    "again": "새 질문",
+    "cite": "입력창에 인용",
+    "citeFull": "텍스트 첨부가 5개 있습니다. 첨부를 지운 뒤 인용하세요."
   }
 }

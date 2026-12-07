@@ -35,6 +35,7 @@ import {
   type ReactNode,
   type RefObject,
   Suspense,
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -88,6 +89,7 @@ export function FileDiff({
   navigation,
   fill = false,
   pathMark,
+  jump,
 }: {
   path: string;
   pathMark?: ReactNode;
@@ -102,6 +104,7 @@ export function FileDiff({
   onComposing?: ((open: boolean) => void) | undefined;
   navigation?: RefObject<HunkNavigation | null> | undefined;
   fill?: boolean;
+  jump?: { line: number; side: 'base' | 'head'; at: number } | undefined;
 }) {
   const t = useTranslations('Files');
   const tr = useTranslations('Review');
@@ -111,6 +114,14 @@ export function FileDiff({
   const [error, setError] = useState<string | null>(null);
   const [pick, setPick] = useState<LinePick | null>(null);
   const viewer = useRef<DiffHandle | null>(null);
+  const jumpedAt = jump?.at;
+  const bringIntoView = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node && jumpedAt !== undefined)
+        node.scrollIntoView({ block: 'start', inline: 'nearest' });
+    },
+    [jumpedAt],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: `loadKey` names what `load` reads
   useEffect(() => {
     let live = true;
@@ -230,6 +241,7 @@ export function FileDiff({
   const note = fill ? 'm-0 px-3 py-2 text-caption' : 'm-0 text-caption';
   return (
     <div
+      ref={bringIntoView}
       className={cn('flex min-w-0 flex-col', fill ? 'min-h-0 flex-1' : 'gap-2')}
       data-testid="file-diff"
     >
@@ -339,7 +351,26 @@ export function FileDiff({
                 layout={layout}
                 comments={comments}
                 handle={viewer}
-                selection={picked?.open ? picked.range : null}
+                selection={
+                  picked?.open
+                    ? picked.range
+                    : jump
+                      ? {
+                          start: jump.line,
+                          end: jump.line,
+                          side: jump.side === 'base' ? 'deletions' : 'additions',
+                        }
+                      : null
+                }
+                reveal={
+                  jump
+                    ? {
+                        line: jump.line,
+                        side: jump.side === 'base' ? 'deletions' : 'additions',
+                        at: jump.at,
+                      }
+                    : undefined
+                }
                 className={
                   fill
                     ? 'max-h-[min(70dvh,40rem)] @min-[880px]/review:max-h-none @min-[880px]/review:min-h-0 @min-[880px]/review:flex-1'

@@ -20,6 +20,7 @@ import {
   normalizeContext,
   type SimpleStreamOptions,
 } from '@earendil-works/pi-ai';
+import { attachmentEvidence } from './attachment-evidence.ts';
 import type { Channel } from './channel.ts';
 import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import type { EndpointSpec } from './endpoint.ts';
@@ -670,6 +671,13 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               payloadHash: createHash('sha256').update(serialized).digest('hex'),
               payloadBytes: Buffer.byteLength(serialized),
               skills: [],
+              attachments: attachmentEvidence(
+                [
+                  ...start.inputs.map((input) => input.text),
+                  ...[...directives.values()].map((directive) => directive.text),
+                ],
+                serialized,
+              ),
               ...(contextUsage ? { contextUsage } : {}),
               ...(wire ? { reasoning: wire } : {}),
             });

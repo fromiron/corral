@@ -433,3 +433,71 @@ it.each(['enter', 'mod-enter'] as const)(
     }
   },
 );
+
+it('offers `#N` as one pull request pin without reading anything, and choosing it pins once', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const input = createRef<HTMLTextAreaElement>();
+  const onChange = vi.fn();
+  const onPin = vi.fn();
+  const searchMentions = vi.fn(async () => ({ items: [], unread: [] }));
+  const render = (pin?: typeof onPin) =>
+    root.render(
+      <IntlProvider locale="en" messages={messages}>
+        <ComposerInput
+          value="see #12"
+          onChange={onChange}
+          onKeyDown={() => {}}
+          sendKey="enter"
+          onSend={() => {}}
+          commands={[]}
+          searchMentions={searchMentions}
+          onMention={(item) => item}
+          {...(pin ? { onPin: pin } : {})}
+          inputRef={input}
+          placeholder="Request"
+          label="Request"
+        />
+      </IntlProvider>,
+    );
+  const open = async () => {
+    await act(async () => {
+      input.current?.focus();
+      input.current?.setSelectionRange(7, 7);
+      input.current?.dispatchEvent(new KeyboardEvent('keyup', { key: '2', bubbles: true }));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(80));
+  };
+  try {
+    await act(async () => render());
+    await open();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    await act(async () => render(onPin));
+    await open();
+    const options = [...document.querySelectorAll('[role="listbox"] [role="option"]')];
+    expect(options.map((option) => option.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      `Pull request #12${messages.Composer.pinDetail.pull_request}`,
+    ]);
+    expect(searchMentions).not.toHaveBeenCalled();
+    await act(async () => {
+      input.current?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+      await vi.advanceTimersByTimeAsync(80);
+    });
+    expect(onPin).toHaveBeenCalledTimes(1);
+    expect(onPin.mock.calls[0]?.[0]).toMatchObject({
+      token: '#12',
+      request: { kind: 'pull_request', number: 12 },
+    });
+    expect(onChange).toHaveBeenLastCalledWith('see #12 ');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

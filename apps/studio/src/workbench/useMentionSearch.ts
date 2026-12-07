@@ -7,7 +7,13 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { WORKSPACE_CHANGED } from '../pages/FilesViews.tsx';
 import { useServices } from '../services.tsx';
-import type { MentionItem, MentionSearch, MentionSource } from './composerMenu.ts';
+import {
+  type MentionItem,
+  type MentionSearch,
+  type MentionSource,
+  type PinItem,
+  threadPin,
+} from './composerMenu.ts';
 
 // what `@` can point at in a session: files and folders of its working copy (or the
 // linked folder before there is one), results of its runs at a fixed version, its runs, and
@@ -18,11 +24,13 @@ export function useMentionSearch({
   sessionId,
   runs,
   team,
+  pins = false,
 }: {
   projectId: string;
   sessionId: string;
   runs: RunSummary[];
   team: CorralSummary | null;
+  pins?: boolean;
 }) {
   const { workspaces, transport, repository } = useServices();
   const ts = usePresenceWord();
@@ -31,6 +39,7 @@ export function useMentionSearch({
   const scope = useRef<Promise<FileBrowseScope | null> | null>(null);
   const results = useRef<{ key: string; items: Promise<MentionItem[]> } | null>(null);
   const roles = useRef<{ key: string; items: Promise<MentionItem[]> } | null>(null);
+  const threads = useRef<Promise<PinItem[]> | null>(null);
   useEffect(() => {
     const changed = () => {
       scope.current = null;
@@ -159,8 +168,24 @@ export function useMentionSearch({
         return [];
       });
       out.push(...rankFuzzy(query, roleItems, (i) => `${i.label} ${i.detail}`, 4));
-      return { items: out, unread };
+      if (!pins) return { items: out, unread };
+      if (!query || !threads.current)
+        threads.current = repository
+          .listSessions(projectId)
+          .then((sessions) =>
+            sessions
+              .filter(
+                (other) => other.sessionId !== sessionId && !other.archivedAt && !other.meeting,
+              )
+              .map(threadPin),
+          );
+      const reading = threads.current;
+      const pinned = await reading.catch(() => {
+        if (threads.current === reading) threads.current = null;
+        return [];
+      });
+      return { items: out, unread, pins: rankFuzzy(query, pinned, (pin) => pin.label, 5) };
     },
-    [workspaces, transport, repository, projectId, sessionId, runsKey, team, ts, tw, tr],
+    [workspaces, transport, repository, projectId, sessionId, runsKey, team, ts, tw, tr, pins],
   );
 }

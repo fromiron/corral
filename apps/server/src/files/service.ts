@@ -36,6 +36,8 @@ import {
   type CommandExecution,
   CommandPlan,
   CommandReport,
+  ComparisonSearch,
+  type ComparisonSearchResult,
   ContentSearch,
   type ContentSearchResult,
   canonicalJson,
@@ -131,6 +133,7 @@ import { commandEnvironment, listShells, resolveShellCommand } from '../processe
 import { systemTimers } from '../runtime.ts';
 import { isolatedChecksAvailable } from './check-isolation.ts';
 import { redactToolText } from './check-output.ts';
+import { searchComparison } from './comparison-search.ts';
 import { DeploymentTasks } from './deployment-tasks.ts';
 import {
   canonicalEditorWorktree,
@@ -3294,6 +3297,23 @@ export class WorkspaceService implements FileTools {
     };
     const [before, after] = await Promise.all([side(from), side(to)]);
     return { path: rel, before, after };
+  }
+
+  async searchComparison(
+    sessionId: string,
+    raw: ComparisonSearch,
+    signal: AbortSignal,
+  ): Promise<ComparisonSearchResult> {
+    const row = this.worktree(sessionId);
+    if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
+    try {
+      return await searchComparison(row.worktree_path, ComparisonSearch.parse(raw), signal);
+    } catch (error) {
+      if (signal.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'the search was cancelled');
+      if (error instanceof GitError)
+        throw new WorkspaceError('TARGET_NOT_FOUND', 'the comparison is not in this working copy');
+      throw error;
+    }
   }
 
   // ── the linked folder as Git sees it ─────────────

@@ -322,6 +322,10 @@ export const ProviderPayloadRecord = z.strictObject({
     )
     .max(MAX_SNAPSHOT_RESOURCES)
     .optional(),
+  attachments: z
+    .array(z.strictObject({ sha256: ContentHash, bytes: z.int().min(0) }))
+    .max(64)
+    .optional(),
   reasoning: ReasoningWire.optional(),
   modelCallId: Identifier,
   payloadHash: ContentHash,

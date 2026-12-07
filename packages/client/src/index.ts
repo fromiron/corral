@@ -1,8 +1,11 @@
 import type {
   CheckpointRestore,
   CheckpointRestorePlan,
+  ComparisonSearch,
+  ComparisonSearchResult,
   ContentSearch,
   ContentSearchResult,
+  ContextPinRequest,
   CreateProposal,
   CreateRegressionEval,
   DeploymentAction,
@@ -94,9 +97,13 @@ import { commandRecoveryRecord, sameRecoveryCommand } from '@corral/core';
 import type { CommandRecovery, StartRecovery } from './recovery.ts';
 
 export type {
+  ComparisonSearch,
+  ComparisonSearchMatch,
+  ComparisonSearchResult,
   ContentSearch,
   ContentSearchMatch,
   ContentSearchResult,
+  ContextPinRequest,
   DeploymentAction,
   DeploymentInspect,
   DeploymentList,
@@ -207,6 +214,7 @@ import {
   type TeamAssistantRequest,
   type TeamAssistantResponse,
   TerminalStreamMessage,
+  type TextAttachment,
   type UpdateLibraryAgent,
   type VerificationReport,
 } from '@corral/contracts';
@@ -715,6 +723,7 @@ export class HttpSseTransport implements RuntimeTransport {
     modelProfile: string;
     mode: 'mock' | 'live';
     startFrom?: { runId: string; artifactVersionId: string };
+    aside?: true;
   }): Promise<StartRunResult> {
     request = this.recovery?.starts?.prepare('/runs/explain', request) ?? request;
     const recovered = await this.recoverStart('/runs/explain', request);
@@ -3193,6 +3202,20 @@ export class WorkspacesApi {
   ): Promise<{ path: string; before: FileSideView; after: FileSideView }> {
     const query = new URLSearchParams({ from, to, path }).toString();
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/changes/file?${query}`);
+  }
+  searchComparison(
+    sessionId: string,
+    input: ComparisonSearch,
+    signal?: AbortSignal,
+  ): Promise<ComparisonSearchResult> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/review/search`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  pinContext(sessionId: string, input: ContextPinRequest): Promise<{ attachment: TextAttachment }> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/context-pin`, 'POST', input);
   }
   lspProposals(sessionId: string): Promise<LspProposalSummary[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/lsp-proposals`);

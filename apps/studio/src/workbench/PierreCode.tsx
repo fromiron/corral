@@ -174,6 +174,7 @@ export function DiffCode({
   onSelection,
   onPick,
   handle,
+  reveal,
   className,
 }: {
   diff: FileDiffMetadata;
@@ -186,6 +187,7 @@ export function DiffCode({
   onPick?(range: SelectedLineRange): void;
   /** Filled with this diff's scroll moves while it is shown. */
   handle?: RefObject<DiffHandle | null> | undefined;
+  reveal?: { line: number; side: 'deletions' | 'additions'; at: number } | undefined;
   /** The scroll box's size; the default suits a diff inside a longer page. */
   className?: string;
 }) {
@@ -204,6 +206,24 @@ export function DiffCode({
     expandBoth: td('expandBoth'),
   };
   const viewer = useRef<CodeViewHandle<ReviewCommentView, undefined>>(null);
+  const revealLine = reveal?.line;
+  const revealSide = reveal?.side;
+  const revealAt = reveal?.at;
+  const attach = useCallback(
+    (view: CodeViewHandle<ReviewCommentView, undefined> | null) => {
+      viewer.current = view;
+      if (view && revealLine !== undefined && revealAt !== undefined)
+        view.scrollTo({
+          type: 'line',
+          id: 'comparison',
+          lineNumber: revealLine,
+          side: revealSide ?? 'additions',
+          align: 'center',
+          behavior: 'instant',
+        });
+    },
+    [revealLine, revealSide, revealAt],
+  );
   const annotations = useMemo(
     () =>
       comments.map((comment) => ({
@@ -245,7 +265,7 @@ export function DiffCode({
   return (
     <CodeFrame theme={theme}>
       <CodeView
-        ref={viewer}
+        ref={attach}
         className={cn('min-h-24 overflow-auto', className ?? 'max-h-[min(65vh,600px)] rounded-sm')}
         items={items}
         selectedLines={selection ? { id: 'comparison', range: selection } : null}

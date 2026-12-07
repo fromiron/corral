@@ -7,7 +7,7 @@ import { validTextAttachments } from '@corral/core';
 import { Button } from '@corral/react/components';
 import { ChevronRight, X } from '@corral/react/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 
 /**
  * `state` says whether the frozen source can still be read as captured. `applies` says, apart
@@ -15,7 +15,7 @@ import { useTranslations } from 'use-intl';
  * earlier tree can be read while its file has changed since. Absent when it cannot be judged.
  */
 export interface ContextSourceStatus {
-  state: 'current' | 'stale' | 'unavailable';
+  state: 'current' | 'stale' | 'unavailable' | 'pinned';
   applies?: 'yes' | 'files_changed' | 'config_changed' | 'unknown';
   reason?: string;
 }
@@ -28,10 +28,32 @@ export interface ContextAttachmentsProps {
   onReplace(item: TextAttachment): Promise<TextAttachment | null>;
 }
 
+export function usePinPoint() {
+  const t = useTranslations('Context');
+  const format = useFormatter();
+  return (source: TextAttachmentProvenance | undefined): string | null => {
+    if (source?.kind !== 'thread' && source?.kind !== 'pull_request') return null;
+    const at = format.dateTime(
+      new Date(source.kind === 'thread' ? source.snapshotAt : source.observedAt),
+      { dateStyle: 'short', timeStyle: 'short' },
+    );
+    return [
+      source.kind === 'thread'
+        ? `rev ${source.revision}`
+        : `head ${source.headSha.slice(0, 7)} → ${source.baseRefName}`,
+      at,
+      source.truncated ? t('truncated') : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  };
+}
+
 /** Display only: source metadata never resolves to HTML, a URL or executable content. */
 export function AttachmentSource({ source }: { source: TextAttachmentProvenance }) {
   const t = useTranslations('Context');
   const tb = useTranslations('Browser');
+  const pinPoint = usePinPoint();
   let label: string;
   switch (source.kind) {
     case 'preview':
@@ -54,6 +76,12 @@ export function AttachmentSource({ source }: { source: TextAttachmentProvenance 
       break;
     case 'page':
       label = `${tb('noteSource')} · ${source.origin}${source.path} · #${source.generation} · ${source.pickedAt}`;
+      break;
+    case 'thread':
+      label = `${t('threadSource')} · ${t('threadTurns', { count: source.turns })} · ${pinPoint(source)}`;
+      break;
+    case 'pull_request':
+      label = `${t('pullRequestSource')} · ${source.repository}#${source.number} · ${pinPoint(source)}`;
       break;
   }
   return <p className="break-all text-caption text-muted-foreground">{label}</p>;
@@ -126,6 +154,7 @@ function CaptureRow({
   onRemove(): void;
 }) {
   const t = useTranslations('Context');
+  const pinPoint = usePinPoint()(item.provenance);
   const latest = useRef({ item, inspect, onOpen, onReplace });
   latest.current = { item, inspect, onOpen, onReplace };
   const alive = useRef(true);
@@ -203,11 +232,14 @@ function CaptureRow({
                 </span>
                 <span className="shrink-0 text-muted-foreground">{item.bytes} B</span>
               </span>
+              {pinPoint ? (
+                <span className="truncate leading-4 text-muted-foreground">{pinPoint}</span>
+              ) : null}
               {item.provenance ? (
                 <span
                   role="status"
                   title={label}
-                  className={`truncate leading-4 ${status.state === 'current' && (!applies || applies === 'yes') ? 'text-muted-foreground' : 'text-warning'}`}
+                  className={`truncate leading-4 ${(status.state === 'current' || status.state === 'pinned') && (!applies || applies === 'yes') ? 'text-muted-foreground' : 'text-warning'}`}
                 >
                   {label}
                 </span>
