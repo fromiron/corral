@@ -892,6 +892,59 @@ describe('endpoint models over HTTP', () => {
     access: 'api_key',
   };
 
+  it('pins models to one compatible endpoint and rotates quota scope on key and address changes', async () => {
+    const fake = fakeOpenAI({
+      configDir: temp('config'),
+      fetch: async (input) => {
+        if (new URL(String(input)).hostname !== 'router.example.test') throw new Error('offline');
+        return Response.json({ data: [{ id: 'alpha' }, { id: 'beta' }] });
+      },
+    });
+    const context = await start(fake.live, { modelProfiles: [], modelProviders: [ROUTER] });
+    const revision = async () => (await providerOf(context, 'router'))?.quotaRevision;
+    const initial = await revision();
+    expect(initial).toEqual(expect.any(String));
+    const saveKey = (key: string) =>
+      context.json('/model-auth/router/api-key', { method: 'PUT', body: JSON.stringify({ key }) });
+    expect((await saveKey('fixture-first')).status).toBe(200);
+    await until(
+      () => providerOf(context, 'router'),
+      (view) => view?.modelCount === 2,
+    );
+    const first = await revision();
+    expect(first).not.toBe(initial);
+    const model = async (profile: string) => {
+      const run = await startRun(context, profile);
+      if (!run.runId) throw new Error(run.receipt.error?.message ?? 'The Run failed to start');
+      return context.server.coordinator.getRunSnapshot(run.runId)?.models[profile];
+    };
+    const alpha = await model('router:alpha');
+    const beta = await model('router:beta');
+    expect(alpha?.endpointIdentity).toMatch(/^[a-f0-9]{64}$/);
+    expect(beta?.endpointIdentity).toBe(alpha?.endpointIdentity);
+    expect(beta?.endpointHash).not.toBe(alpha?.endpointHash);
+    expect(await revision()).toBe(first);
+    expect((await saveKey('fixture-rotated')).status).toBe(200);
+    const rotated = await revision();
+    expect(rotated).not.toBe(first);
+    const config = (await context.json('/model-config')).body;
+    const saved = await context.json('/model-config', {
+      method: 'PUT',
+      body: JSON.stringify({
+        revision: config.revision,
+        modelProfiles: [],
+        modelProviders: [{ ...ROUTER, baseUrl: 'https://router.example.test/v2' }],
+      }),
+    });
+    expect(saved.status).toBe(200);
+    expect(await revision()).not.toBe(rotated);
+    await until(
+      () => providerOf(context, 'router'),
+      (view) => view?.modelCount === 2,
+    );
+    expect((await model('router:alpha'))?.endpointIdentity).not.toBe(alpha?.endpointIdentity);
+  });
+
   it('saving an address and a key lists the endpoint models; refresh checks the revision', async () => {
     const seen: { url: string; authorization: string | null }[] = [];
     const fake = fakeOpenAI({

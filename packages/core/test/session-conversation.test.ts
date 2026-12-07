@@ -10,6 +10,7 @@ import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it } from 'vitest';
 import {
   Coordinator,
+  createTextAttachment,
   exportRunArchive,
   InMemoryRunStore,
   InProcessTransport,
@@ -17,6 +18,7 @@ import {
   SPEC_HARD_CAPS,
   waitForProjection,
 } from '../src/index.ts';
+import { buildProviderHandoff, continuationTarget } from '../src/provider-handoff.ts';
 
 // a session follow-up carries the session's earlier requests and answers as turns the
 // Coordinator copies from its own records, instead of "Start from this earlier version".
@@ -25,7 +27,13 @@ const SESSION = 'session_chat';
 const ended = (status: string) => ['succeeded', 'failed', 'cancelled'].includes(status);
 
 function setup(
-  options: { maxArtifactBytes?: number; gate?: Gate; namespace?: string; providers?: true } = {},
+  options: {
+    maxArtifactBytes?: number;
+    gate?: Gate;
+    namespace?: string;
+    providers?: true;
+    answer?: string;
+  } = {},
   store = new InMemoryRunStore(),
 ) {
   const starts: AgentStartInput[] = [];
@@ -57,7 +65,8 @@ function setup(
     agents: new ScriptedAgentAdapter({
       turns: 1,
       appendNotes: false,
-      reply: (_turn, input) => `Answer to: ${input.inputs.find((i) => i.name === 'brief')?.text}`,
+      reply: (_turn, input) =>
+        options.answer ?? `Answer to: ${input.inputs.find((i) => i.name === 'brief')?.text}`,
       beforeReply: async (turn, input) => {
         if (turn === 1) starts.push(JSON.parse(JSON.stringify(input)) as AgentStartInput);
         if (input.inputs.some((i) => i.text === 'HOLD')) await options.gate?.wait();
@@ -128,6 +137,151 @@ const started = (s: Setup, runId: string) =>
   s.store.readEvents(runId, 0)[0]?.payload as Record<string, unknown>;
 
 describe('session conversation continuity', () => {
+  it('hands off the authored request without a short attachment or referenced result body', async () => {
+    const s = setup({ providers: true, answer: 'Recorded reply' });
+    const old = await turn(s, 'reference_source', 'Produce a reference', { profile: 'first' });
+    const artifactVersionId = old.projection?.output?.artifactVersionIds[0];
+    if (!artifactVersionId) throw new Error('Reference result is missing');
+    const first = await turn(s, 'attached', 'Authored question', {
+      profile: 'first',
+      references: [
+        createTextAttachment('private.txt', 'text/plain', 'ATTACHMENT_ONLY'),
+        { kind: 'result', runId: old.runId, artifactVersionId },
+      ],
+    });
+    expect(briefOf(startOf(s, first.runId)[0])).toContain('ATTACHMENT_ONLY');
+    const next = await turn(s, 'attached_switch', 'Continue', {
+      profile: 'second',
+      conversation: { throughRunId: first.runId },
+    });
+    const text = handoffOf(startOf(s, next.runId)[0]);
+    expect(text).toContain('Authored question');
+    expect(text).not.toMatch(/ATTACHMENT_ONLY|--- .* from run/);
+  });
+
+  it('keeps the handoff boundary in A → B → B and pins the same prefix for a rerun', async () => {
+    const s = setup({ providers: true, answer: 'Observed reply' });
+    const old = await turn(s, 'omitted_a', 'OMITTED_A'.repeat(1500), { profile: 'first' });
+    const source = await turn(s, 'recent_a', 'Keep this. Use /home/private/account.', {
+      profile: 'first',
+      conversation: { throughRunId: old.runId },
+    });
+    const crossed = await turn(s, 'crossed_b', 'B first request', {
+      profile: 'second',
+      conversation: { throughRunId: source.runId },
+    });
+    const next = await turn(s, 'continued_b', 'B next request', {
+      profile: 'second',
+      conversation: { throughRunId: crossed.runId },
+    });
+    const [input] = startOf(s, next.runId);
+    expect(input?.conversation?.turns.map(({ runId }) => runId)).toEqual([crossed.runId]);
+    expect(handoffOf(input)).toBe(handoffOf(startOf(s, crossed.runId)[0]));
+    expect(handoffOf(input)).toContain('Keep this. Use [path]');
+    expect(JSON.stringify(input)).not.toMatch(/OMITTED_A|\/home\/private\/account/);
+    expect(started(s, next.runId).providerHandoff).toBeUndefined();
+    const point = { sourceRunId: next.runId, requestStart: true as const };
+    const preview = s.coordinator.branchPreview(point);
+    const rerun = await s.coordinator.branchRun(
+      { ...point, commandId: 'rerun_b', expectedHash: preview.hash },
+      async () => ({ sessionId: 'session_b_rerun' }),
+    );
+    if (!rerun.runId) throw new Error(rerun.receipt.error?.message ?? 'The replay failed');
+    await waitForProjection(s.transport, rerun.runId, (p) => ended(p.status));
+    expect(handoffOf(startOf(s, rerun.runId)[0])).toBe(handoffOf(input));
+  });
+
+  it('redacts standalone PATs and UNC paths in a sent handoff', async () => {
+    const s = setup({ providers: true, answer: 'Observed reply' });
+    const fakePat = `ghp_${'w'.repeat(32)}`;
+    const fineGrained = `github_pat_${'q'.repeat(32)}`;
+    const unc = String.raw`\\fixture-host\private-share\notes`;
+    const first = await turn(s, 'sensitive_a', `Review ${fakePat} ${fineGrained} ${unc}`, {
+      profile: 'first',
+    });
+    const next = await turn(s, 'sensitive_b', 'Continue', {
+      profile: 'second',
+      conversation: { throughRunId: first.runId },
+    });
+    const text = handoffOf(startOf(s, next.runId)[0]);
+    expect(text).toContain('Review');
+    expect(text).not.toMatch(/ghp_|github_pat_|fixture-host|private-share/);
+  });
+
+  it('identifies a compatible endpoint independently of its selected model', () => {
+    const definition = linearCorral(['writer']);
+    const profile = definition.roles[0]?.modelProfile ?? 'model-a';
+    const endpoint = (id: string, identity: string) =>
+      continuationTarget(
+        definition,
+        {
+          [profile]: {
+            profile,
+            provider: 'local',
+            auth: 'api_key',
+            modelId: id,
+            endpointHash: (id === 'alpha' ? 'a' : 'b').repeat(64),
+            endpointIdentity: identity,
+          },
+        },
+        'live',
+      );
+    expect(endpoint('alpha', '1'.repeat(64))?.key).toBe(endpoint('beta', '1'.repeat(64))?.key);
+    expect(endpoint('alpha', '1'.repeat(64))?.key).not.toBe(endpoint('alpha', '2'.repeat(64))?.key);
+  });
+
+  it('indexes handoff omissions over retained import messages', () => {
+    const messages = [1, ...Array.from({ length: 199 }, (_, i) => i + 4)].map((index, ordinal) => ({
+      index,
+      role: 'user' as const,
+      text: ordinal < 2 ? 'x'.repeat(12_000) : `message ${index}`,
+      at: new Date(0).toISOString(),
+    }));
+    const { metadata } = buildProviderHandoff(
+      {
+        kind: 'imported',
+        sessionId: SESSION,
+        history: {
+          origin: {
+            source: 'codex',
+            observedAt: new Date(0).toISOString(),
+            importedAt: new Date(0).toISOString(),
+            messageCount: 200,
+            omittedMessageCount: 2,
+          },
+          messages,
+        },
+      },
+      { kind: 'pi', key: 'test', label: 'Test', nodeId: 'writer' },
+      new Date(0).toISOString(),
+      16_384,
+    );
+    expect(metadata.includedCount).toBe(198);
+    expect(metadata.omittedRange).toEqual({ omittedCount: 2, firstIndex: 1, lastIndex: 2 });
+  });
+
+  it('rejects conflicting handoff provenance in a private archive', async () => {
+    const s = setup({ providers: true });
+    const first = await turn(s, 'archive_a', 'First', { profile: 'first' });
+    const next = await turn(s, 'archive_b', 'Next', {
+      profile: 'second',
+      conversation: { throughRunId: first.runId },
+    });
+    const archive = exportRunArchive(s.store, next.runId, { privateTranscript: true });
+    if (archive.visibility !== 'private' || !archive.snapshot.providerHandoff)
+      throw new Error('Missing handoff archive');
+    expect(() => openRunArchive(archive)).not.toThrow();
+    expect(() =>
+      openRunArchive({
+        ...archive,
+        snapshot: {
+          ...archive.snapshot,
+          providerHandoff: { ...archive.snapshot.providerHandoff, sourceLabel: 'Wrong source' },
+        },
+      }),
+    ).toThrow(/archive snapshot does not match its run start/);
+  });
+
   it('pins an inspectable, bounded packet when a conversation changes provider', async () => {
     const s = setup({ providers: true });
     const first = await turn(s, 'old', '가'.repeat(4500), { profile: 'first-provider' });

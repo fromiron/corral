@@ -3038,6 +3038,10 @@
                     "type": "string",
                     "pattern": "^[a-f0-9]{64}$"
                   },
+                  "endpointIdentity": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
                   "workerIsolation": {
                     "type": "string",
                     "const": "linux-bwrap"
@@ -3415,6 +3419,24 @@
                 "contextHash": {
                   "type": "string",
                   "pattern": "^[a-f0-9]{64}$"
+                },
+                "handoff": {
+                  "type": "object",
+                  "properties": {
+                    "runId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    },
+                    "textHash": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "runId",
+                    "textHash"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -3428,6 +3450,10 @@
             "providerHandoff": {
               "type": "object",
               "properties": {
+                "portableVersion": {
+                  "type": "number",
+                  "const": 1
+                },
                 "sourceKind": {
                   "type": "string",
                   "enum": [

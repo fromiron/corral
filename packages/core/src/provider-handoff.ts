@@ -62,7 +62,9 @@ export function continuationTarget(
   if (!model) return;
   return {
     kind: 'pi',
-    key: [model.provider ?? 'mock', model.endpointHash].filter(Boolean).join(':'),
+    key: [model.provider ?? 'mock', model.endpointIdentity ?? model.endpointHash]
+      .filter(Boolean)
+      .join(':'),
     label: safeLabel(model.modelId ?? model.profile),
     nodeId: node.id,
     ...(model.provider ? { providerId: model.provider } : {}),
@@ -126,8 +128,8 @@ export function buildProviderHandoff(
     remaining + missing > 0
       ? {
           omittedCount: remaining + missing,
-          firstIndex: first && 'index' in first ? first.index : 1,
-          lastIndex: last && 'index' in last ? last.index : remaining + missing,
+          firstIndex: 1,
+          lastIndex: remaining + missing,
           ...(remaining && first && 'runId' in first ? { firstRunId: first.runId } : {}),
           ...(last && 'runId' in last ? { lastRunId: last.runId } : {}),
         }
@@ -135,6 +137,7 @@ export function buildProviderHandoff(
   return {
     text,
     metadata: {
+      portableVersion: 1,
       sourceKind: source.kind,
       sourceSessionId: source.sessionId,
       sourceRunId: source.kind === 'imported' ? null : source.runId,

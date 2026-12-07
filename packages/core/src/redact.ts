@@ -23,15 +23,15 @@ export function redactCredentialsAndPaths(
   text = text
     .replace(/(bearer\s+)[\w.+/=-]+/gi, '$1[redacted]')
     .replace(/\b(?:sk-|rt-|eyJ)[\w.-]{8,}/g, '[redacted]')
+    .replace(/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g, '[redacted]')
     .replace(
       /(?:["']|\b)[\w-]*(?:token|secret|password|api[_-]?key)[\w-]*["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gis,
       (value) => (preserveLines ? value.replace(/[^\r\n]+/g, credentialMask) : credentialMask),
     );
   if (additionalPathPattern) text = text.replace(additionalPathPattern, '[path]');
-  return text.replace(
-    /(?:[A-Za-z]:\\|(?<![:/\w\]])\/)(?:[^\s:<>"'|]+[\\/])*[^\s:<>"'|]*/g,
-    '[path]',
-  );
+  return text
+    .replace(/\\\\[^\\\s/]+\\[^\\\s/]+(?:\\[^\s"']+)*/g, '[path]')
+    .replace(/(?:[A-Za-z]:\\|(?<![:/\w\]])\/)(?:[^\s:<>"'|]+[\\/])*[^\s:<>"'|]*/g, '[path]');
 }
 
 export function redactPortableText(text: string): string {

@@ -17,6 +17,40 @@ import { expect, it, vi } from 'vitest';
 import { ProviderQuota } from '../src/models/provider-quota.ts';
 import { cancellationFromSignal, ModelRequestRuntime } from '../src/models/request-runtime.ts';
 
+it('scopes quota observations to the current connection and ignores old responses', async () => {
+  const time = '2026-12-07T00:00:00.000Z';
+  let revision = 'previous connection';
+  const quota = new ProviderQuota(
+    () => time,
+    {},
+    () => revision,
+  );
+  const headers = new Headers({ 'x-ratelimit-remaining-requests': '3' });
+  quota.observe('fixture', headers, time, revision);
+  expect(await quota.read('fixture')).toMatchObject({ status: 'reported' });
+  revision = 'new connection';
+  expect(await quota.read('fixture')).toMatchObject({ status: 'unsupported', windows: [] });
+  quota.observe('fixture', new Headers({ 'x-ratelimit-remaining-requests': '8' }), time, revision);
+  quota.observe('fixture', headers, time, 'previous connection');
+  expect(await quota.read('fixture')).toMatchObject({
+    status: 'reported',
+    windows: [{ remaining: 8 }],
+  });
+});
+
+it('uses the last physical response time when quota headers are absent', async () => {
+  const time = '2026-12-07T00:00:00.000Z';
+  const quota = new ProviderQuota(() => time);
+  quota.observe('fixture', new Headers({ 'x-ratelimit-remaining-requests': '3' }), time);
+  const responseAt = '2026-12-07T00:01:00.000Z';
+  quota.observe('fixture', new Headers(), responseAt);
+  expect(await quota.read('fixture')).toMatchObject({
+    status: 'not_reported',
+    observedAt: responseAt,
+    windows: [],
+  });
+});
+
 it('observes quota from the physical provider response without converting reset durations or inferring limits', async () => {
   const time = '2026-12-07T00:00:00.000Z';
   const quota = new ProviderQuota(() => time);

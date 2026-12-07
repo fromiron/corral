@@ -34,7 +34,12 @@ export function listedRunPresence(run: Pick<RunSummary, 'status'>) {
 function presenceOf(session: WorkSession, latest: RunSummary | undefined, terminal: boolean) {
   return sessionPresence(latest ? listedRunPresence(latest) : null, {
     terminalAttention: terminal,
-    hasContent: Boolean(session.entries.length || session.objective || session.meeting),
+    hasContent: Boolean(
+      session.entries.length ||
+        session.objective ||
+        session.meeting ||
+        session.imported?.messageCount,
+    ),
   });
 }
 

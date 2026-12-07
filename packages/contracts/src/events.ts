@@ -78,6 +78,7 @@ export const ModelProfileSnapshot = z.strictObject({
   maxOutputTokens: z.int().positive().optional(),
   imageInput: z.boolean().optional(),
   endpointHash: ContentHash.optional(),
+  endpointIdentity: ContentHash.optional(),
   workerIsolation: z.literal('linux-bwrap').optional(),
   reasoning: ReasoningCapabilities.optional(),
 });

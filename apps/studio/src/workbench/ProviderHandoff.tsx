@@ -121,7 +121,9 @@ export function ProviderHandoff({
           </Link>
         ) : omitted ? (
           <span className="text-muted-foreground">
-            {t('range', { first: omitted.firstIndex, last: omitted.lastIndex })}
+            {record.sourceKind === 'imported'
+              ? t('retainedRange', { first: 1, last: omitted.omittedCount })
+              : t('range', { first: omitted.firstIndex, last: omitted.lastIndex })}
           </span>
         ) : null}
       </div>

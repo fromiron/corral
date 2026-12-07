@@ -53,6 +53,7 @@ const Snapshot = z.strictObject({
   resumedFrom: ResumedFrom.optional(),
   branchedFrom: BranchedFrom.optional(),
   conversation: ContinuedConversation.optional(),
+  authoredRequest: z.string().optional(),
   continuationTarget: ProviderContinuationTarget.optional(),
   providerHandoff: ProviderHandoffMetadata.optional(),
   definition: CorralDefinition,
@@ -267,6 +268,8 @@ export function openRunArchive(input: unknown) {
       canonicalJson(snapshot.resumedFrom ?? null) ||
     canonicalJson(first.payload.conversation ?? null) !==
       canonicalJson(snapshot.conversation ?? null) ||
+    canonicalJson(first.payload.providerHandoff ?? null) !==
+      canonicalJson(snapshot.providerHandoff ?? null) ||
     (first.payload.criteriaVersionId !== undefined &&
       first.payload.criteriaVersionId !== snapshot.criteriaVersionId) ||
     canonicalJson(

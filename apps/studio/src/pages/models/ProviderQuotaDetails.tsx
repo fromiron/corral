@@ -16,6 +16,8 @@ export function ProviderQuotaDetails({ read }: { read: () => Promise<ProviderQuo
   const [reading, setReading] = useState(false);
   const [result, setResult] = useState<ProviderQuotaSnapshot | 'failed' | null>(null);
   const snapshot = result && result !== 'failed' ? result : null;
+  const status = snapshot?.status ?? 'failed';
+  const observed = status === 'reported' || status === 'not_reported';
   const check = async () => {
     setReading(true);
     try {
@@ -41,7 +43,7 @@ export function ProviderQuotaDetails({ read }: { read: () => Promise<ProviderQuo
         <div role="status" className="grid gap-2 text-caption text-muted-foreground">
           {snapshot ? (
             <p>
-              {t(snapshot.status === 'reported' ? 'observedAt' : 'checkedAt', {
+              {t(observed ? 'observedAt' : 'checkedAt', {
                 time: format.dateTime(new Date(snapshot.observedAt), {
                   dateStyle: 'medium',
                   timeStyle: 'short',
@@ -51,12 +53,8 @@ export function ProviderQuotaDetails({ read }: { read: () => Promise<ProviderQuo
               {t(`source.${snapshot.source}`)}
             </p>
           ) : null}
-          {snapshot?.status !== 'reported' ? (
-            <p>{t(snapshot?.status === 'unsupported' ? 'unsupported' : 'failed')}</p>
-          ) : null}
-          {snapshot?.status === 'reported' && !snapshot.windows.length ? (
-            <p>{t('notReported')}</p>
-          ) : null}
+          {status === 'unsupported' || status === 'failed' ? <p>{t(status)}</p> : null}
+          {observed && !snapshot?.windows.length ? <p>{t('notReported')}</p> : null}
           {snapshot?.windows.length ? (
             <ul className="m-0 grid list-none gap-2 p-0">
               {snapshot.windows.map(({ label, remaining, limit, unit, resetAt }) => {

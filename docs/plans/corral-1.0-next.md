@@ -45,7 +45,7 @@
 | **Wave 2D** | 투명한 컨텍스트 확장 | revision/hash 고정 `@thread`/`#PR` 칩(`request-inputs`·`ContextInspector` 제안 vs 실주입 분리) · 읽기 전용 곁질문(`/runs/explain` + `reply-citation`) · 프롬프트 보관함 · 다중 파일 비교 검색 | 대기 |
 | **Wave 3A** | 사람↔에이전트 브라우저 제어권 인계 | Electron 미리보기 탭과 모델 Playwright 도구의 단일 격리 타깃 통합 · `SessionControl` 소유/epoch/drain/fresh snapshot · `AgentLanes` 사람 제어 구간 시각화 | Astra 승인 · 통합 완료 (통합 시각 검수 대기) |
 | **Wave 3B** | 통합 공급자 추가 & opt-in ACP 카탈로그 발견 | `Connections` 단일 추가 대화상자 · 선택 시점 4상태(설치·인증·카탈로그·실행 가능) + `External agent unobserved area` 고지 · `probe.ts` 보존 + 별도 opt-in 카탈로그 발견(`Reported ≠ Applied`) | 완료 (Astra · Fable 승인 · 통합 완료) |
-| **Wave 3C** | 공급자 인계 · CLI 대화 가져오기 · 사전 한도 | [공급자 인계와 읽기 전용 가져오기](../specs/features/provider-handoff-import.md) · [공급자가 보고한 한도 조회](../specs/features/model-connections.md#공급자가-보고한-한도) | 구현 완료 · 통합 검수 대기 |
+| **Wave 3C** | 공급자 인계 · CLI 대화 가져오기 · 사전 한도 | [공급자 인계와 읽기 전용 가져오기](../specs/features/provider-handoff-import.md) · [공급자가 보고한 한도 조회](../specs/features/model-connections.md#공급자가-보고한-한도) | 기술·보안 리뷰 지적 반영 · 통합 검수 대기 |
 
 ---
 

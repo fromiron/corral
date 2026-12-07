@@ -144,6 +144,7 @@ export interface EndpointModelsView {
 
 export interface ProviderAuthView {
   providerId: string;
+  quotaRevision: string;
   name: string;
   signedIn: boolean;
   method: AuthMethod | null;
@@ -271,6 +272,7 @@ export class ModelRegistry implements ModelResolver {
       expires: number | null;
       endpointChanged: boolean;
       stored: boolean;
+      credentialFingerprint: string;
       /** What Pi says this credential can call, cached for the synchronous resolver. */
       models: readonly Model<Api>[];
     }
@@ -450,10 +452,17 @@ export class ModelRegistry implements ModelResolver {
       models = allowed ? available.filter((model) => allowed.has(model.id)) : available;
     }
     if (this.statusChecks.get(providerId) !== check) return;
+    const credentialFingerprint = createHash('sha256')
+      .update(JSON.stringify([method, stored ?? null]))
+      .digest('hex');
+    const previous = this.status.get(providerId);
+    if (previous && previous.credentialFingerprint !== credentialFingerprint)
+      this.credentialChanged(providerId);
     this.status.set(providerId, {
       method,
       expires: stored?.type === 'oauth' ? stored.expires : null,
       stored: stored !== undefined,
+      credentialFingerprint,
       endpointChanged: Boolean(
         endpoint && stored?.type === 'api_key' && stored.env?.[ENDPOINT_ORIGIN] !== endpoint.origin,
       ),
@@ -590,6 +599,10 @@ export class ModelRegistry implements ModelResolver {
     if (context.errors.length)
       return { ok: false, code: 'CAPABILITY_DENIED', reason: context.errors.join('; ') };
     const endpointHash = this.pin(config.provider, config.model);
+    const endpoint = this.options.endpoints?.get(config.provider);
+    const endpointIdentity = endpoint
+      ? createHash('sha256').update(endpoint.spec.baseUrl).digest('hex')
+      : undefined;
     return {
       ok: true,
       snapshot: {
@@ -604,6 +617,7 @@ export class ModelRegistry implements ModelResolver {
         maxOutputTokens: this.models.getModel(config.provider, config.model)!.maxTokens,
         imageInput: this.models.getModel(config.provider, config.model)!.input.includes('image'),
         ...(endpointHash ? { endpointHash } : {}),
+        ...(endpointIdentity ? { endpointIdentity } : {}),
         ...(config.workerIsolation ? { workerIsolation: config.workerIsolation } : {}),
         reasoning: reasoningCapabilities(this.models.getModel(config.provider, config.model)),
         // The run record knows oauth and api_key; a keyless endpoint is recorded as api_key.
@@ -981,6 +995,14 @@ export class ModelRegistry implements ModelResolver {
     modelContextWindows = this.options.modelContextWindows,
   ) {
     const before = this.options.endpoints ?? new Map<string, Endpoint>();
+    const changed = [...endpoints.values()]
+      .filter((endpoint) => !sameAccess(before.get(endpoint.providerId), endpoint))
+      .map((endpoint) => endpoint.providerId);
+    for (const id of new Set([
+      ...changed,
+      ...[...before.keys()].filter((id) => !endpoints.has(id)),
+    ]))
+      this.credentialChanged(id);
     this.profiles = profiles;
     this.options = {
       ...this.options,
@@ -997,9 +1019,6 @@ export class ModelRegistry implements ModelResolver {
     }
     // A new endpoint, a new address or access, or an address with no list yet fetches its list.
     // A fetch in flight for an unchanged address and access goes on; its result is kept.
-    const changed = [...endpoints.values()]
-      .filter((endpoint) => !sameAccess(before.get(endpoint.providerId), endpoint))
-      .map((endpoint) => endpoint.providerId);
     const unlisted = [...endpoints.values()]
       .filter((endpoint) => !endpoint.fetchedAt)
       .map((endpoint) => endpoint.providerId);
@@ -1276,6 +1295,7 @@ export class ModelRegistry implements ModelResolver {
       const endpoint = this.options.endpoints?.get(providerId);
       return {
         providerId,
+        quotaRevision: this.quotaRevision(providerId),
         name: this.providerName(providerId),
         signedIn: Boolean(status?.method),
         method: status?.method ?? null,
@@ -1490,8 +1510,12 @@ export class ModelRegistry implements ModelResolver {
     this.credentialEpochs.set(providerId, (this.credentialEpochs.get(providerId) ?? 0) + 1);
   }
 
-  private fetchEpoch(providerId: string) {
+  quotaRevision(providerId: string) {
     return String(this.credentialEpochs.get(providerId) ?? 0);
+  }
+
+  async refreshQuotaRevision(providerId: string) {
+    if (this.knownProvider(providerId)) await this.refreshStatus(providerId);
   }
 
   private track(work: Promise<unknown>) {
@@ -1567,7 +1591,7 @@ export class ModelRegistry implements ModelResolver {
       }
       return Promise.reject(new RegistryError('not_found', 'no such model provider'));
     }
-    const epoch = this.fetchEpoch(providerId);
+    const epoch = this.quotaRevision(providerId);
     const running = this.fetches.get(providerId);
     if (running && running.epoch === epoch && sameAccess(running.endpoint, endpoint))
       return running.promise;
@@ -1594,7 +1618,7 @@ export class ModelRegistry implements ModelResolver {
   ): Promise<EndpointModelsView> {
     const current = () =>
       !signal.aborted &&
-      this.fetchEpoch(providerId) === epoch &&
+      this.quotaRevision(providerId) === epoch &&
       sameAccess(this.options.endpoints?.get(providerId), endpoint);
     const late = () =>
       new RegistryError(

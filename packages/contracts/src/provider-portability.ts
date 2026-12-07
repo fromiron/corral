@@ -51,6 +51,7 @@ export type ProviderContinuationTarget = z.infer<typeof ProviderContinuationTarg
 export const PROVIDER_HANDOFF_BYTES = 16_384;
 export const PROVIDER_HANDOFF_CHARACTERS = 8_192;
 export const ProviderHandoffMetadata = z.strictObject({
+  portableVersion: z.literal(1).optional(),
   sourceKind: z.enum(['pi', 'external_acp', 'imported']),
   sourceRunId: Identifier.nullable(),
   sourceSessionId: Identifier,
@@ -97,7 +98,7 @@ export const ProviderQuotaSnapshot = z.strictObject({
   providerId: Identifier,
   source: z.enum(['response_headers', 'provider_endpoint']),
   observedAt: z.iso.datetime(),
-  status: z.enum(['reported', 'unsupported', 'failed']),
+  status: z.enum(['reported', 'not_reported', 'unsupported', 'failed']),
   windows: z.array(ProviderQuotaWindow).max(16),
 });
 export type ProviderQuotaSnapshot = z.infer<typeof ProviderQuotaSnapshot>;

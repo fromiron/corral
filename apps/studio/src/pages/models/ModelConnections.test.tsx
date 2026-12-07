@@ -255,6 +255,27 @@ describe('Connections tab', () => {
     expect(open?.querySelector('[role="progressbar"]')?.getAttribute('aria-label')).toBe('Tokens');
   });
 
+  it('clears the previous connection quota and labels a response without a quota report', async () => {
+    fixture.models.providerQuota = vi.fn(async () => ({
+      providerId: 'hive',
+      source: 'response_headers' as const,
+      observedAt: '2026-12-07T00:00:00.000Z',
+      status: 'not_reported' as const,
+      windows: [],
+    }));
+    await show([hive({ quotaRevision: '1' })]);
+    await toggle('Hive');
+    await click(control('Check remaining quota'));
+    expect(row('Hive')?.textContent).toContain('Remaining quota was not reported.');
+    expect(row('Hive')?.textContent).toContain('Observed at');
+    expect(row('Hive')?.querySelector('[role="progressbar"]')).toBeNull();
+
+    await show([hive({ quotaRevision: '2' })]);
+    expect(row('Hive')?.textContent).not.toContain('Remaining quota was not reported.');
+    expect(control('Check remaining quota')).toBeDefined();
+    expect(fixture.models.providerQuota).toHaveBeenCalledTimes(1);
+  });
+
   it('shows each connection as one line: the method and count, or the one thing to do', async () => {
     await show();
     // Rows that need the person come first, then the connected ones, each by name.

@@ -1442,7 +1442,9 @@ export class Coordinator {
       const handoff = source.snapshot.providerHandoff;
       if (
         handoff &&
-        (handoff.byteCount > this.policy.maxArtifactBytes || !this.getProviderHandoff(source.runId))
+        (handoff.portableVersion !== 1 ||
+          handoff.byteCount > this.policy.maxArtifactBytes ||
+          !this.getProviderHandoff(source.runId))
       )
         throw new ToolRefusal(
           'CAPABILITY_DENIED',
@@ -1794,9 +1796,15 @@ export class Coordinator {
     const {
       contextWindow: _currentWindow,
       contextPolicy: _currentPolicy,
+      endpointIdentity: _currentEndpointIdentity,
       ...binding
     } = current.snapshot;
-    const { contextWindow: _oldWindow, contextPolicy: _oldPolicy, ...oldBinding } = frozen;
+    const {
+      contextWindow: _oldWindow,
+      contextPolicy: _oldPolicy,
+      endpointIdentity: _oldEndpointIdentity,
+      ...oldBinding
+    } = frozen;
     return hashOf(binding) === hashOf(oldBinding) ? { ok: true, snapshot: frozen } : current;
   }
 
@@ -2023,6 +2031,10 @@ export class Coordinator {
       }
     }
     const autoRoute = 'autoRoute' in request ? request.autoRoute : undefined;
+    const original = recovery?.source ?? branch?.source ?? forkSource;
+    const authoredRequest = original
+      ? portableRequest(original.snapshot)
+      : (resolved.definition as CorralDefinition | undefined)?.input?.brief;
 
     const seeded = request.startFrom
       ? this.startFromVersion(resolved.definition, request.startFrom)
@@ -2188,30 +2200,22 @@ export class Coordinator {
             this.externalContinuationTarget,
           )
         : undefined;
-    const source =
-      through &&
-      (through.snapshot.continuationTarget ??
-        continuationTarget(
-          through.snapshot.definition,
-          through.snapshot.models,
-          through.snapshot.mode,
-          this.externalContinuationTarget,
-        ));
+    const source = through && this.continuationOf(through);
     const sessionId = request.sessionId;
     const handoffSource =
       branch?.preview.artifactVersionId === null && branch.source.snapshot.providerHandoff
         ? branch.source.runId
         : null;
     const replayHandoff = handoffSource ? this.getProviderHandoff(handoffSource) : null;
-    if (handoffSource && !replayHandoff)
+    if (handoffSource && replayHandoff?.metadata.portableVersion !== 1)
       return refuse({
         code: 'CAPABILITY_DENIED',
         message: 'the source provider handoff is unavailable',
       });
     let handoffPacket: ProviderHandoffPacket | undefined = replayHandoff ?? undefined;
     if (sessionId && target && !request.startFrom && !recovery && !forkFrom && !branch) {
-      if (through && source && (source.kind !== target.kind || source.key !== target.key)) {
-        const { turns, omitted } = this.sessionTurns(sessionId, through.runId);
+      if (through && source && !sameContinuationTarget(source, target)) {
+        const { turns, omitted } = this.sessionTurns(sessionId, through.runId, true);
         handoffPacket = buildProviderHandoff(
           {
             kind: source.kind,
@@ -2617,6 +2621,7 @@ export class Coordinator {
           }
         : {}),
       ...(conversation ? { conversation: conversation.provenance } : {}),
+      ...(request.sessionId && typeof authoredRequest === 'string' ? { authoredRequest } : {}),
       ...(target ? { continuationTarget: target } : {}),
       ...(handoffPacket ? { providerHandoff: handoffPacket.metadata } : {}),
       ...(recovery
@@ -3043,17 +3048,18 @@ export class Coordinator {
     return { definition: { ...parsed, input: { ...parsed.input, brief } } };
   }
 
-  private recordedTurns(began: ContinuedConversation): {
-    turns: (ConversationTurn & { artifactVersionId: string | null })[];
+  private recordedTurns(
+    began: ContinuedConversation,
+    portable = false,
+  ): {
+    turns: StoredConversationTurn[];
     missing: number;
   } {
-    const turns: (ConversationTurn & { artifactVersionId: string | null })[] = [];
+    const turns: StoredConversationTurn[] = [];
     for (const { runId, artifactVersionId } of began.turns) {
       const run = this.store.getRun(runId);
       if (!run) continue;
-      const turn = {
-        ...(this.store.getConversationTurn(runId) ?? this.primaryConversationTurn(run)),
-      };
+      const turn = this.sessionTurn(run, portable);
       turns.push(
         artifactVersionId === null && turn.answer !== null
           ? { ...turn, answer: null, answerOmitted: true, artifactVersionId: null }
@@ -3061,6 +3067,23 @@ export class Coordinator {
       );
     }
     return { turns, missing: began.turns.length - turns.length };
+  }
+
+  private sessionTurn(run: StoredRun, portable: boolean): StoredConversationTurn {
+    const turn = this.store.getConversationTurn(run.runId) ?? this.primaryConversationTurn(run);
+    return { ...turn, ...(portable ? { request: portableRequest(run.snapshot) } : {}) };
+  }
+
+  private continuedHandoff(ref: NonNullable<ContinuedConversation['handoff']>) {
+    const packet = this.getProviderHandoff(ref.runId);
+    return packet?.metadata.portableVersion === 1 && packet.metadata.textHash === ref.textHash
+      ? packet
+      : null;
+  }
+
+  private continuationOf(run: StoredRun) {
+    const { continuationTarget: frozen, definition, models, mode } = run.snapshot;
+    return frozen ?? continuationTarget(definition, models, mode, this.externalContinuationTarget);
   }
 
   private conversationOf(
@@ -3071,18 +3094,25 @@ export class Coordinator {
     | undefined {
     const began = source.snapshot.conversation;
     if (!began) return undefined;
+    const handoff = began.handoff ? this.continuedHandoff(began.handoff) : null;
+    if (began.handoff && !handoff)
+      return {
+        error: { code: 'CAPABILITY_DENIED', message: 'the conversation handoff is unavailable' },
+      };
     const { turns, missing } = this.recordedTurns(began);
     const conversation: SessionConversation = {
       turns: turns.map(({ artifactVersionId: _id, ...turn }) => turn),
       omittedTurns: began.omittedTurns,
     };
-    const bytes = conversation.turns.reduce(
-      (sum, turn) =>
-        sum +
-        utf8ToBytes(turn.request).length +
-        (turn.answer ? utf8ToBytes(turn.answer).length : 0),
-      0,
-    );
+    const bytes =
+      (handoff?.metadata.byteCount ?? 0) +
+      conversation.turns.reduce(
+        (sum, turn) =>
+          sum +
+          utf8ToBytes(turn.request).length +
+          (turn.answer ? utf8ToBytes(turn.answer).length : 0),
+        0,
+      );
     if (bytes > this.policy.maxArtifactBytes)
       return {
         error: {
@@ -3103,7 +3133,12 @@ export class Coordinator {
   private sessionTurns(
     sessionId: string,
     throughRunId: string,
-  ): { turns: (ConversationTurn & { artifactVersionId: string | null })[]; omitted: number } {
+    portable = false,
+  ): {
+    turns: StoredConversationTurn[];
+    omitted: number;
+    handoff?: ContinuedConversation['handoff'];
+  } {
     const read = (runId: string) => {
       const stored = this.store.getRun(runId);
       return stored
@@ -3115,23 +3150,41 @@ export class Coordinator {
       .filter((summary) => summary.sessionId === sessionId)
       .map((summary) => summary.runId)
       .reverse();
-    const began = read(order[0] ?? '')?.snapshot.conversation;
+    const runs = order
+      .slice(0, order.indexOf(throughRunId) + 1)
+      .map(read)
+      .filter(
+        (run): run is StoredRun =>
+          !!run && !run.snapshot.meeting && TERMINAL_RUN_STATUSES.has(run.projection.status),
+      );
+    const latest = runs.at(-1);
+    const target = latest && this.continuationOf(latest);
+    const segmentStart = target
+      ? runs.findLastIndex((run) => {
+          const preceding = this.continuationOf(run);
+          return preceding && !sameContinuationTarget(preceding, target);
+        }) + 1
+      : 0;
+    const boundaryIndex = runs.findLastIndex((run) => Boolean(run.snapshot.providerHandoff));
+    const boundary = boundaryIndex >= segmentStart ? runs[boundaryIndex] : undefined;
+    const began = !boundary && !segmentStart ? runs[0]?.snapshot.conversation : undefined;
     const inherited =
       began && this.store.getRun(began.throughRunId)?.sessionId !== sessionId
-        ? this.recordedTurns(began)
+        ? this.recordedTurns(began, portable)
         : null;
+    const handoff =
+      boundary?.snapshot.providerHandoff?.portableVersion === 1
+        ? { runId: boundary.runId, textHash: boundary.snapshot.providerHandoff.textHash }
+        : inherited
+          ? began?.handoff
+          : undefined;
     const turns = inherited?.turns ?? [];
-    for (const runId of order.slice(0, order.indexOf(throughRunId) + 1)) {
-      const run = read(runId);
-      if (!run || run.snapshot.meeting || !TERMINAL_RUN_STATUSES.has(run.projection.status))
-        continue;
-      turns.push({
-        ...(this.store.getConversationTurn(runId) ?? this.primaryConversationTurn(run)),
-      });
-    }
+    for (const run of runs.slice(Math.max(segmentStart, boundaryIndex)))
+      turns.push(this.sessionTurn(run, portable));
     return {
       turns,
       omitted: inherited && began ? began.omittedTurns + inherited.missing : 0,
+      handoff,
     };
   }
 
@@ -3161,10 +3214,18 @@ export class Coordinator {
       return notFound(`session ${sessionId} has no run ${throughRunId}`);
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
-    const { turns, omitted } = this.sessionTurns(sessionId, throughRunId);
+    const { turns, omitted, handoff } = this.sessionTurns(sessionId, throughRunId);
+    const packet = handoff ? this.continuedHandoff(handoff) : null;
+    if (handoff && (!packet || packet.metadata.byteCount > this.policy.maxArtifactBytes))
+      return {
+        error: {
+          code: 'CAPABILITY_DENIED',
+          message: 'the conversation handoff is unavailable at this budget',
+        },
+      };
     const bytes = (turn: ConversationTurn) =>
       utf8ToBytes(turn.request).length + (turn.answer ? utf8ToBytes(turn.answer).length : 0);
-    const cap = this.policy.maxArtifactBytes;
+    const cap = this.policy.maxArtifactBytes - (packet?.metadata.byteCount ?? 0);
     let total = turns.reduce((sum, turn) => sum + bytes(turn), 0);
     let omittedTurns = omitted;
     while (turns.length && total > cap) {
@@ -3197,6 +3258,7 @@ export class Coordinator {
         turns: turns.map(({ runId, artifactVersionId }) => ({ runId, artifactVersionId })),
         omittedTurns,
         contextHash: hashOf(conversation),
+        ...(handoff ? { handoff } : {}),
       },
     };
   }
@@ -6673,14 +6735,18 @@ export class Coordinator {
       : (item ? [{ kind: 'run_input' as const, name: 'criteria' }] : bindings).map((binding) =>
           this.resolveInputs(run, spec.nodeId, [binding], spec.iterationId, requiredSources),
         );
+    const handoff = run.snapshot.providerHandoff;
+    const carriedHandoff = handoff
+      ? { runId: run.runId, textHash: handoff.textHash }
+      : run.snapshot.conversation?.handoff;
     const handoffText =
-      run.snapshot.providerHandoff &&
+      carriedHandoff &&
       run.snapshot.continuationTarget?.nodeId === spec.nodeId &&
       !item &&
       !contextRef &&
       spec.assignment.kind === 'scheduled' &&
       !spec.inputs
-        ? (this.getProviderHandoff(run.runId)?.text ?? null)
+        ? (this.continuedHandoff(carriedHandoff)?.text ?? null)
         : null;
     const input: AgentStartInput = {
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
@@ -12839,6 +12905,26 @@ function summarizeArgs(args: Record<string, unknown>): Record<string, unknown> {
 
 function autoCancellationHash(sessionId: string | undefined): string {
   return hashOf({ type: 'cancel_auto_start', sessionId: sessionId ?? null });
+}
+
+function portableRequest(snapshot: RunSnapshot): string {
+  return (
+    snapshot.authoredRequest ??
+    snapshot.definition.input.brief
+      .split(
+        /\n(?:References \(pointers the person chose; they do not grant access to files or tools\):|Start from this earlier version:|Continue from the selected result below\.)/,
+        1,
+      )[0]
+      ?.trimEnd() ??
+    ''
+  );
+}
+
+function sameContinuationTarget(
+  a: NonNullable<RunSnapshot['continuationTarget']>,
+  b: NonNullable<RunSnapshot['continuationTarget']>,
+): boolean {
+  return a.kind === b.kind && a.key === b.key;
 }
 
 /** The text appended to a brief that starts from an earlier version. */

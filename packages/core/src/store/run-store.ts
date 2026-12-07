@@ -58,6 +58,7 @@ export interface RunSnapshot {
   meetingHandoff?: MeetingHandoffOrigin;
   /** where this Run's copied session turns came from; the text is its own record. */
   conversation?: ContinuedConversation;
+  authoredRequest?: string;
   continuationTarget?: ProviderContinuationTarget;
   providerHandoff?: ProviderHandoffMetadata;
   startedAt: string;

@@ -652,7 +652,7 @@ function ConnectionDetails({
       ) : null}
       {quota ? (
         <ProviderQuotaDetails
-          key={`${provider.providerId}:${provider.method}:${provider.source}:${provider.endpoint}`}
+          key={`${provider.providerId}:${provider.method}:${provider.source}:${provider.endpoint}:${provider.quotaRevision}`}
           read={quota}
         />
       ) : null}

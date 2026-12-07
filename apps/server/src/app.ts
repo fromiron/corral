@@ -537,7 +537,6 @@ async function createCorralServer(
   await recoverSdkWorkers(workerLeaseDirectory);
   const clock = options.clock ?? systemClock;
   const cliImport = new CliSessionImport(options.cliSessionImport);
-  const providerQuota = new ProviderQuota(() => clock.nowIso(), options.providerQuotaReader);
   const ids = options.ids ?? new RandomIdFactory();
   const db = openWorkspaceDatabase(workspace.dbPath);
   const images = new ImageStore(db, clock);
@@ -554,6 +553,12 @@ async function createCorralServer(
   });
   const backendSessionId = ids.next('run').replace(/^run_/, 'backend_');
   let registry: ModelRegistry | null = null;
+  const quotaRevision = (providerId: string) => registry?.quotaRevision(providerId);
+  const providerQuota = new ProviderQuota(
+    () => clock.nowIso(),
+    options.providerQuotaReader,
+    quotaRevision,
+  );
   // models.dev metadata and fetched endpoint lists, both in the user's config directory.
   const modelCatalog = options.live
     ? new ModelCatalogService(
@@ -800,7 +805,9 @@ async function createCorralServer(
   });
   registry?.configureRequests({
     store: modelAttempts,
-    onResponseHeaders: (providerId, headers, at) => providerQuota.observe(providerId, headers, at),
+    quotaRevision,
+    onResponseHeaders: (providerId, headers, at, revision) =>
+      providerQuota.observe(providerId, headers, at, revision),
     onUsage: (intent) => coordinator.recordAutoRouteUsage(intent),
     acquire: (signal) => coordinator.acquireAuxiliaryModelSlot(signal),
     adopt: (intent) => coordinator.adoptModelSlot(intent),
@@ -1301,6 +1308,7 @@ async function createCorralServer(
   app.post<ProviderParams>('/api/v1/models/providers/:providerId/quota', async (request, reply) => {
     const provider = Identifier.safeParse(request.params.providerId);
     if (!provider.success) return fail(reply, 'SCHEMA_INVALID', 'invalid provider identifier');
+    await registry?.refreshQuotaRevision(provider.data);
     return reply.header('Cache-Control', 'no-store').send(await providerQuota.read(provider.data));
   });
   const damagedCredentials = (reply: FastifyReply, error: unknown) => {

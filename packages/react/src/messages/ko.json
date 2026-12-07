@@ -33,6 +33,7 @@
     "openRun": "원본 실행 열기",
     "openImport": "가져온 대화 열기",
     "range": "생략 범위 {first, number}–{last, number}",
+    "retainedRange": "가져온 메시지 {first, number}–{last, number}번을 인계에서 생략했습니다.",
     "preview": "인계 본문 읽기",
     "empty": "인계에 포함된 대화가 없습니다.",
     "loading": "인계 본문을 읽고 있습니다.",

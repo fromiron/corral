@@ -51,40 +51,57 @@ function rateLimits(headers: Headers): ProviderQuotaWindow[] {
 }
 
 export class ProviderQuota {
-  private readonly headers = new Map<string, ProviderQuotaSnapshot>();
+  private readonly headers = new Map<
+    string,
+    {
+      revision: string | undefined;
+      snapshot: ProviderQuotaSnapshot;
+    }
+  >();
   private readonly now: () => string;
   private readonly readers: ProviderQuotaReaders;
+  private readonly revisionOf?: (providerId: string) => string | undefined;
 
-  constructor(now: () => string, readers: ProviderQuotaReaders = {}) {
+  constructor(
+    now: () => string,
+    readers: ProviderQuotaReaders = {},
+    revisionOf?: (providerId: string) => string | undefined,
+  ) {
     this.now = now;
     this.readers = readers;
+    this.revisionOf = revisionOf;
   }
 
-  observe(providerId: string, headers: Headers, observedAt: string) {
-    if (!Identifier.safeParse(providerId).success) return;
+  observe(providerId: string, headers: Headers, observedAt: string, revision?: string) {
+    if (!Identifier.safeParse(providerId).success || revision !== this.revisionOf?.(providerId))
+      return;
     const windows = rateLimits(headers);
-    if (windows.length > 0)
-      this.headers.set(providerId, {
+    this.headers.set(providerId, {
+      revision,
+      snapshot: {
         providerId,
         source: 'response_headers',
         observedAt,
-        status: 'reported',
+        status: windows.length ? 'reported' : 'not_reported',
         windows,
-      });
+      },
+    });
   }
 
   async read(providerId: string): Promise<ProviderQuotaSnapshot> {
+    const revision = this.revisionOf?.(providerId);
     const reader = Object.hasOwn(this.readers, providerId) ? this.readers[providerId] : undefined;
-    if (!reader)
-      return (
-        this.headers.get(providerId) ?? {
-          providerId,
-          source: 'response_headers',
-          observedAt: this.now(),
-          status: 'unsupported',
-          windows: [],
-        }
-      );
+    if (!reader) {
+      const entry = this.headers.get(providerId);
+      if (entry && entry.revision === revision) return entry.snapshot;
+      return {
+        providerId,
+        source: 'response_headers',
+        observedAt: this.now(),
+        status: 'unsupported',
+        windows: [],
+      };
+    }
     try {
       const signal = AbortSignal.timeout(10_000);
       const windows = endpointWindows.parse(await reader(signal)).map((window) => ({
@@ -93,11 +110,12 @@ export class ProviderQuota {
         unit: redactCredentialsAndPaths(window.unit, []),
       }));
       signal.throwIfAborted();
+      if (revision !== this.revisionOf?.(providerId)) throw new Error('connection changed');
       return {
         providerId,
         source: 'provider_endpoint',
         observedAt: this.now(),
-        status: 'reported',
+        status: windows.length ? 'reported' : 'not_reported',
         windows,
       };
     } catch {

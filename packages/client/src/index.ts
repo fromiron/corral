@@ -1497,6 +1497,7 @@ export interface EndpointModelsView {
 
 export interface ProviderAuthView {
   providerId: string;
+  quotaRevision?: string;
   name: string;
   signedIn: boolean;
   method: 'oauth' | 'api_key' | 'none' | null;

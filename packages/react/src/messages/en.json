@@ -33,6 +33,7 @@
     "openRun": "Open source run",
     "openImport": "Open imported conversation",
     "range": "Omitted range {first, number}–{last, number}",
+    "retainedRange": "Imported messages {first, number}–{last, number} omitted from handoff",
     "preview": "Read carried text",
     "empty": "The packet contains no excerpts.",
     "loading": "Loading the handoff…",

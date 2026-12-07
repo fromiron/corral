@@ -7,13 +7,14 @@ import {
   truncateSync,
   writeFileSync,
 } from 'node:fs';
-import { readdir } from 'node:fs/promises';
+import { opendir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentStartInput } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { CliSessionImport } from '../src/cli-session-import.ts';
 import { type ServerOptions, startCorralServer } from '../src/index.ts';
 
 const cleanup: (() => Promise<void> | void)[] = [];
@@ -26,6 +27,9 @@ const scanner = '/projects/default/cli-sessions/scan';
 const importer = '/projects/default/cli-sessions/import';
 const quota = '/models/providers';
 
+const codexRecord = (type: string, payload: unknown) =>
+  JSON.stringify({ type, payload, timestamp: at });
+
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'corral-portable-provider-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
@@ -35,7 +39,7 @@ function fixture() {
   for (const path of [claude, codex, project]) mkdirSync(path);
   const workspace = join(root, 'workspace');
   const starts: AgentStartInput[] = [];
-  const list = vi.fn((path: string) => readdir(path, { withFileTypes: true }));
+  const list = vi.fn(opendir);
   const boot = async (patch: Partial<ServerOptions> = {}) => {
     const server = await startCorralServer({
       workspace,
@@ -49,7 +53,7 @@ function fixture() {
       }),
       cliSessionImport: {
         roots: { claude_code: [claude], codex: [codex] },
-        fs: { readdir: list },
+        fs: { opendir: list },
         ...patch.cliSessionImport,
       },
       ...(patch.providerQuotaReader ? { providerQuotaReader: patch.providerQuotaReader } : {}),
@@ -306,4 +310,96 @@ it('only calls an explicitly configured quota reader and returns bounded, source
   const error = await send(`${quota}/anthropic/quota`, 'POST');
   expect(error.body).toMatchObject({ status: 'failed', windows: [] });
   expect(JSON.stringify(error.body)).not.toMatch(/secret|\/home\//);
+});
+
+it('rejects a Codex transcript whose later turn uses a different project directory', async () => {
+  const f = fixture();
+  const meta = (id: string) => codexRecord('session_meta', { id, cwd: f.project });
+  const question = (message: string) => codexRecord('event_msg', { type: 'user_message', message });
+  writeFileSync(
+    join(f.codex, 'mixed.jsonl'),
+    [
+      meta('mixed'),
+      question('Selected project question'),
+      codexRecord('turn_context', { cwd: join(f.root, 'foreign-project') }),
+      question('Foreign project question'),
+      codexRecord('turn_context', { cwd: f.project }),
+      question('Selected project resumed'),
+    ].join('\n'),
+  );
+  writeFileSync(
+    join(f.codex, 'same.jsonl'),
+    [
+      meta('same'),
+      question('Eligible control'),
+      codexRecord('turn_context', { cwd: f.project }),
+    ].join('\n'),
+  );
+  const { send } = await f.boot();
+  await send('/projects/default/workspace', 'PUT', { path: f.project });
+  const scan = await send(scanner, 'POST');
+  expect(scan.body.candidates.map(({ title }: { title: string }) => title)).toEqual([
+    'Eligible control',
+  ]);
+});
+
+it('redacts standalone PATs and UNC paths from imported titles and messages', async () => {
+  const f = fixture();
+  const pat = `ghu_${'p'.repeat(30)}`;
+  const fineGrained = `github_pat_${'z'.repeat(30)}`;
+  const unc = String.raw`\\fixture-host\private-share\secrets`;
+  writeFileSync(
+    join(f.claude, 'redaction.jsonl'),
+    [
+      f.claudeRecord('mask', 'user', `Check ${pat} ${unc}`),
+      f.claudeRecord('mask', 'assistant', `Found ${fineGrained} at ${unc}`),
+    ].join('\n'),
+  );
+  const { send } = await f.boot();
+  await send('/projects/default/workspace', 'PUT', { path: f.project });
+  const scan = await send(scanner, 'POST');
+  expect(scan.body.candidates[0].title).toContain('Check');
+  expect(JSON.stringify(scan.body)).not.toMatch(/ghu_|fixture-host|private-share/);
+  const imported = await send(importer, 'POST', {
+    candidateId: scan.body.candidates[0].candidateId,
+  });
+  const history = await send(`/sessions/${imported.body.sessionId}/imported-history`);
+  expect(history.body.messages[1].text).toContain('Found');
+  expect(JSON.stringify(history.body)).not.toMatch(/ghu_|github_pat_|fixture-host|private-share/);
+});
+
+it('preserves a JSONL record with a UTF-8 character split across file reads', async () => {
+  const f = fixture();
+  const line = f.claudeRecord('chunked', 'user', 'Split 표 across reads');
+  const prefix = Buffer.byteLength(line.slice(0, line.indexOf('표')));
+  const malformed = 'x'.repeat(64 * 1024 - prefix - 2);
+  writeFileSync(join(f.claude, 'chunked.jsonl'), `${malformed}\n${line}`);
+  const service = new CliSessionImport({ roots: { claude_code: [f.claude] } });
+  const scan = await service.scan('default', f.project);
+  expect(scan.limited).toBe(false);
+  expect(scan.candidates.map(({ title }) => title)).toEqual(['Split 표 across reads']);
+});
+
+it.each([
+  ['directory entries', { directoryEntries: 1 }],
+  ['files', { files: 1 }],
+  ['JSONL lines', { lineBytes: 320 }],
+  ['extracted message text', { messageCharacters: 16 }],
+] as const)('stops CLI scans at the configured cap for %s', async (_label, scanLimits) => {
+  const f = fixture();
+  writeFileSync(join(f.claude, 'a.jsonl'), f.claudeRecord('small', 'user', 'Small control'));
+  writeFileSync(
+    join(f.claude, 'b.jsonl'),
+    f.claudeRecord(
+      'big',
+      'user',
+      Array.from({ length: 12 }, () => ({ type: 'text', text: 'long block' })),
+    ),
+  );
+  const service = new CliSessionImport({ roots: { claude_code: [f.claude] }, scanLimits });
+  const scan = await service.scan('default', f.project);
+  expect(scan.limited).toBe(true);
+  expect(scan.candidates.map(({ title }) => title)).toEqual(
+    'directoryEntries' in scanLimits ? [] : ['Small control'],
+  );
 });
