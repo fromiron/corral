@@ -130,7 +130,7 @@ export function LineageRail({ lineage }: { lineage: PullRequestLineage }) {
       ) : null}
       <ol
         aria-label={t('label')}
-        className="m-0 flex min-w-0 list-none flex-wrap items-center gap-x-1.5 gap-y-1 p-0"
+        className="m-0 flex min-w-0 flex-1 list-none flex-wrap items-center gap-x-1.5 gap-y-1 p-0"
       >
         {stack.openBelow ? (
           <li className="inline-flex items-center gap-1.5">
