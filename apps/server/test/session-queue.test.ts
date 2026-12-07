@@ -233,6 +233,40 @@ it('starts the first queued request once when the run ends, and records its run'
   expect(s.runsOf(session.sessionId)).toHaveLength(3);
 });
 
+it('starts a previously queued per-request choice with provider default after reading it from SQLite', async () => {
+  const s = await setup();
+  const session = await s.session();
+  const gate = s.hold();
+  const first = await s.ask(session.sessionId, 'cmd_before_upgrade');
+  const entry = await s.queue(session.sessionId, 'Continue the work.', { start: START });
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    const old = { modelProfile: 'model-a', reasoning: { mode: 'route' } };
+    const entries = (await s.repository.getSession(session.sessionId))?.entries.map((item) =>
+      item.entryId === entry.entryId ? { ...item, start: { ...item.start, choice: old } } : item,
+    );
+    db.prepare('UPDATE work_sessions SET entries_json=?, auto_json=? WHERE id=?').run(
+      JSON.stringify(entries),
+      JSON.stringify(old),
+      session.sessionId,
+    );
+  } finally {
+    db.close();
+  }
+  expect((await s.repository.getSession(session.sessionId))?.auto?.reasoning).toEqual({
+    mode: 'provider_default',
+  });
+  gate.open();
+  await s.ended(first.runId);
+  const next = await s.settledEntry(session.sessionId, entry.entryId);
+  expect(next?.state).toBe('started');
+  const definition = await s.transport.getRunDefinition(next?.runId ?? '');
+  expect(definition?.roles.map((role) => role.reasoning)).toEqual([
+    { mode: 'provider_default' },
+    { mode: 'provider_default' },
+  ]);
+});
+
 it('a screen starting the same entry reaches the same single run', async () => {
   const s = await setup();
   const session = await s.session();

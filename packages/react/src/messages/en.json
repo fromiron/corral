@@ -3062,7 +3062,6 @@
       "reasoning": "Reasoning",
       "effort": "Effort",
       "policyDefault": "Default",
-      "policyRoute": "Per request",
       "demo": "Simulation",
       "demoEmpty": "The demo runs without a live model.",
       "search": "Search models",
@@ -3696,7 +3695,7 @@
   "Reasoning": {
     "label": "Reasoning effort",
     "inherit": "Use saved role setting",
-    "legacy": "Keep existing behavior (unset)",
+    "legacy": "Not specified",
     "provider_default": "Provider default",
     "unsupported": "unsupported",
     "unsupportedHint": "This model does not support this level. Choose another model or effort level.",

@@ -27,6 +27,7 @@ import {
   type ConversationTurn,
   CorralDefinition,
   CreateRunRequest,
+  currentAutoReasoning,
   type DecisionCancellation,
   type DecisionNode,
   type DeliveredDirective,
@@ -160,7 +161,7 @@ import {
   textAttachmentSource,
   validTextAttachments,
 } from './attachments.ts';
-import { type AutoStart, autoDefinition } from './auto-team.ts';
+import { type AutoStart, autoDefinition, matchesAutoRequestHash } from './auto-team.ts';
 import { canonicalJson } from './canonical-json.ts';
 import { BuiltInCheckRunner, CHECK_ROLE_ID, CHECKS_INPUT, checkRole } from './check-runner.ts';
 import type { AdvisorPlan, CompiledPlan } from './compiler/index.ts';
@@ -5255,7 +5256,7 @@ export class Coordinator {
   startRefusal(
     profile: string,
     mode: 'mock' | 'live',
-    reasoning?: ReasoningPolicy | { mode: 'route' },
+    reasoning?: ReasoningPolicy,
     requiresImages = false,
   ): CommandError | null {
     if (this.restoringFiles)
@@ -5270,23 +5271,8 @@ export class Coordinator {
         code: 'CAPABILITY_DENIED',
         message: 'this model has no confirmed image input support',
       };
-    // Choosing per request starts from medium, so the model must support it.
-    if (reasoning?.mode === 'route')
-      return resolution.snapshot.auth === 'mock' ||
-        resolution.snapshot.reasoning?.levels.includes('medium')
-        ? null
-        : {
-            code: 'CAPABILITY_DENIED',
-            message: 'choosing reasoning per request needs a model with a medium level',
-          };
     const error = reasoningError(reasoning, resolution.snapshot);
     return error ? { code: 'CAPABILITY_DENIED', message: error } : null;
-  }
-
-  /** The reasoning levels a profile supports; null when unknown or simulated. */
-  reasoningLevels(profile: string, mode: 'mock' | 'live'): readonly ReasoningLevel[] | null {
-    const resolution = this.models.resolve(profile, mode);
-    return resolution.ok ? (resolution.snapshot.reasoning?.levels ?? null) : null;
   }
 
   /** What an earlier start command returned; null if this command never started a run. */
@@ -5304,7 +5290,11 @@ export class Coordinator {
             ? previous.receipt
             : conflict(commandId, previous.receipt.runId),
       };
-    if (previous && originalRequestHash && previous.originalRequestHash !== originalRequestHash) {
+    if (
+      previous &&
+      originalRequestHash &&
+      !matchesAutoRequestHash(previous.originalRequestHash, originalRequestHash, original)
+    ) {
       const snapshot =
         !previous.originalRequestHash && previous.runId
           ? this.store.getRun(previous.runId)?.snapshot
@@ -5317,7 +5307,7 @@ export class Coordinator {
         route.requestHash ||
         route.modelProfile !== original.choice.modelProfile ||
         canonicalJson(route.harness ?? null) !== canonicalJson(original.harness ?? null) ||
-        canonicalJson(route.reasoning ?? null) !==
+        canonicalJson(route.reasoning ? currentAutoReasoning(route.reasoning) : null) !==
           canonicalJson(original.choice.reasoning ?? null) ||
         route.inputHash !== bytesToHex(sha256(utf8ToBytes(original.brief)))
       )
@@ -11018,7 +11008,7 @@ export class Coordinator {
           const questions = this.parentQuestions(run, input);
           const present = new Set(preparation?.presentQuestionIds ?? []);
           const appended = questions.filter((question) => !present.has(question.questionId));
-          const reasoning = fixedReasoning(input.role.reasoning, preparationId);
+          const reasoning = fixedReasoning(input.role.reasoning, preparationId, input.model);
           // Wait for a model slot; a waiting execution is not in a request and holds none.
           const queuedAt = this.clock.monotonicMs();
           await this.acquireModelSlot(run, input);

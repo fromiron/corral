@@ -1,4 +1,5 @@
 import {
+  inheritsProviderReasoning,
   type ModelProfileSnapshot,
   ReasoningLevel,
   type ReasoningPolicy,
@@ -31,7 +32,7 @@ export function reasoningError(
   if (model.auth === 'mock') return null;
   const capability = model.reasoning;
   if (policy.mode === 'provider_default')
-    return capability?.providerDefault
+    return capability?.providerDefault || inheritsProviderReasoning(model.provider, capability)
       ? null
       : 'provider default reasoning is not verified for this transport';
   return capability?.levels.includes(policy.level)
@@ -39,12 +40,17 @@ export function reasoningError(
     : `reasoning ${policy.level} is not supported by this model`;
 }
 
-/** A fixed level or the provider default, as asked. */
+/** Resolve a request without writing the inherited default into the saved role. */
 export function fixedReasoning(
   policy: ReasoningPolicy | undefined,
   preparationId: string,
+  model?: ModelProfileSnapshot,
 ): ReasoningResolution | undefined {
-  if (!policy) return undefined;
+  if (!policy) {
+    if (model?.auth === 'mock' || !inheritsProviderReasoning(model?.provider, model?.reasoning))
+      return undefined;
+    policy = { mode: 'provider_default' };
+  }
   return {
     preparationId,
     requested: policy,

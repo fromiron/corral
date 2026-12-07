@@ -1,5 +1,6 @@
 import {
   type AgentStartInput,
+  AutoModelChoice,
   canonicalJson,
   type EffectiveHarnessSnapshot,
   isWorkAgent,
@@ -60,16 +61,16 @@ describe('conversation agent', () => {
     );
   });
 
-  it('per request with team none prepares the lead and its helper at fixed medium', () => {
+  it('a legacy session prepares both the conversation lead and its helper with provider default', () => {
     const definition = conversationDefinition({
       id: 'conversation_route',
       brief: 'Fix the bug',
-      choice: { modelProfile: 'model-a', reasoning: { mode: 'route' } },
+      choice: AutoModelChoice.parse({ modelProfile: 'model-a', reasoning: { mode: 'route' } }),
       fileTools: false,
     });
     expect(definition.roles.map((role) => role.reasoning)).toEqual([
-      { mode: 'fixed', level: 'medium' },
-      { mode: 'fixed', level: 'medium' },
+      { mode: 'provider_default' },
+      { mode: 'provider_default' },
     ]);
   });
 

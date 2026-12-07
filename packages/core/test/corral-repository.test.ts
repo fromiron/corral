@@ -332,6 +332,38 @@ it('preserves structured refusal diagnostics when a session is reopened', async 
   expect((await repo.getSession(made.session.sessionId))?.entries[0]?.refusal).toEqual(refusal);
 });
 
+it('restores a legacy session and queued effort without changing the completed choice', async () => {
+  const { store, repo } = setup();
+  const made = await repo.createSession({ projectId: 'default', title: 'Older' });
+  if (!made.ok) throw new Error(made.message);
+  const old = { modelProfile: 'model-a', reasoning: { mode: 'route' } };
+  const current = { modelProfile: 'model-a', reasoning: { mode: 'provider_default' } };
+  const history = {
+    template: 'single',
+    source: 'model',
+    requestedReasoning: old.reasoning,
+    reasoning: 'high',
+    reasoningSource: 'model',
+  };
+  store.setItem(
+    'corral:v1:sessions',
+    JSON.stringify([
+      {
+        ...made.session,
+        auto: old,
+        entries: [
+          { entryId: 'queued', state: 'queued', start: { mode: 'mock', choice: old } },
+          { entryId: 'done', state: 'started', auto: history },
+        ],
+      },
+    ]),
+  );
+  expect(await repo.getSession(made.session.sessionId)).toMatchObject({
+    auto: current,
+    entries: [{ start: { choice: current } }, { auto: history }],
+  });
+});
+
 it('reads a session saved before autoStart as starting its queue', async () => {
   const { store, repo } = setup();
   const made = await repo.createSession({ projectId: 'default', title: 'older' });

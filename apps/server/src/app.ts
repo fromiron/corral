@@ -24,6 +24,7 @@ import {
   CorralDefinitionDraft,
   CreateRunRequest,
   canonicalJson,
+  currentAutoReasoning,
   type DecisionCancellation,
   DocumentCommand,
   type ErrorCode,
@@ -2282,12 +2283,11 @@ async function createCorralServer(
             verificationScope: request.definition.input.verificationScope,
             choice: {
               modelProfile: route.modelProfile,
-              ...(route.reasoning ? { reasoning: route.reasoning } : {}),
+              ...(route.reasoning ? { reasoning: currentAutoReasoning(route.reasoning) } : {}),
             },
             fileTools: workspace.mode !== 'none',
             workspace,
             ...(route.harness ? { harness: route.harness, commandTools: true } : {}),
-            ...(route.reasoningChoice ? { routeLevel: route.reasoningChoice.level } : {}),
           })
         : null;
       const result = coordinator.startRun(
@@ -2325,10 +2325,9 @@ async function createCorralServer(
       );
       return error ? { runId: null, receipt: refusedStart(request, error) } : null;
     },
-    levels: (choice, mode) => coordinator.reasoningLevels(choice.modelProfile, mode),
-    route: ({ brief, choice, mode, signal, levels, models, commandId, sessionId }) =>
+    route: ({ brief, choice, mode, signal, models, commandId, sessionId }) =>
       mode === 'live' && registry
-        ? registry.routeAuto(brief, choice, signal, levels, models?.[choice.modelProfile], {
+        ? registry.routeAuto(brief, choice, signal, models?.[choice.modelProfile], {
             requestId: commandId,
             ...(sessionId ? { sessionId } : {}),
           })

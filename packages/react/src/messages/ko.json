@@ -3059,7 +3059,6 @@
       "reasoning": "추론",
       "effort": "노력 수준",
       "policyDefault": "기본",
-      "policyRoute": "요청별",
       "demo": "시뮬레이션",
       "demoEmpty": "데모에서는 실제 모델을 호출하지 않습니다.",
       "search": "모델 찾기",
@@ -3693,7 +3692,7 @@
   "Reasoning": {
     "label": "추론 노력",
     "inherit": "저장된 역할 설정 사용",
-    "legacy": "기존 동작 유지 (설정 없음)",
+    "legacy": "미설정",
     "provider_default": "공급자 기본값",
     "unsupported": "미지원",
     "unsupportedHint": "현재 모델은 이 단계를 지원하지 않습니다. 다른 모델이나 추론 단계를 선택하세요.",

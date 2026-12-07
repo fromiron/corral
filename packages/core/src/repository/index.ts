@@ -1,13 +1,12 @@
 import {
   AutoModelChoice,
-  AutoReasoning,
   AutoRoute,
-  AutoRouteLevel,
   type Clock,
   CommandError,
   type ComparisonOrigin,
   CorralDefinition,
   CorralDefinitionDraft,
+  currentAutoModelChoice,
   type DelegationOrigin,
   HarnessBindingRef,
   Identifier,
@@ -17,6 +16,8 @@ import {
   MeetingHandoffOrigin,
   MeetingState,
   PermissionMode,
+  RecordedAutoReasoning,
+  RecordedAutoRouteLevel,
   RunInput,
   type RunReference,
   RunReferences,
@@ -184,8 +185,8 @@ export const SessionEntryAuto = AutoRoute.pick({
   .partial({ reason: true, modelProfile: true })
   .extend({
     permissionMode: PermissionMode.optional(),
-    reasoning: AutoRouteLevel.optional(),
-    requestedReasoning: AutoReasoning.optional(),
+    reasoning: RecordedAutoRouteLevel.optional(),
+    requestedReasoning: RecordedAutoReasoning.optional(),
     reasoningSource: z.enum(['model', 'local', 'fallback']).optional(),
   });
 export type SessionEntryAuto = z.infer<typeof SessionEntryAuto>;
@@ -444,6 +445,22 @@ export function planSessionCreate(
   };
 }
 
+function currentEntryStart(start: SessionEntryStart): SessionEntryStart {
+  return { ...start, choice: currentAutoModelChoice(start.choice) };
+}
+
+export function restoreSessionChoices(session: WorkSession): WorkSession {
+  return {
+    ...session,
+    auto: session.auto ? currentAutoModelChoice(session.auto) : null,
+    entries: session.entries.map((entry) =>
+      entry.start && (entry.state === 'queued' || entry.state === 'undelivered')
+        ? { ...entry, start: currentEntryStart(entry.start) }
+        : entry,
+    ),
+  };
+}
+
 export function planSessionUpdate(
   current: WorkSession | null,
   sessionId: string,
@@ -466,7 +483,8 @@ export function planSessionUpdate(
     !SessionAdvisor.safeParse(change.advisor).success
   )
     return { ok: false, error: 'invalid', message: 'The advisor names one model profile.' };
-  if (change.auto && !AutoModelChoice.safeParse(change.auto).success)
+  const auto = change.auto ? AutoModelChoice.safeParse(change.auto) : null;
+  if (auto && !auto.success)
     return { ok: false, error: 'invalid', message: 'The auto model choice is not valid.' };
   if (
     change.meeting !== undefined &&
@@ -501,7 +519,7 @@ export function planSessionUpdate(
       ...(change.objective !== undefined ? { objective: change.objective.trim() } : {}),
       ...(criteria ? { criteria: criteria.data } : {}),
       ...(change.corralId !== undefined ? { corralId: change.corralId } : {}),
-      ...(change.auto !== undefined ? { auto: change.auto } : {}),
+      ...(change.auto !== undefined ? { auto: auto?.data ?? null } : {}),
       ...(change.pinned !== undefined ? { pinned: change.pinned } : {}),
       ...(change.autoStart !== undefined ? { autoStart: change.autoStart } : {}),
       ...(change.advisor !== undefined
@@ -661,7 +679,7 @@ export function planSessionEntry(
           taskScope: value.taskScope ?? null,
           verificationScope: value.verificationScope ?? null,
           meetingHandoff: value.meetingHandoff ?? null,
-          start: value.start ?? null,
+          start: value.start ? currentEntryStart(value.start) : null,
           carriedFrom: value.carriedFrom ?? null,
           afterSetup: value.afterSetup ?? null,
           resend: value.resend ?? null,
@@ -1228,12 +1246,13 @@ export function createKeyValueCorralRepository(
     if (!Array.isArray(parsed)) throw new Error('The saved session list cannot be read.');
     // Sessions saved before auto mode have no choice yet.
     // Sessions saved before autoStart start their queue, as new ones do.
-    return (parsed as WorkSession[]).map((x) => ({
-      ...x,
-      auto: x.auto ?? null,
-      autoStart: x.autoStart ?? true,
-      advisor: x.advisor ?? null,
-    }));
+    return (parsed as WorkSession[]).map((x) =>
+      restoreSessionChoices({
+        ...x,
+        autoStart: x.autoStart ?? true,
+        advisor: x.advisor ?? null,
+      }),
+    );
   };
   const findSession = (sessionId: string) =>
     readSessions().find((x) => x.sessionId === sessionId) ?? null;

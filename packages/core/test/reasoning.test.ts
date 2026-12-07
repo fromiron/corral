@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { Coordinator, InProcessTransport, waitForProjection } from '../src/index.ts';
 
 const definition = () => linearCorral(['writer']);
-function setup() {
+function setup(provider = 'openai') {
   const permits: RequestPermit[] = [];
   const clock = new FakeClock();
   const coordinator = new Coordinator({
@@ -28,7 +28,7 @@ function setup() {
         ok: true,
         snapshot: {
           profile,
-          provider: 'openai',
+          provider,
           modelId: 'gpt-6-luna',
           auth: 'oauth',
           reasoning: {
@@ -43,6 +43,41 @@ function setup() {
 }
 
 describe('role reasoning', () => {
+  it.each([
+    ['openai', 'provider-default'],
+    ['openai-codex', 'provider-default'],
+    ['custom-gateway', undefined],
+  ] as const)(
+    'prepares an unset role on %s without changing its saved settings',
+    async (provider, source) => {
+      const s = setup(provider);
+      const result = s.coordinator.startRun({
+        schemaVersion: '0.1',
+        commandId: 'unset',
+        mode: 'live',
+        definition: definition(),
+      });
+      if (!result.runId) throw new Error(result.receipt.error?.message);
+      const final = await waitForProjection(
+        s.transport,
+        result.runId,
+        (p) => p.status === 'succeeded',
+      );
+      const permit = s.permits[0]!;
+      expect(permit.reasoning?.source).toBe(source);
+      if (source) {
+        expect(permit.reasoning).toMatchObject({
+          requested: { mode: 'provider_default' },
+          resolved: null,
+        });
+      }
+      expect(final.modelCalls[permit.modelCallId]?.reasoning).toEqual(permit.reasoning);
+      expect(s.coordinator.getRunSnapshot(result.runId)?.definition.roles[0]).not.toHaveProperty(
+        'reasoning',
+      );
+    },
+  );
+
   it('preserves absent policy and accepts a fixed policy', () => {
     const role = definition().roles[0]!;
     expect(AgentRole.parse(role)).not.toHaveProperty('reasoning');
@@ -50,24 +85,27 @@ describe('role reasoning', () => {
       AgentRole.safeParse({ ...role, reasoning: { mode: 'fixed', level: 'high' } }).success,
     ).toBe(true);
   });
-  it('carries a role setting to the request permit', async () => {
-    const s = setup();
-    const team = definition();
-    Object.assign(team.roles[0]!, { reasoning: { mode: 'fixed', level: 'high' } });
-    const result = s.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      mode: 'live',
-      definition: team,
-    });
-    expect(result.receipt.status).not.toBe('rejected');
-    expect(result.runId).not.toBeNull();
-    if (!result.runId) return;
-    await waitForProjection(s.transport, result.runId, (p) => p.status === 'succeeded');
-    expect(s.permits[0]).toMatchObject({
-      reasoning: { requested: { mode: 'fixed', level: 'high' }, resolved: 'high', source: 'fixed' },
-    });
-  });
+  it.each(['off', 'high'] as const)(
+    'carries the explicit role level %s to the request permit',
+    async (level) => {
+      const s = setup();
+      const team = definition();
+      team.roles[0]!.reasoning = { mode: 'fixed', level };
+      const result = s.coordinator.startRun({
+        schemaVersion: '0.1',
+        commandId: 'start',
+        mode: 'live',
+        definition: team,
+      });
+      expect(result.receipt.status).not.toBe('rejected');
+      expect(result.runId).not.toBeNull();
+      if (!result.runId) return;
+      await waitForProjection(s.transport, result.runId, (p) => p.status === 'succeeded');
+      expect(s.permits[0]).toMatchObject({
+        reasoning: { requested: { mode: 'fixed', level }, resolved: level, source: 'fixed' },
+      });
+    },
+  );
 });
 
 it('a run-only model and effort override leaves the saved role unchanged', async () => {

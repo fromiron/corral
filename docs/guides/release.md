@@ -28,7 +28,7 @@ CORRAL_LIVE=1 pnpm test:live
 pnpm release:check tests/live/.last-run.json
 ```
 
-기존 OpenAI smoke는 현재 2개 profile에 각 3 calls/256 output tokens per call 이하, 취소 smoke 1 call로 최대 7 calls다. profile 추가로 10 calls를 넘으면 호출 전에 거절한다. `.last-run.json`은 결과·실행 후보·상한을 기록하며 모든 profile과 취소 검증이 통과해야 `passed`가 true다. 결과 본문과 token/credential은 기록하지 않는다. `release:check`는 live call을 시작하지 않으며, 최신 후보에 맞는 bounded live 증거가 없으면 실패한다. 이전 P3 live 증거는 역사적 사실이며 새 후보의 증거를 대신하지 않는다.
+OpenAI OAuth 스모크는 추론을 지정하지 않은 두 프로필에서 짧은 최종 답변을 받고, Coordinator가 그 답변을 결과로 제출하는지 확인한다. 프로필마다 최대 3회, 스트림 취소는 1회로 총 7회까지 모델 요청을 허가한다. 요청당 출력 허용량은 256토큰이다. OAuth 전송에서 출력 한도 필드를 지원하지 않으므로 완료 응답의 보고된 출력 토큰 수도 검사한다. profile 추가로 10 calls를 넘으면 호출 전에 거절한다. `.last-run.json`은 결과·실행 후보·상한을 기록하며 모든 profile과 취소 검증이 통과해야 `passed`가 true다. 결과 본문과 token/credential은 기록하지 않는다. `release:check`는 live call을 시작하지 않으며, 최신 후보에 맞는 bounded live 증거가 없으면 실패한다. 이전 P3 live 증거는 역사적 사실이며 새 후보의 증거를 대신하지 않는다.
 
 ## 라이선스와 SBOM
 

@@ -81,7 +81,7 @@ async function accountingSetup(maxModelConcurrency = 6) {
         : null;
     },
     route: ({ brief, commandId, sessionId, signal }) =>
-      registry.routeAuto(brief, { modelProfile: 'chosen' }, signal, undefined, undefined, {
+      registry.routeAuto(brief, { modelProfile: 'chosen' }, signal, undefined, {
         requestId: commandId,
         ...(sessionId ? { sessionId } : {}),
       }),
@@ -353,7 +353,6 @@ describe('the auto chooser at the provider boundary', () => {
     [{ mode: 'fixed', level: 'off' }, 'none'],
     [{ mode: 'provider_default' }, undefined],
     [undefined, undefined],
-    [{ mode: 'route' }, 'medium'],
   ] as const)(
     'uses minimum chooser reasoning independently of work policy %j',
     async (reasoning, _expected) => {

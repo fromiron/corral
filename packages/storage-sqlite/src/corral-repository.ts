@@ -27,6 +27,7 @@ import {
   planSessionEntryUpdate,
   planSessionUpdate,
   projectRefusal,
+  restoreSessionChoices,
   type SaveRequest,
   type SaveResult,
   type SessionChange,
@@ -554,7 +555,7 @@ interface SessionRow {
 }
 
 function sessionFromRow(row: SessionRow): WorkSession {
-  return {
+  return restoreSessionChoices({
     sessionId: row.id,
     projectId: row.project_id,
     corralId: row.corral_id,
@@ -583,7 +584,7 @@ function sessionFromRow(row: SessionRow): WorkSession {
     entries: readJson(row.entries_json, row.id),
     auto: row.auto_json === null ? null : readJson(row.auto_json, row.id),
     ...(row.meeting_json === null ? {} : { meeting: readJson(row.meeting_json, row.id) }),
-  };
+  });
 }
 
 function projectFromRow(row: ProjectRow): ProjectSummary {

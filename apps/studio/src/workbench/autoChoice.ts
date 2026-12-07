@@ -1,7 +1,8 @@
 import {
   type AutoModelChoice,
-  type AutoReasoning,
+  inheritsProviderReasoning,
   ReasoningLevel,
+  type ReasoningPolicy,
   type RunReference,
 } from '@corral/contracts';
 import type { ProfileInfo } from './useModels.ts';
@@ -42,14 +43,11 @@ export function autoReasoningUnsupported(
   mode: 'mock' | 'live',
 ): boolean {
   if (!choice.reasoning || mode === 'mock' || !profiles) return false;
-  const capability = profiles.find(
-    (profile) => profile.profileId === choice.modelProfile,
-  )?.reasoningCapabilities;
+  const profile = profiles.find((p) => p.profileId === choice.modelProfile);
+  const capability = profile?.reasoningCapabilities;
   return choice.reasoning.mode === 'provider_default'
-    ? !capability?.providerDefault
-    : !capability?.levels.includes(
-        choice.reasoning.mode === 'fixed' ? choice.reasoning.level : 'medium',
-      );
+    ? !capability?.providerDefault && !inheritsProviderReasoning(profile?.provider, capability)
+    : !capability?.levels.includes(choice.reasoning.level);
 }
 
 /**
@@ -67,13 +65,13 @@ export function autoCommandSeed(
   return `auto\u0000${text}\u0000${JSON.stringify(identity)}`;
 }
 
-/** The reasoning chip's value: a level, a mode, `route`, or '' for unset. */
-export function reasoningValue(policy: AutoReasoning | undefined): string {
+/** The reasoning chip's value: a fixed level, provider default, or an unset policy. */
+export function reasoningValue(policy: ReasoningPolicy | undefined): string {
   return policy?.mode === 'fixed' ? policy.level : (policy?.mode ?? '');
 }
 
-export function reasoningFrom(value: string): AutoReasoning | undefined {
+export function reasoningFrom(value: string): ReasoningPolicy | undefined {
   if (!value) return undefined;
-  if (value === 'provider_default' || value === 'route') return { mode: value };
+  if (value === 'provider_default') return { mode: value };
   return { mode: 'fixed', level: ReasoningLevel.parse(value) };
 }
