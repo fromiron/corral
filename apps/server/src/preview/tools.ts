@@ -41,6 +41,14 @@ const DesktopControlMessage = z.tuple([
 ]);
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
+async function closeConnection({ client, transport }: Browser) {
+  try {
+    await client.close();
+  } finally {
+    await transport.close();
+  }
+}
+
 export class PreviewToolsBroker {
   private readonly previews: PreviewService;
   private readonly options: {
@@ -409,18 +417,28 @@ export class PreviewToolsBroker {
   private browser(sessionId: string, leaseId: string): Promise<Browser> {
     const existing = this.browsers.get(leaseId);
     if (existing) return existing;
+    const evict = () => {
+      if (this.browsers.get(leaseId) !== starting) return false;
+      this.browsers.delete(leaseId);
+      this.handoffSnapshots.delete(leaseId);
+      return true;
+    };
     const starting = (async () => {
       const target = await this.previews.desktopTarget(sessionId, leaseId);
       if (!target) throw new Error('preview is no longer available');
       const directory = join(this.options.directory, 'browsers', leaseId);
       await mkdir(directory, { recursive: true, mode: 0o700 });
-      const transport =
-        target.shared && this.previews.desktopBrowser
-          ? await createSharedPreviewBrowserTransport(
-              this.previews.desktopBrowser.connect(sessionId, leaseId, target),
-              directory,
-            )
-          : await this.headlessBrowser(sessionId, leaseId, target, directory);
+      const desktop = target.shared
+        ? this.previews.desktopBrowser?.connect(sessionId, leaseId, target, () => {
+            if (evict()) void starting.then(closeConnection).catch(() => {});
+          })
+        : undefined;
+      const transport = desktop
+        ? await createSharedPreviewBrowserTransport(desktop, directory).catch((error: unknown) => {
+            desktop.close();
+            throw error;
+          })
+        : await this.headlessBrowser(sessionId, leaseId, target, directory);
       const client = new McpClient({
         name: 'Corral owned preview',
         version: '1',
@@ -434,13 +452,12 @@ export class PreviewToolsBroker {
         }
         return { client, transport };
       } catch (error) {
-        await client.close();
-        await transport.close();
+        await closeConnection({ client, transport });
         throw error;
       }
     })();
     this.browsers.set(leaseId, starting);
-    void starting.catch(() => this.browsers.delete(leaseId));
+    void starting.catch(evict);
     return starting;
   }
 
@@ -470,12 +487,7 @@ export class PreviewToolsBroker {
     if (!pending) return;
     this.browsers.delete(leaseId);
     const browser = await pending.catch(() => null);
-    if (!browser) return;
-    try {
-      await browser.client.close();
-    } finally {
-      await browser.transport.close();
-    }
+    if (browser) await closeConnection(browser);
   }
   async dispose() {
     this.unsubscribe();

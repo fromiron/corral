@@ -459,9 +459,12 @@ export class BrowserTabs {
     tab.annotation.end();
     const drain = Promise.all([shared.annotationDrain, tab.annotation.drain()]);
     shared.annotationDrain = drain;
-    void drain.then(() => {
-      if (shared.annotationDrain === drain) delete shared.annotationDrain;
-    });
+    void drain.then(
+      () => {
+        if (shared.annotationDrain === drain) delete shared.annotationDrain;
+      },
+      () => {},
+    );
     this.cancelCapture(tab);
     tab.frozen = false;
     tab.stillId = null;

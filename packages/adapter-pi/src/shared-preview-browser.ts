@@ -39,10 +39,15 @@ export async function createSharedPreviewBrowserTransport(
       timeouts: { action: 5000, navigation: 10000, expect: 1000 },
     },
     async () => {
-      browser ??= await chromium.connectOverCDP(target, { noDefaults: true, timeout: 15000 });
-      const context = browser.contexts()[0];
-      if (!context) throw new Error('Preview page context unavailable');
-      return context;
+      try {
+        browser ??= await chromium.connectOverCDP(target, { noDefaults: true, timeout: 15000 });
+        const context = browser.contexts()[0];
+        if (!context) throw new Error('Preview page context unavailable');
+        return context;
+      } catch (error) {
+        target.close();
+        throw error;
+      }
     },
   );
   return new PipeTransport({

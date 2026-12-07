@@ -939,7 +939,7 @@ it('the mode ending at once with the keyboard in the overlay leaves the tab unfo
   ).toBe(false);
 });
 
-it('returning shared preview control waits for active and late annotation rules to come out', async () => {
+async function annotatedSharedPreview() {
   const f = setup({ shared: true });
   const leaseId = 'lease_1';
   const tabId = 'tab-p';
@@ -965,6 +965,11 @@ it('returning shared preview control waits for active and late annotation rules 
     f.tabs.fromOverlay(overlay as never, overlay.mainFrame as never, name, args);
   const { pick } = (await call('pick', { x: 1, y: 1 })) as { pick: { pickId: string } };
   expect(await call('preview', pick.pickId, 'color', 'red')).toEqual({ ok: true });
+  return { f, page, leaseId, tabId, pick, call };
+}
+
+it('returning shared preview control waits for active and late annotation rules to come out', async () => {
+  const { f, page, leaseId, pick, call } = await annotatedSharedPreview();
   let finishInsert!: (key: string) => void;
   page.insertCSS.mockReturnValueOnce(
     new Promise((resolve) => {
@@ -999,6 +1004,29 @@ it('returning shared preview control waits for active and late annotation rules 
   }
   expect(page.css.size).toBe(0);
 });
+
+it.each(['returning', 'disconnecting'] as const)(
+  'refuses a clean preview handoff when stylesheet cleanup fails while %s',
+  async (action) => {
+    const { f, page, leaseId, tabId } = await annotatedSharedPreview();
+    page.removeInsertedCSS.mockRejectedValueOnce(new Error('Stylesheet could not be removed'));
+    if (action === 'disconnecting') {
+      f.tabs.unload(tabId);
+      await flush();
+    }
+    try {
+      await expect(
+        f.tabs.applyPreviewControl(
+          { leaseId, phase: 'releasing', epoch: 2, snapshotRef: null },
+          action === 'disconnecting' ? null : f.viewer(),
+        ),
+      ).rejects.toThrow(/style/i);
+      expect(page.css.size).toBe(1);
+    } finally {
+      f.tabs.closeAll();
+    }
+  },
+);
 
 it('overlapping previews of one property: the newer value shows and the older call is ok, not a page change', async () => {
   const answers: ((value: unknown) => void)[] = [];

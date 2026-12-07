@@ -133,7 +133,21 @@ it.runIf(electron)(
       if (!child.stdin.destroyed) child.stdin.write(`${JSON.stringify(message)}\n`);
     };
     const ask = (type: string, fields?: object) => request(send, output, type, fields);
-    const channel = createDesktopPreviewChannel(send);
+    const firstAttachment = new Gate();
+    const connections: string[] = [];
+    const detachedConnections: string[] = [];
+    const channel = createDesktopPreviewChannel((raw) => {
+      const message = raw as { type: string; connectionId: string };
+      if (message.type === 'preview-browser-open') {
+        connections.push(message.connectionId);
+        if (connections.length === 1) {
+          firstAttachment.open();
+          return;
+        }
+      }
+      if (message.type === 'preview-browser-detach') detachedConnections.push(message.connectionId);
+      send(raw);
+    });
     output.on('line', (line) => channel.receive(JSON.parse(line)));
     child.once('close', channel.disconnect);
     child.stdin.on('error', channel.disconnect);
@@ -206,7 +220,27 @@ it.runIf(electron)(
               throw new Error(`Preview action ${effectId} timed out`, { cause: error });
             throw error;
           });
-      const initial = await call('initial', 'browser_snapshot');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const failed = call('expired_attachment', 'browser_snapshot').then(
+          (response) => (response.result as { isError?: boolean }).isError === true,
+          () => true,
+        );
+        await firstAttachment.wait();
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(detachedConnections).toEqual(connections);
+        expect(await failed).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(previews.list(sessionId)).toContainEqual(
+        expect.objectContaining({ leaseId, state: 'ready' }),
+      );
+      const retry = call('initial', 'browser_snapshot');
+      void retry.catch(() => {});
+      await expect.poll(() => connections).toHaveLength(2);
+      expect(connections[1]).not.toBe(connections[0]);
+      const initial = await retry;
       expect(JSON.stringify(initial.result)).toContain('initial');
       await ask('test-open', {
         sessionId,
@@ -304,6 +338,12 @@ it.runIf(electron)(
         },
       ]);
       expect(JSON.stringify(observations)).not.toContain(edit);
+
+      channel.receive({ type: 'preview-browser-detached', connectionId: connections[1] });
+      const reconnected = await call('after_transport_loss', 'browser_snapshot');
+      expect(connections).toHaveLength(3);
+      expect(new Set(connections).size).toBe(3);
+      expect(JSON.stringify(reconnected.result)).toContain(edit);
 
       await ask('test-control', { action: 'take', epoch: 2 });
       await ask('test-detach');

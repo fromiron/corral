@@ -233,6 +233,7 @@ export class TabAnnotation {
   private url: string | null = null;
   private readonly picks = new Map<string, Pick>();
   private readonly pageWork = new Set<Promise<void>>();
+  private styleCleanupFailed = false;
   private mode: Mode | null = null;
   private context: unknown;
   private hasContext = false;
@@ -312,6 +313,7 @@ export class TabAnnotation {
 
   async drain() {
     await Promise.all(this.pageWork);
+    if (this.styleCleanupFailed) throw new Error('Could not remove temporary annotation styles');
   }
 
   /** The tab's view moved, showed or hid. */
@@ -668,14 +670,14 @@ export class TabAnnotation {
             slot.version === version &&
             [...mode.styles.values()].some((slots) => [...slots.values()].includes(slot));
           if (!wanted) {
-            await page.removeInsertedCSS(key);
+            await this.removeRule(page, key);
             return;
           }
           const previous = slot.key;
           slot.key = key;
           slot.selector = selector;
           slot.value = value;
-          if (previous) await page.removeInsertedCSS(previous);
+          if (previous) await this.removeRule(page, previous);
         }),
       );
       return work;
@@ -1064,10 +1066,18 @@ export class TabAnnotation {
 
   private unset(page: WebContents, slot: Slot) {
     slot.version++;
-    if (slot.key) this.trackPageWork(page.removeInsertedCSS(slot.key));
+    if (slot.key) this.trackPageWork(this.removeRule(page, slot.key));
     slot.key = null;
     slot.selector = null;
     slot.value = null;
+  }
+
+  private async removeRule(page: WebContents, key: string) {
+    try {
+      await page.removeInsertedCSS(key);
+    } catch {
+      this.styleCleanupFailed = true;
+    }
   }
 
   private trackPageWork<T>(work: Promise<T>): Promise<T> {

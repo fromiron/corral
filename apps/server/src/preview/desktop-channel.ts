@@ -8,6 +8,7 @@ export interface DesktopPreviewBrowser {
     sessionId: string,
     leaseId: string,
     target: DesktopPreviewTarget,
+    onDisconnect?: () => void,
   ): ConnectOverCDPTransport;
   update(state: PreviewControlState, viewerId: string | null): Promise<void>;
   close(leaseId: string): Promise<void>;
@@ -40,7 +41,7 @@ export function createDesktopPreviewChannel(post: (message: object) => void) {
     });
   }
   const channel: DesktopPreviewBrowser = {
-    connect(sessionId, leaseId, target) {
+    connect(sessionId, leaseId, target, onDisconnect) {
       const connectionId = randomUUID();
       const attachment = new AbortController();
       let opened: Promise<void> | undefined;
@@ -65,7 +66,12 @@ export function createDesktopPreviewChannel(post: (message: object) => void) {
           closed = true;
           attachment.abort();
           transports.delete(connectionId);
-          if (connected) post({ type: 'preview-browser-detach', connectionId, leaseId });
+          if (connected) {
+            try {
+              post({ type: 'preview-browser-detach', connectionId, leaseId });
+            } catch {}
+          }
+          onDisconnect?.();
           transport.onclose?.();
         },
       };
