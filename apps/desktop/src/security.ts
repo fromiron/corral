@@ -27,6 +27,34 @@ export function trustedSender(
   }
 }
 
+type DesktopFrame = { url: string };
+type DesktopOwner = {
+  contents: { mainFrame: DesktopFrame };
+  origin: string | null;
+  startup: string;
+};
+
+export function desktopIpcHandler(
+  getOwner: () => DesktopOwner | null,
+  action: (...args: unknown[]) => unknown,
+) {
+  return (event: { sender: unknown; senderFrame: DesktopFrame | null }, ...args: unknown[]) => {
+    const owner = getOwner();
+    if (
+      !owner ||
+      event.sender !== owner.contents ||
+      !trustedSender(
+        event.senderFrame?.url ?? '',
+        owner.origin,
+        owner.startup,
+        event.senderFrame === owner.contents.mainFrame,
+      )
+    )
+      throw new Error('Untrusted desktop request');
+    return action(...args);
+  };
+}
+
 export function localRoute(value: unknown): string {
   if (
     typeof value !== 'string' ||

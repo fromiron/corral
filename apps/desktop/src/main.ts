@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
+import type { CorralServer } from '@corral/server';
 import {
   app,
   BrowserWindow,
@@ -33,6 +34,8 @@ import { annotateHandlers, browserHandlers } from './browser-ipc.ts';
 import { BrowserTabs } from './browser-tabs.ts';
 import { canvasProcess } from './canvas-process.ts';
 import { commandLineReply } from './command-line.ts';
+import type { EditorId } from './editor-bridge.ts';
+import { createEditorLauncher, parseEditorId } from './editor-launcher.ts';
 import {
   type DesktopRun,
   openServerLog,
@@ -48,6 +51,7 @@ import { withoutPageAddresses } from './quiet-warnings.ts';
 import {
   type DesktopCommand,
   desktopAccelerators,
+  desktopIpcHandler,
   externalUrl,
   localRoute,
   notificationTarget,
@@ -96,6 +100,7 @@ interface SavedState {
   keepAwakeWhileWaiting: boolean;
   /** The language chosen in the app; native menus and dialogs follow it (#84). */
   locale?: DesktopLocale;
+  preferredEditor?: EditorId;
 }
 const saved: SavedState = {
   workspace: join(app.getPath('userData'), 'workspaces', 'default'),
@@ -127,6 +132,8 @@ try {
   if (typeof value.dark === 'boolean') saved.dark = value.dark;
   const locale = parseDesktopLocale(value.locale);
   if (locale) saved.locale = locale;
+  const editor = parseEditorId(value.preferredEditor);
+  if (editor) saved.preferredEditor = editor;
   saved.recent = recentWorkspaces(value.recent, saved.workspace);
   for (const key of ['closeToTray', 'keepAwake', 'keepAwakeWhileWaiting'] as const)
     if (typeof value[key] === 'boolean') saved[key] = value[key];
@@ -1092,20 +1099,46 @@ else {
       window = null;
     });
     const handle = (name: string, action: (...args: unknown[]) => unknown) =>
-      ipcMain.handle(`desktop:${name}`, (event, ...args: unknown[]) => {
-        if (
-          !window ||
-          event.sender !== window.webContents ||
-          !trustedSender(
-            event.senderFrame?.url ?? '',
-            origin,
-            STARTUP,
-            event.senderFrame === window.webContents.mainFrame,
-          )
-        )
-          throw new Error('Untrusted desktop request');
-        return action(...args);
-      });
+      ipcMain.handle(
+        `desktop:${name}`,
+        desktopIpcHandler(
+          () => window && { contents: window.webContents, origin, startup: STARTUP },
+          action,
+        ),
+      );
+    const editors = createEditorLauncher({
+      async resolveTarget(sessionId, expectedGeneration) {
+        const owner = window;
+        const own = generation;
+        const active = () =>
+          owner &&
+          window === owner &&
+          own === generation &&
+          status === 'ready' &&
+          Boolean(origin) &&
+          !closing &&
+          !switching;
+        if (!active()) return null;
+        const { target } = await sidecarRequest({
+          type: 'editor-target',
+          sessionId,
+          expectedGeneration,
+        });
+        return active()
+          ? (target as Awaited<ReturnType<CorralServer['desktopEditorTarget']>>)
+          : null;
+      },
+      reveal: (path) => shell.openPath(path),
+      preferredEditor: () => saved.preferredEditor ?? null,
+      rememberEditor: (id) => {
+        saved.preferredEditor = id;
+        persist();
+      },
+    });
+    handle('list-editors', editors.listEditors);
+    handle('prefer-editor', editors.preferEditor);
+    handle('open-worktree', editors.openWorktree);
+    handle('reveal-worktree', editors.revealWorktree);
     handle('info', () => ({
       version: app.getVersion(),
       platform: process.platform,

@@ -312,6 +312,10 @@ export interface CorralServer {
     sessionId: string,
     leaseId: string,
   ): ReturnType<PreviewService['desktopTarget']>;
+  desktopEditorTarget(
+    sessionId: string,
+    expectedGeneration: number,
+  ): ReturnType<WorkspaceService['desktopEditorTarget']>;
   prepareEvaluation(target: {
     projectId: string;
     baseCommit: string;
@@ -4269,6 +4273,8 @@ async function createCorralServer(
     coordinator,
     desktopCanvasTarget: (id) => canvases.get(id)?.url ?? null,
     desktopPreviewTarget: (sessionId, leaseId) => previews.desktopTarget(sessionId, leaseId),
+    desktopEditorTarget: (sessionId, expectedGeneration) =>
+      files.desktopEditorTarget(sessionId, expectedGeneration),
     desktopStorageVersion: () => Number(db.pragma('user_version', { simple: true })),
     async closeIfIdle(backupForUpdate = false) {
       if (

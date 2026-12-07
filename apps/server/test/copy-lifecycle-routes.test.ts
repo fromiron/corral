@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
@@ -15,7 +24,7 @@ afterEach(async () => {
   for (const close of cleanups.splice(0)) await close();
 });
 
-it('archiving keeps the copy, and a removal for an old generation is refused over HTTP', async () => {
+async function setup() {
   const root = mkdtempSync(join(tmpdir(), 'corral-copy-life-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', original]);
@@ -57,7 +66,12 @@ it('archiving keeps the copy, and a removal for an old generation is refused ove
   const created = await repository.createSession({ projectId: 'default', title: 'Copy' });
   assert(created.ok);
   const sessionId = created.session.sessionId;
-  await workspaces.createWorktree(sessionId);
+  const copy = await workspaces.createWorktree(sessionId);
+  return { root, original, server, call, repository, workspaces, created, sessionId, copy };
+}
+
+it('archiving keeps the copy, and a removal for an old generation is refused over HTTP', async () => {
+  const { root, repository, workspaces, created, sessionId } = await setup();
   const archived = await repository.updateSession(sessionId, {
     archived: true,
     expectedRevision: created.session.revision,
@@ -75,4 +89,39 @@ it('archiving keeps the copy, and a removal for an old generation is refused ove
   const again = await workspaces.worktree(sessionId);
   expect(again).toMatchObject({ copyGeneration: 2, missing: false });
   expect(existsSync(join(root, 'copies'))).toBe(true);
+});
+
+it('only gives the desktop host the trusted current copy, with no fallback to the original', async () => {
+  const { root, server, call, workspaces, sessionId, copy } = await setup();
+  const path = realpathSync.native(join(root, 'copies', copy.bindingId, sessionId));
+  const resolveTarget = () => server.desktopEditorTarget(sessionId, copy.copyGeneration);
+  await expect(resolveTarget()).resolves.toEqual({ ok: true, path });
+  const response = await call(`${server.url}/api/v1/sessions/${sessionId}/worktree`);
+  expect(response.ok).toBe(true);
+  expect(await response.json()).toEqual({ worktree: copy });
+  await workspaces.configure('default', { trusted: false });
+  await expect(resolveTarget()).resolves.toEqual({ ok: false, reason: 'untrusted_project' });
+  await workspaces.configure('default', { trusted: true });
+  await workspaces.removeWorktree(sessionId, copy.copyGeneration);
+  await expect(resolveTarget()).resolves.toEqual({ ok: false, reason: 'worktree_missing' });
+  const replacement = await workspaces.createWorktree(sessionId);
+  await expect(resolveTarget()).resolves.toEqual({ ok: false, reason: 'generation_mismatch' });
+  await expect(server.desktopEditorTarget(sessionId, replacement.copyGeneration)).resolves.toEqual({
+    ok: true,
+    path,
+  });
+});
+
+it('refuses a copy whose directory was removed, replaced, or redirected to the original', async () => {
+  const { root, original, server, sessionId, copy } = await setup();
+  const path = join(root, 'copies', copy.bindingId, sessionId);
+  const resolveTarget = () => server.desktopEditorTarget(sessionId, copy.copyGeneration);
+  renameSync(path, join(root, 'displaced'));
+  const refusal = { ok: false, reason: 'worktree_missing' };
+  await expect(resolveTarget()).resolves.toEqual(refusal);
+  mkdirSync(path);
+  await expect(resolveTarget()).resolves.toEqual(refusal);
+  rmSync(path, { recursive: true });
+  symlinkSync(original, path, 'junction');
+  await expect(resolveTarget()).resolves.toEqual(refusal);
 });

@@ -131,6 +131,12 @@ import { systemTimers } from '../runtime.ts';
 import { isolatedChecksAvailable } from './check-isolation.ts';
 import { redactToolText } from './check-output.ts';
 import { DeploymentTasks } from './deployment-tasks.ts';
+import {
+  canonicalEditorWorktree,
+  type DesktopEditorRefusal,
+  type DesktopEditorTarget,
+  registeredEditorWorktree,
+} from './desktop-editor-target.ts';
 import { FileEditProposals } from './file-edit-proposals.ts';
 import { checkGitEnvironment, GitError, git, gitText } from './git.ts';
 import {
@@ -1239,6 +1245,34 @@ export class WorkspaceService implements FileTools {
     if (!relativeRoot || relativeRoot.startsWith('..') || isAbsolute(relativeRoot))
       throw new WorkspaceError('CAPABILITY_DENIED', 'the working copy identity changed');
     return root;
+  }
+
+  async desktopEditorTarget(
+    sessionId: string,
+    expectedGeneration: number,
+  ): Promise<DesktopEditorTarget> {
+    const missing = { ok: false, reason: 'worktree_missing' } as const;
+    const current = (): DesktopEditorRefusal | { ok: true; path: string; original: string } => {
+      const row = this.worktree(sessionId);
+      if (!row || this.disposing || this.removingWorktrees.has(sessionId)) return missing;
+      const binding = this.bindingOfSession(sessionId);
+      if (!binding || binding.id !== row.binding_id) return missing;
+      if (binding.trusted !== 1) return { ok: false, reason: 'untrusted_project' };
+      if (row.copy_generation !== expectedGeneration)
+        return { ok: false, reason: 'generation_mismatch' };
+      const path = join(this.worktreeRoot, binding.id, row.session_id);
+      return path === row.worktree_path ? { ok: true, path, original: binding.root_path } : missing;
+    };
+    const copy = current();
+    if (!copy.ok) return copy;
+    const path = canonicalEditorWorktree(this.worktreeRoot, copy.path);
+    if (!path || !(await registeredEditorWorktree(path, copy.original))) return missing;
+    const checked = current();
+    if (!checked.ok) return checked;
+    return checked.original === copy.original &&
+      canonicalEditorWorktree(this.worktreeRoot, checked.path) === path
+      ? { ok: true, path }
+      : missing;
   }
 
   async createWorktree(

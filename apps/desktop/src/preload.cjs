@@ -29,6 +29,14 @@ contextBridge.exposeInMainWorld(
     cancelPreviewCapture: (sessionId, leaseId) =>
       ipcRenderer.invoke('desktop:cancel-preview-capture', sessionId, leaseId),
     revealWorkspace: () => ipcRenderer.invoke('desktop:reveal-workspace'),
+    editors: Object.freeze({
+      listEditors: () => ipcRenderer.invoke('desktop:list-editors'),
+      preferEditor: (editorId) => ipcRenderer.invoke('desktop:prefer-editor', editorId),
+      openWorktree: (sessionId, editorId, expectedGeneration) =>
+        ipcRenderer.invoke('desktop:open-worktree', sessionId, editorId, expectedGeneration),
+      revealWorktree: (sessionId, expectedGeneration) =>
+        ipcRenderer.invoke('desktop:reveal-worktree', sessionId, expectedGeneration),
+    }),
     openExternal: (url) => ipcRenderer.invoke('desktop:external', url),
     retry: () => ipcRenderer.invoke('desktop:retry'),
     theme: (dark) => ipcRenderer.invoke('desktop:theme', dark === true),

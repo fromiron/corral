@@ -143,6 +143,16 @@ process.on('message', (message) => {
         send({ type: 'preview-target', id: message.id, error: true });
       });
   }
+  if (message?.type === 'editor-target') {
+    void Promise.resolve()
+      .then(() =>
+        stopping
+          ? null
+          : server?.desktopEditorTarget(message.sessionId, message.expectedGeneration),
+      )
+      .then((target) => send({ type: 'editor-target', id: message.id, target, error: !target }))
+      .catch(() => send({ type: 'editor-target', id: message.id, error: true }));
+  }
   if (message?.type === 'status') {
     const runs =
       server?.coordinator

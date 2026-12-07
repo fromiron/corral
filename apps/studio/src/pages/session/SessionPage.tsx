@@ -1360,6 +1360,7 @@ function WorkSessionPage() {
         panelToggle={toggleAvailable(state, ctx) ? { pressed: onScreen, onToggle: toggle } : null}
         dockToggle={dockArea.toggle}
         canOpenSubSession={Boolean(copyNow.copy)}
+        copyGeneration={copyNow.copy?.generation}
         onEditTeam={(corralId) => {
           open({ panel: 'graph', corral: corralId });
           return true;
