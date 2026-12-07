@@ -282,13 +282,34 @@ export class PullRequestService {
         return ahead > 0
           ? { ...listed, branch }
           : { kind: 'hidden', reason: 'nothing_to_open', branch };
-      kept = { branch, prs: listed.prs, observedAt: this.deps.now() };
+      let prs = listed.prs;
+      if (!listed.complete) {
+        const missing = [
+          ...new Set(
+            [this.identified.get(sessionId), this.deps.watched?.(sessionId)]
+              .filter(
+                (known): known is { branch: string; number: number } =>
+                  known?.branch === branch && !prs.some((pr) => pr.number === known.number),
+              )
+              .map((known) => known.number),
+          ),
+        ];
+        for (const number of missing) {
+          const direct = await this.viewNumber(local, number);
+          if (typeof direct !== 'string' && 'kind' in direct)
+            return ahead > 0
+              ? { ...direct, branch }
+              : { kind: 'hidden', reason: 'nothing_to_open', branch };
+          if (direct !== 'missing') prs = [direct, ...prs];
+        }
+      }
+      kept = { branch, prs, observedAt: this.deps.now() };
       this.remote.set(sessionId, kept);
       if (source !== 'passive')
         await this.deps.observe?.(
           sessionId,
           { branch, base: local.base },
-          this.chosen(sessionId, branch, listed.prs),
+          this.chosen(sessionId, branch, prs),
           source,
         );
       if (source === 'screen') await this.readStack(sessionId, local);
@@ -681,9 +702,53 @@ export class PullRequestService {
     sessionId: string,
     request: PullRequestPushCheck,
   ): Promise<{ ok: true } | Refusal> {
-    const found = await this.local(sessionId);
-    if ('kind' in found) return NO_BRANCH;
-    if (elsewhere(found, request.repository)) return MOVED_REPOSITORY;
+    const copy = this.deps.copyOf(sessionId);
+    if (!copy) return NO_BRANCH;
+    const url = await gitText(copy.root, ['config', '--get', 'remote.origin.url']).catch(() => '');
+    const github = parseGitHubRemote(url);
+    if (!github) return MOVED_REPOSITORY;
+    const repo = `${github.owner}/${github.name}`;
+    if (repo.toLowerCase() !== request.repository.toLowerCase()) return MOVED_REPOSITORY;
+    const pushUrls = (
+      await gitText(copy.worktree, ['remote', 'get-url', '--push', '--all', 'origin']).catch(
+        () => '',
+      )
+    )
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (
+      !pushUrls.length ||
+      pushUrls.some((pushUrl) => {
+        const target = parseGitHubRemote(pushUrl);
+        return (
+          !target ||
+          `${target.owner}/${target.name}`.toLowerCase() !== request.repository.toLowerCase()
+        );
+      })
+    )
+      return MOVED_REPOSITORY;
+    const branch = await branchAt(copy.worktree);
+    if (!branch) return MOVED_BRANCH;
+    const head = await gitText(copy.worktree, ['rev-parse', 'HEAD']).catch(() => '');
+    if (branch !== request.head.branch || head !== request.head.commit) return MOVED_BRANCH;
+    const localDefault = await this.localDefaultBranch(copy.root);
+    if (localDefault === branch || request.base === branch) return MOVED_BRANCH;
+    const base = localDefault ?? request.base;
+    const baseRef = (await exists(copy.worktree, `refs/remotes/origin/${base}`))
+      ? `refs/remotes/origin/${base}`
+      : (await exists(copy.worktree, `refs/heads/${base}`))
+        ? `refs/heads/${base}`
+        : null;
+    const found: Local = {
+      worktree: copy.worktree,
+      root: copy.root,
+      repo,
+      branch,
+      head,
+      base,
+      baseRef,
+    };
     const local = await this.compared(sessionId, found, request);
     return 'ok' in local ? local : { ok: true };
   }
@@ -1000,7 +1065,43 @@ export class PullRequestService {
     return { worktree: copy.worktree, root: copy.root, repo, branch, head, base, baseRef };
   }
 
-  private async defaultBranch(root: string, repo: string): Promise<string | Failure> {
+  private async viewNumber(local: Local, number: number): Promise<RawPr | 'missing' | Failure> {
+    const viewed = await this.deps.gh([
+      'pr',
+      'view',
+      String(number),
+      '--repo',
+      local.repo,
+      '--json',
+      FIELDS,
+    ]);
+    if (viewed.code !== 0) {
+      const stderr = viewed.stderr ?? '';
+      if (
+        typeof viewed.code === 'number' &&
+        /\b(HTTP\s+404|no pull requests found|Could not resolve to a PullRequest)\b/i.test(stderr)
+      )
+        return 'missing';
+      return failure(viewed);
+    }
+    try {
+      const value = JSON.parse(viewed.stdout) as unknown;
+      if (!value || typeof value !== 'object' || Array.isArray(value))
+        return { kind: 'read_failed' };
+      const pr = value as RawPr;
+      if (
+        pr.number !== number ||
+        !headInRepository(pr, local.repo) ||
+        (pr.headRefName && pr.headRefName !== local.branch)
+      )
+        return 'missing';
+      return pr;
+    } catch {
+      return { kind: 'read_failed' };
+    }
+  }
+
+  private async localDefaultBranch(root: string): Promise<string | null> {
     const known = this.defaults.get(root);
     if (known) return known;
     const local = await gitText(root, [
@@ -1009,19 +1110,25 @@ export class PullRequestService {
       '-q',
       'refs/remotes/origin/HEAD',
     ]).catch(() => '');
-    let name = local.startsWith('origin/') ? local.slice('origin/'.length) : '';
-    if (!name) {
-      const viewed = await this.deps.gh(['repo', 'view', repo, '--json', 'defaultBranchRef']);
-      if (viewed.code !== 0) return failure(viewed);
-      try {
-        name =
-          (JSON.parse(viewed.stdout) as { defaultBranchRef?: { name?: string } }).defaultBranchRef
-            ?.name ?? '';
-      } catch {
-        return { kind: 'read_failed' };
-      }
-      if (!name) return { kind: 'read_failed' };
+    const name = local.startsWith('origin/') ? local.slice('origin/'.length) : '';
+    if (name) this.defaults.set(root, name);
+    return name || null;
+  }
+
+  private async defaultBranch(root: string, repo: string): Promise<string | Failure> {
+    const local = await this.localDefaultBranch(root);
+    if (local) return local;
+    const viewed = await this.deps.gh(['repo', 'view', repo, '--json', 'defaultBranchRef']);
+    if (viewed.code !== 0) return failure(viewed);
+    let name = '';
+    try {
+      name =
+        (JSON.parse(viewed.stdout) as { defaultBranchRef?: { name?: string } }).defaultBranchRef
+          ?.name ?? '';
+    } catch {
+      return { kind: 'read_failed' };
     }
+    if (!name) return { kind: 'read_failed' };
     this.defaults.set(root, name);
     return name;
   }

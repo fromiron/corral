@@ -1531,3 +1531,118 @@ it('keeps the new branch’s watch when a read that saw the old branch reaches t
   await late;
   expect(watch()).toMatchObject({ number: 13, branch: 'corral/next', ended_at: null });
 });
+
+it('keeps watching PR #21 across restart when 20 other PRs crowd it off the branch page', async () => {
+  const db = openDatabase(':memory:');
+  const repository = new SqliteCorralRepository(db, {
+    clock: new FakeClock(),
+    newCorralId: () => 'corral_x',
+  });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
+  if (!made.ok) throw new Error(made.message);
+  const sessionId = made.session.sessionId;
+  const watching: { current: PullRequestWatcher | null } = { current: null };
+  const f = fixture({
+    sessionId,
+    observe: (id, context, open, source) => watching.current?.observe(id, context, open, source),
+    watched: (id) => watching.current?.watched(id) ?? null,
+  });
+  const head = f.commit('b.txt', 'one');
+  const watcher = new PullRequestWatcher({
+    db,
+    now: () => OBSERVED_AT,
+    timers: { after: () => () => {}, turn: async () => {} },
+    getSession: (id) => repository.getSession(id),
+    addEntry: (id, entry) => repository.addSessionEntry(id, entry),
+    dismissEntry: async () => false,
+    read: async (id) => {
+      await f.service.view(id, true, 'server');
+    },
+    branch: (id) => f.service.branch(id),
+    queued: () => {},
+  });
+  watching.current = watcher;
+  const pr21 = { ...pr('OPEN', 21, { headRefOid: head }), headRefName: BRANCH };
+  const crowded = [
+    { ...pr('OPEN', 9, { headRefOid: head, baseRefName: 'release' }), headRefName: BRANCH },
+    ...Array.from({ length: 19 }, (_, idx) => ({
+      ...pr('OPEN', 100 + idx, { headRefOid: head }),
+      headRefName: BRANCH,
+      headRepositoryOwner: { login: `fork-${idx}` },
+      headRepository: { name: 'widgets' },
+    })),
+  ];
+  f.setGh((args) => {
+    if (args[0] === 'pr' && args[1] === 'view' && args[2] === '21')
+      return { code: 0, stdout: JSON.stringify(pr21) };
+    if (args[0] === 'pr' && args[1] === 'list') {
+      if (args.includes('--base')) return { code: 0, stdout: JSON.stringify([pr21]) };
+      return { code: 0, stdout: JSON.stringify(crowded) };
+    }
+    return { code: 1, stdout: '' };
+  });
+  expect(
+    await f.service.open(sessionId, opening(f, head, { operationId: 'op_open_crowded_21' })),
+  ).toMatchObject({ ok: true, pr: { number: 21 } });
+  await f.service.view(sessionId, true);
+  f.restart();
+  await watcher.onRunEnded(sessionId);
+  expect(await f.service.view(sessionId, false)).toMatchObject({
+    kind: 'open',
+    pr: { number: 21 },
+  });
+  expect(
+    db
+      .prepare('SELECT number, ended_at FROM pull_request_watches WHERE session_id=?')
+      .get(sessionId),
+  ).toEqual({ number: 21, ended_at: null });
+});
+
+it('rejects checkPush when origin has a push URL pointing at another repository', async () => {
+  const f = fixture();
+  const head = f.commit('b.txt', 'one');
+  const draft = await f.service.draft('s1', {
+    signal: new AbortController().signal,
+    operationId: 'op_push_url',
+  });
+  git(f.root, 'remote', 'set-url', '--push', 'origin', 'https://github.com/acme/other-widgets.git');
+  expect(
+    await f.service.checkPush('s1', {
+      head: { branch: BRANCH, commit: head },
+      base: draft.base,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    }),
+  ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'repository_changed' });
+});
+
+it('runs checkPush without calling gh when origin/HEAD is missing and returns branch_moved on main', async () => {
+  const f = fixture({ originHead: false });
+  const head = f.commit('b.txt', 'one');
+  const draft = await f.service.draft('s1', {
+    signal: new AbortController().signal,
+    operationId: 'op_no_origin_head',
+  });
+  f.restart();
+  const callsBefore = f.calls.length;
+  expect(
+    await f.service.checkPush('s1', {
+      head: { branch: BRANCH, commit: head },
+      base: draft.base,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    }),
+  ).toEqual({ ok: true });
+  expect(f.calls.slice(callsBefore)).toEqual([]);
+  git(f.root, 'checkout', '-q', '--detach');
+  git(f.copy, 'checkout', '-q', 'main');
+  expect(
+    await f.service.checkPush('s1', {
+      head: { branch: BRANCH, commit: head },
+      base: draft.base,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    }),
+  ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'branch_moved' });
+  expect(f.calls.slice(callsBefore)).toEqual([]);
+});
