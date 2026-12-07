@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { Identifier } from './ids.ts';
 
+const CommitSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+
 export const PullRequestSummary = z.strictObject({
   number: z.number().int().positive(),
   url: z.string().url(),
@@ -16,29 +18,59 @@ export const PullRequestSummary = z.strictObject({
     .nullable(),
   review: z.enum(['approved', 'changes_requested', 'review_required']).nullable(),
   conflicting: z.boolean(),
+  headSha: CommitSha,
 });
 export type PullRequestSummary = z.infer<typeof PullRequestSummary>;
 
 export const PullRequestHead = z.strictObject({
   branch: z.string().min(1).max(255),
-  commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+  commit: CommitSha,
 });
 export type PullRequestHead = z.infer<typeof PullRequestHead>;
+
+export const PullRequestWakeEvent = z.strictObject({
+  at: z.iso.datetime(),
+  number: z.number().int().positive(),
+  outcome: z.enum(['woke', 'skipped', 'discarded']),
+  reason: z.enum([
+    'new_change',
+    'pending_wake',
+    'wake_limit',
+    'no_start',
+    'newer_push',
+    'pr_closed',
+    'session_archived',
+  ]),
+  headSha: CommitSha,
+  nextHeadSha: CommitSha.nullable(),
+  changes: z.array(z.enum(['checks_failed', 'conflicting'])),
+  checks: z.array(z.string()).max(10),
+});
+export type PullRequestWakeEvent = z.infer<typeof PullRequestWakeEvent>;
+
+const known = { branch: z.string().optional() };
+const observed = {
+  head: CommitSha,
+  observedAt: z.iso.datetime(),
+  wakes: z.array(PullRequestWakeEvent),
+};
 
 export const PullRequestView = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('hidden'),
     reason: z.enum(['no_paddock', 'detached', 'not_github', 'default_branch', 'nothing_to_open']),
+    ...known,
   }),
-  z.strictObject({ kind: z.literal('gh_missing') }),
-  z.strictObject({ kind: z.literal('gh_signed_out') }),
-  z.strictObject({ kind: z.literal('read_failed') }),
+  z.strictObject({ kind: z.literal('gh_missing'), ...known }),
+  z.strictObject({ kind: z.literal('gh_signed_out'), ...known }),
+  z.strictObject({ kind: z.literal('read_failed'), ...known }),
   z.strictObject({
     kind: z.literal('open'),
     branch: z.string(),
     base: z.string(),
     pr: PullRequestSummary,
     push: z.boolean(),
+    ...observed,
   }),
   z.strictObject({
     kind: z.literal('none'),
@@ -46,6 +78,7 @@ export const PullRequestView = z.discriminatedUnion('kind', [
     base: z.string(),
     action: z.enum(['push_and_open', 'open', 'sync']).nullable(),
     previous: PullRequestSummary.nullable(),
+    ...observed,
   }),
 ]);
 export type PullRequestView = z.infer<typeof PullRequestView>;
@@ -127,6 +160,14 @@ export const PullRequestDraft = z.strictObject({
   base: z.string(),
   proofImages: proofImagesDraft.optional(),
   source: z.enum(['model', 'commits']),
+  inheritedFromParent: z
+    .strictObject({
+      commits: z.int().nonnegative(),
+      parentSessionId: Identifier,
+      parentTitle: z.string(),
+      forkCommit: CommitSha,
+    })
+    .optional(),
 });
 export type PullRequestDraft = z.infer<typeof PullRequestDraft>;
 

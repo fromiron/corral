@@ -28,6 +28,7 @@ ref 갱신 응답을 잃으면 대상 브랜치를 한 번 읽는다. tip이 방
   - 첫 읽기가 답하기 전에는 줄이 없다.
 - **세션의 PR.** Paddock의 지금 브랜치를 head로 하는 PR이다. 열린 PR이 있으면 그것이고, 없으면 그 브랜치의 가장 최근 PR(합쳐짐·닫힘)이다. 에이전트가 셸로 연 PR도, 사람이 GitHub에서 연 PR도 같은 방법으로 찾는다. 브랜치를 바꾸면 그 브랜치의 PR이 된다.
 - **열린 PR이 있을 때.** 줄은 PR 번호, 상태(열림, 초안이면 초안), 검사(통과·실패 수·진행 중), 리뷰 결정(승인·변경 요청·리뷰 필요), 충돌이면 충돌, "GitHub에서 보기"(새 창)를 보인다. 검사나 리뷰 정보가 없으면 그 칸은 없다.
+  - PR의 head 커밋은 GitHub에서 읽은 그대로 `관측 · <sha>`(Observed · <sha>)로 보인다. 사본의 HEAD가 그 커밋과 다르면 대신 `낡음`(Stale)이고, 툴팁이 PR head와 사본 HEAD 두 커밋을 말한다. 툴팁은 GitHub에서 읽은 시각도 말한다.
   - 사본의 HEAD가 PR의 head 커밋보다 앞서 있으면(PR의 head가 HEAD의 조상) "올리기"(Push)가 있다. 누르면 Git 보기의 push와 같다.
 - **열린 PR이 없을 때.** 기본 브랜치에 없는 커밋이 있으면 그때 할 수 있는 행동 하나를 둔다. 그 브랜치의 지난 PR(합쳐짐·닫힘)이 있으면 행동 옆에 그 번호와 상태를 함께 보인다.
   - 원격에 그 브랜치가 없거나 로컬이 원격보다 앞서 있으면 "올리고 PR 열기"(Push and open PR).
@@ -49,7 +50,10 @@ ref 갱신 응답을 잃으면 대상 브랜치를 한 번 읽는다. tip이 방
   - PR 열기의 결과를 모르면(응답을 잃었거나 `gh`가 시간 안에 끝나지 않았다) 대화상자는 결과를 확인하는 중이라고 말하고 그 브랜치의 PR을 다시 읽는다. 열린 PR이 있으면 그것이 결과다.
   - 열리면 대화상자가 닫히고 줄은 새 PR을 보인다.
 - **서브세션.** 서브세션 변경 탭은 "부모에 합치기"가 머리에 있고 PR 줄은 그 아래다. 서브세션 PR의 base도 저장소의 기본 브랜치이므로, 서브세션이 시작할 때 부모에게서 받은 커밋 가운데 기본 브랜치에 없는 것도 PR에 들어간다.
+  - 그래서 서브세션의 PR 대화상자는 그 사실을 말한다. 부모에게서 받은 커밋이 PR에 들어가면 "부모 <부모 세션>에서 상속된 커밋 N개 포함"(Includes N commits inherited from <부모 세션>)이 경고 톤으로 선다. 수는 PR 범위(base의 merge base부터 head까지) 가운데 서브세션이 갈라진 지점과 그 조상인 커밋의 수다. 0이면 이 줄은 없다.
+  - 대화상자는 두 비교를 나란히 구분해 보인다: 세션 Brief는 "갈라진 지점 <sha> → 작업 트리"를, PR은 "<base> → <head 브랜치> · <head sha>"를 견준다. 이때 보통 세션의 "<head> → <base>" 한 줄은 두지 않는다.
 - **읽는 때.** 사본의 로컬 상태(브랜치, HEAD, 앞섬)는 Git 보기의 커밋·브랜치·전환·pull·push가 끝났을 때, 그 세션의 실행이 시작하거나 끝났을 때, 변경 탭이 화면에 나올 때, Git 보기의 새로 고침에 읽는다. 화면은 GitHub(`gh`)를 변경 탭이 화면에 나올 때, 새로 고침, 그 세션의 실행이 끝났을 때, PR 줄의 행동 뒤에 읽는다. 서버는 세션의 실행이 끝날 때 화면과 상관없이 그 세션의 PR을 읽고, 감시 중인 PR을 2분마다 읽는다(아래 감시).
+  - 대화 컴포저의 작업 칩([대화 입력 흐름](composer-flow.md#활동-바))은 같은 PR을 수동으로(passive) 읽는다. 서버 메모리에 남은 결과를 쓰고, 남은 결과가 없을 때만 GitHub를 읽는다. 수동 읽기는 감시를 시작하거나 나아가게 하지 않고 확인 필요 항목을 지우지 않는다. 대화를 여는 것은 PR을 확인한 것이 아니다.
 - **감시.** 서버가 세션 브랜치의 열린 PR을 처음 읽으면 그 PR의 감시가 시작된다.
   - 처음 읽었을 때 이미 있던 검사 실패와 충돌은 기준이다. 아무도 깨우지 않고 PR 줄에만 보인다.
   - 감시 중인 PR은 2분마다 읽는다. 감시 중인 PR이 없으면 주기적으로 읽지 않는다.
@@ -61,7 +65,10 @@ ref 갱신 응답을 잃으면 대상 브랜치를 한 번 읽는다. tip이 방
   - 한 PR에 아직 시작하지 않은 깨우기는 하나뿐이다. 그것이 대기하는 동안 head가 바뀌거나 PR이 열려 있지 않게 되면 서버가 그 카드를 지운다.
   - 사람의 요청 없이 연속 세 번 깨웠으면 더 깨우지 않고 확인 필요 항목을 만든다. 사람이 그 세션에 요청을 보내면 다시 센다.
   - 감시 상태는 깨우기 요청이 저장된 뒤에만 나아간다. 검사를 읽지 못했거나 목록이 비어 있으면 앞의 상태를 그대로 둔다.
-- **확인 필요.** 감시 중인 PR의 리뷰 결정이 바뀌었거나 새 리뷰·댓글이 있으면, 또는 자동 깨우기가 멈췄거나 깨울 시작 선택이 없으면 [확인 필요](inbox.md)의 `pull_request` 항목이 생긴다. 항목은 종류만 말하고 댓글 글은 싣지 않으며, 주 버튼은 그 세션의 변경 탭을 연다. 리뷰·댓글 항목은 화면이 그 PR을 GitHub에서 읽으면 사라진다. 리뷰와 댓글은 에이전트를 깨우지 않는다.
+- **깨우기 기록.** 감시가 새 실패나 충돌을 보고 한 일은 기록에 남는다: 깨웠다(`woke`), 깨우지 않고 건너뛰었다(`skipped`: 시작하지 않은 깨우기가 이미 있다, 연속 세 번 깨웠다, 깨울 시작 선택이 없다), 대기 중인 깨우기를 지웠다(`discarded`: head가 바뀌었다, PR이 열려 있지 않다, 세션을 보관했다). 각 줄은 그 일의 시각, 사유, 그때의 head 커밋(head가 바뀌어 지웠으면 새 head도), 깨운 까닭이 된 변화(실패한 검사의 이름 열 개까지, 충돌)다.
+  - PR 줄은 그 PR의 기록이 있을 때만 "깨우기 기록 N"(Wake log N)을 둔다. 누르면 작은 창에 최근 기록이 새것부터 보인다. 기록이 없으면 이 자리는 없다.
+  - 기록은 세션마다 최근 50줄까지 남는다. 사람의 요청과 리뷰·댓글은 기록하지 않는다.
+- **확인 필요.** 감시 중인 PR의 리뷰 결정이 바뀌었거나 새 리뷰·댓글이 있으면, 또는 자동 깨우기가 멈췄거나 깨울 시작 선택이 없으면 [확인 필요](inbox.md)의 `pull_request` 항목이 생긴다. 항목은 종류만 말하고 댓글 글은 싣지 않으며, 주 버튼은 그 세션의 변경 탭을 연다. 리뷰·댓글 항목은 변경 탭이 그 PR을 GitHub에서 읽으면 사라진다. 대화의 작업 칩이 하는 수동 읽기는 지우지 않는다. 리뷰와 댓글은 에이전트를 깨우지 않는다.
 - **gh가 없거나 쓸 수 없을 때.** 열 것이 있을 때(기본 브랜치에 없는 커밋이 있을 때)만 줄이 그 이유와 다음 단계를 한 번 말하고, 행동은 없다.
   - `gh`가 없다: "GitHub CLI(gh)를 설치하면 여기서 PR을 엽니다"(Install the GitHub CLI (gh) to open pull requests here).
   - 로그인하지 않았다: "터미널에서 gh auth login을 실행하세요"(Run gh auth login in a terminal).
@@ -76,11 +83,16 @@ ref 갱신 응답을 잃으면 대상 브랜치를 한 번 읽는다. tip이 방
   - 토큰을 읽거나 묻지 않는다. `gh`의 출력은 로그에 남기지 않는다. 실패는 실행 파일이 없음(`gh_missing`), 종료 코드 4 또는 HTTP 401(`gh_signed_out`), 그 밖의 읽기 실패로 구분한다. 대상 저장소 조회가 HTTP 404이거나 권한 정보가 없으면 `gh auth status --hostname github.com`으로 확인한다. 이 명령이 0이 아닌 종료 코드를 반환하면 `gh_signed_out`이다. 실행 파일이 없거나 응답 시간이 초과되면 로그아웃으로 판단하지 않는다.
 - **저장소.** 원본 폴더에 설정된 `remote.origin.url`(`insteadOf` 재작성 전의 값)이 `https://github.com/<owner>/<name>(.git)`, `git@github.com:<owner>/<name>(.git)`, `ssh://git@github.com/<owner>/<name>(.git)`일 때만 GitHub 저장소다.
 - **기본 브랜치.** 원본 폴더의 `git symbolic-ref refs/remotes/origin/HEAD`가 있으면 그것이고, 없으면 `gh repo view <owner>/<name> --json defaultBranchRef`로 읽는다. 서버가 켜져 있는 동안 연결마다 기억한다.
-- **PR 읽기.** `GET /api/v1/sessions/:sessionId/pull-request`, 질의 `remote=1`이면 GitHub도 읽는다.
+- **PR 읽기.** `GET /api/v1/sessions/:sessionId/pull-request`, 질의 `remote=1`이면 GitHub도 읽는다. 질의 `passive=1`은 수동 읽기다.
   - 로컬: 사본의 브랜치, HEAD, `refs/remotes/origin/<branch>`(없으면 원격 브랜치 없음)에 대한 앞섬·뒤처짐, 기본 브랜치에 없는 커밋 수.
-  - GitHub: `gh pr list --repo <r> --head <branch> --state all --limit 20 --json number,url,state,isDraft,title,headRefOid,baseRefName,updatedAt,statusCheckRollup,reviewDecision,mergeable`. 열린 것이 있으면 그것을, 없으면 `updatedAt`이 가장 늦은 것을 고른다. 결과는 세션과 브랜치마다 서버 메모리에 남고, `remote=1`이 없는 읽기는 그 남은 결과를 함께 돌려준다.
+  - GitHub: `gh pr list --repo <r> --head <branch> --state all --limit 20 --json number,url,state,isDraft,title,headRefOid,baseRefName,updatedAt,statusCheckRollup,reviewDecision,mergeable`. 열린 것이 있으면 그것을, 없으면 `updatedAt`이 가장 늦은 것을 고른다. 결과는 읽은 시각과 함께 세션과 브랜치마다 서버 메모리에 남고, `remote=1`이 없는 읽기는 그 남은 결과를 함께 돌려준다.
+  - 화면의 읽기(`passive=1`이 없는 읽기)가 GitHub를 읽으면 그 결과를 감시에 화면의 읽기로 넘긴다. 감시는 그때 리뷰·댓글 수를 본 것으로 적고 `review`·`remarks` 사유를 지운다. 서버의 읽기는 서버의 읽기로 넘긴다.
+  - 수동 읽기는 `remote=1`과 함께 오지 않으며, 남은 결과가 없어 GitHub를 읽었더라도 그 결과를 감시에 넘기지 않는다. 그 결과는 메모리에 남는다.
   - 응답은 `PullRequestView`(`packages/contracts`)다: 줄이 없는 경우(`hidden`과 그 이유), PR 없음(행동과 지난 PR), PR 있음(PR과 push 필요 여부), `gh_missing`, `gh_signed_out`, `read_failed`.
-- **초안.** `POST /api/v1/sessions/:sessionId/pull-request/draft`, 본문 `{ operationId }`. 돌려주는 것은 `{ title, body, head, base, source, proofImages? }`이고 `source`는 `model` 또는 `commits`다.
+  - 사본의 브랜치를 읽은 뒤의 응답은 그 브랜치(`branch`)를 싣는다: 줄이 없는 경우와 `gh` 실패도 같다(Paddock 없음과 detached에는 없다).
+  - PR 있음과 PR 없음은 사본의 HEAD(`head`), GitHub를 읽은 시각(`observedAt`), 그 PR(PR 없음이면 지난 PR)의 깨우기 기록(`wakes`, 새것부터)을 함께 싣는다. PR 요약은 GitHub가 말한 head 커밋(`headSha`)을 싣는다.
+- **초안.** `POST /api/v1/sessions/:sessionId/pull-request/draft`, 본문 `{ operationId }`. 돌려주는 것은 `{ title, body, head, base, source, proofImages?, inheritedFromParent? }`이고 `source`는 `model` 또는 `commits`다.
+  - `inheritedFromParent`는 부모가 있고 사본의 시작 커밋(`session_worktrees.base_commit`)이 HEAD의 조상이며 base 비교 ref가 있는 서브세션에만 있다: `{ commits, parentSessionId, parentTitle, forkCommit }`. `commits`는 `git rev-list --count <base ref>..<forkCommit>`이다. 부모가 지워졌으면 없다.
   - 모델 입력은 base·head 브랜치, 커밋 목록(12,000자까지), diff 통계(12,000자까지), diff(40,000자까지)다. 넘는 부분은 잘리고 `[truncated]`가 붙는다. 시스템 지침은 `apps/server/src/pull-requests/prompt.ts`에 있다. 대화 기록은 넣지 않는다.
   - 모델 답은 `{ "title", "body" }` JSON이다. 제목은 첫 줄만 쓰고, 비거나 읽을 수 없으면 커밋 목록 초안으로 간다.
   - **증빙.** 본문의 "## Testing"과 "## Decision"은 서버가 기록에서 그대로 옮긴다. 모델 요청에는 넣지 않는다.
@@ -106,6 +118,7 @@ ref 갱신 응답을 잃으면 대상 브랜치를 한 번 읽는다. tip이 방
   - push는 이 명령에 들어 있지 않다. 화면이 Git 보기의 push 명령을 먼저 보낸다.
 - **서브세션.** 서브세션의 base도 저장소 기본 브랜치다. 부모의 브랜치를 base로 쓰지 않는다.
 - **감시 기록.** `pull_request_watches`에 세션마다 한 줄: 브랜치, PR 번호·주소·base, 감시가 본 head, 그 head에서 실패로 본 검사 이름, 충돌 여부, 연속 깨우기 수, 리뷰 결정, 감시가 본 리뷰·댓글 수와 화면이 본 수, 아직 시작하지 않은 깨우기의 entryId, 확인 필요 사유, 시작·끝 시각. 서버가 다시 켜지면 끝나지 않은 감시를 잇는다. 세션을 지우면 그 줄도 지운다.
+- **깨우기 기록.** `pull_request_wake_events`에 한 일마다 한 줄: 세션, PR 번호, 시각(주입한 시계), `outcome`(`woke`·`skipped`·`discarded`), `reason`(`new_change`·`pending_wake`·`wake_limit`·`no_start`·`newer_push`·`pr_closed`·`session_archived`), head 커밋, 새 head(`newer_push`만), 변화(`checks_failed`·`conflicting`)와 실패한 검사 이름(열 개까지), 깨우기의 entryId. 세션마다 최근 50줄을 넘는 것은 지운다. 세션을 지우면 그 줄들도 지운다. 화면에는 `PullRequestWakeEvent`(`packages/contracts`)로 간다.
 - **감시 읽기.** PR 읽기와 같은 `gh pr list`에 `comments,reviews` 필드를 더한다. 검사의 이름은 `name`(CheckRun) 또는 `context`(StatusContext), 주소는 `detailsUrl` 또는 `targetUrl`이다. 2분 주기와 시각은 주입한 타이머와 시계를 쓴다.
 - **깨우기 요청.** 대기 요청 `SessionEntry`에 `pullRequest: { number, headSha }`가 붙는다. 사람의 요청이 저장되면 그 세션의 연속 깨우기 수를 0으로 되돌린다.
 - **확인 필요 항목.** 종류는 `pull_request`이고 [확인 필요](inbox.md)의 검토 묶음에 든다. 요약은 PR 번호와 사유(`review`, `remarks`, `wakes_stopped`, `no_start`) 하나다.
@@ -183,6 +196,31 @@ Scenario: 연속 세 번 뒤 멈춘다
 Scenario: 대기 중인 깨우기가 낡았다
   Given 깨우기 요청이 아직 시작하지 않았는데 에이전트가 새 커밋을 올렸다
   Then 서버가 그 깨우기 카드를 지운다
+  And 깨우기 기록에 "discarded · newer_push"가 옛 head와 새 head로 남는다
+
+Scenario: 깨우기 기록이 깨운 일과 건너뛴 일을 말한다
+  Given 감시 중인 PR의 검사 test가 새로 실패해 깨우기가 대기열에 있다
+  When 그 깨우기가 시작하기 전에 같은 head에서 충돌이 새로 보인다
+  Then 깨우기는 하나뿐이다
+  And 깨우기 기록은 새것부터 "skipped · pending_wake"(충돌)와 "woke · new_change"(test)다
+
+Scenario: 대화를 열어도 리뷰 알림은 남는다
+  Given 감시 중인 PR에 새 댓글이 있어 확인 필요에 pull_request 항목이 있다
+  When 사람이 그 세션의 대화를 열어 작업 칩이 PR을 수동으로 읽는다
+  Then 확인 필요 항목은 그대로다
+  When 사람이 변경 탭을 연다
+  Then 확인 필요 항목이 사라진다
+
+Scenario: 사본이 PR보다 앞서면 낡음이다
+  Given 열린 PR의 head가 a1b2c3d이고 사본의 HEAD가 그 뒤의 커밋이다
+  Then PR 줄은 "관측 · a1b2c3d" 대신 "낡음"을 보인다
+  And 대화의 작업 칩에도 낡음 표시가 붙는다
+
+Scenario: 서브세션 PR이 부모의 커밋을 함께 싣는다
+  Given 부모가 기본 브랜치에 없는 커밋 두 개를 가진 채 서브세션을 열었고 서브세션이 커밋 하나를 더 했다
+  When 서브세션에서 PR 대화상자를 연다
+  Then "부모 <부모 세션>에서 상속된 커밋 2개 포함"이 보인다
+  And 세션 Brief의 비교(갈라진 지점 → 작업 트리)와 PR의 비교(base → head)가 따로 보인다
 
 Scenario: 캡처 게시 응답을 잃어도 같은 commit을 재사용한다
   Given 사람이 게시 대상을 확인하고 현재 Base·Head 캡처 쌍의 첨부를 선택했다

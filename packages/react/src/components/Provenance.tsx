@@ -19,8 +19,13 @@ export interface UnobservedProvenance {
   agent?: string | undefined;
 }
 
+export type MarkedProvenance =
+  | ProofProvenance
+  | { kind: 'observed'; tree: string }
+  | { kind: 'stale'; recordedTree: string; currentTree: string };
+
 interface ProvenanceProps {
-  provenance: ProofProvenance;
+  provenance: MarkedProvenance;
   labels?: ProvenanceLabels | undefined;
   className?: string | undefined;
 }
@@ -142,7 +147,7 @@ export function Provenance({
   provenance,
   className,
 }: Omit<ProvenanceProps, 'provenance'> & {
-  provenance: ProofProvenance | UnobservedProvenance;
+  provenance: MarkedProvenance | UnobservedProvenance;
 }) {
   if (provenance.kind === 'unobserved')
     return <UnobservedMark provenance={provenance} className={className} />;

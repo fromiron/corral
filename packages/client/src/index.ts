@@ -2973,6 +2973,9 @@ export class WorkspacesApi {
       `/sessions/${encodeURIComponent(sessionId)}/pull-request${remote ? '?remote=1' : ''}`,
     );
   }
+  pullRequestPassive(sessionId: string): Promise<PullRequestView> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/pull-request?passive=1`);
+  }
   async pullRequestDraft(
     sessionId: string,
     request: PullRequestDraftRequest,

@@ -60,6 +60,7 @@ export function createDemoWorkspaces(
     stopSetup: noTasks,
     setup: noTasks,
     pullRequest: noGit,
+    pullRequestPassive: noGit,
     pullRequestDraft: noGit,
     openPullRequest: noGit,
     openSubSession: noGit,

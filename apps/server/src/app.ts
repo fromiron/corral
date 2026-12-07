@@ -1610,6 +1610,26 @@ async function createCorralServer(
     },
     observe: (sessionId, context, prs, source) =>
       pullRequestWatch?.observe(sessionId, context, prs, source),
+    now: () => clock.nowIso(),
+    wakeLog: (sessionId, number) => pullRequestWatch?.wakeLog(sessionId, number) ?? [],
+    parentOf: async (sessionId) => {
+      const session = await corrals.getSession(sessionId);
+      const parent = session?.parentSessionId
+        ? await corrals.getSession(session.parentSessionId)
+        : null;
+      const copy = db
+        .prepare(
+          'SELECT base_commit FROM session_worktrees WHERE session_id=? AND removed_at IS NULL',
+        )
+        .get(sessionId) as { base_commit: string } | undefined;
+      return parent && copy
+        ? {
+            parentSessionId: parent.sessionId,
+            parentTitle: parent.title,
+            forkCommit: copy.base_commit,
+          }
+        : null;
+    },
     copyOf: (sessionId) => files.copyOf(sessionId),
     gh,
     dataDir: pullRequestData,
@@ -3573,13 +3593,18 @@ async function createCorralServer(
       return workspaceFail(reply, error);
     }
   });
-  app.get<SessionParams & { Querystring: { remote?: string } }>(
+  app.get<SessionParams & { Querystring: { remote?: string; passive?: string } }>(
     '/api/v1/sessions/:sessionId/pull-request',
     async (request, reply) => {
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
+      const passive = request.query.passive === '1';
       return pullRequests
-        .view(session.sessionId, request.query.remote === '1')
+        .view(
+          session.sessionId,
+          !passive && request.query.remote === '1',
+          passive ? 'passive' : 'screen',
+        )
         .catch(() => ({ kind: 'read_failed' as const }));
     },
   );

@@ -316,6 +316,7 @@ async function sessionFixture() {
       copyOf: () => ({ worktree: root, root }),
       dataDir: root,
       gh,
+      now: () => '2026-12-07T09:30:00.000Z',
       draft: async () => null,
       evidence: async () => ({ proof, decision: null, registered: [], runsNewestFirst: [] }),
       images,

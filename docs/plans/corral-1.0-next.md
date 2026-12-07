@@ -36,7 +36,7 @@
 | 단계 | 수직 슬라이스 | 핵심 산출물 | 상태 |
 |---|---|---|---|
 | **Phase 0** | SSOT 통합 | `feat/harbor-glassbox-ade` 브랜치 및 단일 작업 계획 확정 | 완료 |
-| **Wave 1A** | 수동 채팅 작업 진입점 · 부모 크럼 · PR 감시 출처 | 비확인(non-acknowledging) PR 상태 읽기 · 활동 바 변경 칩 확장 · 경로 바 부모 크럼(0-커밋 포함) · 서브세션 PR 상속 커밋/비교 구분 고지 · PR 감시 깨우기 출처 로그 | 진행 중 |
+| **Wave 1A** | 수동 채팅 작업 진입점 · 부모 크럼 · PR 감시 출처 | 비확인(non-acknowledging) PR 상태 읽기 · 활동 바 변경 칩 확장 · 경로 바 부모 크럼(0-커밋 포함) · 서브세션 PR 상속 커밋/비교 구분 고지 · PR 감시 깨우기 출처 로그 | 구현 완료 · 검수 대기 |
 | **Wave 1B** | 로컬 외부 에디터 열기 | 메인 프레임 IPC 가드 + 클릭 시점 trusted/canonical copy/`generation` 재검증 + allowlist 고정 실행파일/argv(원본 폴백 금지) + Split-Button | 진행 중 |
 | **Wave 1C** | 시각적 PR 코드 리뷰 가이드 | Proof Brief 추가 블록(`diagram_diff` + `fileBindings`) · 호스트 계산 커버리지(다룬 파일/미포함 파일) · `(repo, base, head, mergeBase)` 신선도 키 · 기존 `git.ts` hook 차단 재사용 | 진행 중 |
 | **Wave 2A** | 스택 PR 계보 레일 & 자식 PR `base` 선택 | 선형 체인 기반 계보 레일(`unknown` 폴백 포함) + `pull-requests.md` 개정 · `OpenPullRequest` base 바인딩 · 복구·Brief·`consentFingerprint` 일괄 정렬 | 대기 |

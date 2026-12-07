@@ -40,6 +40,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/HarnessProposalDialog.tsx',
     'apps/studio/src/workbench/RegressionEvalDialog.tsx',
     'apps/studio/src/workbench/PullRequestRow.tsx',
+    'apps/studio/src/workbench/PullRequestDialog.tsx',
     'apps/studio/src/workbench/PullRequestCaptures.tsx',
   ],
   files: [
@@ -147,6 +148,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/browser/NoteChips.tsx',
     'apps/studio/src/workbench/widgets/ChatWidgets.tsx',
     'apps/studio/src/workbench/widgets/OverviewWidgets.tsx',
+    'apps/studio/src/workbench/session/WorkEntry.tsx',
     'apps/studio/src/workbench/ArchivedSessionNotice.tsx',
     'apps/studio/src/workbench/WorkFolderNotice.tsx',
     'apps/studio/src/workbench/ProjectMaterials.tsx',

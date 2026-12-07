@@ -3952,7 +3952,8 @@
     "prepareExecution": "실행 준비",
     "closeResult": "결과 닫기",
     "personalDefaults": "개인 기본 하네스",
-    "switchSession": "대화 바꾸기"
+    "switchSession": "대화 바꾸기",
+    "openParent": "부모 대화 열기: {title}"
   },
   "WorkPlan": {
     "heading": "작업 계획",
@@ -7100,9 +7101,42 @@
     "ghSignedOut": "터미널에서 {command}을 실행하세요",
     "readFailed": "PR을 읽지 못했습니다",
     "retry": "다시 시도",
+    "head": {
+      "observed": "GitHub에서 {time}에 읽었습니다",
+      "stale": "PR 커밋은 {pr}, 사본 HEAD는 {local}입니다. GitHub에서 {time}에 읽었습니다"
+    },
+    "wakes": {
+      "button": "깨우기 기록 {count}",
+      "title": "깨우기 기록",
+      "outcome": {
+        "woke": "깨움",
+        "skipped": "건너뜀",
+        "discarded": "지움"
+      },
+      "reason": {
+        "new_change": "새 실패나 충돌",
+        "pending_wake": "시작하지 않은 깨우기가 이미 있음",
+        "wake_limit": "연속 세 번 깨움",
+        "no_start": "깨울 시작 선택이 없음",
+        "newer_push": "새 커밋이 올라옴",
+        "pr_closed": "PR이 열려 있지 않음",
+        "session_archived": "세션을 보관함"
+      },
+      "failed": "실패: {checks}"
+    },
+    "work": {
+      "openChanges": "변경 탭 열기"
+    },
     "dialog": {
       "title": "풀 리퀘스트",
       "into": "{head} → {base}",
+      "inherited": "부모 {parent}에서 상속된 커밋 {count}개 포함",
+      "compare": {
+        "session": "세션 Brief",
+        "sessionRange": "갈라진 지점 {fork} → 작업 트리",
+        "remote": "PR",
+        "remoteRange": "{base} → {head} · {commit}"
+      },
       "titleLabel": "제목",
       "bodyLabel": "설명",
       "drafting": "초안 쓰는 중…",

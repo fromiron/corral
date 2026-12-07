@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { PullRequestView } from '@corral/contracts';
+import type { PullRequestView, PullRequestWakeEvent } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -12,10 +12,18 @@ import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 Element.prototype.getAnimations ??= () => [];
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
-vi.mock('use-intl', () => ({
-  useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
-    values ? `${namespace}.${key}(${Object.values(values).join(',')})` : `${namespace}.${key}`,
-}));
+vi.mock('use-intl', () => {
+  const say = (namespace: string) => (key: string, values?: Record<string, unknown>) =>
+    values ? `${namespace}.${key}(${Object.values(values).join(',')})` : `${namespace}.${key}`;
+  return {
+    useTranslations: (namespace: string) =>
+      Object.assign(say(namespace), {
+        rich: (key: string, values: Record<string, unknown>) =>
+          say(namespace)(key, { sha: values.sha }),
+      }),
+    useFormatter: () => ({ dateTime: (date: Date) => date.toISOString() }),
+  };
+});
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../router.tsx', () => ({ reviewRoute: {} }));
 vi.mock('@tanstack/react-router', () => ({
@@ -117,6 +125,9 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
   return { container, pullRequest, onViewChange, row, button, show };
 }
 
+const PR_HEAD = 'c'.repeat(40);
+const seen = { head: PR_HEAD, observedAt: '2026-12-07T09:30:00.000Z', wakes: [] };
+
 const open: PullRequestView = {
   kind: 'open',
   branch: 'corral/fix-abc123',
@@ -131,7 +142,9 @@ const open: PullRequestView = {
     checks: { passed: 3, failed: 1, pending: 0 },
     review: 'changes_requested',
     conflicting: false,
+    headSha: PR_HEAD,
   },
+  ...seen,
 };
 
 it('shows an open PR with its checks, review and a link that opens GitHub in a new window', async () => {
@@ -165,6 +178,7 @@ it('sends the person to the Git view when the remote branch differs', async () =
     base: 'main',
     action: 'sync',
     previous: null,
+    ...seen,
   });
   await act(async () => f.button('PullRequests.sync')?.click());
   expect(f.onViewChange).toHaveBeenCalledWith('git');
@@ -190,7 +204,14 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
   }));
   const openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null }));
   const f = await render(
-    { kind: 'none', branch: head.branch, base: 'main', action: 'push_and_open', previous: null },
+    {
+      kind: 'none',
+      branch: head.branch,
+      base: 'main',
+      action: 'push_and_open',
+      previous: null,
+      ...seen,
+    },
     { pullRequestDraft, gitChange, openPullRequest },
   );
   await act(async () => f.button('PullRequests.pushAndOpen')?.click());
@@ -226,6 +247,7 @@ it('stops the draft when the dialog closes before it arrives', async () => {
       base: 'main',
       action: 'open',
       previous: null,
+      ...seen,
     },
     { pullRequestDraft },
   );
@@ -263,7 +285,14 @@ it('after a lost push response, reads that push back by its ID instead of pushin
   }));
   const openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null }));
   const f = await render(
-    { kind: 'none', branch: head.branch, base: 'main', action: 'push_and_open', previous: null },
+    {
+      kind: 'none',
+      branch: head.branch,
+      base: 'main',
+      action: 'push_and_open',
+      previous: null,
+      ...seen,
+    },
     { pullRequestDraft, gitChange, gitOperation, openPullRequest },
   );
   gitOperation.mockRejectedValueOnce(
@@ -367,7 +396,7 @@ async function openWithCaptures(
     ...(images ? { proofImages: images } : {}),
   }));
   const f = await render(
-    { kind: 'none', branch: prHead.branch, base: 'main', action: 'open', previous: null },
+    { kind: 'none', branch: prHead.branch, base: 'main', action: 'open', previous: null, ...seen },
     {
       pullRequestDraft,
       openPullRequest,
@@ -577,4 +606,108 @@ it('after an upload whose pull request is unconfirmed, says where the captures w
   expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
   expect(f.pullRequest.mock.calls.length).toBeGreaterThan(reads);
   expect(f.pullRequest.mock.calls.at(-1)?.[1]).toBe(true);
+});
+
+it('marks the PR head observed while the copy is at it, and stale with both commits once it moves on', async () => {
+  const at = await render(open);
+  const observed = at.row()?.querySelector<HTMLElement>('[data-provenance="observed"]');
+  expect(observed?.textContent).toContain('ccccccc');
+  expect(at.row()?.querySelector('[data-provenance="stale"]')).toBeNull();
+
+  const moved = await render({ ...open, head: 'd'.repeat(40) });
+  const stale = moved.row()?.querySelector<HTMLElement>('[data-provenance="stale"]');
+  expect(stale?.textContent).toContain('ccccccc');
+  expect(stale?.textContent).toContain('ddddddd');
+  expect(stale?.textContent).toContain('2026-12-07T09:30:00.000Z');
+  expect(moved.row()?.querySelector('[data-provenance="observed"]')).toBeNull();
+});
+
+const inheritedDraft = (commits: number) =>
+  vi.fn(async () => ({
+    title: 'Try the cookie fix',
+    body: '',
+    head: prHead,
+    base: 'main',
+    source: 'commits',
+    inheritedFromParent: {
+      commits,
+      parentSessionId: 'parent',
+      parentTitle: 'Rework sign-in',
+      forkCommit: 'e'.repeat(40),
+    },
+  }));
+
+it.each([2, 0])(
+  'keeps the Brief and PR comparisons apart in a sub-session dialog with %i inherited commits',
+  async (commits) => {
+    const f = await render(
+      {
+        kind: 'none',
+        branch: prHead.branch,
+        base: 'main',
+        action: 'open',
+        previous: null,
+        ...seen,
+      },
+      { pullRequestDraft: inheritedDraft(commits) },
+    );
+    await act(async () => f.button('PullRequests.open')?.click());
+    await settle();
+    const comparison = document.querySelector<HTMLElement>('[data-pull-request-comparison]');
+    expect(comparison?.textContent).toContain('PullRequests.dialog.compare.sessionRange(eeeeeee)');
+    expect(comparison?.textContent).toContain(
+      'PullRequests.dialog.compare.remoteRange(main,corral/fix-abc123,aaaaaaa)',
+    );
+    expect(document.body.textContent).not.toContain('PullRequests.dialog.into');
+    const inherited = document.querySelector('[data-pull-request-inherited]');
+    if (commits)
+      expect(inherited?.textContent).toBe('PullRequests.dialog.inherited(2,Rework sign-in)');
+    else expect(inherited).toBeNull();
+  },
+);
+
+const wake = (
+  extra: Partial<PullRequestWakeEvent> & Pick<PullRequestWakeEvent, 'outcome' | 'reason'>,
+): PullRequestWakeEvent => ({
+  at: '2026-12-07T09:40:00.000Z',
+  number: 12,
+  headSha: PR_HEAD,
+  nextHeadSha: null,
+  changes: [],
+  checks: [],
+  ...extra,
+});
+
+it('offers the wake log only when it has records, and lists them newest first', async () => {
+  const quiet = await render(open);
+  expect(
+    [...(quiet.row()?.querySelectorAll('button') ?? [])].some((node) =>
+      node.textContent?.startsWith('PullRequests.wakes.button'),
+    ),
+  ).toBe(false);
+
+  const f = await render({
+    ...open,
+    wakes: [
+      wake({ outcome: 'discarded', reason: 'newer_push', nextHeadSha: 'd'.repeat(40) }),
+      wake({
+        at: '2026-12-07T09:35:00.000Z',
+        outcome: 'woke',
+        reason: 'new_change',
+        changes: ['checks_failed'],
+        checks: ['test'],
+      }),
+    ],
+  });
+  await act(async () => f.button('PullRequests.wakes.button(2)')?.click());
+  await settle();
+  const events = [...document.querySelectorAll<HTMLElement>('[data-wake-event]')];
+  expect(events.map((node) => node.dataset.wakeEvent)).toEqual([
+    'discarded:newer_push',
+    'woke:new_change',
+  ]);
+  expect(events[0]?.textContent).toContain('ccccccc');
+  expect(events[0]?.textContent).toContain('ddddddd');
+  expect(events[0]?.textContent).toContain('2026-12-07T09:40:00.000Z');
+  expect(events[1]?.textContent).toContain('test');
 });

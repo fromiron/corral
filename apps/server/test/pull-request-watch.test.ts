@@ -152,6 +152,68 @@ it('keeps one unstarted wake, and removes it when the head moves', async () => {
   ]);
 });
 
+it('records why it woke, why it held back a second wake and why it dropped the waiting one', async () => {
+  const f = await setup();
+  await f.watcher.onRunEnded(f.sessionId);
+  f.set(pr({ statusCheckRollup: failing('test') }));
+  await f.sweep();
+  const [wake] = await f.wakes();
+  f.set(pr({ statusCheckRollup: failing('test'), mergeable: 'CONFLICTING' }));
+  await f.sweep();
+  f.set(pr({ headRefOid: HEAD_B, statusCheckRollup: [] }));
+  await f.sweep();
+  expect(f.watcher.wakeLog(f.sessionId, 12)).toEqual([
+    {
+      at: '2026-11-25T00:00:00.000Z',
+      number: 12,
+      outcome: 'discarded',
+      reason: 'newer_push',
+      headSha: HEAD_A,
+      nextHeadSha: HEAD_B,
+      changes: [],
+      checks: [],
+    },
+    {
+      at: '2026-11-25T00:00:00.000Z',
+      number: 12,
+      outcome: 'skipped',
+      reason: 'pending_wake',
+      headSha: HEAD_A,
+      nextHeadSha: null,
+      changes: ['conflicting'],
+      checks: [],
+    },
+    {
+      at: '2026-11-25T00:00:00.000Z',
+      number: 12,
+      outcome: 'woke',
+      reason: 'new_change',
+      headSha: HEAD_A,
+      nextHeadSha: null,
+      changes: ['checks_failed'],
+      checks: ['test'],
+    },
+  ]);
+  expect(wake?.state).toBe('queued');
+  expect(f.watcher.wakeLog(f.sessionId, 13)).toEqual([]);
+});
+
+it('records a closed PR dropping its waiting wake, and nothing for a baseline or a quiet read', async () => {
+  const f = await setup();
+  f.set(pr({ statusCheckRollup: failing('lint') }));
+  await f.watcher.onRunEnded(f.sessionId);
+  await f.sweep();
+  expect(f.watcher.wakeLog(f.sessionId, 12)).toEqual([]);
+  f.set(pr({ statusCheckRollup: failing('lint', 'test') }));
+  await f.sweep();
+  f.set(pr({ state: 'CLOSED', statusCheckRollup: failing('lint', 'test') }));
+  await f.sweep();
+  expect(f.watcher.wakeLog(f.sessionId, 12).map((event) => [event.outcome, event.reason])).toEqual([
+    ['discarded', 'pr_closed'],
+    ['woke', 'new_change'],
+  ]);
+});
+
 it('stops after three wakes in a row and asks the person, until the person sends a request', async () => {
   const f = await setup();
   await f.watcher.onRunEnded(f.sessionId);
@@ -164,6 +226,12 @@ it('stops after three wakes in a row and asks the person, until the person sends
         await f.repository.updateSessionEntry(f.sessionId, wake.entryId, { state: 'started' });
   }
   expect(await f.wakes()).toHaveLength(3);
+  expect(f.watcher.wakeLog(f.sessionId, 12)[0]).toMatchObject({
+    outcome: 'skipped',
+    reason: 'wake_limit',
+    headSha: '4'.repeat(40),
+    checks: ['test'],
+  });
   const session = (await f.repository.getSession(f.sessionId)) as WorkSession;
   expect(f.watcher.inboxItems([session])).toEqual([
     expect.objectContaining({ kind: 'pull_request', detail: '#12 wakes_stopped' }),
@@ -196,6 +264,9 @@ it('asks the person when no request left a start choice to wake with', async () 
   const session = (await f.repository.getSession(f.sessionId)) as WorkSession;
   expect(f.watcher.inboxItems([session])).toEqual([
     expect.objectContaining({ detail: '#12 no_start' }),
+  ]);
+  expect(f.watcher.wakeLog(f.sessionId, 12)).toMatchObject([
+    { outcome: 'skipped', reason: 'no_start' },
   ]);
 });
 
@@ -246,4 +317,8 @@ it('ends the watch, and drops its unstarted wake, once the session is archived',
   expect((await f.wakes()).map((wake) => [wake.state, wake.dismissal?.reason])).toEqual([
     ['dismissed', 'watch_ended'],
   ]);
+  expect(f.watcher.wakeLog(f.sessionId, 12)[0]).toMatchObject({
+    outcome: 'discarded',
+    reason: 'session_archived',
+  });
 });

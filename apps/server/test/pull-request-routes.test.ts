@@ -203,6 +203,12 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     kind: 'open',
     pr: { number: 21 },
   });
+  expect(await workspaces.pullRequestPassive(sessionId)).toMatchObject({
+    kind: 'open',
+    head,
+    pr: { number: 21, headSha: 'f'.repeat(40) },
+    wakes: [],
+  });
   await expect(
     workspaces.openPullRequest(sessionId, {
       ...request,

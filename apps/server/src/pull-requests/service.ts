@@ -8,6 +8,7 @@ import {
   type PullRequestDraft,
   type PullRequestSummary,
   type PullRequestView,
+  type PullRequestWakeEvent,
 } from '@corral/contracts';
 import { git, gitText } from '../files/git.ts';
 import {
@@ -64,7 +65,14 @@ export interface PullRequestDeps {
     prs: RawPr[],
     source: 'screen' | 'server',
   ): Promise<void> | void;
+  now(): string;
+  wakeLog?(sessionId: string, number: number): PullRequestWakeEvent[];
+  parentOf?(
+    sessionId: string,
+  ): Promise<{ parentSessionId: string; parentTitle: string; forkCommit: string } | null>;
 }
+
+export type PullRequestRead = 'screen' | 'server' | 'passive';
 
 export type { PullRequestEvidence } from './evidence.ts';
 
@@ -136,6 +144,7 @@ export function summarize(raw: RawPr): PullRequestSummary {
         ? review
         : null,
     conflicting: raw.mergeable === 'CONFLICTING',
+    headSha: raw.headRefOid,
   };
 }
 
@@ -146,6 +155,12 @@ const exists = (cwd: string, ref: string) =>
   );
 const count = async (cwd: string, range: string) =>
   Number(await gitText(cwd, ['rev-list', '--count', range]));
+const isAncestor = (cwd: string, ancestor: string, of: string) =>
+  git(cwd, ['merge-base', '--is-ancestor', ancestor, of]).then(
+    () => true,
+    () => false,
+  );
+const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 interface Local {
   worktree: string;
@@ -159,7 +174,7 @@ interface Local {
 
 export class PullRequestService {
   private readonly deps: PullRequestDeps;
-  private readonly remote = new Map<string, { branch: string; prs: RawPr[] }>();
+  private readonly remote = new Map<string, { branch: string; prs: RawPr[]; observedAt: string }>();
   private readonly defaults = new Map<string, string>();
   private readonly opened = new Map<string, OpenResult>();
 
@@ -170,42 +185,56 @@ export class PullRequestService {
   async view(
     sessionId: string,
     readRemote: boolean,
-    source: 'screen' | 'server' = 'screen',
+    source: PullRequestRead = 'screen',
   ): Promise<PullRequestView> {
     const local = await this.local(sessionId);
     if ('kind' in local) return local;
+    const branch = local.branch;
     const ahead = local.baseRef ? await count(local.worktree, `${local.baseRef}..HEAD`) : 1;
-    const kept = readRemote ? undefined : this.remote.get(sessionId);
-    let prs: RawPr[];
-    if (kept?.branch === local.branch) prs = kept.prs;
-    else {
+    let kept = readRemote ? undefined : this.remote.get(sessionId);
+    if (kept?.branch !== branch) {
       const listed = await this.list(local, 'all');
       if (!Array.isArray(listed))
-        return ahead > 0 ? listed : { kind: 'hidden', reason: 'nothing_to_open' };
-      this.remote.set(sessionId, { branch: local.branch, prs: listed });
-      prs = listed;
-      await this.deps.observe?.(
-        sessionId,
-        { branch: local.branch, base: local.base },
-        listed,
-        source,
-      );
+        return ahead > 0
+          ? { ...listed, branch }
+          : { kind: 'hidden', reason: 'nothing_to_open', branch };
+      kept = { branch, prs: listed, observedAt: this.deps.now() };
+      this.remote.set(sessionId, kept);
+      if (source !== 'passive')
+        await this.deps.observe?.(sessionId, { branch, base: local.base }, listed, source);
     }
+    const { prs, observedAt } = kept;
+    const observed = (number: number | undefined) => ({
+      head: local.head,
+      observedAt,
+      wakes: number === undefined ? [] : (this.deps.wakeLog?.(sessionId, number) ?? []),
+    });
     const open = prs.find((pr) => pr.state === 'OPEN');
     if (open) {
       const push =
         open.headRefOid !== local.head &&
-        (await git(local.worktree, ['merge-base', '--is-ancestor', open.headRefOid, 'HEAD']).then(
-          () => true,
-          () => false,
-        ));
-      return { kind: 'open', branch: local.branch, base: local.base, pr: summarize(open), push };
+        (await isAncestor(local.worktree, open.headRefOid, 'HEAD'));
+      return {
+        kind: 'open',
+        branch,
+        base: local.base,
+        pr: summarize(open),
+        push,
+        ...observed(open.number),
+      };
     }
     const latest = [...prs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     const previous = latest ? summarize(latest) : null;
     const action = ahead > 0 ? await this.action(local) : null;
-    if (!action && !previous) return { kind: 'hidden', reason: 'nothing_to_open' };
-    return { kind: 'none', branch: local.branch, base: local.base, action, previous };
+    if (!action && !previous) return { kind: 'hidden', reason: 'nothing_to_open', branch };
+    return {
+      kind: 'none',
+      branch,
+      base: local.base,
+      action,
+      previous,
+      ...observed(previous?.number),
+    };
   }
 
   async draft(
@@ -281,6 +310,7 @@ export class PullRequestService {
           ...(evidence?.proof ? [proofSection(evidence.proof, baseTree, headTree)] : []),
         ].join('\n\n'),
       );
+    const inherited = await this.inherited(sessionId, local);
     const title = written?.title.split('\n')[0]?.trim();
     if (written && title)
       return {
@@ -290,6 +320,7 @@ export class PullRequestService {
         base: local.base,
         ...imageInfo,
         source: 'model',
+        ...inherited,
       };
     return {
       title: commits[0]?.subject ?? local.branch,
@@ -300,7 +331,21 @@ export class PullRequestService {
       base: local.base,
       ...imageInfo,
       source: 'commits',
+      ...inherited,
     };
+  }
+
+  private async inherited(
+    sessionId: string,
+    local: Local,
+  ): Promise<Pick<PullRequestDraft, 'inheritedFromParent'>> {
+    const parent = await this.deps.parentOf?.(sessionId);
+    if (!parent || !local.baseRef || !SHA.test(parent.forkCommit)) return {};
+    if (!(await isAncestor(local.worktree, parent.forkCommit, local.head))) return {};
+    const commits = await count(local.worktree, `${local.baseRef}..${parent.forkCommit}`).catch(
+      () => null,
+    );
+    return commits === null ? {} : { inheritedFromParent: { ...parent, commits } };
   }
 
   async open(sessionId: string, request: OpenPullRequest): Promise<OpenResult> {
@@ -524,6 +569,7 @@ export class PullRequestService {
         checks: null,
         review: null,
         conflicting: false,
+        headSha: local.head,
       },
     });
   }
@@ -564,13 +610,13 @@ export class PullRequestService {
   private async local(sessionId: string): Promise<Local | Extract<PullRequestView, object>> {
     const copy = this.deps.copyOf(sessionId);
     if (!copy) return { kind: 'hidden', reason: 'no_paddock' };
-    const url = await gitText(copy.root, ['config', '--get', 'remote.origin.url']).catch(() => '');
-    const github = parseGitHubRemote(url);
-    if (!github) return { kind: 'hidden', reason: 'not_github' };
-    const repo = `${github.owner}/${github.name}`;
     const branch = await gitText(copy.worktree, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(
       () => '',
     );
+    const url = await gitText(copy.root, ['config', '--get', 'remote.origin.url']).catch(() => '');
+    const github = parseGitHubRemote(url);
+    if (!github) return { kind: 'hidden', reason: 'not_github', ...(branch ? { branch } : {}) };
+    const repo = `${github.owner}/${github.name}`;
     if (!branch) return { kind: 'hidden', reason: 'detached' };
     const head = await gitText(copy.worktree, ['rev-parse', 'HEAD']);
     const base = await this.defaultBranch(copy.root, repo);
@@ -578,9 +624,11 @@ export class PullRequestService {
       const unpushed = Number(
         await gitText(copy.worktree, ['rev-list', '--count', 'HEAD', '--not', '--remotes=origin']),
       );
-      return unpushed > 0 ? base : { kind: 'hidden', reason: 'nothing_to_open' };
+      return unpushed > 0
+        ? { ...base, branch }
+        : { kind: 'hidden', reason: 'nothing_to_open', branch };
     }
-    if (base === branch) return { kind: 'hidden', reason: 'default_branch' };
+    if (base === branch) return { kind: 'hidden', reason: 'default_branch', branch };
     const baseRef = (await exists(copy.worktree, `refs/remotes/origin/${base}`))
       ? `refs/remotes/origin/${base}`
       : (await exists(copy.worktree, `refs/heads/${base}`))
