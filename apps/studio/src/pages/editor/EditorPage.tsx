@@ -1,4 +1,5 @@
 import type {
+  AgentRole,
   HarnessOverrides,
   HarnessPreviewRole,
   PermissionMode,
@@ -576,6 +577,16 @@ function Editor({
 
   const exportFile = () =>
     download(`${corralId}.corral.json`, exportDefinition(editor.getState().draft));
+  const updateRole = (roleId: string, change: (role: AgentRole) => AgentRole) => {
+    const { draft, applyDraft } = editor.getState();
+    applyDraft({
+      ...draft,
+      definition: {
+        ...draft.definition,
+        roles: draft.definition.roles.map((other) => (other.id === roleId ? change(other) : other)),
+      },
+    });
+  };
   const conflict = Boolean(message?.error && message.code === 'revision_conflict' && saved.record);
   const messageText = !message?.code
     ? message?.text
@@ -917,20 +928,22 @@ function Editor({
                 <Fragment key={nodeId}>
                   <RunBySetting
                     role={role}
-                    onChange={(externalAgentId) => {
-                      const { draft, applyDraft } = editor.getState();
-                      applyDraft({
-                        ...draft,
-                        definition: {
-                          ...draft.definition,
-                          roles: draft.definition.roles.map((other) => {
-                            if (other.id !== role.id) return other;
-                            const { externalAgentId: _previous, ...rest } = other;
-                            return externalAgentId ? { ...rest, externalAgentId } : rest;
-                          }),
-                        },
-                      });
-                    }}
+                    onChange={(externalAgentId) =>
+                      updateRole(role.id, (other) => {
+                        const {
+                          externalAgentId: _previous,
+                          externalAgentConfig: _config,
+                          ...rest
+                        } = other;
+                        return externalAgentId ? { ...rest, externalAgentId } : rest;
+                      })
+                    }
+                    onConfigChange={(externalAgentConfig) =>
+                      updateRole(role.id, (other) => {
+                        const { externalAgentConfig: _previous, ...rest } = other;
+                        return externalAgentConfig ? { ...rest, externalAgentConfig } : rest;
+                      })
+                    }
                   />
                   <HarnessRoleSettings role={role} nodeId={nodeId} projectId={projectId} />
                 </Fragment>

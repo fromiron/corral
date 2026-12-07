@@ -4,7 +4,7 @@ import { expect, test } from './harness.ts';
 
 test.use({ live: true, reducedMotion: 'reduce' });
 
-/** Settings › Models: another tool's settings are imported from a face of Add connection. */
+/** Settings › Models: another tool's settings are imported from a face of Add provider. */
 async function openImport(page: Page) {
   const directory = await addConnection(page);
   await directory
@@ -142,7 +142,7 @@ test('API key reveal controls keep a gap and the input height in both settings f
     await page.keyboard.press('Tab');
     await expect(toggle).toBeFocused();
   };
-  // A provider's key, on its API key face of Add connection.
+  // A provider's key, on its API key face of Add provider.
   const provider = await addConnection(page, 'OpenAI');
   await provider.getByRole('button', { name: 'API key', exact: true }).click();
   await checkPair(

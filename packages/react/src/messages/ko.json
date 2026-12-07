@@ -348,7 +348,12 @@
     "runBy": "실행 주체",
     "runByReviewOnly": "검토 역할만",
     "runByUnavailable": "사용 불가: {cause}",
-    "externalLimits": "이 역할은 {agent}이(가) 실행합니다. 역할의 모델·하네스·도구는 쓰지 않습니다."
+    "externalLimits": "이 역할은 {agent}이(가) 실행합니다. 역할의 모델·하네스·도구는 쓰지 않습니다.",
+    "agentModel": "에이전트 모델",
+    "agentReasoning": "에이전트 추론",
+    "agentDefault": "에이전트 기본값",
+    "agentValueUnavailable": "{value} (보고되지 않음)",
+    "runByExternalHint": "{access} · {area}"
   },
   "InteractiveCanvas": {
     "banner": "모델 생성 인터랙티브 미리보기 (실행 증빙 아님)",
@@ -5283,7 +5288,13 @@
     "agentSummary": "에이전트 요약",
     "agentDetail": "관측이 아니라 에이전트가 쓴 내용입니다",
     "unobserved": "관측하지 못함",
-    "unobservedDetail": "이 차례는 {agent}이(가) 했습니다. Corral은 그 모델 요청, 비용, 호출별 허가를 보지 못했습니다."
+    "unobservedDetail": "이 차례는 {agent}이(가) 했습니다. Corral은 그 모델 요청, 비용, 호출별 허가를 보지 못했습니다.",
+    "unobservedArea": "외부 에이전트 미관측 영역",
+    "agentReported": "에이전트 보고 · {version} · {time}",
+    "agentReportedAt": "에이전트 보고 · {time}",
+    "agentReportedDetail": "에이전트가 알려 준 목록입니다. 아직 Corral 실행에서 확인하지 않았습니다.",
+    "runConfirmed": "Corral 실행에서 확인 · {time}",
+    "runConfirmedDetail": "Corral 실행이 요청했을 때 에이전트가 이 설정을 확인했습니다."
   },
   "ProofBrief": {
     "tab": "브리프",
@@ -6825,7 +6836,7 @@
   },
   "Connections": {
     "heading": "연결",
-    "add": "연결 추가",
+    "add": "공급자 추가",
     "more": "연결 메뉴 더 보기",
     "catalog": "models.dev 카탈로그",
     "refreshCatalog": "models.dev 카탈로그 새로 고침",
@@ -6903,7 +6914,7 @@
   },
   "AddConnection": {
     "title": {
-      "find": "연결 추가",
+      "find": "공급자 추가",
       "import": "설정 가져오기",
       "address": "OpenAI 호환 주소"
     },
@@ -7399,16 +7410,12 @@
     "saved": "워크트리의 {path}에 저장했습니다. 실행하지 않았습니다."
   },
   "ExternalAgents": {
-    "heading": "외부 에이전트",
-    "add": "외부 에이전트 추가",
-    "empty": "연결한 외부 에이전트가 없습니다.",
     "custom": "직접 넣는 명령",
     "command": "명령 (한 줄에 인자 하나)",
     "launchHint": "Corral이 이 컴퓨터에서 이 명령을 실행합니다. 파일의 읽기 전용 사본만 주고 홈 폴더는 주지 않습니다.",
     "check": "확인",
     "checkAgain": "다시 확인",
     "editCommand": "명령 고치기",
-    "summary": "{protocol} · {access}",
     "cause": {
       "notChecked": "아직 확인 안 함",
       "notFound": "이 컴퓨터에서 찾지 못함",
@@ -7429,6 +7436,58 @@
     },
     "unobserved": "Corral은 이 에이전트의 모델 요청, 공급자 비용, 호출별 허가를 보지 못합니다.",
     "usedBy": "사용하는 역할: {roles}",
-    "uncertain": "{agent}과(와)의 연결이 끊겼습니다. 마지막 쓰기는 확인되지 않았습니다."
+    "uncertain": "{agent}과(와)의 연결이 끊겼습니다. 마지막 쓰기는 확인되지 않았습니다.",
+    "directory": "외부 에이전트 · ACP",
+    "register": "추가",
+    "observedLabel": {
+      "binary": "설치",
+      "auth": "로그인",
+      "catalog": "모델 목록",
+      "runnable": "실행"
+    },
+    "observed": {
+      "binary": {
+        "unknown": "설치 미확인",
+        "found": "설치됨",
+        "missing": "설치 안 됨"
+      },
+      "auth": {
+        "unknown": "로그인 미관측",
+        "not_required": "로그인 요구 없음",
+        "accepted": "세션 수락됨",
+        "required": "로그인 필요"
+      },
+      "catalog": {
+        "not_queried": "모델 목록 미조회",
+        "reported": "모델 {count}개 보고됨",
+        "unsupported": "모델 목록 없음",
+        "failed": "모델 목록 실패"
+      },
+      "runnable": {
+        "unknown": "실행 미확인",
+        "ready": "실행 가능",
+        "blocked": "실행 불가"
+      }
+    },
+    "discover": "모델 목록 요청",
+    "discoverAgain": "다시 요청",
+    "discovering": "에이전트에 모델 목록을 묻고 있습니다…",
+    "failure": {
+      "not_found": "이 컴퓨터에서 찾지 못했습니다. 설치하거나 명령을 고친 뒤 다시 요청하세요.",
+      "isolation_unavailable": "이 시스템에서는 격리 실행을 할 수 없어 에이전트를 시작하지 않았습니다.",
+      "handshake_failed": "에이전트가 ACP 에이전트로 응답하지 않았습니다. 확인한 뒤 다시 요청하세요.",
+      "unsupported_version": "에이전트가 다른 ACP 버전을 씁니다.",
+      "auth_required": "에이전트가 로그인을 요구했습니다. 에이전트에 로그인한 뒤 다시 요청하세요.",
+      "session_refused": "에이전트가 세션을 열지 않았습니다. 나중에 다시 요청하세요."
+    },
+    "models": "에이전트가 보고한 모델",
+    "defaultModel": "기본값",
+    "optionsUnread": "선택지를 읽지 못함",
+    "noModelList": "이 에이전트는 모델 목록을 보고하지 않았습니다. 자체 기본값으로 실행합니다.",
+    "restoreFailed": "에이전트를 {model}(으)로 되돌리지 못했습니다.",
+    "teardownUnconfirmed": "Corral이 탐색 프로세스의 종료를 확인하지 못했습니다.",
+    "reportedShort": "에이전트 보고",
+    "confirmedShort": "Corral 실행에서 확인",
+    "checking": "에이전트를 확인하고 있습니다…"
   }
 }

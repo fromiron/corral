@@ -117,7 +117,10 @@ export function connect(
           pending = undefined;
           clearTimeout(item.deadline);
           const result = record(msg.result);
-          if (msg.error || !result) item.reject(new Error('ACP request refused'));
+          if (msg.error || !result)
+            item.reject(
+              Object.assign(new Error('ACP request refused'), { code: record(msg.error)?.code }),
+            );
           else item.resolve(result);
         } else throw new Error();
         end = buffer.indexOf('\n');

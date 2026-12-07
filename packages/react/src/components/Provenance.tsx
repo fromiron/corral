@@ -1,6 +1,6 @@
 import type { ProofProvenance } from '@corral/contracts';
 import { type ReactNode, useMemo } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 import { Bot, EyeOff, History, type LucideIcon, ScanEye } from '../icons.ts';
 import { cn } from '../lib/utils.ts';
 import { Badge } from './ui/badge.tsx';
@@ -17,7 +17,12 @@ export interface ProvenanceLabels {
 export interface UnobservedProvenance {
   kind: 'unobserved';
   agent?: string | undefined;
+  area?: boolean | undefined;
 }
+
+export type CatalogProvenance =
+  | { kind: 'agent_reported'; version: string | null; at: string }
+  | { kind: 'run_confirmed'; at: string };
 
 interface ProvenanceProps {
   provenance: ProofProvenance;
@@ -116,7 +121,7 @@ function UnobservedMark({
 }) {
   const t = useTranslations('Provenance');
   const external = useTranslations('ExternalAgents');
-  const label = t('unobserved');
+  const label = t(provenance.area ? 'unobservedArea' : 'unobserved');
   const detail = provenance.agent
     ? t('unobservedDetail', { agent: provenance.agent })
     : external('unobserved');
@@ -137,15 +142,55 @@ function UnobservedMark({
   );
 }
 
+function CatalogMark({
+  provenance,
+  className,
+}: {
+  provenance: CatalogProvenance;
+  className?: string | undefined;
+}) {
+  const t = useTranslations('Provenance');
+  const format = useFormatter();
+  const time = format.dateTime(new Date(provenance.at), {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+  const reported = provenance.kind === 'agent_reported';
+  const label =
+    provenance.kind === 'run_confirmed'
+      ? t('runConfirmed', { time })
+      : provenance.version
+        ? t('agentReported', { version: provenance.version, time })
+        : t('agentReportedAt', { time });
+  const detail = t(reported ? 'agentReportedDetail' : 'runConfirmedDetail');
+  return (
+    <Tooltip content={detail}>
+      <Badge
+        color="gray"
+        data-provenance={provenance.kind}
+        className={cn(reported && dashedOutline, className)}
+        style={reported ? transparentFill : undefined}
+      >
+        <Mark icon={reported ? Bot : ScanEye}>
+          <span aria-hidden>{label}</span>
+          <span className="sr-only">{`${label}. ${detail}`}</span>
+        </Mark>
+      </Badge>
+    </Tooltip>
+  );
+}
+
 export function Provenance({
   labels,
   provenance,
   className,
 }: Omit<ProvenanceProps, 'provenance'> & {
-  provenance: ProofProvenance | UnobservedProvenance;
+  provenance: ProofProvenance | UnobservedProvenance | CatalogProvenance;
 }) {
   if (provenance.kind === 'unobserved')
     return <UnobservedMark provenance={provenance} className={className} />;
+  if (provenance.kind === 'agent_reported' || provenance.kind === 'run_confirmed')
+    return <CatalogMark provenance={provenance} className={className} />;
   return labels ? (
     <ProvenanceMark provenance={provenance} className={className} labels={labels} />
   ) : (

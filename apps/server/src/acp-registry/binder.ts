@@ -83,11 +83,17 @@ export function externalAgentBinder(
               throw error;
             throw denied('Fixed review snapshot unavailable');
           });
+        const config = input.role.externalAgentConfig;
         return codexReviewer({
           roleId: input.role.id,
           command: executable,
           args,
           snapshot: async () => snapshot,
+          ...(config && {
+            settings: [config.model, ...(config.reasoning ? [config.reasoning] : [])],
+            onApplied: (setting) =>
+              registry.confirmSetting(agent.command, config.model.value, setting),
+          }),
         }).start(input, host);
       }
       if (!root || !agent.writeCheckPassed || !files.ownedWorktree(input.runId))

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ExternalAgentConfig } from './acp-registry.ts';
 import { ImageAttachments } from './attachments.ts';
 import {
   ContentHash,
@@ -120,6 +121,7 @@ export type RoleMcpToolRef = z.infer<typeof RoleMcpToolRef>;
 
 export const AgentRole = z.strictObject({
   externalAgentId: Identifier.optional(),
+  externalAgentConfig: ExternalAgentConfig.optional(),
   id: Identifier,
   name: z.string().min(1),
   /**

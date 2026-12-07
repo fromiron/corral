@@ -250,7 +250,7 @@ describe('Connections tab', () => {
     expect(control('Connect: Mistral')).toBeDefined();
     expect(visibleText(row('Hive'))).toBe('Hive Key refused Enter the key again');
     // The page shows the list and one Add action; no description paragraph.
-    expect(control('Add connection')).toBeDefined();
+    expect(control('Add provider')).toBeDefined();
     expect(all('p', container).filter((p) => visibleText(p).length > 40)).toEqual([]);
   });
 

@@ -6,10 +6,10 @@ import { expect, test } from './harness.ts';
 
 test.use({ live: true, reasoningApi: true });
 
-/** Settings › Models › Connections › Add connection → Import from another tool's settings. */
+/** Settings › Models › Connections › Add provider → Import from another tool's settings. */
 async function openImport(page: Page) {
   await modelSettingsTab(page, 'Connections');
-  await page.getByRole('button', { name: 'Add connection', exact: true }).click();
+  await page.getByRole('button', { name: 'Add provider', exact: true }).click();
   const dialog = page
     .getByRole('dialog')
     .filter({ has: page.getByRole('button', { name: 'Close', exact: true }) });

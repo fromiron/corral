@@ -15,4 +15,7 @@ export function registerExternalAgents(app: FastifyInstance, registry: AgentRegi
   app.post<Params>(`${path}/:agentId/check`, (req, reply) =>
     respond(reply, () => registry.check(req.params.agentId)),
   );
+  app.post<Params>(`${path}/:agentId/discover-catalog`, (req, reply) =>
+    respond(reply, () => registry.discoverCatalog(req.params.agentId)),
+  );
 }

@@ -5,7 +5,7 @@ This guide follows one change through Corral: connect a model, set up a worktree
 ## 1. Connect a model
 
 1. Open **Settings → Models**.
-2. On the **Connections** tab, choose **Add connection**.
+2. On the **Connections** tab, choose **Add provider**.
 3. Sign in with a subscription, enter an API key, or add an OpenAI-compatible endpoint.
 
 [Model connections](models.md) explains each method and where credentials are stored. A meeting works best with models from more than one provider, so connect two if you can.

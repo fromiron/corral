@@ -69,6 +69,7 @@ export function record(value: unknown): Record<string, unknown> | undefined {
 
 export type ProbeResult = {
   detectedVersion?: string | null;
+  authMethods?: 'none' | 'advertised';
   status:
     | 'not_found'
     | 'handshake_failed'

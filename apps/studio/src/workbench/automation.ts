@@ -23,6 +23,7 @@ export type ProjectAutomationClient = Pick<
   | 'updateExternalAgent'
   | 'removeExternalAgent'
   | 'checkExternalAgent'
+  | 'discoverExternalAgentCatalog'
   | 'prImages'
   | 'savePrImages'
   | 'checkPrImages'

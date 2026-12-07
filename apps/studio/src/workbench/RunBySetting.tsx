@@ -1,11 +1,17 @@
-import type { AgentRole, ExternalAgent } from '@corral/contracts';
-import { Badge, fontWeights, Select } from '@corral/react/components';
+import type {
+  AgentRole,
+  ExternalAgent,
+  ExternalAgentCatalog,
+  ExternalAgentConfig,
+} from '@corral/contracts';
+import { fontWeights, Provenance, Select } from '@corral/react/components';
 import { useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { runnerCause, useExternalAgents } from './automation.ts';
 
 export const CORRAL_RUNNER = 'corral';
+const AGENT_DEFAULT = '__agent_default';
 
 const ACCESS = { read_only: 'read', brokered_write: 'write', write_denied: 'denied' } as const;
 
@@ -23,16 +29,20 @@ export function runnerChoice(
   return { disabled: false, reason: null };
 }
 
+const isReasoning = (option: { category: string | null }) => option.category === 'thought_level';
+
 export function RunBySetting({
   role,
   onChange,
+  onConfigChange,
 }: {
-  role: Pick<AgentRole, 'externalAgentId' | 'outputContract'>;
+  role: Pick<AgentRole, 'externalAgentId' | 'externalAgentConfig' | 'outputContract'>;
   onChange: (externalAgentId: string | undefined) => void;
+  onConfigChange: (config: ExternalAgentConfig | undefined) => void;
 }) {
   const t = useTranslations('Inspector');
   const te = useTranslations('ExternalAgents');
-  const tt = useTranslations('TeamEditor.tags');
+  const tp = useTranslations('Provenance');
   const id = useId();
   const noteId = useId();
   const { automation } = useServices();
@@ -56,7 +66,10 @@ export function RunBySetting({
             ? t('runByUnavailable', { cause: te(`cause.${cause}`) })
             : choice.reason === 'reviewOnly'
               ? t('runByReviewOnly')
-              : te(`access.${ACCESS[agent.accessLevel]}`),
+              : t('runByExternalHint', {
+                  access: te(`access.${ACCESS[agent.accessLevel]}`),
+                  area: tp('unobservedArea'),
+                }),
         separatorBefore: index === 0,
       };
     }),
@@ -75,7 +88,7 @@ export function RunBySetting({
         style={{ fontVariationSettings: fontWeights.semibold }}
       >
         <label htmlFor={id}>{t('runBy')}</label>
-        {runner ? <Badge color="gray">{tt('external')}</Badge> : null}
+        {runner ? <Provenance provenance={{ kind: 'unobserved', area: true }} /> : null}
       </span>
       <Select
         id={id}
@@ -90,6 +103,117 @@ export function RunBySetting({
           {t('externalLimits', { agent: runner })}
         </p>
       ) : null}
+      {selected && review ? (
+        <AgentModelSettings
+          catalog={selected.observed.catalog}
+          config={role.externalAgentConfig}
+          onChange={onConfigChange}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function AgentModelSettings({
+  catalog,
+  config,
+  onChange,
+}: {
+  catalog: ExternalAgentCatalog;
+  config: ExternalAgentConfig | undefined;
+  onChange: (config: ExternalAgentConfig | undefined) => void;
+}) {
+  const t = useTranslations('Inspector');
+  const te = useTranslations('ExternalAgents');
+  const modelId = useId();
+  const reasoningId = useId();
+  if (!catalog.models.length && !config) return null;
+  const model = catalog.models.find((item) => item.modelId === config?.model.value);
+  const source = (modelOf: string, configId: string | null, value: string) =>
+    catalog.confirmed.some(
+      (seen) => seen.modelId === modelOf && seen.configId === configId && seen.value === value,
+    )
+      ? te('confirmedShort')
+      : te('reportedShort');
+  const reasoning = model?.options?.find(isReasoning);
+  const unlisted = (value: string) => ({
+    value,
+    label: t('agentValueUnavailable', { value }),
+    disabled: true,
+  });
+  return (
+    <>
+      <label
+        htmlFor={modelId}
+        className="mt-2"
+        style={{ fontVariationSettings: fontWeights.semibold }}
+      >
+        {t('agentModel')}
+      </label>
+      <Select
+        id={modelId}
+        label={t('agentModel')}
+        value={config?.model.value ?? AGENT_DEFAULT}
+        options={[
+          { value: AGENT_DEFAULT, label: t('agentDefault') },
+          ...catalog.models.map((item, index) => ({
+            value: item.modelId,
+            label: item.name,
+            hint: source(item.modelId, catalog.modelConfigId, item.modelId),
+            separatorBefore: index === 0,
+          })),
+          ...(config && !model ? [unlisted(config.model.value)] : []),
+        ]}
+        onValueChange={(value) =>
+          onChange(
+            value === AGENT_DEFAULT
+              ? undefined
+              : {
+                  model: {
+                    configId: catalog.modelConfigId ?? config?.model.configId ?? 'model',
+                    value,
+                  },
+                },
+          )
+        }
+      />
+      {config && (reasoning || config.reasoning) ? (
+        <>
+          <label
+            htmlFor={reasoningId}
+            className="mt-2"
+            style={{ fontVariationSettings: fontWeights.semibold }}
+          >
+            {t('agentReasoning')}
+          </label>
+          <Select
+            id={reasoningId}
+            label={t('agentReasoning')}
+            value={config.reasoning?.value ?? AGENT_DEFAULT}
+            options={[
+              { value: AGENT_DEFAULT, label: t('agentDefault') },
+              ...(reasoning?.choices ?? []).map((choice, index) => ({
+                value: choice.value,
+                label: choice.name,
+                hint: source(config.model.value, reasoning?.id ?? null, choice.value),
+                separatorBefore: index === 0,
+              })),
+              ...(config.reasoning &&
+              !reasoning?.choices.some((choice) => choice.value === config.reasoning?.value)
+                ? [unlisted(config.reasoning.value)]
+                : []),
+            ]}
+            onValueChange={(value) => {
+              const { reasoning: _previous, ...rest } = config;
+              onChange(
+                value === AGENT_DEFAULT || !reasoning
+                  ? rest
+                  : { ...rest, reasoning: { configId: reasoning.id, value } },
+              );
+            }}
+          />
+        </>
+      ) : null}
+    </>
   );
 }

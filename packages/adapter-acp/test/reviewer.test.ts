@@ -72,3 +72,52 @@ it('settles cancellation after worker termination and keeps late usage on that t
   expect(await result).toMatch(/cancel/i);
   expect(usage.at(-1)).toMatchObject({ inputTokens: 2, outputTokens: null });
 });
+
+const settingsReview = (settings: { configId: string; value: string }[]) => {
+  const applied: { configId: string; value: string }[] = [];
+  const usage: ReviewResult[] = [];
+  return {
+    applied,
+    usage,
+    start: () =>
+      runReview({
+        command: process.execPath,
+        args: [
+          '--input-type=module',
+          '-e',
+          readFileSync(new URL('./worker.mjs', import.meta.url), 'utf8'),
+        ],
+        files: [],
+        mode: 'read-only',
+        prompt: 'settings',
+        settings,
+        onApplied: (setting) => {
+          applied.push(setting);
+        },
+        observe: (result) => {
+          usage.push(result);
+        },
+      }),
+  };
+};
+
+it('sends the chosen model before the reasoning value and records each one the agent confirmed', async () => {
+  const model = { configId: 'model', value: 'gemini-pro' };
+  const reasoning = { configId: 'thinking', value: 'high' };
+  const review = settingsReview([model, reasoning]);
+  const worker = await review.start();
+  expect(await worker.result).toBe('model=gemini-pro,thinking=high');
+  expect(review.applied).toEqual([model, reasoning]);
+  expect(review.usage.at(-1)).toEqual({ inputTokens: null, outputTokens: null, totalTokens: null });
+});
+
+it('does not prompt when the agent does not confirm the chosen setting', async () => {
+  const review = settingsReview([
+    { configId: 'model', value: 'gemini-pro' },
+    { configId: 'thinking', value: 'unconfirmed' },
+  ]);
+  const worker = await review.start();
+  await expect(worker.result).rejects.toThrow(/not confirmed/);
+  expect(review.applied).toEqual([{ configId: 'model', value: 'gemini-pro' }]);
+  expect(review.usage).toEqual([]);
+});

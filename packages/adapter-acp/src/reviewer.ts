@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { AcpConfigSetting } from '@corral/contracts';
 
 export interface ReviewResult {
   inputTokens: number | null;
@@ -14,6 +15,8 @@ export interface ReviewConfig {
   args?: readonly string[];
   provider?: { apiKey: string };
   codexRuntime?: { acpEntry: string; codexBinary: string };
+  settings?: readonly AcpConfigSetting[];
+  onApplied?: (setting: AcpConfigSetting) => void;
 }
 export interface SnapshotFile {
   path: string;
@@ -253,6 +256,17 @@ export async function runReview(options: Review) {
         configId: 'model',
         value: options.model,
       });
+    for (const setting of options.settings ?? []) {
+      if (cancelled) break;
+      const reply = await request('session/set_config_option', { sessionId, ...setting });
+      const confirmed =
+        Array.isArray(reply.configOptions) &&
+        reply.configOptions.some(
+          (option) => option?.id === setting.configId && option?.currentValue === setting.value,
+        );
+      if (!confirmed) throw new Error('ACP setting not confirmed');
+      options.onApplied?.(setting);
+    }
     if (cancelled) throw new Error('ACP cancelled');
     const turn = await request('session/prompt', {
       sessionId,

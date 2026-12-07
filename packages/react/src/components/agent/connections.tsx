@@ -70,6 +70,7 @@ export interface Connection {
   name: string;
   /** Brand mark or icon component. Omitted, the name's initials. */
   logo?: AgentMark;
+  tag?: ReactNode;
   status: ConnectionStatus;
   /** The one line under the name: how it is connected, or what it needs. */
   line: string;
@@ -194,7 +195,7 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
   useRegisterFluidHoverItem(hover.registerItem, index, headRef);
 
   const compact = size.variant === 'compact';
-  const ids = { name: `${id}-name`, line: `${id}-line`, fold: `${id}-fold` };
+  const ids = { name: `${id}-name`, tag: `${id}-tag`, line: `${id}-line`, fold: `${id}-fold` };
   const action = connection.action ?? null;
 
   // The action button goes away (or disables while connecting) once pressed; hand focus back
@@ -241,7 +242,7 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
           data-connection-row=""
           aria-expanded={open}
           aria-controls={ids.fold}
-          aria-labelledby={`${ids.name} ${ids.line}`}
+          aria-labelledby={`${ids.name}${connection.tag ? ` ${ids.tag}` : ''} ${ids.line}`}
           onClick={onToggleOpen}
           className={cn('absolute inset-0 cursor-pointer', shape.bg, focusRingInset)}
         />
@@ -249,12 +250,19 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
           <ConnectionMark name={connection.name} logo={connection.logo} size={compact ? 18 : 20} />
         </span>
         <span className="pointer-events-none grid min-w-0 flex-1">
-          <span
-            id={ids.name}
-            className={cn(size.type.body, 'truncate text-foreground')}
-            style={{ fontVariationSettings: fontWeights.semibold }}
-          >
-            {connection.name}
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              id={ids.name}
+              className={cn(size.type.body, 'truncate text-foreground')}
+              style={{ fontVariationSettings: fontWeights.semibold }}
+            >
+              {connection.name}
+            </span>
+            {connection.tag ? (
+              <span id={ids.tag} className="pointer-events-auto relative z-10 shrink-0">
+                {connection.tag}
+              </span>
+            ) : null}
           </span>{' '}
           <span
             className={cn(

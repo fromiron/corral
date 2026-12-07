@@ -4,7 +4,6 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { ModelSettingsRefresh, useModelSettings } from '../../workbench/modelSettings.tsx';
 import { SettingsLayout } from '../settings/SettingsPage.tsx';
-import { ExternalAgentsSettings } from './ExternalAgentsSettings.tsx';
 import { ImageProfileSettings } from './ImageProfileSettings.tsx';
 import { LocalAiPanel } from './LocalAiPanel.tsx';
 import { ModelConnections } from './ModelConnections.tsx';
@@ -39,23 +38,20 @@ export function ModelSettingsPage() {
   const panels: Record<(typeof MODEL_TABS)[number], ReactNode> = {
     // Drawn once the lists are read, so the rows it starts with are not announced as new.
     connections: loaded ? (
-      <>
-        <ModelConnections
-          providers={providers}
-          catalog={catalog}
-          profiles={profiles}
-          config={config}
-          onMakeProfile={(provider, model) => {
-            setRequest({ provider, model, nonce: Date.now() });
-            toProfiles();
-          }}
-          onOpenProfile={(profileId) => {
-            setFocus({ profileId, nonce: Date.now() });
-            toProfiles();
-          }}
-        />
-        <ExternalAgentsSettings />
-      </>
+      <ModelConnections
+        providers={providers}
+        catalog={catalog}
+        profiles={profiles}
+        config={config}
+        onMakeProfile={(provider, model) => {
+          setRequest({ provider, model, nonce: Date.now() });
+          toProfiles();
+        }}
+        onOpenProfile={(profileId) => {
+          setFocus({ profileId, nonce: Date.now() });
+          toProfiles();
+        }}
+      />
     ) : null,
     profiles: (
       <div id="models-profiles" tabIndex={-1} className="outline-none">

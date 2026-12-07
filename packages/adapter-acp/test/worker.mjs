@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline';
 const send = (value) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...value })}\n`);
 const update = (update) => send({ method: 'session/update', params: { sessionId: 's', update } });
 let pending;
+const applied = [];
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, params, id } = JSON.parse(line);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
@@ -18,9 +19,24 @@ for await (const line of createInterface({ input: process.stdin })) {
         },
       },
     });
-  if (method === 'session/set_mode' || method === 'session/set_config_option')
-    send({ id, result: {} });
+  if (method === 'session/set_mode') send({ id, result: {} });
+  if (method === 'session/set_config_option') {
+    applied.push(`${params.configId}=${params.value}`);
+    const currentValue = params.value === 'unconfirmed' ? 'other' : params.value;
+    send({
+      id,
+      result: { configOptions: [{ id: params.configId, type: 'select', currentValue }] },
+    });
+  }
   if (method === 'session/prompt') {
+    if (params.prompt[0].text === 'settings') {
+      update({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: applied.join(',') },
+      });
+      send({ id, result: { stopReason: 'end_turn', usage: {} } });
+      continue;
+    }
     if (params.prompt[0].text === 'wait') {
       pending = id;
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ready' } });

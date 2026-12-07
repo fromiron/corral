@@ -119,9 +119,15 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import packageJson from '../package.json' with { type: 'json' };
 import { externalAgentBinder } from './acp-registry/binder.ts';
+import { ExternalAgentCatalogCache } from './acp-registry/catalog.ts';
 import type { AgentProber } from './acp-registry/probe.ts';
 import { registerExternalAgents } from './acp-registry/routes.ts';
-import { AgentRegistry, type ExternalWriteCheck } from './acp-registry/service.ts';
+import {
+  AgentRegistry,
+  catalogDiscoverer,
+  type ExternalAgentCatalogProvider,
+  type ExternalWriteCheck,
+} from './acp-registry/service.ts';
 import { clientErrorHandler } from './client-errors.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
@@ -218,6 +224,7 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
 export interface ServerOptions {
   externalAgentProber?: AgentProber;
   externalAgentWriteCheck?: ExternalWriteCheck;
+  externalAgentCatalogProvider?: ExternalAgentCatalogProvider;
   workspace: string;
   /** The local AI engine for meeting analysis; the server closes it on shutdown. */
   localIntelligence?: LocalIntelligence;
@@ -605,6 +612,12 @@ async function createCorralServer(
     now,
     options.externalAgentProber,
     options.externalAgentWriteCheck,
+    {
+      cache: new ExternalAgentCatalogCache(
+        join(options.live?.configDir ?? userConfigDir(), 'external-agent-catalog-v1.json'),
+      ),
+      discover: catalogDiscoverer(options.externalAgentCatalogProvider),
+    },
   );
   const external = externalAgentBinder(
     externalAgents,

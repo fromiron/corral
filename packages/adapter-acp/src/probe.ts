@@ -23,6 +23,9 @@ export async function probeAcpAgent(config: AcpAgent): Promise<ProbeResult> {
     const version = record(init.agentInfo)?.version;
     if (result.status === 'ready' && typeof version === 'string' && /^[\w.+-]{1,64}$/.test(version))
       result.detectedVersion = version;
+    if (result.status === 'ready')
+      result.authMethods =
+        Array.isArray(init.authMethods) && init.authMethods.length ? 'advertised' : 'none';
   } catch {}
   if ((await peer.close()) !== 'normal' || !peer.cleanExit)
     return { status: 'handshake_failed', access: 'write_denied' };
