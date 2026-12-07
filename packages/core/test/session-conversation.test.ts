@@ -267,7 +267,10 @@ describe('session conversation continuity', () => {
         profile: 'second',
         conversation: { throughRunId: middle.runId },
       });
-      expect(started(s, next.runId).providerHandoff).toBeDefined();
+      expect(started(s, next.runId).providerHandoff).toMatchObject({
+        sourceProviderId: 'first',
+        sourceRunId: interveningProfile === 'first' ? middle.runId : first.runId,
+      });
       const [input] = startOf(s, next.runId);
       expect(input?.conversation).toBeUndefined();
       expect(handoffOf(input)).toContain('Authored on A');
@@ -275,11 +278,69 @@ describe('session conversation continuity', () => {
     }
   });
 
+  it('creates a handoff when legacy built-in history crosses transports across an intervening run', async () => {
+    const v1Identity = '3'.repeat(64);
+    let upgraded = false;
+    const s = setup({
+      namespace: 'legacy_openrouter_transport',
+      answer: 'Recorded reply',
+      resolveModel: (profile) =>
+        profile === 'openrouter-api'
+          ? {
+              profile,
+              provider: 'openrouter',
+              modelId: '~anthropic/claude-fable-latest',
+              auth: 'api_key',
+            }
+          : {
+              profile,
+              provider: 'openrouter',
+              modelId: '~deepseek/deepseek-flash-latest',
+              auth: 'api_key',
+              ...(upgraded ? { endpointIdentity: v1Identity } : {}),
+            },
+    });
+    const first = await turn(s, 'legacy_or_1', 'Question on anthropic route', {
+      profile: 'openrouter-api',
+      references: [createTextAttachment('note.txt', 'text/plain', 'ATTACHMENT_OPENROUTER_API')],
+    });
+    const criteriaOnly = linearCorral(['writer']);
+    for (const role of criteriaOnly.roles) role.modelProfile = 'openrouter-v1';
+    for (const node of criteriaOnly.nodes)
+      if (isWorkAgent(node)) node.inputBindings = [{ kind: 'run_input', name: 'criteria' }];
+    criteriaOnly.input = { ...criteriaOnly.input, brief: 'Criteria only on openai route' };
+    const middle = s.coordinator.startRun({
+      schemaVersion: '0.1',
+      commandId: 'legacy_or_2',
+      definition: criteriaOnly,
+      mode: 'mock',
+      sessionId: SESSION,
+      conversation: { throughRunId: first.runId },
+    });
+    if (!middle.runId) throw new Error(middle.receipt.error?.message ?? 'middle failed');
+    await waitForProjection(s.transport, middle.runId, (p) => ended(p.status));
+    upgraded = true;
+    const next = await turn(s, 'legacy_or_3', 'Upgraded on openai route', {
+      profile: 'openrouter-v1',
+      conversation: { throughRunId: middle.runId },
+    });
+    expect(started(s, next.runId).providerHandoff).toMatchObject({
+      sourceProviderId: 'openrouter',
+      sourceRunId: first.runId,
+    });
+    const [input] = startOf(s, next.runId);
+    expect(input?.conversation).toBeUndefined();
+    expect(handoffOf(input)).toContain('Question on anthropic route');
+    expect(JSON.stringify(input)).not.toContain('ATTACHMENT_OPENROUTER_API');
+  });
+
   it('redacts quoted and unquoted UNC paths containing spaces without leaving trailing segments visible', async () => {
     const quotedDouble = String.raw`"\\fixture-host\share\Quarterly Reports\team plan.txt"`;
     const quotedSingle = String.raw`'\\fixture-host\share\Quarterly Reports\team plan.txt'`;
     const quotedTick = '`\\\\fixture-host\\share\\Quarterly Reports\\team plan.txt`';
     const unquoted = String.raw`See \\fixture-host\share\Quarterly Reports\team plan.txt please`;
+    const versioned = String.raw`See \\fixture-host\share\dir\release 2.1 notes.txt please`;
+    const manySpaces = String.raw`See \\fixture-host\share\dir\quality plan for the next quarter.txt please`;
     const pair = String.raw`Compare \\host-a\share\one.txt and \\host-b\share\two.txt`;
     const prose = String.raw`Review \\fixture-host\share\notes today`;
     const proseFile = String.raw`Compare \\host-a\share\one.txt and see index.ts`;
@@ -287,6 +348,8 @@ describe('session conversation continuity', () => {
     expect(redactPortableText(quotedSingle)).toBe("'[path]'");
     expect(redactPortableText(quotedTick)).toBe('`[path]`');
     expect(redactPortableText(unquoted)).toBe('See [path] please');
+    expect(redactPortableText(versioned)).toBe('See [path] please');
+    expect(redactPortableText(manySpaces)).toBe('See [path] please');
     expect(redactPortableText(pair)).toBe('Compare [path] and [path]');
     expect(redactPortableText(prose)).toBe('Review [path] today');
     expect(redactPortableText(proseFile)).toBe('Compare [path] and see index.ts');
@@ -379,6 +442,32 @@ describe('session conversation continuity', () => {
     expect(started(b, secondBuiltin.runId).providerHandoff).toBeUndefined();
     expect(startOf(b, secondBuiltin.runId)[0]?.conversation?.turns.map((t) => t.runId)).toEqual([
       firstBuiltin.runId,
+    ]);
+
+    const urlOnlyIdentity = '9'.repeat(64);
+    let urlIdentityPhase: 'url_only' | 'transport' = 'url_only';
+    const u = setup({
+      namespace: 'url_identity_upgrade',
+      resolveModel: (profile) => ({
+        profile,
+        provider: 'router',
+        modelId: 'alpha',
+        auth: 'api_key',
+        endpointHash: legacyHash,
+        endpointIdentity: urlIdentityPhase === 'url_only' ? urlOnlyIdentity : identityA,
+      }),
+    });
+    const firstUrlOnly = await turn(u, 'upgrade_url_1', 'URL-only identity turn', {
+      profile: 'router-alpha',
+    });
+    urlIdentityPhase = 'transport';
+    const secondUrlOnly = await turn(u, 'upgrade_url_2', 'Transport identity turn', {
+      profile: 'router-alpha',
+      conversation: { throughRunId: firstUrlOnly.runId },
+    });
+    expect(started(u, secondUrlOnly.runId).providerHandoff).toBeUndefined();
+    expect(startOf(u, secondUrlOnly.runId)[0]?.conversation?.turns.map((t) => t.runId)).toEqual([
+      firstUrlOnly.runId,
     ]);
   });
 

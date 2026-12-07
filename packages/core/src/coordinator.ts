@@ -2219,15 +2219,15 @@ export class Coordinator {
     if (sessionId && targetState && !request.startFrom && !recovery && !forkFrom && !branch) {
       if (through) {
         const activeRuns = this.activeSessionRuns(sessionId, through.runId);
-        const mismatch = this.mismatchedContinuation(activeRuns, targetState);
+        const mismatch = this.mismatchedContinuation(activeRuns, targetState, through.runId);
         if (mismatch) {
-          const { source } = mismatch;
+          const { runId: sourceRunId, source } = mismatch;
           const { turns, omitted } = this.sessionTurns(sessionId, through.runId, true);
           handoffPacket = buildProviderHandoff(
             {
               kind: source.kind,
               sessionId,
-              runId: through.runId,
+              runId: sourceRunId,
               label: source.label,
               turns,
               providerId: source.providerId,
@@ -3142,25 +3142,37 @@ export class Coordinator {
   private mismatchedContinuation(
     activeRuns: readonly StoredRun[],
     targetState: ContinuationState,
-  ): { source: { kind: 'pi' | 'external_acp'; label: string; providerId?: string } } | null {
+    throughRunId: string,
+  ): {
+    runId: string;
+    source: { kind: 'pi' | 'external_acp'; label: string; providerId?: string };
+  } | null {
     let anchor = targetState;
-    let failed = false;
+    let mismatchRun: StoredRun | null = null;
     for (let index = activeRuns.length - 1; index >= 0; index--) {
-      const state = this.continuationStateOf(activeRuns[index]!);
+      const run = activeRuns[index]!;
+      const state = this.continuationStateOf(run);
       if (!state || !sameContinuationState(state, anchor)) {
-        failed = true;
+        mismatchRun = run;
         break;
       }
       anchor = state;
     }
-    if (!failed) return null;
+    if (!mismatchRun) return null;
     for (let index = activeRuns.length - 1; index >= 0; index--) {
-      const state = this.continuationStateOf(activeRuns[index]!);
-      if (state && !sameContinuationState(state, targetState)) return { source: state.target };
+      const run = activeRuns[index]!;
+      const state = this.continuationStateOf(run);
+      if (state && !sameContinuationState(state, targetState))
+        return { runId: run.runId, source: state.target };
     }
+    const mismatchState = this.continuationStateOf(mismatchRun);
+    if (mismatchState) return { runId: mismatchRun.runId, source: mismatchState.target };
     const latest = activeRuns.at(-1);
     const fallback = latest ? this.continuationStateOf(latest) : undefined;
-    return { source: fallback?.target ?? { kind: 'pi', label: 'Previous run' } };
+    return {
+      runId: fallback && latest ? latest.runId : throughRunId,
+      source: fallback?.target ?? { kind: 'pi', label: 'Previous run' },
+    };
   }
 
   private conversationOf(
@@ -12998,18 +13010,27 @@ type ContinuationState = {
 
 function sameContinuationState(a: ContinuationState, b: ContinuationState): boolean {
   if (a.target.kind !== b.target.kind) return false;
-  if (a.target.key === b.target.key) return true;
-  if (a.target.kind !== 'pi' || !a.model || !b.model) return false;
+  if (a.target.kind !== 'pi') return a.target.key === b.target.key;
   const aUsesIdentity = Boolean(
-    a.model.endpointIdentity && a.target.key.endsWith(`:${a.model.endpointIdentity}`),
+    a.model?.endpointIdentity && a.target.key.endsWith(`:${a.model.endpointIdentity}`),
   );
   const bUsesIdentity = Boolean(
-    b.model.endpointIdentity && b.target.key.endsWith(`:${b.model.endpointIdentity}`),
+    b.model?.endpointIdentity && b.target.key.endsWith(`:${b.model.endpointIdentity}`),
   );
-  if (aUsesIdentity === bUsesIdentity || a.model.provider !== b.model.provider) return false;
+  if (aUsesIdentity && bUsesIdentity) {
+    if (a.target.key === b.target.key) return true;
+    return Boolean(
+      a.model?.provider === b.model?.provider &&
+        a.model?.endpointHash &&
+        a.model.endpointHash === b.model?.endpointHash,
+    );
+  }
+  if (!a.model || !b.model) return a.target.key === b.target.key;
+  if (a.model.provider !== b.model.provider) return false;
   if (a.model.endpointHash || b.model.endpointHash)
     return Boolean(a.model.endpointHash && a.model.endpointHash === b.model.endpointHash);
-  return Boolean(a.model.modelId && a.model.modelId === b.model.modelId);
+  if (a.model.modelId || b.model.modelId) return a.model.modelId === b.model.modelId;
+  return a.target.key === b.target.key;
 }
 
 /** The text appended to a brief that starts from an earlier version. */
