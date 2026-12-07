@@ -1,0 +1,664 @@
+import { mkdtemp, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { definitionHash, emptyProjection, publicProof } from '@corral/core';
+import { type Db, openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { FakeClock, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { afterEach, expect, it, vi } from 'vitest';
+import { gitText } from '../src/files/git.ts';
+import { startCorralServer } from '../src/index.ts';
+import { ReviewGuideService } from '../src/proof-brief/review-guide.ts';
+
+type CallModel = NonNullable<Parameters<typeof startCorralServer>[0]['reviewGuideModel']>;
+const token = 'review-guide-test-token-0123456789abcdef';
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function fixture(reviewGuideModel: CallModel, initialEnv?: string) {
+  const root = await mkdtemp(join(tmpdir(), 'corral-review-guide-'));
+  cleanups.push(() => rm(root, { force: true, recursive: true }));
+  const original = join(root, 'original');
+  const worktreeRoot = join(root, 'copies');
+  const workspace = join(root, 'workspace');
+  await gitText(root, ['init', '-q', '-b', 'main', original]);
+  await writeFile(join(original, 'removed.txt'), 'removed\n');
+  await gitText(original, ['add', '.']);
+  if (initialEnv !== undefined) {
+    await writeFile(join(original, '.env'), initialEnv);
+    await gitText(original, ['add', '-f', '--', '.env']);
+  }
+  await gitText(original, [
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=t@example.org',
+    'commit',
+    '-qm',
+    'base',
+  ]);
+
+  async function connect() {
+    const server = await startCorralServer({
+      workspace,
+      worktreeRoot,
+      bootstrapToken: token,
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      reviewGuideModel,
+    });
+    cleanups.push(() => server.close());
+    const login = await fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { origin: server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    expect(login.status).toBe(204);
+    const call: typeof fetch = (input, init = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set('origin', server.url);
+      headers.set('cookie', login.headers.get('set-cookie')?.split(';')[0] ?? '');
+      headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
+      return fetch(input, { ...init, headers });
+    };
+    const options = { baseUrl: server.url, fetch: call };
+    return {
+      server,
+      repository: new RestCorralRepository(options),
+      workspaces: new WorkspacesApi(options),
+    };
+  }
+
+  const { server, repository, workspaces } = await connect();
+  await workspaces.bind('default', original);
+  await workspaces.configure('default', { trusted: true });
+  const made = await repository.createSession({ projectId: 'default', title: 'Route changes' });
+  if (!made.ok) throw new Error(made.message);
+  const { sessionId } = made.session;
+  const view = await workspaces.createWorktree(sessionId);
+  const copy = join(worktreeRoot, (await readdir(worktreeRoot))[0] ?? '', sessionId);
+  const baseTree = await gitText(copy, ['rev-parse', 'HEAD^{tree}']);
+  const baseRef = `refs/corral/${sessionId}/base`;
+  const dbPath = join(workspace, '.corral', 'corral.db');
+  const withDb = <T>(read: (db: Db) => T): T => {
+    const db = openDatabase(dbPath);
+    try {
+      return read(db);
+    } finally {
+      db.close();
+    }
+  };
+  const retarget = async (tree: string) => {
+    await gitText(copy, ['update-ref', baseRef, tree]);
+    withDb((db) =>
+      db
+        .prepare('UPDATE session_worktrees SET base_tree=? WHERE session_id=?')
+        .run(tree, sessionId),
+    );
+  };
+  const stored = () =>
+    withDb(
+      (db) =>
+        db
+          .prepare<[string], { guide_json: string }>(
+            'SELECT guide_json FROM proof_review_guides WHERE session_id=?',
+          )
+          .get(sessionId)?.guide_json,
+    );
+  const addChanges = async () => {
+    await writeFile(join(copy, 'route.ts'), 'first\nsecond\n');
+    await writeFile(join(copy, 'notes with spaces.txt'), 'details\n');
+    await writeFile(join(copy, 'wire.bin'), Buffer.from([0, 255, 1]));
+    await symlink('route.ts', join(copy, 'shortcut'));
+    await unlink(join(copy, 'removed.txt'));
+  };
+  const restart = async () => {
+    await server.close();
+    cleanups.splice(cleanups.length - 1, 1);
+    return (await connect()).workspaces;
+  };
+  return {
+    workspaces,
+    repository,
+    sessionId,
+    baseTree,
+    baseRef,
+    dbPath,
+    withDb,
+    stored,
+    worktree: view,
+    headSha: view.baseCommit,
+    copy,
+    retarget,
+    addChanges,
+    restart,
+  };
+}
+
+const stop = {
+  title: 'Read the route',
+  rationale: 'Follow the request through the handler.',
+  filePath: 'route.ts',
+  startLine: 1,
+  endLine: 2,
+};
+const answer = (title = stop.title) => JSON.stringify({ stops: [{ ...stop, title }] });
+
+it('keeps reads free of generation and computes coverage only from verified Head anchors', async () => {
+  const invalid = [
+    { filePath: 'missing.txt' },
+    { filePath: '../route.ts' },
+    { filePath: '/route.ts' },
+    { filePath: 'shortcut' },
+    { filePath: 'wire.bin' },
+    { filePath: 'removed.txt' },
+    { filePath: 'route.ts', startLine: 3, endLine: 3 },
+    { filePath: 'route.ts', startLine: 2, endLine: 1 },
+    { filePath: 'route.ts', startLine: 0, endLine: 1 },
+  ];
+  const model = vi.fn(async () =>
+    JSON.stringify({
+      coverage: { totalFiles: 1, coveredFiles: 1, uncoveredFiles: [] },
+      provenance: { kind: 'observed' },
+      stops: [
+        { ...stop, linkedCriteriaIds: ['c99'] },
+        ...invalid.map((anchor) => ({ ...stop, ...anchor, title: 'Unverified' })),
+      ],
+      diagram: {
+        kind: 'diagram_diff',
+        title: 'Route to notes',
+        provenance: { kind: 'observed' },
+        nodes: [{ nodeId: 'notes', label: 'Notes', change: 'added' }],
+        edges: [],
+        fileBindings: [
+          { nodeId: 'notes', path: 'notes with spaces.txt', line: 1 },
+          ...invalid.slice(0, 7).map((anchor) => ({
+            nodeId: 'notes',
+            path: anchor.filePath,
+            line: anchor.endLine ?? 1,
+          })),
+          { nodeId: 'hallucinated', path: 'route.ts', line: 1 },
+        ],
+      },
+    }),
+  );
+  const { workspaces, sessionId, addChanges, restart } = await fixture(model);
+  await expect(workspaces.generateReviewGuide(sessionId)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  await addChanges();
+  expect((await workspaces.proofBrief(sessionId)).reviewGuide).toBeNull();
+  expect(model).not.toHaveBeenCalled();
+  const guide = await workspaces.generateReviewGuide(sessionId);
+  expect(guide).toMatchObject({
+    status: 'current',
+    provenance: { kind: 'agent_summary' },
+    stops: [stop],
+    diagram: {
+      provenance: { kind: 'agent_summary' },
+      fileBindings: [{ nodeId: 'node_1', path: 'notes with spaces.txt', line: 1 }],
+    },
+    coverage: {
+      totalFiles: 5,
+      coveredFiles: 2,
+      uncoveredFiles: ['removed.txt', 'shortcut', 'wire.bin'],
+    },
+  });
+  expect(guide.stops).toHaveLength(1);
+  expect(guide.stops[0]?.linkedCriteriaIds ?? []).toEqual([]);
+  expect(guide.diagram?.fileBindings).toHaveLength(1);
+  const reloaded = await restart();
+  const brief = await reloaded.proofBrief(sessionId);
+  expect(brief.reviewGuide).toEqual(guide);
+  expect(publicProof(brief)).not.toHaveProperty('reviewGuide');
+  expect(await reloaded.generateReviewGuide(sessionId)).toEqual(guide);
+  expect(model).toHaveBeenCalledOnce();
+});
+
+it('masks quoted credentials in provider input and SQLite and replaces model node IDs throughout', async () => {
+  const credentials = {
+    password: 'synthetic passphrase blue',
+    secret: 'synthetic "quoted" should also disappear',
+    token: 'synthetic token value green',
+    apiKey: 'synthetic key value purple',
+  };
+  const firstNode = 'model_private_marker';
+  const secondNode = 'other_private_marker';
+  const model = vi.fn<CallModel>().mockResolvedValue(
+    JSON.stringify({
+      stops: [{ ...stop, rationale: `Check ${JSON.stringify(credentials)}` }],
+      diagram: {
+        kind: 'diagram_diff',
+        title: 'Configuration',
+        nodes: [
+          { nodeId: firstNode, label: 'Configuration', change: 'changed' },
+          { nodeId: secondNode, label: 'Handler', change: 'added' },
+        ],
+        edges: [{ from: firstNode, to: secondNode }],
+        fileBindings: [{ nodeId: secondNode, path: 'route.ts', line: 2 }],
+      },
+    }),
+  );
+  const { workspaces, sessionId, copy, stored } = await fixture(model);
+  await writeFile(join(copy, 'route.ts'), JSON.stringify(credentials, null, 2));
+  const guide = await workspaces.generateReviewGuide(sessionId);
+  const raw = stored();
+  const prompt = JSON.parse(model.mock.calls[0]?.[0].content ?? '{}').patch;
+  for (const field of [...Object.values(credentials), 'should also disappear']) {
+    expect(prompt).not.toContain(field);
+    expect(raw).not.toContain(field);
+  }
+  expect(prompt).toContain('credential redacted');
+  expect(guide.stops[0]?.rationale).toContain('credential redacted');
+  expect(raw).not.toContain(firstNode);
+  expect(raw).not.toContain(secondNode);
+  expect(guide.diagram).toMatchObject({
+    nodes: [{ nodeId: 'node_1' }, { nodeId: 'node_2' }],
+    edges: [{ from: 'node_1', to: 'node_2' }],
+    fileBindings: [{ nodeId: 'node_2', path: 'route.ts', line: 2 }],
+  });
+});
+
+it('masks all lines of a quoted env secret in the provider prompt and persisted guide', async () => {
+  const secretLines = [
+    'synthetic multiline first',
+    'synthetic multiline middle',
+    'synthetic multiline last',
+  ] as const;
+  const env = [
+    'PUBLIC_HOST="example.test"',
+    `DEPLOY_SECRET="${secretLines[0]}`,
+    `${secretLines[1]} with file:///tmp/synthetic-path\\"escaped quotes\\"`,
+    `${secretLines[2]}"`,
+    'PUBLIC_MODE="review"',
+  ].join('\n');
+  const model = vi
+    .fn<CallModel>()
+    .mockResolvedValue(JSON.stringify({ stops: [{ ...stop, filePath: '.env', rationale: env }] }));
+  const { workspaces, sessionId, copy, stored } = await fixture(model);
+  await writeFile(join(copy, '.env'), env);
+  const guide = await workspaces.generateReviewGuide(sessionId);
+  const prompt = JSON.parse(model.mock.calls[0]?.[0].content ?? '{}').patch;
+  const persisted = stored();
+  for (const line of secretLines) {
+    expect(prompt).not.toContain(line);
+    expect(persisted).not.toContain(line);
+  }
+  expect(prompt).toContain('[credential redacted]');
+  expect(prompt).toContain('PUBLIC_MODE="review"');
+  expect(guide.stops[0]?.rationale).toBe(
+    'PUBLIC_HOST="example.test"\n[credential redacted]\nPUBLIC_MODE="review"',
+  );
+  expect(persisted).toContain('PUBLIC_MODE');
+});
+
+it.each([
+  { label: 'closing line with the opening quote in context', padding: 0, closing: true },
+  { label: 'closing line far below the opening quote', padding: 10, closing: true },
+  { label: 'middle line far below the opening quote', padding: 10, closing: false },
+])(
+  'masks both sides when editing the $label of an existing credential',
+  async ({ padding, closing }) => {
+    const oldSecret = 'synthetic-original-secret-fragment';
+    const newSecret = 'synthetic-replacement-secret-fragment';
+    const prefix = Array.from({ length: padding }, (_, i) => `synthetic-private-padding-${i}`);
+    const base = [
+      'PUBLIC_HOST="example.test"',
+      'DEPLOY_SECRET="synthetic-opening-credential',
+      ...prefix,
+      closing ? `${oldSecret}"` : oldSecret,
+      ...(closing ? [] : ['synthetic-unmodified-closing-secret"']),
+      'PUBLIC_MODE="review"',
+    ].join('\n');
+    const head = base.replace(oldSecret, newSecret);
+    const line = 3 + padding;
+    const model = vi.fn<CallModel>().mockImplementation(async ({ content }) => {
+      const { patch } = JSON.parse(content);
+      return JSON.stringify({
+        stops: [{ ...stop, filePath: '.env', startLine: line, endLine: line, rationale: patch }],
+      });
+    });
+    const { workspaces, sessionId, copy, stored } = await fixture(model, base);
+    await writeFile(join(copy, '.env'), head);
+    const guide = await workspaces.generateReviewGuide(sessionId);
+    const { patch } = JSON.parse(model.mock.calls[0]?.[0].content ?? '{}');
+    const persisted = stored();
+    for (const fragment of [
+      oldSecret,
+      newSecret,
+      ...prefix,
+      'synthetic-opening-credential',
+      'synthetic-unmodified-closing-secret',
+    ]) {
+      expect(patch).not.toContain(fragment);
+      expect(persisted).not.toContain(fragment);
+    }
+    expect(patch).toContain('-[credential redacted]\n+[credential redacted]');
+    expect(patch).toContain('PUBLIC_MODE="review"');
+    expect(guide.stops[0]?.rationale).toContain('PUBLIC_MODE="review"');
+    expect(persisted).toContain('PUBLIC_MODE');
+  },
+);
+
+it('masks shared diff context when it belongs to a credential on one side only', async () => {
+  const shared = 'synthetic-shared-secret-line';
+  const base = ['DEPLOY_SECRET="', shared, '"', 'PUBLIC_MODE="review"', ''].join('\n');
+  const model = vi.fn<CallModel>().mockImplementation(async ({ content }) => {
+    const { patch } = JSON.parse(content);
+    return JSON.stringify({ stops: [{ ...stop, filePath: '.env', rationale: patch }] });
+  });
+  const { workspaces, sessionId, copy, stored } = await fixture(model, base);
+  await writeFile(join(copy, '.env'), base.replace('DEPLOY_SECRET', 'PUBLIC_NOTE'));
+  await workspaces.generateReviewGuide(sessionId);
+  const { patch } = JSON.parse(model.mock.calls[0]?.[0].content ?? '{}');
+  expect(patch).not.toContain(shared);
+  expect(patch).toContain(' [credential redacted]');
+  expect(patch).toContain('PUBLIC_MODE="review"');
+  expect(stored()).not.toContain(shared);
+});
+
+it('refuses generation for archived sessions and preserves the last guide when archival wins', async () => {
+  const dispatched = new Gate();
+  const release = new Gate();
+  const model = vi
+    .fn<CallModel>()
+    .mockResolvedValueOnce(answer('Saved guide'))
+    .mockImplementationOnce(async () => {
+      dispatched.open();
+      await release.wait();
+      return answer('Late guide');
+    });
+  const { repository, workspaces, sessionId, copy, addChanges, stored } = await fixture(model);
+  await addChanges();
+  const saved = await workspaces.generateReviewGuide(sessionId);
+  const previous = stored();
+  await writeFile(join(copy, 'route.ts'), 'new first\nnew second\n');
+  const pending = workspaces.generateReviewGuide(sessionId).catch((error: unknown) => error);
+  try {
+    await Promise.race([dispatched.wait(), pending]);
+    const session = await repository.getSession(sessionId);
+    if (!session) throw new Error('Missing session');
+    expect(
+      await repository.updateSession(sessionId, {
+        archived: true,
+        expectedRevision: session.revision,
+      }),
+    ).toMatchObject({ ok: true });
+    release.open();
+    expect(await pending).toMatchObject({ code: 'TARGET_TERMINAL' });
+    expect(stored()).toBe(previous);
+    expect((await workspaces.proofBrief(sessionId)).reviewGuide?.guideId).toBe(saved.guideId);
+    await expect(workspaces.generateReviewGuide(sessionId)).rejects.toMatchObject({
+      code: 'TARGET_TERMINAL',
+    });
+    expect(model).toHaveBeenCalledTimes(2);
+  } finally {
+    release.open();
+  }
+});
+
+it('reads a verified anchor from the pinned Head after the working file drifts', async () => {
+  const model = vi.fn<CallModel>().mockResolvedValue(answer());
+  const { workspaces, sessionId, copy, addChanges } = await fixture(model);
+  await addChanges();
+  const guide = await workspaces.generateReviewGuide(sessionId);
+  await writeFile(join(copy, 'route.ts'), 'new header\ndifferent content\n');
+  const input = {
+    guideId: guide.guideId,
+    headTree: guide.comparison.headTree,
+    path: 'route.ts',
+    line: 1,
+    endLine: 2,
+  };
+  await expect(workspaces.reviewGuideFile(sessionId, input)).resolves.toMatchObject({
+    headTree: input.headTree,
+    path: 'route.ts',
+    text: 'first\nsecond\n',
+    line: 1,
+    endLine: 2,
+  });
+  await expect(workspaces.reviewGuideFile(sessionId, { ...input, line: 2 })).rejects.toMatchObject({
+    code: 'TARGET_NOT_FOUND',
+  });
+  await expect(
+    workspaces.reviewGuideFile(sessionId, {
+      ...input,
+      headTree: guide.comparison.baseTree,
+    }),
+  ).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+  expect(model).toHaveBeenCalledOnce();
+});
+
+it('invalidates c1 on the same tree when a criteria patch changes the applied ordering', async () => {
+  const model = vi
+    .fn<CallModel>()
+    .mockResolvedValue(JSON.stringify({ stops: [{ ...stop, linkedCriteriaIds: ['c1'] }] }));
+  const { workspaces, sessionId, addChanges, withDb } = await fixture(model);
+  await addChanges();
+  const runId = 'run_criteria';
+  const definition = linearCorral(['writer']);
+  definition.input.criteria = ['Validate headers', 'Track errors'];
+  const projection = emptyProjection(runId);
+  withDb((db) =>
+    new SqliteRunStore(db).insertRun({
+      runId,
+      sessionId,
+      projection,
+      snapshot: {
+        definition,
+        definitionHash: definitionHash(definition),
+        source: null,
+        criteriaVersionId: 'criteria_first',
+        mode: 'mock',
+        models: {},
+        startedAt: new FakeClock().nowIso(),
+      },
+    }),
+  );
+  const guide = await workspaces.generateReviewGuide(sessionId);
+  expect(guide.stops[0]?.linkedCriteriaIds).toEqual(['c1']);
+  projection.patches.reorder = {
+    patchId: 'reorder',
+    kind: 'criteria',
+    scope: { nodeId: null },
+    before: { criteriaVersionId: 'criteria_first', criteria: definition.input.criteria },
+    after: { criteriaVersionId: 'criteria_next', criteria: ['Track errors', 'Validate headers'] },
+    controlRevision: 1,
+    executionIds: ['execution_next'],
+    iterationIds: [],
+  };
+  withDb((db) => new SqliteRunStore(db).saveProjection(runId, projection));
+  const changed = await workspaces.proofBrief(sessionId);
+  expect(changed.headTree).toBe(guide.comparison.headTree);
+  expect(changed.criteriaMatrix.rows[0]?.text).toBe('Track errors');
+  expect(changed.reviewGuide).toMatchObject({
+    guideId: guide.guideId,
+    status: 'stale',
+    staleReason: 'criteria_changed',
+  });
+  const next = await workspaces.generateReviewGuide(sessionId);
+  expect(next.guideId).not.toBe(guide.guideId);
+  expect(model).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(model.mock.calls[1]?.[0].content ?? '{}').criteria[0]).toEqual({
+    id: 'c1',
+    text: 'Track errors',
+  });
+});
+
+it('checks the Git base pin even when just the ref is moved or removed', async () => {
+  const model = vi.fn<CallModel>().mockResolvedValue(answer());
+  const { workspaces, sessionId, copy, baseRef, baseTree, addChanges } = await fixture(model);
+  await addChanges();
+  const current = await workspaces.generateReviewGuide(sessionId);
+  await gitText(copy, ['update-ref', baseRef, await gitText(copy, ['mktree'])]);
+  expect((await workspaces.proofBrief(sessionId)).reviewGuide).toMatchObject({
+    guideId: current.guideId,
+    status: 'stale',
+    staleReason: 'comparison_unavailable',
+  });
+  await expect(workspaces.generateReviewGuide(sessionId)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  await gitText(copy, ['update-ref', '-d', baseRef]);
+  expect((await workspaces.proofBrief(sessionId)).reviewGuide?.status).toBe('stale');
+  await gitText(copy, ['update-ref', baseRef, baseTree]);
+  expect((await workspaces.proofBrief(sessionId)).reviewGuide?.status).toBe('current');
+  expect(model).toHaveBeenCalledOnce();
+});
+
+it('lets the user regenerate a legacy guide that lacks the criteria binding', async () => {
+  const model = vi.fn<CallModel>().mockResolvedValue(answer());
+  const { workspaces, sessionId, addChanges, withDb, stored } = await fixture(model);
+  await addChanges();
+  const guide = await workspaces.generateReviewGuide(sessionId);
+  const legacy = JSON.stringify({
+    ...guide,
+    comparison: { ...guide.comparison, criteriaHash: undefined },
+  });
+  withDb((db) =>
+    db
+      .prepare('UPDATE proof_review_guides SET guide_json=? WHERE session_id=?')
+      .run(legacy, sessionId),
+  );
+  expect((await workspaces.proofBrief(sessionId)).reviewGuide).toBeNull();
+  expect(stored()).toBe(legacy);
+  expect((await workspaces.generateReviewGuide(sessionId)).guideId).not.toBe(guide.guideId);
+  expect(model).toHaveBeenCalledTimes(2);
+});
+
+it('serializes comparison acquisition before assigning model ownership', async () => {
+  const { sessionId, copy, baseTree, dbPath, worktree, workspaces, addChanges } = await fixture(
+    async () => answer(),
+  );
+  await addChanges();
+  const firstRead = await workspaces.proofBrief(sessionId);
+  await writeFile(join(copy, 'route.ts'), 'new first\nnew second\n');
+  const latest = await workspaces.proofBrief(sessionId);
+  const trees = { directory: copy, copy: worktree, baseTree, headTree: latest.headTree };
+  const entered = new Gate();
+  const release = new Gate();
+  const readTrees = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      entered.open();
+      await release.wait();
+      return { ...trees, headTree: firstRead.headTree };
+    })
+    .mockResolvedValue(trees);
+  const db = openDatabase(dbPath);
+  let ids = 0;
+  const service = new ReviewGuideService({
+    db,
+    clock: new FakeClock(),
+    nextId: () => `guide_${++ids}`,
+    model: async () => answer(),
+  });
+  const older = service.generate(sessionId, readTrees, () => []).catch((error: unknown) => error);
+  await entered.wait();
+  const newer = service.generate(sessionId, readTrees, () => []).catch((error: unknown) => error);
+  try {
+    await Promise.resolve();
+    expect(readTrees).toHaveBeenCalledTimes(1);
+    release.open();
+    expect(await older).toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(await newer).toMatchObject({
+      status: 'current',
+      comparison: { headTree: latest.headTree },
+    });
+  } finally {
+    release.open();
+    await Promise.all([older, newer]);
+    await service.close();
+    db.close();
+  }
+});
+
+it('marks a guide stale when Base is retargeted while the Head SHA and tree stay fixed', async () => {
+  const model = vi.fn(async () => answer());
+  const { workspaces, sessionId, headSha, copy, retarget, addChanges } = await fixture(model);
+  await addChanges();
+  const guide = await workspaces.generateReviewGuide(sessionId);
+  const emptyTree = await gitText(copy, ['mktree']);
+  await retarget(emptyTree);
+  const view = await workspaces.proofBrief(sessionId);
+  expect(view).toMatchObject({
+    baseTree: emptyTree,
+    headTree: guide.comparison.headTree,
+    reviewGuide: {
+      status: 'stale',
+      staleReason: 'base_changed',
+      comparison: { headSha },
+    },
+  });
+  expect(model).toHaveBeenCalledOnce();
+  const next = await workspaces.generateReviewGuide(sessionId);
+  expect(next).toMatchObject({
+    status: 'current',
+    comparison: { baseTree: emptyTree, headSha },
+    coverage: { totalFiles: 4 },
+  });
+  expect(next.guideId).not.toBe(guide.guideId);
+  expect(model).toHaveBeenCalledTimes(2);
+  await writeFile(join(copy, 'route.ts'), 'edited after generation\n');
+  expect((await workspaces.proofBrief(sessionId)).reviewGuide).toMatchObject({
+    guideId: next.guideId,
+    status: 'stale',
+    staleReason: 'files_changed',
+  });
+  await writeFile(join(copy, 'route.ts'), 'first\nsecond\n');
+  await gitText(copy, [
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=t@example.org',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'New HEAD with the same tree',
+  ]);
+  expect((await workspaces.proofBrief(sessionId)).reviewGuide).toMatchObject({
+    guideId: next.guideId,
+    status: 'stale',
+    staleReason: 'head_changed',
+  });
+  expect(model).toHaveBeenCalledTimes(2);
+});
+
+it('shares concurrent requests for one comparison and discards a superseded generation', async () => {
+  const started = new Gate();
+  const releaseOld = new Gate();
+  const model = vi
+    .fn<CallModel>()
+    .mockImplementationOnce(async () => {
+      started.open();
+      await releaseOld.wait();
+      return answer('Superseded guide');
+    })
+    .mockResolvedValue(answer('Newer guide'));
+  const { workspaces, sessionId, baseTree, copy, retarget, addChanges } = await fixture(model);
+  await addChanges();
+  const first = workspaces.generateReviewGuide(sessionId);
+  const rejected = expect(first).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  try {
+    await Promise.race([started.wait(), first]);
+    await retarget(await gitText(copy, ['mktree']));
+    const second = await Promise.all([
+      workspaces.generateReviewGuide(sessionId),
+      workspaces.generateReviewGuide(sessionId),
+    ]);
+    expect(second[0]).toEqual(second[1]);
+    expect(second[0].stops[0]?.title).toBe('Newer guide');
+    expect(model).toHaveBeenCalledTimes(2);
+    await retarget(baseTree);
+    releaseOld.open();
+    await rejected;
+    expect((await workspaces.proofBrief(sessionId)).reviewGuide).toMatchObject({
+      guideId: second[0].guideId,
+      status: 'stale',
+      staleReason: 'base_changed',
+    });
+  } finally {
+    releaseOld.open();
+  }
+});

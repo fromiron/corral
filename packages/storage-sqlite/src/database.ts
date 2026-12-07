@@ -930,6 +930,13 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       status TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (session_id, operation_id)
     ) STRICT;`,
   },
+  {
+    name: '0060_proof_review_guides',
+    sql: `CREATE TABLE IF NOT EXISTS proof_review_guides (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+      guide_json TEXT NOT NULL CHECK(json_valid(guide_json))
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

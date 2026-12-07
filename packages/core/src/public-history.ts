@@ -1,10 +1,10 @@
-import { ProofBriefView, RunEvent, RunStatus } from '@corral/contracts';
+import { PublicProofBriefView, RunEvent, RunStatus } from '@corral/contracts';
 import { z } from 'zod';
 import { applyEvent, emptyProjection } from './projection.ts';
 import { scrubRunEvents } from './public-event.ts';
 
 const index = z.int().positive();
-export const PublicProof = ProofBriefView;
+
 export { publicProof } from './public-event.ts';
 
 const artifact = z.strictObject({
@@ -25,7 +25,7 @@ export const PublicArchive = z.strictObject({
   lastSeq: z.int().positive().optional(),
   events: z.array(z.union([RunEvent, legacyEvent])).max(1_000_000),
   artifacts: z.array(artifact).optional(),
-  proofBrief: PublicProof.nullable().optional(),
+  proofBrief: PublicProofBriefView.nullable().optional(),
   meetingDecision: z
     .strictObject({
       decisionVersionHash: z.string().regex(/^[a-f0-9]{64}$/),
