@@ -44,6 +44,7 @@ type Pending = {
 };
 export type TerminationMode = 'normal' | 'forced' | 'unconfirmed';
 export class AcpTimeout extends Error {}
+export class AcpInvalidFrame extends Error {}
 
 export function connect(
   binary: string,
@@ -78,11 +79,11 @@ export function connect(
     buffer = '',
     broken = false,
     invalidFrame = false;
-  const fail = (cause?: unknown) => {
+  const fail = (cause: Error = new Error('ACP connection failed')) => {
     broken = true;
     if (pending) {
       clearTimeout(pending.deadline);
-      pending.reject(cause instanceof AcpTimeout ? cause : new Error('ACP connection failed'));
+      pending.reject(cause);
       pending = undefined;
     }
   };
@@ -132,7 +133,7 @@ export function connect(
       if (buffer.length > 2 * 1024 * 1024) throw new Error();
     } catch {
       invalidFrame = true;
-      fail();
+      fail(new AcpInvalidFrame('ACP sent an unreadable frame'));
     }
   });
   const request = (method: string, params: object, timeout = 5000) =>

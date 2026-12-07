@@ -361,6 +361,39 @@ test('a cache file in the old command-keyed format is removed when first read', 
   }
 });
 
+test('a catalog of the largest size a discovery can record reloads intact', () => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-cache-large-'));
+  const file = join(root, 'external-agent-catalog-v1.json');
+  const text = (seed: string) => seed.padEnd(200, 'x');
+  const options = Array.from({ length: 16 }, (_, option) => ({
+    id: `option-${option}`,
+    name: text(`Option ${option}`),
+    category: 'thought_level',
+    currentValue: text('choice-0'),
+    choices: Array.from({ length: 16 }, (_, choice) => ({
+      value: text(`choice-${choice}`),
+      name: text(`Choice ${choice}`),
+    })),
+  }));
+  const large: CatalogDiscovery = {
+    ...reported,
+    models: Array.from({ length: 200 }, (_, model) => ({
+      modelId: text(`model-${model}`),
+      name: text(`Model ${model}`),
+      options,
+    })),
+  };
+  try {
+    new ExternalAgentCatalogCache(file).record('c'.repeat(64), large, '2026-12-01T00:00:00.000Z');
+    expect(statSync(file).size).toBeGreaterThan(16 * 1024 * 1024);
+    expect(new ExternalAgentCatalogCache(file).read('c'.repeat(64))?.reported?.models).toHaveLength(
+      200,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('cache writes merge with what another process wrote and break a stale lock', () => {
   const root = mkdtempSync(join(tmpdir(), 'acp-cache-lock-'));
   const file = join(root, 'external-agent-catalog-v1.json');

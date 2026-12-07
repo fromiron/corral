@@ -78,7 +78,7 @@ function withLock<T>(file: string, work: () => T): T {
 
 function readCache(file: string): unknown {
   try {
-    return statSync(file).size > 16 * 1024 * 1024 ? null : JSON.parse(readFileSync(file, 'utf8'));
+    return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return null;
   }

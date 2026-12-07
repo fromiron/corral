@@ -281,7 +281,9 @@ export async function runReview(options: Review) {
         throw new Error('ACP setting not confirmed');
       if (
         listOf(listed).some(
-          (option) => selectsModel(option) && option.currentValue !== config?.model.value,
+          (option) =>
+            (selectsModel(option) || option.id === config?.model.configId) &&
+            option.currentValue !== config?.model.value,
         )
       )
         throw new Error('ACP model changed');

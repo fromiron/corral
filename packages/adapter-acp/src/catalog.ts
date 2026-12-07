@@ -5,7 +5,13 @@ import type {
   ExternalAgentCatalogModel,
 } from '@corral/contracts';
 import { type AcpAgent, executable, record, registerAcpAgent } from './provider.ts';
-import { AcpTimeout, connect, isolationAvailable, type TerminationMode } from './transport.ts';
+import {
+  AcpInvalidFrame,
+  AcpTimeout,
+  connect,
+  isolationAvailable,
+  type TerminationMode,
+} from './transport.ts';
 
 type Message = Record<string, unknown>;
 
@@ -118,8 +124,10 @@ const others = (options: AcpConfigOption[]) => options.filter((o) => !isModel(o)
 
 const codeOf = (error: unknown) => (error instanceof Error && 'code' in error ? error.code : null);
 const refused = (error: unknown) => Number.isInteger(codeOf(error));
-const unanswered = (error: unknown): CatalogFailure =>
-  error instanceof AcpTimeout ? 'handshake_failed' : 'connection_lost';
+const transportFailure = (error: unknown): CatalogFailure =>
+  error instanceof AcpTimeout || error instanceof AcpInvalidFrame
+    ? 'handshake_failed'
+    : 'connection_lost';
 
 export async function discoverAcpCatalog(
   config: AcpAgent,
@@ -169,7 +177,7 @@ export async function discoverAcpCatalog(
       reply = await peer.request('session/set_config_option', { sessionId, configId, value });
     } catch (error) {
       if (refused(error)) return { state: null, complete: true };
-      return { lost: unanswered(error) };
+      return { lost: transportFailure(error) };
     }
     const replied = readOptions(reply.configOptions);
     if (replied.find(isModel)?.currentValue !== value) return { state: null, complete: true };
@@ -187,7 +195,7 @@ export async function discoverAcpCatalog(
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
       });
     } catch (error) {
-      return failed(refused(error) ? 'handshake_failed' : unanswered(error));
+      return failed(refused(error) ? 'handshake_failed' : transportFailure(error));
     }
     const version = record(init.agentInfo)?.version;
     agentVersion = typeof version === 'string' && /^[\w.+-]{1,64}$/.test(version) ? version : null;
@@ -201,7 +209,7 @@ export async function discoverAcpCatalog(
     } catch (error) {
       return failed(
         !refused(error)
-          ? unanswered(error)
+          ? transportFailure(error)
           : codeOf(error) === -32000
             ? 'auth_required'
             : 'session_refused',
@@ -253,7 +261,8 @@ export async function discoverAcpCatalog(
       restored && !('state' in restored && restored.state)
         ? [{ code: 'restore_failed', modelId: current }]
         : [];
-    if (lost) return failed(lost, restoreFailed);
+    const failure = lost ?? (restored && 'lost' in restored ? restored.lost : null);
+    if (failure) return failed(failure, restoreFailed);
     warnings.push(...restoreFailed);
     return {
       status: 'reported',

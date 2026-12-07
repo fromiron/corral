@@ -248,6 +248,41 @@ it('reports a failed restore when the transport is gone after it dropped', async
 
 it.each([
   [new Error('ACP connection failed'), 'connection_lost'],
+  [new AcpTimeout('ACP session/set_config_option timed out'), 'handshake_failed'],
+] as const)(
+  'ends as %s when restoring the first model fails that way, keeping the restore warning',
+  async (error, reason) => {
+    const fake = fakeAgent((method, params) => {
+      if (method === 'initialize') return init;
+      if (method === 'session/new')
+        return { sessionId: 'probe-session', configOptions: state('gemini-pro', []) };
+      if (params.value === 'gemini-pro') return error;
+      return { configOptions: state(String(params.value), []) };
+    });
+    expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toEqual({
+      status: 'failed',
+      reason,
+      agentVersion: '1.4.2',
+      warnings: [{ code: 'restore_failed', modelId: 'gemini-pro' }],
+    });
+  },
+);
+
+it('ends an unreadable initialize reply on an open pipe as a failed handshake', async () => {
+  const worker = `
+    import { createInterface } from 'node:readline';
+    for await (const _ of createInterface({ input: process.stdin })) process.stdout.write('{not json\\n');`;
+  expect(
+    await discoverAcpCatalog({
+      id: 'garbled',
+      command: process.execPath,
+      args: ['--input-type=module', '-e', worker],
+    }),
+  ).toEqual({ status: 'failed', reason: 'handshake_failed', agentVersion: null, warnings: [] });
+});
+
+it.each([
+  [new Error('ACP connection failed'), 'connection_lost'],
   [Object.assign(new Error('ACP request refused'), { code: -32603 }), 'handshake_failed'],
   [new AcpTimeout('ACP initialize timed out'), 'handshake_failed'],
 ] as const)('ends an initialize that fails with %s as %s', async (error, reason) => {

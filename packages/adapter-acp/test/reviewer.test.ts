@@ -74,7 +74,10 @@ it('settles cancellation after worker termination and keeps late usage on that t
 });
 
 type Setting = { configId: string; value: string };
-const settingsReview = ([model, reasoning]: [Setting, Setting?]) => {
+const settingsReview = (
+  [model, reasoning]: [Setting, Setting?],
+  worker = readFileSync(new URL('./worker.mjs', import.meta.url), 'utf8'),
+) => {
   const applied: { configId: string; value: string }[] = [];
   const usage: ReviewResult[] = [];
   return {
@@ -83,11 +86,7 @@ const settingsReview = ([model, reasoning]: [Setting, Setting?]) => {
     start: () =>
       runReview({
         command: process.execPath,
-        args: [
-          '--input-type=module',
-          '-e',
-          readFileSync(new URL('./worker.mjs', import.meta.url), 'utf8'),
-        ],
+        args: ['--input-type=module', '-e', worker],
         files: [],
         mode: 'read-only',
         prompt: 'settings',
@@ -159,3 +158,33 @@ it.each([
     expect(review.usage).toEqual([]);
   },
 );
+
+it('does not prompt when the reasoning reply moves the chosen model option and drops its category', async () => {
+  const model = { configId: 'engine', value: 'gemini-pro' };
+  const engineWorker = `
+    import { createInterface } from 'node:readline';
+    const send = (value) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
+    const state = { engine: 'auto', thinking: 'low' };
+    const listed = () => [
+      state.thinking === 'reroute'
+        ? { id: 'engine', name: 'Engine', type: 'select', currentValue: 'other', options: [] }
+        : { id: 'engine', name: 'Engine', category: 'model', type: 'select', currentValue: state.engine, options: [] },
+      { id: 'thinking', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: state.thinking, options: [] },
+    ];
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { method, params, id } = JSON.parse(line);
+      if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
+      if (method === 'session/new') send({ id, result: { sessionId: 's', configOptions: listed() } });
+      if (method === 'session/set_mode') send({ id, result: {} });
+      if (method === 'session/set_config_option') {
+        state[params.configId] = params.value;
+        send({ id, result: { configOptions: listed() } });
+      }
+      if (method === 'session/prompt') process.exit(4);
+    }`;
+  const review = settingsReview([model, { configId: 'thinking', value: 'reroute' }], engineWorker);
+  const worker = await review.start();
+  await expect(worker.result).rejects.toThrow(/model changed/);
+  expect(review.applied).toEqual([model]);
+  expect(review.usage).toEqual([]);
+});
