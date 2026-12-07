@@ -30,9 +30,11 @@ export function providerRequestFence(
   let approved: string | undefined;
   let transportHeaders: Record<string, string | null> | undefined;
   let sent = false;
+  let afterSend: (() => Promise<void>) | undefined;
   return {
-    approve(payload: unknown) {
+    approve(payload: unknown, onSent?: () => Promise<void>) {
       if (approved !== undefined || sent) throw new Error('provider permit already used');
+      afterSend = onSent;
       if (
         !payload ||
         typeof payload !== 'object' ||
@@ -109,7 +111,13 @@ export function providerRequestFence(
       if (signal?.aborted) throw new Error('provider request cancelled');
       if (sent) throw new Error('provider request has no unused permit');
       sent = true;
-      return fetcher(input, { ...init, ...(signal ? { signal } : {}), redirect: 'error' });
+      const response = await fetcher(input, {
+        ...init,
+        ...(signal ? { signal } : {}),
+        redirect: 'error',
+      });
+      await afterSend?.();
+      return response;
     }) satisfies typeof fetch,
   };
 }

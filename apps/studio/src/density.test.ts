@@ -275,7 +275,7 @@ const keptSmall: { file: string; near: RegExp }[] = [
     near: /<SizeScope size="compact">/,
   },
   // An aside is a note inside the composer, not a turn: the kit permission card's compact
-  // controls and badge, while its answer keeps the body size.
+  // controls and badge, and its answer in the compact Markdown step.
   {
     file: 'apps/studio/src/workbench/session/composer/AsideCard.tsx',
     near: /<SizeScope size="compact">/,

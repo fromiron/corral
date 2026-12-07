@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { RunSummary, WorkSession } from '@corral/core';
-import { emptyProjection } from '@corral/core';
+import { createTextAttachment, emptyProjection } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -258,7 +258,7 @@ it('/aside over several lines is never sent as a request, even when it cannot ru
   expect(document.body.textContent).toContain('An aside needs a server connection.');
 });
 
-it('a pull request that cannot be pinned leaves no token, and nothing sends while it pins', async () => {
+it('a pull request that cannot be pinned takes back only the token it placed, and nothing sends while it pins', async () => {
   let refuse: (error: Error) => void = () => {};
   const pinContext = vi.fn(
     () =>
@@ -266,6 +266,43 @@ it('a pull request that cannot be pinned leaves no token, and nothing sends whil
         refuse = reject;
       }),
   );
+  const { container } = await mount(null, projection(), { pinContext });
+  const input = container.querySelector('textarea');
+  await act(async () => {
+    input?.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+      input,
+      'notes #12 see #12',
+    );
+    input?.setSelectionRange(17, 17);
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+  await act(async () => {
+    input?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+  });
+  expect(pinContext).toHaveBeenCalledTimes(1);
+  expect(input?.value).toBe('notes #12 see #12 ');
+  const send = container.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
+  expect(send?.disabled).toBe(true);
+  await act(async () => refuse(new Error('offline')));
+  expect(input?.value).toBe('notes #12 see ');
+  expect(document.body.textContent).toContain(messages.Composer.pin.failed);
+});
+
+it('stashing keeps the token of a pinned pull request beside its attachment', async () => {
+  const attachment = createTextAttachment('PR-12.md', 'text/markdown', '# Pull request #12', {
+    kind: 'pull_request',
+    repository: 'owner/repo',
+    number: 12,
+    headSha: 'a'.repeat(40),
+    baseRefName: 'main',
+    observedAt: '2026-12-07T00:00:00.000Z',
+    truncated: false,
+  });
+  const pinContext = vi.fn(async () => ({ attachment }));
   const { container } = await mount(null, projection(), { pinContext });
   const input = container.querySelector('textarea');
   await act(async () => {
@@ -284,10 +321,7 @@ it('a pull request that cannot be pinned leaves no token, and nothing sends whil
     );
   });
   expect(pinContext).toHaveBeenCalledTimes(1);
-  expect(input?.value).toBe('see #12 ');
-  const send = container.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
-  expect(send?.disabled).toBe(true);
-  await act(async () => refuse(new Error('offline')));
-  expect(input?.value).toBe('see ');
-  expect(document.body.textContent).toContain(messages.Composer.pin.failed);
+  await enter(container, '/stash see #12 now');
+  expect(stashed().map((entry) => entry.text)).toEqual(['see now']);
+  expect(input?.value).toBe('#12 ');
 });

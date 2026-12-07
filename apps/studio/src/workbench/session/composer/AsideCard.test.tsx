@@ -201,6 +201,58 @@ it('a second aside stops the first one still running', async () => {
   }
 });
 
+it('keeps the first aside when it cannot be stopped, and says so instead of asking the second', async () => {
+  transport.startExplain
+    .mockResolvedValueOnce({ runId: 'run-a' })
+    .mockResolvedValueOnce({ runId: 'run-b' });
+  transport.getSnapshot.mockImplementation(async (runId: string) => running(runId));
+  transport.subscribe.mockImplementation(() => () => {});
+  const view = await mountAside();
+  try {
+    await act(async () => void view.aside().open('first'));
+    fixture.refuseCancel = true;
+    await act(async () => void view.aside().open('second'));
+    expect(fixture.cancelled).toEqual(['run-a']);
+    expect(transport.startExplain).toHaveBeenCalledTimes(1);
+    expect(view.aside().state).toMatchObject({
+      phase: 'waiting',
+      runId: 'run-a',
+      question: 'first',
+      stopFailed: true,
+    });
+    expect(view.container.textContent).toContain('stopFailed');
+  } finally {
+    await view.dispose();
+  }
+});
+
+it('leaves out how far the answer read when the run could not say', async () => {
+  const projection = emptyProjection('aside-run');
+  projection.status = 'succeeded';
+  projection.executions = {
+    exec: { modelCallIds: ['call-1'] },
+  } as unknown as typeof projection.executions;
+  transport.startExplain.mockResolvedValue({ runId: 'aside-run' });
+  transport.getSnapshot.mockResolvedValue({ projection, seq: 1 });
+  transport.getConversationTurn.mockResolvedValue({ answer: 'An answer.' });
+  transport.subscribe.mockImplementation(
+    (_runId: string, _after: number, handlers: { onError(error: unknown): void }) => {
+      handlers.onError(new Error('stream lost'));
+      return () => {};
+    },
+  );
+  const view = await mountAside();
+  try {
+    await act(async () => void view.aside().open('what changed?'));
+    expect(view.aside().state).toMatchObject({ phase: 'answered', basis: null });
+    expect(view.container.textContent).toContain('An answer.');
+    expect(view.container.textContent).not.toContain('basisNone');
+    expect(view.container.textContent).not.toContain('basis {');
+  } finally {
+    await view.dispose();
+  }
+});
+
 it('stopping the composer stops the aside it started', async () => {
   transport.startExplain.mockResolvedValueOnce({ runId: 'run-a' });
   transport.getSnapshot.mockImplementation(async (runId: string) => running(runId));

@@ -32,45 +32,58 @@ export function AttachedReferences({ items }: { items: AttachedReference[] }) {
       <p className="text-caption text-muted-foreground">{t('attached.title')}</p>
       <SizeScope size="compact">
         <ul className="flex flex-col gap-1.5">
-          {items.map((item) => (
-            <li
-              key={item.sha256}
-              data-testid="attached-reference"
-              data-state={item.state.kind}
-              className="flex min-w-0 flex-col gap-0.5 text-caption"
-            >
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="min-w-0 flex-1 truncate" title={item.name}>
-                  {item.name}
-                </span>
-                {isTruncated(item.source) ? (
-                  <Badge color="amber" className="shrink-0">
-                    {tc('truncated')}
+          {items.map((item) => {
+            const source =
+              pinPoint(item.source ?? undefined) ??
+              (item.source
+                ? item.source.kind === 'page'
+                  ? tb('noteSource')
+                  : tc(KIND_LABEL[item.source.kind])
+                : t('attached.plain'));
+            return (
+              <li
+                key={item.sha256}
+                data-testid="attached-reference"
+                data-state={item.state.kind}
+                className="flex min-w-0 flex-col gap-0.5 text-caption"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 flex-1 truncate" title={item.name}>
+                    {item.name}
+                  </span>
+                  {isTruncated(item.source) ? (
+                    <Badge color="amber" className="shrink-0">
+                      {tc('truncated')}
+                    </Badge>
+                  ) : null}
+                  <span className="shrink-0 tabular-nums text-muted-foreground">
+                    {format.number(item.bytes)} B
+                  </span>
+                  <Badge
+                    variant="dot"
+                    color={STATE_COLOR[item.state.kind]}
+                    className="shrink-0"
+                    {...(item.state.kind === 'not_found'
+                      ? { title: t('attached.not_foundHint') }
+                      : {})}
+                  >
+                    {item.state.kind === 'injected'
+                      ? t('attached.injected', {
+                          time: format.dateTime(new Date(item.state.recordedAt), {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                          }),
+                        })
+                      : t(`attached.${item.state.kind}`)}
                   </Badge>
-                ) : null}
-                <span className="shrink-0 tabular-nums text-muted-foreground">{item.bytes} B</span>
-                <Badge variant="dot" color={STATE_COLOR[item.state.kind]} className="shrink-0">
-                  {item.state.kind === 'injected'
-                    ? t('attached.injected', {
-                        time: format.dateTime(new Date(item.state.recordedAt), {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                          second: '2-digit',
-                        }),
-                      })
-                    : t(`attached.${item.state.kind}`)}
-                </Badge>
-              </span>
-              <span className="truncate text-micro text-muted-foreground">
-                {pinPoint(item.source ?? undefined) ??
-                  (item.source
-                    ? item.source.kind === 'page'
-                      ? tb('noteSource')
-                      : tc(KIND_LABEL[item.source.kind])
-                    : t('attached.plain'))}
-              </span>
-            </li>
-          ))}
+                </span>
+                <span className="truncate text-micro text-muted-foreground" title={source}>
+                  {source}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       </SizeScope>
     </section>

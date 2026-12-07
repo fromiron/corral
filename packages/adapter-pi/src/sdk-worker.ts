@@ -647,11 +647,16 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                   ],
                   serialized,
                 );
-                if (attachments)
-                  await ack({ type: 'request_attachments', modelCallId, attachments });
+                const recordSent = attachments
+                  ? () => ack({ type: 'request_attachments', modelCallId, attachments })
+                  : null;
+                if (recordSent && !fence) await recordSent();
                 if (cancelled || options?.signal?.aborted)
                   throw new Error('cancelled before HTTP dispatch');
-                fence?.approve(actual);
+                fence?.approve(
+                  actual,
+                  recordSent ? () => recordSent().catch(() => undefined) : undefined,
+                );
                 return actual;
               },
             });

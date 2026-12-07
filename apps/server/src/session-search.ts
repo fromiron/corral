@@ -61,6 +61,9 @@ function sourceExcerpt(text: string, normalized: string, query: string) {
   return { excerpt, excerptMatches };
 }
 
+const asideRun = (table: string) =>
+  `substr(${table}.corral_id,1,${ASIDE_DEFINITION_PREFIX.length})='${ASIDE_DEFINITION_PREFIX}'`;
+
 /** Derived, local-only search data. Rebuilding never changes the source sessions or history. */
 export class SessionSearch {
   private readonly db: Db;
@@ -183,9 +186,9 @@ export class SessionSearch {
       if (!includeTranscript) return;
       const runs = this.db
         .prepare(
-          'SELECT id,session_id,last_seq,projection_json FROM runs WHERE session_id IN (SELECT id FROM work_sessions) AND substr(corral_id,1,?)!=?',
+          `SELECT id,session_id,last_seq,projection_json FROM runs WHERE session_id IN (SELECT id FROM work_sessions) AND NOT ${asideRun('runs')}`,
         )
-        .all(ASIDE_DEFINITION_PREFIX.length, ASIDE_DEFINITION_PREFIX) as {
+        .all() as {
         id: string;
         session_id: string;
         last_seq: number;
@@ -292,7 +295,8 @@ export class SessionSearch {
       request.projectId ?? null,
     ];
     const from = `FROM session_search_v1 d JOIN work_sessions s ON s.id=d.session_id JOIN projects p ON p.id=s.project_id ${metadataJoins}
-      WHERE ${match} AND (?=1 OR d.kind='session') AND (?=1 OR (s.archived_at IS NULL AND p.archived_at IS NULL)) AND (? IS NULL OR s.project_id=?)`;
+      WHERE ${match} AND (?=1 OR d.kind='session') AND (?=1 OR (s.archived_at IS NULL AND p.archived_at IS NULL)) AND (? IS NULL OR s.project_id=?)
+        AND NOT EXISTS (SELECT 1 FROM runs aside WHERE aside.id=d.run_id AND ${asideRun('aside')})`;
     const group = `CASE WHEN d.run_id IS NULL THEN json_array(d.id) ELSE json_array(d.session_id,d.run_id,d.source_hash) END`;
     const total = (
       this.db
@@ -306,7 +310,7 @@ export class SessionSearch {
         max(d.rowid) AS newest,
         json_group_array(json_object('kind',d.kind,'runId',d.run_id,'entryId',d.entry_id,'artifactVersionId',d.artifact_id,'sequence',d.sequence)) AS sources,
         (SELECT count(*) FROM runs older JOIN runs current ON current.id=d.run_id
-          WHERE older.session_id=current.session_id AND
+          WHERE older.session_id=current.session_id AND NOT ${asideRun('older')} AND
             (older.started_at<current.started_at OR (older.started_at=current.started_at AND older.rowid<=current.rowid))) AS run_number
         ${from} GROUP BY ${group}
         ORDER BY CASE d.kind WHEN 'session' THEN 0 ELSE 1 END,s.updated_at DESC,newest DESC LIMIT 50 OFFSET ?`,

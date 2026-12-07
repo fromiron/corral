@@ -144,12 +144,17 @@ describe('pinned conversation references (features/transparent-context.md 고정
 
   it('lists the conversations to pin by title only, without their entries', async () => {
     const s = await setup();
-    const source = await s.session('Schema notes');
+    const source = await s.session('Schema notes /home/person/keys token=abcdefgh12345678');
     await s.turn(source, 'cmd_titles', 'A long request body that stays on the server');
     const listed = await s.send('GET', '/sessions?projectId=default&view=titles');
     expect(listed.status).toBe(200);
     expect(listed.body).toEqual([
-      { sessionId: source, title: 'Schema notes', archivedAt: null, meeting: false },
+      {
+        sessionId: source,
+        title: 'Schema notes [path] [credential redacted]',
+        archivedAt: null,
+        meeting: false,
+      },
     ]);
   });
 
@@ -319,7 +324,7 @@ describe('pinning without a server (features/transparent-context.md 고정 참�
             isDraft: false,
             body: 'See /Users/person/notes.txt and api_key=supersecretvalue1',
             url: 'https://github.com/o/r/pull/7',
-            baseRefName: 'main',
+            baseRefName: 'release/token=abcdefgh87654321',
             headRefName: 'feature',
             headRefOid: 'c'.repeat(40),
             files: [{ path: 'keys/sk-abcdefghijklmnop.txt', additions: 1, deletions: 0 }],
@@ -335,9 +340,13 @@ describe('pinning without a server (features/transparent-context.md 고정 참�
       '/Users/person',
       'supersecretvalue1',
       'sk-abcdefghij',
+      'abcdefgh87654321',
     ])
       expect(pinned.attachment.text).not.toContain(secret);
-    expect(pinned.attachment.provenance).toMatchObject({ truncated: true });
+    expect(pinned.attachment.provenance).toMatchObject({
+      baseRefName: 'release/[credential redacted]',
+      truncated: true,
+    });
   });
 });
 
@@ -547,6 +556,28 @@ describe('comparison search (features/transparent-context.md 비교 검색)', ()
     expect(wellFormed(wide?.preview)).toBe(true);
     const hit = wide?.highlight;
     expect(hit && wide.preview.slice(hit.start, hit.start + hit.length)).toBe('needle');
+  });
+
+  it('masks a long line full of hits once and stops at the match cap', async () => {
+    const { dir, run } = gitRepo();
+    writeFileSync(join(dir, 'a.txt'), 'start\n');
+    run('add', '.');
+    run('commit', '-q', '-m', 'base');
+    const from = run('rev-parse', 'HEAD^{tree}');
+    writeFileSync(join(dir, 'a.txt'), `${'needle '.repeat(20_000)}\n`);
+    run('add', '.');
+    run('commit', '-q', '-m', 'head');
+    const result = await searchComparison(
+      dir,
+      input(from, run('rev-parse', 'HEAD^{tree}'), 'needle'),
+      new AbortController().signal,
+    );
+    expect(result.matches).toHaveLength(200);
+    expect(result.truncated).toBe(true);
+    expect(result.matches.slice(0, 2).map((match) => match.highlight)).toEqual([
+      { start: 0, length: 6 },
+      { start: 7, length: 6 },
+    ]);
   });
 
   it('searches only trees this conversation keeps', async () => {

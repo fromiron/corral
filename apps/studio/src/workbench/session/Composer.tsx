@@ -217,6 +217,7 @@ function SessionComposer({
   const runMode = sessionRunMode(mode, live);
   const [busy, setBusy] = useState(false);
   const [pinning, setPinning] = useState(0);
+  const pinTokens = useRef(new Map<string, string>());
   const currentSession = useRef(session.sessionId);
   currentSession.current = session.sessionId;
   const currentText = useRef('');
@@ -676,12 +677,12 @@ function SessionComposer({
     );
     return true;
   };
-  const pinContext = async (item: PinItem) => {
+  const pinContext = async (item: PinItem, ordinal: number) => {
     const api = services.workspaces;
     if (!api) return;
     const sessionId = session.sessionId;
     const here = () => mounted.current && currentSession.current === sessionId;
-    const unpin = () => onText(removePin(currentText.current, item.token));
+    const unpin = () => onText(removePin(currentText.current, item.token, ordinal));
     setNotice(null);
     if (attachments.length >= TEXT_ATTACHMENT_MAX_COUNT) {
       unpin();
@@ -690,11 +691,13 @@ function SessionComposer({
     setPinning((count) => count + 1);
     try {
       const { attachment } = await api.pinContext(sessionId, item.request);
-      if (!here() || !hasPin(currentText.current, item.token)) return;
+      if (!here() || !hasPin(currentText.current, item.token, ordinal)) return;
       if (!addAttachment(attachment)) {
         unpin();
         setNotice(tc('pin.full'));
+        return;
       }
+      pinTokens.current.set(textAttachmentKey(attachment), item.token);
     } catch (failure) {
       if (!here()) return;
       unpin();
@@ -713,7 +716,16 @@ function SessionComposer({
     }
   };
   const stashNow = (source: string) => {
-    const { rest, tokens } = withoutMentions(source, picked);
+    const pinned = attachments.flatMap((attachment) => {
+      const token = pinTokens.current.get(textAttachmentKey(attachment));
+      return token && hasPin(source, token) ? [token] : [];
+    });
+    let unpinned = source;
+    for (const token of pinned)
+      while (hasPin(unpinned, token)) unpinned = removePin(unpinned, token);
+    const named = withoutMentions(unpinned, picked);
+    const rest = named.rest;
+    const tokens = [...pinned, ...named.tokens];
     const result = stashPrompt(session.sessionId, rest, {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
@@ -754,7 +766,7 @@ function SessionComposer({
       disabled: !aside.available,
       hint: tc('aside.unavailable'),
       run: (value) => {
-        aside.open(value);
+        void aside.open(value);
         onText('');
       },
     },
@@ -880,7 +892,9 @@ function SessionComposer({
           );
           return selected;
         },
-        ...(mode === 'server' ? { onPin: (item: PinItem) => void pinContext(item) } : {}),
+        ...(mode === 'server'
+          ? { onPin: (item: PinItem, ordinal: number) => void pinContext(item, ordinal) }
+          : {}),
       }}
       notices={
         <>

@@ -242,18 +242,14 @@ import type {
   SessionChange,
   SessionEntryChange,
   SessionResult,
+  SessionTitle,
   StartRunResult,
   StoredConversationTurn,
   TransportHandlers,
   WorkSession,
 } from '@corral/core';
 
-export interface SessionTitle {
-  sessionId: string;
-  title: string;
-  archivedAt: string | null;
-  meeting: boolean;
-}
+export type { SessionTitle };
 
 /** POST /api/v1/runs/auto. */
 export interface AutoRunStart {
@@ -1349,6 +1345,10 @@ export class RestCorralRepository implements CorralRepository {
 
   listSessions(projectId: string): Promise<WorkSession[]> {
     return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}`);
+  }
+
+  listSessionTitles(projectId: string): Promise<SessionTitle[]> {
+    return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
   }
 
   async getSession(sessionId: string): Promise<WorkSession | null> {

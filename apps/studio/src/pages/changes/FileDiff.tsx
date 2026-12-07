@@ -175,6 +175,7 @@ export function FileDiff({
   const after = sides ? sideText(sides.after) : null;
   const source = sides?.after.kind === 'text' ? sides.after.text : (before ?? '');
   const jumped = jump ? aroundLine(jump.side === 'base' ? before : after, jump.line) : null;
+  const raw = jumped ? `${jumped.before}${jumped.line}${jumped.after}` : source;
   const showJump = useCallback(
     (node: HTMLElement | null) => {
       if (node && jumpedAt !== undefined)
@@ -183,7 +184,7 @@ export function FileDiff({
     [jumpedAt],
   );
   const download = () => {
-    const url = URL.createObjectURL(new Blob([source], { type: 'text/plain;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob([raw], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = path.split('/').at(-1) ?? 'file.txt';
@@ -426,16 +427,15 @@ export function FileDiff({
 
 function aroundLine(text: string | null, line: number) {
   if (text === null) return null;
+  const breaks = /\r\n|\n|\r/g;
   let start = 0;
   for (let at = 1; at < line; at++) {
-    const next = text.indexOf('\n', start);
-    if (next < 0) return null;
-    start = next + 1;
+    const found = breaks.exec(text);
+    if (!found) return null;
+    start = found.index + found[0].length;
   }
-  const end = text.indexOf('\n', start);
-  return end < 0
-    ? { before: text.slice(0, start), line: text.slice(start), after: '' }
-    : { before: text.slice(0, start), line: text.slice(start, end), after: text.slice(end) };
+  const end = breaks.exec(text)?.index ?? text.length;
+  return { before: text.slice(0, start), line: text.slice(start, end), after: text.slice(end) };
 }
 
 export function ProvenanceMark({

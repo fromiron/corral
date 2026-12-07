@@ -1851,7 +1851,8 @@ export class Coordinator {
       return { runId: null, receipt: rejected(raw.commandId, 'none', schemaError(parsed.error)) };
     }
     const sent = parsed.data;
-    const payloadHash = recovery?.requestHash ?? branch?.requestHash ?? hashOf(sent);
+    const payloadHash =
+      recovery?.requestHash ?? branch?.requestHash ?? hashOf(withoutAsideConversation(sent));
     const withFiles = !!sent.forkFrom && 'files' in sent.forkFrom;
     const forkRound = sent.forkFrom && 'round' in sent.forkFrom ? sent.forkFrom.round : undefined;
     const bound =
@@ -4932,11 +4933,6 @@ export class Coordinator {
   /** Whether a run-creation command is already recorded (a resend, not a new run). */
   hasStartCommand(commandId: string): boolean {
     return this.store.getCommand(START_SCOPE, commandId) !== null;
-  }
-
-  startedConversation(commandId: string): string | null {
-    const runId = this.store.getCommand(START_SCOPE, commandId)?.runId;
-    return (runId && this.store.getRun(runId)?.snapshot.conversation?.throughRunId) || null;
   }
 
   /** Reserve a cancelled auto start before its POST arrives; the command ID stays consumed. */
@@ -12775,6 +12771,12 @@ function rejected(
     relatedEventIds: [],
     error,
   };
+}
+
+function withoutAsideConversation(request: StartRunRequest | CreateRunRequest) {
+  if (!('aside' in request) || request.aside !== true) return request;
+  const { conversation: _, ...asked } = request;
+  return asked;
 }
 
 function conflict(commandId: string, runId: string): Receipt {

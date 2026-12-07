@@ -466,6 +466,14 @@ export function describeCorralRepositoryContract(
         expect((await repo.listSessions(projectId)).map((x) => x.sessionId)[0]).toBe(
           a.session.sessionId,
         );
+        expect(await repo.listSessionTitles(projectId)).toEqual(
+          (await repo.listSessions(projectId)).map((x) => ({
+            sessionId: x.sessionId,
+            title: x.title,
+            archivedAt: x.archivedAt,
+            meeting: Boolean(x.meeting),
+          })),
+        );
         expect(
           await repo.updateSession(a.session.sessionId, { title: 'x', expectedRevision: 1 }),
         ).toMatchObject({ ok: false, error: 'revision_conflict' });

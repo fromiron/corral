@@ -125,7 +125,7 @@ it('groups matches by file and line, says the search was cut off, and jumps to t
     expect(previews).toEqual([
       'const needle = 1;',
       'const needle = needle2;',
-      `…${'x'.repeat(20)}Needle here`,
+      `…${'x'.repeat(10)}Needle here`,
     ]);
     const rows = container.querySelectorAll<HTMLButtonElement>(
       '[data-testid="comparison-search-match"]',
@@ -179,9 +179,9 @@ it('cancels the earlier search when a new one starts and keeps only the latest a
   }
 });
 
-it('marks the hits where the server placed them, keeps whole words ahead of them and shows the row it opened', async () => {
+it('marks the hits where the server placed them, keeps a short run of whole words ahead of them and shows the row it opened', async () => {
   browser();
-  const masked = 'token=[REDACTED] export const settings = loadConfiguration(needle)';
+  const masked = 'token=[REDACTED] export const value = load(needle)';
   searchComparison.mockResolvedValue({
     ...found,
     truncated: false,
@@ -236,7 +236,7 @@ it('marks the hits where the server placed them, keeps whole words ahead of them
       'needle',
     ]);
     expect(rows().map((row) => row.lastElementChild?.textContent)).toEqual([
-      '…loadConfiguration(needle)',
+      '…load(needle)',
       'key=[REDACTED]',
     ]);
     expect(rows()[0]?.title).toBe(masked);

@@ -337,6 +337,13 @@ export type SaveResult =
       message: string;
     };
 
+export interface SessionTitle {
+  sessionId: string;
+  title: string;
+  archivedAt: string | null;
+  meeting: boolean;
+}
+
 export interface CorralRepository {
   list(): Promise<CorralSummary[]>;
   get(corralId: string): Promise<CorralRecord | null>;
@@ -356,6 +363,7 @@ export interface CorralRepository {
   moveCorral(corralId: string, projectId: string): Promise<SaveResult>;
   /** Pinned first, then most recently active. */
   listSessions(projectId: string): Promise<WorkSession[]>;
+  listSessionTitles(projectId: string): Promise<SessionTitle[]>;
   getSession(sessionId: string): Promise<WorkSession | null>;
   createSession(input: NewSession): Promise<SessionResult>;
   updateSession(sessionId: string, change: SessionChange): Promise<SessionResult>;
@@ -860,6 +868,13 @@ function changedEntry(
     ...(kept ? { dismissal: kept } : {}),
   };
 }
+
+export const sessionTitle = (session: WorkSession): SessionTitle => ({
+  sessionId: session.sessionId,
+  title: session.title,
+  archivedAt: session.archivedAt,
+  meeting: Boolean(session.meeting),
+});
 
 export function sortSessions(sessions: WorkSession[]): WorkSession[] {
   return [...sessions].sort(
@@ -1386,6 +1401,12 @@ export function createKeyValueCorralRepository(
 
     async listSessions(projectId) {
       return sortSessions(readSessions().filter((x) => x.projectId === projectId));
+    },
+
+    async listSessionTitles(projectId) {
+      return sortSessions(readSessions().filter((x) => x.projectId === projectId)).map(
+        sessionTitle,
+      );
     },
 
     async getSession(sessionId) {

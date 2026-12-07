@@ -42,7 +42,7 @@ export interface ComposerMenus {
   commands: AppCommand[];
   searchMentions: (query: string) => Promise<MentionSearch>;
   onMention: (item: MentionItem) => MentionItem;
-  onPin?: (item: PinItem) => void;
+  onPin?: (item: PinItem, ordinal: number) => void;
 }
 
 /** Stop in Send's place while nothing is written and the work goes (composer-flow.md "활동 바"). */

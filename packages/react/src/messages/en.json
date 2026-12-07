@@ -4638,6 +4638,7 @@
       "plain": "Text attachment",
       "injected": "Injected · {time}",
       "not_found": "Offered · not found",
+      "not_foundHint": "The request was recorded, but this attachment's body was not in it.",
       "unconfirmed": "Offered · no record"
     }
   },

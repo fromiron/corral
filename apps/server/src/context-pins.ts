@@ -222,7 +222,7 @@ async function pinPullRequest(
     return refuse('CAPABILITY_DENIED', 'GitHub could not be read');
   }
   const headSha = text(pr.headRefOid);
-  const baseRef = text(pr.baseRefName);
+  const baseRef = redactCredentialsAndPaths(text(pr.baseRefName), roots);
   const baseRefName = sliceChars(baseRef, 255);
   if (pr.number !== number || !/^[a-f0-9]{40}$/.test(headSha) || !baseRefName)
     return refuse('CAPABILITY_DENIED', 'GitHub could not be read');

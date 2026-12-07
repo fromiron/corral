@@ -40,6 +40,15 @@ describe('attachment evidence (features/transparent-context.md 실린 첨부의 
     expect(attachmentEvidence([asked], payloadWith('Look'))).toEqual([]);
   });
 
+  it('counts an empty attachment whose framed heading the payload carries', () => {
+    const empty = createTextAttachment('empty.txt', 'text/plain', '');
+    const asked = directiveWithAttachments('Look', [empty]);
+    expect(attachmentEvidence([asked], payloadWith(asked))).toEqual([
+      { sha256: empty.sha256, bytes: 0 },
+    ]);
+    expect(attachmentEvidence([asked], payloadWith('Look'))).toEqual([]);
+  });
+
   it('finds every body of a request that the payload carries as a whole', () => {
     expect(
       attachmentEvidence([brief], payloadWith(brief))

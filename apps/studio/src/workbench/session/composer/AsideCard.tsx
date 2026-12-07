@@ -35,7 +35,7 @@ export type AsideState =
       runId: string;
       modelCallId: string;
       answer: string;
-      basis: AsideBasis;
+      basis: AsideBasis | null;
     })
   | (Asked & {
       phase: 'failed';
@@ -51,10 +51,10 @@ function startedBasis(
   runId: string,
   runNumber: (runId: string) => number | null,
 ) {
-  return new Promise<AsideBasis>((resolve) => {
+  return new Promise<AsideBasis | null>((resolve) => {
     let done = false;
     let stop: (() => void) | undefined;
-    const finish = (basis: AsideBasis) => {
+    const finish = (basis: AsideBasis | null) => {
       if (done) return;
       done = true;
       stop?.();
@@ -69,7 +69,7 @@ function startedBasis(
           throughRun: conversation ? runNumber(conversation.throughRunId) : null,
         });
       },
-      onError: () => finish({ turns: 0, throughRun: null }),
+      onError: () => finish(null),
     });
     if (done) stop();
   });
@@ -119,9 +119,9 @@ export function useAside({
     if (active.current === runId) active.current = null;
   };
   const ask = async (question: string) => {
+    if (!(await halt())) return;
     const id = ++attempt.current;
     const asked = { question };
-    if (active.current) void cancelRun(active.current);
     setState({ phase: 'waiting', runId: null, ...asked });
     if (!transport.startExplain) {
       setState({ phase: 'failed', runId: null, reason: 'unavailable', ...asked });
@@ -199,13 +199,11 @@ export function useAside({
     attempt.current += 1;
     setState(null);
   };
-  const open = (question?: string) => {
-    if (question?.trim()) void ask(question.trim());
-    else {
-      if (active.current) void cancelRun(active.current);
-      attempt.current += 1;
-      setState({ phase: 'asking', draft: '' });
-    }
+  const open = async (question?: string) => {
+    if (question?.trim()) return ask(question.trim());
+    if (!(await halt())) return;
+    attempt.current += 1;
+    setState({ phase: 'asking', draft: '' });
   };
   const release = () => {
     attempt.current += 1;
@@ -346,18 +344,20 @@ export function AsideCard({
               </div>
             ) : (
               <>
-                <div className="max-h-60 min-w-0 overflow-y-auto">
+                <div className="max-h-60 min-w-0 overflow-y-auto text-foreground">
                   <ReplyBody runId={state.runId} modelCallId={state.modelCallId}>
                     <MessageBody text={state.answer} markdown copy={false} />
                   </ReplyBody>
                 </div>
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <p className="min-w-0 flex-1 text-micro text-muted-foreground">
-                    {state.basis.throughRun
+                    {state.basis?.throughRun
                       ? t('basis', { turns: state.basis.turns, run: state.basis.throughRun })
-                      : t('basisNone')}
+                      : state.basis?.turns === 0
+                        ? t('basisNone')
+                        : null}
                   </p>
-                  <Button variant="ghost" onClick={() => aside.open()}>
+                  <Button variant="ghost" onClick={() => void aside.open()}>
                     {t('again')}
                   </Button>
                   <Button variant="tertiary" onClick={cite}>

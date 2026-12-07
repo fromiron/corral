@@ -71,8 +71,8 @@ async function blobSizes(cwd: string, blobs: string[], signal: AbortSignal) {
   return sizes;
 }
 
-const OPEN = '\uE000';
-const CLOSE = '\uE001';
+const MARK = 0xe000;
+const MARKS = /[\uE000-\uE1FF]/g;
 
 function charStart(text: string, index: number) {
   return index > 0 && index < text.length && /[\uDC00-\uDFFF]/.test(text.charAt(index))
@@ -80,16 +80,37 @@ function charStart(text: string, index: number) {
     : index;
 }
 
-function locate(line: string, redacted: string, index: number, length: number) {
-  if (line.includes(OPEN) || line.includes(CLOSE)) return null;
-  const hit = line.slice(index, index + length);
-  const marked = redactCredentials(
-    `${line.slice(0, index)}${OPEN}${hit}${CLOSE}${line.slice(index + length)}`,
-  );
-  const open = marked.indexOf(OPEN);
-  const close = marked.indexOf(CLOSE);
-  if (open < 0 || close < open || marked.slice(open + 1, close) !== hit) return null;
-  return marked.replace(OPEN, '').replace(CLOSE, '') === redacted ? open : null;
+function locate(
+  line: string,
+  redacted: string,
+  hits: readonly { index: number; length: number }[],
+) {
+  const none = hits.map(() => null);
+  if (line.search(MARKS) >= 0) return none;
+  let marked = '';
+  let at = 0;
+  for (const [n, hit] of hits.entries()) {
+    marked += `${line.slice(at, hit.index)}${String.fromCharCode(MARK + 2 * n)}${line.slice(hit.index, hit.index + hit.length)}${String.fromCharCode(MARK + 2 * n + 1)}`;
+    at = hit.index + hit.length;
+  }
+  const masked = redactCredentials(`${marked}${line.slice(at)}`);
+  const starts = new Map<number, number>();
+  const ends = new Map<number, number>();
+  let plain = 0;
+  for (let i = 0; i < masked.length; i++) {
+    const mark = masked.charCodeAt(i) - MARK;
+    if (mark >= 0 && mark < 2 * hits.length) (mark % 2 ? ends : starts).set(mark >> 1, plain);
+    else plain++;
+  }
+  if (masked.replace(MARKS, '') !== redacted) return none;
+  return hits.map((hit, n) => {
+    const start = starts.get(n);
+    return start !== undefined &&
+      ends.get(n) === start + hit.length &&
+      redacted.slice(start, start + hit.length) === line.slice(hit.index, hit.index + hit.length)
+      ? start
+      : null;
+  });
 }
 
 function isText(bytes: Buffer): string | null {
@@ -179,10 +200,18 @@ export async function searchComparison(
       }
       searched = true;
       for (const [index, line] of text.split(/\r\n|\r|\n/).entries()) {
-        const found = [...line.matchAll(matcher)];
+        const found: RegExpExecArray[] = [];
+        for (const match of line.matchAll(matcher)) {
+          found.push(match);
+          if (result.matches.length + found.length > limits.matches) break;
+        }
         if (!found.length) continue;
         const redacted = redactCredentials(line);
-        const located = found.map((match) => locate(line, redacted, match.index, match[0].length));
+        const located = locate(
+          line,
+          redacted,
+          found.map((match) => ({ index: match.index, length: match[0].length })),
+        );
         const from = charStart(
           redacted,
           Math.max(0, (located.find((at) => at !== null) ?? 0) - 120),

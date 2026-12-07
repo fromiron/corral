@@ -682,14 +682,29 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               ],
               serialized,
             );
-            if (attachments) {
-              const sent = await call({
-                type: 'request_attachments',
-                modelCallId: active.modelCallId,
-                attachments,
-              });
+            const recordSent = attachments
+              ? () =>
+                  call({
+                    type: 'request_attachments',
+                    modelCallId: active.modelCallId,
+                    attachments,
+                  })
+              : null;
+            if (recordSent && !fence) {
+              const sent = await recordSent();
               if (sent.type !== 'ack' || cancelled) throw new Error('provider payload refused');
             }
+            fence?.approve(
+              actual,
+              recordSent
+                ? () =>
+                    recordSent().then(
+                      () => undefined,
+                      () => undefined,
+                    )
+                : undefined,
+            );
+            return actual;
           }
           fence?.approve(actual);
           return actual;

@@ -526,6 +526,30 @@ describe('side question (features/transparent-context.md 곁질문)', () => {
     expect(swept).not.toContain(second.runId);
   });
 
+  it('answers a refused aside resend with its first refusal after another turn ended', async () => {
+    const s = setup();
+    const question = '무엇을 바꿨나요?';
+    const refused = ask(s, 'cmd_aside_refused', question, {
+      aside: true,
+      conversation: { throughRunId: 'run_missing' },
+    });
+    expect(refused.runId).toBeNull();
+    const code = refused.receipt.error?.code;
+    expect(code).toBeDefined();
+    const ended = await turn(s, 'cmd_after_refusal', '다음 요청');
+    const again = ask(s, 'cmd_aside_refused', question, {
+      aside: true,
+      conversation: { throughRunId: ended.runId },
+    });
+    expect(again).toMatchObject({ runId: null, receipt: { error: { code } } });
+    expect(
+      ask(s, 'cmd_aside_refused', '다른 질문', {
+        aside: true,
+        conversation: { throughRunId: ended.runId },
+      }).receipt.error?.code,
+    ).toBe('IDEMPOTENCY_CONFLICT');
+  });
+
   it('starts only as an explicit aside, and an aside only with its own definition', () => {
     const s = setup();
     expect(ask(s, 'cmd_unflagged', '질문', {}).receipt.error?.code).toBe('CAPABILITY_DENIED');

@@ -166,13 +166,17 @@ export function selectMention(item: MentionItem, picked: readonly MentionItem[])
 const mentionPattern = (token: string) =>
   new RegExp(`(^|\\s)${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'g');
 
-export const hasPin = (text: string, token: string) => mentionPattern(token).test(text);
+export const countPins = (text: string, token: string) =>
+  [...text.matchAll(mentionPattern(token))].length;
 
-export function removePin(text: string, token: string) {
-  let removed = false;
+export const hasPin = (text: string, token: string, ordinal = 0) =>
+  countPins(text, token) > ordinal;
+
+export function removePin(text: string, token: string, ordinal = 0) {
+  let seen = -1;
   return text.replace(mentionPattern(token), (match, before: string, at: number) => {
-    if (removed) return match;
-    removed = true;
+    seen += 1;
+    if (seen !== ordinal) return match;
     return before === ' ' && text[at + match.length] === ' ' ? '' : before;
   });
 }

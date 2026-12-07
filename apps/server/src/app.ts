@@ -95,6 +95,7 @@ import {
   parseWorkspaceConfig,
   pendingInteractions,
   planRun,
+  redactCredentialsAndPaths,
   routeAdvisorOf,
   type SaveResult,
   SessionAdvisor,
@@ -2154,9 +2155,7 @@ async function createCorralServer(
         );
     }
     if (body.aside) {
-      const throughRunId = resend
-        ? coordinator.startedConversation(body.commandId)
-        : conversationRun(coordinator.listRuns(), body.sessionId);
+      const throughRunId = conversationRun(coordinator.listRuns(), body.sessionId);
       const asked = coordinator.startRun({
         schemaVersion: SCHEMA_VERSION,
         commandId: body.commandId,
@@ -3842,11 +3841,9 @@ async function createCorralServer(
       const projectId = request.query.projectId;
       if (!projectId) return fail(reply, 'SCHEMA_INVALID', 'projectId is required');
       if (request.query.view === 'titles')
-        return (await corrals.listSessions(projectId)).map((session) => ({
-          sessionId: session.sessionId,
-          title: session.title,
-          archivedAt: session.archivedAt,
-          meeting: Boolean(session.meeting),
+        return (await corrals.listSessionTitles(projectId)).map((session) => ({
+          ...session,
+          title: redactCredentialsAndPaths(session.title, []),
         }));
       await sessionTriage.refreshList(projectId);
       return corrals.listSessions(projectId);

@@ -27,16 +27,15 @@ export interface ComparisonRow {
   matches: ComparisonSearchMatch[];
 }
 
-const LEAD = 20;
+const LEAD = 10;
 
 function trimLead(text: string) {
   const trimmed = text.trimStart();
   if (trimmed.length <= LEAD) return trimmed;
-  const starts = [...trimmed.matchAll(/(?<=[^\p{L}\p{N}_$])[\p{L}\p{N}_$]/gu)].map(
-    (word) => word.index,
-  );
-  const start = starts.find((at) => trimmed.length - at <= LEAD) ?? starts.at(-1);
-  return `…${start === undefined ? trimmed.slice(-LEAD) : trimmed.slice(start)}`;
+  const start = [...trimmed.matchAll(/(?<=[^\p{L}\p{N}_$])[\p{L}\p{N}_$]/gu)]
+    .map((word) => word.index)
+    .find((at) => trimmed.length - at <= LEAD);
+  return `…${trimmed.slice(start ?? -LEAD)}`;
 }
 
 export function groupByFile(matches: readonly ComparisonSearchMatch[]) {
@@ -170,7 +169,7 @@ export function ComparisonSearch({
         </p>
       ) : null}
       {result?.matches.length ? (
-        <ScrollArea scrollFade className="min-w-0" viewportClassName="max-h-72">
+        <ScrollArea scrollFade className="min-w-0" viewportClassName="max-h-72 [&>div]:!min-w-0">
           <div className="flex min-w-0 flex-col gap-2">
             {groupByFile(result.matches).map((group) => (
               <section key={group.path} aria-label={group.path} className="flex min-w-0 flex-col">
@@ -212,19 +211,21 @@ export function ComparisonSearch({
                             })
                           }
                           className={cn(
-                            'grid w-full min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-baseline gap-x-1.5 rounded-sm px-1 py-0.5 text-left text-caption focus-visible:outline-2 focus-visible:outline-ring',
-                            current ? 'bg-selected' : 'hover:bg-muted',
+                            'flex w-full min-w-0 flex-col rounded-sm px-1 py-0.5 text-left text-caption focus-visible:outline-2 focus-visible:outline-ring',
+                            current ? 'bg-active' : 'hover:bg-hover',
                           )}
                         >
-                          <span
-                            className={cn(
-                              'font-mono',
-                              row.side === 'base' ? 'text-destructive' : 'text-success',
-                            )}
-                          >
-                            {row.side}
+                          <span className="flex gap-1.5 text-micro">
+                            <span
+                              className={cn(
+                                'font-mono',
+                                row.side === 'base' ? 'text-destructive' : 'text-success',
+                              )}
+                            >
+                              {row.side}
+                            </span>
+                            <span className="text-muted-foreground tabular-nums">L{row.line}</span>
                           </span>
-                          <span className="text-muted-foreground tabular-nums">L{row.line}</span>
                           <span className="truncate whitespace-pre font-mono">
                             {previewSegments(row).map((segment) =>
                               segment.hit ? (

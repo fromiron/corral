@@ -4638,6 +4638,7 @@
       "plain": "텍스트 첨부",
       "injected": "실림 · {time}",
       "not_found": "제안함 · 찾지 못함",
+      "not_foundHint": "요청은 기록됐지만 이 첨부의 본문은 요청에 없었습니다.",
       "unconfirmed": "제안함 · 기록 없음"
     }
   },

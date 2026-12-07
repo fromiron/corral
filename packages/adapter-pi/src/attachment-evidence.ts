@@ -27,7 +27,7 @@ export function attachmentEvidence(
     for (const [, name = '', size = '0', digest = ''] of source.matchAll(LISTING)) {
       const bytes = Number(size);
       listed = true;
-      if (!bytes || found.has(digest)) continue;
+      if (found.has(digest)) continue;
       const text = listedBody(source, name, bytes, digest);
       if (
         text !== null &&

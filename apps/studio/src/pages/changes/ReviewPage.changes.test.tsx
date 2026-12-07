@@ -185,6 +185,7 @@ async function mount({
   statuses = {} as Record<string, string>,
   runOrder = [] as string[],
   head = to,
+  base = 'old line\nold second\nold third\n',
   attach = undefined as
     | ((attachment: TextAttachment, capture: AttachmentCapture) => void | Promise<void>)
     | undefined,
@@ -248,7 +249,7 @@ async function mount({
       })),
       fileVersions: vi.fn(async (_s: string, _f: string, _t: string, path: string) => ({
         path,
-        before: { kind: 'text', text: 'old line\nold second\nold third\n' },
+        before: { kind: 'text', text: base },
         after: { kind: 'text', text: 'new line\nsecond line\nthird line\n' },
       })),
       hunks: async () => ({
@@ -1354,4 +1355,50 @@ it('a search jump in the raw view shows the side it found and marks the line', a
   expect(line?.textContent).toBe('old second');
   expect(line?.closest('pre')?.textContent).toBe('old line\nold second\nold third\n');
   expect(scrolled.mock.contexts).toContain(line);
+});
+
+it('a raw jump finds lines that end in a lone carriage return and downloads the side it shows', async () => {
+  reviewWidth(1280);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  Element.prototype.getAnimations ??= () => [];
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = () => {};
+  const blobs: Blob[] = [];
+  const createObjectURL = URL.createObjectURL;
+  const revokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = (blob: Blob) => {
+    blobs.push(blob);
+    return 'blob:download';
+  };
+  URL.revokeObjectURL = () => {};
+  const anchorClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = () => {};
+  cleanups.push(async () => {
+    Element.prototype.scrollIntoView = scroll;
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+    HTMLAnchorElement.prototype.click = anchorClick;
+  });
+  const base = 'old line\rold second\rold third\r';
+  const view = await mount({ base });
+  const input = view.container.querySelector<HTMLInputElement>('search input');
+  if (!input) throw new Error('Missing comparison search');
+  await act(async () => setValue(input, 'old'));
+  await act(async () => input.form?.requestSubmit());
+  await act(async () => {});
+  const match = view.container.querySelector<HTMLButtonElement>(
+    '[data-testid="comparison-search-match"]',
+  );
+  await act(async () => match?.click());
+  await act(async () => {});
+  await view.click('Files.raw');
+  const line = view.container.querySelector('[data-testid="raw-jump-line"]');
+  expect(line?.textContent).toBe('old second');
+  expect(line?.closest('pre')?.textContent).toBe(base);
+  await view.click('Files.downloadFile');
+  expect(await blobs.at(-1)?.text()).toBe(base);
 });

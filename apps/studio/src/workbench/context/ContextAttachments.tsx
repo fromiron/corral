@@ -153,6 +153,7 @@ function CaptureRow({
   onRemove(): void;
 }) {
   const t = useTranslations('Context');
+  const format = useFormatter();
   const pinPoint = usePinPoint()(item.provenance);
   const latest = useRef({ item, inspect, onOpen, onReplace });
   latest.current = { item, inspect, onOpen, onReplace };
@@ -245,10 +246,14 @@ function CaptureRow({
                     </Badge>
                   </SizeScope>
                 ) : null}
-                <span className="shrink-0 text-muted-foreground">{item.bytes} B</span>
+                <span className="shrink-0 text-muted-foreground tabular-nums">
+                  {format.number(item.bytes)} B
+                </span>
               </span>
               {pinPoint ? (
-                <span className="truncate leading-4 text-muted-foreground">{pinPoint}</span>
+                <span className="truncate leading-4 text-muted-foreground" title={pinPoint}>
+                  {pinPoint}
+                </span>
               ) : null}
               {item.provenance && !(pin && (holds || status.state === 'checking')) ? (
                 <span
