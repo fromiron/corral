@@ -36,6 +36,7 @@ import { roleSkillCases } from '../../core/test/harness-role-skill-cases.ts';
 import { PiAgentAdapter } from '../src/adapter.ts';
 import { memoryChannelPair } from '../src/channel.ts';
 import { probeMcp } from '../src/mcp-probe.ts';
+import { modelBridgeChannel, workerModelBridge } from '../src/model-bridge.ts';
 import type { SdkResources } from '../src/protocol.ts';
 import {
   LEGACY_PROTOCOL_VERSION,
@@ -2356,6 +2357,113 @@ it.each(['sdk', 'core'] as const)(
     const during = await runCase('during-evidence');
     expect(during.dispatches).toBe(1);
     expect(during.sent).toHaveLength(1);
+  },
+);
+
+it.each(['sdk', 'core'] as const)(
+  'records unfenced attachment evidence across the model bridge when cancelled after HTTP 200 before the first stream event (%s worker)',
+  async (worker) => {
+    const pinned = createTextAttachment('pinned.md', 'text/markdown', 'pinned body');
+    const sent: unknown[] = [];
+    let dispatches = 0;
+    let handle: AgentHandle | undefined;
+    const faux = createFauxCore({});
+    const model = faux.getModel();
+    const bridgedStream: StreamFn = (streamModel, context, options) => {
+      const stream = createAssistantMessageEventStream();
+      void (async () => {
+        try {
+          await options?.onPayload?.(
+            { system: getCurrentSystemPrompt(context.messages), messages: context.messages },
+            streamModel,
+          );
+          if (options?.signal?.aborted) throw new Error('aborted before dispatch');
+          dispatches += 1;
+          await options?.onResponse?.({ status: 200, headers: {} }, streamModel);
+          void handle?.cancel('cancelled after HTTP 200 before first stream event');
+          await new Promise<void>((resolve) => {
+            if (options?.signal?.aborted) resolve();
+            else options?.signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          const aborted = { ...fauxAssistantMessage(''), stopReason: 'aborted' as const };
+          stream.push({ type: 'error', reason: 'aborted', error: aborted });
+          stream.end(aborted);
+        } catch {
+          const err = { ...fauxAssistantMessage(''), stopReason: 'error' as const };
+          stream.push({ type: 'error', reason: 'error', error: err });
+          stream.end(err);
+        }
+      })();
+      return stream;
+    };
+    const run = runtime([], '', {
+      recordProviderPayload: async () => {},
+      recordSentAttachments: async (record) => {
+        sent.push(record);
+      },
+    });
+    const start = run.input;
+    start.inputs[0]!.text = directiveWithAttachments('Read this', [pinned]);
+    if (worker === 'core') {
+      delete start.harness;
+      delete start.role.harness;
+    }
+    const directory = mkdtempSync(join(tmpdir(), 'corral-bridge-test-'));
+    scratch.push(directory);
+    const extPath = join(directory, 'fixture.ts');
+    const extContent = 'export default () => {}';
+    writeFileSync(extPath, extContent);
+    const files = [
+      {
+        path: 'fixture.ts',
+        hash: createHash('sha256').update(extContent).digest('hex'),
+        bytes: Buffer.byteLength(extContent),
+      },
+    ];
+    const resourceHash = createHash('sha256').update(canonicalJson(files)).digest('hex');
+    if (worker === 'sdk' && start.harness) {
+      start.harness = {
+        ...start.harness,
+        resources: [{ ...start.harness.resources[0]!, hash: resourceHash, entry: 'fixture.ts' }],
+      };
+    }
+    const adapter = new PiAgentAdapter({
+      spawn: () => {
+        const pair = memoryChannelPair();
+        const bridge = workerModelBridge(pair.worker);
+        runWorker(bridge.port, {
+          streamFn: bridge.streamFn,
+          resolveModel: () => model,
+        });
+        return modelBridgeChannel(pair.host, { model, streamFn: bridgedStream });
+      },
+      spawnSdk: () => {
+        const pair = memoryChannelPair();
+        const bridge = workerModelBridge(pair.worker);
+        runSdkWorker(bridge.port, {
+          streamFn: bridge.streamFn,
+          resolveModel: () => model,
+          now: () => 1000,
+          directory,
+          workerLeaseDirectory: join(directory, 'durable-workers'),
+        });
+        return modelBridgeChannel(pair.host, { model, streamFn: bridgedStream });
+      },
+      harness: async () => ({
+        extensions: [{ path: extPath, hash: resourceHash, source: 'extension:fixture@1.0.0' }],
+        bundles: [{ root: directory, hash: resourceHash, files }],
+        skills: [],
+        startupCommands: [],
+      }),
+      credentials: async () => ACCESS_TOKEN,
+      cancelGraceMs: 200,
+    });
+    handle = await adapter.start(start, run.host);
+    await handle.waitForSettlement();
+    expect(dispatches).toBe(1);
+    expect(sent).toEqual([
+      { modelCallId: 'call_1', attachments: [{ sha256: pinned.sha256, bytes: pinned.bytes }] },
+    ]);
   },
 );
 

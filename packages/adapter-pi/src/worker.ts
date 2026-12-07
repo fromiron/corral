@@ -707,17 +707,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
                     attachments,
                   })
               : null;
-            if (recordSent && !fence) recordUnfencedSent = () => recordSent().then(() => undefined);
-            fence?.approve(
-              actual,
-              recordSent
-                ? () =>
-                    recordSent().then(
-                      () => undefined,
-                      () => undefined,
-                    )
-                : undefined,
-            );
+            recordUnfencedSent = recordSent ? () => recordSent().then(() => undefined) : null;
+            fence?.approve(actual, () => flushUnfencedSent());
             return actual;
           }
           fence?.approve(actual);
@@ -732,10 +723,12 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           const inner = await stream;
           for await (const event of inner) {
             if (event.type !== 'error') await flushUnfencedSent();
+            else if (unfencedSent) await unfencedSent;
             out.push(event);
           }
           out.end(await inner.result());
         } catch (error) {
+          if (unfencedSent) await unfencedSent;
           const aborted = cancelled || Boolean(options?.signal?.aborted);
           const message: AssistantMessage = {
             role: 'assistant',

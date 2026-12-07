@@ -445,6 +445,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         requests = requests.then(async () => {
           let modelCallId: string | undefined;
           let observed = false;
+          let unfencedSent: Promise<void> | null = null;
           // The one judgement of how this attempt ended: the record and what follows share it.
           const report = (answer: AssistantMessage, text = textOf(answer)) => {
             const verdict = verdictOf(flight, answer);
@@ -587,7 +588,6 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             const outputCap = requestOutputCap(chosen.model, permit.maxOutputTokens);
             const fence = providerRequestFence(model, undefined, options?.signal);
             let recordUnfencedSent: (() => Promise<void>) | null = null;
-            let unfencedSent: Promise<void> | null = null;
             const flushUnfencedSent = async () => {
               if (!unfencedSent) {
                 const sendSent = recordUnfencedSent;
@@ -665,12 +665,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 const recordSent = attachments
                   ? () => ack({ type: 'request_attachments', modelCallId, attachments })
                   : null;
-                if (recordSent && !fence)
-                  recordUnfencedSent = () => recordSent().then(() => undefined);
-                fence?.approve(
-                  actual,
-                  recordSent ? () => recordSent().catch(() => undefined) : undefined,
-                );
+                recordUnfencedSent = recordSent ? () => recordSent().then(() => undefined) : null;
+                fence?.approve(actual, () => flushUnfencedSent());
                 return actual;
               },
             });
@@ -682,6 +678,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             });
             for await (const event of stream) {
               if (event.type !== 'error') await flushUnfencedSent();
+              else if (unfencedSent) await unfencedSent;
               if (event.type === 'done' || event.type === 'error') {
                 const answer = event.type === 'done' ? event.message : event.error;
                 meter.observe(requestContext, model, answer);
@@ -705,6 +702,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             }
             out.end(proxyMessage(answer));
           } catch {
+            if (unfencedSent) await unfencedSent;
             const answer = failedMessage(
               cancelled || options?.signal?.aborted ? 'aborted' : 'error',
               deps.now(),

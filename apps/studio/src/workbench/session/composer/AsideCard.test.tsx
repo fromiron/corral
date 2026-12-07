@@ -373,3 +373,32 @@ it('does not start a replacement aside while stop cancellation is pending and th
     await view.dispose();
   }
 });
+
+it('drops a queued replacement aside when the composer unmounts before the first start resolves', async () => {
+  let resolveA: (value: { runId: string }) => void = () => {};
+  transport.startExplain
+    .mockImplementationOnce(
+      () =>
+        new Promise<{ runId: string }>((resolve) => {
+          resolveA = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({ runId: 'run-b' });
+  transport.getSnapshot.mockImplementation(async (runId: string) => running(runId));
+  transport.subscribe.mockImplementation(() => () => {});
+  const view = await mountAside();
+  await act(async () => {
+    void view.aside().open('first');
+    void view.aside().open('second');
+  });
+  await act(async () => view.aside().release());
+  await view.dispose();
+  await act(async () => {
+    resolveA({ runId: 'run-a' });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(fixture.cancelled).toEqual(['run-a']);
+  expect(transport.startExplain).toHaveBeenCalledTimes(1);
+});

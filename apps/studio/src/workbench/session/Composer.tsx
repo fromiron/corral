@@ -222,7 +222,6 @@ function SessionComposer({
   const runMode = sessionRunMode(mode, live);
   const [busy, setBusy] = useState(false);
   const [pinning, setPinning] = useState(0);
-  const pinTokens = useRef(new Map<string, string>());
   const pendingPins = useRef<PinSpan[]>([]);
   const nextPinId = useRef(0);
   const currentSession = useRef(session.sessionId);
@@ -628,8 +627,6 @@ function SessionComposer({
     lastTrackedText.current = text;
   }
   currentText.current = text;
-  const currentAttachments = useRef(attachments);
-  currentAttachments.current = attachments;
   const applyText = (value: string, caret: number | null) => {
     pendingPins.current = shiftPinSpans(lastTrackedText.current, value, pendingPins.current, caret);
     lastTrackedText.current = value;
@@ -658,20 +655,7 @@ function SessionComposer({
   const attachBusy = busy || draft.attachmentsBusy || draft.imagesBusy;
   // Text attachments ride every send; images only a new request.
   const textAttachable = attachments.length < TEXT_ATTACHMENT_MAX_COUNT;
-  const addAttachment = (attachment: TextAttachment) => {
-    const key = textAttachmentKey(attachment);
-    const items = currentAttachments.current;
-    if (items.some((item) => textAttachmentKey(item) === key)) return true;
-    if (items.length >= TEXT_ATTACHMENT_MAX_COUNT) return false;
-    currentAttachments.current = [...items, attachment];
-    setAttachments((prev) =>
-      prev.some((item) => textAttachmentKey(item) === key) ||
-      prev.length >= TEXT_ATTACHMENT_MAX_COUNT
-        ? prev
-        : [...prev, attachment],
-    );
-    return true;
-  };
+  const addAttachment = draft.addAttachment;
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const fromInlineKey =
       inlinePasteKeyAt.current !== null && performance.now() - inlinePasteKeyAt.current < 1000;
@@ -717,7 +701,7 @@ function SessionComposer({
       pendingPins.current = pendingPins.current.filter((span) => span.id !== pinId);
     };
     setNotice(null);
-    if (currentAttachments.current.length >= TEXT_ATTACHMENT_MAX_COUNT) {
+    if (draft.attachmentsRef.current.length >= TEXT_ATTACHMENT_MAX_COUNT) {
       unpin();
       clearPending();
       return setNotice(tc('pin.full'));
@@ -738,7 +722,7 @@ function SessionComposer({
         setNotice(tc('pin.full'));
         return;
       }
-      if (item.request.kind === 'thread') pinTokens.current.set(item.request.sessionId, item.token);
+      if (item.request.kind === 'thread') draft.recordPinToken(item.request.sessionId, item.token);
     } catch (failure) {
       if (!here()) return;
       unpin();
@@ -762,7 +746,7 @@ function SessionComposer({
     if (source?.kind === 'pull_request') return `#${source.number}`;
     if (source?.kind === 'thread')
       return (
-        pinTokens.current.get(source.sessionId) ??
+        draft.pinTokensRef.current[source.sessionId] ??
         threadPin({ sessionId: source.sessionId, title: attachment.name.replace(/\.md$/, '') })
           .token
       );
@@ -771,7 +755,7 @@ function SessionComposer({
   const stashNow = (source: string) => {
     const pinned: string[] = [];
     let unpinned = source;
-    for (const attachment of currentAttachments.current) {
+    for (const attachment of draft.attachmentsRef.current) {
       const token = pinTokenOf(attachment);
       if (!token || !hasPin(unpinned, token)) continue;
       pinned.push(token);
@@ -787,7 +771,7 @@ function SessionComposer({
     if (!result.ok) return setNotice(tc(`stash.${result.reason}`));
     applyText(tokens.length ? `${tokens.join(' ')} ` : '', null);
     setNotice(
-      currentAttachments.current.length || images.length || tokens.length
+      draft.attachmentsRef.current.length || images.length || tokens.length
         ? tc('stash.keptAttachments')
         : null,
     );

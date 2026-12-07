@@ -100,6 +100,7 @@ export function useAside({
     setState(value);
   };
   const attempt = useRef(0);
+  const releaseEpoch = useRef(0);
   const active = useRef<string | null>(null);
   const cancelling = useRef(new Map<string, Promise<boolean>>());
   const queueDepth = useRef(0);
@@ -172,12 +173,16 @@ export function useAside({
     return stopped;
   };
   const ask = async (question: string) => {
+    const epoch = releaseEpoch.current;
     const inFlight = active.current ? cancelling.current.get(active.current) : undefined;
     if (inFlight && !(await inFlight)) return;
+    if (epoch !== releaseEpoch.current) return;
     let started: { id: number; runId: string } | null = null;
     const asked = { question };
     await enqueue(async () => {
+      if (epoch !== releaseEpoch.current) return;
       if (!(await halt())) return;
+      if (epoch !== releaseEpoch.current) return;
       const id = ++attempt.current;
       putState({ phase: 'waiting', runId: null, ...asked });
       if (!transport.startExplain) {
@@ -240,36 +245,49 @@ export function useAside({
     }
   };
   const stop = async () => {
+    const epoch = releaseEpoch.current;
     const inFlight = active.current ? cancelling.current.get(active.current) : undefined;
     if (inFlight && !(await inFlight)) return;
+    if (epoch !== releaseEpoch.current) return;
     await enqueue(async () => {
+      if (epoch !== releaseEpoch.current) return;
       const current = currentState.current;
       if (current?.phase !== 'waiting') return;
       if (!(await halt())) return;
+      if (epoch !== releaseEpoch.current) return;
       attempt.current += 1;
       putState({ phase: 'asking', draft: current.question });
     });
   };
   const close = async () => {
+    const epoch = releaseEpoch.current;
     const inFlight = active.current ? cancelling.current.get(active.current) : undefined;
     if (inFlight && !(await inFlight)) return;
+    if (epoch !== releaseEpoch.current) return;
     await enqueue(async () => {
+      if (epoch !== releaseEpoch.current) return;
       if (!(await halt())) return;
+      if (epoch !== releaseEpoch.current) return;
       attempt.current += 1;
       putState(null);
     });
   };
   const open = async (question?: string) => {
     if (question?.trim()) return ask(question.trim());
+    const epoch = releaseEpoch.current;
     const inFlight = active.current ? cancelling.current.get(active.current) : undefined;
     if (inFlight && !(await inFlight)) return;
+    if (epoch !== releaseEpoch.current) return;
     await enqueue(async () => {
+      if (epoch !== releaseEpoch.current) return;
       if (!(await halt())) return;
+      if (epoch !== releaseEpoch.current) return;
       attempt.current += 1;
       putState({ phase: 'asking', draft: '' });
     });
   };
   const release = () => {
+    releaseEpoch.current += 1;
     attempt.current += 1;
     if (active.current) void cancelRun(active.current);
     active.current = null;

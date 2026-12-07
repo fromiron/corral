@@ -15,6 +15,13 @@ import { Composer } from './Composer.tsx';
 const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
   navigate: vi.fn(),
+  mentionPins: [] as {
+    id: string;
+    kind: 'thread' | 'pull_request';
+    label: string;
+    token: string;
+    request: { kind: 'thread'; sessionId: string } | { kind: 'pull_request'; number: number };
+  }[],
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../router.tsx', () => ({ sessionRoute: {}, runRoute: {} }));
@@ -37,13 +44,14 @@ vi.mock('../useModels.ts', () => ({
   useTeamRoles: () => [],
 }));
 vi.mock('../useMentionSearch.ts', () => ({
-  useMentionSearch: () => async () => ({ items: [], unread: [] }),
+  useMentionSearch: () => async () => ({ items: [], unread: [], pins: fixture.mentionPins }),
 }));
 
 const disposals: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of disposals.splice(0).reverse()) await dispose();
   setCommands('composer', null);
+  fixture.mentionPins = [];
   window.localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -497,4 +505,148 @@ it('keeps the PR token after attachment replacement and preserves an extra liter
   await enter(container, '/stash see #12 now and #12');
   expect(stashed().map((entry) => entry.text)).toEqual(['see now and #12']);
   expect(input?.value).toBe('#12 ');
+});
+
+it('rolls back a pending pin token when the fifth capture and pin resolve in the same tick before re-render', async () => {
+  const prAttachment = createTextAttachment('PR-12.md', 'text/markdown', '# Pull request #12', {
+    kind: 'pull_request',
+    repository: 'owner/repo',
+    number: 12,
+    headSha: 'a'.repeat(40),
+    baseRefName: 'main',
+    observedAt: '2026-12-07T00:00:00.000Z',
+    truncated: false,
+  });
+  let resolvePin: (value: { attachment: typeof prAttachment }) => void = () => {};
+  const pinContext = vi.fn(
+    () =>
+      new Promise<{ attachment: typeof prAttachment }>((resolve) => {
+        resolvePin = resolve;
+      }),
+  );
+  const { container } = await mount(null, projection(), { pinContext });
+  const hostId = (fixture.services as { workspaceId: string }).workspaceId;
+  await act(async () => {
+    for (let i = 0; i < 4; i += 1) {
+      window.dispatchEvent(
+        new CustomEvent(COMPOSER_ATTACH, {
+          detail: {
+            capture: beginAttachmentCapture({ hostId, projectId: 'project', sessionId: 'session' }),
+            attachment: createTextAttachment(`file-${i}.txt`, 'text/plain', `content-${i}`),
+            quiet: true,
+          },
+        }),
+      );
+    }
+  });
+  const input = container.querySelector('textarea');
+  await act(async () => {
+    input?.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+      input,
+      'see #12',
+    );
+    input?.setSelectionRange(7, 7);
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+  await act(async () => {
+    input?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+  });
+  expect(input?.value).toBe('see #12 ');
+  await act(async () => {
+    window.dispatchEvent(
+      new CustomEvent(COMPOSER_ATTACH, {
+        detail: {
+          capture: beginAttachmentCapture({ hostId, projectId: 'project', sessionId: 'session' }),
+          attachment: createTextAttachment('file-4.txt', 'text/plain', 'content-4'),
+          quiet: true,
+        },
+      }),
+    );
+    resolvePin({ attachment: prAttachment });
+  });
+  expect(input?.value).toBe('see ');
+  expect(container.textContent).not.toContain('PR-12.md');
+  expect(document.body.textContent).toContain(messages.Composer.pin.full);
+});
+
+it('keeps the original thread pin token on /stash after renaming, replacing, and reopening the draft', async () => {
+  const first = createTextAttachment('Roadmap.md', 'text/markdown', '# Roadmap', {
+    kind: 'thread',
+    projectId: 'project',
+    sessionId: 'sess_roadmap',
+    revision: 1,
+    throughEntryId: null,
+    throughRunId: null,
+    turns: 0,
+    snapshotAt: '2026-12-07T00:00:00.000Z',
+    truncated: false,
+  });
+  const renamed = createTextAttachment('Plan.md', 'text/markdown', '# Plan', {
+    kind: 'thread',
+    projectId: 'project',
+    sessionId: 'sess_roadmap',
+    revision: 2,
+    throughEntryId: null,
+    throughRunId: null,
+    turns: 0,
+    snapshotAt: '2026-12-07T01:00:00.000Z',
+    truncated: false,
+  });
+  fixture.mentionPins = [
+    {
+      id: 'thread:sess_roadmap',
+      kind: 'thread',
+      label: 'Roadmap',
+      token: '@Roadmap',
+      request: { kind: 'thread', sessionId: 'sess_roadmap' },
+    },
+  ];
+  const pinContext = vi
+    .fn()
+    .mockResolvedValueOnce({ attachment: first })
+    .mockResolvedValueOnce({ attachment: renamed });
+  const firstMount = await mount(null, projection(), { pinContext });
+  const input = firstMount.container.querySelector('textarea');
+  await act(async () => {
+    input?.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+      input,
+      'see @Road',
+    );
+    input?.setSelectionRange(9, 9);
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+  await act(async () => {
+    input?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+  });
+  expect(input?.value).toBe('see @Roadmap ');
+  const replace = [...firstMount.container.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === messages.Context.replaceCapture,
+  );
+  await act(async () => {
+    replace?.click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  const confirm = [
+    ...(document.body.querySelector('[role=dialog]')?.querySelectorAll('button') ?? []),
+  ].find((button) => button.textContent?.trim() === messages.Context.confirmReplacement);
+  await act(async () => {
+    confirm?.click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(firstMount.container.textContent).toContain('Plan.md');
+  await disposals.pop()?.();
+  const reopened = await mount(null, projection(), { pinContext });
+  const reopenedInput = await enter(reopened.container, '/stash see @Roadmap now');
+  expect(stashed().map((entry) => entry.text)).toEqual(['see now']);
+  expect(reopenedInput?.value).toBe('@Roadmap ');
 });

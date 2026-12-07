@@ -29,6 +29,7 @@ export interface ComposerDraft {
   taskScope?: 'review_only';
   verificationScope?: 'release';
   attachments?: TextAttachment[];
+  pinTokens?: Record<string, string>;
   text: string;
   intent: SessionIntent | null;
   target: string | null;
@@ -87,6 +88,16 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
       ...(value.verificationScope === 'release' ? { verificationScope: 'release' as const } : {}),
       ...(Array.isArray(value.attachments)
         ? { attachments: validTextAttachments(value.attachments) ? value.attachments : [] }
+        : {}),
+      ...(value.pinTokens && typeof value.pinTokens === 'object' && !Array.isArray(value.pinTokens)
+        ? {
+            pinTokens: Object.fromEntries(
+              Object.entries(value.pinTokens as Record<string, unknown>).filter(
+                (entry): entry is [string, string] =>
+                  entry[0].length > 0 && typeof entry[1] === 'string' && entry[1].length > 0,
+              ),
+            ),
+          }
         : {}),
       intent: INTENTS.includes(value.intent as SessionIntent)
         ? (value.intent as SessionIntent)
@@ -168,6 +179,7 @@ export function clearSentComposerDraft(
   writeComposerDraft(sessionId, {
     ...empty(),
     ...(preserveAttachments ? { attachments: previous.attachments } : {}),
+    ...(preserveAttachments && previous.pinTokens ? { pinTokens: previous.pinTokens } : {}),
     ...(preserveImages ? { images: previous.images } : {}),
   });
   window.dispatchEvent(
