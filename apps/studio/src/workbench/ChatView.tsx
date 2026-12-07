@@ -146,6 +146,12 @@ function readPlace(box: HTMLElement) {
 /** A row's height until it is measured. */
 const ESTIMATED_ROW = 260;
 
+function chatPart(row: HTMLElement | undefined, part: string) {
+  return [...(row?.querySelectorAll<HTMLElement>('[data-chat-part]') ?? [])].find(
+    (element) => element.dataset.chatPart === part,
+  );
+}
+
 const PLACE_ROW = 'corral:chat-place';
 const FOLLOW_END = 'corral:chat-follow-end';
 /** A row the conversation put in place. */
@@ -197,6 +203,9 @@ const MOVING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 export function ChatView({
   sessionId,
   messageId,
+  messagePart,
+  messageOffset = 0,
+  onMessagePlaced,
   children,
   items,
   composer,
@@ -211,6 +220,9 @@ export function ChatView({
   sessionId: string;
   landOn?: string | null | undefined;
   messageId?: string | undefined;
+  messagePart?: string | undefined;
+  messageOffset?: number | undefined;
+  onMessagePlaced?: (() => void) | undefined;
   children?: ReactNode;
   items: { id: string; content: ReactNode }[];
   /**
@@ -247,7 +259,9 @@ export function ChatView({
   /** The position the last scroll or pointer event saw, to tell moving down from moving up. */
   const seenTop = useRef(0);
   const restoreTop = useRef<number | null>(null);
-  const restoreAnchor = useRef<{ id: string; offset: number } | null>(null);
+  const restoreAnchor = useRef<{ id: string; offset: number; part?: string | undefined } | null>(
+    null,
+  );
   // The row a reader is on, its offset, and the scroll position it was read at.
   const readingAnchor = useRef<ReturnType<typeof readPlace>>(null);
   // A pointer is down on the scrollbar, so the next upward scroll is the person, not layout.
@@ -427,7 +441,11 @@ export function ChatView({
       }
       const anchor = restoreAnchor.current ?? (!follow.current ? readingAnchor.current : null);
       if (anchor && items.some((item) => item.id === anchor.id)) {
-        const row = mounted(anchor.id);
+        const item = mounted(anchor.id);
+        const row =
+          anchor === restoreAnchor.current && restoreAnchor.current.part
+            ? chatPart(item, restoreAnchor.current.part)
+            : item;
         if (row) {
           const shift =
             row.getBoundingClientRect().top - box.getBoundingClientRect().top - anchor.offset;
@@ -435,7 +453,7 @@ export function ChatView({
           // own scroll goes on; a restored or linked row is held until the person moves up.
           if (anchor === restoreAnchor.current || Math.abs(shift) >= 0.5) box.scrollTop += shift;
           restoreTop.current = null;
-        } else
+        } else if (!item)
           rows.scrollToIndex(
             items.findIndex((item) => item.id === anchor.id),
             { align: 'start' },
@@ -567,14 +585,14 @@ export function ChatView({
     followEnd();
   }, [sent]);
   /** A linked row held at `offset` from the top of the view until the person moves. */
-  const place = useRef<(id: string, offset: number) => PlacedRow | null>(() => null);
-  place.current = (id, offset) => {
+  const place = useRef<(id: string, offset: number, part?: string) => PlacedRow | null>(() => null);
+  place.current = (id, offset, part) => {
     if (!items.some((item) => item.id === id)) return null;
     const following = follow.current;
     landPending.current = false;
     // Held rather than followed: focus coming to the row is not the person leaving the end.
     follow.current = false;
-    const anchor = { id, offset };
+    const anchor = { id, offset, part };
     // The hold takes the place of a restored offset still waiting; a row out of the window is
     // brought in by the hold itself.
     restoreAnchor.current = anchor;
@@ -596,9 +614,10 @@ export function ChatView({
       waiting.current = null;
       return;
     }
-    if (waiting.current?.messageId !== messageId) {
+    const key = messagePart ? `${messageId}/${messagePart}` : messageId;
+    if (waiting.current?.messageId !== key) {
       waiting.current?.stop();
-      const wait = { messageId, pressed: false, stop: () => {} };
+      const wait = { messageId: key, pressed: false, stop: () => {} };
       const press = (event: Event) => {
         if (event instanceof KeyboardEvent && event.repeat) return;
         wait.pressed = true;
@@ -612,18 +631,36 @@ export function ChatView({
       };
       waiting.current = wait;
     }
-    if (jumped.current === messageId) return;
-    if (!place.current(messageId, 0)) return;
-    jumped.current = messageId;
+    if (jumped.current === key) return;
+    if (!place.current(messageId, messageOffset, messagePart)) return;
+    jumped.current = key;
     const wait = waiting.current;
-    wait.stop();
     // Going to a message ends there: the focus goes with it (features/session-panel.md 접근성).
     if (wait.pressed) return;
-    const row = [...document.querySelectorAll<HTMLElement>('[data-chat-item]')].find(
-      (element) => element.dataset.chatItem === messageId,
-    );
-    row?.focus({ preventScroll: true });
-  }, [messageId, items, rows]);
+    const focus = () => {
+      const row = [
+        ...(content.current?.querySelectorAll<HTMLElement>('[data-chat-item]') ?? []),
+      ].find((element) => element.dataset.chatItem === messageId);
+      const target = messagePart
+        ? chatPart(row, messagePart)?.querySelector<HTMLElement>('[data-delegation-focus]')
+        : row;
+      if (messagePart && !target) return false;
+      wait.stop();
+      if (messagePart) position.current();
+      target?.focus({ preventScroll: true });
+      onMessagePlaced?.();
+      return true;
+    };
+    if (!focus() && content.current) {
+      const observer = new MutationObserver(focus);
+      observer.observe(content.current, { childList: true, subtree: true });
+      const stop = wait.stop;
+      wait.stop = () => {
+        stop();
+        observer.disconnect();
+      };
+    }
+  }, [messageId, messagePart, messageOffset, onMessagePlaced, items, rows]);
   // followEnd only writes refs.
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs only
   useEffect(() => {

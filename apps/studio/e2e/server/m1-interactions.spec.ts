@@ -1,8 +1,199 @@
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
+import { collaborationCorral } from '@corral/testkit';
+import type { Page } from '@playwright/test';
 import { activityBar, newConversation, openActivity, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true, imageInput: true });
+
+async function api<T>(page: Page, path: string, method = 'GET', body?: unknown): Promise<T> {
+  return page.evaluate(
+    async ({ path, method, body }) => {
+      const { csrfToken } = await (await fetch('/api/v1/session')).json();
+      const response = await fetch(`/api/v1${path}`, {
+        method,
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      if (!response.ok)
+        throw new Error(`Fixture request failed: ${method} ${path} ${response.status}`);
+      return response.json();
+    },
+    { path, method, body },
+  );
+}
+
+test('linked delegation restores the parent and points to the one answer card with private files', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  const source = join(corral.workspace, 'source');
+  execFileSync('git', ['init', '-q', source]);
+  writeFileSync(join(source, 'note.txt'), 'starting files');
+  execFileSync('git', ['-C', source, 'add', 'note.txt']);
+  execFileSync('git', [
+    '-C',
+    source,
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@e',
+    'commit',
+    '-qm',
+    'source',
+  ]);
+  await api(page, '/projects/default/workspace', 'PUT', { path: source });
+  await api(page, '/projects/default/workspace', 'PATCH', { trusted: true });
+  const {
+    session: { sessionId },
+  } = await api<{ session: { sessionId: string } }>(page, '/sessions', 'POST', {
+    projectId: 'default',
+    title: 'Parent work',
+  });
+  await api(page, `/sessions/${sessionId}/worktree`, 'POST', {});
+  for (let index = 0; index < 10; index++) {
+    await api(page, `/sessions/${sessionId}/entries`, 'POST', {
+      intent: 'next',
+      text: `Earlier request ${index}`,
+      state: 'refused',
+    });
+  }
+  const { runId } = corral.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'delegation_round_trip',
+    sessionId,
+    mode: 'mock',
+    definition: collaborationCorral(),
+  });
+  if (!runId) throw new Error('fixture run did not start');
+  await api(page, `/sessions/${sessionId}/entries`, 'POST', {
+    intent: 'next',
+    text: 'Record the delegated work.',
+    state: 'started',
+    runId,
+  });
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+    .toBe('succeeded');
+  await corral.open(`/sessions/${sessionId}`);
+  await requestBox(page).fill('Parent still has a draft');
+  const row = page.locator('[data-chat-part^="delegation:"]').first();
+  const rowOffset = () =>
+    row.evaluate(
+      (element) =>
+        element.getBoundingClientRect().top -
+        (element.closest('[data-testid="chat-timeline"]')?.getBoundingClientRect().top ?? 0),
+    );
+  const create = row.getByRole('button', {
+    name: 'Open a separate sub-session for this delegation',
+  });
+  await create.scrollIntoViewIfNeeded();
+  await create.focus();
+  await expect(create).toBeFocused();
+  const before = await rowOffset();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/sessions\/session_sub_/);
+  const back = page.getByRole('link', { name: 'Back to parent delegation' });
+  await back.click();
+  await expect(requestBox(page)).toHaveValue('Parent still has a draft');
+  await expect(row.locator('[data-delegation-focus]')).toBeFocused();
+  expect(Math.abs((await rowOffset()) - before)).toBeLessThanOrEqual(2);
+
+  const privateText = 'Private contents from /tmp/notes.txt';
+  let delivered = false;
+  corral.fake?.setResponses([
+    fauxAssistantMessage(
+      [
+        fauxToolCall('ask_user', {
+          key: 'details',
+          questions: [{ id: 'details', kind: 'text', prompt: 'Can you attach the evidence?' }],
+        }),
+      ],
+      { stopReason: 'toolUse' },
+    ),
+    (context) => {
+      delivered = context.messages.some(
+        (message) =>
+          message.role === 'toolResult' &&
+          message.content.some((part) => part.type === 'image' && part.mimeType === 'image/png') &&
+          message.content.some((part) => part.type === 'text' && part.text.includes(privateText)),
+      );
+      return fauxAssistantMessage('I received the evidence.');
+    },
+  ]);
+  await row.getByRole('link', { name: /^Open separate sub-session/ }).click();
+  await requestBox(page).fill('Ask me for the evidence.');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const question = page.locator('[data-pending-tray] [data-question]');
+  await expect(question).toHaveCount(1);
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    question.getByRole('button', { name: 'Attach files', exact: true }).click(),
+  ]);
+  await chooser.setFiles([
+    { name: 'evidence.txt', mimeType: 'text/plain', buffer: Buffer.from(privateText) },
+    {
+      name: 'screenshot.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+    },
+  ]);
+  await expect(question.getByRole('button', { name: 'Remove screenshot.png' })).toBeVisible();
+  await page.goBack();
+  await expect(requestBox(page)).toHaveValue('Parent still has a draft');
+  await expect(row.locator('[data-delegation-focus]')).toBeFocused();
+  await expect(question).toHaveCount(0);
+  await row.getByRole('link', { name: /^Needs response in sub-session/ }).click();
+  await expect(question).toHaveCount(1);
+  await expect(question.getByRole('button', { name: 'Remove evidence.txt' })).toBeVisible();
+  await expect(question.getByRole('button', { name: 'Remove screenshot.png' })).toBeVisible();
+  const childRun = corral.server.coordinator.listRuns().find((run) => run.runId !== runId);
+  if (!childRun) throw new Error('fixture child run was not started');
+  await expect(page.locator(`[data-run-response="${childRun.runId}"]`)).toBeFocused();
+  await question.getByRole('button', { name: 'Send answer' }).click();
+  await expect(page.getByTestId('chat-result')).toContainText('I received the evidence.');
+  expect(delivered).toBe(true);
+  const archive = JSON.stringify(await api(page, `/runs/${childRun.runId}/export`));
+  expect(archive).not.toContain('evidence.txt');
+  expect(archive).not.toContain(privateText);
+  expect(archive).not.toContain('iVBORw0');
+});
+
+test('the composer starts the same draft on two models and opens the existing comparison', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  corral.fake?.setResponses([
+    fauxAssistantMessage('First comparison result.'),
+    fauxAssistantMessage('Second comparison result.'),
+  ]);
+  await corral.open('/');
+  await newConversation(page);
+  const prompt = 'Compare the same concise draft.';
+  await requestBox(page).fill(prompt);
+  await page.getByRole('button', { name: 'Compare two models' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Compare two models' });
+  await dialog.getByRole('button', { name: 'Start both runs' }).click();
+  await dialog.getByRole('link', { name: 'Open comparison' }).click();
+  await expect(page).toHaveURL(/\/compare\?a=run_[^&]+&b=run_/);
+  await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByText(prompt, { exact: true })).toHaveCount(1);
+  const ids = new URL(page.url()).searchParams;
+  const models = ['a', 'b'].map(
+    (key) =>
+      corral.server.coordinator.getRunSnapshot(ids.get(key) ?? '')?.definition.roles[0]
+        ?.modelProfile,
+  );
+  expect(new Set(models)).toEqual(new Set(['model-a', 'model-b']));
+});
 
 test('attachments survive settings; the owned plan and question lead to one completed request', async ({
   page,

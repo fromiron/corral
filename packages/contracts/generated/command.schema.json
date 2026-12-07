@@ -196,6 +196,92 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 12000
+                  },
+                  "attachments": {
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "text_attachment"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120,
+                              "pattern": "^[^/\\\\\\p{Cc}]+$"
+                            },
+                            "mime": {
+                              "type": "string",
+                              "enum": [
+                                "text/plain",
+                                "text/markdown",
+                                "application/json",
+                                "text/csv"
+                              ]
+                            },
+                            "bytes": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 65536
+                            },
+                            "sha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "provenance": {
+                              "not": {}
+                            },
+                            "text": {
+                              "type": "string",
+                              "maxLength": 65536,
+                              "pattern": "^[^\\p{Cs}\\0]*$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "name",
+                            "mime",
+                            "bytes",
+                            "sha256",
+                            "text"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "image_attachment"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120,
+                              "pattern": "^[^/\\\\\\p{Cc}]+$"
+                            },
+                            "data": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1398104,
+                              "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "name",
+                            "data"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
                   }
                 },
                 "required": [

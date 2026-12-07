@@ -4,6 +4,7 @@ import { createFauxCore, fauxAssistantMessage, fauxToolCall } from '@earendil-wo
 import { expect, it } from 'vitest';
 import { PiAgentAdapter } from '../src/adapter.ts';
 import { memoryChannelPair } from '../src/channel.ts';
+import { corralToolResultContent } from '../src/tool-result-content.ts';
 import { runWorker } from '../src/worker.ts';
 import { ACCESS_TOKEN, recordingHost } from './harness.ts';
 
@@ -88,4 +89,41 @@ it('core worker supplies image read pixels to its next model request', async () 
   );
   await handle.waitForSettlement();
   expect(seen).toBe(true);
+});
+
+it('formats question attachments as image and source-text blocks for the next model request', () => {
+  const data = 'aW1hZ2U=';
+  const result = corralToolResultContent('ask_user', {
+    status: 'answered',
+    answers: [{ questionId: 'note', attachments: [{ ref: 'attachment' }] }],
+    images: [
+      {
+        kind: 'image_attachment',
+        imageId: 'attachment',
+        name: 'capture.png',
+        mime: 'image/png',
+        bytes: 5,
+        width: 1,
+        height: 1,
+        sha256: 'a'.repeat(64),
+        data,
+      },
+    ],
+    textAttachments: [
+      {
+        kind: 'text_attachment',
+        questionId: 'note',
+        name: 'details.txt',
+        mime: 'text/plain',
+        bytes: 13,
+        sha256: 'a'.repeat(64),
+        text: 'Private notes',
+      },
+    ],
+  });
+  expect(result.content).toContainEqual({ type: 'image', mimeType: 'image/png', data });
+  expect(
+    result.content.some((part) => part.type === 'text' && part.text.includes('Private notes')),
+  ).toBe(true);
+  expect(JSON.stringify(result.details)).not.toContain(data);
 });

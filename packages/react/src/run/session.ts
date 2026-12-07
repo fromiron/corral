@@ -451,17 +451,22 @@ export function createRunSession(
 
     const transmit = async (command: RunCommand, recover = false): Promise<Receipt> => {
       const { commandId, runId } = command;
+      const journal =
+        command.type === 'answer_user' &&
+        command.payload.answers.some((answer) => answer.attachments?.length)
+          ? undefined
+          : recovery;
       set({
         commandError: null,
         pendingCommandIds: [...get().pendingCommandIds, commandId],
         commandTypes: { ...get().commandTypes, [commandId]: command.type },
       });
       try {
-        recovery?.pending(command);
+        journal?.pending(command);
         const receipt =
           (recover ? await transport.getReceipt(runId, commandId) : null) ??
           (await transport.sendCommand(command));
-        recovery?.confirmed(runId, commandId);
+        journal?.confirmed(runId, commandId);
         const unconfirmedCommands = { ...get().unconfirmedCommands };
         delete unconfirmedCommands[commandId];
         set({ unconfirmedCommands });

@@ -221,6 +221,52 @@ it('lets a person skip ahead but marks missing answers and holds Send until they
   expect(sendCommand).not.toHaveBeenCalled();
 });
 
+it('keeps dropped and pasted files on their own questions through review and one receipt', async () => {
+  const { sendCommand } = setup({
+    key: 'files',
+    questions: [
+      { id: 'one', prompt: 'First source?', kind: 'text' },
+      { id: 'two', prompt: 'Second source?', kind: 'text' },
+    ],
+  });
+  const file = (name: string, value: string) =>
+    Object.assign(new File([value], name, { type: 'text/plain' }), {
+      arrayBuffer: async () => new TextEncoder().encode(value).buffer,
+    });
+  fireEvent.drop(form(), { dataTransfer: { files: [file('first.txt', 'first body')] } });
+  expect(await screen.findByRole('button', { name: 'Remove first.txt' })).toBeVisible();
+  await userEvent.click(next());
+  expect(screen.queryByRole('button', { name: 'Remove first.txt' })).not.toBeInTheDocument();
+  fireEvent.paste(screen.getByRole('textbox', { name: 'Your answer' }), {
+    clipboardData: { files: [file('second.txt', 'second body')] },
+  });
+  expect(await screen.findByRole('button', { name: 'Remove second.txt' })).toBeVisible();
+  await userEvent.click(next());
+  expect(within(form()).getByRole('list', { name: 'Review answers' })).toHaveTextContent(
+    /first.txt.*second.txt/,
+  );
+  expect(sendCommand).not.toHaveBeenCalled();
+  await userEvent.click(send());
+  expect(sendCommand).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      type: 'answer_user',
+      expectedControlRevision: 4,
+      payload: expect.objectContaining({
+        answers: [
+          {
+            questionId: 'one',
+            attachments: [expect.objectContaining({ name: 'first.txt', text: 'first body' })],
+          },
+          {
+            questionId: 'two',
+            attachments: [expect.objectContaining({ name: 'second.txt', text: 'second body' })],
+          },
+        ],
+      }),
+    }),
+  );
+});
+
 it('disables every question fieldset and the step controls while the answer is being sent', async () => {
   let settle: (receipt: Receipt) => void = () => {};
   const sendCommand = vi.fn(

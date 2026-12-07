@@ -2979,6 +2979,12 @@ export class WorkspacesApi {
   openSubSession(parentId: string, request: SubSessionRequest): Promise<{ sessionId: string }> {
     return this.send(`/sessions/${encodeURIComponent(parentId)}/sub-sessions`, 'POST', request);
   }
+  compareLaunch(
+    parentId: string,
+    request: import('@corral/contracts').CompareLaunchRequest,
+  ): Promise<import('@corral/contracts').CompareLaunchResult> {
+    return this.send(`/sessions/${encodeURIComponent(parentId)}/compare-launch`, 'POST', request);
+  }
   parentMerge(sessionId: string): Promise<ParentMerge> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/parent-merge`);
   }

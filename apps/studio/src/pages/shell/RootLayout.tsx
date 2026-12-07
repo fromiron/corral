@@ -109,6 +109,28 @@ function RootFrame() {
   const location = useRouterState({ select: (s) => s.location });
   // Run/Inbox/desktop notifications live for the frame, including settings and narrow dialogs.
   const sidebar = useCorralSidebar();
+  const delegationLinks = useMemo(() => {
+    const waiting = new Map(
+      sidebar.runs.flatMap((run) =>
+        run.status === 'awaiting_user' && run.sessionId
+          ? [[run.sessionId, run.runId] as const]
+          : [],
+      ),
+    );
+    return sidebar.sessions.flatMap(({ sessionId, parentSessionId, title, delegationOrigin }) =>
+      parentSessionId && delegationOrigin
+        ? [
+            {
+              sessionId,
+              parentSessionId,
+              title,
+              delegationOrigin,
+              responseRunId: waiting.get(sessionId) ?? null,
+            },
+          ]
+        : [],
+    );
+  }, [sidebar.sessions, sidebar.runs]);
   const data = useRouterState({ select: (s) => s.matches.at(-1)?.loaderData }) as
     | {
         project?: ProjectSummary;
@@ -427,7 +449,9 @@ function RootFrame() {
                   </Banner>
                 ) : null}
                 <div className="app-outlet">
-                  <Outlet />
+                  <DelegationNavigation.Provider value={delegationLinks}>
+                    <Outlet />
+                  </DelegationNavigation.Provider>
                   {!overlay ? <SettingsLeavePrompt /> : null}
                 </div>
               </div>
@@ -519,3 +543,5 @@ export function SessionMissingView() {
     </main>
   );
 }
+
+import { DelegationNavigation } from '../../workbench/DelegationLines.tsx';

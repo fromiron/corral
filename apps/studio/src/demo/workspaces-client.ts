@@ -65,6 +65,7 @@ export function createDemoWorkspaces(
     pullRequestDraft: noGit,
     openPullRequest: noGit,
     openSubSession: noGit,
+    compareLaunch: noGit,
     parentMerge: noGit,
     commandReport: noCheckpoints,
     commandOutput: noCheckpoints,

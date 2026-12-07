@@ -4,7 +4,9 @@ import {
   type RunSummary,
   type WorkSession,
 } from '@corral/core';
-import { cn, fontWeights, useSize } from '@corral/react/components';
+import { Button, cn, fontWeights, useSize } from '@corral/react/components';
+import { ArrowLeft } from '@corral/react/icons';
+import { Link } from '@tanstack/react-router';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useBinding } from '../../pages/FilesViews.tsx';
@@ -12,6 +14,8 @@ import { sessionRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { AdviceArrival } from '../adviceArrival.ts';
 import { ChatView, placeChatRow } from '../ChatView.tsx';
+import { DelegationConversation } from '../DelegationLines.tsx';
+import { forgetDelegationReturn, readDelegationReturn } from '../delegationReturn.ts';
 import type { FileReference } from '../FilePanel.tsx';
 import { MeetingHandoffLinks } from '../MeetingHandoff.tsx';
 import type { SeenMemory } from '../panel/memory.ts';
@@ -64,6 +68,7 @@ export function WorkTab({
   runs,
   active,
   liveRunId,
+  canOpenDelegation = false,
   conversationInoperable = false,
   onChange,
   sessionReads = NO_READS,
@@ -83,6 +88,7 @@ export function WorkTab({
   active: RunSummary | null;
   /** The run the conversation presents while it goes: the conversation follows it. */
   liveRunId: string | null;
+  canOpenDelegation?: boolean;
   /** The panel is maximized or a drawer: the conversation takes no input (session-panel.md). */
   conversationInoperable?: boolean;
   onChange: () => void;
@@ -101,11 +107,19 @@ export function WorkTab({
   onRunStarted?: (runId: string) => void;
 }) {
   const t = useTranslations('Sessions');
+  const turn = useTranslations('Turn');
   const { runFor, sessionFor, retainRun, workspaces, workspaceId } = useServices();
   const { binding } = useBinding(session.projectId);
   const liveSession = liveRunId ? runFor(liveRunId) : sessionFor(session.sessionId);
   const currentSearch = sessionRoute.useSearch();
   const linkedMessage = currentSearch.message;
+  const [departure] = useState(() => readDelegationReturn(session.sessionId));
+  const returning =
+    currentSearch.delegationRun && currentSearch.delegationTask
+      ? { runId: currentSearch.delegationRun, taskId: currentSearch.delegationTask }
+      : departure;
+  const origin = session.delegationOrigin;
+  const parentId = session.parentSessionId;
   useEffect(() => {
     if (!liveRunId) return;
     const release = retainRun(liveRunId);
@@ -166,7 +180,9 @@ export function WorkTab({
     return { record, ...held };
   };
   // A carried request drawn as nothing is reached through the message it came from.
-  const messageId = (linkedMessage && placement.emptyFor.get(linkedMessage)) ?? linkedMessage;
+  const messageId = returning
+    ? rowOf(returning.runId)
+    : ((linkedMessage && placement.emptyFor.get(linkedMessage)) ?? linkedMessage);
   // A person who came to read an advice: its run's row is brought into the window, unmarked, and
   // opens the advice itself (RunMessage). A run with no row here lets the arrival go once the
   // session's runs are listed (one started elsewhere joins as its own row).
@@ -200,122 +216,162 @@ export function WorkTab({
             rowOf={rowOf}
           />
         ) : null}
-        <ChatView
-          centerEmpty
-          key={session.sessionId}
-          sessionId={session.sessionId}
-          messageId={messageId}
-          landOn={landing ?? null}
-          sent={sent}
-          header={
-            <MeetingHandoffLinks
-              key={`handoffs:${session.sessionId}`}
-              sessionId={session.sessionId}
-            />
-          }
-          items={[
-            ...session.entries.filter(inConversation).map((entry) => ({
-              id: entry.entryId,
-              content: (
-                <EntryCard
-                  sessionId={session.sessionId}
-                  entry={entry}
-                  runs={runs}
-                  artifactMetadataVersion={artifactMetadataVersion}
-                  onPanel={onPanel}
-                  {...(entry.intent === 'steer' ? steerProps(entry) : {})}
-                  carried={placement.carriedOf.get(entry.entryId)}
-                  carriedHere={placement.carriesActions.has(entry.entryId)}
-                  runOnly={placement.runOnly.has(entry.entryId)}
-                  sourceShown={placement.sourced.has(entry.entryId)}
-                  resendDropped={placement.resendDropped.get(entry.entryId)}
-                  runsListed={runsListed}
-                  arriving={Boolean(entry.runId && arriving.has(entry.runId))}
-                  superseded={placement.superseded.has(entry.entryId)}
-                />
-              ),
-            })),
-            ...loose.map((run) => ({
-              id: run.runId,
-              content: (
-                <RunCard
-                  run={run}
-                  number={runs.findIndex((item) => item.runId === run.runId) + 1}
-                  latest={runs.at(-1)?.runId === run.runId}
-                  artifactMetadataVersion={artifactMetadataVersion}
-                  onPanel={onPanel}
-                />
-              ),
-            })),
-          ]}
-          tray={
-            <PendingTray
-              sessionId={session.sessionId}
-              runs={runs}
-              entries={session.entries}
-              // A decision's subject opens as a document over the run record, as on the run page.
-              onOpenArtifact={(run, artifact) =>
-                onPanel('run', { run, view: 'run', artifact, result: undefined })
-              }
-            />
-          }
-          composer={
-            <Composer
-              key={session.sessionId}
-              conversationInoperable={conversationInoperable}
-              session={session}
-              team={team}
-              corrals={corrals}
-              runs={runs}
-              active={active}
-              onViewRun={(run, execution) =>
-                onPanel('run', { run, ...(execution ? { execution } : {}) })
-              }
-              revealRun={(run) => {
-                if (!onPlace) return false;
-                // The conversation's own place for it: the request that started it, else the run.
-                const item = run
-                  ? (session.entries.find((entry) => entry.runId === run)?.entryId ??
-                    loose.find((summary) => summary.runId === run)?.runId)
-                  : undefined;
-                if (run && !item) return false;
-                onPlace(item);
-                return true;
-              }}
-              queued={queued}
-              onChange={onChange}
-              onSent={() => setSent((count) => count + 1)}
-              onRunStarted={onRunStarted}
-              reference={reference}
-              onReferenceUsed={onReferenceUsed}
-              home={home}
-              folder={folder}
-              {...(folderAction
-                ? { onFolderAction: () => onPanel('changes') }
-                : folderAccess === 'unknown' && home && workspaces && binding === null
-                  ? { onWorkFolder: () => onPanel('changes') }
-                  : {})}
-            />
-          }
-        >
-          <section aria-label={t('heading')}>
-            {home ? (
-              // The kit home composition: a centered title right above the composer.
-              <div className="flex flex-col items-center gap-2 text-center">
-                <h2
-                  className={cn(size.type.display, 'm-0 text-foreground')}
-                  style={{ fontVariationSettings: fontWeights.bold }}
-                >
-                  {td('homeTitle')}
-                </h2>
-                {/* The purpose given when the session was made, not an explanation. */}
-                {session.objective ? (
-                  <p className="m-0 max-w-md text-ui text-muted-foreground">{session.objective}</p>
+        <DelegationConversation.Provider value={{ canOpen: canOpenDelegation, focus: returning }}>
+          <ChatView
+            centerEmpty
+            key={session.sessionId}
+            sessionId={session.sessionId}
+            messageId={messageId}
+            messagePart={returning ? `delegation:${returning.taskId}` : undefined}
+            messageOffset={
+              returning &&
+              departure?.runId === returning.runId &&
+              departure.taskId === returning.taskId
+                ? departure.offset
+                : 0
+            }
+            onMessagePlaced={
+              returning
+                ? () => forgetDelegationReturn(session.sessionId, returning.runId, returning.taskId)
+                : undefined
+            }
+            landOn={landing ?? null}
+            sent={sent}
+            header={
+              <>
+                {origin && parentId ? (
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    className="self-start"
+                    render={
+                      <Link
+                        to="/sessions/$sessionId"
+                        params={{ sessionId: parentId }}
+                        search={{
+                          compose: true,
+                          delegationRun: origin.sourceRunId,
+                          delegationTask: origin.sourceTaskId,
+                        }}
+                      />
+                    }
+                  >
+                    <ArrowLeft />
+                    {turn('returnToDelegation')}
+                  </Button>
                 ) : null}
-              </div>
-            ) : null}
-          </section>
-        </ChatView>
+                <MeetingHandoffLinks
+                  key={`handoffs:${session.sessionId}`}
+                  sessionId={session.sessionId}
+                />
+              </>
+            }
+            items={[
+              ...session.entries.filter(inConversation).map((entry) => ({
+                id: entry.entryId,
+                content: (
+                  <EntryCard
+                    sessionId={session.sessionId}
+                    entry={entry}
+                    runs={runs}
+                    artifactMetadataVersion={artifactMetadataVersion}
+                    onPanel={onPanel}
+                    {...(entry.intent === 'steer' ? steerProps(entry) : {})}
+                    carried={placement.carriedOf.get(entry.entryId)}
+                    carriedHere={placement.carriesActions.has(entry.entryId)}
+                    runOnly={placement.runOnly.has(entry.entryId)}
+                    sourceShown={placement.sourced.has(entry.entryId)}
+                    resendDropped={placement.resendDropped.get(entry.entryId)}
+                    runsListed={runsListed}
+                    arriving={Boolean(entry.runId && arriving.has(entry.runId))}
+                    superseded={placement.superseded.has(entry.entryId)}
+                  />
+                ),
+              })),
+              ...loose.map((run) => ({
+                id: run.runId,
+                content: (
+                  <RunCard
+                    run={run}
+                    number={runs.findIndex((item) => item.runId === run.runId) + 1}
+                    latest={runs.at(-1)?.runId === run.runId}
+                    artifactMetadataVersion={artifactMetadataVersion}
+                    onPanel={onPanel}
+                  />
+                ),
+              })),
+            ]}
+            tray={
+              <PendingTray
+                sessionId={session.sessionId}
+                runs={runs}
+                entries={session.entries}
+                // A decision's subject opens as a document over the run record, as on the run page.
+                onOpenArtifact={(run, artifact) =>
+                  onPanel('run', { run, view: 'run', artifact, result: undefined })
+                }
+              />
+            }
+            composer={
+              <Composer
+                key={session.sessionId}
+                conversationInoperable={conversationInoperable}
+                session={session}
+                team={team}
+                corrals={corrals}
+                runs={runs}
+                active={active}
+                onViewRun={(run, execution) =>
+                  onPanel('run', { run, ...(execution ? { execution } : {}) })
+                }
+                revealRun={(run) => {
+                  if (!onPlace) return false;
+                  // The conversation's own place for it: the request that started it, else the run.
+                  const item = run
+                    ? (session.entries.find((entry) => entry.runId === run)?.entryId ??
+                      loose.find((summary) => summary.runId === run)?.runId)
+                    : undefined;
+                  if (run && !item) return false;
+                  onPlace(item);
+                  return true;
+                }}
+                queued={queued}
+                onChange={onChange}
+                onSent={() => setSent((count) => count + 1)}
+                onRunStarted={onRunStarted}
+                reference={reference}
+                onReferenceUsed={onReferenceUsed}
+                home={home}
+                folder={folder}
+                {...(folderAction
+                  ? { onFolderAction: () => onPanel('changes') }
+                  : folderAccess === 'unknown' && home && workspaces && binding === null
+                    ? { onWorkFolder: () => onPanel('changes') }
+                    : {})}
+              />
+            }
+          >
+            <section aria-label={t('heading')}>
+              {home ? (
+                // The kit home composition: a centered title right above the composer.
+                <div className="flex flex-col items-center gap-2 text-center">
+                  <h2
+                    className={cn(size.type.display, 'm-0 text-foreground')}
+                    style={{ fontVariationSettings: fontWeights.bold }}
+                  >
+                    {td('homeTitle')}
+                  </h2>
+                  {/* The purpose given when the session was made, not an explanation. */}
+                  {session.objective ? (
+                    <p className="m-0 max-w-md text-ui text-muted-foreground">
+                      {session.objective}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          </ChatView>
+        </DelegationConversation.Provider>
       </AdviceArrival.Provider>
     </RunChecks.Provider>
   );

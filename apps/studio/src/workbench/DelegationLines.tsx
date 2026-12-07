@@ -1,12 +1,30 @@
-import type { RunProjection } from '@corral/core';
+import type { DelegationOrigin, SubSessionRequest } from '@corral/contracts';
+import type { RunProjection, WorkSession } from '@corral/core';
 import { executionViewPresence, runDelegations } from '@corral/react';
-import { cn, focusRing, fontWeights, Tooltip } from '@corral/react/components';
-import { Link } from '@tanstack/react-router';
+import { Button, cn, focusRing, fontWeights, Tooltip } from '@corral/react/components';
+import { ArrowUpRight, GitBranch } from '@corral/react/icons';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { createContext, type MouseEvent, useContext, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { projectsChanged } from '../projects.ts';
+import { useServices } from '../services.tsx';
+import { newCommandId } from '../sessionActions.ts';
+import { captureDelegationReturn, rememberDelegationReturn } from './delegationReturn.ts';
 import { PresenceMark } from './PresenceMark.tsx';
 
 const SHOWN = 5;
 const LINE = 'flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-sm text-caption';
+
+export type LinkedDelegation = Pick<WorkSession, 'sessionId' | 'title' | 'parentSessionId'> & {
+  delegationOrigin: DelegationOrigin;
+  responseRunId: string | null;
+};
+
+export const DelegationNavigation = createContext<readonly LinkedDelegation[]>([]);
+export const DelegationConversation = createContext<{
+  canOpen: boolean;
+  focus?: { runId: string; taskId: string } | undefined;
+}>({ canOpen: false });
 
 export function DelegationLines({
   projection,
@@ -21,10 +39,19 @@ export function DelegationLines({
 }) {
   const t = useTranslations('Turn');
   const tp = useTranslations('Presence');
+  const linked = useContext(DelegationNavigation).filter(
+    (child) => child.parentSessionId === sessionId && child.delegationOrigin.sourceRunId === runId,
+  );
+  const { canOpen, focus } = useContext(DelegationConversation);
   const delegations = runDelegations(projection);
   if (!delegations.length) return null;
   const leadTask = projection.executions[projection.executionOrder[0] ?? '']?.taskId;
-  const shown = delegations.slice(0, SHOWN);
+  const shown = delegations.filter(
+    (delegation, index) =>
+      index < SHOWN ||
+      (focus?.runId === runId && focus.taskId === delegation.taskId) ||
+      linked.some((child) => child.delegationOrigin.sourceTaskId === delegation.taskId),
+  );
   const rest = delegations.length - shown.length;
   return (
     <ul className="flex min-w-0 flex-col">
@@ -47,11 +74,31 @@ export function DelegationLines({
         ]
           .filter(Boolean)
           .join(' · ');
+        const children = linked.filter(
+          (child) => child.delegationOrigin.sourceTaskId === delegation.taskId,
+        );
+        const remember = (event: MouseEvent<HTMLAnchorElement>) => {
+          if (
+            event.button === 0 &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey
+          )
+            rememberDelegationReturn(
+              sessionId,
+              captureDelegationReturn(runId, delegation.taskId, event.currentTarget),
+            );
+        };
         return (
           <li
             key={delegation.taskId}
             data-chat-part={`delegation:${delegation.taskId}`}
-            className="flex min-w-0"
+            className={cn(
+              'flex min-w-0 items-center gap-x-2',
+              (canOpen || children.length > 0) && 'min-h-(--control-height-compact)',
+              children.length > 1 && 'flex-wrap',
+            )}
           >
             <Tooltip content={state} side="right">
               <Link
@@ -65,6 +112,7 @@ export function DelegationLines({
                 }}
                 aria-label={name}
                 className={cn(LINE, 'group', focusRing)}
+                data-delegation-focus
               >
                 <PresenceMark presence={presence} named={false} />
                 <span
@@ -84,6 +132,58 @@ export function DelegationLines({
                 ) : null}
               </Link>
             </Tooltip>
+            {children.map((child) => (
+              <span key={child.sessionId} className="inline-flex shrink-0 items-center gap-2">
+                <Link
+                  to="/sessions/$sessionId"
+                  params={{ sessionId: child.sessionId }}
+                  search={{ compose: true }}
+                  onClick={remember}
+                  aria-label={t('delegatedSessionNamed', { title: child.title })}
+                  className={cn(LINE, 'text-muted-foreground hover:text-foreground', focusRing)}
+                >
+                  {children.length > 1 ? (
+                    <span className="max-w-24 truncate">{child.title}</span>
+                  ) : (
+                    t('delegatedSession')
+                  )}
+                  <ArrowUpRight aria-hidden="true" className="size-3" />
+                </Link>
+                {child.responseRunId ? (
+                  <Link
+                    to="/sessions/$sessionId"
+                    params={{ sessionId: child.sessionId }}
+                    search={{ panel: 'run', run: child.responseRunId, respond: true }}
+                    onClick={remember}
+                    aria-label={t('delegatedNeedsResponseNamed', { title: child.title })}
+                    className={cn(
+                      LINE,
+                      'text-warning underline-offset-2 hover:underline',
+                      focusRing,
+                    )}
+                  >
+                    {t('delegatedNeedsResponse')}
+                  </Link>
+                ) : null}
+              </span>
+            ))}
+            {canOpen &&
+            execution &&
+            !children.some(
+              (child) => child.delegationOrigin.sourceAttemptNo === execution.attemptNo,
+            ) ? (
+              <OpenDelegatedSession
+                key={execution.executionId}
+                sessionId={sessionId}
+                title={delegation.label || receiver}
+                origin={{
+                  sourceRunId: runId,
+                  sourceExecutionId: execution.executionId,
+                  sourceTaskId: delegation.taskId,
+                  sourceAttemptNo: execution.attemptNo,
+                }}
+              />
+            ) : null}
           </li>
         );
       })}
@@ -101,5 +201,72 @@ export function DelegationLines({
         </li>
       ) : null}
     </ul>
+  );
+}
+
+function OpenDelegatedSession({
+  sessionId,
+  title,
+  origin,
+}: {
+  sessionId: string;
+  title: string;
+  origin: DelegationOrigin;
+}) {
+  const t = useTranslations('Turn');
+  const { workspaces } = useServices();
+  const navigate = useNavigate();
+  const pending = useRef<SubSessionRequest | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  if (!workspaces?.openSubSession) return null;
+  const open = async (button: HTMLButtonElement) => {
+    if (busy) return;
+    const departure = captureDelegationReturn(origin.sourceRunId, origin.sourceTaskId, button);
+    const request = pending.current ?? {
+      commandId: newCommandId(),
+      title,
+      delegationOrigin: origin,
+    };
+    pending.current = request;
+    setBusy(true);
+    setError(false);
+    try {
+      const child = await workspaces.openSubSession(sessionId, request);
+      pending.current = null;
+      projectsChanged();
+      if (!button.isConnected) return;
+      rememberDelegationReturn(sessionId, departure);
+      await navigate({
+        to: '/sessions/$sessionId',
+        params: { sessionId: child.sessionId },
+        search: { compose: true },
+      });
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Tooltip content={t('openDelegatedSession')}>
+        <Button
+          type="button"
+          size="icon-compact"
+          variant="ghost"
+          disabled={busy}
+          aria-label={t('openDelegatedSession')}
+          onClick={(event) => void open(event.currentTarget)}
+        >
+          <GitBranch />
+        </Button>
+      </Tooltip>
+      {error ? (
+        <span role="alert" className="ml-1 min-w-0 text-destructive">
+          {t('openDelegatedFailed')}
+        </span>
+      ) : null}
+    </>
   );
 }

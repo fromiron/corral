@@ -1,33 +1,9 @@
-import { IMAGE_MAX_BYTES, IMAGE_MAX_COUNT, type ImageAttachment } from '@corral/contracts';
+import { IMAGE_MAX_COUNT, type ImageAttachment } from '@corral/contracts';
+import { BROWSER_IMAGE_TYPES, normalizeBrowserImage } from '@corral/react';
 import { Button } from '@corral/react/components';
 import { type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
-
-async function normalizedImage(file: File): Promise<Blob> {
-  if (
-    !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) ||
-    file.size > 10 * 1024 * 1024
-  )
-    throw new Error('image source limit');
-  const image = await createImageBitmap(file);
-  try {
-    if (!image.width || !image.height || image.width * image.height > 16_777_216)
-      throw new Error('image pixel limit');
-    const ratio = Math.min(1, 2048 / image.width, 2048 / image.height);
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.width * ratio));
-    canvas.height = Math.max(1, Math.round(image.height * ratio));
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('image conversion unavailable');
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-    if (!blob || blob.size > IMAGE_MAX_BYTES) throw new Error('normalized image limit');
-    return blob;
-  } finally {
-    image.close();
-  }
-}
 
 export function ImageAttachmentList({
   sessionId,
@@ -104,7 +80,7 @@ export function ImageAttachmentPicker({
     const images = [...value];
     try {
       for (const file of files) {
-        const blob = await normalizedImage(file);
+        const blob = await normalizeBrowserImage(file);
         if (controller.signal.aborted) return;
         const image = await workspaces.uploadImage(sessionId, file.name, blob, controller.signal);
         if (controller.signal.aborted) return;
@@ -127,7 +103,7 @@ export function ImageAttachmentPicker({
         id={id}
         type="file"
         multiple
-        accept="image/png,image/jpeg,image/webp,image/gif"
+        accept={BROWSER_IMAGE_TYPES.join(',')}
         aria-label={t('attachImages')}
         className="sr-only"
         disabled={disabled || !enabled || busy}

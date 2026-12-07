@@ -195,12 +195,19 @@ export function PendingTray({
   // A request to respond for this conversation (a link, the run record's Respond): into view and
   // focused once it shows and the conversation's view is in front; used once, then cleared.
   const reveal = useStore(tray, (state) => state.reveal);
+  const hasRevealTarget = reveal?.runId
+    ? entries.some((entry) => entry.runId === reveal.runId && entry.count > 0)
+    : total > 0;
   useEffect(() => {
-    if (!reveal || reveal.sessionId !== sessionId || !total) return;
+    if (!reveal || reveal.sessionId !== sessionId || !hasRevealTarget) return;
     let frame = 0;
     let tries = 0;
     const attempt = () => {
-      const element = root.current;
+      const element = reveal.runId
+        ? [...(root.current?.querySelectorAll<HTMLElement>('[data-run-response]') ?? [])].find(
+            (area) => area.dataset.runResponse === reveal.runId,
+          )
+        : root.current;
       if (!element || performance.now() - reveal.at > REVEAL_WINDOW_MS) return;
       if (typeof element.checkVisibility === 'function' && !element.checkVisibility()) {
         if (tries++ < 20) frame = requestAnimationFrame(attempt);
@@ -212,7 +219,7 @@ export function PendingTray({
     };
     attempt();
     return () => cancelAnimationFrame(frame);
-  }, [reveal, total, tray, sessionId]);
+  }, [reveal, hasRevealTarget, tray, sessionId]);
 
   if (!shown) return null;
   return (

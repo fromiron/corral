@@ -20,7 +20,7 @@ import {
   teamTemplate,
   waitForProjection,
 } from '@corral/core';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { collaborationCorral, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
@@ -81,19 +81,142 @@ async function setup(agents: ConstructorParameters<typeof ScriptedAgentAdapter>[
   const created = await repository.createSession({ projectId: 'default', title: 'Login work' });
   assert(created.ok);
   const parent = created.session.sessionId;
-  const open = (sessionId: string, body: { commandId: string; title: string }) =>
-    call(`${server.url}/api/v1/sessions/${sessionId}/sub-sessions`, {
+  const post = (path: string, body: unknown) =>
+    call(`${server.url}/api/v1${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
+  const open = (sessionId: string, body: unknown) =>
+    post(`/sessions/${sessionId}/sub-sessions`, body);
   const parentMerge = (sessionId: string) =>
     call(`${server.url}/api/v1/sessions/${sessionId}/parent-merge`);
   // The copies root holds one folder per binding; the fixture binds exactly one.
   const copy = (sessionId: string) =>
     join(root, 'copies', readdirSync(join(root, 'copies'))[0] ?? '', sessionId);
-  return { root, original, server, repository, workspaces, parent, open, parentMerge, copy, call };
+  return {
+    root,
+    original,
+    server,
+    repository,
+    workspaces,
+    parent,
+    open,
+    parentMerge,
+    copy,
+    call,
+    post,
+  };
 }
+
+it('only links a delegated attempt owned by the parent and reads its exact origin back', async () => {
+  const s = await setup();
+  await s.workspaces.createWorktree(s.parent);
+  const transport = new InProcessTransport(s.server.coordinator);
+  const { runId } = s.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'delegated_run',
+    sessionId: s.parent,
+    mode: 'mock',
+    definition: collaborationCorral(),
+  });
+  assert(runId);
+  const projection = await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+  const execution = Object.values(projection.executions).find(
+    (e) => e.parentExecutionId && e.nodeId === 'helper',
+  );
+  assert(execution);
+  const delegationOrigin = {
+    sourceRunId: runId,
+    sourceExecutionId: execution.executionId,
+    sourceTaskId: execution.taskId,
+    sourceAttemptNo: execution.attemptNo,
+  };
+  const input = { commandId: 'open_delegation', title: 'Delegated work', delegationOrigin };
+  const stale = await s.open(s.parent, {
+    ...input,
+    delegationOrigin: { ...delegationOrigin, sourceAttemptNo: 2 },
+  });
+  expect(stale.status).toBe(409);
+  const opened = await s.open(s.parent, input);
+  expect(opened.status).toBe(201);
+  const { sessionId } = await opened.json();
+  expect(await s.repository.getSession(sessionId)).toMatchObject({
+    parentSessionId: s.parent,
+    delegationOrigin,
+    entries: [],
+  });
+  expect(await (await s.open(s.parent, input)).json()).toEqual({ sessionId });
+  expect(await (await s.open(s.parent, { ...input, commandId: 'other_open' })).json()).toEqual({
+    sessionId,
+  });
+});
+
+it('starts two different model runs with one exact prompt, independent copies and stable receipt IDs', async () => {
+  const s = await setup();
+  await s.workspaces.createWorktree(s.parent);
+  await s.workspaces.configure('default', {
+    setupCommand: 'echo ready > ready.txt',
+    setupRevision: 0,
+  });
+  writeFileSync(join(s.copy(s.parent), 'uncommitted.txt'), 'parent snapshot\n');
+  const path = `/sessions/${s.parent}/compare-launch`;
+  const input = {
+    commandId: 'compare_prompt',
+    prompt: 'Compare the login behavior.\nUse the reports.',
+    modelProfiles: ['model-a', 'model-b'],
+    mode: 'mock',
+    permissionMode: 'ask',
+  };
+  const opened = await s.post(path, input);
+  expect(opened.status).toBe(201);
+  const { sides } = await opened.json();
+  expect(sides).toHaveLength(2);
+  expect(sides[0].runId).not.toBe(sides[1].runId);
+  expect(sides[0].sessionId).not.toBe(sides[1].sessionId);
+  for (const [index, { sessionId, runId }] of sides.entries()) {
+    const snapshot = s.server.coordinator.getRunSnapshot(runId);
+    expect(snapshot?.definition.input.brief).toBe(input.prompt);
+    expect(snapshot?.permissionMode).toBe('ask');
+    expect(new Set(snapshot?.definition.roles.map((role) => role.modelProfile))).toEqual(
+      new Set([input.modelProfiles[index]]),
+    );
+    const session = await s.repository.getSession(sessionId);
+    expect(session).toMatchObject({
+      parentSessionId: s.parent,
+      comparisonOrigin: { commandId: input.commandId, modelProfile: input.modelProfiles[index] },
+    });
+    expect(session?.entries[0]).toMatchObject({ runId, text: input.prompt });
+    expect(readFileSync(join(s.copy(sessionId), 'uncommitted.txt'), 'utf8')).toBe(
+      'parent snapshot\n',
+    );
+    expect(readFileSync(join(s.copy(sessionId), 'ready.txt'), 'utf8')).toBe('ready\n');
+  }
+  expect((await (await s.post(path, input)).json()).sides).toEqual(sides);
+  expect((await s.post(path, { ...input, prompt: 'Different request' })).status).toBe(409);
+});
+
+it('branches from committed files without a parent Paddock and refuses both starts if setup fails', async () => {
+  const s = await setup();
+  writeFileSync(join(s.original, 'a.txt'), 'the original folder has uncommitted changes\n');
+  await s.workspaces.configure('default', { setupCommand: 'exit 7', setupRevision: 0 });
+  const response = await s.post(`/sessions/${s.parent}/compare-launch`, {
+    commandId: 'compare_setup_refused',
+    prompt: 'Read committed files.',
+    modelProfiles: ['model-a', 'model-b'],
+    mode: 'mock',
+  });
+  expect(response.status).toBe(201);
+  const { sides } = await response.json();
+  expect(sides).toHaveLength(2);
+  for (const side of sides) {
+    expect(side).toMatchObject({ runId: null, error: { code: 'CAPABILITY_DENIED' } });
+    expect(readFileSync(join(s.copy(side.sessionId), 'a.txt'), 'utf8')).toBe('a.txt\n');
+    expect((await s.repository.getSession(side.sessionId))?.parentSessionId).toBe(s.parent);
+  }
+  expect(s.server.coordinator.listRuns()).toEqual([]);
+  expect(await s.workspaces.worktree(s.parent)).toBeNull();
+});
 
 it('starts from the parent HEAD and its uncommitted files, leaving the parent as it was', async () => {
   const s = await setup();

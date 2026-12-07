@@ -49,6 +49,30 @@ it('reads each session parent back, null for a main session', async () => {
   }
 });
 
+it('reads a delegation origin across reloads and preserves it on session edits', async () => {
+  const f = await family();
+  const origin = {
+    sourceRunId: 'run_a',
+    sourceExecutionId: 'exec_b',
+    sourceTaskId: 'task_b',
+    sourceAttemptNo: 2,
+  };
+  try {
+    f.db
+      .prepare('UPDATE work_sessions SET delegation_origin_json=? WHERE id=?')
+      .run(JSON.stringify(origin), f.b);
+    expect((await f.repository.getSession(f.a))?.delegationOrigin).toBeNull();
+    expect((await f.repository.getSession(f.b))?.delegationOrigin).toEqual(origin);
+    await f.repository.updateSession(f.b, { expectedRevision: 1, title: 'Renamed' });
+    expect(
+      (await f.repository.listSessions('default')).find((s) => s.sessionId === f.b)
+        ?.delegationOrigin,
+    ).toEqual(origin);
+  } finally {
+    f.db.close();
+  }
+});
+
 it('deleting the middle session leaves its sub-session at the top and drops its command', async () => {
   const f = await family();
   try {

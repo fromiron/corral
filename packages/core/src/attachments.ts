@@ -1,4 +1,12 @@
-import { TextAttachment, type TextAttachmentProvenance, TextAttachments } from '@corral/contracts';
+import {
+  type IdFactory,
+  ImageInput,
+  TextAttachment,
+  type TextAttachmentProvenance,
+  TextAttachments,
+  type UserAnswerRecords,
+  type UserAnswers,
+} from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { canonicalJson } from './canonical-json.ts';
@@ -78,5 +86,55 @@ export function namedTextAttachment(item: TextAttachment) {
     mime: item.mime,
     bytes: item.bytes,
     sha256: item.sha256,
+  };
+}
+
+export type NormalizeAnswerImage = (
+  data: string,
+) => Omit<ImageInput, 'kind' | 'imageId' | 'name' | 'mime'>;
+
+export function prepareUserAnswer(
+  answers: UserAnswers,
+  ids: IdFactory,
+  normalize?: NormalizeAnswerImage,
+) {
+  const files = new Map<string, ImageInput | TextAttachment>();
+  const images: ImageInput[] = [];
+  const textAttachments: (TextAttachment & { questionId: string })[] = [];
+  const records: UserAnswerRecords = answers.map(({ attachments, ...answer }) => {
+    if (!attachments?.length) return answer;
+    return {
+      ...answer,
+      attachments: attachments.map((file) => {
+        const ref = ids.next('artifact_version');
+        if (file.kind === 'text_attachment') {
+          if (!validTextAttachments([file])) throw new Error('invalid text attachment');
+          files.set(ref, file);
+          textAttachments.push({ ...file, questionId: answer.questionId });
+          return { ref, kind: file.kind, name: file.name, sha256: file.sha256 };
+        }
+        if (!normalize) throw new Error('image input is unavailable');
+        const image = ImageInput.parse({
+          ...normalize(file.data),
+          kind: file.kind,
+          imageId: ref,
+          name: file.name,
+          mime: 'image/png',
+        });
+        files.set(ref, image);
+        images.push(image);
+        return { ref, kind: image.kind, name: image.name, sha256: image.sha256 };
+      }),
+    };
+  });
+  const record = { status: 'answered' as const, answers: records };
+  return {
+    files,
+    record,
+    result: {
+      ...record,
+      ...(images.length ? { images } : {}),
+      ...(textAttachments.length ? { textAttachments } : {}),
+    },
   };
 }

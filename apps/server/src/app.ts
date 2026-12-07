@@ -13,6 +13,8 @@ import {
   CaptureCheckpoint,
   type Clock,
   CommandError,
+  CompareLaunchRequest,
+  type CompareLaunchSide,
   ContentHash,
   ContentSearch,
   ConversationSource,
@@ -138,7 +140,7 @@ import { SkillQualityService } from './harness/skill-quality.ts';
 import { registerSkillQualityRoutes } from './harness/skill-quality-routes.ts';
 import { registerHarnessDiff } from './harness-diff/routes.ts';
 import { HarnessProposals } from './harness-diff/service.ts';
-import { ImageRefusal, ImageStore } from './images.ts';
+import { ImageRefusal, ImageStore, normalizeAnswerImage } from './images.ts';
 import { ImageProfileStore } from './images-generation/profiles.ts';
 import { ImageGenerationService } from './images-generation/service.ts';
 import { ImportInput, type InputOptions, InputRegistry } from './inputs.ts';
@@ -194,7 +196,7 @@ import { createSessionQueue } from './session-queue.ts';
 import { SessionSearch } from './session-search.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
 import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
-import { openSubSession, recordBranchRequest } from './sub-sessions.ts';
+import { openComparison, openSubSession, recordBranchRequest } from './sub-sessions.ts';
 import {
   configRevision,
   openWorkspaceDatabase,
@@ -721,6 +723,7 @@ async function createCorralServer(
       },
     },
     images,
+    normalizeAnswerImage,
     clock,
     ids,
     timers: options.timers ?? systemTimers,
@@ -3623,8 +3626,118 @@ async function createCorralServer(
     const body = parse(SubSessionRequest, request, reply);
     if (!body) return reply;
     try {
-      const opened = await openSubSession(db, clock, files, request.params.sessionId, body);
+      const opened = await openSubSession(
+        db,
+        clock,
+        files,
+        request.params.sessionId,
+        body,
+        undefined,
+        (runId) => {
+          const source = store.getRun(runId);
+          return source
+            ? { sessionId: source.sessionId ?? null, projection: source.projection }
+            : null;
+        },
+      );
       return reply.code(opened.created ? 201 : 200).send({ sessionId: opened.sessionId });
+    } catch (error) {
+      return workspaceFail(reply, error);
+    }
+  });
+  const compareShutdown = new AbortController();
+  resources.defer(() => compareShutdown.abort());
+  app.post<SessionParams>('/api/v1/sessions/:sessionId/compare-launch', async (request, reply) => {
+    const body = parse(CompareLaunchRequest, request, reply);
+    if (!body) return reply;
+    const parentId = request.params.sessionId;
+    try {
+      const comparison = await openComparison(db, clock, files, parentId, body, () => {
+        const selected = coordinator.prepareModels(body.modelProfiles, body.mode);
+        if (!selected.ok) return;
+        const first = selected.models[body.modelProfiles[0]];
+        const second = selected.models[body.modelProfiles[1]];
+        if (
+          first?.modelId &&
+          first.modelId === second?.modelId &&
+          first.provider === second.provider
+        )
+          throw new WorkspaceError('SCHEMA_INVALID', 'choose two different connected models');
+      });
+      const permissionMode = body.permissionMode ?? 'ask';
+      const start = async ({
+        sessionId,
+        modelProfile,
+        commandId,
+      }: (typeof comparison.sides)[number]): Promise<CompareLaunchSide> => {
+        const side = { sessionId, modelProfile };
+        const refused = (error: CommandError): CompareLaunchSide => ({
+          ...side,
+          runId: null,
+          error,
+        });
+        try {
+          const current = await corrals.getSession(sessionId);
+          if (!current || current.archivedAt)
+            return refused({
+              code: 'TARGET_NOT_FOUND',
+              message: 'the comparison session is unavailable',
+            });
+          if (comparison.source && !coordinator.hasStartCommand(commandId))
+            await files.prepareComparisonCopy(
+              parentId,
+              sessionId,
+              current.title,
+              comparison.source,
+              compareShutdown.signal,
+            );
+          compareShutdown.signal.throwIfAborted();
+          const controller = new AbortController();
+          const started = await startAutoRun(
+            {
+              schemaVersion: SCHEMA_VERSION,
+              commandId,
+              sessionId,
+              brief: body.prompt,
+              mode: body.mode,
+              choice: { modelProfile },
+              permissionMode,
+              team: 'none',
+            },
+            controller.signal,
+            controller,
+          );
+          if (!started.ok) return refused({ code: started.code, message: started.message });
+          const { runId, receipt } = started.result;
+          if (!runId || receipt.error)
+            return refused(
+              receipt.error ?? {
+                code:
+                  receipt.status === 'cancelled' ? 'TARGET_TERMINAL' : 'REQUEST_OUTCOME_UNKNOWN',
+                message: 'the comparison run did not start',
+              },
+            );
+          const saved = await corrals.addSessionEntry(sessionId, {
+            intent: 'next',
+            state: 'started',
+            text: body.prompt,
+            commandId,
+            runId,
+            permissionMode,
+          });
+          if (!saved.ok) throw new Error('the comparison request could not be recorded');
+          return { ...side, runId };
+        } catch (error) {
+          if (error instanceof WorkspaceError || error instanceof ToolRefusal)
+            return refused({ code: error.code, message: error.message });
+          return refused({
+            code: 'STORAGE_UNAVAILABLE',
+            message: 'the comparison start could not be confirmed',
+          });
+        }
+      };
+      const sides = await Promise.all([start(comparison.sides[0]), start(comparison.sides[1])]);
+      return reply.code(comparison.created ? 201 : 200).send({ sides });
     } catch (error) {
       return workspaceFail(reply, error);
     }
@@ -4130,17 +4243,21 @@ async function createCorralServer(
     if (!turn) return fail(reply, 'TARGET_NOT_FOUND', 'no conversation turn');
     return reply.header('Cache-Control', 'private, no-store').send(turn);
   });
-  app.post<RunParams>('/api/v1/runs/:runId/commands', async (request, reply) => {
-    const body = request.body as { runId?: unknown; commandId?: unknown; type?: unknown } | null;
-    if (body?.runId !== request.params.runId) {
-      return fail(reply, 'SCHEMA_INVALID', 'runId does not match the address');
-    }
-    // Advice comes only from an advisor's advise tool, never from a screen (features/advisor.md).
-    if (body.type === 'submit_advice')
-      return fail(reply, 'CAPABILITY_DENIED', 'advice is not a command a person sends');
-    const receipt = coordinator.submit(request.body as never);
-    return reply.code(receiptStatus(receipt)).send(receipt);
-  });
+  app.post<RunParams>(
+    '/api/v1/runs/:runId/commands',
+    { bodyLimit: 7 * 1024 * 1024 },
+    async (request, reply) => {
+      const body = request.body as { runId?: unknown; commandId?: unknown; type?: unknown } | null;
+      if (body?.runId !== request.params.runId) {
+        return fail(reply, 'SCHEMA_INVALID', 'runId does not match the address');
+      }
+      // Advice comes only from an advisor's advise tool, never from a screen (features/advisor.md).
+      if (body.type === 'submit_advice')
+        return fail(reply, 'CAPABILITY_DENIED', 'advice is not a command a person sends');
+      const receipt = coordinator.submit(request.body as never);
+      return reply.code(receiptStatus(receipt)).send(receipt);
+    },
+  );
   app.get<{ Params: { runId: string; commandId: string } }>(
     '/api/v1/runs/:runId/commands/:commandId',
     async (request, reply) =>

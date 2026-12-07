@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { RunLimits } from './definition.ts';
-import { ContentHash } from './harness.ts';
+import type { CommandError } from './errors.ts';
+import { ContentHash, PermissionMode } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { RunStatus } from './states.ts';
 
@@ -58,11 +59,45 @@ export const MessageBranchRequest = MessageBranchFields.extend({
   title: z.string().min(1).max(SESSION_TITLE_MAX).optional(),
 }).refine(validPoint, 'choose a result or the original request');
 export type MessageBranchRequest = z.infer<typeof MessageBranchRequest>;
+export const DelegationOrigin = z.strictObject({
+  sourceRunId: Identifier,
+  sourceExecutionId: Identifier,
+  sourceTaskId: Identifier,
+  sourceAttemptNo: z.int().positive(),
+});
+export type DelegationOrigin = z.infer<typeof DelegationOrigin>;
 export const SubSessionRequest = z.strictObject({
   commandId: Identifier,
   title: z.string().min(1).max(SESSION_TITLE_MAX),
+  delegationOrigin: DelegationOrigin.optional(),
 });
 export type SubSessionRequest = z.infer<typeof SubSessionRequest>;
+
+export const CompareLaunchRequest = z.strictObject({
+  commandId: Identifier,
+  prompt: z.string().trim().min(1).max(20_000),
+  modelProfiles: z
+    .tuple([Identifier, Identifier])
+    .refine(([a, b]) => a !== b, 'choose two different models'),
+  mode: z.enum(['mock', 'live']),
+  permissionMode: PermissionMode.optional(),
+});
+export type CompareLaunchRequest = z.infer<typeof CompareLaunchRequest>;
+
+export interface ComparisonOrigin {
+  commandId: string;
+  side: 0 | 1;
+  modelProfile: string;
+  promptHash: string;
+}
+
+export type CompareLaunchSide = { sessionId: string; modelProfile: string } & (
+  | { runId: string; error?: never }
+  | { runId: null; error: CommandError }
+);
+export interface CompareLaunchResult {
+  sides: [CompareLaunchSide, CompareLaunchSide];
+}
 export const BranchedFrom = z.strictObject({
   runId: Identifier,
   artifactVersionId: Identifier.nullable(),
