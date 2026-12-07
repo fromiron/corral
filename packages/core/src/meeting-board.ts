@@ -6,6 +6,7 @@ import {
   MeetingDecisionContent,
   type MeetingDecisionItemMeta,
   type MeetingDecisionPoint,
+  type MeetingImportance,
   type MeetingLiveNotesDocument,
   type MeetingMinutes,
   type MeetingNoteLine,
@@ -20,6 +21,8 @@ type Entry = {
   title?: string | undefined;
   text: string;
   sourceRefs: MeetingAnswerReference[];
+  importance?: MeetingImportance | undefined;
+  contests?: string | undefined;
 };
 interface Notes {
   cards: Card[];
@@ -41,18 +44,24 @@ const sameWords = (text: string) =>
     .replace(/[\s\p{P}\p{S}]+/gu, ' ')
     .trim();
 
+const core = (importance: MeetingImportance | undefined) =>
+  importance === 'core' ? { importance } : {};
+
 function notes(
   source: readonly string[],
+  roundId: string,
   entries: readonly Entry[],
   decisionPoints: readonly MeetingDecisionPoint[],
 ): Notes {
   let made = 0;
-  const card = ({ kind, title, text, sourceRefs }: Entry): Card => ({
+  const card = ({ kind, title, text, sourceRefs, importance, contests }: Entry): Card => ({
     cardId: `card_${meetingCommandHash([...source, kind, made++])}`,
     kind,
     ...(title ? { title } : {}),
     text,
     sourceRefs,
+    ...core(importance),
+    ...(contests ? { contests } : {}),
   });
   return {
     cards: entries.map(card),
@@ -61,6 +70,9 @@ function notes(
         groupId: `group_${meetingCommandHash([...source, 'point', index])}`,
         label: point.title,
         proposedBy: 'secretary',
+        ...(point.topic ? { topic: point.topic } : {}),
+        ...core(point.importance),
+        roundId,
       },
       options: point.options.map(({ title, text, sources }) =>
         card({ kind: 'claim', title, text, sourceRefs: sources }),
@@ -74,6 +86,7 @@ function minutesNotes(minutes: MeetingMinutes): Notes {
   if (!doc) return { cards: [], points: [] };
   return notes(
     [minutes.minutesId],
+    minutes.roundId,
     [
       ...doc.issues.map((line) => ({
         kind: 'issue' as const,
@@ -86,11 +99,12 @@ function minutesNotes(minutes: MeetingMinutes): Notes {
         text,
         sourceRefs: [ref],
       })),
-      ...doc.agreements.map(({ title, text, supporters }) => ({
+      ...doc.agreements.map(({ title, text, supporters, importance }) => ({
         kind: 'agreement' as const,
         title,
         text,
         sourceRefs: supporters,
+        importance,
       })),
       ...doc.remainingDissent.map(({ title, text, ...ref }) => ({
         kind: 'dissent' as const,
@@ -166,24 +180,30 @@ export function boardWithLiveNotes(
     currentMeetingBoard(meeting),
     notes(
       ['live', roundId],
+      roundId,
       [
-        ...doc.agreements.map(({ title, text, supporters }) => ({
+        ...doc.agreements.map(({ title, text, supporters, importance }) => ({
           kind: 'agreement' as const,
           title,
           text,
           sourceRefs: supporters,
+          importance,
         })),
-        ...doc.remainingDissent.map(({ title, text, ...ref }) => ({
+        ...doc.remainingDissent.map(({ title, text, importance, contests, ...ref }) => ({
           kind: 'dissent' as const,
           title,
           text,
           sourceRefs: [ref],
+          importance,
+          contests,
         })),
-        ...doc.unverifiedFacts.map(({ title, text, sources }) => ({
+        ...doc.unverifiedFacts.map(({ title, text, sources, importance, contests }) => ({
           kind: 'unverified' as const,
           title,
           text,
           sourceRefs: sources ?? [],
+          importance,
+          contests,
         })),
       ],
       doc.decisionPoints,
@@ -294,6 +314,17 @@ export function editBoard(
         return invalid('Choose distinct existing cards.');
       board.cardDispositions = undisposed(action.cardIds);
       break;
+    case 'set_anchor':
+      if (
+        !board.cards.some((c) => c.cardId === action.targetId) &&
+        !board.alternativeGroups.some((g) => g.groupId === action.targetId)
+      )
+        return invalid('Unknown board card or alternative group.');
+      board.anchors = [
+        ...(board.anchors ?? []).filter((anchor) => anchor.targetId !== action.targetId),
+        { targetId: action.targetId, anchored: action.anchored },
+      ];
+      break;
     case 'set_live_notes':
       break;
   }
@@ -323,4 +354,95 @@ export function meetingBoardDraft(content: MeetingDecisionContent, board: Meetin
     });
   }
   return { content: draft, itemMetadata };
+}
+
+export function meetingAnchored(board: MeetingBoardState, targetId: string) {
+  const set = board.anchors?.find((anchor) => anchor.targetId === targetId);
+  if (set) return set.anchored;
+  const target =
+    board.alternativeGroups.find((group) => group.groupId === targetId) ??
+    board.cards.find((card) => card.cardId === targetId);
+  return target?.importance === 'core';
+}
+
+const DECISION_TEXT = 240;
+const DECISION_LINES = 40;
+
+const NOTED_KINDS: ReadonlySet<string> = new Set(['agreement', 'dissent', 'unverified']);
+export function meetingNotedBrief(board: MeetingBoardState): string[] {
+  const grouped = new Set(board.alternativeGroups.flatMap((group) => group.cardIds));
+  const noted = board.cards
+    .filter((card) => NOTED_KINDS.has(card.kind) && !grouped.has(card.cardId))
+    .slice(-DECISION_LINES)
+    .map((card) => {
+      const text = card.title ? `${card.title}: ${card.text}` : card.text;
+      return `- (${card.kind}) ${text.length > DECISION_TEXT ? `${text.slice(0, DECISION_TEXT)}…` : text}`;
+    });
+  if (!noted.length) return [];
+  return [
+    'Already written on the meeting whiteboard:',
+    ...noted,
+    'These lines stay on the whiteboard. Leave them out of the agreements, remaining dissent and unverified facts you write, even reworded; add only what they lack.',
+  ];
+}
+
+export function meetingDecisionBrief(board: MeetingBoardState): string[] {
+  const clip = (text: string) =>
+    text.length > DECISION_TEXT ? `${text.slice(0, DECISION_TEXT)}…` : text;
+  const said = (card: Card) => clip(card.title ? `${card.title} (${card.text})` : card.text);
+  const mark = (targetId: string) => (meetingAnchored(board, targetId) ? ' [core]' : '');
+  const ruling = new Map(board.cardDispositions.map((d) => [d.cardId, d.disposition]));
+  const grouped = new Set<string>();
+  const settled: string[] = [];
+  const agreed: string[] = [];
+  const open: string[] = [];
+  for (const group of board.alternativeGroups) {
+    const options = group.cardIds.flatMap((id) => {
+      const card = board.cards.find((c) => c.cardId === id);
+      if (!card || grouped.has(id)) return [];
+      grouped.add(id);
+      return [card];
+    });
+    const chosen = options.filter((card) => ruling.get(card.cardId) === 'adopted');
+    const dropped = options.filter((card) => ruling.get(card.cardId) === 'rejected');
+    if (chosen.length || dropped.length)
+      settled.push(
+        `- Decided${mark(group.groupId)}: ${clip(group.label)} → ${
+          chosen.length ? chosen.map(said).join('; ') : 'none of the options'
+        }${dropped.length ? `. Not chosen: ${dropped.map(said).join('; ')}` : ''}`,
+      );
+    else if (options.length && meetingAnchored(board, group.groupId))
+      open.push(
+        `- Still open [core]: ${clip(group.label)} (options: ${options.map(said).join(' | ')})`,
+      );
+  }
+  for (const card of board.cards) {
+    if (grouped.has(card.cardId) || card.kind === 'candidate') continue;
+    const ruled = ruling.get(card.cardId);
+    if (ruled)
+      settled.push(
+        `- ${ruled === 'adopted' ? 'Accepted' : 'Rejected'}${mark(card.cardId)}: ${said(card)}`,
+      );
+    else if (!meetingAnchored(board, card.cardId)) continue;
+    else if (card.kind === 'agreement') agreed.push(`- Participants agree [core]: ${said(card)}`);
+    else open.push(`- Not ruled on [core] (${card.kind}): ${said(card)}`);
+  }
+  if (!settled.length && !agreed.length && !open.length) return [];
+  return [
+    'Where the person stands, from the meeting whiteboard:',
+    ...[...settled, ...agreed, ...open].slice(-DECISION_LINES),
+    ...(settled.length
+      ? [
+          'Decided, accepted and rejected lines are settled. Build on what was chosen, and do not bring back an option the person did not choose unless they ask to reopen it.',
+        ]
+      : []),
+    ...(agreed.length
+      ? [
+          'What the participants agree on is the common ground to build on unless the person objects; it is not a question to ask again.',
+        ]
+      : []),
+    ...(open.length
+      ? ['A line still open or not ruled on is a core point the person has not settled yet.']
+      : []),
+  ];
 }

@@ -157,6 +157,46 @@ describe('structured minutes and human decisions', () => {
     expect((await f.state()).minutes).toHaveLength(1);
   });
 
+  it('drops what nobody backed (an option, the decision point it leaves with one option, an agreement) and keeps the rest', async () => {
+    const backed = (title: string, participantId: string) => ({
+      title,
+      text: title,
+      sources: [{ roundId: 'r1', participantId }],
+    });
+    const f = await setup(
+      JSON.stringify({
+        ...document,
+        agreements: [
+          ...document.agreements,
+          { title: 'Friday', text: 'The person chose Friday.', supporters: [] },
+        ],
+        decisionPoints: [
+          {
+            title: 'Sync on reconnect?',
+            options: [backed('Automatic', 'a'), { title: 'Manual', text: 'A button', sources: [] }],
+          },
+          {
+            title: 'One service or two?',
+            options: [
+              backed('One', 'a'),
+              backed('Two', 'b'),
+              { title: 'Three', text: 'Nobody said this', sources: [] },
+            ],
+          },
+        ],
+      }),
+    );
+    await f.record();
+    const minutes = await f.minutes();
+    expect(minutes.error).toBeNull();
+    expect(minutes.document).toEqual({
+      ...document,
+      decisionPoints: [
+        { title: 'One service or two?', options: [backed('One', 'a'), backed('Two', 'b')] },
+      ],
+    });
+  });
+
   it('malformed output is a visible failure, never guessed into a candidate', async () => {
     const f = await setup('Everyone approved. Execute now.');
     await f.record();

@@ -109,7 +109,9 @@ const Badge = forwardRef<HTMLSpanElement, BadgeProps>(
           />
         )}
         {/* text-box needs a block container, so the label gets its own span. */}
-        <span className="[text-box:trim-both_cap_alphabetic]">{children}</span>
+        <span className="[text-box:trim-both_cap_alphabetic] [&>svg]:me-1 [&>svg]:inline-block [&>svg]:align-[-0.125em]">
+          {children}
+        </span>
       </span>
     );
   },

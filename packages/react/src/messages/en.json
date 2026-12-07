@@ -5738,7 +5738,7 @@
     "placeholder": "Write a message",
     "send": "Send",
     "summarise": "Ask secretary for a plan",
-    "summaryRequest": "Please organise our conversation into meeting minutes and an implementation plan based on the conclusions we have reached. Keep unresolved questions separate from agreed work.",
+    "summaryRequest": "Please organise our conversation into meeting minutes and propose a conclusion from what we have reached: an implementation plan for development work, or the decision and its reasons for an everyday choice. Keep unresolved questions separate from what is agreed.",
     "queued": "Waiting message",
     "sendQueued": "Send now",
     "empty": "Bring up a topic",
@@ -5771,12 +5771,8 @@
     "evidencePreviewEmpty": "Empty result",
     "evidencePreviewUnavailable": "Preview unavailable",
     "evidenceTooLarge": "Over 64 KiB · cannot be attached",
-    "records": "Minutes, decisions and handoff",
     "answerNotKept": "This answer’s text was not kept.",
-    "viewMinutes": "Review minutes and plan",
-    "expandRecords": "Expand records",
-    "compactRecords": "Compact records",
-    "closeRecords": "Close records",
+    "viewMinutes": "Review in the whiteboard",
     "recipients": {
       "auto": "Auto",
       "label": "Recipients: {name}"
@@ -5830,15 +5826,21 @@
       "failed": "{count} failed",
       "waitingTurns": "Waiting to speak · {count} turns",
       "moreTurns": "then {count, plural, one {# more turn} other {# more turns}}"
-    }
+    },
+    "minutesCard": "Minutes and plan",
+    "views": {
+      "label": "Meeting view",
+      "chat": "Conversation",
+      "board": "Whiteboard"
+    },
+    "chatBeside": "Conversation alongside"
   },
   "MeetingsDecisions": {
-    "gate": "Decision gate",
-    "waiting": "A candidate the secretary drafts is adopted here",
+    "gate": "Final decision",
+    "waiting": "The secretary's write-up becomes the final decision here",
     "version": "Decision v{number}",
     "proposed": "Proposed",
     "fullContent": "Full content",
-    "more": "{count} more",
     "criteriaLimit": "More completion criteria than an automatic run takes (6, each up to 200 characters). Choose them when handing off.",
     "unfiled": "{count, plural, one {# board ruling is} other {# board rulings are}} not in this version",
     "openDissent": "Open dissent: {count}",
@@ -5877,7 +5879,17 @@
       "failed": "Answer failed",
       "stopped": "Stopped",
       "interrupted": "Interrupted"
-    }
+    },
+    "soFar": "Decided so far",
+    "askSecretary": "Ask the secretary to write it up",
+    "decideAsIs": "Decide as written",
+    "copyDecision": "Copy decision",
+    "copied": "Copied",
+    "reasons": "Why",
+    "notChosen": "Not chosen",
+    "excluded": "Excluded and rejected",
+    "showCard": "Show “{text}” in the decision trail",
+    "chosen": "Chosen"
   },
   "MeetingsHandoff": {
     "reload": "Reload handoffs",
@@ -5922,10 +5934,8 @@
       "decide": "To decide",
       "verify": "To check",
       "settled": "Settled",
-      "record": "Minutes"
+      "record": "Full minutes"
     },
-    "lanesLabel": "Board lanes",
-    "laneEmpty": "Nothing here",
     "selectionActions": "Selected cards",
     "selected": "{count} selected",
     "clearSelection": "Clear selection",
@@ -5964,21 +5974,64 @@
       "failed": "The last replies were not noted. They are read again with the next ones."
     },
     "pulse": {
-      "candidate": "Decision candidate",
-      "decision": "Decision v{number}"
+      "candidate": "Decision candidate"
     },
     "source": "Round {round} answer",
     "sourceBy": "{name} · Round {round} answer",
-    "blind": "Blind",
     "blindRound": "Blind round",
     "blindHint": "Everyone answers without seeing the others; the answers appear together.",
     "blindLocked": "A blind round goes to every participant",
     "blindProgress": "Blind round · {answered} of {total} answered",
     "blindStarted": "Blind round started",
     "blindRevealed": "Blind answers revealed",
-    "blindTo": "Blind round · everyone",
+    "blindTo": "To: everyone",
     "readFiles": "Read {count, plural, one {# file} other {# files}}",
-    "reading": "Reading {path}"
+    "reading": "Reading {path}",
+    "pinFromAnswer": "Select the words to pin in this answer first.",
+    "deck": {
+      "sealed": "Blind · revealed together once everyone answers",
+      "revealed": "Blind · {count, plural, one {# independent answer} other {# independent answers}}",
+      "sealedAnswer": "Sealed",
+      "layout": "Answer layout",
+      "columns": "Side by side",
+      "stack": "Stacked"
+    },
+    "decide": {
+      "later": "Later",
+      "resume": "Choose now",
+      "answer": "Answer in my own words",
+      "answerDraft": "On “{question}”: ",
+      "pin": "Pin as a core decision",
+      "unpin": "Unpin from core decisions",
+      "open": "Open in the whiteboard",
+      "change": "Change",
+      "decided": "Decided",
+      "none": "None chosen",
+      "passed": "Passed over",
+      "by": "From {names}"
+    },
+    "kinds": {
+      "agreement": "Agreed",
+      "dissent": "Dissent",
+      "unverified": "To check"
+    },
+    "contests": "Questions “{topic}”",
+    "anchors": {
+      "title": "Core decisions",
+      "choosing": "Choosing",
+      "review": "Review",
+      "collapse": "Collapse core decisions",
+      "expand": "Show core decisions",
+      "all": "See every link in the whiteboard",
+      "counts": "Decided {decided} · Open {open}"
+    },
+    "strip": {
+      "label": "Decisions so far",
+      "decided": "Decided {count}",
+      "open": "Open {count}"
+    },
+    "trail": "Decision trail",
+    "trailEmpty": "Nothing noted yet"
   },
   "ModelUsage": {
     "heading": "Model request history",

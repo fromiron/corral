@@ -29,6 +29,8 @@ import {
   currentMeetingBoard,
   editBoard,
   meetingCommandHash,
+  meetingDecisionBrief,
+  meetingNotedBrief,
 } from './meeting-board.ts';
 import { type ModelNames, meetingCallings, SECRETARY_CALLINGS } from './meeting-callings.ts';
 import { recordMeetingMinutes, SECRETARY_MINUTES_INSTRUCTIONS } from './meeting-decisions.ts';
@@ -818,6 +820,12 @@ export class MeetingService {
       }
     }
     messages.sort((a, b) => a.order - b.order);
+    const board = currentMeetingBoard(meeting);
+    const standing = [
+      ...meetingDecisionBrief(board),
+      ...(round.kind === 'secretary' ? meetingNotedBrief(board) : []),
+    ];
+    const decisions = standing.length ? ['', ...standing] : [];
     const tail: string[] = [];
     if (round.replyTo)
       tail.push(
@@ -842,6 +850,7 @@ export class MeetingService {
                 message.order > afterOrder && (!previousRunId || message.runId !== previousRunId),
             )
             .map((message) => message.text),
+          ...decisions,
           ...tail,
         ].join('\n'),
     };

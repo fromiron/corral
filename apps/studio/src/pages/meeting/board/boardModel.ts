@@ -5,7 +5,7 @@ import type {
   MeetingDecisionVersion,
   MeetingView,
 } from '@corral/contracts';
-import { activeMeetingDecision } from '@corral/core';
+import { activeMeetingDecision, meetingAnchored } from '@corral/core';
 
 export type BoardCard = MeetingBoardState['cards'][number];
 export type BoardDisposition = MeetingBoardState['cardDispositions'][number];
@@ -222,31 +222,186 @@ export function unfiledDispositions(view: MeetingView, decision: MeetingDecision
   ).length;
 }
 
-export interface BoardPulse {
-  counts: Record<Lane, number>;
-  fresh: Record<Lane, string | null>;
-  gate: DecisionGate;
+export type NoteKind = 'agreement' | 'dissent' | 'unverified';
+const NOTE_KINDS: readonly NoteKind[] = ['agreement', 'dissent', 'unverified'];
+
+export interface DecisionPoint {
+  id: string;
+  question: string;
+  topic: string;
+  roundId: string | null;
+  cards: BoardCard[];
+  chosen: BoardCard[];
+  passed: ReadonlySet<string>;
+  settled: boolean;
+  anchored: boolean;
+  contested: boolean;
+}
+export interface RoundNotes {
+  points: DecisionPoint[];
+  raised: BoardCard[];
+  counts: Record<NoteKind, number>;
+  first: string | null;
+}
+export interface AnchorItem {
+  id: string;
+  label: string;
+  value: string | null;
+  state: 'decided' | 'open' | 'review';
+  roundId: string | null;
+  cardId: string;
+}
+export interface DecisionTrail {
+  points: DecisionPoint[];
+  rounds: ReadonlyMap<string, RoundNotes>;
+  anchors: AnchorItem[];
+  decided: number;
+  open: number;
   reading: boolean;
   empty: boolean;
 }
 
-export function boardPulse(view: MeetingView, seen: number): BoardPulse {
-  const layout = boardLanes(view);
-  const unseen = new Set((view.board?.cards ?? []).slice(seen).map((card) => card.cardId));
-  const fresh = (lane: Lane) =>
-    layout.lanes[lane].flatMap(entryCards).find((card) => unseen.has(card.cardId))?.cardId ?? null;
-  const gate = decisionGate(view);
-  const counts = {
-    decide: layout.lanes.decide.length,
-    verify: layout.lanes.verify.length,
-    settled: layout.lanes.settled.length,
-  };
+export const conclusionOf = (point: DecisionPoint) =>
+  point.chosen.map((card) => card.title ?? card.text).join(' · ') || null;
+
+export const contestedName = (view: MeetingView, card: BoardCard) => {
+  const board = view.board;
+  if (!board || !card.contests) return null;
+  const group = board.alternativeGroups.find(
+    (g) => g.groupId === card.contests || g.cardIds.includes(card.contests ?? ''),
+  );
+  if (group) return group.topic ?? group.label;
+  const target = board.cards.find((c) => c.cardId === card.contests);
+  return target ? (target.title ?? target.text) : null;
+};
+
+export function decisionTrail(view: MeetingView): DecisionTrail {
+  const board = view.board;
   const reading = Boolean(view.liveNotes?.readingRoundId);
+  const rounds = new Map<string, RoundNotes>();
+  if (!board)
+    return { points: [], rounds, anchors: [], decided: 0, open: 0, reading, empty: !reading };
+  const layout = boardLanes(view);
+  const ruled = layout.dispositions;
+  const roundAt = new Map(view.rounds.map((round, index) => [round.roundId, index]));
+  const readings = view.liveNotes?.readings ?? [];
+  const readRound = new Map(
+    readings.flatMap((reading) => reading.cardIds.map((id) => [id, reading.roundId] as const)),
+  );
+  const contests = new Set(
+    board.cards.flatMap((card) =>
+      card.contests && !ruled.has(card.cardId) ? [card.contests] : [],
+    ),
+  );
+  const notesOf = (roundId: string) => {
+    const known = rounds.get(roundId);
+    if (known) return known;
+    const made: RoundNotes = {
+      points: [],
+      raised: [],
+      counts: { agreement: 0, dissent: 0, unverified: 0 },
+      first: null,
+    };
+    rounds.set(roundId, made);
+    return made;
+  };
+  const grouped = new Set<string>();
+  const points = [...layout.lanes.decide, ...layout.lanes.settled].flatMap((entry) => {
+    if (entry.kind !== 'alternatives') return [];
+    const group = board.alternativeGroups.find((g) => g.groupId === entry.groupId);
+    for (const card of entry.cards) grouped.add(card.cardId);
+    const sourced = entry.cards
+      .flatMap((card) => card.sourceRefs.map((ref) => ref.roundId))
+      .filter((id) => roundAt.has(id))
+      .sort((a, b) => (roundAt.get(b) ?? 0) - (roundAt.get(a) ?? 0))[0];
+    const roundId =
+      [group?.roundId, entry.cards.map((card) => readRound.get(card.cardId)).find(Boolean)].find(
+        (id) => id !== undefined && roundAt.has(id),
+      ) ??
+      sourced ??
+      null;
+    const point: DecisionPoint = {
+      id: entry.groupId,
+      question: entry.label,
+      topic: group?.topic ?? entry.label,
+      roundId,
+      cards: entry.cards,
+      chosen: entry.cards.filter((card) => ruled.get(card.cardId)?.disposition === 'adopted'),
+      passed: new Set(
+        entry.cards
+          .filter((card) => ruled.get(card.cardId)?.disposition === 'rejected')
+          .map((card) => card.cardId),
+      ),
+      settled: entry.settled,
+      anchored: meetingAnchored(board, entry.groupId),
+      contested:
+        contests.has(entry.groupId) || entry.cards.some((card) => contests.has(card.cardId)),
+    };
+    if (roundId) notesOf(roundId).points.push(point);
+    return [point];
+  });
+  for (const reading of readings) {
+    if (!roundAt.has(reading.roundId)) continue;
+    for (const id of reading.cardIds) {
+      const card = board.cards.find((c) => c.cardId === id);
+      const kind = NOTE_KINDS.find((k) => k === card?.kind);
+      if (!card || !kind || grouped.has(id)) continue;
+      const notes = notesOf(reading.roundId);
+      if (meetingAnchored(board, id) || (card.contests && !ruled.has(id))) notes.raised.push(card);
+      else {
+        notes.counts[kind] += 1;
+        notes.first ??= id;
+      }
+    }
+  }
+  const anchors: AnchorItem[] = [];
+  for (const point of points)
+    if (point.anchored)
+      anchors.push({
+        id: point.id,
+        label: point.topic,
+        value: point.settled ? conclusionOf(point) : null,
+        state: !point.settled ? 'open' : point.contested ? 'review' : 'decided',
+        roundId: point.roundId,
+        cardId: point.cards[0]?.cardId ?? '',
+      });
+  for (const card of board.cards) {
+    if (grouped.has(card.cardId) || card.kind === 'candidate') continue;
+    if (!meetingAnchored(board, card.cardId)) continue;
+    anchors.push({
+      id: card.cardId,
+      label: card.title ?? card.text,
+      value: card.title ? card.text : null,
+      state: !(ruled.has(card.cardId) || card.kind === 'agreement')
+        ? 'open'
+        : contests.has(card.cardId)
+          ? 'review'
+          : 'decided',
+      roundId: readRound.get(card.cardId) ?? null,
+      cardId: card.cardId,
+    });
+  }
+  const placed = new Map<string, number>([
+    ...board.alternativeGroups.map(
+      (group, index) => [group.groupId, board.cards.length + index] as const,
+    ),
+    ...board.cards.map((card, index) => [card.cardId, index] as const),
+  ]);
+  for (const point of points)
+    placed.set(point.id, Math.max(...point.cards.map((card) => placed.get(card.cardId) ?? 0)));
+  anchors.sort((a, b) => (placed.get(b.id) ?? 0) - (placed.get(a.id) ?? 0));
+  const decided =
+    points.filter((point) => point.settled).length +
+    layout.lanes.settled.filter((entry) => entry.kind === 'card' && ruled.has(entry.card.cardId))
+      .length;
+  const open = layout.lanes.decide.length;
   return {
-    counts,
-    fresh: { decide: fresh('decide'), verify: fresh('verify'), settled: fresh('settled') },
-    gate,
+    points,
+    rounds,
+    anchors,
+    decided,
+    open,
     reading,
-    empty: !reading && gate.kind === 'waiting' && LANES.every((lane) => counts[lane] === 0),
+    empty: !reading && layout.total === 0 && decisionGate(view).kind === 'waiting',
   };
 }

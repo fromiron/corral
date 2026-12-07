@@ -171,7 +171,6 @@ for (const locale of ['en', 'ko']) {
         gate.getByRole('heading', { name: decision.content.goal, exact: true }),
       ).toBeVisible();
       await expect(gate).not.toContainText(decision.versionId, { useInnerText: true });
-      await gate.locator('details[data-gate-content] > summary').click();
       const diagnostic = page
         .locator('details')
         .filter({ has: page.locator('pre').filter({ hasText: decision.versionId }) })

@@ -3,14 +3,15 @@ import {
   AgentIdentity,
   type AgentStatus,
   AgentStatusLabel,
-  Badge,
   Button,
   CopyTextButton,
+  cn,
   FailureNotice,
+  fontWeights,
   SafeMarkdown,
   Tooltip,
 } from '@corral/react/components';
-import { EyeOff, FileText, PanelRight, Pin } from '@corral/react/icons';
+import { FileText, Pin, Presentation } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -32,18 +33,18 @@ export function AnswerCard({
   answer,
   name,
   stopped,
-  onOpenMinutes,
+  minutes,
   anchor,
-  blind = false,
+  embedded = false,
   onOpenFile,
   onPin,
 }: {
   answer: MeetingAnswerView;
   name: string;
   stopped: boolean;
-  onOpenMinutes?: (() => void) | undefined;
+  minutes?: { summary: string; onOpen(): void } | undefined;
   anchor?: string;
-  blind?: boolean;
+  embedded?: boolean;
   onOpenFile?: ((path: string) => void) | undefined;
   onPin?: ((text: string) => Promise<boolean>) | undefined;
 }) {
@@ -67,13 +68,16 @@ export function AnswerCard({
   const detailed = useStore(preferences, (state) => state.chatDensity === 'detailed');
   const failed = FAILED_ANSWER.has(answer.status);
   const httpStatus = /\b(?:HTTP|status)\s*:?\s*(\d{3})\b/i.exec(answer.detail ?? '')?.[1];
-  const minutes = answer.status === 'answered' && onOpenMinutes;
+  const milestone = answer.status === 'answered' ? minutes : undefined;
   return (
     <article
       aria-label={name}
       data-meeting-answer={anchor}
       tabIndex={anchor ? -1 : undefined}
-      className="chat-turn turn-actions-scope flex min-w-0 flex-col gap-1.5 wrap-anywhere outline-none"
+      className={cn(
+        'turn-actions-scope flex min-w-0 flex-col gap-1.5 wrap-anywhere outline-none',
+        embedded ? 'p-3' : 'chat-turn',
+      )}
     >
       <header>
         <AgentIdentity
@@ -81,12 +85,6 @@ export function AnswerCard({
           avatarSize={20}
           trailing={
             <>
-              {blind ? (
-                <Badge color="gray">
-                  <EyeOff aria-hidden="true" className="size-3" />
-                  {tb('blind')}
-                </Badge>
-              ) : null}
               {answer.status !== 'answered' ? (
                 <AgentStatusLabel
                   data-presence-label={
@@ -117,10 +115,21 @@ export function AnswerCard({
           }
         />
       </header>
-      {minutes ? (
-        <div className="flex flex-col items-start gap-2">
-          <Button variant="secondary" onClick={onOpenMinutes}>
-            <PanelRight />
+      {milestone ? (
+        <div
+          data-minutes-card
+          className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border/60 p-3"
+        >
+          <div className="grid min-w-0 flex-1 gap-0.5">
+            <span style={{ fontVariationSettings: fontWeights.semibold }}>{t('minutesCard')}</span>
+            {milestone.summary ? (
+              <span className="text-caption text-muted-foreground tabular-nums">
+                {milestone.summary}
+              </span>
+            ) : null}
+          </div>
+          <Button variant="secondary" onClick={milestone.onOpen}>
+            <Presentation />
             {t('viewMinutes')}
           </Button>
         </div>
@@ -177,7 +186,7 @@ export function AnswerCard({
           </ul>
         </details>
       ) : null}
-      {answer.text && !minutes ? (
+      {answer.text && !milestone ? (
         <TurnActions>
           <CopyTextButton text={answer.text} />
           {onPin ? (

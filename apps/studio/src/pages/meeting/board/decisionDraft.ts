@@ -80,6 +80,16 @@ function boardDraft(
   };
 }
 
+export const candidateDraft = (
+  view: MeetingView,
+  minutesId: string,
+  candidate: Candidate,
+): DecisionDraft => ({
+  minutesId,
+  candidateId: candidate.candidateId,
+  ...boardDraft(candidate.content, view.board),
+});
+
 export function openCandidateDraft(
   view: MeetingView,
   minutesId: string,
@@ -87,11 +97,7 @@ export function openCandidateDraft(
   opener: HTMLElement,
 ) {
   changeDecisionEdit(view.sessionId, {
-    draft: {
-      minutesId,
-      candidateId: candidate.candidateId,
-      ...boardDraft(candidate.content, view.board),
-    },
+    draft: candidateDraft(view, minutesId, candidate),
     withdrawal: null,
     reveal: opener,
   });

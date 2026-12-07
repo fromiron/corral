@@ -209,6 +209,8 @@ it('a repeated delete that is no longer found is done and clears this browser', 
   localStorage.setItem('corral:session-draft:session', 'gone');
   localStorage.setItem('corral:meeting-handoff:session:decision_1', '{}');
   localStorage.setItem('corral:meeting-records:v1:session', '1');
+  localStorage.setItem('corral:meeting-deferred:v1:session', '["g1"]');
+  localStorage.setItem('corral:meeting-deferred:v1:other', '["g1"]');
   localStorage.setItem('corral:session-draft:other', 'stay');
   const view = await mount(
     summary({ copyGeneration: null, workingCopy: null }),
@@ -222,6 +224,8 @@ it('a repeated delete that is no longer found is done and clears this browser', 
   expect(localStorage.getItem('corral:session-draft:session')).toBeNull();
   expect(localStorage.getItem('corral:meeting-handoff:session:decision_1')).toBeNull();
   expect(localStorage.getItem('corral:meeting-records:v1:session')).toBeNull();
+  expect(localStorage.getItem('corral:meeting-deferred:v1:session')).toBeNull();
+  expect(localStorage.getItem('corral:meeting-deferred:v1:other')).toBe('["g1"]');
   expect(localStorage.getItem('corral:session-draft:other')).toBe('stay');
 });
 

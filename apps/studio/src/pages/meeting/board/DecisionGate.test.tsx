@@ -22,6 +22,8 @@ vi.mock('../../../workbench/MeetingHandoff.tsx', () => ({
 }));
 vi.mock('@corral/react/components', () => ({
   fontWeights: { normal: '', semibold: '', bold: '' },
+  cn: (...names: unknown[]) => names.filter(Boolean).join(' '),
+  focusRing: '',
   useShape: () => ({ container: '' }),
   Elevated: ({ children, offset: _o, ...props }: any) => <div {...props}>{children}</div>,
   Badge: ({ children, variant: _v, color: _c, ...props }: any) => (
@@ -127,7 +129,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   meetingDecisionEdits.setState({}, true);
 });
-async function mount(current = view) {
+async function mount(current = view, extra: Partial<Parameters<typeof DecisionGate>[0]> = {}) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000000');
   const adopt = vi.fn(async (_sessionId: string, _request: { commandId: string }) => ({
@@ -148,6 +150,7 @@ async function mount(current = view) {
         session={{ sessionId: 'meeting', projectId: 'project' } as WorkSession}
         view={current}
         onChange={onChange}
+        {...extra}
       />,
     ),
   );
@@ -199,23 +202,148 @@ it('a candidate stands in the gate with its summary, and adopts only the edited 
   );
 });
 
-it('the summary keeps three lines of the criteria and counts the rest; the full content is folded', async () => {
+const sectionsOf = (container: HTMLElement) =>
+  [...container.querySelectorAll<HTMLElement>('[data-gate-content] [data-final-section]')].map(
+    (section) =>
+      `${section.dataset.finalSection}: ${[...section.querySelectorAll('li')]
+        .map((item) => item.textContent)
+        .join(' | ')}`,
+  );
+
+it('a plan is laid out in full, in reading order, with what it leaves out in one place', async () => {
   const long = {
     ...content,
     acceptanceCriteria: ['one', 'two', 'three', 'four', 'five'],
   };
   const f = await mount(withCandidates({ candidateId: 'c1', content: long }));
-  const summary = f.container.querySelector('ul');
-  expect([...(summary?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
-    'one',
-    'two',
-    'three',
+  expect(sectionsOf(f.container)).toEqual([
+    'scope: web',
+    'excluded: mobile | rewrite',
+    'acceptanceCriteria: one | two | three | four | five',
+    'actions: build | verify',
+    'remainingDissent: rollout timing',
+    'evidence: round_1',
+    'risks: migration',
   ]);
-  expect(f.container.textContent).toContain('more:2');
-  const full = f.container.querySelector<HTMLDetailsElement>('details[data-gate-content]');
-  expect(full?.open).toBe(false);
-  expect(full?.textContent).toContain('five');
-  expect(full?.textContent).toContain('rollout timing');
+  expect(f.container.querySelector('details[data-gate-content]')).toBeNull();
+});
+
+const everyday = {
+  ...content,
+  goal: 'Lunch at the noodle place',
+  scope: ['The noodle place on 3rd'],
+  evidence: ['Closest, and seats six'],
+  rejectedAlternatives: ['The burger bar'],
+  excludedScope: [],
+  acceptanceCriteria: [],
+  actions: [],
+  remainingDissent: [],
+  risks: [],
+};
+
+it('an everyday decision reads as what was chosen and why, and is decided in one press', async () => {
+  const f = await mount(withCandidates({ candidateId: 'c1', content: everyday }));
+  expect(sectionsOf(f.container)).toEqual([
+    'chosen: The noodle place on 3rd',
+    'reasons: Closest, and seats six',
+    'notChosen: The burger bar',
+  ]);
+  await act(async () => f.container.querySelector<HTMLElement>('[data-gate-decide]')?.click());
+  expect(f.container.querySelector('textarea')).toBeNull();
+  expect(f.adopt.mock.calls[0]?.[1]).toMatchObject({
+    minutesId: 'm1',
+    candidateId: 'c1',
+    content: everyday,
+  });
+  // It can still be reviewed field by field first.
+  expect(f.button('editCandidate')).toBeDefined();
+});
+
+it('an everyday decision is copied, not handed off, until the person asks for the handoff', async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  const f = await mount({
+    ...view,
+    decisions: [{ ...decision, content: everyday }],
+  } as MeetingView);
+  expect(f.container.textContent).not.toContain('handoff-action');
+  await act(async () => f.button('copyDecision').click());
+  expect(writeText).toHaveBeenCalledWith(
+    [
+      'Lunch at the noodle place',
+      '',
+      'chosen',
+      '- The noodle place on 3rd',
+      '',
+      'reasons',
+      '- Closest, and seats six',
+      '',
+      'notChosen',
+      '- The burger bar',
+    ].join('\n'),
+  );
+  expect(f.button('copied')).toBeDefined();
+  await act(async () => f.button('open').click());
+  expect(f.container.textContent).toContain('handoff-action');
+  expect(f.button('copyDecision')).toBeUndefined();
+});
+
+const ruledBoard = {
+  cards: [
+    {
+      cardId: 'card_web',
+      kind: 'claim',
+      title: 'Web first',
+      text: 'Ship web first',
+      sourceRefs: [{ roundId: 'round_1', participantId: 'p1' }],
+    },
+  ],
+  alternativeGroups: [],
+  challenges: [],
+  cardDispositions: [
+    { disposition: 'adopted', cardId: 'card_web', itemId: 'item_web', field: 'scope' },
+  ],
+  commands: [],
+};
+
+it('before the secretary has written, the gate shows what is decided so far and can ask for the minutes', async () => {
+  const onAskSecretary = vi.fn();
+  const f = await mount({ ...view, minutes: [], board: ruledBoard } as unknown as MeetingView, {
+    onAskSecretary,
+  });
+  expect(f.gate().dataset.decisionGate).toBe('waiting');
+  expect(f.container.querySelector('h3')?.textContent).toBe('soFar');
+  expect(sectionsOf(f.container)).toEqual(['chosen: Ship web first']);
+  await act(async () => f.container.querySelector<HTMLElement>('[data-gate-ask]')?.click());
+  expect(onAskSecretary).toHaveBeenCalledTimes(1);
+  for (const unmount of cleanup.splice(0)) await unmount();
+  const busy = await mount({ ...view, minutes: [] } as unknown as MeetingView, {
+    onAskSecretary,
+    askDisabled: true,
+  });
+  expect(busy.gate().textContent).toBe('waitingaskSecretary');
+  expect(busy.container.querySelector<HTMLButtonElement>('[data-gate-ask]')?.disabled).toBe(true);
+});
+
+it('a line made from a board card names the card and leads back to it; other lines are plain', async () => {
+  const onHot = vi.fn();
+  const onShowCard = vi.fn();
+  const current = { ...view, board: ruledBoard } as unknown as MeetingView;
+  const f = await mount(current, { link: { hot: null, onHot, onShowCard } });
+  const lines = f.container.querySelectorAll<HTMLElement>('[data-final-line]');
+  expect([...lines].map((line) => `${line.dataset.finalLine}:${line.textContent}`)).toEqual([
+    'card_web:Web first Ship web first',
+  ]);
+  expect(lines[0]?.dataset.finalHot).toBeUndefined();
+  await act(async () => lines[0]?.focus());
+  expect(onHot).toHaveBeenLastCalledWith('card_web');
+  await act(async () => lines[0]?.click());
+  expect(onShowCard).toHaveBeenLastCalledWith('card_web');
+  for (const unmount of cleanup.splice(0)) await unmount();
+  const lit = await mount(current, { link: { hot: 'card_web', onHot, onShowCard } });
+  expect(lit.container.querySelector<HTMLElement>('[data-final-line]')?.dataset.finalHot).toBe(
+    'true',
+  );
 });
 
 it('open dissent and unverified cards are counted as open items, never as a block', async () => {

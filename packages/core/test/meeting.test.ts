@@ -2769,4 +2769,339 @@ describe('secretary live notes', () => {
     expect(takeNotes).not.toHaveBeenCalled();
     expect((await viewOf(f)).liveNotes!.readings).toEqual([]);
   });
+
+  it('keeps the topic, the core mark and the round a decision point came from', async () => {
+    const takeNotes = vi.fn(async (request: MeetingNotesRequest) => {
+      const [first, second] = request.answers;
+      return JSON.stringify({
+        decisionPoints: [
+          {
+            title: 'Which storage?',
+            topic: 'Storage',
+            importance: 'core',
+            options: [first!, second!].map((answer) => ({
+              text: `${answer.name} storage`,
+              sources: [ref(answer.roundId, answer.participantId)],
+            })),
+          },
+        ],
+        agreements: [
+          {
+            text: 'Ship behind a flag',
+            importance: 'core',
+            supporters: [ref(first!.roundId, first!.participantId)],
+          },
+          {
+            text: 'Name it later',
+            importance: 'vital',
+            supporters: [ref(first!.roundId, first!.participantId)],
+          },
+        ],
+        remainingDissent: [],
+        unverifiedFacts: [],
+      });
+    });
+    const f = await fixture({ takeNotes });
+    await f.send('s1', 'Compare', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    const board = (await viewOf(f)).board!;
+    expect(board.alternativeGroups).toEqual([
+      expect.objectContaining({ topic: 'Storage', importance: 'core', roundId: 'round_1' }),
+    ]);
+    expect(board.cards.filter((card) => card.kind === 'agreement')).toEqual([
+      expect.objectContaining({ text: 'Ship behind a flag', importance: 'core' }),
+      expect.not.objectContaining({ importance: expect.anything() }),
+    ]);
+  });
+
+  it('links a dissent to the whiteboard line it contests and drops a reference it was not shown', async () => {
+    const takeNotes = vi.fn(async (request: MeetingNotesRequest) => {
+      const [first, second] = request.answers.filter((a) => a.roundId === request.roundId);
+      if (request.roundId === 'round_1')
+        return JSON.stringify({
+          decisionPoints: [
+            {
+              title: 'Which storage?',
+              options: [first!, second!].map((answer) => ({
+                text: `${answer.name} storage`,
+                sources: [ref(answer.roundId, answer.participantId)],
+              })),
+            },
+          ],
+          agreements: [],
+          remainingDissent: [],
+          unverifiedFacts: [],
+        });
+      expect(request.content).toContain('- [b1] [decision point] Which storage?');
+      return JSON.stringify({
+        decisionPoints: [],
+        agreements: [],
+        remainingDissent: [
+          {
+            ...ref(first!.roundId, first!.participantId),
+            text: 'It will not scale',
+            contests: '[b1]',
+          },
+          { ...ref(first!.roundId, first!.participantId), text: 'It costs more', contests: 'b9' },
+        ],
+        unverifiedFacts: [],
+      });
+    });
+    const f = await fixture({ takeNotes });
+    await f.send('s1', 'Compare', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    await f.send('s2', 'Any objection?', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    const board = (await viewOf(f)).board!;
+    const groupId = board.alternativeGroups[0]!.groupId;
+    expect(board.cards.filter((card) => card.kind === 'dissent')).toEqual([
+      expect.objectContaining({ text: 'It will not scale', contests: groupId }),
+      expect.not.objectContaining({ contests: expect.anything() }),
+    ]);
+  });
+});
+
+describe('the person’s decisions reach later answers', () => {
+  const ref = (roundId: string, participantId: string) => ({ roundId, participantId });
+  const takeNotes = async (request: MeetingNotesRequest) => {
+    const [first, second] = request.answers.filter((a) => a.roundId === request.roundId);
+    return JSON.stringify({
+      decisionPoints:
+        request.roundId === 'round_1' && first && second
+          ? [
+              {
+                title: 'Which soup?',
+                importance: 'core',
+                options: [
+                  { title: 'Kalguksu', text: 'Noodles in broth', sources: [first] },
+                  { title: 'Yukgaejang', text: 'Spicy beef soup', sources: [second] },
+                ].map(({ sources, ...option }) => ({
+                  ...option,
+                  sources: sources.map((a) => ref(a.roundId, a.participantId)),
+                })),
+              },
+            ]
+          : [],
+      agreements: [],
+      remainingDissent: [],
+      unverifiedFacts: [],
+    });
+  };
+  const command = async (
+    f: Awaited<ReturnType<typeof fixture>>,
+    commandId: string,
+    action: import('@corral/contracts').MeetingBoardAction,
+  ) =>
+    f.meetings.board(f.sessionId, {
+      commandId,
+      expectedRevision: (await viewOf(f)).revision,
+      action,
+    });
+
+  it('says nothing about the whiteboard while the person has ruled on nothing and nothing is core', async () => {
+    const f = await fixture({
+      takeNotes: async (request) => (await takeNotes(request)).replace('"importance":"core",', ''),
+    });
+    await f.send('s1', 'Soup tonight?', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).board!.alternativeGroups).toHaveLength(1);
+    await f.send('s2', 'And a side?', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    expect(brief(f.seen.at(-1))).not.toContain('from the meeting whiteboard');
+  });
+
+  it('tells every later participant and the secretary what was chosen and what was not', async () => {
+    const f = await fixture({ takeNotes });
+    await f.send('s1', 'Soup tonight?', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    const board = (await viewOf(f)).board!;
+    const group = board.alternativeGroups[0]!;
+    const yukgaejang = board.cards.find((card) => card.title === 'Yukgaejang')!;
+    expect(
+      await command(f, 'choose', {
+        kind: 'choose_alternative',
+        groupId: group.groupId,
+        cardId: yukgaejang.cardId,
+        field: 'scope',
+      }),
+    ).toMatchObject({ ok: true });
+
+    await f.send('s2', 'What goes with it?', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    const decided =
+      '- Decided [core]: Which soup? → Yukgaejang (Spicy beef soup). Not chosen: Kalguksu (Noodles in broth)';
+    for (const input of f.seen.slice(-2)) {
+      expect(brief(input)).toContain('Where the person stands, from the meeting whiteboard:');
+      expect(brief(input)).toContain(decided);
+      expect(brief(input)).toContain('do not bring back an option the person did not choose');
+      expect(brief(input).indexOf(decided)).toBeGreaterThan(
+        brief(input).indexOf('What goes with it?'),
+      );
+    }
+
+    await f.send('s3', 'Write it up', [SECRETARY_ID]);
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen.at(-1)!.role.name).toBe('Secretary');
+    expect(brief(f.seen.at(-1))).toContain(decided);
+  });
+
+  it('follows a changed choice, and lists an open decision only while it is core', async () => {
+    const f = await fixture({ takeNotes });
+    await f.send('s1', 'Soup tonight?', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    const group = (await viewOf(f)).board!.alternativeGroups[0]!;
+    await f.send('s2', 'Anything else?', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    expect(brief(f.seen.at(-1))).toContain(
+      '- Still open [core]: Which soup? (options: Kalguksu (Noodles in broth) | Yukgaejang (Spicy beef soup))',
+    );
+
+    expect(
+      await command(f, 'unpin', { kind: 'set_anchor', targetId: group.groupId, anchored: false }),
+    ).toMatchObject({ ok: true });
+    await f.send('s3', 'And now?', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    expect(brief(f.seen.at(-1))).not.toContain('from the meeting whiteboard');
+
+    const [kalguksu] = group.cardIds;
+    await command(f, 'choose', {
+      kind: 'choose_alternative',
+      groupId: group.groupId,
+      cardId: kalguksu!,
+      field: 'scope',
+    });
+    await command(f, 'reopen', { kind: 'clear_card_disposition', cardIds: group.cardIds });
+    await command(f, 'reject', {
+      kind: 'set_card_disposition',
+      cardId: kalguksu!,
+      disposition: 'rejected',
+    });
+    await f.send('s4', 'Then?', ['builder']);
+    await f.meetings.idle(f.sessionId);
+    expect(brief(f.seen.at(-1))).toContain(
+      '- Decided: Which soup? → none of the options. Not chosen: Kalguksu (Noodles in broth)',
+    );
+    expect(brief(f.seen.at(-1))).not.toContain('→ Kalguksu');
+  });
+
+  it('carries a core agreement as common ground, not as a question still to rule on', async () => {
+    const f = await fixture({
+      takeNotes: async (request) =>
+        JSON.stringify({
+          decisionPoints: [],
+          agreements:
+            request.roundId === 'round_1'
+              ? [
+                  {
+                    title: 'Soup it is',
+                    text: 'Everyone wants soup',
+                    importance: 'core',
+                    supporters: request.answers
+                      .filter((a) => a.roundId === request.roundId)
+                      .map((a) => ref(a.roundId, a.participantId)),
+                  },
+                ]
+              : [],
+          remainingDissent: [],
+          unverifiedFacts: [],
+        }),
+    });
+    await f.send('s1', 'Soup tonight?', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    await f.send('s2', 'Which one?', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    expect(brief(f.seen.at(-1))).toContain(
+      '- Participants agree [core]: Soup it is (Everyone wants soup)',
+    );
+    expect(brief(f.seen.at(-1))).toContain('not a question to ask again');
+    expect(brief(f.seen.at(-1))).not.toContain('Not ruled on');
+    expect(brief(f.seen.at(-1))).not.toContain('has not settled yet');
+  });
+
+  it('shows the secretary what the whiteboard already holds so the minutes do not restate it', async () => {
+    const f = await fixture({
+      takeNotes: async (request) =>
+        JSON.stringify({
+          decisionPoints: [],
+          agreements: [],
+          remainingDissent: [],
+          unverifiedFacts:
+            request.roundId === 'round_1'
+              ? [{ title: 'Price', text: 'Nobody checked the price' }]
+              : [],
+        }),
+    });
+    await f.send('s1', 'Soup tonight?', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    await f.send('s2', 'Which one?', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    expect(brief(f.seen.at(-1))).not.toContain('Already written on the meeting whiteboard');
+
+    await f.send('s3', 'Write it up', [SECRETARY_ID]);
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen.at(-1)!.role.name).toBe('Secretary');
+    expect(brief(f.seen.at(-1))).toContain(
+      'Already written on the meeting whiteboard:\n- (unverified) Price: Nobody checked the price',
+    );
+    expect(brief(f.seen.at(-1))).toContain('add only what they lack');
+  });
+
+  it('gives a blind round the same decisions without any answer of that round', async () => {
+    const f = await fixture({ takeNotes });
+    await f.send('s1', 'Soup tonight?', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    const board = (await viewOf(f)).board!;
+    await command(f, 'choose', {
+      kind: 'choose_alternative',
+      groupId: board.alternativeGroups[0]!.groupId,
+      cardId: board.alternativeGroups[0]!.cardIds[0]!,
+      field: 'scope',
+    });
+    const before = f.seen.length;
+    await f.meetings.send(f.sessionId, {
+      kind: 'message',
+      blind: true,
+      commandId: 'blind',
+      mode: 'mock',
+      text: 'Spicy or mild?',
+    });
+    await f.meetings.idle(f.sessionId);
+    const briefs = f.seen.slice(before).map(brief);
+    expect(briefs.length).toBeGreaterThan(1);
+    expect(new Set(briefs).size).toBe(1);
+    expect(briefs[0]).toContain('- Decided [core]: Which soup? → Kalguksu (Noodles in broth)');
+    expect(briefs[0]).not.toMatch(/\[roundId=round_2\] (Architect|Builder|Tester)/u);
+  });
+
+  it('pins and unpins a card or a group, once per target, and refuses one that is not on the board', async () => {
+    const f = await fixture({ takeNotes });
+    await f.send('s1', 'Soup tonight?', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    const board = (await viewOf(f)).board!;
+    const [card] = board.cards;
+    expect(
+      await command(f, 'missing', { kind: 'set_anchor', targetId: 'card_missing', anchored: true }),
+    ).toMatchObject({ ok: false, error: 'invalid' });
+    const pin = {
+      commandId: 'pin',
+      expectedRevision: (await viewOf(f)).revision,
+      action: { kind: 'set_anchor', targetId: card!.cardId, anchored: true },
+    } as const;
+    expect(await f.meetings.board(f.sessionId, pin)).toMatchObject({ ok: true });
+    expect(await f.meetings.board(f.sessionId, pin)).toMatchObject({ ok: true });
+    await command(f, 'unpin', {
+      kind: 'set_anchor',
+      targetId: board.alternativeGroups[0]!.groupId,
+      anchored: false,
+    });
+    await command(f, 'unpin_again', {
+      kind: 'set_anchor',
+      targetId: board.alternativeGroups[0]!.groupId,
+      anchored: false,
+    });
+    expect((await viewOf(f)).board!.anchors).toEqual([
+      { targetId: card!.cardId, anchored: true },
+      { targetId: board.alternativeGroups[0]!.groupId, anchored: false },
+    ]);
+  });
 });
