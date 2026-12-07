@@ -113,9 +113,8 @@ export function WorkTab({
   const liveSession = liveRunId ? runFor(liveRunId) : sessionFor(session.sessionId);
   const currentSearch = sessionRoute.useSearch();
   const [departure, setDeparture] = useState(() => readDelegationReturn(session.sessionId));
-  const [supersededMessage, setSupersededMessage] = useState(() =>
-    departure ? currentSearch.message : undefined,
-  );
+  const capturedReturn = departure?.message === currentSearch.message ? departure : undefined;
+  const [supersededMessage, setSupersededMessage] = useState(() => capturedReturn?.message);
   const linkedMessage =
     currentSearch.message === supersededMessage ? undefined : currentSearch.message;
   if (supersededMessage !== undefined && currentSearch.message !== supersededMessage)
@@ -128,9 +127,16 @@ export function WorkTab({
   const returnKey = addressedReturn && `${addressedReturn.runId}/${addressedReturn.taskId}`;
   const returning = linkedMessage
     ? undefined
-    : ((returnKey === placedReturn ? undefined : addressedReturn) ?? departure);
+    : ((returnKey === placedReturn ? undefined : addressedReturn) ?? capturedReturn);
   const origin = session.delegationOrigin;
   const parentId = session.parentSessionId;
+  const parentReturn = parentId ? readDelegationReturn(parentId) : undefined;
+  const parentMessage =
+    parentReturn &&
+    origin?.sourceRunId === parentReturn.runId &&
+    origin.sourceTaskId === parentReturn.taskId
+      ? parentReturn.message
+      : undefined;
   useEffect(() => {
     if (!liveRunId) return;
     const release = retainRun(liveRunId);
@@ -227,7 +233,9 @@ export function WorkTab({
             rowOf={rowOf}
           />
         ) : null}
-        <DelegationConversation.Provider value={{ canOpen: canOpenDelegation, focus: returning }}>
+        <DelegationConversation.Provider
+          value={{ canOpen: canOpenDelegation, focus: returning, message: currentSearch.message }}
+        >
           <ChatView
             centerEmpty
             key={session.sessionId}
@@ -236,17 +244,19 @@ export function WorkTab({
             messagePart={returning ? `delegation:${returning.taskId}` : undefined}
             messageOffset={
               returning &&
-              departure?.runId === returning.runId &&
-              departure.taskId === returning.taskId
-                ? departure.offset
+              capturedReturn?.runId === returning.runId &&
+              capturedReturn.taskId === returning.taskId
+                ? capturedReturn.offset
                 : 0
             }
             onMessagePlaced={
-              returning
+              returning || (departure && linkedMessage)
                 ? () => {
-                    forgetDelegationReturn(session.sessionId, returning.runId, returning.taskId);
-                    setDeparture(undefined);
-                    setPlacedReturn(returnKey);
+                    if (departure) {
+                      forgetDelegationReturn(session.sessionId, departure);
+                      setDeparture(undefined);
+                    }
+                    if (returning) setPlacedReturn(returnKey);
                   }
                 : undefined
             }
@@ -267,6 +277,7 @@ export function WorkTab({
                           compose: true,
                           delegationRun: origin.sourceRunId,
                           delegationTask: origin.sourceTaskId,
+                          message: parentMessage,
                         }}
                       />
                     }

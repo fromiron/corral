@@ -172,18 +172,16 @@ export async function createStudioServices(): Promise<StudioServices> {
     const token = takeBootstrapToken();
     if (token) await openSession(http, token);
     const modesApi = new RunModesApi(http);
-    const choices = await modesApi.read().catch(() => ({ modes: {} }));
-    const workspaceId = 'workspaceId' in choices ? choices.workspaceId : undefined;
-    const commands = workspaceId
-      ? createRunCommandRecovery(
-          {
-            getItem: (key) => window.sessionStorage.getItem(key),
-            setItem: (key, value) => window.sessionStorage.setItem(key, value),
-          },
-          workspaceId,
-        )
-      : undefined;
-    const transport = new HttpSseTransport(http, commands ? { commands } : undefined);
+    const choices = await modesApi.read().catch(() => null);
+    const workspaceId = health.workspaceId ?? choices?.workspaceId;
+    const commands = createRunCommandRecovery(
+      {
+        getItem: (key) => window.sessionStorage.getItem(key),
+        setItem: (key, value) => window.sessionStorage.setItem(key, value),
+      },
+      health.workspaceId ?? health.backendSessionId,
+    );
+    const transport = new HttpSseTransport(http, { commands });
     let modeWrite: Promise<void> = Promise.resolve();
     const runs = createRunSessions(transport, commands);
     const repository = showDefaultTitles(new RestCorralRepository(http));
@@ -214,7 +212,7 @@ export async function createStudioServices(): Promise<StudioServices> {
       watchRuns: runs.watchRuns,
       disposeRuns: runs.dispose,
       editorSessions: new Map(),
-      runModes: choices.modes,
+      runModes: choices?.modes ?? {},
       saveRunMode: (key, mode) => {
         modeWrite = modeWrite.catch(() => {}).then(() => modesApi.set(key, mode));
         return modeWrite;

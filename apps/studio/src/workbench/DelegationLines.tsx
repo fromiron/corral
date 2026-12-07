@@ -24,6 +24,7 @@ export const DelegationNavigation = createContext<readonly LinkedDelegation[]>([
 export const DelegationConversation = createContext<{
   canOpen: boolean;
   focus?: { runId: string; taskId: string } | undefined;
+  message?: string | undefined;
 }>({ canOpen: false });
 
 export function DelegationLines({
@@ -42,7 +43,7 @@ export function DelegationLines({
   const linked = useContext(DelegationNavigation).filter(
     (child) => child.parentSessionId === sessionId && child.delegationOrigin.sourceRunId === runId,
   );
-  const { canOpen, focus } = useContext(DelegationConversation);
+  const { canOpen, focus, message } = useContext(DelegationConversation);
   const delegations = runDelegations(projection);
   if (!delegations.length) return null;
   const leadTask = projection.executions[projection.executionOrder[0] ?? '']?.taskId;
@@ -87,7 +88,7 @@ export function DelegationLines({
           )
             rememberDelegationReturn(
               sessionId,
-              captureDelegationReturn(runId, delegation.taskId, event.currentTarget),
+              captureDelegationReturn(runId, delegation.taskId, event.currentTarget, message),
             );
         };
         return (
@@ -215,6 +216,7 @@ function OpenDelegatedSession({
 }) {
   const t = useTranslations('Turn');
   const { workspaces } = useServices();
+  const { message } = useContext(DelegationConversation);
   const navigate = useNavigate();
   const pending = useRef<SubSessionRequest | null>(null);
   const [busy, setBusy] = useState(false);
@@ -222,7 +224,12 @@ function OpenDelegatedSession({
   if (!workspaces?.openSubSession) return null;
   const open = async (button: HTMLButtonElement) => {
     if (busy) return;
-    const departure = captureDelegationReturn(origin.sourceRunId, origin.sourceTaskId, button);
+    const departure = captureDelegationReturn(
+      origin.sourceRunId,
+      origin.sourceTaskId,
+      button,
+      message,
+    );
     const request = pending.current ?? {
       commandId: newCommandId(),
       title,

@@ -7,7 +7,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { AdviceArrival, type AdviceArrivalValue } from '../adviceArrival.ts';
-import { rememberDelegationReturn } from '../delegationReturn.ts';
+import { readDelegationReturn, rememberDelegationReturn } from '../delegationReturn.ts';
 import type { RunRecord, SteerRecord } from './entryMeta.ts';
 import type { WatchedExpiry } from './runRecords.ts';
 import { WorkTab } from './WorkTab.tsx';
@@ -192,6 +192,7 @@ it.each(['captured', 'link'] as const)(
         runId: 'run_origin',
         taskId: 'task_origin',
         offset: 0,
+        message: undefined,
       });
     else fixture.search = { delegationRun: 'run_origin', delegationTask: 'task_origin' };
     const { container, redraw } = await show([
@@ -211,6 +212,7 @@ it('places a captured delegation over the parent history message once', async ()
     runId: 'run_origin',
     taskId: 'task_origin',
     offset: 0,
+    message: 'm1',
   });
   const { container, redraw } = await show([
     entry('m1', { intent: 'next', runId: 'run_one' }),
@@ -225,6 +227,22 @@ it('places a captured delegation over the parent history message once', async ()
     await redraw();
     expect(document.activeElement).toBe(container.querySelector(`[data-chat-item="${message}"]`));
   }
+});
+
+it('focuses a different parent message and discards the saved delegation return', async () => {
+  fixture.search = { message: 'm2' };
+  const departure = { runId: 'run_origin', taskId: 'task_origin', offset: 0, message: 'm1' };
+  rememberDelegationReturn('session_meta', departure);
+  const { container, redraw } = await show([
+    entry('m1', { intent: 'next', runId: 'run_one' }),
+    entry('origin', { intent: 'next', runId: 'run_origin' }),
+    entry('m2', { intent: 'next', runId: 'run_other' }),
+  ]);
+  expect(document.activeElement).toBe(container.querySelector('[data-chat-item="m2"]'));
+  expect(readDelegationReturn('session_meta')).toBeUndefined();
+  fixture.search = { message: 'm1' };
+  await redraw();
+  expect(document.activeElement).toBe(container.querySelector('[data-chat-item="m1"]'));
 });
 
 it('each instruction gets its own directive, by the command it was sent as', async () => {

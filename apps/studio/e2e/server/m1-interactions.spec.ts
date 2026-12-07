@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { collaborationCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { activityBar, newConversation, openActivity, requestBox } from '../workbench.ts';
+import {
+  activityBar,
+  newConversation,
+  openActivity,
+  openTextSearch,
+  requestBox,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true, imageInput: true });
@@ -56,6 +62,7 @@ test('linked delegation restores the parent and points to the one answer card wi
   });
   await api(page, `/sessions/${sessionId}/worktree`, 'POST', {});
   let messageId: string | undefined;
+  let searchedMessageId: string | undefined;
   for (let index = 0; index < 10; index++) {
     const result = await api<{ session: { entries: { entryId: string }[] } }>(
       page,
@@ -68,8 +75,9 @@ test('linked delegation restores the parent and points to the one answer card wi
       },
     );
     if (index === 2) messageId = result.session.entries.at(-1)?.entryId;
+    if (index === 7) searchedMessageId = result.session.entries.at(-1)?.entryId;
   }
-  if (!messageId) throw new Error('fixture message was not recorded');
+  if (!messageId || !searchedMessageId) throw new Error('fixture messages were not recorded');
   const { runId } = corral.server.coordinator.startRun({
     schemaVersion: '0.1',
     commandId: 'delegation_round_trip',
@@ -123,6 +131,16 @@ test('linked delegation restores the parent and points to the one answer card wi
   await expect(requestBox(page)).toHaveValue('Parent still has a draft');
   await expect(row.locator('[data-delegation-focus]')).toBeFocused();
   expect(Math.abs((await rowOffset()) - beforeLink)).toBeLessThanOrEqual(2);
+
+  await linked.click();
+  await expect(back).toBeVisible();
+  const search = await openTextSearch(page);
+  await search.getByRole('textbox').fill('Earlier request 7');
+  await search.getByRole('switch', { name: 'Include private messages and results' }).click();
+  await search.getByRole('link', { name: /Earlier request 7/ }).click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('message') === searchedMessageId);
+  await expect(page.locator(`[data-chat-item="${searchedMessageId}"]`)).toBeFocused();
+  await expect(requestBox(page)).toHaveValue('Parent still has a draft');
 
   const privateText = 'Private contents from /tmp/notes.txt';
   let delivered = false;
@@ -209,8 +227,16 @@ test('linked delegation restores the parent and points to the one answer card wi
   expect(archive).not.toContain('iVBORw0');
 });
 
-for (const committed of [true, false]) {
-  test(`Studio recovers the original attachment answer after reload when it ${committed ? 'reached' : 'missed'} the host`, async ({
+for (const { scenario, committed, startupModesFailure } of [
+  { scenario: 'after the answer reaches the host', committed: true, startupModesFailure: false },
+  { scenario: 'after the answer misses the host', committed: false, startupModesFailure: false },
+  {
+    scenario: 'after the startup run-modes read fails',
+    committed: false,
+    startupModesFailure: true,
+  },
+]) {
+  test(`Studio recovers the original attachment answer on reload ${scenario}`, async ({
     page,
     corral,
   }) => {
@@ -226,7 +252,15 @@ for (const committed of [true, false]) {
       ),
       fauxAssistantMessage('I received the source.'),
     ]);
+    let modeReads = 0;
+    if (startupModesFailure)
+      await page.route('**/api/v1/run-modes', async (route) => {
+        if (route.request().method() === 'GET' && ++modeReads === 1)
+          return route.fulfill({ status: 503, json: { error: { code: 'INTERNAL' } } });
+        return route.continue();
+      });
     await corral.open('/');
+    if (startupModesFailure) expect(modeReads).toBe(1);
     await newConversation(page);
     await requestBox(page).fill('Ask me for the source.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -286,7 +320,14 @@ for (const committed of [true, false]) {
         response.request().method() === 'GET' &&
         response.url().endsWith(`${commandsUrl}/${commandId}`),
     );
+    const modesReload = startupModesFailure
+      ? page.waitForResponse(
+          (response) =>
+            response.request().method() === 'GET' && response.url().endsWith('/api/v1/run-modes'),
+        )
+      : undefined;
     await page.reload();
+    if (modesReload) expect((await modesReload).ok()).toBe(true);
     expect((await lookup).status()).toBe(committed ? 200 : 404);
     if (!committed) {
       await attach();

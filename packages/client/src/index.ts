@@ -558,6 +558,7 @@ export interface ServerHealth {
   schemaVersion: string;
   version: string;
   backendSessionId: string;
+  workspaceId?: string;
   /** Whether this server can run real models (signed in or not). */
   live: boolean;
   pathEngine: PathEngineStatus;

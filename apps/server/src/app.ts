@@ -956,6 +956,7 @@ async function createCorralServer(
     schemaVersion: SCHEMA_VERSION,
     version: options.version ?? packageJson.version,
     backendSessionId,
+    workspaceId: workspace.id,
     live: registry !== null,
     pathEngine: await files.pathEngineStatus(),
     // Whether this host shares the Paddock (workbench.md 공유 개발 모드).
