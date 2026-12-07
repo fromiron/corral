@@ -356,6 +356,7 @@ export function MeetingPage({ session }: { session: WorkSession }) {
                       )
                     }
                     onOpenBoard={(card) => openBoard(card ? { card, lane: null } : null)}
+                    onPinned={dockRail}
                   />
                 ),
               },

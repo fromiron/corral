@@ -224,7 +224,7 @@
 .meeting-rail-expand {
   display: none;
 }
-@container meeting (min-width: 68rem) {
+@container meeting (min-width: 62rem) {
   [data-meeting-stage][data-rail="open"] .meeting-rail {
     display: flex;
   }

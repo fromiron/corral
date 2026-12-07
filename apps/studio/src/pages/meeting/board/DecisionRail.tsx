@@ -27,7 +27,7 @@ const dot = (state: AnchorItem['state']) =>
       aria-hidden="true"
       className={cn(
         'mt-1.5 ms-0.5 me-0.5 size-2 shrink-0 rounded-full',
-        state === 'review' ? 'bg-warning' : 'bg-success',
+        state === 'decided' ? 'bg-success' : 'bg-warning',
       )}
     />
   );
@@ -57,7 +57,7 @@ export function AnchorWidget({
     <aside
       data-anchor-widget
       aria-label={t('anchors.title')}
-      className="meeting-rail min-h-0 w-64 shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain py-3 pe-3 text-body"
+      className="meeting-rail min-h-0 w-60 shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain py-3 pe-3 text-body"
     >
       <div className="flex min-w-0 items-center gap-2 ps-2">
         <h2 className="min-w-0 flex-1 truncate text-caption text-muted-foreground" style={semibold}>
@@ -102,6 +102,10 @@ export function AnchorWidget({
                     <span data-anchor-review className="shrink-0 text-warning">
                       {t('anchors.review')}
                     </span>
+                  ) : item.state === 'contesting' && item.note ? (
+                    <span data-anchor-contesting className="shrink-0 text-warning">
+                      {t(`kinds.${item.note}`)}
+                    </span>
                   ) : null}
                 </span>
                 {item.value ? (
@@ -126,7 +130,11 @@ export function AnchorWidget({
         onClick={onOpenBoard}
       >
         <span className="grid min-w-0 flex-1 gap-0.5">
-          <span>{t('anchors.all')}</span>
+          <span data-anchor-all>
+            {trail.anchors.length > SHOWN_ANCHORS
+              ? t('anchors.more', { count: trail.anchors.length })
+              : t('anchors.all')}
+          </span>
           <span className="tabular-nums">
             {t('anchors.counts', { decided: trail.decided, open: trail.open })}
           </span>

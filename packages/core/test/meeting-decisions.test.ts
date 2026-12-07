@@ -197,6 +197,38 @@ describe('structured minutes and human decisions', () => {
     });
   });
 
+  it('keeps the minutes and their candidate when two options turn out to be the same line', async () => {
+    const said = (text: string, participantId: string) => ({
+      text,
+      sources: [{ roundId: 'r1', participantId }],
+    });
+    const f = await setup(
+      JSON.stringify({
+        ...document,
+        decisionPoints: [
+          {
+            title: 'Which store?',
+            options: [
+              said('Use SQLite', 'a'),
+              said('Use SQLite.', 'b'),
+              { text: 'Use files', sources: [] },
+            ],
+          },
+          { title: 'One service or two?', options: [said('One', 'a'), said('Two', 'b')] },
+        ],
+      }),
+    );
+    expect(await f.record()).toMatchObject({ ok: true });
+    const state = await f.state();
+    expect(MeetingState.safeParse(state).success).toBe(true);
+    expect((await f.minutes()).document?.candidates).toEqual(document.candidates);
+    expect(state.board?.alternativeGroups.map((group) => group.label)).toEqual([
+      'One service or two?',
+    ]);
+    expect(state.board?.cards.map((card) => card.text)).not.toContain('Use SQLite');
+    expect(state.board?.cards.filter((card) => card.kind === 'candidate')).toHaveLength(1);
+  });
+
   it('malformed output is a visible failure, never guessed into a candidate', async () => {
     const f = await setup('Everyone approved. Execute now.');
     await f.record();

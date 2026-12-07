@@ -16,6 +16,7 @@ import { sha256Hex } from './definition-hash.ts';
 
 type Card = MeetingBoardState['cards'][number];
 type Group = MeetingBoardState['alternativeGroups'][number];
+type DecisionField = MeetingDecisionItemMeta['field'];
 type Entry = {
   kind: Card['kind'];
   title?: string | undefined;
@@ -131,20 +132,38 @@ function withNotes(board: MeetingBoardState, added: Notes) {
   const cards = [...board.cards];
   const alternativeGroups = [...board.alternativeGroups];
   const cardIds: string[] = [];
+  let linked = false;
   const place = (card: Card) => {
-    const same = cards.find(
+    const at = cards.findIndex(
       (c) => c.kind === card.kind && sameWords(c.text) === sameWords(card.text),
     );
-    if (same) return same.cardId;
-    cards.push(card);
-    cardIds.push(card.cardId);
-    return card.cardId;
+    const same = cards[at];
+    if (!same) {
+      cards.push(card);
+      cardIds.push(card.cardId);
+      return card.cardId;
+    }
+    const gained = {
+      ...(card.importance === 'core' && same.importance !== 'core' ? core('core') : {}),
+      ...(card.contests && !same.contests && card.contests !== same.cardId
+        ? { contests: card.contests }
+        : {}),
+    };
+    if (Object.keys(gained).length) {
+      cards[at] = { ...same, ...gained };
+      linked = true;
+    }
+    return same.cardId;
   };
   for (const card of added.cards) place(card);
   for (const { group, options } of added.points) {
+    const distinct = options.filter(
+      (option, at) =>
+        options.findIndex((other) => sameWords(other.text) === sameWords(option.text)) === at,
+    );
     const known = (option: Card) =>
       cards.find((c) => c.kind === 'claim' && sameWords(c.text) === sameWords(option.text))?.cardId;
-    const kept = [...new Set(options.map((option) => known(option) ?? option.cardId))];
+    const kept = distinct.map((option) => known(option) ?? option.cardId);
     if (
       kept.length < 2 ||
       alternativeGroups.some(
@@ -154,9 +173,14 @@ function withNotes(board: MeetingBoardState, added: Notes) {
       )
     )
       continue;
-    alternativeGroups.push({ ...group, cardIds: [...new Set(options.map(place))] });
+    alternativeGroups.push({ ...group, cardIds: distinct.map(place) });
   }
-  return { board: { ...board, cards, alternativeGroups }, cardIds };
+  return {
+    board: { ...board, cards, alternativeGroups },
+    cardIds,
+    changed:
+      linked || cardIds.length > 0 || alternativeGroups.length > board.alternativeGroups.length,
+  };
 }
 
 export function currentMeetingBoard(meeting: MeetingState): MeetingBoardState {
@@ -386,16 +410,39 @@ export function meetingNotedBrief(board: MeetingBoardState): string[] {
   ];
 }
 
-export function meetingDecisionBrief(board: MeetingBoardState): string[] {
+const FILED: Record<DecisionField, string> = {
+  scope: 'Accepted into scope',
+  excludedScope: 'Excluded from scope',
+  acceptanceCriteria: 'Accepted as an acceptance criterion',
+  remainingDissent: 'Kept as remaining dissent',
+  evidence: 'Accepted as evidence',
+  risks: 'Accepted as a risk',
+  actions: 'Accepted as an action',
+  rejectedAlternatives: 'Rejected',
+};
+const TURNED_DOWN: ReadonlySet<DecisionField> = new Set(['excludedScope', 'rejectedAlternatives']);
+
+export function meetingDecisionBrief(board: MeetingBoardState, supersedes = false): string[] {
   const clip = (text: string) =>
     text.length > DECISION_TEXT ? `${text.slice(0, DECISION_TEXT)}…` : text;
   const said = (card: Card) => clip(card.title ? `${card.title} (${card.text})` : card.text);
   const mark = (targetId: string) => (meetingAnchored(board, targetId) ? ' [core]' : '');
-  const ruling = new Map(board.cardDispositions.map((d) => [d.cardId, d.disposition]));
+  const ruling = new Map(board.cardDispositions.map((d) => [d.cardId, d]));
+  const filed = (card: Card) => {
+    const ruled = ruling.get(card.cardId);
+    return ruled?.disposition === 'adopted' ? ruled.field : null;
+  };
+  const option = (card: Card) => {
+    const field = filed(card);
+    return field && field !== 'scope' && field !== 'rejectedAlternatives'
+      ? `${said(card)} [${FILED[field].toLowerCase()}]`
+      : said(card);
+  };
   const grouped = new Set<string>();
   const settled: string[] = [];
   const agreed: string[] = [];
   const open: string[] = [];
+  let ruledOut = false;
   for (const group of board.alternativeGroups) {
     const options = group.cardIds.flatMap((id) => {
       const card = board.cards.find((c) => c.cardId === id);
@@ -403,37 +450,51 @@ export function meetingDecisionBrief(board: MeetingBoardState): string[] {
       grouped.add(id);
       return [card];
     });
-    const chosen = options.filter((card) => ruling.get(card.cardId) === 'adopted');
-    const dropped = options.filter((card) => ruling.get(card.cardId) === 'rejected');
-    if (chosen.length || dropped.length)
+    const chosen = options.filter((card) => {
+      const field = filed(card);
+      return field !== null && !TURNED_DOWN.has(field);
+    });
+    const dropped = options.filter((card) => ruling.has(card.cardId) && !chosen.includes(card));
+    const pending = options.filter((card) => !ruling.has(card.cardId));
+    const head = `${mark(group.groupId)}: ${clip(group.label)}`;
+    const names = (cards: readonly Card[], between: string) => cards.map(option).join(between);
+    if (chosen.length || (dropped.length && !pending.length))
       settled.push(
-        `- Decided${mark(group.groupId)}: ${clip(group.label)} → ${
-          chosen.length ? chosen.map(said).join('; ') : 'none of the options'
-        }${dropped.length ? `. Not chosen: ${dropped.map(said).join('; ')}` : ''}`,
+        `- Decided${head} → ${chosen.length ? names(chosen, '; ') : 'none of the options'}${
+          dropped.length ? `. Not chosen: ${names(dropped, '; ')}` : ''
+        }${pending.length ? `. Not ruled on: ${names(pending, '; ')}` : ''}`,
       );
-    else if (options.length && meetingAnchored(board, group.groupId))
+    else if (dropped.length) {
+      ruledOut = true;
       open.push(
-        `- Still open [core]: ${clip(group.label)} (options: ${options.map(said).join(' | ')})`,
+        `- Still open${head} (options: ${names(pending, ' | ')}). Ruled out: ${names(dropped, '; ')}`,
       );
+    } else if (options.length && meetingAnchored(board, group.groupId))
+      open.push(`- Still open${head} (options: ${names(options, ' | ')})`);
   }
   for (const card of board.cards) {
     if (grouped.has(card.cardId) || card.kind === 'candidate') continue;
     const ruled = ruling.get(card.cardId);
     if (ruled)
       settled.push(
-        `- ${ruled === 'adopted' ? 'Accepted' : 'Rejected'}${mark(card.cardId)}: ${said(card)}`,
+        `- ${ruled.disposition === 'adopted' ? FILED[ruled.field] : 'Rejected'}${mark(card.cardId)}: ${said(card)}`,
       );
     else if (!meetingAnchored(board, card.cardId)) continue;
     else if (card.kind === 'agreement') agreed.push(`- Participants agree [core]: ${said(card)}`);
     else open.push(`- Not ruled on [core] (${card.kind}): ${said(card)}`);
   }
-  if (!settled.length && !agreed.length && !open.length) return [];
+  if (!settled.length && !agreed.length && !open.length)
+    return supersedes
+      ? [
+          'The meeting whiteboard holds none of the person’s decisions now. What an earlier whiteboard list in this conversation called decided, accepted, excluded or rejected has been reopened and no longer applies.',
+        ]
+      : [];
   return [
     'Where the person stands, from the meeting whiteboard:',
     ...[...settled, ...agreed, ...open].slice(-DECISION_LINES),
-    ...(settled.length
+    ...(settled.length || ruledOut
       ? [
-          'Decided, accepted and rejected lines are settled. Build on what was chosen, and do not bring back an option the person did not choose unless they ask to reopen it.',
+          'Lines marked decided, accepted, kept, excluded or rejected are settled, and so is an option listed as ruled out. Build on what was chosen, leave out what was excluded or rejected, and do not bring back an option the person did not choose unless they ask to reopen it.',
         ]
       : []),
     ...(agreed.length
@@ -442,7 +503,12 @@ export function meetingDecisionBrief(board: MeetingBoardState): string[] {
         ]
       : []),
     ...(open.length
-      ? ['A line still open or not ruled on is a core point the person has not settled yet.']
+      ? ['A line still open or not ruled on is a point the person has not settled yet.']
+      : []),
+    ...(supersedes
+      ? [
+          'This list is the whiteboard as it stands now and replaces every earlier one in this conversation: a ruling it no longer shows has been reopened.',
+        ]
       : []),
   ];
 }

@@ -5737,7 +5737,7 @@
     "message": "Meeting message",
     "placeholder": "Write a message",
     "send": "Send",
-    "summarise": "Ask secretary for a plan",
+    "summarise": "Ask secretary to summarize",
     "summaryRequest": "Please organise our conversation into meeting minutes and propose a conclusion from what we have reached: an implementation plan for development work, or the decision and its reasons for an everyday choice. Keep unresolved questions separate from what is agreed.",
     "queued": "Waiting message",
     "sendQueued": "Send now",
@@ -5881,7 +5881,7 @@
       "interrupted": "Interrupted"
     },
     "soFar": "Decided so far",
-    "askSecretary": "Ask the secretary to write it up",
+    "askSecretary": "Ask secretary to summarize",
     "decideAsIs": "Decide as written",
     "copyDecision": "Copy decision",
     "copied": "Copied",
@@ -6023,6 +6023,7 @@
       "collapse": "Collapse core decisions",
       "expand": "Show core decisions",
       "all": "See every link in the whiteboard",
+      "more": "View all {count} core decisions",
       "counts": "Decided {decided} · Open {open}"
     },
     "strip": {

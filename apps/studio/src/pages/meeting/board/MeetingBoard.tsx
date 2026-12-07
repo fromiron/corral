@@ -35,6 +35,7 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { MeetingDiagnostics } from '../../../workbench/MeetingDiagnostics.tsx';
 import { reveal } from '../../../workbench/reviewNavigation.ts';
 import { RecipientChips } from '../../../workbench/session/composer/RecipientChips.tsx';
+import { useContainerStep } from '../../../workbench/useContainerAtLeast.ts';
 import { chooseAlternative, reopenCards } from './boardActions.ts';
 import {
   ADOPT_FIELDS,
@@ -75,6 +76,7 @@ export interface FinalLink {
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 const NO_ANSWER = new Set(['not_started', 'refused', 'failed', 'stopped', 'interrupted']);
+const SHOWN_THEN_BESIDE = [1, 896];
 
 const NO_BOARD: MeetingBoardState = {
   cards: [],
@@ -117,6 +119,10 @@ export function MeetingBoard({
   const [link, setLink] = useState<TrailLink>({ cardId: null, from: 'trail' });
   const [handled, setHandled] = useState<string | null>(null);
   const focused = useRef<string | null>(null);
+  const frame = useRef<HTMLElement>(null);
+  const width = useContainerStep(frame, SHOWN_THEN_BESIDE);
+  const [beside, setBeside] = useState(false);
+  if (width > 0 && beside !== width > 1) setBeside(width > 1);
   const headingId = useId();
   const textId = useId();
   const board = view.board ?? NO_BOARD;
@@ -312,14 +318,9 @@ export function MeetingBoard({
           </Badge>
         ) : null}
         {several ? (
-          <span className="ms-1.5 flex shrink-0 -space-x-1">
+          <span data-board-supporters className="ms-1.5 flex shrink-0 gap-0.5">
             {[...new Set(refs.map((ref) => ref.participantId))].map((id) => (
-              <AgentAvatar
-                key={id}
-                name={nameOf(id)}
-                size={16}
-                className="ring-2 ring-background"
-              />
+              <AgentAvatar key={id} name={nameOf(id)} size={18} />
             ))}
           </span>
         ) : null}
@@ -588,7 +589,11 @@ export function MeetingBoard({
               onClick={() => void anchor(entry.groupId)}
             >
               <Pin
-                className={anchored(entry.groupId) ? 'fill-current text-foreground' : undefined}
+                className={
+                  anchored(entry.groupId)
+                    ? 'fill-muted-foreground/30 text-muted-foreground'
+                    : undefined
+                }
               />
             </Button>
           </Tooltip>
@@ -676,8 +681,23 @@ export function MeetingBoard({
   const lastReading = notes?.readings.at(-1);
   const laneCount = LANES.reduce((sum, lane) => sum + layout.lanes[lane].length, 0);
 
+  const finalDecision = final ? (
+    <div
+      key="final"
+      data-board-final
+      className="order-1 flex min-w-0 flex-col gap-4 @4xl:order-2 @4xl:min-h-0 @4xl:overflow-y-auto @4xl:overscroll-contain @4xl:pe-2"
+    >
+      {final({
+        hot: link.from === 'trail' ? link.cardId : null,
+        onHot: (cardId) => setLink({ cardId, from: 'final' }),
+        onShowCard: showCard,
+      })}
+    </div>
+  ) : null;
+
   return (
     <section
+      ref={frame}
       aria-labelledby={headingId}
       data-meeting-board
       className="@container flex h-full min-h-0 min-w-0 flex-col text-body"
@@ -711,10 +731,12 @@ export function MeetingBoard({
         {actions ? <div className="ms-auto flex shrink-0 items-center gap-1">{actions}</div> : null}
       </header>
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-x-8 gap-y-6 overflow-y-auto overscroll-contain px-4 pb-6 sm:px-6 @4xl:grid-cols-[minmax(0,1fr)_minmax(20rem,28rem)] @4xl:content-stretch @4xl:overflow-hidden">
+        {beside ? null : finalDecision}
         <section
+          key="trail"
           data-board-trail
           aria-label={t('trail')}
-          className="flex min-w-0 flex-col gap-4 @4xl:min-h-0 @4xl:overflow-y-auto @4xl:overscroll-contain @4xl:pe-2"
+          className="order-2 flex min-w-0 flex-col gap-4 @4xl:order-1 @4xl:min-h-0 @4xl:overflow-y-auto @4xl:overscroll-contain @4xl:pe-2"
         >
           {selection.length ? (
             <div
@@ -878,18 +900,7 @@ export function MeetingBoard({
             </ContextMenu>
           </SizeScope>
         </section>
-        {final ? (
-          <div
-            data-board-final
-            className="-order-1 flex min-w-0 flex-col gap-4 @4xl:order-none @4xl:min-h-0 @4xl:overflow-y-auto @4xl:overscroll-contain @4xl:pe-2"
-          >
-            {final({
-              hot: link.from === 'trail' ? link.cardId : null,
-              onHot: (cardId) => setLink({ cardId, from: 'final' }),
-              onShowCard: showCard,
-            })}
-          </div>
-        ) : null}
+        {beside ? finalDecision : null}
       </div>
       <Popover
         open={challenge !== null}
@@ -930,7 +941,7 @@ export function MeetingBoard({
 function CoreMark({ label }: { label: string }) {
   return (
     <span data-board-core className="me-1 inline-flex align-[-0.125em] text-muted-foreground">
-      <Pin aria-hidden="true" className="size-3.5 fill-current" />
+      <Pin aria-hidden="true" className="size-3.5 fill-muted-foreground/30" />
       <span className="sr-only">{label}</span>
     </span>
   );

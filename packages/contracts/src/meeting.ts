@@ -117,6 +117,7 @@ export type MeetingConfig = z.infer<typeof MeetingConfig>;
 /** What was recorded when a round asked one participant; its progress is the Run's. */
 export const MeetingAnswer = z.strictObject({
   contextOrder: z.int().min(0).optional(),
+  contextStanding: z.boolean().optional(),
   /** Completion/mention processing is durable even when parallel answers finish out of order. */
   followed: z.boolean().optional(),
   participantId: Identifier,

@@ -772,7 +772,7 @@ it('names the reviewed minutes once, where the secretary posted them, and not in
   // No prompt row restating the next step, and the recipients' rule is not a visible sentence.
   expect(composer.textContent).not.toContain('handoffNeeds');
   expect([...composer.querySelectorAll('p')].some((p) => p.textContent === 'everyone')).toBe(false);
-  // Asking the secretary for a plan stays one quiet action beside Send.
+  // Asking the secretary to summarize stays one quiet action beside Send.
   expect(f.button('summarise')?.closest('[data-testid="chat-composer"]')).toBe(composer);
 });
 
@@ -1067,7 +1067,7 @@ it('keeps only the latest minutes error visible outside the collapsed panel with
     kind: 'message',
     mentions: ['secretary'],
   });
-  // With no minutes to adopt, the next step is the composer's own request for a plan.
+  // With no minutes to adopt, the next step is the composer's own request to the secretary.
   expect(f.button('summarise')?.hasAttribute('disabled')).toBe(false);
 });
 
@@ -1497,6 +1497,90 @@ it('a decision the round raised sits right under that round and is chosen in the
   await f.hide();
   await mount(releaseDay({ sessionId: 'another_meeting' }));
   expect(decisionPoint()?.dataset.decisionState).toBe('open');
+});
+
+it('answering a decision in the person’s own words adds its question to the box on screen, after what is written, and gives it the focus', async () => {
+  const f = await mount(releaseDay());
+  await f.type('Before that,');
+  const elsewhere = new CustomEvent('corral:carry-answer', {
+    detail: { sessionId: 'another_meeting', text: 'Not for this box' },
+    cancelable: true,
+  });
+  await act(async () => window.dispatchEvent(elsewhere));
+  expect(elsewhere.defaultPrevented).toBe(false);
+  expect(f.box.value).toBe('Before that,');
+  await act(async () =>
+    decisionPoint()?.querySelector<HTMLElement>('[data-decision-answer]')?.click(),
+  );
+  expect(f.box.value).toBe('Before that,\n\ndecide.answerDraft');
+  await vi.waitFor(() => expect(document.activeElement).toBe(f.box));
+  expect(f.box.selectionStart).toBe(f.box.value.length);
+});
+
+const doubted = () => {
+  const current = releaseDay();
+  const board = must(current.board, 'the fixture board');
+  return {
+    ...current,
+    board: {
+      ...board,
+      cards: [
+        ...board.cards,
+        {
+          cardId: 'card_doubt',
+          kind: 'dissent',
+          title: 'Friday is a holiday',
+          text: 'Nobody is in',
+          sourceRefs: [{ roundId: 'round_1', participantId: 'p2' }],
+          contests: 'group_day',
+        },
+      ],
+    },
+    liveNotes: {
+      available: true,
+      paused: false,
+      readingRoundId: null,
+      readings: [
+        {
+          roundId: 'round_1',
+          createdAt: 'x',
+          cardIds: ['card_fri', 'card_mon', 'card_doubt'],
+          error: null,
+        },
+      ],
+    },
+  } as MeetingView;
+};
+
+it('pinning a line in the conversation opens the core decisions at once, where an arriving one would wait', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const widget = () => document.body.querySelector<HTMLElement>('[data-anchor-widget]');
+  const f = await mount(
+    view({
+      liveNotes: { available: true, paused: false, readingRoundId: 'round_1', readings: [] },
+    }),
+  );
+  const board = vi.fn(async (_sessionId: string, _request: unknown) => ({
+    ok: true,
+    outcome: 'updated',
+  }));
+  f.meetings.board = board;
+  f.meetings.view.mockResolvedValue(doubted());
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(widget()).toBeNull();
+  await act(async () =>
+    document.body
+      .querySelector<HTMLElement>('[data-raised-note="card_doubt"] [data-decision-pin]')
+      ?.click(),
+  );
+  expect(board).toHaveBeenCalledWith(
+    'session_1',
+    expect.objectContaining({
+      action: { kind: 'set_anchor', targetId: 'card_doubt', anchored: true },
+    }),
+  );
+  expect(widget()).not.toBeNull();
+  expect(stage()?.dataset.rail).toBe('open');
 });
 
 it('a sealed blind round shows no notes or decisions of its own until it opens', async () => {

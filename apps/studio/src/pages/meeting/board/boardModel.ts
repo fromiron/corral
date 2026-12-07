@@ -247,7 +247,8 @@ export interface AnchorItem {
   id: string;
   label: string;
   value: string | null;
-  state: 'decided' | 'open' | 'review';
+  state: 'decided' | 'open' | 'review' | 'contesting';
+  note: NoteKind | null;
   roundId: string | null;
   cardId: string;
 }
@@ -306,16 +307,21 @@ export function decisionTrail(view: MeetingView): DecisionTrail {
     return made;
   };
   const grouped = new Set<string>();
-  const points = [...layout.lanes.decide, ...layout.lanes.settled].flatMap((entry) => {
-    if (entry.kind !== 'alternatives') return [];
-    const group = board.alternativeGroups.find((g) => g.groupId === entry.groupId);
+  const entries = new Map(
+    [...layout.lanes.decide, ...layout.lanes.settled].flatMap((entry) =>
+      entry.kind === 'alternatives' ? [[entry.groupId, entry] as const] : [],
+    ),
+  );
+  const points = board.alternativeGroups.flatMap((group) => {
+    const entry = entries.get(group.groupId);
+    if (!entry) return [];
     for (const card of entry.cards) grouped.add(card.cardId);
     const sourced = entry.cards
       .flatMap((card) => card.sourceRefs.map((ref) => ref.roundId))
       .filter((id) => roundAt.has(id))
       .sort((a, b) => (roundAt.get(b) ?? 0) - (roundAt.get(a) ?? 0))[0];
     const roundId =
-      [group?.roundId, entry.cards.map((card) => readRound.get(card.cardId)).find(Boolean)].find(
+      [group.roundId, entry.cards.map((card) => readRound.get(card.cardId)).find(Boolean)].find(
         (id) => id !== undefined && roundAt.has(id),
       ) ??
       sourced ??
@@ -323,7 +329,7 @@ export function decisionTrail(view: MeetingView): DecisionTrail {
     const point: DecisionPoint = {
       id: entry.groupId,
       question: entry.label,
-      topic: group?.topic ?? entry.label,
+      topic: group.topic ?? entry.label,
       roundId,
       cards: entry.cards,
       chosen: entry.cards.filter((card) => ruled.get(card.cardId)?.disposition === 'adopted'),
@@ -362,6 +368,7 @@ export function decisionTrail(view: MeetingView): DecisionTrail {
         label: point.topic,
         value: point.settled ? conclusionOf(point) : null,
         state: !point.settled ? 'open' : point.contested ? 'review' : 'decided',
+        note: null,
         roundId: point.roundId,
         cardId: point.cards[0]?.cardId ?? '',
       });
@@ -373,10 +380,13 @@ export function decisionTrail(view: MeetingView): DecisionTrail {
       label: card.title ?? card.text,
       value: card.title ? card.text : null,
       state: !(ruled.has(card.cardId) || card.kind === 'agreement')
-        ? 'open'
+        ? contestedName(view, card)
+          ? 'contesting'
+          : 'open'
         : contests.has(card.cardId)
           ? 'review'
           : 'decided',
+      note: NOTE_KINDS.find((kind) => kind === card.kind) ?? null,
       roundId: readRound.get(card.cardId) ?? null,
       cardId: card.cardId,
     });

@@ -23,7 +23,7 @@ One change moves through five steps. Each step keeps a link to the one before it
 
 - **Answer blind.** With **Blind round** on, one message goes to every participant at once, each on its own model. No participant reads the others' answers in that round.
 - **Read the code first.** In a linked and trusted folder, participants may list and read files before they answer. They cannot change anything, and an answer names only the files it actually read.
-- **A typed board.** When the round is done, **Ask secretary for a plan** has the secretary write the minutes, and the whiteboard sorts them into cards: issues, positions, agreements, dissent, unverified facts and decision candidates. A cancelled or failed answer never counts as agreement.
+- **A typed board.** When the round is done, **Ask secretary to summarize** has the secretary write the minutes, and the whiteboard sorts them into cards: issues, positions, agreements, dissent, unverified facts and decision candidates. A cancelled or failed answer never counts as agreement.
 - **Work the cards.** **Pin passage** quotes an answer, **Group as alternatives** sets cards side by side, **Ask for a challenge** has chosen participants argue against one card, and **Adopt as…** or **Reject** moves a card into the decision draft. A rejected card stays on record as a rejected alternative.
 - **Versioned decisions.** **Adopt decision** saves the draft as the next decision version (Decision v1, v2…). Each adopted line keeps a link to its source card, and the decision keeps the dissent that remains.
 

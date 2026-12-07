@@ -113,7 +113,7 @@ const whiteboard = (page: Page) => page.locator('[data-meeting-whiteboard]');
 async function adoptDecision(page: Page, id: string) {
   await send(page, 'Should we split the service?');
   await finishReplies(page, id, 0);
-  await page.getByRole('button', { name: 'Ask secretary for a plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
   await finishReplies(page, id, 1);
   await expect
     .poll(async () => (await meeting(page, id)).minutes?.[0]?.document?.candidates.length)
@@ -281,7 +281,7 @@ test.describe('general chat', () => {
     );
     expect(corral.server.coordinator.listRuns()).toHaveLength(5);
 
-    await page.getByRole('button', { name: 'Ask secretary for a plan', exact: true }).click();
+    await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
     await finishReplies(page, id, 3);
     await expect(
       conversation.getByRole('article', { name: 'Secretary', exact: true }),
@@ -573,7 +573,7 @@ test.describe('default simulation', () => {
     await finishReplies(page, id, 0);
     await expect(page.getByTestId('chat-timeline')).toContainText('Simulated response');
     await expect(page.getByTestId('chat-timeline')).not.toContainText('brief@run_input');
-    await page.getByRole('button', { name: 'Ask secretary for a plan', exact: true }).click();
+    await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
     await finishReplies(page, id, 1);
     await expect
       .poll(async () => (await meeting(page, id)).minutes?.[0]?.document?.candidates.length)
@@ -613,7 +613,7 @@ test.describe('secretary failure', () => {
     const id = await createMeeting(page, corral, false);
     await send(page, 'Discuss an example');
     await finishReplies(page, id, 0);
-    await page.getByRole('button', { name: 'Ask secretary for a plan', exact: true }).click();
+    await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
     await finishReplies(page, id, 1);
     const recovery = page
       .getByRole('alert')

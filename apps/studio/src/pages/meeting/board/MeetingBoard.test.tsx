@@ -789,24 +789,28 @@ function mountNotes(current: MeetingView, roundId: string, deferred: string[] = 
   const command = { available: true, busy: false, error: '', send, run: vi.fn() };
   const onDefer = vi.fn();
   const onOpenBoard = vi.fn();
+  const onPinned = vi.fn();
   const notes = decisionTrail(current).rounds.get(roundId);
   if (!notes) throw new Error(`no notes for ${roundId}`);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  act(() =>
-    root?.render(
-      <RoundNotes
-        view={current}
-        notes={notes}
-        command={command}
-        deferred={deferred}
-        onDefer={onDefer}
-        onOpenBoard={onOpenBoard}
-      />,
-    ),
-  );
-  return { send, onDefer, onOpenBoard };
+  const render = (next: MeetingView) =>
+    act(() =>
+      root?.render(
+        <RoundNotes
+          view={next}
+          notes={decisionTrail(next).rounds.get(roundId) ?? notes}
+          command={command}
+          deferred={deferred}
+          onDefer={onDefer}
+          onOpenBoard={onOpenBoard}
+          onPinned={onPinned}
+        />,
+      ),
+    );
+  render(current);
+  return { send, onDefer, onOpenBoard, onPinned, render };
 }
 const point = () => host.querySelector<HTMLElement>('[data-decision-point="g1"]');
 
@@ -855,6 +859,7 @@ it('an open decision can wait, be answered in the person’s own words, or be pi
   expect(pin?.getAttribute('aria-pressed')).toBe('true');
   await press(pin);
   expect(f.send).toHaveBeenLastCalledWith({ kind: 'set_anchor', targetId: 'g1', anchored: false });
+  expect(f.onPinned).not.toHaveBeenCalled();
   act(() => root?.unmount());
   host.remove();
   mountNotes(decisions, 'round_1', ['g1']);
@@ -874,11 +879,74 @@ it('a settled decision is one receipt line that can be changed', async () => {
   });
 });
 
-it('a later note that contests a decision names it, under the round it came from', () => {
+it('a later note that contests a decision leads with its own words and names the decision under them', () => {
   mountNotes(picked(decisions), 'round_2');
-  expect(host.querySelector('[data-raised-note="c_doubt"]')?.textContent).toBe(
-    'contests(Release day)Friday is a holiday',
+  const note = host.querySelector('[data-raised-note="c_doubt"]');
+  expect(note?.querySelector('[data-raised-text]')?.textContent).toBe('Friday is a holiday');
+  expect(note?.querySelector('[data-raised-kind]')?.textContent).toBe('contests(Release day)');
+  expect(note?.textContent).toBe('Friday is a holidaycontests(Release day)');
+});
+
+it('pinning a line in the conversation reports it once the board has taken the pin', async () => {
+  const f = mountNotes(picked(decisions), 'round_2');
+  const pin = host.querySelector<HTMLElement>('[data-raised-note="c_doubt"] [data-decision-pin]');
+  expect(pin?.getAttribute('aria-pressed')).toBe('false');
+  f.send.mockResolvedValueOnce(false);
+  await press(pin);
+  expect(f.onPinned).not.toHaveBeenCalled();
+  await press(pin);
+  expect(f.send).toHaveBeenLastCalledWith({
+    kind: 'set_anchor',
+    targetId: 'c_doubt',
+    anchored: true,
+  });
+  expect(f.onPinned).toHaveBeenCalledTimes(1);
+});
+
+const twoPoints = withBoard(
+  {
+    ...decisions.board,
+    alternativeGroups: [
+      ...(decisions.board?.alternativeGroups ?? []),
+      {
+        groupId: 'g2',
+        label: 'Who signs off?',
+        cardIds: ['c_open', 'c_pin'],
+        proposedBy: 'secretary',
+        roundId: 'round_1',
+      },
+    ],
+  },
+  { liveNotes: decisions.liveNotes },
+);
+const pointOrder = () =>
+  [...host.querySelectorAll<HTMLElement>('[data-decision-point]')].map(
+    (item) => `${item.dataset.decisionPoint}:${item.dataset.decisionState}`,
   );
+
+it('a decision keeps its place in the round when it is chosen or reopened, and focus follows it', async () => {
+  const f = mountNotes(twoPoints, 'round_1');
+  expect(pointOrder()).toEqual(['g1:open', 'g2:open']);
+  const option = point()?.querySelector<HTMLElement>('[data-decision-option] button');
+  option?.focus();
+  await press(option);
+  f.render(picked(twoPoints));
+  expect(pointOrder()).toEqual(['g1:decided', 'g2:open']);
+  expect(document.activeElement).toBe(point()?.querySelector('[data-decision-change]'));
+  await press(point()?.querySelector('[data-decision-change]'));
+  f.render(twoPoints);
+  expect(pointOrder()).toEqual(['g1:open', 'g2:open']);
+  expect(document.activeElement).toBe(point()?.querySelector('[data-decision-option] button'));
+});
+
+it('a choice the board refused leaves focus where the person put it', async () => {
+  const f = mountNotes(twoPoints, 'round_1');
+  f.send.mockResolvedValueOnce(false);
+  await press(point()?.querySelector('[data-decision-option] button'));
+  const elsewhere = host.querySelector<HTMLElement>('[data-decision-point="g2"] button');
+  elsewhere?.focus();
+  f.render(picked(twoPoints));
+  expect(document.activeElement).toBe(elsewhere);
 });
 
 function mountRail(current: MeetingView, fresh = false) {
@@ -940,6 +1008,33 @@ it('the core decisions list what the secretary marked or the person pinned, newe
     ),
   );
   expect(anchors().map((item) => item.split(':')[0])).toEqual(['c_budget', 'c_open']);
+});
+
+it('a pinned objection to a decision is marked as contesting it, not as one more open choice', () => {
+  mountRail(
+    withBoard(
+      { ...decisions.board, anchors: [{ targetId: 'c_doubt', anchored: true }] },
+      { liveNotes: decisions.liveNotes },
+    ),
+  );
+  expect(anchors()[0]).toBe('c_doubt:contesting:Friday is a holidaykinds.dissentNobody is in');
+  expect(host.querySelector('[data-anchor="c_doubt"] [data-anchor-contesting]')?.textContent).toBe(
+    'kinds.dissent',
+  );
+});
+
+it('past the core decisions it has room for, the list says how many there are', () => {
+  mountRail(
+    withBoard(
+      {
+        ...decisions.board,
+        anchors: ['c_open', 'c_doubt', 'c_agree'].map((targetId) => ({ targetId, anchored: true })),
+      },
+      { liveNotes: decisions.liveNotes },
+    ),
+  );
+  expect(host.querySelectorAll('[data-anchor]')).toHaveLength(4);
+  expect(host.querySelector('[data-anchor-all]')?.textContent).toBe('anchors.more(5)');
 });
 
 it('a settled core decision shows its conclusion, and asks for a review once it is contested', () => {
@@ -1011,4 +1106,40 @@ it('a card and the final decision line made from it light each other up, and not
   expect(card('c_agree').dataset.boardHot).toBe('true');
   expect((seen as { hot: string | null } | null)?.hot).toBeNull();
   expect(host.querySelectorAll('[data-board-hot]')).toHaveLength(1);
+});
+
+it('the final decision precedes the trail in the document while it is drawn above it, and follows it once it stands beside', () => {
+  const resized: (() => void)[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(notify: () => void) {
+        resized.push(notify);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const width = vi.spyOn(Element.prototype, 'clientWidth', 'get');
+  const resize = (next: number) => {
+    width.mockReturnValue(next);
+    act(() => {
+      for (const notify of resized) notify();
+    });
+  };
+  const order = () =>
+    [...host.querySelectorAll('[data-board-final], [data-board-trail]')].map((part) =>
+      part.hasAttribute('data-board-final') ? 'final' : 'trail',
+    );
+  width.mockReturnValue(390);
+  mount({ current: decisions, final: () => <button type="button">line</button> });
+  expect(order()).toEqual(['final', 'trail']);
+  resize(1440);
+  expect(order()).toEqual(['trail', 'final']);
+  // Hidden behind the conversation it has no width; it keeps the order it was last drawn in.
+  resize(0);
+  expect(order()).toEqual(['trail', 'final']);
+  resize(390);
+  expect(order()).toEqual(['final', 'trail']);
 });

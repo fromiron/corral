@@ -13,9 +13,15 @@ vi.mock('use-intl', () => ({
       `${key}${values?.number ?? ''}${values?.goal ?? ''}${values?.count === undefined ? '' : `:${values.count}`}`,
 }));
 vi.mock('../../../workbench/MeetingHandoff.tsx', () => ({
-  MeetingHandoff: ({ beside }: any) => (
+  MeetingHandoff: ({ beside, startOpen, onClose }: any) => (
     <div>
       <p>handoff-action</p>
+      {startOpen ? <p>handoff-form</p> : null}
+      {onClose ? (
+        <button type="button" onClick={onClose}>
+          handoff-close
+        </button>
+      ) : null}
       {beside}
     </div>
   ),
@@ -284,8 +290,12 @@ it('an everyday decision is copied, not handed off, until the person asks for th
   );
   expect(f.button('copied')).toBeDefined();
   await act(async () => f.button('open').click());
-  expect(f.container.textContent).toContain('handoff-action');
+  expect(f.container.textContent).toContain('handoff-form');
   expect(f.button('copyDecision')).toBeUndefined();
+  await act(async () => f.button('handoff-close').click());
+  expect(f.container.textContent).not.toContain('handoff-action');
+  expect(f.button('copied')).toBeDefined();
+  expect(document.activeElement).toBe(f.container.querySelector('[data-gate-menu]'));
 });
 
 const ruledBoard = {
@@ -332,7 +342,7 @@ it('a line made from a board card names the card and leads back to it; other lin
   const f = await mount(current, { link: { hot: null, onHot, onShowCard } });
   const lines = f.container.querySelectorAll<HTMLElement>('[data-final-line]');
   expect([...lines].map((line) => `${line.dataset.finalLine}:${line.textContent}`)).toEqual([
-    'card_web:Web first Ship web first',
+    'card_web:Web first — Ship web first',
   ]);
   expect(lines[0]?.dataset.finalHot).toBeUndefined();
   await act(async () => lines[0]?.focus());

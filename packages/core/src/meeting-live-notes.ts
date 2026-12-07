@@ -50,6 +50,8 @@ const settled = (round: RoundView) =>
     ['answered', 'failed', 'refused', 'stopped', 'interrupted'].includes(answer.status),
   );
 
+export const sealedBlindRound = (round: RoundView) => Boolean(round.blind) && !settled(round);
+
 export function readableRound(round: RoundView) {
   return (
     round.kind !== 'secretary' &&
@@ -102,9 +104,7 @@ export function liveNotesRequest(input: {
   const target = rounds.at(-1)!;
   const nameOf = (participantId: string) =>
     config.participants.find((p) => p.participantId === participantId)?.name ?? participantId;
-  const shown = rounds
-    .filter((round) => !round.blind || settled(round))
-    .slice(-(EARLIER_ROUNDS + 1));
+  const shown = rounds.filter((round) => !sealedBlindRound(round)).slice(-(EARLIER_ROUNDS + 1));
   const newest = shown.filter(
     (round) =>
       round === target || (round.kind !== 'secretary' && !input.coveredRoundIds.has(round.roundId)),

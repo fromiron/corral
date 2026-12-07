@@ -41,6 +41,7 @@ import {
   type MeetingNotesRequest,
   readableRound,
   readLiveNotes,
+  sealedBlindRound,
 } from './meeting-live-notes.ts';
 import {
   DEFAULT_MEETING_POLICY,
@@ -803,6 +804,7 @@ export class MeetingService {
     const { config } = meeting;
     const lines = ['Participants:', ...config.participants.map((p) => `- ${p.name}`), ''];
     const messages: { order: number; text: string; runId?: string }[] = [];
+    let sealedFrom = Number.POSITIVE_INFINITY;
     for (const [index, past] of meeting.rounds.entries()) {
       if (past.message !== null)
         messages.push({
@@ -810,6 +812,13 @@ export class MeetingService {
           text: `Message ${index + 1} [roundId=${past.roundId}] — Person: ${past.message}\n${formatMeetingEvidence(past.attachments)}${past.images?.length ? `\nAttached images: ${JSON.stringify(past.images.map((image) => image.name))}` : ''}`,
         });
       const view = await this.roundView(session.sessionId, past);
+      if (sealedBlindRound(view)) {
+        sealedFrom = Math.min(
+          sealedFrom,
+          ...past.answers.map((answer, n) => answerOrder(past, index, answer, n)),
+        );
+        continue;
+      }
       for (const [n, answer] of view.answers.entries()) {
         if (answer.status === 'waiting' || answer.status === 'running' || !answer.runId) continue;
         messages.push({
@@ -821,11 +830,11 @@ export class MeetingService {
     }
     messages.sort((a, b) => a.order - b.order);
     const board = currentMeetingBoard(meeting);
-    const standing = [
-      ...meetingDecisionBrief(board),
-      ...(round.kind === 'secretary' ? meetingNotedBrief(board) : []),
-    ];
-    const decisions = standing.length ? ['', ...standing] : [];
+    const noted = round.kind === 'secretary' ? meetingNotedBrief(board) : [];
+    const standing = (supersedes: boolean) => {
+      const said = [...meetingDecisionBrief(board, supersedes), ...noted];
+      return said.length ? ['', ...said] : [];
+    };
     const tail: string[] = [];
     if (round.replyTo)
       tail.push(
@@ -838,19 +847,23 @@ export class MeetingService {
         : 'It is your turn to reply as yourself. Continue from the most recent posted messages above. React or add a new point instead of repeating a suggestion or question that was just posted.',
     );
     return {
-      throughOrder: Math.max(0, ...messages.map((message) => message.order)),
-      render: (afterOrder = -1, previousRunId?: string) =>
+      throughOrder: Math.max(
+        0,
+        ...messages.map((message) => message.order).filter((order) => order < sealedFrom),
+      ),
+      standing: meetingDecisionBrief(board).length > 0,
+      render: (afterOrder = -1, previous?: MeetingAnswer) =>
         [
           ...lines,
           // a continuation's earlier messages are already in its own context.
-          previousRunId ? 'Messages posted since your last reply:' : 'Conversation so far:',
+          previous ? 'Messages posted since your last reply:' : 'Conversation so far:',
           ...messages
             .filter(
               (message) =>
-                message.order > afterOrder && (!previousRunId || message.runId !== previousRunId),
+                message.order > afterOrder && (!previous || message.runId !== previous.runId),
             )
             .map((message) => message.text),
-          ...decisions,
+          ...standing(Boolean(previous?.contextStanding)),
           ...tail,
         ].join('\n'),
     };
@@ -1067,7 +1080,7 @@ export class MeetingService {
             );
             if (!source) continue;
             contextSource = source;
-            definition.input.brief = brief.render(candidate.contextOrder, candidate.runId!);
+            definition.input.brief = brief.render(candidate.contextOrder, candidate);
             break;
           }
         }
@@ -1099,6 +1112,7 @@ export class MeetingService {
         ...answer,
         order: nextOrder(session.meeting) + index,
         contextOrder: brief.throughOrder,
+        ...(brief.standing ? { contextStanding: true } : {}),
       };
       started.push(answer);
       const saved = await this.recordAnswer(sessionId, roundId, answer);
@@ -1328,7 +1342,7 @@ export class MeetingService {
           expectedRevision: current.revision,
           meeting: {
             ...now,
-            ...(added?.cardIds.length ? { board: added.board } : {}),
+            ...(added?.changed ? { board: added.board } : {}),
             liveNotes: {
               ...now.liveNotes,
               readings: [

@@ -19,7 +19,7 @@ import {
   Textarea,
   useShape,
 } from '@corral/react/components';
-import { Check, Copy, Ellipsis } from '@corral/react/icons';
+import { Check, Copy, Ellipsis, Link } from '@corral/react/icons';
 import { type ReactNode, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -347,6 +347,15 @@ export function DecisionGate({
               onChange={onChange}
               lead
               beside={menu}
+              startOpen={handoffShown}
+              onClose={
+                handoffShown
+                  ? () => {
+                      returnFocus.current = true;
+                      setHandoffShown(false);
+                    }
+                  : undefined
+              }
             />
           )}
           {withdrawal?.versionId === decision.versionId ? (
@@ -678,7 +687,7 @@ function DecisionDocument({
                           data-final-hot={link.hot === card.cardId || undefined}
                           aria-label={t('showCard', { text: card.title ?? line.value })}
                           className={cn(
-                            '-mx-1 block w-[calc(100%+0.5rem)] rounded-sm px-1 text-start transition-colors duration-(--duration-fast) hover:bg-hover data-final-hot:bg-active',
+                            'group/line -mx-1 block w-[calc(100%+0.5rem)] rounded-sm px-1 text-start transition-colors duration-(--duration-fast) hover:bg-hover data-final-hot:bg-active',
                             focusRing,
                           )}
                           onPointerEnter={() => link.onHot(card.cardId)}
@@ -687,8 +696,22 @@ function DecisionDocument({
                           onBlur={() => link.onHot(null)}
                           onClick={() => link.onShowCard(card.cardId)}
                         >
-                          {card.title ? <span style={semibold}>{card.title} </span> : null}
+                          {card.title ? (
+                            <>
+                              <span data-final-title style={semibold}>
+                                {card.title}
+                              </span>
+                              <span aria-hidden="true" className="text-muted-foreground">
+                                {' — '}
+                              </span>
+                            </>
+                          ) : null}
                           {line.value}
+                          <Link
+                            aria-hidden="true"
+                            data-final-source
+                            className="ms-1.5 inline size-3 align-[-0.1em] text-muted-foreground transition-colors duration-(--duration-fast) group-hover/line:text-foreground group-focus-visible/line:text-foreground group-data-final-hot/line:text-foreground"
+                          />
                         </button>
                       ) : (
                         line.value
