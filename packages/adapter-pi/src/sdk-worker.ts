@@ -586,6 +586,17 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             const chosen = reasoningRequest(model, options, permit.reasoning);
             const outputCap = requestOutputCap(chosen.model, permit.maxOutputTokens);
             const fence = providerRequestFence(model, undefined, options?.signal);
+            let recordUnfencedSent: (() => Promise<void>) | null = null;
+            let unfencedSent: Promise<void> | null = null;
+            const flushUnfencedSent = async () => {
+              if (!unfencedSent) {
+                const sendSent = recordUnfencedSent;
+                if (!sendSent) return;
+                recordUnfencedSent = null;
+                unfencedSent = sendSent().catch(() => undefined);
+              }
+              await unfencedSent;
+            };
             if (requestPurpose === 'turn' || requestPurpose === 'retry')
               lastPrepared = requestContext;
             const stream = await deps.streamFn(chosen.model, requestContext, {
@@ -594,6 +605,10 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               ...(fence ? { fetch: fence.fetch, transport: 'sse' as const } : {}),
               apiKey: start.model.endpoint?.keyless ? undefined : (permit.apiKey ?? undefined),
               maxTokens: outputCap,
+              onResponse: async (response, responseModel) => {
+                await options?.onResponse?.(response, responseModel);
+                await flushUnfencedSent();
+              },
               onPayload: async (payload, payloadModel) => {
                 const updated = await options?.onPayload?.(payload, payloadModel);
                 const actual = structuredClone(updated ?? payload);
@@ -650,9 +665,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 const recordSent = attachments
                   ? () => ack({ type: 'request_attachments', modelCallId, attachments })
                   : null;
-                if (recordSent && !fence) await recordSent();
-                if (cancelled || options?.signal?.aborted)
-                  throw new Error('cancelled before HTTP dispatch');
+                if (recordSent && !fence)
+                  recordUnfencedSent = () => recordSent().then(() => undefined);
                 fence?.approve(
                   actual,
                   recordSent ? () => recordSent().catch(() => undefined) : undefined,
@@ -667,6 +681,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 send({ type: 'stream', modelCallId, chunkIndex: chunkIndex++, text: delta });
             });
             for await (const event of stream) {
+              if (event.type !== 'error') await flushUnfencedSent();
               if (event.type === 'done' || event.type === 'error') {
                 const answer = event.type === 'done' ? event.message : event.error;
                 meter.observe(requestContext, model, answer);

@@ -54,6 +54,7 @@ export interface RunSnapshot {
   /** the meeting answer this Run is. */
   meeting?: MeetingRunOrigin;
   meetingHandoff?: MeetingHandoffOrigin;
+  aside?: true;
   /** where this Run's copied session turns came from; the text is its own record. */
   conversation?: ContinuedConversation;
   startedAt: string;
@@ -91,6 +92,7 @@ export interface RunSummary {
   projectId: string | null;
   /** The work session it belongs to, or null. */
   sessionId: string | null;
+  aside?: true;
   hasPendingInteractions?: true;
 }
 
@@ -240,6 +242,7 @@ export class InMemoryRunStore implements RunStore {
       startedAt: run.snapshot.startedAt,
       projectId: null,
       sessionId: run.sessionId ?? null,
+      ...(run.snapshot.aside ? { aside: true as const } : {}),
     }));
   }
 

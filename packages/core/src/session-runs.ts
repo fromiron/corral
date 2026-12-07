@@ -18,8 +18,7 @@ const ASIDE_PROMPT = [
 ].join(' ');
 
 export const ASIDE_DEFINITION_PREFIX = 'aside_';
-export const isAsideRun = (run: { corralId: string }) =>
-  run.corralId.startsWith(ASIDE_DEFINITION_PREFIX);
+export const isAsideRun = (run: { aside?: boolean }) => run.aside === true;
 
 export function asideDefinition(input: {
   sessionId: string;

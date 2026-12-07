@@ -3,7 +3,7 @@ import type {
   ComparisonSearchMatch,
   ComparisonSearchResult,
 } from '@corral/contracts';
-import { redactCredentials } from '@corral/core';
+import { redactCredentialsMap } from '@corral/core';
 import { git } from './git.ts';
 
 export const COMPARISON_SEARCH_LIMITS = {
@@ -71,46 +71,10 @@ async function blobSizes(cwd: string, blobs: string[], signal: AbortSignal) {
   return sizes;
 }
 
-const MARK = 0xe000;
-const MARKS = /[\uE000-\uE1FF]/g;
-
 function charStart(text: string, index: number) {
   return index > 0 && index < text.length && /[\uDC00-\uDFFF]/.test(text.charAt(index))
     ? index - 1
     : index;
-}
-
-function locate(
-  line: string,
-  redacted: string,
-  hits: readonly { index: number; length: number }[],
-) {
-  const none = hits.map(() => null);
-  if (line.search(MARKS) >= 0) return none;
-  let marked = '';
-  let at = 0;
-  for (const [n, hit] of hits.entries()) {
-    marked += `${line.slice(at, hit.index)}${String.fromCharCode(MARK + 2 * n)}${line.slice(hit.index, hit.index + hit.length)}${String.fromCharCode(MARK + 2 * n + 1)}`;
-    at = hit.index + hit.length;
-  }
-  const masked = redactCredentials(`${marked}${line.slice(at)}`);
-  const starts = new Map<number, number>();
-  const ends = new Map<number, number>();
-  let plain = 0;
-  for (let i = 0; i < masked.length; i++) {
-    const mark = masked.charCodeAt(i) - MARK;
-    if (mark >= 0 && mark < 2 * hits.length) (mark % 2 ? ends : starts).set(mark >> 1, plain);
-    else plain++;
-  }
-  if (masked.replace(MARKS, '') !== redacted) return none;
-  return hits.map((hit, n) => {
-    const start = starts.get(n);
-    return start !== undefined &&
-      ends.get(n) === start + hit.length &&
-      redacted.slice(start, start + hit.length) === line.slice(hit.index, hit.index + hit.length)
-      ? start
-      : null;
-  });
 }
 
 function isText(bytes: Buffer): string | null {
@@ -206,12 +170,8 @@ export async function searchComparison(
           if (result.matches.length + found.length > limits.matches) break;
         }
         if (!found.length) continue;
-        const redacted = redactCredentials(line);
-        const located = locate(
-          line,
-          redacted,
-          found.map((match) => ({ index: match.index, length: match[0].length })),
-        );
+        const { text: redacted, mapSpan } = redactCredentialsMap(line);
+        const located = found.map((match) => mapSpan(match.index, match[0].length));
         const from = charStart(
           redacted,
           Math.max(0, (located.find((at) => at !== null) ?? 0) - 120),

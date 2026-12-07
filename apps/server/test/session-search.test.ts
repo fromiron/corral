@@ -161,7 +161,7 @@ it('keeps a side question out of the transcript it reads (features/transparent-c
     const projection = emptyProjection('run_aside');
     projection.status = 'succeeded';
     db.prepare(
-      "INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{}','succeeded',1,?,'y','session')",
+      `INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{"aside":true}','succeeded',1,?,'y','session')`,
     ).run(JSON.stringify(projection));
     db.prepare('INSERT INTO artifact_texts VALUES (?,?,?)').run(
       'run_aside',
@@ -203,7 +203,7 @@ it('numbers runs without the asides and never returns an aside row indexed earli
     const projection = emptyProjection('run_aside');
     projection.status = 'succeeded';
     db.prepare(
-      "INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{}','succeeded',0,?,'w','session')",
+      `INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{"aside":true}','succeeded',0,?,'w','session')`,
     ).run(JSON.stringify(projection));
     db.prepare(
       'INSERT INTO session_search_v1(id,session_id,run_id,entry_id,artifact_id,sequence,kind,normalized,source_text,source_hash) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -223,6 +223,35 @@ it('numbers runs without the asides and never returns an aside row indexed earli
     expect(
       search.search({ query: 'ordinaryanswertoken', includeTranscript: true }).hits[0]?.runNumber,
     ).toBe(1);
+  } finally {
+    db.close();
+  }
+});
+
+it('keeps pre-existing ordinary runs whose team id starts with aside_ visible and numbered', () => {
+  const { db, search } = transcriptFixture();
+  try {
+    const projection = emptyProjection('run_planner');
+    projection.status = 'succeeded';
+    db.prepare(
+      "INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_planner','aside_planner','hash','{}','succeeded',0,?,'w','session')",
+    ).run(JSON.stringify(projection));
+    new SqliteRunStore(db).putConversationTurn('run_planner', {
+      runId: 'run_planner',
+      request: 'plannerquestiontoken',
+      answer: 'planneranswertoken',
+      artifactVersionId: null,
+      status: 'succeeded',
+    });
+    expect(
+      new SqliteRunStore(db).listRuns().find((run) => run.runId === 'run_planner')?.aside,
+    ).toBeUndefined();
+    expect(
+      search.search({ query: 'planneranswertoken', includeTranscript: true }).hits,
+    ).toMatchObject([{ runId: 'run_planner', runNumber: 1 }]);
+    expect(
+      search.search({ query: 'ordinaryanswertoken', includeTranscript: true }).hits[0]?.runNumber,
+    ).toBe(2);
   } finally {
     db.close();
   }

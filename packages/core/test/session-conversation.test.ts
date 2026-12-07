@@ -550,11 +550,48 @@ describe('side question (features/transparent-context.md 곁질문)', () => {
     ).toBe('IDEMPOTENCY_CONFLICT');
   });
 
-  it('starts only as an explicit aside, and an aside only with its own definition', () => {
+  it('keeps an ordinary team named aside_planner visible and refuses ordinary definitions flagged as aside', async () => {
     const s = setup();
-    expect(ask(s, 'cmd_unflagged', '질문', {}).receipt.error?.code).toBe('CAPABILITY_DENIED');
+    const planner = linearCorral(['writer']);
+    planner.id = 'aside_planner';
+    planner.input = { ...planner.input, brief: '계획 세우기' };
+    const started = s.coordinator.startRun({
+      schemaVersion: '0.1',
+      commandId: 'cmd_aside_planner',
+      definition: planner,
+      mode: 'mock',
+      sessionId: SESSION,
+    });
+    expect(started.receipt.error).toBeUndefined();
+    const plannerRunId = started.runId ?? '';
+    await waitForProjection(s.transport, plannerRunId, (p) => ended(p.status));
+    expect(s.coordinator.listRuns().map((run) => run.runId)).toEqual([plannerRunId]);
+    const follow = await turn(s, 'cmd_follow_planner', '다음 단계', {
+      conversation: { throughRunId: plannerRunId },
+    });
+    expect(startOf(s, follow.runId)[0]?.conversation?.turns.map((t) => t.request)).toEqual([
+      '계획 세우기',
+    ]);
     expect(begin(s, 'cmd_flagged', '평범한 요청', { aside: true }).receipt.error?.code).toBe(
       'CAPABILITY_DENIED',
     );
+  });
+
+  it('preserves aside classification in private run archives and rejects tampering', async () => {
+    const s = setup();
+    const first = await turn(s, 'cmd_arch_first', '첫 요청');
+    const aside = ask(s, 'cmd_arch_aside', '곁질문', {
+      aside: true,
+      conversation: { throughRunId: first.runId },
+    });
+    const runId = aside.runId ?? '';
+    await waitForProjection(s.transport, runId, (p) => ended(p.status));
+    const archive = exportRunArchive(s.store, runId, { privateTranscript: true });
+    if (archive.visibility !== 'private') throw new Error('expected private archive');
+    expect(archive.snapshot.aside).toBe(true);
+    expect(() => openRunArchive(archive)).not.toThrow();
+    const tampered = JSON.parse(JSON.stringify(archive)) as typeof archive;
+    delete tampered.snapshot.aside;
+    expect(() => openRunArchive(tampered)).toThrow();
   });
 });

@@ -135,6 +135,7 @@ export const RunStarted = event(
     /** the meeting answer this Run is; such Runs have no Corral usage limits. */
     meeting: MeetingRunOrigin.optional(),
     meetingHandoff: MeetingHandoffOrigin.optional(),
+    aside: z.literal(true).optional(),
   }),
 );
 export const RunStateChanged = event(

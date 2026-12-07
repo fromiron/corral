@@ -16,6 +16,8 @@ const fixture = vi.hoisted(() => ({
   },
   cancelled: [] as string[],
   refuseCancel: false,
+  deferCancel: null as (() => Promise<void>) | null,
+  pendingCommands: [] as string[],
 }));
 const transport = fixture.transport;
 vi.mock('../../../services.tsx', () => ({
@@ -25,10 +27,16 @@ vi.mock('../../../services.tsx', () => ({
     runFor: (runId: string) => ({
       getState: () => ({
         runId,
-        pendingCommandIds: [],
+        pendingCommandIds: fixture.pendingCommands,
         open: async () => {},
         sendCommand: async () => {
           fixture.cancelled.push(runId);
+          fixture.pendingCommands.push(`cancel-${runId}`);
+          try {
+            await fixture.deferCancel?.();
+          } finally {
+            fixture.pendingCommands.pop();
+          }
           return fixture.refuseCancel
             ? { status: 'rejected', error: { code: 'TARGET_TERMINAL', message: 'no' } }
             : { status: 'accepted', error: null };
@@ -48,6 +56,8 @@ afterEach(() => {
   vi.resetAllMocks();
   fixture.cancelled.length = 0;
   fixture.refuseCancel = false;
+  fixture.deferCancel = null;
+  fixture.pendingCommands.length = 0;
 });
 
 const started = (throughRunId: string, turns: number) =>
@@ -283,6 +293,82 @@ it('keeps a run it lost track of, so closing still stops it, and says when it co
     await act(async () => view.aside().close());
     expect(fixture.cancelled).toEqual(['run-a', 'run-a']);
     expect(view.aside().state).toBeNull();
+  } finally {
+    await view.dispose();
+  }
+});
+
+it('waits for an in-flight start before starting a replacement aside, and keeps run A if cancel is refused', async () => {
+  let resolveA: (value: { runId: string }) => void = () => {};
+  transport.startExplain
+    .mockImplementationOnce(
+      () =>
+        new Promise<{ runId: string }>((resolve) => {
+          resolveA = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({ runId: 'run-b' });
+  transport.getSnapshot.mockImplementation(async (runId: string) => running(runId));
+  transport.subscribe.mockImplementation(() => () => {});
+  const view = await mountAside();
+  try {
+    fixture.refuseCancel = true;
+    await act(async () => {
+      void view.aside().open('first');
+      void view.aside().open('second');
+    });
+    expect(transport.startExplain).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveA({ runId: 'run-a' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fixture.cancelled).toEqual(['run-a']);
+    expect(transport.startExplain).toHaveBeenCalledTimes(1);
+    expect(view.aside().state).toMatchObject({
+      phase: 'waiting',
+      runId: 'run-a',
+      question: 'first',
+      stopFailed: true,
+    });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it('does not start a replacement aside while stop cancellation is pending and then refused', async () => {
+  let finishCancel: () => void = () => {};
+  transport.startExplain
+    .mockResolvedValueOnce({ runId: 'run-a' })
+    .mockResolvedValueOnce({ runId: 'run-b' });
+  transport.getSnapshot.mockImplementation(async (runId: string) => running(runId));
+  transport.subscribe.mockImplementation(() => () => {});
+  const view = await mountAside();
+  try {
+    await act(async () => void view.aside().open('first'));
+    fixture.refuseCancel = true;
+    fixture.deferCancel = () =>
+      new Promise<void>((resolve) => {
+        finishCancel = resolve;
+      });
+    await act(async () => {
+      void view.aside().stop();
+      void view.aside().open('second');
+    });
+    expect(transport.startExplain).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishCancel();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fixture.cancelled).toEqual(['run-a']);
+    expect(transport.startExplain).toHaveBeenCalledTimes(1);
+    expect(view.aside().state).toMatchObject({
+      phase: 'waiting',
+      runId: 'run-a',
+      question: 'first',
+      stopFailed: true,
+    });
   } finally {
     await view.dispose();
   }

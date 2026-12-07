@@ -4351,6 +4351,10 @@
                 "decisionVersionId"
               ],
               "additionalProperties": false
+            },
+            "aside": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [

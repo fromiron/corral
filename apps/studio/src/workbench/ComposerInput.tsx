@@ -36,7 +36,6 @@ import { createPortal } from 'react-dom';
 import { useFormatter, useTranslations } from 'use-intl';
 import type { AppCommand } from '../commandRegistry.ts';
 import {
-  countPins,
   type MentionItem,
   type MentionKind,
   type MentionSearch,
@@ -117,7 +116,7 @@ export function ComposerInput({
   commands: AppCommand[];
   searchMentions: (query: string) => Promise<MentionSearch>;
   onMention: (item: MentionItem) => MentionItem;
-  onPin?: ((item: PinItem, ordinal: number) => void) | undefined;
+  onPin?: ((item: PinItem, start: number) => void) | undefined;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   placeholder: string;
   label: string;
@@ -276,7 +275,7 @@ export function ComposerInput({
     }
     if (row.kind === 'pin') {
       put(replaceTrigger(value, trigger, row.item.token));
-      onPin?.(row.item, countPins(value.slice(0, trigger.start), row.item.token));
+      onPin?.(row.item, trigger.start);
       return;
     }
     const item = onMention(row.item);

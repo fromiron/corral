@@ -1916,13 +1916,30 @@ export class Coordinator {
     const resolved = this.resolveDefinition(request);
     if ('error' in resolved) return refuse(resolved.error);
     const aside = 'aside' in request && request.aside === true;
-    if (
-      aside !== isAsideRun({ corralId: String((resolved.definition as CorralDefinition).id ?? '') })
-    )
-      return refuse({
-        code: 'CAPABILITY_DENIED',
-        message: 'a side question starts only through its own route',
-      });
+    if (aside) {
+      const parsed = CorralDefinition.safeParse(resolved.definition);
+      if (
+        !parsed.success ||
+        !request.sessionId ||
+        'corralId' in request ||
+        ('autoRoute' in request && request.autoRoute) ||
+        ('meeting' in request && request.meeting) ||
+        parsed.data.sharedOutrider ||
+        parsed.data.roles.length !== 1 ||
+        parsed.data.capabilityLinks.length ||
+        parsed.data.roles.some(
+          (role) =>
+            needsHarness(role) ||
+            role.allowedWorkTools.length > 0 ||
+            role.allowedCollaborationTools.length > 0 ||
+            role.answer !== 'final_reply',
+        )
+      )
+        return refuse({
+          code: 'CAPABILITY_DENIED',
+          message: 'a side question is one tool-free final-reply role in its own session',
+        });
+    }
     if (withFiles && !bound)
       return refuse({
         code: 'CAPABILITY_DENIED',
@@ -2555,6 +2572,7 @@ export class Coordinator {
       ...(Object.keys(imageProfiles).length ? { imageProfiles } : {}),
       ...('autoRoute' in request && request.autoRoute ? { autoRoute: request.autoRoute } : {}),
       ...('meeting' in request && request.meeting ? { meeting: request.meeting } : {}),
+      ...(aside ? { aside: true as const } : {}),
       startedAt: this.clock.nowIso(),
     };
     const run: LiveRun = {
@@ -2650,6 +2668,7 @@ export class Coordinator {
           ...(snapshot.autoRoute ? { autoRoute: snapshot.autoRoute } : {}),
           ...(snapshot.meetingHandoff ? { meetingHandoff: snapshot.meetingHandoff } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
+          ...(snapshot.aside ? { aside: true as const } : {}),
           ...(snapshot.resumedFrom ? { resumedFrom: snapshot.resumedFrom } : {}),
           ...(snapshot.branchedFrom ? { branchedFrom: snapshot.branchedFrom } : {}),
         },
@@ -3064,11 +3083,7 @@ export class Coordinator {
         : null;
     };
     const through = read(throughRunId);
-    if (
-      !through ||
-      (through.sessionId ?? null) !== sessionId ||
-      isAsideRun({ corralId: through.snapshot.definition.id })
-    )
+    if (!through || (through.sessionId ?? null) !== sessionId || isAsideRun(through.snapshot))
       return notFound(`session ${sessionId} has no run ${throughRunId}`);
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
@@ -5196,8 +5211,7 @@ export class Coordinator {
   private releaseSettledBodies(runId?: string) {
     const summaries = this.store.listRuns();
     const current = runId ? this.store.getRun(runId) : null;
-    const sweepsSession =
-      !!current?.sessionId && !isAsideRun({ corralId: current.snapshot.definition.id });
+    const sweepsSession = !!current?.sessionId && !isAsideRun(current.snapshot);
     const candidates = summaries
       .filter(
         (summary) =>

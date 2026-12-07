@@ -2300,6 +2300,65 @@ it.each(['sdk', 'core'] as const)(
   },
 );
 
+it.each(['sdk', 'core'] as const)(
+  'never records unfenced attachment evidence before the provider dispatches (%s worker)',
+  async (worker) => {
+    const pinned = createTextAttachment('pinned.md', 'text/markdown', 'pinned body');
+    const runCase = async (cancelAt: 'before-dispatch' | 'during-evidence') => {
+      const sent: unknown[] = [];
+      let dispatches = 0;
+      let handle: AgentHandle | undefined;
+      const carried: FauxResponseStep = async (context, options, _state, model) => {
+        await options?.onPayload?.(
+          { system: getCurrentSystemPrompt(context.messages), messages: context.messages },
+          model,
+        );
+        if (cancelAt === 'before-dispatch') {
+          await handle?.cancel('stopped right after onPayload');
+          throw new Error('aborted before dispatch');
+        }
+        if (options?.signal?.aborted) throw new Error('aborted before dispatch');
+        dispatches += 1;
+        return fauxAssistantMessage('Done.');
+      };
+      const run = runtime([carried], '', {
+        recordProviderPayload: async () => {},
+        recordSentAttachments: async (record) => {
+          sent.push(record);
+          if (cancelAt === 'during-evidence') void handle?.cancel('stopped during evidence ack');
+        },
+      });
+      const start = run.input;
+      start.inputs[0]!.text = directiveWithAttachments('Read this', [pinned]);
+      let adapter = run.adapter;
+      if (worker === 'core') {
+        delete start.harness;
+        delete start.role.harness;
+        const faux = createFauxCore({});
+        faux.setResponses([carried]);
+        adapter = new PiAgentAdapter({
+          spawn: () => {
+            const pair = memoryChannelPair();
+            runWorker(pair.worker, {
+              streamFn: faux.streamSimple,
+              resolveModel: () => faux.getModel(),
+            });
+            return pair.host;
+          },
+          credentials: async () => ACCESS_TOKEN,
+        });
+      }
+      handle = await adapter.start(start, run.host);
+      await handle.waitForSettlement();
+      return { dispatches, sent };
+    };
+    expect(await runCase('before-dispatch')).toEqual({ dispatches: 0, sent: [] });
+    const during = await runCase('during-evidence');
+    expect(during.dispatches).toBe(1);
+    expect(during.sent).toHaveLength(1);
+  },
+);
+
 it('a steer absorbed by reprepare does not trigger an extra SDK turn', async () => {
   const entered = new Gate(),
     release = new Gate();

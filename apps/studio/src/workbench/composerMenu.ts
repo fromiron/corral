@@ -166,6 +166,80 @@ export function selectMention(item: MentionItem, picked: readonly MentionItem[])
 const mentionPattern = (token: string) =>
   new RegExp(`(^|\\s)${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'g');
 
+export interface PinSpan {
+  id: number;
+  token: string;
+  start: number;
+}
+
+export function isWholePinAt(text: string, start: number, token: string): boolean {
+  if (start < 0 || start + token.length > text.length) return false;
+  if (text.slice(start, start + token.length) !== token) return false;
+  const before = start === 0 ? '' : (text[start - 1] ?? '');
+  const after = start + token.length === text.length ? '' : (text[start + token.length] ?? '');
+  return (!before || /\s/.test(before)) && (!after || /\s/.test(after));
+}
+
+export function removePinAt(
+  text: string,
+  start: number,
+  token: string,
+): { text: string; caret: number } {
+  if (!isWholePinAt(text, start, token)) return { text, caret: Math.max(0, start) };
+  const end = start + token.length;
+  const before = start > 0 ? text[start - 1] : '';
+  const after = end < text.length ? text[end] : '';
+  if (before === ' ' && after === ' ')
+    return { text: `${text.slice(0, start - 1)}${text.slice(end)}`, caret: start - 1 };
+  if (start === 0 && after === ' ') return { text: text.slice(end + 1), caret: 0 };
+  return { text: `${text.slice(0, start)}${text.slice(end)}`, caret: start };
+}
+
+export function shiftPinSpans(
+  prev: string,
+  next: string,
+  spans: readonly PinSpan[],
+  caretAfter: number | null,
+): PinSpan[] {
+  if (prev === next || spans.length === 0) return [...spans];
+  const minLen = Math.min(prev.length, next.length);
+  let maxPrefix = 0;
+  while (maxPrefix < minLen && prev[maxPrefix] === next[maxPrefix]) maxPrefix += 1;
+  let maxSuffix = 0;
+  while (
+    maxSuffix < minLen &&
+    prev[prev.length - 1 - maxSuffix] === next[next.length - 1 - maxSuffix]
+  )
+    maxSuffix += 1;
+  const delta = next.length - prev.length;
+  let editStart: number;
+  let editEndPrev: number;
+  if (maxPrefix + maxSuffix <= minLen) {
+    editStart = maxPrefix;
+    editEndPrev = prev.length - maxSuffix;
+  } else {
+    const minStart = minLen - maxSuffix;
+    const target = caretAfter === null ? maxPrefix : delta >= 0 ? caretAfter - delta : caretAfter;
+    editStart = Math.max(minStart, Math.min(maxPrefix, target));
+    editEndPrev = delta >= 0 ? editStart : editStart - delta;
+  }
+  return spans.map((span) => {
+    if (span.start < 0) return span;
+    const spanEnd = span.start + span.token.length;
+    let nextStart: number;
+    if (editEndPrev <= span.start) {
+      nextStart = span.start + delta;
+    } else if (editStart >= spanEnd) {
+      nextStart = span.start;
+    } else {
+      return { ...span, start: -1 };
+    }
+    return isWholePinAt(next, nextStart, span.token)
+      ? { ...span, start: nextStart }
+      : { ...span, start: -1 };
+  });
+}
+
 export const countPins = (text: string, token: string) =>
   [...text.matchAll(mentionPattern(token))].length;
 

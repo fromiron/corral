@@ -90,10 +90,44 @@ export function useAside({
   const transport = services.transport as ExplainTransport;
   const available = services.mode === 'server' && typeof transport.startExplain === 'function';
   const [state, setState] = useState<AsideState | null>(null);
+  const currentState = useRef<AsideState | null>(null);
+  currentState.current = state;
+  const putState = (
+    next: AsideState | null | ((current: AsideState | null) => AsideState | null),
+  ) => {
+    const value = typeof next === 'function' ? next(currentState.current) : next;
+    currentState.current = value;
+    setState(value);
+  };
   const attempt = useRef(0);
   const active = useRef<string | null>(null);
-  const cancelRun = (runId: string) =>
-    new Promise<boolean>((resolve) => {
+  const cancelling = useRef(new Map<string, Promise<boolean>>());
+  const queueDepth = useRef(0);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const enqueue = (action: () => Promise<void>) => {
+    const run = async () => {
+      try {
+        await action();
+      } finally {
+        queueDepth.current -= 1;
+      }
+    };
+    if (queueDepth.current === 0) {
+      queueDepth.current = 1;
+      const next = run();
+      queue.current = next;
+      return next;
+    }
+    queueDepth.current += 1;
+    const next = queue.current.then(run, run);
+    queue.current = next;
+    return next;
+  };
+  const cancelRun = (runId: string) => {
+    const inFlight = cancelling.current.get(runId);
+    if (inFlight) return inFlight;
+    const pending = new Promise<boolean>((resolve) => {
+      let calls = 0;
       let failed = false;
       runCommand(
         {
@@ -102,6 +136,7 @@ export function useAside({
           setError: () => {},
           onChange: () => {},
           onResult: (_runId, failure) => {
+            calls += 1;
             failed = failure !== null;
           },
         },
@@ -109,46 +144,75 @@ export function useAside({
         runId,
       ).then(
         () => {
-          if (!failed && active.current === runId) active.current = null;
-          resolve(!failed);
+          const stopped = calls >= 2 && !failed;
+          if (stopped && active.current === runId) active.current = null;
+          resolve(stopped);
         },
         () => resolve(false),
       );
+    }).finally(() => {
+      if (cancelling.current.get(runId) === pending) cancelling.current.delete(runId);
     });
+    cancelling.current.set(runId, pending);
+    return pending;
+  };
   const settle = (runId: string) => {
     if (active.current === runId) active.current = null;
   };
+  const halt = async () => {
+    const runId = active.current;
+    if (!runId) return true;
+    const stopped = await cancelRun(runId);
+    if (!stopped)
+      putState((current) =>
+        current && (current.phase === 'waiting' || current.phase === 'failed')
+          ? { ...current, stopFailed: true }
+          : current,
+      );
+    return stopped;
+  };
   const ask = async (question: string) => {
-    if (!(await halt())) return;
-    const id = ++attempt.current;
+    const inFlight = active.current ? cancelling.current.get(active.current) : undefined;
+    if (inFlight && !(await inFlight)) return;
+    let started: { id: number; runId: string } | null = null;
     const asked = { question };
-    setState({ phase: 'waiting', runId: null, ...asked });
-    if (!transport.startExplain) {
-      setState({ phase: 'failed', runId: null, reason: 'unavailable', ...asked });
-      return;
-    }
-    let known: string | null = null;
+    await enqueue(async () => {
+      if (!(await halt())) return;
+      const id = ++attempt.current;
+      putState({ phase: 'waiting', runId: null, ...asked });
+      if (!transport.startExplain) {
+        putState({ phase: 'failed', runId: null, reason: 'unavailable', ...asked });
+        return;
+      }
+      try {
+        const reply = await transport.startExplain({
+          commandId: newCommandId(),
+          sessionId,
+          question,
+          modelProfile,
+          mode,
+          aside: true,
+        });
+        const runId = reply.runId;
+        if (id !== attempt.current) {
+          if (runId) void cancelRun(runId);
+          return;
+        }
+        if (!runId) {
+          putState({ phase: 'failed', runId: null, reason: 'refused', ...asked });
+          return;
+        }
+        active.current = runId;
+        putState({ phase: 'waiting', runId, ...asked });
+        started = { id, runId };
+      } catch {
+        if (id === attempt.current)
+          putState({ phase: 'failed', runId: null, reason: 'unavailable', ...asked });
+      }
+    });
+    if (!started) return;
+    const { id, runId } = started as { id: number; runId: string };
     try {
-      const started = await transport.startExplain({
-        commandId: newCommandId(),
-        sessionId,
-        question,
-        modelProfile,
-        mode,
-        aside: true,
-      });
-      const runId = started.runId;
-      if (id !== attempt.current) {
-        if (runId) void cancelRun(runId);
-        return;
-      }
-      if (!runId) {
-        setState({ phase: 'failed', runId: null, reason: 'refused', ...asked });
-        return;
-      }
-      known = runId;
-      active.current = runId;
-      setState({ phase: 'waiting', runId, ...asked });
       const [ended, basis] = await Promise.all([
         waitForProjection(transport, runId, (projection) =>
           TERMINAL_RUN_STATUSES.has(projection.status),
@@ -165,52 +229,52 @@ export function useAside({
         (await transport.getConversationTurn?.(runId))?.answer ??
         (output ? await transport.getArtifactText(runId, output) : null);
       if (id !== attempt.current) return;
-      setState(
+      putState(
         ended.status === 'succeeded' && answer && modelCallId
           ? { phase: 'answered', runId, modelCallId, answer, basis, ...asked }
           : { phase: 'failed', runId, reason: 'ended', ...asked },
       );
     } catch {
       if (id === attempt.current)
-        setState({ phase: 'failed', runId: known, reason: 'unavailable', ...asked });
+        putState({ phase: 'failed', runId, reason: 'unavailable', ...asked });
     }
   };
-  const halt = async () => {
-    const runId = active.current;
-    if (!runId) return true;
-    const stopped = await cancelRun(runId);
-    if (!stopped)
-      setState((current) =>
-        current && (current.phase === 'waiting' || current.phase === 'failed')
-          ? { ...current, stopFailed: true }
-          : current,
-      );
-    return stopped;
-  };
   const stop = async () => {
-    if (state?.phase !== 'waiting') return;
-    const question = state.question;
-    if (!(await halt())) return;
-    attempt.current += 1;
-    setState({ phase: 'asking', draft: question });
+    const inFlight = active.current ? cancelling.current.get(active.current) : undefined;
+    if (inFlight && !(await inFlight)) return;
+    await enqueue(async () => {
+      const current = currentState.current;
+      if (current?.phase !== 'waiting') return;
+      if (!(await halt())) return;
+      attempt.current += 1;
+      putState({ phase: 'asking', draft: current.question });
+    });
   };
   const close = async () => {
-    if (!(await halt())) return;
-    attempt.current += 1;
-    setState(null);
+    const inFlight = active.current ? cancelling.current.get(active.current) : undefined;
+    if (inFlight && !(await inFlight)) return;
+    await enqueue(async () => {
+      if (!(await halt())) return;
+      attempt.current += 1;
+      putState(null);
+    });
   };
   const open = async (question?: string) => {
     if (question?.trim()) return ask(question.trim());
-    if (!(await halt())) return;
-    attempt.current += 1;
-    setState({ phase: 'asking', draft: '' });
+    const inFlight = active.current ? cancelling.current.get(active.current) : undefined;
+    if (inFlight && !(await inFlight)) return;
+    await enqueue(async () => {
+      if (!(await halt())) return;
+      attempt.current += 1;
+      putState({ phase: 'asking', draft: '' });
+    });
   };
   const release = () => {
     attempt.current += 1;
     if (active.current) void cancelRun(active.current);
     active.current = null;
   };
-  return { available, state, setState, open, ask, stop, close, release };
+  return { available, state, setState: putState, open, ask, stop, close, release };
 }
 
 export type Aside = ReturnType<typeof useAside>;

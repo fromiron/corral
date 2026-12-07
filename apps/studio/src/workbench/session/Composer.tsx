@@ -45,10 +45,15 @@ import { ComposerSurface } from '../ComposerSurface.tsx';
 import type { SendChoice, SendKeyRole } from '../composerIntent.ts';
 import {
   hasPin,
+  isWholePinAt,
   type PinItem,
+  type PinSpan,
   removeMention,
   removePin,
+  removePinAt,
   selectMention,
+  shiftPinSpans,
+  threadPin,
   valueCommand,
   withoutMentions,
 } from '../composerMenu.ts';
@@ -218,9 +223,15 @@ function SessionComposer({
   const [busy, setBusy] = useState(false);
   const [pinning, setPinning] = useState(0);
   const pinTokens = useRef(new Map<string, string>());
+  const pendingPins = useRef<PinSpan[]>([]);
+  const nextPinId = useRef(0);
   const currentSession = useRef(session.sessionId);
-  currentSession.current = session.sessionId;
+  if (currentSession.current !== session.sessionId) {
+    currentSession.current = session.sessionId;
+    pendingPins.current = [];
+  }
   const currentText = useRef('');
+  const lastTrackedText = useRef(restored.text);
   const [choosingAuto, setChoosingAuto] = useState(false);
   const autoRequest = useRef<AutoRequest | null>(null);
   const cancelAuto = useCallback(
@@ -612,13 +623,22 @@ function SessionComposer({
     onEdit: draft.takeBack,
   });
   const keys = useComposerKeys({ draft, entries: session.entries, write });
+  if (lastTrackedText.current !== text) {
+    pendingPins.current = shiftPinSpans(lastTrackedText.current, text, pendingPins.current, null);
+    lastTrackedText.current = text;
+  }
   currentText.current = text;
-  const onText = (value: string) => {
+  const currentAttachments = useRef(attachments);
+  currentAttachments.current = attachments;
+  const applyText = (value: string, caret: number | null) => {
+    pendingPins.current = shiftPinSpans(lastTrackedText.current, value, pendingPins.current, caret);
+    lastTrackedText.current = value;
     currentText.current = value;
     keys.resetRecall();
     if (pasteStatus !== 'inline') setPasteStatus(null);
     write(value);
   };
+  const onText = (value: string) => applyText(value, input.current?.selectionStart ?? null);
 
   const runNumber = (runId: string) => runs.findIndex((run) => run.runId === runId) + 1;
   const destination =
@@ -638,6 +658,20 @@ function SessionComposer({
   const attachBusy = busy || draft.attachmentsBusy || draft.imagesBusy;
   // Text attachments ride every send; images only a new request.
   const textAttachable = attachments.length < TEXT_ATTACHMENT_MAX_COUNT;
+  const addAttachment = (attachment: TextAttachment) => {
+    const key = textAttachmentKey(attachment);
+    const items = currentAttachments.current;
+    if (items.some((item) => textAttachmentKey(item) === key)) return true;
+    if (items.length >= TEXT_ATTACHMENT_MAX_COUNT) return false;
+    currentAttachments.current = [...items, attachment];
+    setAttachments((prev) =>
+      prev.some((item) => textAttachmentKey(item) === key) ||
+      prev.length >= TEXT_ATTACHMENT_MAX_COUNT
+        ? prev
+        : [...prev, attachment],
+    );
+    return true;
+  };
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const fromInlineKey =
       inlinePasteKeyAt.current !== null && performance.now() - inlinePasteKeyAt.current < 1000;
@@ -657,47 +691,54 @@ function SessionComposer({
     if (attachBusy) return setPasteStatus('busy');
     try {
       const attachment = createTextAttachment('pasted-text.txt', 'text/plain', pasted);
-      const key = textAttachmentKey(attachment);
-      setAttachments((items) =>
-        items.some((item) => textAttachmentKey(item) === key) ? items : [...items, attachment],
-      );
+      if (!addAttachment(attachment)) setPasteStatus('full');
     } catch {
       setPasteStatus('invalid');
     }
   };
-
-  const addAttachment = (attachment: TextAttachment) => {
-    if (attachments.length >= TEXT_ATTACHMENT_MAX_COUNT) return false;
-    const key = textAttachmentKey(attachment);
-    setAttachments((items) =>
-      items.some((item) => textAttachmentKey(item) === key) ||
-      items.length >= TEXT_ATTACHMENT_MAX_COUNT
-        ? items
-        : [...items, attachment],
-    );
-    return true;
-  };
-  const pinContext = async (item: PinItem, ordinal: number) => {
+  const pinContext = async (item: PinItem, start: number) => {
     const api = services.workspaces;
     if (!api) return;
     const sessionId = session.sessionId;
     const here = () => mounted.current && currentSession.current === sessionId;
-    const unpin = () => onText(removePin(currentText.current, item.token, ordinal));
+    const pinId = ++nextPinId.current;
+    const entry: PinSpan = { id: pinId, token: item.token, start };
+    pendingPins.current = [...pendingPins.current, entry];
+    const currentEntry = () => pendingPins.current.find((span) => span.id === pinId);
+    const unpin = () => {
+      const span = currentEntry();
+      if (!span || span.start < 0 || !isWholePinAt(currentText.current, span.start, item.token))
+        return;
+      const removed = removePinAt(currentText.current, span.start, item.token);
+      span.start = -1;
+      applyText(removed.text, removed.caret);
+    };
+    const clearPending = () => {
+      pendingPins.current = pendingPins.current.filter((span) => span.id !== pinId);
+    };
     setNotice(null);
-    if (attachments.length >= TEXT_ATTACHMENT_MAX_COUNT) {
+    if (currentAttachments.current.length >= TEXT_ATTACHMENT_MAX_COUNT) {
       unpin();
+      clearPending();
       return setNotice(tc('pin.full'));
     }
     setPinning((count) => count + 1);
     try {
       const { attachment } = await api.pinContext(sessionId, item.request);
-      if (!here() || !hasPin(currentText.current, item.token, ordinal)) return;
+      const span = currentEntry();
+      if (
+        !here() ||
+        !span ||
+        span.start < 0 ||
+        !isWholePinAt(currentText.current, span.start, item.token)
+      )
+        return;
       if (!addAttachment(attachment)) {
         unpin();
         setNotice(tc('pin.full'));
         return;
       }
-      pinTokens.current.set(textAttachmentKey(attachment), item.token);
+      if (item.request.kind === 'thread') pinTokens.current.set(item.request.sessionId, item.token);
     } catch (failure) {
       if (!here()) return;
       unpin();
@@ -712,17 +753,30 @@ function SessionComposer({
         ),
       );
     } finally {
+      clearPending();
       if (mounted.current) setPinning((count) => count - 1);
     }
   };
+  const pinTokenOf = (attachment: TextAttachment) => {
+    const source = attachment.provenance;
+    if (source?.kind === 'pull_request') return `#${source.number}`;
+    if (source?.kind === 'thread')
+      return (
+        pinTokens.current.get(source.sessionId) ??
+        threadPin({ sessionId: source.sessionId, title: attachment.name.replace(/\.md$/, '') })
+          .token
+      );
+    return null;
+  };
   const stashNow = (source: string) => {
-    const pinned = attachments.flatMap((attachment) => {
-      const token = pinTokens.current.get(textAttachmentKey(attachment));
-      return token && hasPin(source, token) ? [token] : [];
-    });
+    const pinned: string[] = [];
     let unpinned = source;
-    for (const token of pinned)
-      while (hasPin(unpinned, token)) unpinned = removePin(unpinned, token);
+    for (const attachment of currentAttachments.current) {
+      const token = pinTokenOf(attachment);
+      if (!token || !hasPin(unpinned, token)) continue;
+      pinned.push(token);
+      unpinned = removePin(unpinned, token);
+    }
     const named = withoutMentions(unpinned, picked);
     const rest = named.rest;
     const tokens = [...pinned, ...named.tokens];
@@ -731,9 +785,11 @@ function SessionComposer({
       createdAt: new Date().toISOString(),
     });
     if (!result.ok) return setNotice(tc(`stash.${result.reason}`));
-    write(tokens.length ? `${tokens.join(' ')} ` : '');
+    applyText(tokens.length ? `${tokens.join(' ')} ` : '', null);
     setNotice(
-      attachments.length || images.length || tokens.length ? tc('stash.keptAttachments') : null,
+      currentAttachments.current.length || images.length || tokens.length
+        ? tc('stash.keptAttachments')
+        : null,
     );
     input.current?.focus();
   };
@@ -893,7 +949,7 @@ function SessionComposer({
           return selected;
         },
         ...(mode === 'server'
-          ? { onPin: (item: PinItem, ordinal: number) => void pinContext(item, ordinal) }
+          ? { onPin: (item: PinItem, start: number) => void pinContext(item, start) }
           : {}),
       }}
       notices={

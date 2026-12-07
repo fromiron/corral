@@ -580,6 +580,41 @@ describe('comparison search (features/transparent-context.md 비교 검색)', ()
     ]);
   });
 
+  it('masks a credential match while still highlighting a visible repeat on the same line', async () => {
+    const { dir, run } = gitRepo();
+    writeFileSync(join(dir, 'a.txt'), 'start\n');
+    run('add', '.');
+    run('commit', '-q', '-m', 'base');
+    const from = run('rev-parse', 'HEAD^{tree}');
+    writeFileSync(
+      join(dir, 'a.txt'),
+      'token=example token\nAuthorization: bearer secret123 bearer\n',
+    );
+    run('add', '.');
+    run('commit', '-q', '-m', 'head');
+    const to = run('rev-parse', 'HEAD^{tree}');
+    const tokens = await searchComparison(
+      dir,
+      input(from, to, 'token'),
+      new AbortController().signal,
+    );
+    expect(tokens.matches).toHaveLength(2);
+    expect(tokens.matches[0]?.preview).toBe('[credential redacted] token');
+    expect(tokens.matches[0]?.highlight).toBeNull();
+    expect(tokens.matches[1]?.highlight).toEqual({ start: 22, length: 5 });
+    const bearers = await searchComparison(
+      dir,
+      input(from, to, 'bearer'),
+      new AbortController().signal,
+    );
+    expect(bearers.matches).toHaveLength(2);
+    expect(bearers.matches[0]?.preview).toBe('Authorization: bearer [redacted] bearer');
+    expect(bearers.matches.map((match) => match.highlight)).toEqual([
+      { start: 15, length: 6 },
+      { start: 33, length: 6 },
+    ]);
+  });
+
   it('searches only trees this conversation keeps', async () => {
     const s = await setup();
     const { dir, run } = gitRepo();

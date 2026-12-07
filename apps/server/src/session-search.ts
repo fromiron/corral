@@ -7,12 +7,7 @@ import {
   type SessionSearchSource,
   type SessionTriageView,
 } from '@corral/contracts';
-import {
-  ASIDE_DEFINITION_PREFIX,
-  canReadArtifactBody,
-  type RunProjection,
-  type StoredConversationTurn,
-} from '@corral/core';
+import { canReadArtifactBody, type RunProjection, type StoredConversationTurn } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
@@ -61,8 +56,7 @@ function sourceExcerpt(text: string, normalized: string, query: string) {
   return { excerpt, excerptMatches };
 }
 
-const asideRun = (table: string) =>
-  `substr(${table}.corral_id,1,${ASIDE_DEFINITION_PREFIX.length})='${ASIDE_DEFINITION_PREFIX}'`;
+const asideRun = (table: string) => `COALESCE(json_extract(${table}.snapshot_json,'$.aside'),0)=1`;
 
 /** Derived, local-only search data. Rebuilding never changes the source sessions or history. */
 export class SessionSearch {
