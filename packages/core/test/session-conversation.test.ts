@@ -339,7 +339,7 @@ describe('session conversation continuity', () => {
     const quotedSingle = String.raw`'\\fixture-host\share\Quarterly Reports\team plan.txt'`;
     const quotedTick = '`\\\\fixture-host\\share\\Quarterly Reports\\team plan.txt`';
     const unquoted = String.raw`See \\fixture-host\share\Quarterly Reports\team plan.txt please`;
-    const versioned = String.raw`See \\fixture-host\share\dir\release 2.1 notes.txt and \\fixture-host\share\dir\release-2.1 notes.txt please`;
+    const versioned = String.raw`See \\fixture-host\share\dir\release 2.1 notes.txt, \\fixture-host\share\dir\release-2.1 notes.txt and \\fixture-host\share\dir\backup.20261207T103000Z notes.txt please`;
     const manySpaces = String.raw`See \\fixture-host\share\dir\quality plan for the next quarter.txt please`;
     const numericExt = String.raw`See \\fixture-host\share\dir\quarterly archive.7z and \\fixture-host\share\dir\disk image.001`;
     const sentenceEnd = String.raw`Compare \\host-a\share\one.txt. Then see index.ts`;
@@ -350,7 +350,7 @@ describe('session conversation continuity', () => {
     expect(redactPortableText(quotedSingle)).toBe("'[path]'");
     expect(redactPortableText(quotedTick)).toBe('`[path]`');
     expect(redactPortableText(unquoted)).toBe('See [path] please');
-    expect(redactPortableText(versioned)).toBe('See [path] and [path] please');
+    expect(redactPortableText(versioned)).toBe('See [path], [path] and [path] please');
     expect(redactPortableText(manySpaces)).toBe('See [path] please');
     expect(redactPortableText(numericExt)).toBe('See [path] and [path]');
     expect(redactPortableText(sentenceEnd)).toBe('Compare [path]. Then see index.ts');
