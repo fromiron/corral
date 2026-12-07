@@ -734,3 +734,34 @@ it('keeps both pin tokens on /stash when the same thread was pinned before and a
   expect(stashed().map((entry) => entry.text)).toEqual(['see now']);
   expect(reopenedInput?.value).toBe('@Roadmap @Plan ');
 });
+
+it('migrates legacy session-id keyed pinTokens when reopening a saved draft before /stash', async () => {
+  const renamed = createTextAttachment('Plan.md', 'text/markdown', '# Plan', {
+    kind: 'thread',
+    projectId: 'project',
+    sessionId: 'sess_roadmap',
+    revision: 2,
+    throughEntryId: null,
+    throughRunId: null,
+    turns: 0,
+    snapshotAt: '2026-12-07T01:00:00.000Z',
+    truncated: false,
+  });
+  window.localStorage.setItem(
+    'corral:session-draft:session',
+    JSON.stringify({
+      v: 2,
+      text: 'see @Roadmap now',
+      intent: null,
+      target: null,
+      targetLabel: null,
+      references: [],
+      attachments: [renamed],
+      pinTokens: { sess_roadmap: '@Roadmap' },
+    }),
+  );
+  const reopened = await mount(null, projection(), { pinContext: vi.fn() });
+  const reopenedInput = await enter(reopened.container, '/stash see @Roadmap now');
+  expect(stashed().map((entry) => entry.text)).toEqual(['see now']);
+  expect(reopenedInput?.value).toBe('@Roadmap ');
+});
