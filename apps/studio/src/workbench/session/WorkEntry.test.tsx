@@ -61,6 +61,8 @@ const open: PullRequestView = {
     review: null,
     conflicting: false,
     headSha: PR_HEAD,
+    baseRefName: 'main',
+    headRefName: 'corral/fix-abc123',
   },
   ...seen,
 };

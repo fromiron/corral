@@ -7137,12 +7137,43 @@
       },
       "failed": "Failed: {checks}"
     },
+    "lineage": {
+      "label": "Stack on GitHub",
+      "position": "PR {position} of {total} in this stack",
+      "status": {
+        "forked": "Forked",
+        "cycle": "Cycle",
+        "broken": "Chain broken",
+        "truncated": "Partly read"
+      },
+      "reason": {
+        "forked": "A branch in this stack has more than one open pull request on or under it, so its place in the stack is not counted.",
+        "cycle": "The base branches of these pull requests loop back on each other, so the stack has no bottom.",
+        "broken": "{root} has no open pull request and is not the default branch, so what it sits on is unknown.",
+        "truncated": "GitHub listed as many open pull requests as Corral reads, so the stack may go on beyond what is shown."
+      },
+      "unknown": "Unknown",
+      "pr": "Pull request #{number}, branch {branch}, head {commit}. Read from GitHub {time}",
+      "commits": "{count, plural, one {+# commit} other {+# commits}}",
+      "decision": {
+        "approved": "Approved",
+        "changes_requested": "Needs changes"
+      },
+      "stale": "Stale",
+      "openSession": "Open {title}"
+    },
     "work": {
       "openChanges": "Open Changes"
     },
     "dialog": {
       "title": "Pull request",
       "into": "{head} → {base}",
+      "base": "Base",
+      "baseDefault": "Default branch",
+      "baseParent": "Parent: {title}",
+      "otherBase": "This branch already has an open pull request into another base. Close this to see it.",
+      "baseMoved": "{base} moved since this draft compared against it. Close this and open it again.",
+      "baseUnavailable": "{base} can no longer be the base. Close this and open it again.",
       "inherited": "{count, plural, one {Includes # commit} other {Includes # commits}} inherited from <parent>{title}</parent>",
       "inheritedUnknown": "May include commits inherited from <parent>{title}</parent>. The <mono>{remoteBase}</mono> branch was not read, so they can't be counted.",
       "compare": {

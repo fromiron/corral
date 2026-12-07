@@ -5,7 +5,9 @@ import {
   type ErrorCode,
   hasProofBriefHeading,
   type OpenPullRequest,
+  type PullRequestBaseOption,
   type PullRequestDraft,
+  type PullRequestLineage,
   type PullRequestSummary,
   type PullRequestView,
   type PullRequestWakeEvent,
@@ -22,7 +24,6 @@ import {
   withoutRecordedSections,
 } from './evidence.ts';
 import { type GhResult, type GhRunner, isGhSignedOut, parseGitHubRemote } from './gh.ts';
-
 import {
   consentChanged,
   draftImages,
@@ -31,6 +32,13 @@ import {
   type PullRequestImages,
   prepareImages,
 } from './images.ts';
+import {
+  resolveStack,
+  STACK_FIELDS,
+  STACK_LIMIT,
+  type StackPr,
+  sameRepositoryOpen,
+} from './stack.ts';
 
 function checkBody(body: string) {
   if (Buffer.byteLength(body, 'utf8') > 65_536)
@@ -74,7 +82,15 @@ export interface PullRequestDeps {
     baseTree: string;
   } | null>;
   left?(sessionId: string, branch: string | null): Promise<void> | void;
+  ancestorsOf?(sessionId: string): Promise<Ancestor[]>;
 }
+
+export interface Ancestor {
+  sessionId: string;
+  title: string;
+  decision: { decision: 'approved' | 'changes_requested'; stale: boolean } | null;
+}
+type Lineal = Ancestor & { branch: string | null };
 
 export type PullRequestRead = 'screen' | 'server' | 'passive';
 
@@ -90,6 +106,7 @@ export interface RawPr {
   state: string;
   isDraft: boolean;
   title: string;
+  headRefName?: string;
   headRefOid: string;
   baseRefName: string;
   updatedAt: string;
@@ -106,7 +123,7 @@ export interface RawPr {
 }
 
 const FIELDS =
-  'number,url,state,isDraft,title,headRefOid,baseRefName,updatedAt,statusCheckRollup,reviewDecision,mergeable,comments,reviews';
+  'number,url,state,isDraft,title,headRefName,headRefOid,baseRefName,updatedAt,statusCheckRollup,reviewDecision,mergeable,comments,reviews';
 const FAILED = new Set([
   'FAILURE',
   'TIMED_OUT',
@@ -125,7 +142,7 @@ const failure = (result: GhResult): Failure =>
       ? { kind: 'gh_signed_out' }
       : { kind: 'read_failed' };
 
-export function summarize(raw: RawPr): PullRequestSummary {
+export function summarize(raw: RawPr, branch: string): PullRequestSummary {
   const rollup = raw.statusCheckRollup ?? [];
   const checks = { passed: 0, failed: 0, pending: 0 };
   for (const check of rollup) {
@@ -149,6 +166,8 @@ export function summarize(raw: RawPr): PullRequestSummary {
         : null,
     conflicting: raw.mergeable === 'CONFLICTING',
     headSha: raw.headRefOid,
+    baseRefName: raw.baseRefName,
+    headRefName: raw.headRefName ?? branch,
   };
 }
 
@@ -178,11 +197,26 @@ interface Local {
   baseRef: string | null;
 }
 
+interface KeptStack {
+  branch: string;
+  prs: StackPr[];
+  complete: boolean;
+  observedAt: string;
+}
+
+const conflict = (reason: string, message: string): OpenResult => ({
+  ok: false,
+  code: 'REVISION_CONFLICT',
+  reason,
+  message,
+});
+
 export class PullRequestService {
   private readonly deps: PullRequestDeps;
   private readonly remote = new Map<string, { branch: string; prs: RawPr[]; observedAt: string }>();
   private readonly defaults = new Map<string, string>();
   private readonly opened = new Map<string, OpenResult>();
+  private readonly stacks = new Map<string, KeptStack>();
 
   constructor(deps: PullRequestDeps) {
     this.deps = deps;
@@ -215,6 +249,7 @@ export class PullRequestService {
       this.remote.set(sessionId, kept);
       if (source !== 'passive')
         await this.deps.observe?.(sessionId, { branch, base: local.base }, listed, source);
+      if (source === 'screen') await this.readStack(sessionId, local);
     }
     const { prs, observedAt } = kept;
     const observed = (number: number | undefined) => ({
@@ -223,6 +258,12 @@ export class PullRequestService {
       wakes: number === undefined ? [] : (this.deps.wakeLog?.(sessionId, number) ?? []),
     });
     const open = prs.find((pr) => pr.state === 'OPEN');
+    let found: Promise<Lineal[]> | undefined;
+    const ancestors = () => {
+      found ??= this.ancestors(sessionId);
+      return found;
+    };
+    const lineage = await this.lineage(sessionId, local, ancestors, Boolean(open));
     if (open) {
       const push =
         open.headRefOid !== local.head &&
@@ -231,23 +272,169 @@ export class PullRequestService {
         kind: 'open',
         branch,
         base: local.base,
-        pr: summarize(open),
+        pr: summarize(open, branch),
         push,
         ...observed(open.number),
+        ...lineage,
       };
     }
     const latest = [...prs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-    const previous = latest ? summarize(latest) : null;
+    const previous = latest ? summarize(latest, branch) : null;
     const action = ahead > 0 ? await this.action(local) : null;
     if (!action && !previous) return { kind: 'hidden', reason: 'nothing_to_open', branch };
+    const baseOptions =
+      action === 'open' || action === 'push_and_open'
+        ? await this.baseChoices(sessionId, local, ancestors)
+        : [];
     return {
       kind: 'none',
       branch,
       base: local.base,
       action,
       previous,
+      ...(baseOptions.length > 1 ? { baseOptions } : {}),
       ...observed(previous?.number),
+      ...lineage,
     };
+  }
+
+  private async readStack(sessionId: string, local: Local) {
+    const listed = await this.deps.gh([
+      'pr',
+      'list',
+      '--repo',
+      local.repo,
+      '--state',
+      'open',
+      '--limit',
+      String(STACK_LIMIT),
+      '--json',
+      STACK_FIELDS,
+    ]);
+    let raw: unknown = null;
+    try {
+      raw = listed.code === 0 ? JSON.parse(listed.stdout) : null;
+    } catch {}
+    const prs = sameRepositoryOpen(raw, local.repo);
+    if (!prs || !Array.isArray(raw)) {
+      this.stacks.delete(sessionId);
+      return;
+    }
+    this.stacks.set(sessionId, {
+      branch: local.branch,
+      prs,
+      complete: raw.length < STACK_LIMIT,
+      observedAt: this.deps.now(),
+    });
+  }
+
+  private keptStack(sessionId: string, local: Local) {
+    const kept = this.stacks.get(sessionId);
+    return kept?.branch === local.branch ? kept : null;
+  }
+
+  private async ancestors(sessionId: string): Promise<Lineal[]> {
+    const found = (await this.deps.ancestorsOf?.(sessionId)) ?? [];
+    return Promise.all(
+      found.map(async (ancestor) => {
+        const copy = this.deps.copyOf(ancestor.sessionId);
+        return { ...ancestor, branch: (copy && (await branchAt(copy.worktree))) || null };
+      }),
+    );
+  }
+
+  private async lineage(
+    sessionId: string,
+    local: Local,
+    ancestors: () => Promise<Lineal[]>,
+    opened: boolean,
+  ): Promise<{ lineage?: PullRequestLineage }> {
+    const kept = this.keptStack(sessionId, local);
+    if (!kept) return {};
+    const known = await ancestors();
+    const [parent] = known;
+    const pendingBase =
+      !opened && parent?.branch && parent.branch !== local.base && parent.branch !== local.branch
+        ? parent.branch
+        : null;
+    const stack = resolveStack({
+      prs: kept.prs,
+      complete: kept.complete,
+      defaultBranch: local.base,
+      branch: local.branch,
+      pending: pendingBase
+        ? { base: pendingBase, commits: await this.ownCommits(sessionId, local) }
+        : null,
+    });
+    if (!stack) return {};
+    const sessionOf = (branch: string) => {
+      const found = known.find((ancestor) => ancestor.branch === branch);
+      return found
+        ? { sessionId: found.sessionId, title: found.title, decision: found.decision }
+        : null;
+    };
+    return {
+      lineage: {
+        stack: {
+          ...stack,
+          layers: stack.layers.map((layer) => ({
+            ...layer,
+            session: layer.current ? null : sessionOf(layer.branch),
+          })),
+          observedAt: kept.observedAt,
+        },
+        parent: parent
+          ? { sessionId: parent.sessionId, title: parent.title, branch: parent.branch }
+          : null,
+      },
+    };
+  }
+
+  private async ownCommits(sessionId: string, local: Local) {
+    const parent = await this.deps.parentOf?.(sessionId);
+    if (!parent || !SHA.test(parent.forkCommit)) return null;
+    return (await isAncestor(local.worktree, parent.forkCommit, local.head))
+      ? await count(local.worktree, `${parent.forkCommit}..${local.head}`).catch(() => null)
+      : null;
+  }
+
+  private async baseChoices(
+    sessionId: string,
+    local: Local,
+    ancestors = () => this.ancestors(sessionId),
+  ): Promise<PullRequestBaseOption[]> {
+    const choices: PullRequestBaseOption[] = [{ branch: local.base, parent: null }];
+    const [parent] = await ancestors();
+    const branch = parent?.branch;
+    if (!parent || !branch || branch === local.base || branch === local.branch) return choices;
+    const published =
+      (await exists(local.worktree, `refs/remotes/origin/${branch}`)) ||
+      Boolean(this.keptStack(sessionId, local)?.prs.some((pr) => pr.headRefName === branch));
+    return published
+      ? [...choices, { branch, parent: { sessionId: parent.sessionId, title: parent.title } }]
+      : choices;
+  }
+
+  private async against(local: Local, base: string): Promise<Local> {
+    if (base === local.base) return local;
+    const ref = `refs/remotes/origin/${base}`;
+    return { ...local, base, baseRef: (await exists(local.worktree, ref)) ? ref : null };
+  }
+
+  private async offered(sessionId: string, local: Local, base: string | undefined) {
+    if (base === undefined || base === local.base) return local;
+    return (await this.baseChoices(sessionId, local)).some((choice) => choice.branch === base)
+      ? this.against(local, base)
+      : null;
+  }
+
+  private mergeBaseOf(local: Local) {
+    return local.baseRef
+      ? gitText(local.worktree, ['merge-base', local.baseRef, local.head]).then(
+          (value) => (SHA.test(value.trim()) ? value.trim() : null),
+          () => null,
+        )
+      : Promise.resolve(null);
   }
 
   async branch(sessionId: string): Promise<string | null> {
@@ -257,10 +444,13 @@ export class PullRequestService {
 
   async draft(
     sessionId: string,
-    request: { signal: AbortSignal; operationId: string },
+    request: { signal: AbortSignal; operationId: string; base?: string },
   ): Promise<PullRequestDraft> {
-    const local = await this.local(sessionId);
-    if ('kind' in local) throw new Error('this session has no branch to open a pull request from');
+    const found = await this.local(sessionId);
+    if ('kind' in found) throw new Error('this session has no branch to open a pull request from');
+    const local = await this.offered(sessionId, found, request.base);
+    if (!local) throw new Error('that base branch is not offered for this session');
+    const { base: _base, ...context } = request;
     const range = local.baseRef ? `${local.baseRef}..HEAD` : 'HEAD~20..HEAD';
     const log = await gitText(local.worktree, ['log', '--format=%s%x1f%b%x1e', range]).catch(
       () => '',
@@ -275,7 +465,9 @@ export class PullRequestService {
       });
     const diffRange = local.baseRef ? `${local.baseRef}...HEAD` : 'HEAD';
     const diffStat = await gitText(local.worktree, ['diff', '--stat', diffRange]).catch(() => '');
-    const diff = await gitText(local.worktree, ['diff', diffRange]).catch(() => '');
+    const diff = await gitText(local.worktree, ['diff', '--no-ext-diff', diffRange]).catch(
+      () => '',
+    );
     const head = { branch: local.branch, commit: local.head };
     const relative = (text: string) => {
       let out = text;
@@ -296,17 +488,16 @@ export class PullRequestService {
           diffStat: diffStat.slice(0, 20_000),
           diff: diff.slice(0, 60_000),
         },
-        { ...request, sessionId },
+        { ...context, sessionId },
       )
       .catch(() => null);
     const evidence = (await this.deps.evidence?.(sessionId)) ?? null;
     const headTree = (await gitText(local.worktree, ['rev-parse', `${local.head}^{tree}`])).trim();
-    const mergeBase = local.baseRef
-      ? await gitText(local.worktree, ['merge-base', local.baseRef, local.head]).catch(() => null)
-      : null;
+    const mergeBase = await this.mergeBaseOf(local);
     const baseTree = mergeBase
       ? await gitText(local.worktree, ['rev-parse', mergeBase + '^{tree}']).catch(() => null)
       : null;
+    const comparison = { base: local.base, baseTree, headTree };
     const projectId = await this.deps.projectOf?.(sessionId);
     const imageInfo =
       this.deps.images && projectId
@@ -314,8 +505,7 @@ export class PullRequestService {
             proofImages: draftImages(
               await this.deps.images.inspectDestination(projectId, local.branch),
               evidence?.proof,
-              baseTree,
-              headTree,
+              comparison,
             ),
           }
         : {};
@@ -325,7 +515,7 @@ export class PullRequestService {
           summary,
           ...(evidence?.decision ? [decisionSection(evidence.decision)] : []),
           testingSection(evidence, headTree),
-          ...(evidence?.proof ? [proofSection(evidence.proof, baseTree, headTree)] : []),
+          ...(evidence?.proof ? [proofSection(evidence.proof, comparison)] : []),
         ].join('\n\n'),
       );
     const inherited = await this.inherited(sessionId, local);
@@ -336,6 +526,7 @@ export class PullRequestService {
         body: withRecords(withoutRecordedSections(written.body)),
         head,
         base: local.base,
+        mergeBase,
         ...imageInfo,
         source: 'model',
         ...inherited,
@@ -347,6 +538,7 @@ export class PullRequestService {
       ),
       head,
       base: local.base,
+      mergeBase,
       ...imageInfo,
       source: 'commits',
       ...inherited,
@@ -398,25 +590,32 @@ export class PullRequestService {
   ): Promise<OpenResult> {
     const settled = this.opened.get(key);
     if (settled) return settled;
-    const local = await this.local(sessionId);
-    if ('kind' in local)
+    const found = await this.local(sessionId);
+    if ('kind' in found)
       return { ok: false, code: 'TARGET_NOT_FOUND', message: 'no branch to open a PR from' };
+    const base = request.base ?? found.base;
     const settle = (result: OpenResult) => {
       this.opened.set(key, result);
       this.remote.delete(sessionId);
       return result;
     };
-    const existing = await this.list(local, 'open');
+    const existing = await this.list(found, 'open');
     if (!Array.isArray(existing)) return refused(existing);
     const already = existing.find((pr) => pr.state === 'OPEN');
-    if (already && local.branch === request.head.branch)
-      return settle({ ok: true, pr: summarize(already) });
-    if (local.branch !== request.head.branch || local.head !== request.head.commit)
+    if (already && found.branch === request.head.branch)
+      return already.baseRefName === base
+        ? settle({ ok: true, pr: summarize(already, found.branch) })
+        : conflict('other_base', `an open PR for this branch targets ${already.baseRefName}`);
+    if (found.branch !== request.head.branch || found.head !== request.head.commit)
       return {
         ok: false,
         code: 'REVISION_CONFLICT',
         message: 'the branch moved since the dialog opened',
       };
+    const local = await this.offered(sessionId, found, base);
+    if (!local) return conflict('base_unavailable', `${base} is not offered as the base`);
+    if (request.mergeBase !== undefined && (await this.mergeBaseOf(local)) !== request.mergeBase)
+      return conflict('base_moved', `${base} moved since the draft compared against it`);
 
     await mkdir(this.deps.dataDir, { recursive: true, mode: 0o700 });
     const bodyFile = join(this.deps.dataDir, `pr-body-${randomUUID()}.md`);
@@ -445,6 +644,7 @@ export class PullRequestService {
             '.merge_base_commit.commit.tree.sha',
           )
         : null;
+      const comparison = { base: local.base, baseTree, headTree };
       if (!headTree) body = unverifiedTesting(body);
       const images = this.deps.images;
       const consent = request.proofImages;
@@ -455,7 +655,7 @@ export class PullRequestService {
       if (inspection?.errorReason) throw new PrImagesError(inspection.errorReason);
       const evidence = await this.deps.evidence?.(sessionId);
       const section = evidence?.proof
-        ? proofSection(evidence.proof, baseTree, headTree)
+        ? proofSection(evidence.proof, comparison)
         : '## Proof Brief\n\nComparison unavailable: source_drift';
       if (consent) {
         if (
@@ -468,7 +668,7 @@ export class PullRequestService {
           !this.deps.image
         )
           throw consentChanged();
-        const info = draftImages(inspection, evidence?.proof, baseTree, headTree);
+        const info = draftImages(inspection, evidence?.proof, comparison);
         if (info.unavailableReason === 'uncommitted' || info.unavailableReason === 'base_differs')
           throw new PrImagesError(info.unavailableReason, 'REVISION_CONFLICT');
         const ids = info.eligiblePairs.map((p) => [p.baseCaptureId, p.headCaptureId]);
@@ -564,8 +764,10 @@ export class PullRequestService {
       };
     }
     const after = await this.list(local, 'open');
-    const made = Array.isArray(after) ? after.find((pr) => pr.state === 'OPEN') : undefined;
-    if (made) return settle({ ok: true, pr: summarize(made) });
+    const made = Array.isArray(after)
+      ? after.find((pr) => pr.state === 'OPEN' && pr.baseRefName === local.base)
+      : undefined;
+    if (made) return settle({ ok: true, pr: summarize(made, local.branch) });
     const url = created.stdout.trim().split('\n').at(-1) ?? '';
     const number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
     if (!number)
@@ -589,6 +791,8 @@ export class PullRequestService {
         review: null,
         conflicting: false,
         headSha: null,
+        baseRefName: local.base,
+        headRefName: local.branch,
       },
     });
   }

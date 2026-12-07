@@ -358,8 +358,7 @@ type DraftImages = NonNullable<PullRequestDraft['proofImages']>;
 export function draftImages(
   inspection: Inspection,
   brief: ProofBriefView | null | undefined,
-  baseTree: string | null,
-  headTree: string,
+  { base, baseTree, headTree }: { base: string; baseTree: string | null; headTree: string },
 ): DraftImages {
   const configured = inspection.config.mode !== 'off';
   const destination =
@@ -401,6 +400,7 @@ export function draftImages(
           .update(
             JSON.stringify({
               ...destination,
+              base,
               baseTree,
               headTree,
               pairCaptureIds: eligiblePairs.map((p) => [p.baseCaptureId, p.headCaptureId]),

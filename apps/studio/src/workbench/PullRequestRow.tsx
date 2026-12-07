@@ -21,6 +21,7 @@ import {
   pushBranch,
   usePullRequestDialog,
 } from './PullRequestDialog.tsx';
+import { LineageRail } from './PullRequestLineage.tsx';
 
 const READ_TIME = { dateStyle: 'short', timeStyle: 'short' } as const;
 const TODAY_TIME = { timeStyle: 'short' } as const;
@@ -231,7 +232,11 @@ export function PullRequestRow({
           <Button
             variant="tertiary"
             onClick={() =>
-              dialog.begin(view.action as Opening, { branch: view.branch, base: view.base })
+              dialog.begin(
+                view.action as Opening,
+                { branch: view.branch, base: view.base },
+                view.baseOptions,
+              )
             }
           >
             {t(view.action === 'push_and_open' ? 'pushAndOpen' : 'open')}
@@ -250,6 +255,9 @@ export function PullRequestRow({
           </a>
         ) : null}
       </span>
+      {(view.kind === 'open' || view.kind === 'none') && view.lineage ? (
+        <LineageRail lineage={view.lineage} />
+      ) : null}
       {dialog.element}
     </div>
   );

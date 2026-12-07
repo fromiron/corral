@@ -171,7 +171,7 @@ import { recordedRuns } from './pull-requests/evidence.ts';
 import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.ts';
 import { PrImagesError, PullRequestImages } from './pull-requests/images.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
-import { PullRequestService } from './pull-requests/service.ts';
+import { type Ancestor, PullRequestService } from './pull-requests/service.ts';
 import { PullRequestWatcher } from './pull-requests/watch.ts';
 import { drainRejectedBody } from './rejected-body.ts';
 import { FeatureError, missing, registerSharedConfig } from './repo-config/routes.ts';
@@ -1646,6 +1646,23 @@ async function createCorralServer(
     now: () => clock.nowIso(),
     wakeLog: (sessionId, number) => pullRequestWatch?.wakeLog(sessionId, number) ?? [],
     left: (sessionId, branch) => pullRequestWatch?.leave(sessionId, branch),
+    ancestorsOf: async (sessionId) => {
+      const found: Ancestor[] = [];
+      let session = await corrals.getSession(sessionId);
+      const seen = new Set([sessionId]);
+      while (session?.parentSessionId && !seen.has(session.parentSessionId) && found.length < 8) {
+        seen.add(session.parentSessionId);
+        session = await corrals.getSession(session.parentSessionId);
+        if (!session) break;
+        const [latest] = await review.decisions(session.sessionId).catch(() => []);
+        found.push({
+          sessionId: session.sessionId,
+          title: session.title,
+          decision: latest ? { decision: latest.decision, stale: latest.stale } : null,
+        });
+      }
+      return found;
+    },
     parentOf: async (sessionId) => {
       const session = await corrals.getSession(sessionId);
       const parent = session?.parentSessionId
@@ -3690,7 +3707,13 @@ async function createCorralServer(
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
       const fingerprint = createHash('sha256')
-        .update(canonicalJson({ kind: 'pull_request_draft', sessionId: session.sessionId }))
+        .update(
+          canonicalJson({
+            kind: 'pull_request_draft',
+            sessionId: session.sessionId,
+            base: body.base ?? null,
+          }),
+        )
         .digest('hex');
       return modelOperation<{ ok: true; draft: PullRequestDraft }>(
         reply,
@@ -3701,6 +3724,7 @@ async function createCorralServer(
             const draft = await pullRequests.draft(session.sessionId, {
               signal,
               operationId: body.operationId,
+              ...(body.base === undefined ? {} : { base: body.base }),
             });
             return { ok: true as const, draft };
           } catch (error) {

@@ -71,13 +71,16 @@ it('compares exact reports, separates unlinked checks and never assigns criterio
       provenance: { kind: 'unavailable' as const, reason: 'not_run' as const },
     },
   };
-  expect(proofSection(brief, base, head)).toContain('Newly failing');
+  expect(proofSection(brief, { base: 'main', baseTree: base, headTree: head })).toContain(
+    'Newly failing',
+  );
   for (const [b, h] of [
     [head, head],
     [base, base],
   ] as const) {
-    const section = proofSection(brief, b, h);
+    const section = proofSection(brief, { base: 'main', baseTree: b, headTree: h });
     expect(section).toContain('Stale');
+    expect(section).toContain(`this PR compares main ${b.slice(0, 8)} → ${h.slice(0, 8)}`);
     expect(section).not.toContain('Newly failing');
   }
 });

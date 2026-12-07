@@ -1,4 +1,9 @@
-import type { GitWriteCommand, PullRequestDraft, PullRequestView } from '@corral/contracts';
+import type {
+  GitWriteCommand,
+  PullRequestBaseOption,
+  PullRequestDraft,
+  PullRequestView,
+} from '@corral/contracts';
 import {
   Button,
   cn,
@@ -11,6 +16,7 @@ import {
   fontWeights,
   InputField,
   InputGroup,
+  Select,
   shortTree,
   Textarea,
 } from '@corral/react/components';
@@ -28,7 +34,10 @@ export type Opening = Extract<PullRequestView, { kind: 'none' }>['action'] &
 interface DialogState {
   action: Opening;
   into: { branch: string; base: string };
+  base: string;
+  options: readonly PullRequestBaseOption[] | null;
   controller: AbortController;
+  drafting: AbortController;
   operationId: string;
   pushOperationId: string;
   draft: PullRequestDraft | null;
@@ -36,7 +45,7 @@ interface DialogState {
   body: string;
   edited: boolean;
   upload: boolean;
-  phase: 'drafting' | 'ready' | 'pushing' | 'opening' | 'checking';
+  phase: 'drafting' | 'ready' | 'pushing' | 'opening' | 'checking' | 'blocked';
   error: string | null;
   recheck: (() => void) | null;
 }
@@ -101,13 +110,13 @@ const parent = (chunks: ReactNode) => (
   </span>
 );
 
-function Comparisons({ draft }: { draft: PullRequestDraft }) {
+function Comparisons({ draft, base }: { draft: PullRequestDraft; base: string }) {
   const t = useTranslations('PullRequests.dialog');
   const inherited = draft.inheritedFromParent;
   if (!inherited) return null;
   return (
     <div data-pull-request-comparison="" className="flex flex-col gap-2">
-      {inherited.commits !== 0 ? (
+      {inherited.commits !== 0 && draft.base === base ? (
         <p data-pull-request-inherited="" className="m-0 text-body text-warning">
           {inherited.commits === null
             ? t.rich('inheritedUnknown', {
@@ -139,7 +148,7 @@ function Comparisons({ draft }: { draft: PullRequestDraft }) {
             mono,
             unit,
             branch,
-            base: draft.base,
+            base,
             head: draft.head.branch,
             commit: shortTree(draft.head.commit),
           })}
@@ -155,27 +164,22 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
   const { workspaces } = useServices();
   const [dialog, setDialog] = useState<DialogState | null>(null);
 
-  const begin = (action: Opening, into: { branch: string; base: string }) => {
+  const requestDraft = (
+    controller: AbortController,
+    drafting: AbortController,
+    base: string,
+    into: string,
+  ) => {
     if (!workspaces) return;
-    const controller = new AbortController();
-    setDialog({
-      action,
-      into,
-      controller,
-      operationId: newId('pr'),
-      pushOperationId: newId('git'),
-      draft: null,
-      title: '',
-      body: '',
-      edited: false,
-      upload: false,
-      phase: 'drafting',
-      error: null,
-      recheck: null,
-    });
-    const mine = (current: DialogState | null) => current?.controller === controller;
+    controller.signal.addEventListener('abort', () => drafting.abort(), { once: true });
+    const mine = (current: DialogState | null) =>
+      current?.controller === controller && current.drafting === drafting;
     workspaces
-      .pullRequestDraft(sessionId, { operationId: newId('pr_draft') }, controller.signal)
+      .pullRequestDraft(
+        sessionId,
+        { operationId: newId('pr_draft'), ...(base === into ? {} : { base }) },
+        drafting.signal,
+      )
       .then(
         (draft) =>
           setDialog((current) => {
@@ -190,7 +194,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
             };
           }),
         (failure: unknown) => {
-          if (controller.signal.aborted) return;
+          if (drafting.signal.aborted) return;
           setDialog((current) =>
             mine(current) && current
               ? {
@@ -202,6 +206,55 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
           );
         },
       );
+  };
+  const begin = (
+    action: Opening,
+    into: { branch: string; base: string },
+    options?: readonly PullRequestBaseOption[],
+  ) => {
+    if (!workspaces) return;
+    const controller = new AbortController();
+    const drafting = new AbortController();
+    setDialog({
+      action,
+      into,
+      base: into.base,
+      options: options ?? null,
+      controller,
+      drafting,
+      operationId: newId('pr'),
+      pushOperationId: newId('git'),
+      draft: null,
+      title: '',
+      body: '',
+      edited: false,
+      upload: false,
+      phase: 'drafting',
+      error: null,
+      recheck: null,
+    });
+    requestDraft(controller, drafting, into.base, into.base);
+  };
+  const chooseBase = (base: string) => {
+    const current = dialog;
+    if (!current || base === current.base) return;
+    current.drafting.abort();
+    const drafting = new AbortController();
+    setDialog((value) =>
+      value?.controller === current.controller
+        ? {
+            ...value,
+            base,
+            drafting,
+            operationId: newId('pr'),
+            upload: false,
+            phase: 'drafting',
+            error: null,
+            recheck: null,
+          }
+        : value,
+    );
+    requestDraft(current.controller, drafting, base, current.into.base);
   };
   const close = () => {
     dialog?.controller.abort();
@@ -239,6 +292,10 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
       const unread = !read || UNREAD.has(read.kind);
       const here =
         (read?.kind === 'open' || read?.kind === 'none') && read.branch === draft.head.branch;
+      if (here && read?.kind === 'open' && read.pr.baseRefName !== draft.base) {
+        step('blocked', t('dialog.otherBase'));
+        return;
+      }
       if ((here && read?.kind === 'open') || (opened && !unread)) {
         done();
         return;
@@ -276,6 +333,8 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
         title: current.title.trim(),
         body: current.body,
         head: draft.head,
+        base: draft.base,
+        mergeBase: draft.mergeBase,
         ...(consent ? { proofImages: consent } : {}),
       });
     } catch (failure) {
@@ -289,6 +348,19 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
       const uploaded = reason === 'pr_outcome_unknown_after_upload';
       if (reason && CAPTURE_ERRORS.has(reason)) {
         step('ready', t(`dialog.captures.errors.${reason}`, where));
+        return;
+      }
+      if (reason === 'other_base') {
+        step('blocked', t('dialog.otherBase'));
+        return;
+      }
+      if (reason === 'base_moved' || reason === 'base_unavailable') {
+        step(
+          'ready',
+          t(reason === 'base_moved' ? 'dialog.baseMoved' : 'dialog.baseUnavailable', {
+            base: draft.base,
+          }),
+        );
         return;
       }
       if (
@@ -341,11 +413,33 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
             <DialogTitle>{t('dialog.title')}</DialogTitle>
           </DialogHeader>
           <DialogPanel className="flex flex-col gap-3">
+            {dialog?.options ? (
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <span aria-hidden className="text-caption text-muted-foreground">
+                  {t('dialog.base')}
+                </span>
+                <Select
+                  id="pull-request-base"
+                  label={t('dialog.base')}
+                  value={dialog.base}
+                  onValueChange={chooseBase}
+                  disabled={busy}
+                  className="min-w-0 max-w-full"
+                  options={dialog.options.map((option) => ({
+                    value: option.branch,
+                    label: <span className="font-mono">{option.branch}</span>,
+                    hint: option.parent
+                      ? t('dialog.baseParent', { title: option.parent.title })
+                      : t('dialog.baseDefault'),
+                  }))}
+                />
+              </div>
+            ) : null}
             {dialog?.draft?.inheritedFromParent ? (
-              <Comparisons draft={dialog.draft} />
+              <Comparisons draft={dialog.draft} base={dialog.base} />
             ) : dialog ? (
               <p className="font-mono text-caption text-muted-foreground">
-                {t('dialog.into', { head: dialog.into.branch, base: dialog.into.base })}
+                {t('dialog.into', { head: dialog.into.branch, base: dialog.base })}
               </p>
             ) : null}
             <InputGroup className="w-full">
@@ -410,7 +504,12 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
             <Button variant="tertiary" type="button" onClick={close}>
               {t('dialog.cancel')}
             </Button>
-            <Button type="submit" disabled={!dialog?.draft || !dialog.title.trim() || busy}>
+            <Button
+              type="submit"
+              disabled={
+                !dialog?.draft || dialog.draft.base !== dialog.base || !dialog.title.trim() || busy
+              }
+            >
               {t(dialog?.action === 'push_and_open' ? 'dialog.pushAndOpen' : 'dialog.open')}
             </Button>
           </DialogFooter>

@@ -154,6 +154,22 @@ it('takes a failure already there as a baseline, then wakes once for a new one',
   expect(await f.wakes()).toHaveLength(1);
 });
 
+it('watches the base the PR targets on GitHub, not the default branch', async () => {
+  const f = await setup();
+  f.set(pr({ baseRefName: 'corral/parent' }));
+  await f.watcher.onRunEnded(f.sessionId);
+  const base = () =>
+    (f.db.prepare('SELECT base FROM pull_request_watches').get() as { base: string }).base;
+  expect(base()).toBe('corral/parent');
+  f.set(pr({ baseRefName: 'corral/parent', mergeable: 'CONFLICTING' }));
+  await f.sweep();
+  const [wake] = await f.wakes();
+  expect(wake?.text).toContain('The branch now conflicts with corral/parent.');
+  f.set(pr({ baseRefName: 'main', mergeable: 'CONFLICTING' }));
+  await f.sweep();
+  expect(base()).toBe('main');
+});
+
 it('keeps one unstarted wake, and removes it when the head moves', async () => {
   const f = await setup();
   await f.watcher.onRunEnded(f.sessionId);

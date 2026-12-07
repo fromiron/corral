@@ -307,6 +307,24 @@ it('drafts a sub-session PR from where its copy forked from the parent, and forg
     baseTree: brief.baseTree,
   });
   expect(brief.baseTree).not.toBe(git(parentCopy, 'rev-parse', `${forkCommit}^{tree}`));
+  const parentBranch = git(parentCopy, 'symbolic-ref', '--short', 'HEAD');
+  git(original, 'update-ref', `refs/remotes/origin/${parentBranch}`, forkCommit);
+  expect(await workspaces.pullRequest(sessionId, true)).toMatchObject({
+    baseOptions: [
+      { branch: 'main', parent: null },
+      { branch: parentBranch, parent: { sessionId: parentId, title: 'Login rework' } },
+    ],
+  });
+  expect(
+    await workspaces.pullRequestDraft(sessionId, {
+      operationId: 'pr_draft_parent',
+      base: parentBranch,
+    }),
+  ).toMatchObject({
+    base: parentBranch,
+    mergeBase: forkCommit,
+    inheritedFromParent: { commits: 0, forkCommit },
+  });
   await workspaces.removeWorktree(sessionId);
   await workspaces.createWorktree(sessionId);
   writeFileSync(join(copyOf(sessionId), 'd.txt'), 'again\n');

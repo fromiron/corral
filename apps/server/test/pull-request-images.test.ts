@@ -13,7 +13,7 @@ import { openDatabase } from '@corral/storage-sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type GhResult, type GhRunner, ghRunner } from '../src/pull-requests/gh.ts';
 import { PullRequestImages } from '../src/pull-requests/images.ts';
-import { PullRequestService } from '../src/pull-requests/service.ts';
+import { type PullRequestDeps, PullRequestService } from '../src/pull-requests/service.ts';
 
 const close: (() => void)[] = [];
 afterEach(() => {
@@ -226,7 +226,7 @@ it.each([false, true])(
     }
   },
 );
-async function sessionFixture() {
+async function sessionFixture(extra: (root: string) => Partial<PullRequestDeps> = () => ({})) {
   const root = mkdtempSync(join(tmpdir(), 'pr-image-service'));
   close.push(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args: string[]) =>
@@ -291,7 +291,14 @@ async function sessionFixture() {
         code: 0,
         stdout: JSON.stringify(
           state.already
-            ? [{ state: 'OPEN', number: 9, url: 'https://github.com/acme/widgets/pull/9' }]
+            ? [
+                {
+                  state: 'OPEN',
+                  number: 9,
+                  url: 'https://github.com/acme/widgets/pull/9',
+                  baseRefName: 'main',
+                },
+              ]
             : [],
         ),
       };
@@ -326,6 +333,7 @@ async function sessionFixture() {
         state.reads++;
         return Buffer.alloc(state.size);
       },
+      ...extra(root),
     });
     return { service, images, db };
   };
@@ -346,7 +354,7 @@ async function sessionFixture() {
       ),
     },
   };
-  return { ...g, ...f, start, githubState: g.state, state, draft, proof, pair, request };
+  return { ...g, ...f, root, git, start, githubState: g.state, state, draft, proof, pair, request };
 }
 it.each(['visibility', 'capture', 'ids', 'destination', 'disabled'] as const)(
   'requires renewed consent after %s drift',
@@ -369,6 +377,44 @@ it.each(['visibility', 'capture', 'ids', 'destination', 'disabled'] as const)(
     expect(f.writes).toHaveLength(0);
   },
 );
+it('binds consent to the base: a consent given for main is not one for the parent branch', async () => {
+  const parent = mkdtempSync(join(tmpdir(), 'pr-image-parent'));
+  close.push(() => rmSync(parent, { recursive: true, force: true }));
+  const copy = join(parent, 'copy');
+  const f = await sessionFixture((root) => ({
+    copyOf: (id) => ({ worktree: id === 'p' ? copy : root, root }),
+    ancestorsOf: async (id) =>
+      id === 's' ? [{ sessionId: 'p', title: 'Parent', decision: null }] : [],
+  }));
+  f.git('worktree', 'add', '-q', '-b', 'stack/parent', copy, 'main');
+  f.git('update-ref', 'refs/remotes/origin/stack/parent', 'main');
+  const signal = new AbortController().signal;
+  const intoParent = await f.service.draft('s', {
+    signal,
+    operationId: 'parent',
+    base: 'stack/parent',
+  });
+  expect(intoParent.proofImages?.consentFingerprint).toBeTruthy();
+  expect(intoParent.proofImages?.consentFingerprint).not.toBe(
+    f.request.proofImages.consentFingerprint,
+  );
+  expect(
+    await f.service.open('s', { ...f.request, operationId: 'stale', base: 'stack/parent' }),
+  ).toMatchObject({ code: 'REVISION_CONFLICT', reason: 'consent_changed' });
+  expect(f.writes).toHaveLength(0);
+  expect(
+    await f.service.open('s', {
+      ...f.request,
+      operationId: 'fresh',
+      base: 'stack/parent',
+      proofImages: {
+        consentFingerprint: intoParent.proofImages!.consentFingerprint!,
+        pairCaptureIds: f.request.proofImages.pairCaptureIds,
+      },
+    }),
+  ).toMatchObject({ ok: true });
+  expect(f.writes.length).toBeGreaterThan(0);
+});
 it.each(['removed', '```md\n## Proof Brief\n```', '~~~\n## Proof Brief\n~~~'])(
   'preserves edited body %s',
   async (body) => {

@@ -43,6 +43,7 @@ export interface WatchedPr {
   number: number;
   url: string;
   state: string;
+  baseRefName?: string;
   headRefOid: string;
   statusCheckRollup?: {
     __typename?: string;
@@ -274,7 +275,7 @@ export class PullRequestWatcher {
         context.branch,
         pr.number,
         pr.url,
-        context.base,
+        pr.baseRefName ?? context.base,
         baseline.headSha,
         JSON.stringify(baseline.failedChecks),
         baseline.conflicting ? 1 : 0,
@@ -397,7 +398,7 @@ export class PullRequestWatcher {
           text: pullRequestWakeText({
             number: pr.number,
             url: pr.url,
-            base: row.base,
+            base: pr.baseRefName ?? row.base,
             headSha: pr.headRefOid,
             changes: report.changes,
           }),
@@ -426,10 +427,11 @@ export class PullRequestWatcher {
     if (remarksOf(pr) > row.remarks_seen && needs === null) needs = 'remarks';
     this.deps.db
       .prepare(
-        `UPDATE pull_request_watches SET head_sha=?, failed_checks_json=?, conflicting=?,
+        `UPDATE pull_request_watches SET base=?, head_sha=?, failed_checks_json=?, conflicting=?,
            wakes=?, review=?, remarks_now=?, pending_entry=?, needs=? WHERE session_id=?`,
       )
       .run(
+        pr.baseRefName ?? row.base,
         report.next.headSha,
         JSON.stringify(report.next.failedChecks),
         report.next.conflicting ? 1 : 0,

@@ -16,6 +16,7 @@
 - `criteria_matrix`에서 회의 결정으로 들어온 기준 줄은 원본 회의로 간다. 남은 이견이 없으면 회의 주소의 `item`에 그 항목 ID를, 있으면 이견 수를 보이고 `card`에 첫 이견 카드 ID를 실어 간다. 원본 회의가 지워졌으면 링크 없이 지우기 전 제목과 이견 수만 적는다.
 - 추가 블록 형식은 data_chart, metric_compare, diagram_diff다. 모델이 작성한 내용은 호스트가 불변 출처에서 검증한 경우에만 관측으로 표시할 수 있다. 다이어그램 파일 연결은 해당 tree의 파일과 줄을 확인한 뒤 제공한다. 추가 블록은 세 블록 뒤에 순서대로 그리고, 연결된 파일은 그 대화의 문서 탭에서 그 줄로 연다.
 - 외부 에이전트가 맡은 실행 단위는 추가 블록 뒤에 [ACP 어댑터](acp-adapter.md)의 미관측 구분으로 보인다.
+- **세션 Brief 비교와 PR 비교.** 세션 Brief는 Paddock의 기준 tree(`base_tree`)에서 작업 tree까지를 견준다. [PR](pull-requests.md#계약)의 `## Proof Brief` 절과 캡처 첨부는 PR의 비교, 곧 고른 base 브랜치와 head 커밋의 merge base tree에서 head 커밋 tree까지에 묶인다. 두 비교의 tree가 같을 때만 그 절이 관측을 싣는다. 다르면 절은 `Stale`이고, 세션 Brief가 견주는 두 tree와 PR이 견주는 base 브랜치·두 tree를 함께 적어 어느 비교가 다른지 말한다. PR의 base를 바꾸면 그 비교에 묶인 절과 캡처 동의는 새 base로 다시 만들고, 앞의 base로 만든 동의는 쓰지 않는다. 리뷰 가이드는 세션 Brief의 비교에 묶이므로 PR의 base를 바꿔도 낡지 않는다.
 
 ## 추가 블록의 근거
 
