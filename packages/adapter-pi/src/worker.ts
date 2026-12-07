@@ -656,8 +656,9 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         ...(keyOf(active.apiKey) ? { apiKey: keyOf(active.apiKey) } : {}),
         ...(outputCap ? { maxTokens: outputCap } : {}),
         onResponse: async (response, responseModel) => {
+          const flushed = flushUnfencedSent();
           await options?.onResponse?.(response, responseModel);
-          await flushUnfencedSent();
+          await flushed;
         },
         onPayload: async (payload, payloadModel) => {
           const actual = (await options?.onPayload?.(payload, payloadModel)) ?? payload;

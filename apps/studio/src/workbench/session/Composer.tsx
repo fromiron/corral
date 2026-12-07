@@ -722,7 +722,8 @@ function SessionComposer({
         setNotice(tc('pin.full'));
         return;
       }
-      if (item.request.kind === 'thread') draft.recordPinToken(item.request.sessionId, item.token);
+      if (item.request.kind === 'thread')
+        draft.recordPinToken(textAttachmentKey(attachment), item.token);
     } catch (failure) {
       if (!here()) return;
       unpin();
@@ -746,7 +747,7 @@ function SessionComposer({
     if (source?.kind === 'pull_request') return `#${source.number}`;
     if (source?.kind === 'thread')
       return (
-        draft.pinTokensRef.current[source.sessionId] ??
+        draft.pinTokensRef.current[textAttachmentKey(attachment)] ??
         threadPin({ sessionId: source.sessionId, title: attachment.name.replace(/\.md$/, '') })
           .token
       );

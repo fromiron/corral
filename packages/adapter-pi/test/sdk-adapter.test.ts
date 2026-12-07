@@ -2467,6 +2467,123 @@ it.each(['sdk', 'core'] as const)(
   },
 );
 
+it.each(['sdk', 'core'] as const)(
+  'keeps attachment evidence when cancel arrives while sendAsync is still delivering HTTP 200 (%s worker)',
+  async (worker) => {
+    const pinned = createTextAttachment('pinned.md', 'text/markdown', 'pinned body');
+    const sent: unknown[] = [];
+    let dispatches = 0;
+    let handle: AgentHandle | undefined;
+    const faux = createFauxCore({});
+    const model = faux.getModel();
+    const withSlowAsync = (pair: ReturnType<typeof memoryChannelPair>) => ({
+      ...pair,
+      host: {
+        ...pair.host,
+        sendAsync: async (frame: unknown) => {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          pair.host.send(frame);
+        },
+      },
+    });
+    const bridgedStream: StreamFn = (streamModel, context, options) => {
+      const stream = createAssistantMessageEventStream();
+      void (async () => {
+        try {
+          await options?.onPayload?.(
+            { system: getCurrentSystemPrompt(context.messages), messages: context.messages },
+            streamModel,
+          );
+          if (options?.signal?.aborted) throw new Error('aborted before dispatch');
+          dispatches += 1;
+          const responseDelivered = options?.onResponse?.(
+            { status: 200, headers: {} },
+            streamModel,
+          );
+          void handle?.cancel('cancelled while HTTP 200 is still queued in sendAsync');
+          await responseDelivered;
+          const aborted = { ...fauxAssistantMessage(''), stopReason: 'aborted' as const };
+          stream.push({ type: 'error', reason: 'aborted', error: aborted });
+          stream.end(aborted);
+        } catch {
+          const err = { ...fauxAssistantMessage(''), stopReason: 'error' as const };
+          stream.push({ type: 'error', reason: 'error', error: err });
+          stream.end(err);
+        }
+      })();
+      return stream;
+    };
+    const run = runtime([], '', {
+      recordProviderPayload: async () => {},
+      recordSentAttachments: async (record) => {
+        sent.push(record);
+      },
+    });
+    const start = run.input;
+    start.inputs[0]!.text = directiveWithAttachments('Read this', [pinned]);
+    if (worker === 'core') {
+      delete start.harness;
+      delete start.role.harness;
+    }
+    const directory = mkdtempSync(join(tmpdir(), 'corral-bridge-async-test-'));
+    scratch.push(directory);
+    const extPath = join(directory, 'fixture.ts');
+    const extContent = 'export default () => {}';
+    writeFileSync(extPath, extContent);
+    const files = [
+      {
+        path: 'fixture.ts',
+        hash: createHash('sha256').update(extContent).digest('hex'),
+        bytes: Buffer.byteLength(extContent),
+      },
+    ];
+    const resourceHash = createHash('sha256').update(canonicalJson(files)).digest('hex');
+    if (worker === 'sdk' && start.harness) {
+      start.harness = {
+        ...start.harness,
+        resources: [{ ...start.harness.resources[0]!, hash: resourceHash, entry: 'fixture.ts' }],
+      };
+    }
+    const adapter = new PiAgentAdapter({
+      spawn: () => {
+        const pair = withSlowAsync(memoryChannelPair());
+        const bridge = workerModelBridge(pair.worker);
+        runWorker(bridge.port, {
+          streamFn: bridge.streamFn,
+          resolveModel: () => model,
+        });
+        return modelBridgeChannel(pair.host, { model, streamFn: bridgedStream });
+      },
+      spawnSdk: () => {
+        const pair = withSlowAsync(memoryChannelPair());
+        const bridge = workerModelBridge(pair.worker);
+        runSdkWorker(bridge.port, {
+          streamFn: bridge.streamFn,
+          resolveModel: () => model,
+          now: () => 1000,
+          directory,
+          workerLeaseDirectory: join(directory, 'durable-workers'),
+        });
+        return modelBridgeChannel(pair.host, { model, streamFn: bridgedStream });
+      },
+      harness: async () => ({
+        extensions: [{ path: extPath, hash: resourceHash, source: 'extension:fixture@1.0.0' }],
+        bundles: [{ root: directory, hash: resourceHash, files }],
+        skills: [],
+        startupCommands: [],
+      }),
+      credentials: async () => ACCESS_TOKEN,
+      cancelGraceMs: 200,
+    });
+    handle = await adapter.start(start, run.host);
+    await handle.waitForSettlement();
+    expect(dispatches).toBe(1);
+    expect(sent).toEqual([
+      { modelCallId: 'call_1', attachments: [{ sha256: pinned.sha256, bytes: pinned.bytes }] },
+    ]);
+  },
+);
+
 it('a steer absorbed by reprepare does not trigger an extra SDK turn', async () => {
   const entered = new Gate(),
     release = new Gate();

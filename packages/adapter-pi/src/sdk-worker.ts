@@ -606,8 +606,9 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               apiKey: start.model.endpoint?.keyless ? undefined : (permit.apiKey ?? undefined),
               maxTokens: outputCap,
               onResponse: async (response, responseModel) => {
+                const flushed = flushUnfencedSent();
                 await options?.onResponse?.(response, responseModel);
-                await flushUnfencedSent();
+                await flushed;
               },
               onPayload: async (payload, payloadModel) => {
                 const updated = await options?.onPayload?.(payload, payloadModel);

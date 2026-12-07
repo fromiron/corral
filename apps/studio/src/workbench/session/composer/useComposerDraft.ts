@@ -162,13 +162,9 @@ export function useComposerDraft({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the label is read when the lock changes
   const composerDraft = useMemo(() => {
-    const activeThreadIds = new Set(
-      attachments.flatMap((item) =>
-        item.provenance?.kind === 'thread' ? [item.provenance.sessionId] : [],
-      ),
-    );
+    const activeKeys = new Set(attachments.map(textAttachmentKey));
     const activePinTokens = Object.fromEntries(
-      Object.entries(pinTokens).filter(([id]) => activeThreadIds.has(id)),
+      Object.entries(pinTokens).filter(([key]) => activeKeys.has(key)),
     );
     return {
       text,
@@ -191,7 +187,42 @@ export function useComposerDraft({
   const setAttachments = (
     next: TextAttachment[] | ((items: TextAttachment[]) => TextAttachment[]),
   ) => {
-    const resolved = typeof next === 'function' ? next(attachmentsRef.current) : next;
+    const prev = attachmentsRef.current;
+    const resolved = typeof next === 'function' ? next(prev) : next;
+    const prevThreads = prev.filter((item) => item.provenance?.kind === 'thread');
+    const nextThreads = resolved.filter((item) => item.provenance?.kind === 'thread');
+    const nextKeys = new Set(resolved.map(textAttachmentKey));
+    const nextTokens = { ...pinTokensRef.current };
+    let tokensChanged = false;
+    if (prevThreads.length === nextThreads.length) {
+      for (let i = 0; i < prevThreads.length; i += 1) {
+        const before = prevThreads[i];
+        const after = nextThreads[i];
+        if (
+          before?.provenance?.kind === 'thread' &&
+          after?.provenance?.kind === 'thread' &&
+          before.provenance.sessionId === after.provenance.sessionId
+        ) {
+          const oldKey = textAttachmentKey(before);
+          const newKey = textAttachmentKey(after);
+          if (oldKey !== newKey && nextTokens[oldKey] && !nextTokens[newKey]) {
+            nextTokens[newKey] = nextTokens[oldKey];
+            delete nextTokens[oldKey];
+            tokensChanged = true;
+          }
+        }
+      }
+    }
+    for (const key of Object.keys(nextTokens)) {
+      if (!nextKeys.has(key)) {
+        delete nextTokens[key];
+        tokensChanged = true;
+      }
+    }
+    if (tokensChanged) {
+      pinTokensRef.current = nextTokens;
+      setPinTokensState(nextTokens);
+    }
     attachmentsRef.current = resolved;
     currentDraft.current = {
       ...currentDraft.current,
@@ -210,8 +241,9 @@ export function useComposerDraft({
     setAttachments([...items, attachment]);
     return true;
   };
-  const recordPinToken = (targetSessionId: string, token: string) => {
-    const next = { ...pinTokensRef.current, [targetSessionId]: token };
+  const recordPinToken = (attachmentKey: string, token: string) => {
+    if (pinTokensRef.current[attachmentKey]) return;
+    const next = { ...pinTokensRef.current, [attachmentKey]: token };
     pinTokensRef.current = next;
     setPinTokensState(next);
   };

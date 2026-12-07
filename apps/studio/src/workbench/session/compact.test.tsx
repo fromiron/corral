@@ -650,3 +650,87 @@ it('keeps the original thread pin token on /stash after renaming, replacing, and
   expect(stashed().map((entry) => entry.text)).toEqual(['see now']);
   expect(reopenedInput?.value).toBe('@Roadmap ');
 });
+
+it('keeps both pin tokens on /stash when the same thread was pinned before and after a rename', async () => {
+  const first = createTextAttachment('Roadmap.md', 'text/markdown', '# Roadmap', {
+    kind: 'thread',
+    projectId: 'project',
+    sessionId: 'sess_roadmap',
+    revision: 1,
+    throughEntryId: null,
+    throughRunId: null,
+    turns: 0,
+    snapshotAt: '2026-12-07T00:00:00.000Z',
+    truncated: false,
+  });
+  const second = createTextAttachment('Plan.md', 'text/markdown', '# Plan', {
+    kind: 'thread',
+    projectId: 'project',
+    sessionId: 'sess_roadmap',
+    revision: 2,
+    throughEntryId: null,
+    throughRunId: null,
+    turns: 0,
+    snapshotAt: '2026-12-07T01:00:00.000Z',
+    truncated: false,
+  });
+  fixture.mentionPins = [
+    {
+      id: 'thread:sess_roadmap',
+      kind: 'thread',
+      label: 'Roadmap',
+      token: '@Roadmap',
+      request: { kind: 'thread', sessionId: 'sess_roadmap' },
+    },
+  ];
+  const pinContext = vi
+    .fn()
+    .mockResolvedValueOnce({ attachment: first })
+    .mockResolvedValueOnce({ attachment: second });
+  const firstMount = await mount(null, projection(), { pinContext });
+  const input = firstMount.container.querySelector('textarea');
+  await act(async () => {
+    input?.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+      input,
+      'see @Road',
+    );
+    input?.setSelectionRange(9, 9);
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+  await act(async () => {
+    input?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+  });
+  fixture.mentionPins = [
+    {
+      id: 'thread:sess_roadmap',
+      kind: 'thread',
+      label: 'Plan',
+      token: '@Plan',
+      request: { kind: 'thread', sessionId: 'sess_roadmap' },
+    },
+  ];
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+      input,
+      'see @Roadmap @Pl',
+    );
+    input?.setSelectionRange(16, 16);
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+  await act(async () => {
+    input?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+  });
+  expect(input?.value).toBe('see @Roadmap @Plan ');
+  await disposals.pop()?.();
+  const reopened = await mount(null, projection(), { pinContext });
+  const reopenedInput = await enter(reopened.container, '/stash see @Roadmap @Plan now');
+  expect(stashed().map((entry) => entry.text)).toEqual(['see now']);
+  expect(reopenedInput?.value).toBe('@Roadmap @Plan ');
+});
