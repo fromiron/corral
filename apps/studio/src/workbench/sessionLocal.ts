@@ -1,7 +1,8 @@
 import { clearSessionDraft } from './sessionDraft.ts';
 
 const handoffPrefix = (sessionId: string) => `corral:meeting-handoff:${sessionId}:`;
-const recordsKey = (sessionId: string) => `corral:meeting-records:v1:${sessionId}`;
+const meetingKeys = (sessionId: string) =>
+  ['records', 'deferred', 'board-seen'].map((name) => `corral:meeting-${name}:v1:${sessionId}`);
 
 function storageKeys(match: (key: string) => boolean) {
   const keys: string[] = [];
@@ -22,11 +23,12 @@ export function sessionHandoffDraftCount(sessionId: string) {
   ).length;
 }
 
-/** Composer text, handoff drafts and the meeting-records flag for a deleted session. */
+/** Composer text, handoff drafts and the meeting's view state for a deleted session. */
 export function clearDeletedSessionLocal(sessionId: string) {
   clearSessionDraft(sessionId);
+  const meeting = meetingKeys(sessionId);
   for (const key of storageKeys(
-    (item) => item.startsWith(handoffPrefix(sessionId)) || item === recordsKey(sessionId),
+    (item) => item.startsWith(handoffPrefix(sessionId)) || meeting.includes(item),
   )) {
     try {
       localStorage.removeItem(key);

@@ -106,15 +106,19 @@ async function finishReplies(page: Page, id: string, index: number) {
   await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(0);
 }
 
+const viewSwitch = (page: Page, name: 'Conversation' | 'Whiteboard') =>
+  page.locator('[data-meeting-views]').getByRole('button', { name, exact: true });
+const whiteboard = (page: Page) => page.locator('[data-meeting-whiteboard]');
+
 async function adoptDecision(page: Page, id: string) {
   await send(page, 'Should we split the service?');
   await finishReplies(page, id, 0);
-  await page.getByRole('button', { name: 'Ask secretary for a plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
   await finishReplies(page, id, 1);
   await expect
     .poll(async () => (await meeting(page, id)).minutes?.[0]?.document?.candidates.length)
     .toBe(1);
-  await page.getByRole('button', { name: 'Minutes, decisions and handoff', exact: true }).click();
+  await viewSwitch(page, 'Whiteboard').click();
   await expect(page.getByRole('button', { name: 'Hand off to work', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Review and adopt', exact: true }).click();
   await page.locator('textarea[name="goal"]').fill('Measure before releasing');
@@ -234,13 +238,11 @@ test.describe('general chat', () => {
       { name: 'Participant 2', prompt: '', modelProfile: 'model-b' },
     ]);
     const conversation = page.getByTestId('chat-timeline');
-    // The records panel stays closed until asked for.
-    const records = page.getByRole('complementary', {
-      name: 'Minutes, decisions and handoff',
-      exact: true,
-    });
+    // The whiteboard stays closed until asked for.
+    const records = whiteboard(page);
     await expect(records).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /round|rebuttal/i })).toHaveCount(0);
+    // The composer's blind toggle is the one control named for a round.
+    await expect(page.getByRole('button', { name: /rebuttal|(?<!blind )round/i })).toHaveCount(0);
     await send(page, 'What should I eat for dinner?');
     await finishReplies(page, id, 0);
     await expect(
@@ -279,15 +281,15 @@ test.describe('general chat', () => {
     );
     expect(corral.server.coordinator.listRuns()).toHaveLength(5);
 
-    await page.getByRole('button', { name: 'Ask secretary for a plan', exact: true }).click();
+    await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
     await finishReplies(page, id, 3);
     await expect(
       conversation.getByRole('article', { name: 'Secretary', exact: true }),
     ).toBeVisible();
-    // Where the secretary posts the minutes, they open for review in the records panel.
+    // Where the secretary posts the minutes, they open for review in the whiteboard.
     await conversation
       .getByRole('article', { name: 'Secretary', exact: true })
-      .getByRole('button', { name: 'Review minutes and plan', exact: true })
+      .getByRole('button', { name: 'Review in the whiteboard', exact: true })
       .click();
     await expect(records).toBeVisible();
     expect((await meeting(page, id)).minutes?.[0]?.document?.candidates).toEqual([]);
@@ -399,7 +401,7 @@ test('minutes retain dissent and only a human adopts or withdraws a decision', a
   // secretary's dissent card open under what is left to decide.
   await expect(
     page
-      .locator('[data-decision-gate="decision"] details[data-gate-content]')
+      .locator('[data-decision-gate="decision"] [data-gate-content]')
       .getByText('Builder requires latency measurements before release.', { exact: true }),
   ).toHaveCount(1);
   await expect(
@@ -410,12 +412,9 @@ test('minutes retain dissent and only a human adopts or withdraws a decision', a
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  // Below 1024px the records open as a drawer on request; a panel left open on a wide screen
-  // does not cover the phone's conversation by itself.
-  await page.getByRole('button', { name: 'Minutes, decisions and handoff', exact: true }).click();
-  await expect(
-    page.getByRole('dialog', { name: 'Minutes, decisions and handoff', exact: true }),
-  ).toBeVisible();
+  // The whiteboard is a view of the page at every width, never a drawer over it.
+  await expect(whiteboard(page)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   // Revising and withdrawing sit in the menu beside the gate's one main action.
   await page.locator('[data-decision-gate] [data-gate-menu]').click();
   await page.getByRole('menuitem', { name: 'Withdraw decision', exact: true }).click();
@@ -427,7 +426,7 @@ test('minutes retain dissent and only a human adopts or withdraws a decision', a
     .poll(async () => (await meeting(page, id)).decisionWithdrawals?.[0]?.reason)
     .toBe('Need another measurement first');
   await page.reload();
-  await page.getByRole('button', { name: 'Minutes, decisions and handoff', exact: true }).click();
+  await expect(whiteboard(page)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Hand off to work', exact: true })).toHaveCount(0);
   expect((await meeting(page, id)).decisions).toHaveLength(1);
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
@@ -473,13 +472,9 @@ test('handoffs preserve existing input and start work only when requested', asyn
   ).toHaveAttribute('href', `/sessions/${id}`);
 
   await page.goto(`${corral.server.url}/sessions/${id}`);
-  // The records panel was left open here, so it comes back open.
-  await expect(
-    page.getByRole('button', { name: 'Minutes, decisions and handoff', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await expect(
-    page.getByRole('complementary', { name: 'Minutes, decisions and handoff', exact: true }),
-  ).toBeVisible();
+  // The whiteboard was left open here, so it comes back open.
+  await expect(viewSwitch(page, 'Whiteboard')).toHaveAttribute('aria-pressed', 'true');
+  await expect(whiteboard(page)).toBeVisible();
   await page.getByRole('button', { name: 'Hand off to work', exact: true }).click();
   await page
     .getByRole('textbox', { name: 'New conversation name', exact: true })
@@ -578,13 +573,13 @@ test.describe('default simulation', () => {
     await finishReplies(page, id, 0);
     await expect(page.getByTestId('chat-timeline')).toContainText('Simulated response');
     await expect(page.getByTestId('chat-timeline')).not.toContainText('brief@run_input');
-    await page.getByRole('button', { name: 'Ask secretary for a plan', exact: true }).click();
+    await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
     await finishReplies(page, id, 1);
     await expect
       .poll(async () => (await meeting(page, id)).minutes?.[0]?.document?.candidates.length)
       .toBe(1);
     await page
-      .getByRole('button', { name: 'Review minutes and plan', exact: true })
+      .getByRole('button', { name: 'Review in the whiteboard', exact: true })
       .first()
       .click();
     await page.getByRole('button', { name: 'Review and adopt', exact: true }).click();
@@ -610,7 +605,7 @@ test.describe('default simulation', () => {
 
 test.describe('secretary failure', () => {
   test.use({ agentReply: { reply: () => 'Invalid structured minutes' } });
-  test('shows one visible failure and retries while records remain collapsed', async ({
+  test('shows one visible failure and retries while the whiteboard stays closed', async ({
     page,
     corral,
   }) => {
@@ -618,16 +613,14 @@ test.describe('secretary failure', () => {
     const id = await createMeeting(page, corral, false);
     await send(page, 'Discuss an example');
     await finishReplies(page, id, 0);
-    await page.getByRole('button', { name: 'Ask secretary for a plan', exact: true }).click();
+    await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
     await finishReplies(page, id, 1);
     const recovery = page
       .getByRole('alert')
       .filter({ hasText: 'The secretary could not prepare the minutes.' });
     await expect(recovery).toBeVisible();
-    // The failure shows outside the records panel, which stays closed.
-    await expect(
-      page.getByRole('complementary', { name: 'Minutes, decisions and handoff', exact: true }),
-    ).toHaveCount(0);
+    // The failure shows in the conversation; the whiteboard stays closed.
+    await expect(whiteboard(page)).toHaveCount(0);
     await page.getByRole('button', { name: 'Request minutes again', exact: true }).click();
     await finishReplies(page, id, 2);
     await expect(recovery).toHaveCount(1);

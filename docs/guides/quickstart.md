@@ -35,7 +35,7 @@ If the repository has a `.corral/` folder, the same **Folders & tools** settings
 
 1. Open the project's menu in the sidebar, or the command palette, and choose **New meeting**. Give each participant a model, choose a **Secretary model**, then choose **Create meeting**.
 2. Turn on **Blind round** in the message box and send the question. Every participant answers at once without seeing the others, and the answers appear together. In a linked and trusted folder, participants can list and read files before they answer; each answer shows the files it read.
-3. Choose **Ask secretary for a plan**. The whiteboard sorts the minutes into issues, participant positions, agreements, remaining dissent, unverified facts and a decision candidate.
+3. Choose **Ask secretary to summarize**. The whiteboard sorts the minutes into issues, participant positions, agreements, remaining dissent, unverified facts and a decision candidate.
 4. Work the cards from each card's menu, its context menu, or the bar that appears when you check cards: **Pin passage**, **Group as alternatives**, **Ask for a challenge**, **Adopt as…** or **Reject**. A challenge sends the chosen card to the participants you pick as a new round.
 5. On the decision candidate, choose **Review and adopt**, check the draft, then choose **Adopt decision**. The decision is saved as the next version (Decision v1, v2…), and each adopted line keeps its link to the card it came from.
 

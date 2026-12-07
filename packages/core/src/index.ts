@@ -62,7 +62,12 @@ export {
   type MeetingServiceDeps,
   meetingAnswerDefinition,
 } from './meeting.ts';
-export { meetingBoardDraft, meetingNoteLine } from './meeting-board.ts';
+export {
+  meetingAnchored,
+  meetingBoardDraft,
+  meetingDecisionBrief,
+  meetingNoteLine,
+} from './meeting-board.ts';
 export { revisedMeetingCriteria } from './meeting-criteria.ts';
 export {
   activeMeetingDecision,

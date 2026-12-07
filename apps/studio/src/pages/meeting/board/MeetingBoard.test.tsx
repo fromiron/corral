@@ -19,8 +19,9 @@ vi.mock('use-intl', () => ({
 vi.mock('../../../services.tsx', () => ({ useServices: () => fixture.services }));
 
 const { MeetingBoard } = await import('./MeetingBoard.tsx');
-const { BoardPulse } = await import('./BoardPulse.tsx');
-const { cardForLink } = await import('./boardModel.ts');
+const { DecisionStrip, AnchorWidget } = await import('./DecisionRail.tsx');
+const { RoundNotes } = await import('./RoundNotes.tsx');
+const { cardForLink, decisionTrail } = await import('./boardModel.ts');
 const { meetingDecisionEdits } = await import('./decisionDraft.ts');
 type BoardProps = Parameters<typeof MeetingBoard>[0];
 
@@ -181,9 +182,7 @@ afterEach(() => {
 });
 
 function mount(
-  props: { current?: MeetingView } & Partial<
-    Pick<BoardProps, 'arrangement' | 'focus' | 'seen'>
-  > = {},
+  props: { current?: MeetingView } & Partial<Pick<BoardProps, 'focus' | 'seen' | 'final'>> = {},
 ) {
   const current = props.current ?? view;
   const board = vi.fn(async (_sessionId: string, _request: any) => ({ ok: true }));
@@ -204,8 +203,8 @@ function mount(
         <MeetingBoard
           view={current}
           mode="mock"
-          arrangement={props.arrangement ?? 'lanes'}
           focus={props.focus ?? null}
+          final={props.final}
           seen={props.seen ?? current.board?.cards.length ?? 0}
           onChanged={onChanged}
           onShowAnswer={onShowAnswer}
@@ -260,8 +259,6 @@ const closeMenus = () =>
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 10));
   });
-const tabName = (tab: Element | null | undefined) =>
-  tab?.querySelector('[aria-hidden="true"]')?.textContent ?? '';
 const lastAction = (board: ReturnType<typeof mount>['board']) =>
   board.mock.calls.at(-1)?.[1].action;
 
@@ -318,19 +315,8 @@ it('a card under challenge waits in the check lane until someone has answered', 
   expect(cardsIn(host.querySelector('[data-board-speaker="p1"]'))).toEqual([]);
 });
 
-it('beside the conversation the lanes are tabs with counts, opened on the first one with work', async () => {
-  mount({ arrangement: 'tabs', current: withBoard({ cardDispositions: [] }) });
-  const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
-  expect(tabs.map(tabName)).toEqual(['lanes.decide 2', 'lanes.verify 1', 'lanes.settled 1']);
-  expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false']);
-  expect(cardsIn(host)).toContain('c_open');
-  await press(tabs[2]);
-  expect(cardsIn(host.querySelector('[data-board-lane="settled"]'))).toEqual(['c_agree']);
-});
-
-it('a tab with nothing in it has no count, and the first tab with cards opens', () => {
+it('a section with nothing in it is not drawn; the others stand one under another with counts', () => {
   mount({
-    arrangement: 'tabs',
     current: withBoard({
       cardDispositions: [
         { disposition: 'rejected', cardId: 'c_dissent', itemId: 'item_dissent' },
@@ -338,9 +324,11 @@ it('a tab with nothing in it has no count, and the first tab with cards opens', 
       ],
     }),
   });
-  const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
-  expect(tabs.map(tabName)).toEqual(['lanes.decide', 'lanes.verify 1', 'lanes.settled 3']);
-  expect(tabs[1]?.getAttribute('aria-selected')).toBe('true');
+  expect(
+    [...host.querySelectorAll<HTMLElement>('[data-board-lane]')].map(
+      (section) => `${section.dataset.boardLane}:${section.querySelector('h2')?.textContent}`,
+    ),
+  ).toEqual(['verify:lanes.verify1', 'settled:lanes.settled3']);
 });
 
 it('one press adopts a card into the field its kind suggests, or rejects it', async () => {
@@ -455,15 +443,19 @@ it('a group with every option ruled on stands under settled and offers to choose
 it('the card menu, the context menu and the selection bar act on the same cards', async () => {
   mount();
   // Pinning is offered only where the card is a passage of a successful answer.
-  const single = ['pin', 'challenge', 'adoptAs', 'reject'];
+  const single = ['pin', 'decide.pin', 'challenge', 'adoptAs', 'reject'];
   await press(card('c_claim').querySelector('[data-board-card-menu]'));
   await vi.waitFor(() => expect(menuItems()).toEqual(single));
   await closeMenus();
   await press(card('c_claim2').querySelector('[data-board-card-menu]'));
-  await vi.waitFor(() => expect(menuItems()).toEqual(['challenge', 'adoptAs', 'reject']));
+  await vi.waitFor(() =>
+    expect(menuItems()).toEqual(['decide.pin', 'challenge', 'adoptAs', 'reject']),
+  );
   await closeMenus();
   await press(card('c_dissent').querySelector('[data-board-card-menu]'));
-  await vi.waitFor(() => expect(menuItems()).toEqual(['challenge', 'adoptAs', 'reject', 'undo']));
+  await vi.waitFor(() =>
+    expect(menuItems()).toEqual(['decide.pin', 'challenge', 'adoptAs', 'reject', 'undo']),
+  );
   await closeMenus();
   await act(async () => {
     card('c_claim').dispatchEvent(
@@ -587,7 +579,6 @@ it.each([
     });
     mount({
       current: decided,
-      arrangement: 'tabs',
       focus: { key: `link:${link}`, card: cardForLink(decided, link), lane: null, emphasis: true },
     });
     expect(revealed).toEqual([card(target)]);
@@ -597,34 +588,28 @@ it.each([
         (linked) => `${linked.dataset.boardCard}:${linked.dataset.boardLinked}`,
       ),
     ).toEqual([`${target}:true`]);
-    if (where === 'record')
-      expect(host.querySelector<HTMLDetailsElement>('details[data-board-record]')?.open).toBe(true);
-    else
-      expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain(
-        `lanes.${where}`,
-      );
+    expect(host.querySelector<HTMLDetailsElement>('details[data-board-record]')?.open).toBe(
+      where === 'record',
+    );
   },
 );
 
 it('a link that names no card marks nothing and leaves focus alone', () => {
   mount({
-    arrangement: 'tabs',
     focus: { key: 'link:x', card: cardForLink(view, 'item_unknown'), lane: null, emphasis: true },
   });
   expect(host.querySelector('[data-board-linked]')).toBeNull();
   expect(document.activeElement).toBe(document.body);
 });
 
-it('opened from the live widget, the board lands on that lane and its new card, without a mark', () => {
+it('opened on a section or a card, the whiteboard brings it into view once, without a mark', () => {
   const revealed: Element[] = [];
   vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
     revealed.push(this);
   });
-  const f = mount({ arrangement: 'tabs', focus: { key: 'pulse:1', card: null, lane: 'settled' } });
-  expect(tabName(host.querySelector('[role="tab"][aria-selected="true"]'))).toBe('lanes.settled 2');
+  const f = mount({ focus: { key: 'pulse:1', card: null, lane: 'settled' } });
   expect(revealed).toEqual([lane('settled')]);
   f.render({ focus: { key: 'pulse:2', card: 'c_unverified', lane: 'verify' } });
-  expect(tabName(host.querySelector('[role="tab"][aria-selected="true"]'))).toBe('lanes.verify 1');
   expect(document.activeElement).toBe(card('c_unverified'));
   expect(host.querySelector('[data-board-linked]')).toBeNull();
   // The same request does not pull the view again when the board redraws.
@@ -649,16 +634,15 @@ it('a board that was never seen marks no card, since every card is new', () => {
   expect(host.querySelector('[data-board-fresh]')).toBeNull();
 });
 
-it('with nothing in the lanes the minutes start unfolded, and no empty tabs are drawn', () => {
+it('with nothing in the decision trail the minutes start unfolded', () => {
   mount({
-    arrangement: 'tabs',
     current: withBoard({
       cards: [{ cardId: 'c_issue', kind: 'issue', text: 'Release date', sourceRefs: [] }],
       challenges: [],
       cardDispositions: [],
     }),
   });
-  expect(host.querySelector('[role="tab"]')).toBeNull();
+  expect(host.querySelector('[data-board-lane]')).toBeNull();
   expect(host.querySelector<HTMLDetailsElement>('details[data-board-record]')?.open).toBe(true);
 });
 
@@ -737,47 +721,425 @@ it('an empty board shows only the live notes switch, and nothing at all without 
   ).toBe('false');
 });
 
-function mountPulse(current: MeetingView, seen: number) {
-  const onOpen = vi.fn();
+const decisions = withBoard(
+  {
+    cards: [
+      ...(view.board?.cards ?? []),
+      {
+        cardId: 'c_budget',
+        kind: 'agreement',
+        title: 'Budget',
+        text: 'Under ten',
+        sourceRefs: [ref('round_1', 'p1')],
+        importance: 'core',
+      },
+      {
+        cardId: 'c_doubt',
+        kind: 'dissent',
+        title: 'Friday is a holiday',
+        text: 'Nobody is in',
+        sourceRefs: [ref('round_2', 'p2')],
+        contests: 'g1',
+      },
+    ],
+    alternativeGroups: [
+      {
+        groupId: 'g1',
+        label: 'Which day do we release?',
+        topic: 'Release day',
+        cardIds: ['c_claim', 'c_claim2'],
+        proposedBy: 'secretary',
+        importance: 'core',
+        roundId: 'round_1',
+      },
+    ],
+    challenges: [],
+  },
+  {
+    liveNotes: {
+      available: true,
+      paused: false,
+      readingRoundId: null,
+      readings: [
+        {
+          roundId: 'round_1',
+          createdAt: 'now',
+          cardIds: ['c_claim', 'c_claim2', 'c_agree', 'c_budget', 'c_unverified'],
+          error: null,
+        },
+        { roundId: 'round_2', createdAt: 'now', cardIds: ['c_doubt'], error: null },
+      ],
+    },
+  },
+);
+const picked = (current: MeetingView) =>
+  ({
+    ...current,
+    board: {
+      ...current.board,
+      cardDispositions: [
+        { disposition: 'adopted', field: 'scope', cardId: 'c_claim', itemId: 'item_claim' },
+        { disposition: 'rejected', cardId: 'c_claim2', itemId: 'item_claim2' },
+      ],
+    },
+  }) as unknown as MeetingView;
+
+function mountNotes(current: MeetingView, roundId: string, deferred: string[] = []) {
+  const send = vi.fn(async (_action: unknown) => true);
+  const command = { available: true, busy: false, error: '', send, run: vi.fn() };
+  const onDefer = vi.fn();
+  const onOpenBoard = vi.fn();
+  const onPinned = vi.fn();
+  const notes = decisionTrail(current).rounds.get(roundId);
+  if (!notes) throw new Error(`no notes for ${roundId}`);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  act(() => root?.render(<BoardPulse view={current} seen={seen} onOpen={onOpen} />));
-  return onOpen;
+  const render = (next: MeetingView) =>
+    act(() =>
+      root?.render(
+        <RoundNotes
+          view={next}
+          notes={decisionTrail(next).rounds.get(roundId) ?? notes}
+          command={command}
+          deferred={deferred}
+          onDefer={onDefer}
+          onOpenBoard={onOpenBoard}
+          onPinned={onPinned}
+        />,
+      ),
+    );
+  render(current);
+  return { send, onDefer, onOpenBoard, onPinned, render };
 }
+const point = () => host.querySelector<HTMLElement>('[data-decision-point="g1"]');
 
-it('the live widget counts each lane, marks what is new and opens the board on it', async () => {
-  const onOpen = mountPulse(
-    {
-      ...view,
-      liveNotes: { available: true, paused: false, readingRoundId: 'round_2', readings: [] },
-    } as unknown as MeetingView,
-    7,
+it('a decision point stands under its round as a question whose options are chosen in one press', async () => {
+  const f = mountNotes(decisions, 'round_1');
+  expect(point()?.dataset.decisionState).toBe('open');
+  expect(point()?.querySelector('h4')?.textContent).toBe('Which day do we release?');
+  const options = [...(point()?.querySelectorAll<HTMLElement>('[data-decision-option]') ?? [])];
+  expect(options.map((option) => option.dataset.decisionOption)).toEqual(['c_claim', 'c_claim2']);
+  expect(options[0]?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+    'decide.by(Architect)',
   );
-  const chips = [...host.querySelectorAll<HTMLElement>('[data-pulse-lane]')];
-  expect(chips.map((chip) => `${chip.dataset.pulseLane}:${chip.textContent}`)).toEqual([
-    'decide:freshlanes.decide1',
-    'verify:lanes.verify1',
-    'settled:freshlanes.settled2',
-  ]);
-  expect(host.querySelector('[data-pulse-gate]')?.textContent).toBe('pulse.candidate');
-  expect(host.querySelector('[role="status"]')?.textContent).toBe('liveNotes.reading');
-  await press(chips[0]);
-  expect(onOpen).toHaveBeenLastCalledWith({ lane: 'decide', card: 'c_open' });
-  await press(chips[1]);
-  expect(onOpen).toHaveBeenLastCalledWith({ lane: 'verify', card: null });
-  await press(host.querySelector('[data-pulse-gate]'));
-  expect(onOpen).toHaveBeenLastCalledWith({ lane: null, card: null });
+  await press(options[1]?.querySelector('button'));
+  expect(f.send).toHaveBeenLastCalledWith({
+    kind: 'choose_alternative',
+    groupId: 'g1',
+    cardId: 'c_claim2',
+    field: 'scope',
+  });
+  // Nothing of the decision draft's vocabulary is drawn in the conversation.
+  expect(point()?.textContent).not.toMatch(/adopt|reject|scope/);
+  // The other notes of the round are one line of counts that opens the whiteboard on them.
+  expect(host.querySelector('[data-round-notes-open]')?.textContent).toBe(
+    'kinds.agreement 1 · kinds.unverified 1',
+  );
+  await press(host.querySelector('[data-round-notes-open]'));
+  expect(f.onOpenBoard).toHaveBeenLastCalledWith('c_agree');
+  // A core note has a line of its own.
+  expect(host.querySelector('[data-raised-note="c_budget"]')?.textContent).toContain('Budget');
 });
 
-it('the live widget is absent while the board is empty and nothing is being read', () => {
-  mountPulse(
-    {
-      ...view,
-      minutes: [],
-      board: { ...view.board, cards: [], cardDispositions: [] },
-    } as unknown as MeetingView,
-    0,
+it('an open decision can wait, be answered in the person’s own words, or be pinned', async () => {
+  const carried: string[] = [];
+  const carry = (event: Event) => {
+    carried.push((event as CustomEvent<{ text: string }>).detail.text);
+    event.preventDefault();
+  };
+  window.addEventListener('corral:carry-answer', carry);
+  const f = mountNotes(decisions, 'round_1');
+  await press(point()?.querySelector('[data-decision-later]'));
+  expect(f.onDefer).toHaveBeenLastCalledWith('g1', true);
+  await press(point()?.querySelector('[data-decision-answer]'));
+  window.removeEventListener('corral:carry-answer', carry);
+  expect(carried).toEqual(['decide.answerDraft(Which day do we release?)']);
+  const pin = point()?.querySelector<HTMLElement>('[data-decision-pin]');
+  expect(pin?.getAttribute('aria-pressed')).toBe('true');
+  await press(pin);
+  expect(f.send).toHaveBeenLastCalledWith({ kind: 'set_anchor', targetId: 'g1', anchored: false });
+  expect(f.onPinned).not.toHaveBeenCalled();
+  act(() => root?.unmount());
+  host.remove();
+  mountNotes(decisions, 'round_1', ['g1']);
+  expect(point()?.dataset.decisionState).toBe('later');
+  expect(point()?.querySelector('[data-decision-option]')).toBeNull();
+});
+
+it('a settled decision is one receipt line that can be changed', async () => {
+  const f = mountNotes(picked(decisions), 'round_1');
+  expect(point()?.dataset.decisionState).toBe('decided');
+  expect(point()?.querySelector('p')?.textContent).toBe('decide.decidedRelease day→Ship on Friday');
+  expect(point()?.querySelector('[data-decision-option]')).toBeNull();
+  await press(point()?.querySelector('[data-decision-change]'));
+  expect(f.send).toHaveBeenLastCalledWith({
+    kind: 'clear_card_disposition',
+    cardIds: ['c_claim', 'c_claim2'],
+  });
+});
+
+it('a later note that contests a decision leads with its own words and names the decision under them', () => {
+  mountNotes(picked(decisions), 'round_2');
+  const note = host.querySelector('[data-raised-note="c_doubt"]');
+  expect(note?.querySelector('[data-raised-text]')?.textContent).toBe('Friday is a holiday');
+  expect(note?.querySelector('[data-raised-kind]')?.textContent).toBe('contests(Release day)');
+  expect(note?.textContent).toBe('Friday is a holidaycontests(Release day)');
+});
+
+it('pinning a line in the conversation reports it once the board has taken the pin', async () => {
+  const f = mountNotes(picked(decisions), 'round_2');
+  const pin = host.querySelector<HTMLElement>('[data-raised-note="c_doubt"] [data-decision-pin]');
+  expect(pin?.getAttribute('aria-pressed')).toBe('false');
+  f.send.mockResolvedValueOnce(false);
+  await press(pin);
+  expect(f.onPinned).not.toHaveBeenCalled();
+  await press(pin);
+  expect(f.send).toHaveBeenLastCalledWith({
+    kind: 'set_anchor',
+    targetId: 'c_doubt',
+    anchored: true,
+  });
+  expect(f.onPinned).toHaveBeenCalledTimes(1);
+});
+
+const twoPoints = withBoard(
+  {
+    ...decisions.board,
+    alternativeGroups: [
+      ...(decisions.board?.alternativeGroups ?? []),
+      {
+        groupId: 'g2',
+        label: 'Who signs off?',
+        cardIds: ['c_open', 'c_pin'],
+        proposedBy: 'secretary',
+        roundId: 'round_1',
+      },
+    ],
+  },
+  { liveNotes: decisions.liveNotes },
+);
+const pointOrder = () =>
+  [...host.querySelectorAll<HTMLElement>('[data-decision-point]')].map(
+    (item) => `${item.dataset.decisionPoint}:${item.dataset.decisionState}`,
   );
-  expect(host.innerHTML).toBe('');
+
+it('a decision keeps its place in the round when it is chosen or reopened, and focus follows it', async () => {
+  const f = mountNotes(twoPoints, 'round_1');
+  expect(pointOrder()).toEqual(['g1:open', 'g2:open']);
+  const option = point()?.querySelector<HTMLElement>('[data-decision-option] button');
+  option?.focus();
+  await press(option);
+  f.render(picked(twoPoints));
+  expect(pointOrder()).toEqual(['g1:decided', 'g2:open']);
+  expect(document.activeElement).toBe(point()?.querySelector('[data-decision-change]'));
+  await press(point()?.querySelector('[data-decision-change]'));
+  f.render(twoPoints);
+  expect(pointOrder()).toEqual(['g1:open', 'g2:open']);
+  expect(document.activeElement).toBe(point()?.querySelector('[data-decision-option] button'));
+});
+
+it('a choice the board refused leaves focus where the person put it', async () => {
+  const f = mountNotes(twoPoints, 'round_1');
+  f.send.mockResolvedValueOnce(false);
+  await press(point()?.querySelector('[data-decision-option] button'));
+  const elsewhere = host.querySelector<HTMLElement>('[data-decision-point="g2"] button');
+  elsewhere?.focus();
+  f.render(picked(twoPoints));
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+function mountRail(current: MeetingView, fresh = false) {
+  const onJump = vi.fn();
+  const onOpenBoard = vi.fn();
+  const trail = decisionTrail(current);
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  act(() =>
+    root?.render(
+      <>
+        <DecisionStrip trail={trail} fresh={fresh} onJump={onJump} onOpenBoard={onOpenBoard} />
+        <AnchorWidget
+          trail={trail}
+          fresh={fresh}
+          onJump={onJump}
+          onOpenBoard={onOpenBoard}
+          onCollapse={() => {}}
+        />
+      </>,
+    ),
+  );
+  return { onJump, onOpenBoard };
+}
+const anchors = () =>
+  [...host.querySelectorAll<HTMLElement>('[data-anchor]')].map(
+    (item) => `${item.dataset.anchor}:${item.dataset.anchorState}:${item.textContent}`,
+  );
+
+it('the core decisions list what the secretary marked or the person pinned, newest first', async () => {
+  const f = mountRail(decisions);
+  expect(anchors()).toEqual([
+    'c_budget:decided:BudgetUnder ten',
+    'g1:open:Release dayanchors.choosing',
+  ]);
+  await press(host.querySelector('[data-anchor="g1"]'));
+  expect(f.onJump).toHaveBeenLastCalledWith({
+    roundId: 'round_1',
+    pointId: 'g1',
+    cardId: 'c_claim',
+  });
+  expect(host.querySelector('[data-anchor-board]')?.textContent).toBe(
+    'anchors.allanchors.counts(1,3)',
+  );
+  act(() => root?.unmount());
+  host.remove();
+  // Unpinned by the person, a secretary's core mark no longer counts; a pinned card does.
+  mountRail(
+    withBoard(
+      {
+        ...decisions.board,
+        anchors: [
+          { targetId: 'g1', anchored: false },
+          { targetId: 'c_open', anchored: true },
+        ],
+      },
+      { liveNotes: decisions.liveNotes },
+    ),
+  );
+  expect(anchors().map((item) => item.split(':')[0])).toEqual(['c_budget', 'c_open']);
+});
+
+it('a pinned objection to a decision is marked as contesting it, not as one more open choice', () => {
+  mountRail(
+    withBoard(
+      { ...decisions.board, anchors: [{ targetId: 'c_doubt', anchored: true }] },
+      { liveNotes: decisions.liveNotes },
+    ),
+  );
+  expect(anchors()[0]).toBe('c_doubt:contesting:Friday is a holidaykinds.dissentNobody is in');
+  expect(host.querySelector('[data-anchor="c_doubt"] [data-anchor-contesting]')?.textContent).toBe(
+    'kinds.dissent',
+  );
+});
+
+it('past the core decisions it has room for, the list says how many there are', () => {
+  mountRail(
+    withBoard(
+      {
+        ...decisions.board,
+        anchors: ['c_open', 'c_doubt', 'c_agree'].map((targetId) => ({ targetId, anchored: true })),
+      },
+      { liveNotes: decisions.liveNotes },
+    ),
+  );
+  expect(host.querySelectorAll('[data-anchor]')).toHaveLength(4);
+  expect(host.querySelector('[data-anchor-all]')?.textContent).toBe('anchors.more(5)');
+});
+
+it('a settled core decision shows its conclusion, and asks for a review once it is contested', () => {
+  mountRail(picked(decisions));
+  expect(anchors()[1]).toBe('g1:review:Release dayanchors.reviewShip on Friday');
+  expect(host.querySelector('[data-anchor-review]')?.textContent).toBe('anchors.review');
+});
+
+it('the decision line counts what is decided and open, and leads to each', async () => {
+  const f = mountRail(picked(decisions), true);
+  const strip = host.querySelector<HTMLElement>('[data-decision-strip]');
+  expect(strip?.textContent).toContain('strip.decided(1)');
+  expect(strip?.querySelector('[data-strip-decision="g1"]')?.textContent).toBe('Ship on Friday');
+  expect(strip?.querySelector('[data-strip-open]')?.textContent).toBe('strip.open(3)');
+  expect(strip?.querySelector('[data-strip-fresh]')?.textContent).toBe('fresh');
+  await press(strip?.querySelector('[data-strip-decision="g1"]'));
+  expect(f.onJump).toHaveBeenLastCalledWith({
+    roundId: 'round_1',
+    pointId: 'g1',
+    cardId: 'c_claim',
+  });
+  await press(strip?.querySelector('[data-strip-board]'));
+  expect(f.onOpenBoard).toHaveBeenCalledTimes(1);
+});
+
+it('the decision line is absent while the board is empty and nothing is being read', () => {
+  mountRail({
+    ...view,
+    minutes: [],
+    board: { ...view.board, cards: [], cardDispositions: [] },
+  } as unknown as MeetingView);
+  expect(host.querySelector('[data-decision-strip]')).toBeNull();
+});
+
+it('the whiteboard pins a decision as core from its group and from a card’s menu', async () => {
+  const f = mount({ current: decisions });
+  const group = host.querySelector<HTMLElement>('[data-board-alternatives="g1"]');
+  const pin = group?.querySelector<HTMLElement>('[data-board-anchor]');
+  expect(pin?.getAttribute('aria-pressed')).toBe('true');
+  await press(pin);
+  expect(lastAction(f.board)).toEqual({ kind: 'set_anchor', targetId: 'g1', anchored: false });
+  expect(card('c_budget').querySelector('[data-board-core]')?.textContent).toBe('anchors.title');
+  expect(card('c_doubt').querySelector('[data-board-contests]')?.textContent).toBe(
+    'contests(Release day)',
+  );
+  await press(card('c_open').querySelector('[data-board-card-menu]'));
+  await press(menuItem('decide.pin'));
+  expect(lastAction(f.board)).toEqual({ kind: 'set_anchor', targetId: 'c_open', anchored: true });
+});
+
+it('a card and the final decision line made from it light each other up, and nothing else', async () => {
+  let seen: { hot: string | null } | null = null;
+  mount({
+    current: decisions,
+    final: (link) => {
+      seen = link;
+      return (
+        <button type="button" data-line onFocus={() => link.onHot('c_agree')}>
+          line
+        </button>
+      );
+    },
+  });
+  act(() => card('c_agree').focus());
+  expect((seen as { hot: string | null } | null)?.hot).toBe('c_agree');
+  // The card's own pointer does not mark it: only the line made from it does.
+  expect(card('c_agree').dataset.boardHot).toBeUndefined();
+  act(() => host.querySelector<HTMLElement>('[data-line]')?.focus());
+  expect(card('c_agree').dataset.boardHot).toBe('true');
+  expect((seen as { hot: string | null } | null)?.hot).toBeNull();
+  expect(host.querySelectorAll('[data-board-hot]')).toHaveLength(1);
+});
+
+it('the final decision precedes the trail in the document while it is drawn above it, and follows it once it stands beside', () => {
+  const resized: (() => void)[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(notify: () => void) {
+        resized.push(notify);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const width = vi.spyOn(Element.prototype, 'clientWidth', 'get');
+  const resize = (next: number) => {
+    width.mockReturnValue(next);
+    act(() => {
+      for (const notify of resized) notify();
+    });
+  };
+  const order = () =>
+    [...host.querySelectorAll('[data-board-final], [data-board-trail]')].map((part) =>
+      part.hasAttribute('data-board-final') ? 'final' : 'trail',
+    );
+  width.mockReturnValue(390);
+  mount({ current: decisions, final: () => <button type="button">line</button> });
+  expect(order()).toEqual(['final', 'trail']);
+  resize(1440);
+  expect(order()).toEqual(['trail', 'final']);
+  // Hidden behind the conversation it has no width; it keeps the order it was last drawn in.
+  resize(0);
+  expect(order()).toEqual(['trail', 'final']);
+  resize(390);
+  expect(order()).toEqual(['final', 'trail']);
 });

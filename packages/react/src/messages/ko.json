@@ -5737,8 +5737,8 @@
     "message": "회의 메시지",
     "placeholder": "메시지를 입력하세요",
     "send": "보내기",
-    "summarise": "비서에게 플랜 정리 요청",
-    "summaryRequest": "지금까지 대화하며 도출한 결론을 바탕으로 회의록과 구현 플랜을 정리해 주세요. 아직 결정하지 않은 질문은 합의한 작업과 구분해 주세요.",
+    "summarise": "비서에게 정리 요청",
+    "summaryRequest": "지금까지의 대화를 회의록으로 정리하고 결론을 제안해 주세요. 개발 일이면 구현 플랜으로, 일상의 결정이면 결론과 이유로 정리해 주세요. 아직 정하지 않은 질문은 합의한 것과 구분해 주세요.",
     "queued": "대기 중인 메시지",
     "sendQueued": "지금 보내기",
     "empty": "안건을 꺼내 보세요",
@@ -5771,12 +5771,8 @@
     "evidencePreviewEmpty": "빈 결과",
     "evidencePreviewUnavailable": "미리보기를 읽지 못했습니다",
     "evidenceTooLarge": "64 KiB 초과 · 첨부할 수 없음",
-    "records": "회의록 · 결정 · 작업 인계",
     "answerNotKept": "이 답변의 본문은 보관되지 않았습니다.",
-    "viewMinutes": "회의록과 플랜 검토",
-    "expandRecords": "기록 넓게 보기",
-    "compactRecords": "기록 좁게 보기",
-    "closeRecords": "기록 닫기",
+    "viewMinutes": "화이트보드에서 검토",
     "recipients": {
       "auto": "자동",
       "label": "받는 사람: {name}"
@@ -5830,15 +5826,21 @@
       "failed": "실패 {count}개",
       "waitingTurns": "발언 대기 · {count}번",
       "moreTurns": "이어서 {count}번 더"
-    }
+    },
+    "minutesCard": "회의록과 플랜",
+    "views": {
+      "label": "회의 보기",
+      "chat": "대화",
+      "board": "화이트보드"
+    },
+    "chatBeside": "대화 함께 보기"
   },
   "MeetingsDecisions": {
-    "gate": "결정 관문",
-    "waiting": "비서가 결정 후보를 내면 여기에서 채택합니다",
+    "gate": "최종 결정",
+    "waiting": "비서가 정리하면 여기에 최종 결정이 섭니다",
     "version": "결정 v{number}",
     "proposed": "제안됨",
     "fullContent": "전체 내용",
-    "more": "외 {count}개",
     "criteriaLimit": "완료 기준이 자동 실행 한도(6개, 각 200자)를 넘습니다. 넘길 때 기준을 고르세요.",
     "unfiled": "보드에서 처분한 카드 {count}개가 이 버전에 없습니다",
     "openDissent": "남은 이견 {count}개",
@@ -5877,7 +5879,17 @@
       "failed": "응답 실패",
       "stopped": "중지됨",
       "interrupted": "중단됨"
-    }
+    },
+    "soFar": "지금까지 정한 것",
+    "askSecretary": "비서에게 정리 요청",
+    "decideAsIs": "이대로 결정",
+    "copyDecision": "결정 복사",
+    "copied": "복사됨",
+    "reasons": "이유",
+    "notChosen": "고르지 않은 것",
+    "excluded": "제외·기각한 대안",
+    "showCard": "결정 흐름에서 “{text}” 보기",
+    "chosen": "고른 것"
   },
   "MeetingsHandoff": {
     "reload": "작업 인계 다시 불러오기",
@@ -5922,10 +5934,8 @@
       "decide": "결정할 것",
       "verify": "확인할 것",
       "settled": "정리됨",
-      "record": "회의록"
+      "record": "회의록 원문"
     },
-    "lanesLabel": "보드 레인",
-    "laneEmpty": "비어 있습니다",
     "selectionActions": "선택한 카드",
     "selected": "{count}개 선택됨",
     "clearSelection": "선택 해제",
@@ -5964,21 +5974,65 @@
       "failed": "마지막 답을 정리하지 못했습니다. 다음 답과 함께 다시 읽습니다."
     },
     "pulse": {
-      "candidate": "결정 후보",
-      "decision": "결정 v{number}"
+      "candidate": "결정 후보"
     },
     "source": "{round}라운드 답변",
     "sourceBy": "{name} · {round}라운드 답변",
-    "blind": "블라인드",
     "blindRound": "블라인드 라운드",
     "blindHint": "서로의 답을 보지 않고 모두 답하며, 답은 한꺼번에 공개됩니다.",
     "blindLocked": "블라인드 라운드는 모든 참가자에게 갑니다",
     "blindProgress": "블라인드 라운드 · {total}명 중 {answered}명 답함",
     "blindStarted": "블라인드 라운드 시작",
     "blindRevealed": "블라인드 답변 공개",
-    "blindTo": "블라인드 라운드 · 모두에게",
+    "blindTo": "받는 사람: 모두",
     "readFiles": "파일 {count}개 읽음",
-    "reading": "{path} 읽는 중"
+    "reading": "{path} 읽는 중",
+    "pinFromAnswer": "먼저 이 답변에서 고정할 부분을 선택하세요.",
+    "deck": {
+      "sealed": "블라인드 · 모두 답하면 함께 공개",
+      "revealed": "블라인드 · 독립 답변 {count}개",
+      "sealedAnswer": "봉인됨",
+      "layout": "답변 배치",
+      "columns": "나란히",
+      "stack": "세로"
+    },
+    "decide": {
+      "later": "나중에",
+      "resume": "지금 고르기",
+      "answer": "직접 답하기",
+      "answerDraft": "“{question}”에 대해: ",
+      "pin": "핵심 결정으로 고정",
+      "unpin": "핵심 결정에서 해제",
+      "open": "화이트보드에서 보기",
+      "change": "변경",
+      "decided": "결정함",
+      "none": "고르지 않음",
+      "passed": "제외함",
+      "by": "{names}의 안"
+    },
+    "kinds": {
+      "agreement": "합의",
+      "dissent": "이견",
+      "unverified": "확인할 것"
+    },
+    "contests": "“{topic}” 재검토",
+    "anchors": {
+      "title": "핵심 결정",
+      "choosing": "고르는 중",
+      "review": "재검토",
+      "collapse": "핵심 결정 접기",
+      "expand": "핵심 결정 펼치기",
+      "all": "화이트보드에서 전체 연결 보기",
+      "more": "핵심 결정 {count}개 모두 보기",
+      "counts": "결정 {decided} · 미정 {open}"
+    },
+    "strip": {
+      "label": "지금까지의 결정",
+      "decided": "결정 {count}",
+      "open": "미정 {count}"
+    },
+    "trail": "결정 흐름",
+    "trailEmpty": "아직 적힌 것이 없습니다"
   },
   "ModelUsage": {
     "heading": "모델 요청 이력",

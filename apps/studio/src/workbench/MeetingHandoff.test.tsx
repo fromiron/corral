@@ -103,7 +103,7 @@ it('clears a handoff read failure after reconnect without clearing a failed comm
   await act(async () => window.dispatchEvent(new Event('focus')));
   expect(f.container.textContent).toContain('Cancellation was refused');
 });
-async function mount(links = false, savedReceipt = receipt, source = false) {
+async function mount(links = false, savedReceipt = receipt, source = false, onClose?: () => void) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000000');
   const api = {
@@ -152,6 +152,8 @@ async function mount(links = false, savedReceipt = receipt, source = false) {
             } as NonNullable<MeetingView['decisions']>[number]
           }
           onChange={async () => {}}
+          startOpen={Boolean(onClose)}
+          onClose={onClose}
         />
       ),
     ),
@@ -203,6 +205,17 @@ it('opening the handoff brings its form into view and puts focus on the target s
   await act(async () => open.click());
   expect(f.container.querySelector('select[aria-label="target"]')).toBeNull();
   expect(document.activeElement).toBe(open);
+});
+
+it('asked for from the decision’s menu, the handoff starts on its form and says when it is closed', async () => {
+  const onClose = vi.fn();
+  const f = await mount(false, receipt, false, onClose);
+  const target = f.container.querySelector('select[aria-label="target"]');
+  expect(target).not.toBeNull();
+  expect(document.activeElement).toBe(target);
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => f.button('open').click());
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 it('lost response reads its receipt first and retries only the original command', async () => {

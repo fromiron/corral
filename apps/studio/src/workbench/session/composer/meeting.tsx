@@ -40,8 +40,10 @@ import { MeetingEvidencePicker } from '../../MeetingEvidence.tsx';
 import { MeetingParticipants } from '../../MeetingParticipants.tsx';
 import { usePreferences } from '../../preferences.ts';
 import {
+  CARRY_ANSWER,
   COMPOSER_DRAFT_SENT,
   clearSentComposerDraft,
+  joinCarriedAnswer,
   readComposerDraft,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
@@ -165,6 +167,7 @@ export function MeetingSend({
     [text, recipients, attachments, images],
   );
   const draftRevision = useRef(0);
+  const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     draftRevision.current = writeComposerDraft(view.sessionId, draft);
   }, [view.sessionId, draft]);
@@ -177,8 +180,25 @@ export function MeetingSend({
       setAttachments([]);
       setImages([]);
     };
+    const carry = (event: Event) => {
+      const answer = (event as CustomEvent<{ sessionId?: unknown; text?: unknown }>).detail;
+      if (answer?.sessionId !== view.sessionId || typeof answer.text !== 'string') return;
+      const carried = answer.text;
+      event.preventDefault();
+      setText((current) => joinCarriedAnswer(current, carried));
+      requestAnimationFrame(() => {
+        const box = input.current;
+        if (!box) return;
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
+      });
+    };
     window.addEventListener(COMPOSER_DRAFT_SENT, sent);
-    return () => window.removeEventListener(COMPOSER_DRAFT_SENT, sent);
+    window.addEventListener(CARRY_ANSWER, carry);
+    return () => {
+      window.removeEventListener(COMPOSER_DRAFT_SENT, sent);
+      window.removeEventListener(CARRY_ANSWER, carry);
+    };
   }, [view.sessionId]);
   const [attachmentLoading, setAttachmentLoading] = useState(false);
   const [filesLoading, setFilesLoading] = useState(false);
@@ -220,7 +240,6 @@ export function MeetingSend({
     });
     if (result?.ok) clearSentComposerDraft(view.sessionId, submittedRevision);
   };
-  const input = useRef<HTMLTextAreaElement>(null);
   const latestMinutes = view.minutes?.at(-1);
   const latestSecretary = view.rounds
     .findLast((round) => round.kind === 'secretary')

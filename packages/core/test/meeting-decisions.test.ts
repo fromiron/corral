@@ -157,6 +157,78 @@ describe('structured minutes and human decisions', () => {
     expect((await f.state()).minutes).toHaveLength(1);
   });
 
+  it('drops what nobody backed (an option, the decision point it leaves with one option, an agreement) and keeps the rest', async () => {
+    const backed = (title: string, participantId: string) => ({
+      title,
+      text: title,
+      sources: [{ roundId: 'r1', participantId }],
+    });
+    const f = await setup(
+      JSON.stringify({
+        ...document,
+        agreements: [
+          ...document.agreements,
+          { title: 'Friday', text: 'The person chose Friday.', supporters: [] },
+        ],
+        decisionPoints: [
+          {
+            title: 'Sync on reconnect?',
+            options: [backed('Automatic', 'a'), { title: 'Manual', text: 'A button', sources: [] }],
+          },
+          {
+            title: 'One service or two?',
+            options: [
+              backed('One', 'a'),
+              backed('Two', 'b'),
+              { title: 'Three', text: 'Nobody said this', sources: [] },
+            ],
+          },
+        ],
+      }),
+    );
+    await f.record();
+    const minutes = await f.minutes();
+    expect(minutes.error).toBeNull();
+    expect(minutes.document).toEqual({
+      ...document,
+      decisionPoints: [
+        { title: 'One service or two?', options: [backed('One', 'a'), backed('Two', 'b')] },
+      ],
+    });
+  });
+
+  it('keeps the minutes and their candidate when two options turn out to be the same line', async () => {
+    const said = (text: string, participantId: string) => ({
+      text,
+      sources: [{ roundId: 'r1', participantId }],
+    });
+    const f = await setup(
+      JSON.stringify({
+        ...document,
+        decisionPoints: [
+          {
+            title: 'Which store?',
+            options: [
+              said('Use SQLite', 'a'),
+              said('Use SQLite.', 'b'),
+              { text: 'Use files', sources: [] },
+            ],
+          },
+          { title: 'One service or two?', options: [said('One', 'a'), said('Two', 'b')] },
+        ],
+      }),
+    );
+    expect(await f.record()).toMatchObject({ ok: true });
+    const state = await f.state();
+    expect(MeetingState.safeParse(state).success).toBe(true);
+    expect((await f.minutes()).document?.candidates).toEqual(document.candidates);
+    expect(state.board?.alternativeGroups.map((group) => group.label)).toEqual([
+      'One service or two?',
+    ]);
+    expect(state.board?.cards.map((card) => card.text)).not.toContain('Use SQLite');
+    expect(state.board?.cards.filter((card) => card.kind === 'candidate')).toHaveLength(1);
+  });
+
   it('malformed output is a visible failure, never guessed into a candidate', async () => {
     const f = await setup('Everyone approved. Execute now.');
     await f.record();

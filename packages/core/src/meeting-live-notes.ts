@@ -3,21 +3,24 @@ import {
   type MeetingBoardState,
   type MeetingConfig,
   MeetingDecisionPoint,
+  MeetingImportance,
+  MeetingLiveDissent,
   type MeetingLiveNotesDocument,
   MeetingNoteAgreement,
   MeetingNoteFact,
-  MeetingNoteStatement,
   type MeetingView,
   SECRETARY_ID,
 } from '@corral/contracts';
 
 export const SECRETARY_LIVE_NOTES_INSTRUCTIONS = `You are the meeting secretary keeping the meeting's whiteboard current while the conversation goes on. You receive the whiteboard as it stands and the conversation, with the newest replies marked. Judge whether the newest replies add anything the person has to decide, has to check, or can treat as settled.
 Return only one JSON object (no prose or Markdown fences), with exactly these fields:
-{"decisionPoints":[{"title":"the open choice as a short question","options":[{"title":"short label","text":"what choosing this means","sources":[{"roundId":"source round ID","participantId":"speaker ID"}]}]}],"agreements":[{"title":"short label","text":"what they agree on","supporters":[{"roundId":"source round ID","participantId":"speaker ID"}]}],"remainingDissent":[{"title":"short label","roundId":"source round ID","participantId":"speaker ID","text":"the disagreement that is still open"}],"unverifiedFacts":[{"title":"short label","text":"a statement nobody has verified","sources":[{"roundId":"source round ID","participantId":"speaker ID"}]}]}
-Add only what the newest replies introduce. Never repeat or reword anything already on the whiteboard. Return empty arrays when the exchange is small talk, a greeting, or adds nothing new.
-A decision point is an open choice with two to six concrete alternatives that participants actually raised; each option cites who raised or backed it. Do not invent alternatives.
-Use the actual roundId and participantId shown with the replies. Only participants whose replies appear in the conversation may be cited; silence or a failed reply is never agreement, and an agreement lists only participants who said so.
-A title is at most eight words; text is one or two sentences. Write in the language of the conversation.
+{"decisionPoints":[{"title":"the open choice as a short question","topic":"what is being chosen, in one to three words","importance":"core or detail","options":[{"title":"the alternative itself in a few words","text":"what choosing this means","sources":[{"roundId":"source round ID","participantId":"speaker ID"}]}]}],"agreements":[{"title":"short label","text":"what they agree on","importance":"core or detail","supporters":[{"roundId":"source round ID","participantId":"speaker ID"}]}],"remainingDissent":[{"title":"short label","roundId":"source round ID","participantId":"speaker ID","text":"the disagreement that is still open","contests":"whiteboard reference, only when it argues against that line"}],"unverifiedFacts":[{"title":"short label","text":"a statement nobody has verified","sources":[{"roundId":"source round ID","participantId":"speaker ID"}],"contests":"whiteboard reference, only when it puts that line in doubt"}]}
+Add only what the newest replies introduce. Never repeat or reword anything already on the whiteboard, and never raise a decision point again once it is there, decided or open. Return empty arrays when the exchange is small talk, a greeting, or adds nothing new.
+A decision point is an open choice with two to six concrete alternatives, each recommended by at least one participant; an option cites only the participants who recommended it, and naming an alternative to turn it down is not backing it. Do not invent alternatives. When every participant recommends the same answer there is nothing left to choose: record it as an agreement, not a decision point. Alternatives of one decision point answer the same question and exclude each other; two separate questions are two decision points. A choice the person already made on the whiteboard is settled: a follow-up choice inside it is a new, narrower decision point.
+importance is "core" only for a choice or constraint that sets the direction of everything after it, so that later choices depend on it. A meeting usually has one or two; when unsure, use "detail".
+Each whiteboard line starts with a reference such as [b3]. When a newest reply argues against a line the person decided or adopted, record it in remainingDissent or unverifiedFacts with "contests" set to that reference without the brackets. Leave "contests" out otherwise.
+Use the actual roundId and participantId shown with the replies, in those fields only: inside a title or text, name the speaker and never write an ID. Only participants whose replies appear in the conversation may be cited; silence or a failed reply is never agreement, and an agreement lists only participants who said so.
+A title is at most eight words and a topic at most three; text is one or two sentences. Write in the language of the conversation.
 Notes are proposals for the person to review. Never say something was decided or adopted, and never tell anyone to start work.`;
 
 export interface MeetingNotesRequest {
@@ -29,6 +32,7 @@ export interface MeetingNotesRequest {
   content: string;
   answers: { roundId: string; participantId: string; name: string; text: string }[];
   board: MeetingBoardState;
+  boardRefs: { ref: string; targetId: string }[];
 }
 
 type RoundView = MeetingView['rounds'][number];
@@ -46,6 +50,8 @@ const settled = (round: RoundView) =>
     ['answered', 'failed', 'refused', 'stopped', 'interrupted'].includes(answer.status),
   );
 
+export const sealedBlindRound = (round: RoundView) => Boolean(round.blind) && !settled(round);
+
 export function readableRound(round: RoundView) {
   return (
     round.kind !== 'secretary' &&
@@ -62,19 +68,29 @@ function boardLines(board: MeetingBoardState) {
     board.cardDispositions.find((d) => d.cardId === cardId)?.disposition ?? 'open';
   const line = (card: MeetingBoardState['cards'][number]) =>
     clip(card.title ? `${card.title}: ${card.text}` : card.text, BOARD_TEXT);
-  const lines = [
-    ...board.alternativeGroups.map(
-      (group) =>
-        `- [decision point] ${clip(group.label, BOARD_TEXT)}: ${group.cardIds
-          .flatMap((id) => board.cards.find((card) => card.cardId === id) ?? [])
-          .map((card) => `(${state(card.cardId)}) ${line(card)}`)
-          .join(' | ')}`,
-    ),
+  const shown = [
+    ...board.alternativeGroups.map((group) => ({
+      targetId: group.groupId,
+      text: `[decision point] ${clip(group.label, BOARD_TEXT)}: ${group.cardIds
+        .flatMap((id) => board.cards.find((card) => card.cardId === id) ?? [])
+        .map((card) => `(${state(card.cardId)}) ${line(card)}`)
+        .join(' | ')}`,
+    })),
     ...board.cards
       .filter((card) => !grouped.has(card.cardId))
-      .map((card) => `- [${card.kind}, ${state(card.cardId)}] ${line(card)}`),
-  ].slice(-BOARD_CARDS);
-  return lines.length ? lines : ['The whiteboard is empty.'];
+      .map((card) => ({
+        targetId: card.cardId,
+        text: `[${card.kind}, ${state(card.cardId)}] ${line(card)}`,
+      })),
+  ]
+    .slice(-BOARD_CARDS)
+    .map((item, index) => ({ ...item, ref: `b${index + 1}` }));
+  return {
+    lines: shown.length
+      ? shown.map((item) => `- [${item.ref}] ${item.text}`)
+      : ['The whiteboard is empty.'],
+    refs: shown.map(({ ref, targetId }) => ({ ref, targetId })),
+  };
 }
 
 export function liveNotesRequest(input: {
@@ -88,9 +104,7 @@ export function liveNotesRequest(input: {
   const target = rounds.at(-1)!;
   const nameOf = (participantId: string) =>
     config.participants.find((p) => p.participantId === participantId)?.name ?? participantId;
-  const shown = rounds
-    .filter((round) => !round.blind || settled(round))
-    .slice(-(EARLIER_ROUNDS + 1));
+  const shown = rounds.filter((round) => !sealedBlindRound(round)).slice(-(EARLIER_ROUNDS + 1));
   const newest = shown.filter(
     (round) =>
       round === target || (round.kind !== 'secretary' && !input.coveredRoundIds.has(round.roundId)),
@@ -117,9 +131,10 @@ export function liveNotesRequest(input: {
   const earlier = shown
     .filter((round) => !newest.includes(round))
     .flatMap((round) => render(round, EARLIER_TEXT));
+  const whiteboard = boardLines(board);
   const content = [
     'Whiteboard now:',
-    ...boardLines(board),
+    ...whiteboard.lines,
     '',
     'Participants:',
     ...config.participants.map((p) => `- ${p.name} [participantId=${p.participantId}]`),
@@ -137,12 +152,28 @@ export function liveNotesRequest(input: {
     content,
     answers,
     board,
+    boardRefs: whiteboard.refs,
   };
+}
+
+const OPTIONAL_NOTE_FIELDS = {
+  importance: MeetingImportance,
+  topic: MeetingDecisionPoint.shape.topic,
+} as const;
+
+function withoutLooseExtras(item: unknown, refs: ReadonlyMap<string, string>) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+  const { contests, ...rest } = item as Record<string, unknown>;
+  for (const [key, schema] of Object.entries(OPTIONAL_NOTE_FIELDS))
+    if (key in rest && !schema.safeParse(rest[key]).success) delete rest[key];
+  const target =
+    typeof contests === 'string' ? refs.get(contests.replace(/^\[|\]$/gu, '').trim()) : undefined;
+  return target ? { ...rest, contests: target } : rest;
 }
 
 export function readLiveNotes(
   text: string,
-  request: Pick<MeetingNotesRequest, 'answers'>,
+  request: Pick<MeetingNotesRequest, 'answers'> & Partial<Pick<MeetingNotesRequest, 'boardRefs'>>,
 ): MeetingLiveNotesDocument | null {
   let raw: unknown;
   try {
@@ -154,9 +185,12 @@ export function readLiveNotes(
   const cited = new Set(request.answers.map(refKey));
   const real = (refs: readonly MeetingAnswerReference[]) =>
     refs.every((ref) => cited.has(refKey(ref)));
+  const refs = new Map((request.boardRefs ?? []).map(({ ref, targetId }) => [ref, targetId]));
   const list = (key: string, limit: number) => {
     const value = (raw as Record<string, unknown>)[key];
-    return Array.isArray(value) ? value.slice(0, limit) : [];
+    return Array.isArray(value)
+      ? value.slice(0, limit).map((item) => withoutLooseExtras(item, refs))
+      : [];
   };
   return {
     decisionPoints: list('decisionPoints', 8).flatMap((item) => {
@@ -186,7 +220,7 @@ export function readLiveNotes(
       return agreement.success && real(agreement.data.supporters) ? [agreement.data] : [];
     }),
     remainingDissent: list('remainingDissent', 20).flatMap((item) => {
-      const statement = MeetingNoteStatement.safeParse(item);
+      const statement = MeetingLiveDissent.safeParse(item);
       return statement.success && real([statement.data]) ? [statement.data] : [];
     }),
     unverifiedFacts: list('unverifiedFacts', 20).flatMap((item) => {

@@ -9,6 +9,7 @@ const translate = vi.hoisted(() => (key: string) => key);
 const services = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const liveAnswer = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const search = vi.hoisted(() => ({ current: {} as Record<string, string> }));
+const chatRows = vi.hoisted(() => ({ placed: [] as string[] }));
 vi.mock('use-intl', () => ({
   useTranslations: () => translate,
   useFormatter: () => ({ dateTime: () => 'local-date' }),
@@ -32,7 +33,7 @@ vi.mock('../../workbench/MeetingEvidence.tsx', () => ({
 }));
 vi.mock('../../workbench/ChatView.tsx', () => ({
   useChatDensityRow: () => () => null,
-  // The real view hides its timeline while a long header (the widened records) is read.
+  placeChatRow: (_sessionId: string, rowId: string) => chatRows.placed.push(rowId),
   ChatView: ({ items, composer, header, children, expandedHeader, sent, tray }: any) => (
     <div data-sent={sent}>
       {header}
@@ -118,8 +119,10 @@ function view(change: Partial<MeetingView> = {}): MeetingView {
   };
 }
 
-/** The minutes, decisions and handoff: the side panel, or the drawer on a narrow screen. */
-const records = () => document.body.querySelector<HTMLElement>('[data-meeting-records]');
+/** The decision trail beside the final decision, in the conversation's place. */
+const whiteboard = () => document.body.querySelector<HTMLElement>('[data-meeting-whiteboard]');
+const chat = () => document.body.querySelector<HTMLElement>('[data-meeting-chat]');
+const stage = () => document.body.querySelector<HTMLElement>('[data-meeting-stage]');
 const timeline = () => document.body.querySelector<HTMLElement>('[data-testid="chat-timeline"]');
 function must<T>(value: T | null | undefined, what: string): T {
   if (value === null || value === undefined) throw new Error(`Missing ${what}`);
@@ -182,6 +185,7 @@ afterEach(async () => {
   preferences.setState({ chatDensity: 'basic', sendKey: 'enter' });
   liveAnswer.current = {};
   search.current = {};
+  chatRows.placed = [];
   localStorage.clear();
   meetingDecisionEdits.setState({}, true);
 });
@@ -196,7 +200,6 @@ async function mount(
   }: { narrow?: boolean; compact?: boolean; extra?: Record<string, unknown> } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  // Under 1024px the records open as a drawer over the conversation; `resize` crosses it.
   const screen = { narrow };
   const listeners = new Set<() => void>();
   vi.stubGlobal('matchMedia', (query: string) => ({
@@ -271,7 +274,7 @@ async function mount(
       </TopbarSlotContext.Provider>,
     );
   await act(async () => render());
-  // Icon buttons (the kit's send arrow, the records toggle) are named by their label.
+  // Icon buttons (the kit's send arrow) are named by their label.
   const button = (text: string) =>
     [...document.body.querySelectorAll('button')].find(
       (b) => b.textContent?.trim() === text || b.getAttribute('aria-label') === text,
@@ -412,8 +415,7 @@ it('exposes individual chat messages without a work panel or round controls', as
   expect(items[0]?.textContent).toContain('Ship it?');
   expect(items[1]?.textContent).toContain('p1 says yes');
   expect(items[2]?.textContent).toContain('provider unavailable');
-  expect(f.container.querySelector('details[aria-label="records"]')).toBeNull();
-  expect(records()).toBeNull();
+  expect(whiteboard()).toBeNull();
   expect(f.button('rebuttal')).toBeUndefined();
   expect(f.container.textContent).not.toContain('noLimits');
   expect(f.container.textContent).not.toContain('openRun');
@@ -770,7 +772,7 @@ it('names the reviewed minutes once, where the secretary posted them, and not in
   // No prompt row restating the next step, and the recipients' rule is not a visible sentence.
   expect(composer.textContent).not.toContain('handoffNeeds');
   expect([...composer.querySelectorAll('p')].some((p) => p.textContent === 'everyone')).toBe(false);
-  // Asking the secretary for a plan stays one quiet action beside Send.
+  // Asking the secretary to summarize stays one quiet action beside Send.
   expect(f.button('summarise')?.closest('[data-testid="chat-composer"]')).toBe(composer);
 });
 
@@ -853,7 +855,7 @@ it('slow polling waits for the pending response before requesting another', asyn
   expect(f.container.textContent).toContain('Slow answer arrived');
 });
 
-it('parsed secretary minutes open the records panel instead of displaying their storage JSON', async () => {
+it('parsed secretary minutes stand as a card that opens the whiteboard, not as their storage JSON', async () => {
   const raw = '{"issues":["Meeting issue"],"claims":[],"candidates":[]}';
   const f = await mount(
     view({
@@ -887,14 +889,41 @@ it('parsed secretary minutes open the records panel instead of displaying their 
   expect(f.container.querySelector('article[aria-label="secretary"]')?.textContent).not.toContain(
     raw,
   );
-  expect(f.button('viewMinutes')).toBeDefined();
-  expect(records()).toBeNull();
+  expect(f.container.querySelector('[data-minutes-card]')?.textContent).toContain('minutesCard');
+  expect(whiteboard()).toBeNull();
   await act(async () => f.button('viewMinutes')?.click());
-  expect(records()?.hidden).toBe(false);
-  expect(records()?.textContent).toContain('Meeting issue');
-  // Focus moves to the records' heading, so the reader starts at the minutes.
-  expect(document.activeElement?.tagName).toBe('H2');
-  expect(records()?.contains(document.activeElement)).toBe(true);
+  expect(whiteboard()?.hidden).toBe(false);
+  expect(whiteboard()?.textContent).toContain('Meeting issue');
+  // With no decision to review, the reader lands on the full minutes, opened.
+  const archive = whiteboard()?.querySelector<HTMLDetailsElement>('details[data-board-record]');
+  expect(archive?.open).toBe(true);
+  expect(document.activeElement).toBe(archive?.querySelector('summary'));
+});
+
+it('the minutes card always lands on the final decision, also when the whiteboard is already open', async () => {
+  const f = await mount(
+    view({
+      rounds: [
+        {
+          ...firstRound(),
+          kind: 'secretary',
+          participantIds: ['secretary'],
+          answers: [{ ...answer('secretary', 'answered'), text: '{}' }],
+        },
+      ],
+      minutes: [minutesWithCandidate],
+    }),
+  );
+  const gate = () => whiteboard()?.querySelector<HTMLElement>('[data-decision-gate]');
+  await act(async () => f.button('viewMinutes')?.click());
+  expect(whiteboard()?.hidden).toBe(false);
+  await vi.waitFor(() => expect(document.activeElement).toBe(gate()));
+  // The conversation stays beside the open whiteboard; reading on, the card is pressed again.
+  await act(async () => f.button('chatBeside')?.click());
+  f.box.focus();
+  await act(async () => f.button('viewMinutes')?.click());
+  expect(whiteboard()?.hidden).toBe(false);
+  await vi.waitFor(() => expect(document.activeElement).toBe(gate()));
 });
 
 it('an answer whose text was not kept says so instead of showing an empty card', async () => {
@@ -1025,8 +1054,8 @@ it('keeps only the latest minutes error visible outside the collapsed panel with
       ],
     }),
   );
-  // The records panel is closed; the failure and its recovery are still in view.
-  expect(records()).toBeNull();
+  // The whiteboard is closed; the failure and its recovery are still in view.
+  expect(whiteboard()).toBeNull();
   const alerts = [...f.container.querySelectorAll('[role="alert"]')];
   expect(alerts).toHaveLength(1);
   expect(alerts[0]?.closest('details')).toBeNull();
@@ -1038,7 +1067,7 @@ it('keeps only the latest minutes error visible outside the collapsed panel with
     kind: 'message',
     mentions: ['secretary'],
   });
-  // With no minutes to adopt, the next step is the composer's own request for a plan.
+  // With no minutes to adopt, the next step is the composer's own request to the secretary.
   expect(f.button('summarise')?.hasAttribute('disabled')).toBe(false);
 });
 
@@ -1223,61 +1252,67 @@ it('does not update an archived meeting that disappeared before the restore clic
   expect(f.container.textContent).toContain('notFound');
 });
 
-it('widening the records hides the conversation but keeps the composer and a decision draft', async () => {
+it('the whiteboard takes the conversation’s place and keeps the composer draft, a decision draft and the place read', async () => {
   const f = await mount(view({ minutes: [minutesWithCandidate] }));
+  const conversation = must(timeline(), 'the conversation');
+  Object.defineProperty(conversation, 'scrollTop', {
+    configurable: true,
+    writable: true,
+    value: 420,
+  });
   await f.type('A question for later');
-  await act(async () => f.button('records')?.click());
+  expect(stage()?.dataset.meetingStage).toBe('chat');
+  await act(async () => f.button('views.board')?.click());
+  expect(stage()?.dataset.meetingStage).toBe('board');
+  expect(chat()?.dataset.meetingChat).toBe('kept');
   await act(async () => f.button('editCandidate')?.click());
-  const goal = () => records()?.querySelector<HTMLTextAreaElement>('textarea[name="goal"]');
-  const draftedGoal = must(goal(), 'the decision goal');
+  const draftedGoal = must(decisionGoal(), 'the decision goal');
   await fill(draftedGoal, 'Ship after one more check');
-  expect(f.button('expandRecords')?.getAttribute('aria-pressed')).toBe('false');
-  await act(async () => f.button('expandRecords')?.click());
-  expect(f.button('compactRecords')?.getAttribute('aria-pressed')).toBe('true');
-  expect(timeline()?.hidden).toBe(true);
   expect(f.box.isConnected).toBe(true);
+  await act(async () => f.button('views.chat')?.click());
+  expect(whiteboard()?.hidden).toBe(true);
+  expect(chat()?.dataset.meetingChat).toBe('stage');
+  expect(timeline()).toBe(conversation);
+  expect(conversation.scrollTop).toBe(420);
   expect(f.box.value).toBe('A question for later');
-  expect(goal()).toBe(draftedGoal);
-  expect(goal()?.value).toBe('Ship after one more check');
-  await act(async () => f.button('compactRecords')?.click());
-  expect(timeline()?.hidden).toBe(false);
-  expect(goal()?.value).toBe('Ship after one more check');
-  expect(f.box.value).toBe('A question for later');
+  await act(async () => f.button('views.board')?.click());
+  expect(decisionGoal()).toBe(draftedGoal);
+  expect(decisionGoal()?.value).toBe('Ship after one more check');
 });
 
-it('the records panel opens and closes from the toolbar, keeping the draft, and stays open per meeting', async () => {
+it('the view switch in the toolbar opens and closes the whiteboard, which stays open per meeting', async () => {
   const f = await mount(view({ minutes: [minutesWithCandidate] }));
   await f.type('Unsent while reading');
   await f.chooseRecipient('Builder');
-  const toggle = must(f.button('records'), 'the records toggle');
-  expect(toggle.closest('[data-testid="chat-composer"]')).toBeNull();
-  expect(toggle.getAttribute('aria-pressed')).toBe('false');
-  expect(records()).toBeNull();
-  await act(async () => toggle.click());
-  expect(toggle.getAttribute('aria-pressed')).toBe('true');
-  expect(records()?.hidden).toBe(false);
-  // The panel sits beside the conversation; nothing is hidden and the composer is untouched.
-  expect(records()?.contains(f.box)).toBe(false);
-  expect(timeline()?.hidden).toBe(false);
+  const toBoard = must(f.button('views.board'), 'the whiteboard switch');
+  expect(toBoard.closest('[data-testid="chat-composer"]')).toBeNull();
+  expect(toBoard.getAttribute('aria-pressed')).toBe('false');
+  expect(f.button('views.chat')?.getAttribute('aria-pressed')).toBe('true');
+  expect(whiteboard()).toBeNull();
+  await act(async () => toBoard.click());
+  expect(f.button('views.board')?.getAttribute('aria-pressed')).toBe('true');
+  expect(f.button('views.chat')?.getAttribute('aria-pressed')).toBe('false');
+  expect(whiteboard()?.hidden).toBe(false);
+  expect(whiteboard()?.contains(f.box)).toBe(false);
   expect(f.box.isConnected).toBe(true);
   expect(f.box.value).toBe('Unsent while reading');
   expect(f.chosen()).toBe('Builder');
   // Its open state belongs to this meeting.
   await f.hide();
   await f.show();
-  expect(records()?.hidden).toBe(false);
+  expect(whiteboard()?.hidden).toBe(false);
   await f.hide();
   const other = await mount(view({ sessionId: 'another_meeting' }));
-  expect(records()).toBeNull();
+  expect(whiteboard()).toBeNull();
   await other.hide();
   await f.show();
-  await act(async () => f.button('closeRecords')?.click());
-  expect(records() === null || records()?.hidden).toBe(true);
-  expect(f.button('records')?.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => f.button('views.chat')?.click());
+  expect(whiteboard()?.hidden).toBe(true);
+  expect(f.button('views.board')?.getAttribute('aria-pressed')).toBe('false');
   expect(f.container.querySelector('textarea')?.value).toBe('Unsent while reading');
 });
 
-it('the records open on the decision gate, without a helper sentence, and print a candidate’s goal once', async () => {
+it('the whiteboard sets the final decision beside the decision trail, and prints a candidate’s goal once', async () => {
   const f = await mount(
     view({
       minutes: [minutesWithCandidate],
@@ -1287,34 +1322,39 @@ it('the records open on the decision gate, without a helper sentence, and print 
       ]),
     }),
   );
-  await act(async () => f.button('records')?.click());
-  const panel = must(records(), 'the records');
+  await act(async () => f.button('views.board')?.click());
+  const panel = must(whiteboard(), 'the whiteboard');
   expect(panel.textContent).not.toContain('candidateHint');
   expect(panel.textContent?.split('Ship the change')).toHaveLength(2);
-  // The gate comes first: the one thing closest to a handoff, before the board's lanes.
-  const gate = must(panel.querySelector('[data-decision-gate]'), 'the gate');
+  const gate = must(panel.querySelector('[data-board-final] [data-decision-gate]'), 'the gate');
   expect(gate.getAttribute('data-decision-gate')).toBe('candidates');
   expect(gate.querySelector('h3')?.textContent).toBe('Ship the change');
-  const board = must(panel.querySelector('[data-meeting-board]'), 'the board');
-  expect(gate.compareDocumentPosition(board) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(panel.querySelector('[data-board-trail]')?.textContent).toContain('Whether to ship');
   expect(panel.querySelector('[aria-label="aboutDecisions"]')).toBeNull();
+  // It is a view of the page on every screen, never a panel or a drawer over it.
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  expect(panel.closest('aside')).toBeNull();
 });
 
-it('the board shows tabs beside the conversation and side-by-side lanes when widened', async () => {
-  const f = await mount(
-    view({ board: boardOf([{ cardId: 'card_fact', kind: 'unverified', text: 'Load unknown' }]) }),
-  );
-  await act(async () => f.button('records')?.click());
-  const board = () => records()?.querySelector<HTMLElement>('[data-meeting-board]');
-  expect(board()?.dataset.meetingBoard).toBe('tabs');
-  expect(board()?.querySelectorAll('[role="tab"]')).toHaveLength(3);
-  await act(async () => f.button('expandRecords')?.click());
-  expect(board()?.dataset.meetingBoard).toBe('lanes');
-  expect(board()?.querySelector('[role="tab"]')).toBeNull();
-  expect(board()?.querySelectorAll('[data-board-lane]')).toHaveLength(3);
+it('the conversation can stand beside the whiteboard, and that choice holds for every meeting', async () => {
+  const f = await mount(view({ minutes: [minutesWithCandidate] }));
+  await act(async () => f.button('views.board')?.click());
+  expect(chat()?.dataset.meetingChat).toBe('kept');
+  const beside = must(f.button('chatBeside'), 'the alongside toggle');
+  expect(beside.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => beside.click());
+  expect(f.button('chatBeside')?.getAttribute('aria-pressed')).toBe('true');
+  expect(chat()?.dataset.meetingChat).toBe('beside');
+  await f.hide();
+  const other = await mount(view({ sessionId: 'another_meeting' }));
+  await act(async () => other.button('views.board')?.click());
+  expect(chat()?.dataset.meetingChat).toBe('beside');
 });
 
-it('the live widget counts the board above the composer and opens the records on the lane pressed', async () => {
+const strip = () => document.body.querySelector<HTMLElement>('[data-decision-strip]');
+
+it('the decision line at the end of the conversation counts what is open and opens the whiteboard; cards seen there stop being new', async () => {
+  localStorage.setItem('corral:meeting-board-seen:v1:session_1', '1');
   const f = await mount(
     view({
       board: boardOf([
@@ -1323,25 +1363,265 @@ it('the live widget counts the board above the composer and opens the records on
       ]),
     }),
   );
-  const pulse = () => document.body.querySelector<HTMLElement>('[data-board-pulse]');
-  const lanes = () =>
-    [...(pulse()?.querySelectorAll<HTMLElement>('[data-pulse-lane]') ?? [])].map(
-      (chip) =>
-        `${chip.dataset.pulseLane}:${chip.querySelector('[data-pulse-fresh]') ? 'new' : 'seen'}`,
-    );
-  expect(timeline()?.contains(pulse())).toBe(true);
-  expect(lanes()).toEqual(['decide:new', 'verify:new']);
-  expect(records()).toBeNull();
-  await act(async () => pulse()?.querySelector<HTMLElement>('[data-pulse-lane="verify"]')?.click());
-  expect(records()?.hidden).toBe(false);
-  // The board is the widget's larger form: while it is open the widget steps aside.
-  expect(pulse()).toBeNull();
-  const selected = records()?.querySelector('[role="tab"][aria-selected="true"]');
-  expect(selected?.textContent).toContain('lanes.verify');
-  expect(document.activeElement).toBe(records()?.querySelector('[data-board-card="card_fact"]'));
-  // What was on the board when it closed is no longer new.
-  await act(async () => f.button('closeRecords')?.click());
-  expect(lanes()).toEqual(['decide:seen', 'verify:seen']);
+  // It scrolls with the conversation, right above the input: no fixed line is added.
+  expect(timeline()?.lastElementChild?.contains(strip())).toBe(true);
+  expect(strip()?.querySelector('[data-strip-open]')?.textContent).toBe('strip.open');
+  expect(strip()?.querySelector('[data-strip-fresh]')).not.toBeNull();
+  expect(whiteboard()).toBeNull();
+  await act(async () => strip()?.querySelector<HTMLElement>('[data-strip-board]')?.click());
+  expect(whiteboard()?.hidden).toBe(false);
+  // The whiteboard is the line's larger form: while it is open the line steps aside.
+  expect(strip()).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement?.tagName).toBe('H2'));
+  expect(whiteboard()?.contains(document.activeElement)).toBe(true);
+  await act(async () => f.button('views.chat')?.click());
+  expect(strip()?.querySelector('[data-strip-fresh]')).toBeNull();
+});
+
+it('a first core decision arriving while the meeting is read does not move the conversation: the widget waits for the next message', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const widget = () => document.body.querySelector<HTMLElement>('[data-anchor-widget]');
+  const f = await mount(
+    view({
+      liveNotes: { available: true, paused: false, readingRoundId: 'round_1', readings: [] },
+    }),
+  );
+  expect(widget()).toBeNull();
+  f.meetings.view.mockResolvedValue(releaseDay());
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(decisionPoint()).not.toBeNull();
+  expect(widget()).toBeNull();
+  expect(stage()?.dataset.rail).toBeUndefined();
+  expect(strip()?.querySelector('[data-strip-anchors]')?.textContent).toBe('anchors.title 1');
+  await f.type('Go on');
+  await f.press({});
+  expect(f.meetings.send).toHaveBeenCalledTimes(1);
+  expect(widget()).not.toBeNull();
+  expect(stage()?.dataset.rail).toBe('open');
+});
+
+it('a meeting with nothing noted or decided shows no decision line and no core decisions', async () => {
+  await mount(view());
+  expect(strip()).toBeNull();
+  expect(document.body.querySelector('[data-anchor-widget]')).toBeNull();
+  expect(stage()?.dataset.rail).toBeUndefined();
+});
+
+const releaseDay = (change: Partial<MeetingView> = {}) =>
+  view({
+    board: {
+      ...boardOf([
+        {
+          cardId: 'card_fri',
+          kind: 'claim',
+          title: 'Friday',
+          text: 'Ship on Friday',
+          sourceRefs: [{ roundId: 'round_1', participantId: 'p1' }],
+        },
+        {
+          cardId: 'card_mon',
+          kind: 'claim',
+          title: 'Monday',
+          text: 'Ship on Monday',
+          sourceRefs: [{ roundId: 'round_1', participantId: 'p2' }],
+        },
+      ]),
+      alternativeGroups: [
+        {
+          groupId: 'group_day',
+          label: 'Which day do we release?',
+          topic: 'Release day',
+          cardIds: ['card_fri', 'card_mon'],
+          proposedBy: 'secretary',
+          importance: 'core',
+          roundId: 'round_1',
+        },
+      ],
+    } as NonNullable<MeetingView['board']>,
+    liveNotes: {
+      available: true,
+      paused: false,
+      readingRoundId: null,
+      readings: [
+        { roundId: 'round_1', createdAt: 'x', cardIds: ['card_fri', 'card_mon'], error: null },
+      ],
+    },
+    ...change,
+  });
+const decisionPoint = () =>
+  document.body.querySelector<HTMLElement>('[data-decision-point="group_day"]');
+
+it('a decision the round raised sits right under that round and is chosen in the conversation', async () => {
+  const f = await mount(releaseDay());
+  const board = vi.fn(async (_sessionId: string, _request: unknown) => ({
+    ok: true,
+    outcome: 'updated',
+  }));
+  f.meetings.board = board;
+  await f.hide();
+  await f.show();
+  expect(
+    [...f.container.querySelectorAll('[data-chat-item]')].map((item) =>
+      item.getAttribute('data-chat-item'),
+    ),
+  ).toEqual(['round_1:message', 'round_1:p1', 'round_1:p2', 'round_1:notes']);
+  expect(decisionPoint()?.dataset.decisionState).toBe('open');
+  expect(whiteboard()).toBeNull();
+  await act(async () =>
+    decisionPoint()
+      ?.querySelector<HTMLElement>('[data-decision-option="card_mon"] button')
+      ?.click(),
+  );
+  expect(board).toHaveBeenCalledWith(
+    'session_1',
+    expect.objectContaining({
+      expectedRevision: 2,
+      action: {
+        kind: 'choose_alternative',
+        groupId: 'group_day',
+        cardId: 'card_mon',
+        field: 'scope',
+      },
+    }),
+  );
+  // Choosing stays in the conversation.
+  expect(whiteboard()).toBeNull();
+  // Put off, it folds to one line for this meeting, also after the page is left.
+  await act(async () =>
+    decisionPoint()?.querySelector<HTMLElement>('[data-decision-later]')?.click(),
+  );
+  expect(decisionPoint()?.dataset.decisionState).toBe('later');
+  await f.hide();
+  await f.show();
+  expect(decisionPoint()?.dataset.decisionState).toBe('later');
+  await f.hide();
+  await mount(releaseDay({ sessionId: 'another_meeting' }));
+  expect(decisionPoint()?.dataset.decisionState).toBe('open');
+});
+
+it('answering a decision in the person’s own words adds its question to the box on screen, after what is written, and gives it the focus', async () => {
+  const f = await mount(releaseDay());
+  await f.type('Before that,');
+  const elsewhere = new CustomEvent('corral:carry-answer', {
+    detail: { sessionId: 'another_meeting', text: 'Not for this box' },
+    cancelable: true,
+  });
+  await act(async () => window.dispatchEvent(elsewhere));
+  expect(elsewhere.defaultPrevented).toBe(false);
+  expect(f.box.value).toBe('Before that,');
+  await act(async () =>
+    decisionPoint()?.querySelector<HTMLElement>('[data-decision-answer]')?.click(),
+  );
+  expect(f.box.value).toBe('Before that,\n\ndecide.answerDraft');
+  await vi.waitFor(() => expect(document.activeElement).toBe(f.box));
+  expect(f.box.selectionStart).toBe(f.box.value.length);
+});
+
+const doubted = () => {
+  const current = releaseDay();
+  const board = must(current.board, 'the fixture board');
+  return {
+    ...current,
+    board: {
+      ...board,
+      cards: [
+        ...board.cards,
+        {
+          cardId: 'card_doubt',
+          kind: 'dissent',
+          title: 'Friday is a holiday',
+          text: 'Nobody is in',
+          sourceRefs: [{ roundId: 'round_1', participantId: 'p2' }],
+          contests: 'group_day',
+        },
+      ],
+    },
+    liveNotes: {
+      available: true,
+      paused: false,
+      readingRoundId: null,
+      readings: [
+        {
+          roundId: 'round_1',
+          createdAt: 'x',
+          cardIds: ['card_fri', 'card_mon', 'card_doubt'],
+          error: null,
+        },
+      ],
+    },
+  } as MeetingView;
+};
+
+it('pinning a line in the conversation opens the core decisions at once, where an arriving one would wait', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const widget = () => document.body.querySelector<HTMLElement>('[data-anchor-widget]');
+  const f = await mount(
+    view({
+      liveNotes: { available: true, paused: false, readingRoundId: 'round_1', readings: [] },
+    }),
+  );
+  const board = vi.fn(async (_sessionId: string, _request: unknown) => ({
+    ok: true,
+    outcome: 'updated',
+  }));
+  f.meetings.board = board;
+  f.meetings.view.mockResolvedValue(doubted());
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(widget()).toBeNull();
+  await act(async () =>
+    document.body
+      .querySelector<HTMLElement>('[data-raised-note="card_doubt"] [data-decision-pin]')
+      ?.click(),
+  );
+  expect(board).toHaveBeenCalledWith(
+    'session_1',
+    expect.objectContaining({
+      action: { kind: 'set_anchor', targetId: 'card_doubt', anchored: true },
+    }),
+  );
+  expect(widget()).not.toBeNull();
+  expect(stage()?.dataset.rail).toBe('open');
+});
+
+it('a sealed blind round shows no notes or decisions of its own until it opens', async () => {
+  await mount(
+    releaseDay({
+      rounds: [
+        {
+          ...firstRound(),
+          blind: true,
+          active: true,
+          answers: [answer('p1', 'answered'), answer('p2', 'running')],
+        },
+      ],
+    }),
+  );
+  expect(document.querySelector('[data-chat-item="round_1:notes"]')).toBeNull();
+  expect(decisionPoint()).toBeNull();
+});
+
+it('core decisions stand beside the conversation, fold into the decision line, and lead back to their round', async () => {
+  const f = await mount(releaseDay());
+  const widget = () => document.body.querySelector<HTMLElement>('[data-anchor-widget]');
+  expect(stage()?.dataset.rail).toBe('open');
+  expect(widget()?.querySelector('[data-anchor="group_day"]')?.textContent).toBe(
+    'Release dayanchors.choosing',
+  );
+  await act(async () => widget()?.querySelector<HTMLElement>('[data-anchor="group_day"]')?.click());
+  await vi.waitFor(() => expect(document.activeElement).toBe(decisionPoint()));
+  expect(chatRows.placed).toEqual(['round_1:notes']);
+  // Beside the widget the decision line would only repeat it.
+  expect(strip()?.querySelector('[data-strip-anchors]')).toBeNull();
+  await act(async () => f.button('anchors.collapse')?.click());
+  expect(widget()).toBeNull();
+  expect(stage()?.dataset.rail).toBeUndefined();
+  expect(strip()?.querySelector('[data-strip-anchors]')?.textContent).toBe('anchors.title 1');
+  await act(async () => f.button('anchors.expand')?.click());
+  expect(widget()).not.toBeNull();
+  // The whiteboard holds every decision: the widget steps aside while it is open.
+  await act(async () => widget()?.querySelector<HTMLElement>('[data-anchor-board]')?.click());
+  expect(whiteboard()?.hidden).toBe(false);
+  expect(widget()).toBeNull();
 });
 
 it('the meeting is read again while the secretary takes its notes, though no answer is running', async () => {
@@ -1369,94 +1649,27 @@ it('the meeting is read again while the secretary takes its notes, though no ans
   expect(f.meetings.view).toHaveBeenCalledTimes(settled);
 });
 
-it('closing the side records panel returns focus to the toolbar’s records toggle', async () => {
-  const f = await mount(view({ minutes: [minutesWithCandidate] }));
-  const toggle = must(f.button('records'), 'the records toggle');
-  await act(async () => toggle.click());
-  expect(records()?.hidden).toBe(false);
-  for (const widen of [false, true]) {
-    if (widen) {
-      await act(async () => toggle.click());
-      await act(async () => f.button('expandRecords')?.click());
-    }
-    const close = must(f.button('closeRecords'), 'the close button');
-    await act(async () => {
-      close.focus();
-      close.click();
-    });
-    expect(records()?.hidden).toBe(true);
-    expect(document.activeElement).toBe(toggle);
-  }
-});
-
-it('on a narrow screen the records open as a drawer over the conversation and return to its place', async () => {
-  // A panel left open on a wide screen does not cover a phone's conversation by itself.
-  localStorage.setItem('corral:meeting-records:v1:session_1', 'true');
-  const f = await mount(view({ minutes: [minutesWithCandidate] }), {}, { narrow: true });
-  expect(records()).toBeNull();
-  const conversation = must(timeline(), 'the conversation');
-  Object.defineProperty(conversation, 'scrollTop', {
-    configurable: true,
-    writable: true,
-    value: 0,
-  });
-  conversation.scrollTop = 420;
-  await f.type('Draft under the drawer');
-  await act(async () => f.button('records')?.click());
-  const drawer = document.body.querySelector('[role="dialog"]');
-  expect(drawer).not.toBeNull();
-  expect(drawer?.contains(records())).toBe(true);
-  // Narrow screens have no side to widen into.
-  expect(f.button('expandRecords')).toBeUndefined();
-  expect(timeline()).toBe(conversation);
-  await act(async () => f.button('closeRecords')?.click());
-  await act(async () => vi.waitFor(() => expect(records()).toBeNull()));
-  expect(timeline()).toBe(conversation);
-  expect(timeline()?.hidden).toBe(false);
-  expect(conversation.scrollTop).toBe(420);
-  expect(f.box.value).toBe('Draft under the drawer');
-});
-
 const decisionGoal = () =>
-  records()?.querySelector<HTMLTextAreaElement>('textarea[name="goal"]') ?? null;
+  whiteboard()?.querySelector<HTMLTextAreaElement>('textarea[name="goal"]') ?? null;
 
-it('a decision being edited in the narrow drawer survives closing and reopening it', async () => {
+it('a decision being edited survives leaving the whiteboard and the page; another meeting does not see it', async () => {
   const f = await mount(view({ minutes: [minutesWithCandidate] }), {}, { narrow: true });
-  await act(async () => f.button('records')?.click());
+  await act(async () => f.button('views.board')?.click());
   await act(async () => f.button('editCandidate')?.click());
-  await fill(must(decisionGoal(), 'the decision goal'), 'Ship after the drawer closes');
-  await act(async () => f.button('closeRecords')?.click());
-  await act(async () => vi.waitFor(() => expect(records()).toBeNull()));
-  await act(async () => f.button('records')?.click());
-  expect(decisionGoal()?.value).toBe('Ship after the drawer closes');
-  // Another meeting does not see it.
+  await fill(must(decisionGoal(), 'the decision goal'), 'Ship after a look');
+  await act(async () => f.button('views.chat')?.click());
   await f.hide();
   const other = await mount(
     view({ sessionId: 'another_meeting', minutes: [minutesWithCandidate] }),
     {},
     { narrow: true },
   );
-  await act(async () => other.button('records')?.click());
+  await act(async () => other.button('views.board')?.click());
   expect(decisionGoal()).toBeNull();
-});
-
-it('a decision being edited survives the window crossing 1024px both ways', async () => {
-  const f = await mount(view({ minutes: [minutesWithCandidate] }));
-  await act(async () => f.button('records')?.click());
-  await act(async () => f.button('editCandidate')?.click());
-  await fill(must(decisionGoal(), 'the decision goal'), 'Ship on any screen');
-  await f.resize({ narrow: true });
-  expect(records()).toBeNull();
-  await act(async () => f.button('records')?.click());
-  expect(document.body.querySelector('[role="dialog"]')?.contains(records())).toBe(true);
-  expect(decisionGoal()?.value).toBe('Ship on any screen');
-  await fill(must(decisionGoal(), 'the decision goal'), 'Ship on any screen, checked');
-  await f.resize({ narrow: false });
-  await act(async () =>
-    vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull()),
-  );
-  expect(records()?.tagName).toBe('ASIDE');
-  expect(decisionGoal()?.value).toBe('Ship on any screen, checked');
+  await other.hide();
+  await f.show();
+  await act(async () => f.button('views.board')?.click());
+  expect(decisionGoal()?.value).toBe('Ship after a look');
   // Cancelling is what discards it.
   await act(async () => f.button('cancel')?.click());
   expect(decisionGoal()).toBeNull();
@@ -1874,17 +2087,43 @@ it('an earlier version’s waiting message stands in the conversation’s queue 
   expect(idle.meetings.sendQueued).toHaveBeenCalledWith('session_1');
 });
 
-it('a blind round keeps answers sealed until all settle, then shows them together marked Blind', async () => {
+it('a blind round is one deck: sealed until all settle, then every answer side by side under one header', async () => {
   const blindRound = (answers: ReturnType<typeof answer>[]) =>
     view({ rounds: [{ ...firstRound(), blind: true, answers }] });
+  const deck = () =>
+    document.querySelector<HTMLElement>('[data-chat-item="round_1:blind"] [data-blind-deck]');
   await mount(blindRound([answer('p1', 'answered'), answer('p2', 'running')]));
   expect(document.querySelector('[data-chat-item="round_1:p1"]')).toBeNull();
   expect(document.querySelector('[data-chat-item="round_1:p2"]')).toBeNull();
   expect(timeline()?.textContent).not.toContain('p1 says yes');
+  expect(deck()?.dataset.blindDeck).toBe('sealed');
+  expect(deck()?.querySelector('h3')?.textContent).toBe('deck.sealed');
+  expect(deck()?.querySelector('[data-blind-sealed="p1"]')?.textContent).toMatch(
+    /Architect.*deck\.sealedAnswer$/,
+  );
+  expect(deck()?.querySelector('[data-blind-sealed="p2"]')?.textContent).toContain(
+    'status.running',
+  );
   for (const cleanup of cleanups.splice(0)) await cleanup();
-  await mount(blindRound([answer('p1', 'answered'), answer('p2', 'answered')]));
-  for (const id of ['round_1:p1', 'round_1:p2'])
-    expect(document.querySelector(`[data-chat-item="${id}"]`)?.textContent).toContain('blind');
+  const f = await mount(blindRound([answer('p1', 'answered'), answer('p2', 'answered')]));
+  expect(deck()?.dataset.blindDeck).toBe('revealed');
+  expect(deck()?.dataset.columns).toBe('2');
+  expect(
+    [...(deck()?.querySelectorAll('article') ?? [])].map((item) => item.getAttribute('aria-label')),
+  ).toEqual(['Architect', 'Builder']);
+  expect(deck()?.textContent).toContain('p1 says yes');
+  expect(deck()?.textContent).toContain('p2 says yes');
+  // The round is marked blind once, in the deck's header, not on every answer.
+  expect(deck()?.textContent?.split('deck.revealed')).toHaveLength(2);
+  expect(deck()?.querySelector('article')?.textContent).not.toMatch(/blind/i);
+  // How the answers are set out is the reader's choice, and is remembered.
+  expect(deck()?.dataset.layout).toBe('columns');
+  await act(async () => f.button('deck.stack')?.click());
+  expect(deck()?.dataset.layout).toBe('stack');
+  expect(f.button('deck.stack')?.getAttribute('aria-pressed')).toBe('true');
+  await f.hide();
+  await f.show();
+  expect(deck()?.dataset.layout).toBe('stack');
 });
 
 it('an answer lists the files it read; paths open only from a trusted folder', async () => {
@@ -1972,7 +2211,7 @@ it('pins words selected in an answer to the board', async () => {
   );
 });
 
-it('a link to a board card opens the records and focuses that card', async () => {
+it('a link to a board card opens the whiteboard and focuses that card', async () => {
   search.current = { card: 'card_ship' };
   await mount(
     view({
@@ -1986,7 +2225,7 @@ it('a link to a board card opens the records and focuses that card', async () =>
       },
     }),
   );
-  expect(records()).not.toBeNull();
+  expect(whiteboard()?.hidden).toBe(false);
   expect(document.activeElement?.getAttribute('data-board-card')).toBe('card_ship');
 });
 
