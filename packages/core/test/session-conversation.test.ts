@@ -341,6 +341,8 @@ describe('session conversation continuity', () => {
     const unquoted = String.raw`See \\fixture-host\share\Quarterly Reports\team plan.txt please`;
     const versioned = String.raw`See \\fixture-host\share\dir\release 2.1 notes.txt please`;
     const manySpaces = String.raw`See \\fixture-host\share\dir\quality plan for the next quarter.txt please`;
+    const numericExt = String.raw`See \\fixture-host\share\dir\quarterly archive.7z and \\fixture-host\share\dir\disk image.001`;
+    const sentenceEnd = String.raw`Compare \\host-a\share\one.txt. Then see index.ts`;
     const pair = String.raw`Compare \\host-a\share\one.txt and \\host-b\share\two.txt`;
     const prose = String.raw`Review \\fixture-host\share\notes today`;
     const proseFile = String.raw`Compare \\host-a\share\one.txt and see index.ts`;
@@ -350,6 +352,8 @@ describe('session conversation continuity', () => {
     expect(redactPortableText(unquoted)).toBe('See [path] please');
     expect(redactPortableText(versioned)).toBe('See [path] please');
     expect(redactPortableText(manySpaces)).toBe('See [path] please');
+    expect(redactPortableText(numericExt)).toBe('See [path] and [path]');
+    expect(redactPortableText(sentenceEnd)).toBe('Compare [path]. Then see index.ts');
     expect(redactPortableText(pair)).toBe('Compare [path] and [path]');
     expect(redactPortableText(prose)).toBe('Review [path] today');
     expect(redactPortableText(proseFile)).toBe('Compare [path] and see index.ts');
