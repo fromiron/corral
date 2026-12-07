@@ -1624,10 +1624,19 @@ async function createCorralServer(
       ...(pullRequestWatch?.inboxItems(listed) ?? []),
     ];
   };
-  const sessionTriage = new SessionTriage(db, clock, (id) => {
-    const session = corrals.session(id);
-    return session !== null && sessionInbox([session]).length > 0;
-  });
+  const sessionTriage = new SessionTriage(
+    db,
+    clock,
+    (id) => {
+      const session = corrals.session(id);
+      return session !== null && sessionInbox([session]).length > 0;
+    },
+    async (id, target) => {
+      if (target.reason === 'pr_merged') return files.verifyMergeEvidence(id, target);
+      const parent = corrals.session(id)?.parentSessionId;
+      return parent ? files.verifyMergeEvidence(id, target, parent) : 'stale';
+    },
+  );
   const gh = options.gh ?? ghRunner({ cwd: pullRequestData });
   const prImages = new PullRequestImages({
     db,
@@ -1663,6 +1672,7 @@ async function createCorralServer(
       return file.size;
     },
     observe: async (sessionId, context, prs, source) => {
+      sessionTriage.observeHead(sessionId, context.head, context.copyGeneration);
       const merged = await pullRequestWatch?.observe(sessionId, context, prs, source);
       if (merged)
         sessionTriage.observe(
@@ -1672,7 +1682,7 @@ async function createCorralServer(
           merged.at,
           context.copyGeneration,
         );
-      sessionTriage.refresh(sessionId);
+      await sessionTriage.refresh(sessionId);
     },
     copyOf: (sessionId) => files.copyOf(sessionId),
     gh,
@@ -2743,7 +2753,8 @@ async function createCorralServer(
   });
   registerGitAdvancedRoutes(app, files, gitFail);
   const observeParentMerge = async (id: string, parentId: string) => {
-    const { merged, ...view } = await files.parentMerge(id, parentId);
+    const { merged, childHead, ...view } = await files.parentMerge(id, parentId);
+    if (childHead) sessionTriage.observeHead(id, childHead.head, childHead.generation);
     if (merged) {
       sessionTriage.observe(
         id,
@@ -2752,7 +2763,7 @@ async function createCorralServer(
         clock.nowIso(),
         merged.generation,
       );
-      sessionTriage.refresh(id);
+      await sessionTriage.refresh(id);
     }
     return view;
   };
@@ -2767,7 +2778,8 @@ async function createCorralServer(
       try {
         const { id } = request.params;
         const status = await files.gitStatus({ kind, id });
-        if (kind === 'session') {
+        if (status.target.kind === 'session') {
+          sessionTriage.observeHead(id, status.head.oid, status.target.copyGeneration);
           const relations = db
             .prepare(`
             SELECT id, parent_session_id FROM work_sessions
@@ -3626,10 +3638,12 @@ async function createCorralServer(
   app.get<ProjectParams>('/api/v1/projects/:projectId/session-triage', async (request, reply) => {
     const { projectId } = request.params;
     if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
-    return reply.header('cache-control', 'private, no-store').send(sessionTriage.list(projectId));
+    return reply
+      .header('cache-control', 'private, no-store')
+      .send(await sessionTriage.list(projectId));
   });
   app.get('/api/v1/sessions/triage', async (_request, reply) =>
-    reply.header('cache-control', 'private, no-store').send(sessionTriage.list()),
+    reply.header('cache-control', 'private, no-store').send(await sessionTriage.list()),
   );
   app.get<ProjectParams>(
     '/api/v1/projects/:projectId/worktree-candidates',
@@ -3658,7 +3672,7 @@ async function createCorralServer(
   app.get<{ Querystring: { projectId?: string } }>('/api/v1/sessions', async (request, reply) => {
     const projectId = request.query.projectId;
     if (!projectId) return fail(reply, 'SCHEMA_INVALID', 'projectId is required');
-    sessionTriage.refreshList(projectId);
+    await sessionTriage.refreshList(projectId);
     return corrals.listSessions(projectId);
   });
   app.post('/api/v1/sessions', async (request, reply) => {
@@ -3669,7 +3683,7 @@ async function createCorralServer(
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId',
     async (request, reply) => {
-      sessionTriage.refresh(request.params.sessionId);
+      await sessionTriage.refresh(request.params.sessionId);
       const session = await corrals.getSession(request.params.sessionId);
       return session ?? fail(reply, 'TARGET_NOT_FOUND', 'no such session');
     },
@@ -4036,7 +4050,7 @@ async function createCorralServer(
   app.post('/api/v1/sessions/search', async (request, reply) => {
     const body = parse(SessionSearchRequest, request, reply);
     if (!body) return reply;
-    sessionTriage.refreshList(body.projectId);
+    await sessionTriage.refreshList(body.projectId);
     return reply.header('cache-control', 'private, no-store').send(sessionSearch.search(body));
   });
   app.post('/api/v1/sessions/search/rebuild', async (_request, reply) => {

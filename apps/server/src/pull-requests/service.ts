@@ -155,9 +155,11 @@ export class PullRequestService {
     readRemote: boolean,
     source: 'screen' | 'server' = 'screen',
   ): Promise<PullRequestView> {
-    const local = await this.local(sessionId);
-    if ('kind' in local) return local;
-    const ahead = local.baseRef ? await count(local.worktree, `${local.baseRef}..HEAD`) : 1;
+    const before = await this.local(sessionId);
+    if ('kind' in before) return before;
+    let local = before;
+    const ahead = () =>
+      local.baseRef ? count(local.worktree, `${local.baseRef}..${local.head}`) : 1;
     const kept = readRemote ? undefined : this.remote.get(sessionId);
     let prs: RawPr[];
     if (
@@ -169,7 +171,16 @@ export class PullRequestService {
     else {
       const listed = await this.list(local, 'all');
       if (!Array.isArray(listed))
-        return ahead > 0 ? listed : { kind: 'hidden', reason: 'nothing_to_open' };
+        return (await ahead()) > 0 ? listed : { kind: 'hidden', reason: 'nothing_to_open' };
+      const current = await this.local(sessionId);
+      if ('kind' in current) return current;
+      if (
+        current.branch !== local.branch ||
+        current.repo !== local.repo ||
+        current.copyGeneration !== local.copyGeneration
+      )
+        return { kind: 'read_failed' };
+      local = current;
       this.remote.set(sessionId, { local, prs: listed });
       prs = listed;
       await this.deps.observe?.(sessionId, local, listed, source);
@@ -186,7 +197,7 @@ export class PullRequestService {
     }
     const latest = [...prs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     const previous = latest ? summarize(latest) : null;
-    const action = ahead > 0 ? await this.action(local) : null;
+    const action = (await ahead()) > 0 ? await this.action(local) : null;
     if (!action && !previous) return { kind: 'hidden', reason: 'nothing_to_open' };
     return { kind: 'none', branch: local.branch, base: local.base, action, previous };
   }

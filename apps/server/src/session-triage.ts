@@ -7,9 +7,19 @@ import type {
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 
-type ObservationKind = 'pr_merged' | 'parent_merged';
+type ObservationKind = Exclude<SessionSettleReason, 'manual' | 'proof_approved'>;
 type Activity = { at: string; reason: SessionResurfaceReason };
-type Evidence = { at: string; reason: Exclude<SessionSettleReason, 'manual'> };
+type MergeEvidence = {
+  at: string;
+  reason: ObservationKind;
+  source: string;
+  copyGeneration: number;
+};
+type Evidence = MergeEvidence | { at: string; reason: 'proof_approved' };
+type VerifyMerge = (
+  id: string,
+  target: { head: string; copyGeneration: number; reason: ObservationKind },
+) => Promise<'current' | 'stale' | 'blocked'>;
 interface SessionRow {
   revision: number;
   archived_at: string | null;
@@ -23,11 +33,18 @@ export class SessionTriage {
   private readonly db: Db;
   private readonly clock: Clock;
   private readonly hasInboxItems: (id: string) => boolean;
+  private readonly verifyMerge?: VerifyMerge;
 
-  constructor(db: Db, clock: Clock, hasInboxItems: (id: string) => boolean = () => false) {
+  constructor(
+    db: Db,
+    clock: Clock,
+    hasInboxItems: (id: string) => boolean = () => false,
+    verifyMerge?: VerifyMerge,
+  ) {
     this.db = db;
     this.clock = clock;
     this.hasInboxItems = hasInboxItems;
+    this.verifyMerge = verifyMerge;
   }
 
   private row(id: string) {
@@ -59,15 +76,26 @@ export class SessionTriage {
       .run({ id, kind, source, at, generation });
   }
 
+  observeHead(id: string, head: string | null, generation: number) {
+    this.db
+      .prepare(`
+      DELETE FROM session_triage_observations WHERE session_id=@id AND copy_generation=@generation
+        AND kind IN ('pr_merged', 'parent_merged')
+        AND (@suffix IS NULL OR substr(source, -length(@suffix))<>@suffix)
+    `)
+      .run({ id, generation, suffix: head === null ? null : `:${head}` });
+  }
+
   private evidence(id: string) {
     return this.db
       .prepare(`
-      SELECT at, reason FROM (
-        SELECT o.observed_at AS at, o.kind AS reason FROM session_triage_observations o
+      SELECT at, reason, source, copyGeneration FROM (
+        SELECT o.observed_at AS at, o.kind AS reason, o.source, o.copy_generation AS copyGeneration
+        FROM session_triage_observations o
         JOIN session_worktrees w ON w.session_id=o.session_id AND w.copy_generation=o.copy_generation
         WHERE o.session_id=@id AND o.kind IN ('pr_merged', 'parent_merged') AND w.removed_at IS NULL
         UNION ALL
-        SELECT created_at, 'proof_approved' FROM (
+        SELECT created_at, 'proof_approved', NULL, NULL FROM (
           SELECT created_at, decision FROM review_decisions WHERE session_id=@id
           ORDER BY created_at DESC, rowid DESC LIMIT 1
         ) WHERE decision='approved'
@@ -185,8 +213,29 @@ export class SessionTriage {
     })();
   }
 
-  refresh(id: string) {
-    this.db.transaction(() => {
+  async refresh(id: string) {
+    const merge = this.refreshObserved(id);
+    if (!merge || !this.verifyMerge) return;
+    const head = /:([0-9a-f]{40}|[0-9a-f]{64})$/.exec(merge.source)?.[1];
+    const state = head
+      ? await this.verifyMerge(id, {
+          head,
+          copyGeneration: merge.copyGeneration,
+          reason: merge.reason,
+        })
+      : 'stale';
+    if (state === 'current') this.refreshObserved(id, merge);
+    if (state === 'stale')
+      this.db
+        .prepare(`
+      DELETE FROM session_triage_observations WHERE session_id=@id AND kind=@reason
+        AND source=@source AND observed_at=@at AND copy_generation=@copyGeneration
+    `)
+        .run({ id, ...merge });
+  }
+
+  private refreshObserved(id: string, verified?: MergeEvidence) {
+    return this.db.transaction(() => {
       const row = this.row(id);
       if (!row || row.archived_at) return;
       const current = this.read(id);
@@ -207,13 +256,23 @@ export class SessionTriage {
         !this.outstanding(id) &&
         !this.activity(id, evidence.at)
       ) {
+        if (evidence.reason !== 'proof_approved') {
+          if (!verified) return evidence;
+          if (
+            evidence.reason !== verified.reason ||
+            evidence.source !== verified.source ||
+            evidence.at !== verified.at ||
+            evidence.copyGeneration !== verified.copyGeneration
+          )
+            return;
+        }
         const now = this.clock.nowIso();
         this.save(id, { settled: true, reason: evidence.reason, settledAt: now }, now, evidence.at);
       }
     })();
   }
 
-  refreshList(projectId?: string) {
+  async refreshList(projectId?: string) {
     const rows = this.db
       .prepare(`
       SELECT s.id FROM work_sessions s JOIN projects p ON p.id=s.project_id
@@ -232,11 +291,11 @@ export class SessionTriage {
         )
     `)
       .all({ projectId: projectId ?? null }) as { id: string }[];
-    for (const row of rows) this.refresh(row.id);
+    for (const row of rows) await this.refresh(row.id);
   }
 
-  list(projectId?: string): ProjectSessionTriage[] {
-    this.refreshList(projectId);
+  async list(projectId?: string): Promise<ProjectSessionTriage[]> {
+    await this.refreshList(projectId);
     const rows = this.db
       .prepare(`
       SELECT s.id AS sessionId,s.revision,s.updated_at AS updatedAt,s.triage_json

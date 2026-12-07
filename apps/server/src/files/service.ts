@@ -6696,6 +6696,32 @@ export class WorkspaceService implements FileTools {
     return start !== null && this.worktree(sessionId)?.base_tree === start;
   }
 
+  async verifyMergeEvidence(
+    sessionId: string,
+    expected: { head: string; copyGeneration: number },
+    parentId?: string,
+  ): Promise<'current' | 'stale' | 'blocked'> {
+    const parent = parentId ? await this.parentMerge(sessionId, parentId).catch(() => null) : null;
+    const status = await this.gitStatus({ kind: 'session', id: sessionId }).catch(() => null);
+    if (status?.target.kind !== 'session') return 'blocked';
+    if (
+      status.target.copyGeneration !== expected.copyGeneration ||
+      status.head.oid !== expected.head
+    )
+      return 'stale';
+    if (parentId) {
+      if ((parent?.commits ?? 0) > 0) return 'stale';
+      if (
+        parent?.merged?.head !== expected.head ||
+        parent.merged.generation !== expected.copyGeneration
+      )
+        return 'blocked';
+    }
+    return status.head.branch && !status.entries.length && !status.truncated
+      ? 'current'
+      : 'blocked';
+  }
+
   async parentMerge(sessionId: string, parentId: string) {
     const own = this.worktree(sessionId);
     const parent = this.worktree(parentId);
@@ -6708,7 +6734,7 @@ export class WorkspaceService implements FileTools {
         : null;
     const childHead =
       own && branch
-        ? await gitText(own.worktree_path, ['rev-parse', `refs/heads/${branch}`]).catch(() => null)
+        ? await gitText(own.worktree_path, ['rev-parse', '--verify', 'HEAD']).catch(() => null)
         : null;
     const commits =
       childHead && parent && parentPaddock
@@ -6743,6 +6769,7 @@ export class WorkspaceService implements FileTools {
       branch: branch || null,
       commits,
       parentPaddock,
+      childHead: own && childHead ? { head: childHead, generation: own.copy_generation } : null,
       merged,
     };
   }

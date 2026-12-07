@@ -150,6 +150,24 @@ export class PullRequestWatcher {
         };
       return;
     }
+    if (
+      row?.copy_generation === null &&
+      row.repository === null &&
+      !row.ended_at &&
+      row.branch === context.branch &&
+      row.number === open.number
+    ) {
+      const head = open.headRefOid === context.head ? context.head : null;
+      this.deps.db
+        .prepare(`
+        UPDATE pull_request_watches SET copy_generation=?, repository=?, associated_head_sha=?
+        WHERE session_id=?
+      `)
+        .run(context.copyGeneration, context.repo, head, sessionId);
+      row.copy_generation = context.copyGeneration;
+      row.repository = context.repo;
+      row.associated_head_sha = head;
+    }
     if (!row || row.ended_at || !sameCopy(row, context) || row.number !== open.number) {
       if (row && !row.ended_at) await this.dropPending(row);
       this.start(sessionId, context, open);
