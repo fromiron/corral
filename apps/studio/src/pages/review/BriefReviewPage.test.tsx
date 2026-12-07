@@ -8,6 +8,7 @@ import {
   briefView,
   messages,
   render,
+  reviewGuide,
   textOf,
   unavailable,
   visualBlock,
@@ -39,6 +40,7 @@ function services() {
     verifications: vi.fn(async () => []),
     proofCaptureImageUrl: (_: string, captureId: string) => `/captures/${captureId}.png`,
     captureProofBrief: vi.fn(async () => ({})),
+    generateReviewGuide: vi.fn(async () => reviewGuide),
     decisions: vi.fn(async () => []),
     integrations: vi.fn(async () => []),
     decide: vi.fn(),
@@ -137,4 +139,18 @@ it('reads the Brief alone in the page frame, with no capture or setup action', a
     'Tighten the parser',
   );
   expect(linkTo(actions, messages.ProofBrief.openConversation)).toBe('/sessions/session');
+});
+
+it('shows the saved review guide on the reader without a generation action', async () => {
+  const workspaces = services();
+  workspaces.proofBrief.mockResolvedValue(
+    briefView({ reviewGuide: { ...reviewGuide, status: 'stale', staleReason: 'base_changed' } }),
+  );
+  const { container } = await show(true);
+  const guide = container.querySelector('[data-testid="brief-review-guide"]');
+  expect(textOf(guide)).toContain('Read the parser');
+  expect(textOf(guide)).toContain('Agent summary');
+  expect(textOf(guide)).toContain('Stale');
+  expect(textOf(container)).not.toMatch(/Generate review guide|Regenerate/);
+  expect(workspaces.generateReviewGuide).not.toHaveBeenCalled();
 });

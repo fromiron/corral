@@ -9,7 +9,7 @@ import {
   VerificationReport,
   VisualCompareBlock,
 } from '@corral/contracts';
-import { externalTurnViews, publicProof, type RunStore } from '@corral/core';
+import { externalTurnViews, publicProof, type RunStore, ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
@@ -17,6 +17,7 @@ import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import { browserCapture } from './browser.ts';
 import { metricRecords, reportMetrics } from './metrics.ts';
 import { CaptureFailure, capturePair, unavailable } from './pair-capture.ts';
+import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts';
 import { extraBlocks } from './visual-artifacts.ts';
 
 type Dependencies = {
@@ -26,6 +27,7 @@ type Dependencies = {
   directory: string;
   clock: Clock;
   timers: Scheduler;
+  reviewGuides?: ReviewGuideService;
 };
 export class ProofBriefService {
   private readonly active = new Set<string>();
@@ -43,18 +45,17 @@ export class ProofBriefService {
   removeImages(sessionId: string) {
     return rm(this.imageDirectory(sessionId), { force: true, recursive: true });
   }
-  private async trees(sessionId: string) {
+  private async trees(sessionId: string): Promise<ProofComparisonTrees> {
     const { files } = this.deps;
     const copy = files.copyOf(sessionId);
-    const generation = files.worktreeView(sessionId)?.copyGeneration;
+    const worktree = files.worktreeView(sessionId);
     const headTree = await files.currentTree(sessionId, 'linux-bwrap');
     if (!copy || !headTree)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
-    return { baseTree: copy.baseTree, headTree, directory: copy.worktree, generation };
+    return { baseTree: copy.baseTree, headTree, directory: copy.worktree, copy: worktree };
   }
-  async view(sessionId: string, projectId: string): Promise<ProofBriefView> {
-    const { db, files, store } = this.deps;
-    const { baseTree, headTree, directory } = await this.trees(sessionId);
+  private review(sessionId: string) {
+    const { db, store } = this.deps;
     const latest = db
       .prepare('SELECT id FROM runs WHERE session_id=? ORDER BY started_at DESC,rowid DESC LIMIT 1')
       .get(sessionId) as { id: string } | undefined;
@@ -67,6 +68,22 @@ export class ProofBriefService {
           (id) => store.getArtifactText(run.runId, id),
         )
       : { lines: [], findings: [], verdict: null, itemMap: [] };
+    return { run, inputs };
+  }
+  generateReviewGuide(sessionId: string) {
+    if (!this.deps.reviewGuides)
+      throw new ToolRefusal('COMMAND_NOT_SUPPORTED', 'Review guide generation is unavailable.');
+    return this.deps.reviewGuides.generate(
+      sessionId,
+      () => this.trees(sessionId),
+      () => this.review(sessionId).inputs.lines,
+    );
+  }
+  async view(sessionId: string, projectId: string): Promise<ProofBriefView> {
+    const { db, files, store } = this.deps;
+    const trees = await this.trees(sessionId);
+    const { baseTree, headTree, directory } = trees;
+    const { run, inputs } = this.review(sessionId);
     const config = files.projectTools.latest(projectId);
     const rows = db
       .prepare(
@@ -156,6 +173,7 @@ export class ProofBriefService {
       checksCompare: checks,
       visualCompare: visual,
       extraBlocks: extras,
+      reviewGuide: (await this.deps.reviewGuides?.view(sessionId, trees)) ?? null,
     });
     if (run) {
       const proof = JSON.stringify(publicProof(view));
@@ -192,7 +210,7 @@ export class ProofBriefService {
           return false;
         const next = await this.trees(sessionId).catch(() => null);
         return (
-          next?.generation === trees.generation &&
+          next?.copy?.copyGeneration === trees.copy?.copyGeneration &&
           next?.baseTree === trees.baseTree &&
           next?.headTree === trees.headTree
         );

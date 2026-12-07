@@ -1,6 +1,7 @@
 import { canonicalJson, ProofBriefView } from '@corral/contracts';
 import { redactCredentialsAndPaths } from '@corral/core';
 import { resolveProvenance } from './assemble.ts';
+import { textLineCount } from './tree-file.ts';
 
 export const MAX_EXTRA_BLOCKS = 12;
 export function proofLabel(text: string) {
@@ -36,11 +37,7 @@ export async function resolveExtraBlock(
   for (const binding of proposed.fileBindings) {
     if (!proposed.nodes.some((node) => node.nodeId === binding.nodeId)) continue;
     const text = await host.readText(headTree, binding.path);
-    if (
-      text !== null &&
-      (binding.line === undefined ||
-        (text.length > 0 && binding.line <= text.replace(/\n$/, '').split('\n').length))
-    )
+    if (text !== null && (binding.line === undefined || binding.line <= textLineCount(text)))
       fileBindings.push(binding);
   }
   return { ...proposed, fileBindings, provenance: resolved };

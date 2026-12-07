@@ -164,6 +164,7 @@ import { PreviewToolsBroker } from './preview/tools.ts';
 import { PTY_INTERACTIVE_ROUTES, registerTerminalRoutes } from './processes/pty-routes.ts';
 import { registerAgentLibraryRoutes } from './projects/agent-library-routes.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
+import { type ReviewGuideModel, ReviewGuideService } from './proof-brief/review-guide.ts';
 import { ProofBriefService } from './proof-brief/service.ts';
 import { recordedRuns } from './pull-requests/evidence.ts';
 import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.ts';
@@ -220,6 +221,7 @@ export interface ServerOptions {
   /** The local AI engine for meeting analysis; the server closes it on shutdown. */
   localIntelligence?: LocalIntelligence;
   simulatedMeetingNotes?: (request: MeetingNotesRequest) => string;
+  reviewGuideModel?: ReviewGuideModel;
   host?: string;
   /** 0 picks a free port. */
   port?: number;
@@ -1563,6 +1565,27 @@ async function createCorralServer(
   // A team proposal's admission record and its single in-flight request, by operation id.
   const teamOperations = new Map<string, Promise<unknown>>();
   const proofDirectory = join(workspace.root, '.corral', 'proof-brief');
+  const requestReviewGuide: ReviewGuideModel = async ({ sessionId, ...input }, signal) => {
+    if (!registry)
+      throw new ToolRefusal('COMMAND_NOT_SUPPORTED', 'This server has no live model connection.');
+    const session = await corrals.getSession(sessionId);
+    const latest = session?.entries.findLast((entry) => entry.start || entry.auto?.modelProfile);
+    const profileId =
+      latest?.start?.choice.modelProfile ??
+      latest?.auto?.modelProfile ??
+      session?.auto?.modelProfile ??
+      null;
+    const answer = await registry.requestOneText({ ...input, profileId }, signal);
+    if (!answer.ok) throw new ToolRefusal(answer.code, answer.message);
+    return answer.text;
+  };
+  const reviewGuides = new ReviewGuideService({
+    db,
+    clock,
+    nextId: () => ids.next('review'),
+    model: options.reviewGuideModel ?? requestReviewGuide,
+  });
+  resources.defer(() => reviewGuides.close());
   const proofBriefs = new ProofBriefService({
     db,
     files,
@@ -1570,6 +1593,7 @@ async function createCorralServer(
     clock,
     timers: options.timers ?? systemTimers,
     directory: proofDirectory,
+    reviewGuides,
   });
   const pullRequestData = join(workspace.root, '.corral', 'pull-requests');
   mkdirSync(pullRequestData, { recursive: true, mode: 0o700 });
@@ -3201,6 +3225,18 @@ async function createCorralServer(
       return workspaceFail(reply, error);
     }
   });
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/proof-brief/review-guide',
+    async (request, reply) => {
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      try {
+        return await proofBriefs.generateReviewGuide(session.sessionId);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/proof-brief/capture',
     async (request, reply) => {

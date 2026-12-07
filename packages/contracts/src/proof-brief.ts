@@ -204,6 +204,80 @@ export const DiagramDiffBlock = z.strictObject({
   ),
 });
 export type DiagramDiffBlock = z.infer<typeof DiagramDiffBlock>;
+export const ReviewGuideComparisonKey = z.strictObject({
+  bindingId: Identifier,
+  sessionId: Identifier,
+  copyGeneration: z.int().positive(),
+  baseRef: z.string().min(1),
+  baseTree: TreeHash,
+  headRef: z.string().min(1),
+  headSha: TreeHash,
+  headTree: TreeHash,
+  mergeBase: TreeHash.nullable(),
+});
+export type ReviewGuideComparisonKey = z.infer<typeof ReviewGuideComparisonKey>;
+export const ReviewGuideStop = z
+  .strictObject({
+    title: z.string().trim().min(1).max(120),
+    rationale: z.string().trim().min(1).max(800),
+    filePath: ResourcePath,
+    startLine: z.int().positive(),
+    endLine: z.int().positive(),
+    linkedCriteriaIds: z.array(Identifier).max(20).optional(),
+  })
+  .refine((stop) => stop.startLine <= stop.endLine, 'invalid line range');
+export type ReviewGuideStop = z.infer<typeof ReviewGuideStop>;
+export const ReviewGuideCoverage = z
+  .strictObject({
+    totalFiles: z.int().nonnegative(),
+    coveredFiles: z.int().nonnegative(),
+    uncoveredFiles: z.array(z.string().min(1)),
+  })
+  .refine(
+    (coverage) => coverage.coveredFiles + coverage.uncoveredFiles.length === coverage.totalFiles,
+  );
+export type ReviewGuideCoverage = z.infer<typeof ReviewGuideCoverage>;
+const ReviewGuideProvenance = z.strictObject({
+  kind: z.literal('agent_summary'),
+  recordedAt: z.iso.datetime(),
+});
+export const ReviewGuideDiagram = DiagramDiffBlock.extend({
+  provenance: ReviewGuideProvenance,
+  title: z.string().trim().min(1).max(120),
+  nodes: DiagramDiffBlock.shape.nodes.element
+    .extend({
+      label: z.string().trim().min(1).max(120),
+    })
+    .array()
+    .min(1)
+    .max(20),
+  edges: DiagramDiffBlock.shape.edges.max(40),
+  fileBindings: DiagramDiffBlock.shape.fileBindings.max(32),
+});
+const ReviewGuide = {
+  guideId: Identifier,
+  comparison: ReviewGuideComparisonKey,
+  provenance: ReviewGuideProvenance,
+  stops: z.array(ReviewGuideStop).max(16),
+  diagram: ReviewGuideDiagram.optional(),
+  coverage: ReviewGuideCoverage,
+};
+export const ReviewGuideView = z.discriminatedUnion('status', [
+  z.strictObject({ ...ReviewGuide, status: z.literal('current') }),
+  z.strictObject({
+    ...ReviewGuide,
+    status: z.literal('stale'),
+    staleReason: z.enum([
+      'base_changed',
+      'head_changed',
+      'files_changed',
+      'merge_base_changed',
+      'paddock_changed',
+      'comparison_unavailable',
+    ]),
+  }),
+]);
+export type ReviewGuideView = z.infer<typeof ReviewGuideView>;
 export const ProofBriefView = z.strictObject({
   externalTurns: z.array(ExternalTurnView).optional(),
   sessionId: Identifier,
@@ -217,5 +291,6 @@ export const ProofBriefView = z.strictObject({
   extraBlocks: z.array(
     z.discriminatedUnion('kind', [DataChartBlock, MetricCompareBlock, DiagramDiffBlock]),
   ),
+  reviewGuide: ReviewGuideView.nullable().optional(),
 });
 export type ProofBriefView = z.infer<typeof ProofBriefView>;

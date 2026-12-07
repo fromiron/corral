@@ -39,6 +39,7 @@ export function createDemoWorkspaces(
     registerInteractiveCanvas: noTasks,
     releaseInteractiveCanvas: async () => undefined,
     proofBrief: noGit,
+    generateReviewGuide: noGit,
     captureProofBrief: async () => ({
       kind: 'visual_compare',
       pairs: [],

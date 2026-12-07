@@ -40,6 +40,7 @@ import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
+import { ReviewGuideSection } from './ReviewGuideSection.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -65,6 +66,7 @@ export function ProofBrief({
   scenarios,
   imageUrl,
   onCapture,
+  onGenerateReviewGuide,
   setupAction,
   renderCriterionEnd,
   criterionActions,
@@ -75,6 +77,7 @@ export function ProofBrief({
   scenarios?: readonly VisualScenarioConfig[];
   imageUrl: (captureId: string) => string;
   onCapture?: (scenarioId: string) => Promise<unknown>;
+  onGenerateReviewGuide?: (() => Promise<void>) | undefined;
   setupAction?: ReactNode;
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
   criterionActions?: ((row: CriterionRow) => ReactNode) | undefined;
@@ -149,6 +152,15 @@ export function ProofBrief({
             ))}
           </Suspense>
         </div>
+      ) : null}
+      {brief.reviewGuide || onGenerateReviewGuide ? (
+        <ReviewGuideSection
+          key={brief.sessionId}
+          sessionId={brief.sessionId}
+          guide={brief.reviewGuide}
+          onGenerate={onGenerateReviewGuide}
+          openFile={openFile}
+        />
       ) : null}
       {brief.externalTurns?.length ? (
         <div data-testid="brief-external" className="flex min-w-0 flex-col gap-3">
@@ -275,6 +287,17 @@ export function ProofBriefPanel({
               ? async (scenarioId) => {
                   await workspaces?.captureProofBrief(session.sessionId, scenarioId);
                   again();
+                }
+              : undefined
+          }
+          onGenerateReviewGuide={
+            desk && !readOnly && !unchanged && workspaces && services.mode === 'server'
+              ? async () => {
+                  try {
+                    await workspaces.generateReviewGuide(session.sessionId);
+                  } finally {
+                    again();
+                  }
                 }
               : undefined
           }

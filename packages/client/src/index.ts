@@ -2547,6 +2547,9 @@ export class WorkspacesApi {
   proofBrief(sessionId: string): Promise<import('@corral/contracts').ProofBriefView> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief`);
   }
+  generateReviewGuide(sessionId: string): Promise<import('@corral/contracts').ReviewGuideView> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/review-guide`, 'POST');
+  }
   captureProofBrief(
     sessionId: string,
     scenarioId: string,

@@ -16,6 +16,7 @@ import {
   OLDER,
   observed,
   render,
+  reviewGuide,
   stale,
   textOf,
   unavailable,
@@ -312,6 +313,67 @@ it('reads the brief for the session with its check reports and the decision bar'
   expect(textOf(container.querySelector('[data-testid="brief-checks"]'))).toContain('4.2s');
   expect(textOf(container.querySelector('[data-testid="decision"]'))).toBe(`${BASE}..${HEAD}`);
   expect(container.querySelector('[data-testid="brief-decision"]')?.className).toContain('sticky');
+});
+
+it('generates on demand and labels the ordered guide as an agent summary with exact file coverage', async () => {
+  const guide = { ...reviewGuide, diagram: { ...diagram, provenance: reviewGuide.provenance } };
+  const proofBrief = vi.fn(async () => briefView());
+  const generateReviewGuide = vi.fn(async () => {
+    proofBrief.mockResolvedValue(briefView({ reviewGuide: guide }));
+    return guide;
+  });
+  services({ proofBrief, generateReviewGuide });
+  const openFile = vi.fn();
+  const { container } = await render(
+    <AnswerHostContext.Provider value={{ openFile }}>
+      <ProofBriefPanel session={session} />
+    </AnswerHostContext.Provider>,
+  );
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find((item) => textOf(item) === label);
+  expect(generateReviewGuide).not.toHaveBeenCalled();
+  await click(button('Generate review guide'));
+  expect(generateReviewGuide).toHaveBeenCalledWith('session');
+  await drawn(container, 'Modules touched');
+  const section = container.querySelector('[data-testid="brief-review-guide"]');
+  expect(textOf(section)).toContain('Agent summary');
+  expect(section?.querySelector('[data-provenance="observed"]')).toBeNull();
+  expect(textOf(section?.querySelector('ol li'))).toContain('Follow the new token handling.');
+  expect(textOf(section)).toContain('2 of 5 changed files covered');
+  expect(textOf(section?.querySelector('summary'))).toContain('Uncovered files');
+  expect([...(section?.querySelectorAll('details a') ?? [])].map(textOf)).toEqual([
+    'a.ts',
+    'b.ts',
+    'c.ts',
+  ]);
+  expect(section?.querySelector('details a')?.getAttribute('href')).toContain('file=a.ts');
+  await click(button('src/parser.ts:12–15'));
+  await click(button('src/parser.ts:12'));
+  expect(openFile.mock.calls).toEqual([
+    ['src/parser.ts', 12],
+    ['src/parser.ts', 12],
+  ]);
+  expect(button('Generate review guide')).toBeUndefined();
+});
+
+it('offers regeneration for a retargeted guide and leaves its old lines inactive', async () => {
+  const generateReviewGuide = vi.fn(async () => reviewGuide);
+  services({
+    generateReviewGuide,
+    proofBrief: vi.fn(async () =>
+      briefView({ reviewGuide: { ...reviewGuide, status: 'stale', staleReason: 'base_changed' } }),
+    ),
+  });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  const section = container.querySelector('[data-testid="brief-review-guide"]');
+  expect(textOf(section)).toContain('Stale');
+  expect(textOf(section)).toContain('The comparison base changed.');
+  expect(textOf(section)).toContain('src/parser.ts:12–15');
+  expect(section?.querySelector('ol :is(a, button)')).toBeNull();
+  await click(
+    [...(section?.querySelectorAll('button') ?? [])].find((item) => textOf(item) === 'Regenerate'),
+  );
+  expect(generateReviewGuide).toHaveBeenCalledWith('session');
 });
 
 it('says when the brief could not be read and reads it again on request', async () => {

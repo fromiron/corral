@@ -98,9 +98,10 @@ function clean(schema: Field, value: unknown): unknown {
   if (schema.type === 'boolean' && typeof value === 'boolean') return value;
   return null;
 }
+const PublicProof = ProofBriefView.omit({ reviewGuide: true });
 export function publicProof(view: ProofBriefView) {
-  const schema = z.toJSONSchema(ProofBriefView, { io: 'input' }) as Field;
-  return ProofBriefView.parse(clean(schema, view));
+  const schema = z.toJSONSchema(PublicProof, { io: 'input' }) as Field;
+  return PublicProof.parse(clean(schema, view));
 }
 export function scrubRunEvents(events: RunEvent[]) {
   return events.map((event) => {

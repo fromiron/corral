@@ -1,0 +1,209 @@
+import { type Clock, ReviewGuideComparisonKey, ReviewGuideView, TreeHash } from '@corral/contracts';
+import { ToolRefusal } from '@corral/core';
+import type { Db } from '@corral/storage-sqlite';
+import { GitError, git } from '../files/git.ts';
+import { WorkspaceError, type WorktreeView } from '../files/service.ts';
+import {
+  REVIEW_GUIDE_PROMPT,
+  type ReviewGuideTarget,
+  reviewGuideInput,
+  verifiedGuideContent,
+} from './review-guide-content.ts';
+import { proofGitEnvironment } from './tree-file.ts';
+
+export type ProofComparisonTrees = {
+  directory: string;
+  baseTree: string;
+  headTree: string;
+  copy: Pick<WorktreeView, 'bindingId' | 'baseCommit' | 'copyGeneration'> | null;
+};
+
+export type ReviewGuideModel = (
+  request: { sessionId: string; operationId: string; systemPrompt: string; content: string },
+  signal: AbortSignal,
+) => Promise<string>;
+
+type CurrentGuide = Extract<ReviewGuideView, { status: 'current' }>;
+type StaleReason = Extract<ReviewGuideView, { status: 'stale' }>['staleReason'];
+
+type Dependencies = {
+  db: Db;
+  git?: typeof git;
+  model: ReviewGuideModel;
+  clock: Clock;
+  nextId: () => string;
+};
+type Generation = {
+  comparison: ReviewGuideComparisonKey;
+  abort: AbortController;
+  result: Promise<CurrentGuide>;
+};
+
+const comparisonMoved = () =>
+  new WorkspaceError('REVISION_CONFLICT', 'The comparison changed while generating the guide.');
+
+function staleReason(
+  previous: ReviewGuideComparisonKey,
+  current: ReviewGuideComparisonKey | null,
+): StaleReason | null {
+  if (!current) return 'comparison_unavailable';
+  if (
+    current.bindingId !== previous.bindingId ||
+    current.sessionId !== previous.sessionId ||
+    current.copyGeneration !== previous.copyGeneration
+  )
+    return 'paddock_changed';
+  if (current.baseRef !== previous.baseRef || current.baseTree !== previous.baseTree)
+    return 'base_changed';
+  if (current.headRef !== previous.headRef || current.headSha !== previous.headSha)
+    return 'head_changed';
+  if (current.headTree !== previous.headTree) return 'files_changed';
+  if (current.mergeBase !== previous.mergeBase) return 'merge_base_changed';
+  return null;
+}
+
+export class ReviewGuideService {
+  private readonly deps: Dependencies;
+  private readonly runGit: typeof git;
+  private readonly active = new Map<string, Generation>();
+  private closed = false;
+
+  constructor(deps: Dependencies) {
+    this.deps = deps;
+    this.runGit = deps.git ?? git;
+  }
+
+  private async target(
+    sessionId: string,
+    { directory, baseTree, headTree, copy }: ProofComparisonTrees,
+  ): Promise<ReviewGuideTarget> {
+    if (!copy) throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
+    const baseCommit = TreeHash.parse(copy.baseCommit);
+    const read = async (args: string[], absent: string | null) => {
+      try {
+        const { stdout } = await this.runGit(directory, args, { env: proofGitEnvironment });
+        return stdout.toString('utf8').trim();
+      } catch (error) {
+        if (error instanceof GitError && error.code === 1) return absent;
+        throw error;
+      }
+    };
+    const headSha = TreeHash.parse(await read(['rev-parse', '--verify', 'HEAD^{commit}'], null));
+    const [headRef, mergeBase] = await Promise.all([
+      read(['symbolic-ref', '-q', 'HEAD'], 'HEAD'),
+      read(['merge-base', baseCommit, headSha], null),
+    ]);
+    return {
+      directory,
+      comparison: ReviewGuideComparisonKey.parse({
+        bindingId: copy.bindingId,
+        sessionId,
+        copyGeneration: copy.copyGeneration,
+        baseRef: `refs/corral/${sessionId}/base`,
+        baseTree,
+        headRef,
+        headSha,
+        headTree,
+        mergeBase,
+      }),
+    };
+  }
+
+  private saved(sessionId: string) {
+    const row = this.deps.db
+      .prepare<[string], { guide_json: string }>(
+        'SELECT guide_json FROM proof_review_guides WHERE session_id=?',
+      )
+      .get(sessionId);
+    return row ? ReviewGuideView.options[0].parse(JSON.parse(row.guide_json)) : null;
+  }
+
+  async view(sessionId: string, trees: ProofComparisonTrees): Promise<ReviewGuideView | null> {
+    const saved = this.saved(sessionId);
+    if (!saved) return null;
+    const target = await this.target(sessionId, trees).catch(() => null);
+    const reason = staleReason(saved.comparison, target?.comparison ?? null);
+    return reason ? { ...saved, status: 'stale', staleReason: reason } : saved;
+  }
+
+  async generate(
+    sessionId: string,
+    readTrees: () => Promise<ProofComparisonTrees>,
+    criteria: () => readonly string[],
+  ): Promise<CurrentGuide> {
+    const target = await this.target(sessionId, await readTrees());
+    if (this.closed) throw new ToolRefusal('STORAGE_UNAVAILABLE', 'The server is closing.');
+    const { comparison } = target;
+    const active = this.active.get(sessionId);
+    if (active && !staleReason(active.comparison, comparison)) return active.result;
+    if (active) {
+      this.active.delete(sessionId);
+      active.abort.abort();
+    }
+    const cached = this.saved(sessionId);
+    if (cached && !staleReason(cached.comparison, comparison)) return cached;
+    const abort = new AbortController();
+    const result: Promise<CurrentGuide> = this.build(target, criteria(), abort.signal)
+      .then(async (guide) => {
+        if (abort.signal.aborted) throw comparisonMoved();
+        const current = await readTrees()
+          .then((trees) => this.target(sessionId, trees))
+          .catch(() => null);
+        if (
+          this.active.get(sessionId)?.result !== result ||
+          staleReason(guide.comparison, current?.comparison ?? null)
+        )
+          throw comparisonMoved();
+        this.deps.db
+          .prepare(`INSERT INTO proof_review_guides(session_id,guide_json)
+          VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET guide_json=excluded.guide_json`)
+          .run(sessionId, JSON.stringify(guide));
+        return guide;
+      })
+      .catch((error: unknown) => {
+        if (abort.signal.aborted) throw comparisonMoved();
+        throw error;
+      })
+      .finally(() => {
+        if (this.active.get(sessionId)?.result === result) this.active.delete(sessionId);
+      });
+    this.active.set(sessionId, { comparison, abort, result });
+    return result;
+  }
+
+  private async build(
+    target: ReviewGuideTarget,
+    criteria: readonly string[],
+    signal: AbortSignal,
+  ): Promise<CurrentGuide> {
+    const { model, clock, nextId } = this.deps;
+    const input = await reviewGuideInput(target, criteria, this.runGit, signal);
+    const guideId = nextId();
+    const raw = await model(
+      {
+        sessionId: target.comparison.sessionId,
+        operationId: guideId,
+        systemPrompt: REVIEW_GUIDE_PROMPT,
+        content: input.content,
+      },
+      signal,
+    );
+    signal.throwIfAborted();
+    const provenance = { kind: 'agent_summary' as const, recordedAt: clock.nowIso() };
+    const content = await verifiedGuideContent(raw, target, input, provenance, this.runGit, signal);
+    return ReviewGuideView.options[0].parse({
+      ...content,
+      comparison: target.comparison,
+      guideId,
+      status: 'current',
+      provenance,
+    });
+  }
+
+  async close() {
+    const active = [...this.active.values()];
+    this.closed = true;
+    for (const { abort } of active) abort.abort();
+    await Promise.allSettled(active.map(({ result }) => result));
+  }
+}
