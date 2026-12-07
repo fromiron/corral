@@ -77,6 +77,8 @@ void app
             return tabs.controlStatus(tabId);
           case 'test-shield':
             return shields[0].getVisible();
+          case 'test-loading':
+            return pages[0].isLoading();
           case 'test-control':
             return tabs.changeControl(tabId, message.action, message.epoch);
           case 'test-detach': {
@@ -105,6 +107,12 @@ void app
             pages[0].focus();
             await pages[0].insertText(message.text);
             return pages[0].executeJavaScript("document.querySelector('input').value");
+          case 'test-diagnostic':
+            return pages[0].executeJavaScript(`new Promise(resolve => {
+              console.error(${JSON.stringify(message.diagnostic)});
+              setTimeout(() => { throw new Error(${JSON.stringify(message.exception)}); }, 0);
+              setTimeout(resolve, 0);
+            })`);
           case 'test-general': {
             tabs.navigate('ordinary', 'project_fixture', message.url);
             assert.equal(tabs.controlStatus('ordinary'), null);

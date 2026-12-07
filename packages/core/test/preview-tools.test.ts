@@ -33,8 +33,14 @@ it.each(['auto', 'accept_checks'] as const)(
       diagnostics: [],
     };
     const execute = vi.fn<NonNullable<CoordinatorDeps['previewTools']>['execute']>(
-      async (_input, _cancel, authorizeTarget) => {
+      async (input, _cancel, authorizeTarget) => {
         authorizeTarget?.('preview_one');
+        if (input.name === 'preview_action')
+          return {
+            evidenceId: 'preview_evidence',
+            result: { content: [{ type: 'text', text: 'unsaved private preview input' }] },
+            recordedResult: { evidenceId: 'preview_evidence', epoch: 2 },
+          };
         return { leaseId: 'preview_one', kind: 'service' };
       },
     );
@@ -140,14 +146,27 @@ it.each(['auto', 'accept_checks'] as const)(
         .readEvents(result.runId, 0)
         .some((event) => event.type === 'tool.finished' && event.payload.resultRef),
     ).toBe(true);
-    expect(
-      (
-        await host.invokeTool({
-          name: 'preview_action',
-          args: { leaseId: 'preview_one', tool: 'browser_snapshot', args: {} },
-        })
-      ).ok,
-    ).toBe(true);
+    const action = await host.invokeTool({
+      name: 'preview_action',
+      args: { leaseId: 'preview_one', tool: 'browser_snapshot', args: {} },
+    });
+    expect(action).toMatchObject({
+      ok: true,
+      result: { result: { content: [{ type: 'text', text: 'unsaved private preview input' }] } },
+    });
+    const finished = store
+      .readEvents(result.runId, 0)
+      .find(
+        (event) => event.type === 'tool.finished' && event.payload.toolCallId === action.toolCallId,
+      );
+    if (finished?.type !== 'tool.finished' || !finished.payload.resultRef)
+      throw new Error('Missing observed tool result');
+    const evidence = store.getArtifactText(result.runId, finished.payload.resultRef);
+    if (evidence === null) throw new Error('Missing preview evidence');
+    expect(JSON.parse(evidence)).toEqual({
+      evidenceId: 'preview_evidence',
+      epoch: 2,
+    });
     const authorizations = store
       .readEvents(result.runId, 0)
       .filter((e) => e.type === 'tool.authorized');

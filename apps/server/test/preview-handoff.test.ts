@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface, type Interface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { Gate } from '@corral/testkit';
 import Fastify from 'fastify';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createDesktopPreviewChannel } from '../src/preview/desktop-channel.ts';
 import { registerPreviewRoutes } from '../src/preview/routes.ts';
 import { PreviewService } from '../src/preview/service.ts';
@@ -17,6 +18,68 @@ const electron = process.env.CORRAL_PREVIEW_HANDOFF_ELECTRON ?? '';
 const sessionId = 'session_main';
 const runId = 'run_preview';
 const cancellation = { aborted: false, onCancel: () => () => {} };
+
+async function filesUnder(directory: string) {
+  const files = await readdir(directory, { recursive: true, withFileTypes: true });
+  return Promise.all(
+    files
+      .filter((entry) => entry.isFile())
+      .map((entry) => readFile(join(entry.parentPath, entry.name), 'utf8')),
+  );
+}
+
+it('a timed out or revoked desktop connection discards late replies and queued commands', async () => {
+  vi.useFakeTimers();
+  try {
+    const posts: Record<string, unknown>[] = [];
+    const channel = createDesktopPreviewChannel((post) =>
+      posts.push(post as Record<string, unknown>),
+    );
+    const leaseId = 'lease_managed';
+    const origin = 'http://127.0.0.2:1234';
+    for (const ending of ['timeout', 'revocation']) {
+      const target = channel.connect(sessionId, leaseId, {
+        origin,
+        url: origin,
+        headers: {},
+        webSocketOrigins: [],
+        shared: true,
+      });
+      const closed = vi.fn();
+      target.onclose = closed;
+      target.send({ id: 1, method: 'Browser.getVersion' });
+      const opening = posts.at(-1);
+      expect(opening).toMatchObject({ type: 'preview-browser-open' });
+      if (ending === 'timeout') {
+        await vi.advanceTimersByTimeAsync(12_000);
+      } else {
+        const close = channel.close(leaseId);
+        channel.receive({
+          type: 'preview-browser-reply',
+          requestId: posts.at(-1)?.requestId,
+          ok: true,
+        });
+        await close;
+      }
+      expect.soft(closed).toHaveBeenCalledTimes(1);
+      expect.soft(posts).toContainEqual({
+        type: 'preview-browser-detach',
+        connectionId: opening?.connectionId,
+        leaseId,
+      });
+      channel.receive({ type: 'preview-browser-reply', requestId: opening?.requestId, ok: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect.soft(posts).not.toContainEqual(
+        expect.objectContaining({
+          type: 'preview-browser-command',
+          connectionId: opening?.connectionId,
+        }),
+      );
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 function request(
   send: (message: object) => void,
@@ -75,13 +138,20 @@ it.runIf(electron)(
     child.once('close', channel.disconnect);
     child.stdin.on('error', channel.disconnect);
     let navigations = 0;
-    const app = createServer((_req, res) =>
+    const imageRequested = new Gate();
+    const imageReady = new Gate();
+    const app = createServer((req, res) => {
+      if (req.url === '/held-image') {
+        imageRequested.open();
+        void imageReady.wait().then(() => res.writeHead(204).end());
+        return;
+      }
       res.setHeader('content-type', 'text/html').end(
         `<h1>Managed fixture</h1><label>Title <input value="initial"></label>
       <button onclick="this.textContent=this.textContent==='Confirm'?'Clicked by agent':'Clicked in background'">Confirm</button><output></output>
-      <script>document.cookie='owned=yes'; document.title='Document ${++navigations}'</script>`,
-      ),
-    );
+      <img src="/held-image" alt=""><script>document.cookie='owned=yes'; document.title='Document ${++navigations}'</script>`,
+      );
+    });
     await new Promise<void>((resolve) => app.listen(0, '127.0.0.1', resolve));
     const port = (app.address() as { port: number }).port;
     const observations: unknown[] = [];
@@ -143,6 +213,9 @@ it.runIf(electron)(
         leaseId,
         target: await previews.desktopTarget(sessionId, leaseId),
       });
+      await imageRequested.wait();
+      expect(await ask('test-loading')).toBe(true);
+      imageReady.open();
       expect(await ask('test-context')).toEqual({
         title: expect.stringMatching(/^Document /),
         bridge: 'undefined',
@@ -184,10 +257,13 @@ it.runIf(electron)(
 
       const edit = 'Unsaved native viewer edit';
       expect(await ask('test-edit', { text: edit })).toBe(edit);
+      const diagnostic = 'private-human-console-fixture';
+      const exception = 'private-human-exception-fixture';
+      await ask('test-diagnostic', { diagnostic, exception });
       const released = await ask('test-control', { action: 'release', epoch: 1 });
       expect(released).toMatchObject({ phase: 'agent', epoch: 2, snapshotRef: expect.any(String) });
       expect(await ask('test-shield')).toBe(true);
-      const fresh = await call('fresh_snapshot', 'browser_snapshot');
+      const fresh = await call('fresh_snapshot', 'browser_snapshot', { boxes: false });
       expect(JSON.stringify(fresh)).toContain(edit);
       expect(fresh.snapshotRef).toBe((released as { snapshotRef: string }).snapshotRef);
       const binding = { expectedEpoch: fresh.epoch, snapshotRef: fresh.snapshotRef };
@@ -237,8 +313,16 @@ it.runIf(electron)(
           type: 'preview.control_released',
           payload: { reason: 'disconnected', epoch: 4 },
         });
-      const detached = await call('after_detach', 'browser_snapshot');
+      const detached = await call('after_detach', 'browser_snapshot', {
+        target: 'input',
+        depth: 1,
+        boxes: true,
+      });
       expect(JSON.stringify(detached.result)).toContain(edit);
+      expect.soft(JSON.stringify(detached.result)).toContain('[box=');
+      expect.soft(JSON.stringify(detached.result)).not.toContain('Managed fixture');
+      const detachedInterval = observations.at(-1) as { payload: { snapshotRef: string } };
+      expect.soft(detached.snapshotRef).not.toBe(detachedInterval.payload.snapshotRef);
       const background = await call(
         'background_click',
         'browser_click',
@@ -275,6 +359,9 @@ it.runIf(electron)(
       await expect(call('after_revocation', 'browser_snapshot')).rejects.toMatchObject({
         reason: 'closed',
       });
+      await expect(
+        call('fresh_snapshot', 'browser_snapshot', { boxes: false }),
+      ).rejects.toMatchObject({ reason: 'closed' });
       expect(await ask('test-status')).toMatchObject({ phase: 'closed' });
       const abandoned = await api.inject({
         method: 'POST',
@@ -288,7 +375,25 @@ it.runIf(electron)(
         payload: { reason: 'revoked', epoch: 6, snapshotRef: null },
       });
       expect(await previews.desktopTarget(sessionId, leaseId)).toBeNull();
+      const evidence = await filesUnder(join(root, 'evidence'));
+      const logs = await filesUnder(join(root, 'browsers', leaseId));
+      expect(evidence.some((record) => record.includes('fresh_snapshot'))).toBe(true);
+      for (const value of [edit, diagnostic, exception]) {
+        expect
+          .soft(
+            evidence.some((record) => record.includes(value)),
+            'preview evidence',
+          )
+          .toBe(false);
+        expect
+          .soft(
+            logs.some((record) => record.includes(value)),
+            'Playwright output',
+          )
+          .toBe(false);
+      }
     } finally {
+      imageReady.open();
       try {
         await previews.dispose();
         await broker.dispose();

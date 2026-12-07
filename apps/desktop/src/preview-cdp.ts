@@ -69,7 +69,8 @@ export function previewCdp(
       closed ||
       !announced ||
       sessionId ||
-      !/^(Page|Runtime|Log|Network|Inspector)\./.test(method)
+      !/^(Page|Runtime|Network|Inspector)\./.test(method) ||
+      /^Runtime\.(consoleAPICalled|exceptionThrown|exceptionRevoked)$/.test(method)
     )
       return;
     const message = { method, params, sessionId: PAGE_SESSION };

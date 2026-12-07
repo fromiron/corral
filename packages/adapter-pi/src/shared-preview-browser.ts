@@ -35,6 +35,7 @@ export async function createSharedPreviewBrowserTransport(
       imageResponses: 'allow',
       filePaths: 'relative',
       codegen: 'none',
+      snapshot: { mode: 'none' },
       timeouts: { action: 5000, navigation: 10000, expect: 1000 },
     },
     async () => {

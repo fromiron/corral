@@ -175,7 +175,12 @@ interface Lease {
     input: boolean;
     shield: View;
     presented: boolean | null;
-    connection?: { id: string; relay: ReturnType<typeof previewCdp> };
+    connection?: {
+      id: string;
+      cancel: () => void;
+      relay?: ReturnType<typeof previewCdp>;
+    };
+    annotationDrain?: Promise<unknown>;
   };
 }
 
@@ -240,7 +245,11 @@ interface Download {
  * The session panel's native browser views, project storage, and lease-owned preview pages.
  */
 export class BrowserTabs {
-  private readonly sharedPreviews = new Map<string, { tab: Tab; ready: Promise<void> }>();
+  private readonly sharedPreviews = new Map<
+    string,
+    { tab: Tab; ready: Promise<void>; cancel: () => void }
+  >();
+  private readonly endedSharedPreviews = new Set<string>();
   private readonly ports: BrowserTabsPorts;
   private readonly tabs = new Map<string, Tab>();
   private readonly byContents = new Map<number, Tab>();
@@ -309,7 +318,11 @@ export class BrowserTabs {
     if (target.shared) {
       const shared = this.sharedPreview(sessionId, leaseId, target);
       await shared.ready;
-      if ((this.closes.get(tabId) ?? 0) !== closes || generation !== this.generation)
+      if (
+        (this.closes.get(tabId) ?? 0) !== closes ||
+        generation !== this.generation ||
+        this.sharedPreviews.get(leaseId) !== shared
+      )
         throw new Error('The browser tab was closed');
       await this.attachShared(tabId, shared.tab);
       return;
@@ -352,6 +365,7 @@ export class BrowserTabs {
   private sharedPreview(sessionId: string, leaseId: string, target: DesktopPreviewTarget) {
     if (!target.shared || !this.ports.previewControl || !this.ports.createInputShield)
       throw new Error('Shared preview unavailable');
+    if (this.endedSharedPreviews.has(leaseId)) throw new Error('Shared preview target ended');
     const existing = this.sharedPreviews.get(leaseId);
     if (existing) {
       if (existing.tab.lease?.sessionId !== sessionId) throw new Error('Preview identity changed');
@@ -388,17 +402,25 @@ export class BrowserTabs {
     contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     tab.capture = { contents, target, revision: 0, captureEpoch: 0 };
     this.show(tab, target.url);
-    const ready = (async () => {
+    const retired = new AbortController();
+    const start = async () => {
       contents.debugger.attach('1.3');
       contents.debugger.once('detach', () => this.retireShared(lease));
       contents.once('render-process-gone', () => this.retireShared(lease));
-      await contents.loadURL(target.url).catch(() => {});
+      void contents.loadURL(target.url).catch(() => {});
       await contents.debugger.sendCommand('Page.setInterceptFileChooserDialog', {
         enabled: true,
         cancel: true,
       });
-    })();
-    const page = { tab, ready };
+    };
+    const ready = Promise.race([start(), once(retired.signal, 'abort')]).then(() =>
+      retired.signal.throwIfAborted(),
+    );
+    const page = {
+      tab,
+      ready,
+      cancel: () => retired.abort(new Error('Shared preview target ended')),
+    };
     this.sharedPreviews.set(leaseId, page);
     this.watchLease(tab, lease);
     void ready.catch(() => this.retireShared(lease));
@@ -419,8 +441,8 @@ export class BrowserTabs {
     this.apply(tab);
     try {
       const state = await control('connect', lease.sessionId, lease.leaseId, { viewerId });
-      if (!state) throw new Error('Preview control unavailable');
-      if (shared.viewerId === viewerId) await this.applyPreviewControl(state, viewerId);
+      if (!state || shared.viewerId !== viewerId) throw new Error('Preview viewer disconnected');
+      await this.applyPreviewControl(state, viewerId);
     } catch (error) {
       if (shared.viewerId === viewerId) this.detachShared(tab);
       throw error;
@@ -435,6 +457,11 @@ export class BrowserTabs {
     shared.viewerId = null;
     this.setPreviewInput(tab, false);
     tab.annotation.end();
+    const drain = Promise.all([shared.annotationDrain, tab.annotation.drain()]);
+    shared.annotationDrain = drain;
+    void drain.then(() => {
+      if (shared.annotationDrain === drain) delete shared.annotationDrain;
+    });
     this.cancelCapture(tab);
     tab.frozen = false;
     tab.stillId = null;
@@ -473,8 +500,10 @@ export class BrowserTabs {
       state.phase === 'human' && !!viewerId && shared.viewerId === viewerId,
     );
     this.emit(tab);
+    if (state.phase !== 'releasing') return;
+    await Promise.all([shared.annotationDrain, tab.annotation.drain()]);
     const contents = tab.contents;
-    if (state.phase === 'releasing' && contents?.isLoadingMainFrame()) {
+    if (contents?.isLoadingMainFrame()) {
       try {
         await once(contents, 'did-stop-loading', { signal: AbortSignal.timeout(5000) });
       } catch {
@@ -488,9 +517,10 @@ export class BrowserTabs {
     if (!shared || shared.input === enabled) return;
     shared.input = enabled;
     if (!enabled) {
-      tab.annotation.turnOff();
+      const focused = tab.focused;
+      tab.annotation.end();
       this.cancelCapture(tab);
-      if (tab.focused) this.ports.focusHost();
+      if (focused) this.ports.focusHost();
     }
     this.apply(tab);
   }
@@ -505,32 +535,51 @@ export class BrowserTabs {
   ) {
     const target = validatePreviewTarget(rawTarget);
     const page = this.sharedPreview(sessionId, leaseId, target);
-    await page.ready;
     const contents = page.tab.contents;
     const shared = page.tab.lease?.shared;
     if (!contents || !shared) throw new Error('Shared preview target ended');
-    shared.connection?.relay.close();
-    shared.connection = { id: connectionId, relay: previewCdp(contents, target, send, detached) };
+    if (shared.connection) this.detachPreviewBrowser(leaseId, shared.connection.id);
+    const pending = new AbortController();
+    const connection: NonNullable<typeof shared.connection> = {
+      id: connectionId,
+      cancel: () => pending.abort(),
+    };
+    shared.connection = connection;
+    try {
+      await Promise.race([page.ready, once(pending.signal, 'abort')]);
+      if (shared.connection !== connection || contents.isDestroyed())
+        throw new Error('Preview browser attachment cancelled');
+      connection.relay = previewCdp(contents, target, send, detached);
+    } catch (error) {
+      if (shared.connection === connection) this.detachPreviewBrowser(leaseId, connectionId);
+      throw error;
+    }
   }
 
   previewBrowserCommand(leaseId: string, connectionId: string, message: unknown) {
     const connection = this.sharedPreviews.get(leaseId)?.tab.lease?.shared?.connection;
-    if (connection?.id === connectionId) void connection.relay.command(message);
+    if (connection?.id === connectionId) void connection.relay?.command(message);
   }
 
   detachPreviewBrowser(leaseId: string, connectionId: string) {
     const shared = this.sharedPreviews.get(leaseId)?.tab.lease?.shared;
     if (shared?.connection?.id !== connectionId) return;
-    shared.connection.relay.close();
+    const { connection } = shared;
     delete shared.connection;
+    connection.cancel();
+    connection.relay?.close();
   }
 
   endPreviewBrowser(leaseId: string) {
-    const tab = this.sharedPreviews.get(leaseId)?.tab;
+    this.endedSharedPreviews.add(leaseId);
+    const page = this.sharedPreviews.get(leaseId);
+    const tab = page?.tab;
     const lease = tab?.lease;
     const shared = lease?.shared;
-    if (!tab || !lease || !shared) return;
+    if (!page || !tab || !lease || !shared) return;
+    if (shared.connection) this.detachPreviewBrowser(leaseId, shared.connection.id);
     this.sharedPreviews.delete(leaseId);
+    page.cancel();
     shared.input = false;
     shared.viewerId = null;
     shared.state = {
@@ -539,8 +588,6 @@ export class BrowserTabs {
       epoch: shared.state.epoch + 1,
       snapshotRef: null,
     };
-    shared.connection?.relay.close();
-    delete shared.connection;
     shared.shield.setVisible(false);
     this.ports.surface()?.removeChildView(shared.shield);
     this.endLease(tab, lease);
@@ -1465,8 +1512,13 @@ export class BrowserTabs {
     const groups = pageMenu(params, tab.kind === 'preview');
     if (!groups.length) return;
     const { linkURL, x, y } = params;
+    const shared = tab.lease?.shared;
+    const viewerId = shared?.viewerId;
+    const epoch = shared?.state.epoch;
     const act = (item: PageMenuItem) => {
       if (tab.contents !== contents || contents.isDestroyed()) return;
+      if (shared && (!shared.input || shared.viewerId !== viewerId || shared.state.epoch !== epoch))
+        return;
       if (item === 'open-link') {
         const url = systemBrowserUrl(linkURL);
         const project = tab.project;

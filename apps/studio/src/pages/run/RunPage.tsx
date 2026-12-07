@@ -301,6 +301,7 @@ function RunWorkspace({
   const past = useRunPast(session, search.atSeq);
   const shown = past ? past.snapshot.projection : projection;
   const shownEvents = past ? past.snapshot.events : events;
+  const replayRecord = past?.snapshot.events.at(-1);
   // The work flow's tree and decisions show the same inspected Loop rounds.
   const rounds = useRoundInspection(shown, execution ?? null);
   const hasRounds = useMemo(
@@ -937,6 +938,7 @@ function RunWorkspace({
                         events={shownEvents}
                         projection={shown}
                         definition={definition}
+                        {...(replayRecord ? { replayAt: Date.parse(replayRecord.recordedAt) } : {})}
                         selected={execution}
                         onSelect={chooseExecution}
                       />

@@ -15,20 +15,23 @@ export interface DesktopPreviewBrowser {
 
 export function createDesktopPreviewChannel(post: (message: object) => void) {
   const replies = new Map<string, (ok: boolean) => void>();
-  const transports = new Map<string, ConnectOverCDPTransport>();
+  const transports = new Map<string, { leaseId: string; transport: ConnectOverCDPTransport }>();
   let connected = true;
-  function ask(type: string, fields: object) {
+  function ask(type: string, fields: object, signal?: AbortSignal) {
     if (!connected) return Promise.reject(new Error('Preview desktop disconnected'));
     const requestId = randomUUID();
     return new Promise<void>((resolve, reject) => {
       const finish = (ok: boolean) => {
         clearTimeout(timer);
         replies.delete(requestId);
+        signal?.removeEventListener('abort', cancel);
         if (ok) resolve();
         else reject(new Error('Preview desktop unavailable'));
       };
-      const timer = setTimeout(() => finish(false), 12_000);
+      const cancel = () => finish(false);
+      const timer = setTimeout(cancel, 12_000);
       replies.set(requestId, finish);
+      signal?.addEventListener('abort', cancel, { once: true });
       try {
         post({ type, requestId, ...fields });
       } catch {
@@ -39,12 +42,17 @@ export function createDesktopPreviewChannel(post: (message: object) => void) {
   const channel: DesktopPreviewBrowser = {
     connect(sessionId, leaseId, target) {
       const connectionId = randomUUID();
+      const attachment = new AbortController();
       let opened: Promise<void> | undefined;
       let closed = false;
       const transport: ConnectOverCDPTransport = {
         send(message) {
           if (closed) return;
-          opened ??= ask('preview-browser-open', { sessionId, leaseId, connectionId, target });
+          opened ??= ask(
+            'preview-browser-open',
+            { sessionId, leaseId, connectionId, target },
+            attachment.signal,
+          );
           void opened
             .then(() => {
               if (!closed)
@@ -55,16 +63,21 @@ export function createDesktopPreviewChannel(post: (message: object) => void) {
         close() {
           if (closed) return;
           closed = true;
+          attachment.abort();
           transports.delete(connectionId);
           if (connected) post({ type: 'preview-browser-detach', connectionId, leaseId });
           transport.onclose?.();
         },
       };
-      transports.set(connectionId, transport);
+      transports.set(connectionId, { leaseId, transport });
       return transport;
     },
     update: (state, viewerId) => ask('preview-browser-state', { state, viewerId }),
-    close: (leaseId) => (connected ? ask('preview-browser-close', { leaseId }) : Promise.resolve()),
+    close(leaseId) {
+      for (const entry of transports.values())
+        if (entry.leaseId === leaseId) entry.transport.close();
+      return connected ? ask('preview-browser-close', { leaseId }) : Promise.resolve();
+    },
   };
   return {
     ...channel,
@@ -80,7 +93,7 @@ export function createDesktopPreviewChannel(post: (message: object) => void) {
       if (message.type === 'preview-browser-reply' && message.requestId)
         replies.get(message.requestId)?.(message.ok === true);
       if (!message.connectionId) return;
-      const transport = transports.get(message.connectionId);
+      const transport = transports.get(message.connectionId)?.transport;
       if (message.type === 'preview-browser-message' && message.message)
         transport?.onmessage?.(message.message);
       if (message.type === 'preview-browser-detached') transport?.close();
@@ -88,7 +101,7 @@ export function createDesktopPreviewChannel(post: (message: object) => void) {
     disconnect() {
       connected = false;
       for (const done of replies.values()) done(false);
-      for (const transport of transports.values()) transport.close();
+      for (const { transport } of transports.values()) transport.close();
     },
   };
 }

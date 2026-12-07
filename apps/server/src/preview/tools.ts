@@ -51,7 +51,7 @@ export class PreviewToolsBroker {
   private readonly browsers = new Map<string, Promise<Browser>>();
   private readonly effects = new Map<
     string,
-    { signature: string; result: Promise<Record<string, unknown>> }
+    { signature: string; result: Promise<Record<string, unknown>>; sharedLeaseId?: string }
   >();
   private readonly actionTails = new Map<string, Promise<void>>();
   private readonly handoffSnapshots = new Map<
@@ -126,7 +126,11 @@ export class PreviewToolsBroker {
           () => {},
         ),
       );
-    this.effects.set(key, { signature, result });
+    this.effects.set(key, {
+      signature,
+      result,
+      ...(shared && leaseKey ? { sharedLeaseId: leaseKey } : {}),
+    });
     return result;
   }
 
@@ -266,13 +270,26 @@ export class PreviewToolsBroker {
       const handoff =
         tool === 'browser_snapshot' && shared ? this.handoffSnapshots.get(leaseId) : undefined;
       if (handoff) this.handoffSnapshots.delete(leaseId);
-      const returned = shared && handoff?.epoch === shared.epoch ? handoff : null;
+      const returned =
+        handoff &&
+        handoff.epoch === shared?.epoch &&
+        Object.entries(callArgs).every(([option, value]) => option === 'boxes' && value === false)
+          ? handoff
+          : null;
       const result = returned?.result ?? (await browser.client.callTool(tool, callArgs));
       if (cancellation.aborted)
         throw new ToolRefusal('TARGET_TERMINAL', 'preview action cancelled');
-      const text = JSON.stringify(result);
-      if (text.length > 4 * 1024 * 1024) throw new Error('preview evidence exceeds storage limit');
-      const evidence = {
+      if (JSON.stringify(result).length > 4 * 1024 * 1024)
+        throw new Error('preview evidence exceeds storage limit');
+      const snapshotRef =
+        shared && tool === 'browser_snapshot' && !result.isError
+          ? (returned?.ref ?? `snapshot_${randomUUID().replaceAll('-', '')}`)
+          : null;
+      const observation =
+        shared && shared.epoch > 0
+          ? { epoch: shared.epoch, snapshotRef, isError: result.isError === true }
+          : null;
+      const evidence = JSON.stringify({
         sessionId,
         runId: input.runId,
         executionId: input.executionId,
@@ -280,10 +297,10 @@ export class PreviewToolsBroker {
         effectId: input.effectId,
         leaseId,
         tool,
-        result,
-      };
-      const evidenceId = hash(JSON.stringify(evidence));
-      await this.saveEvidence(sessionId, evidenceId, JSON.stringify(evidence));
+        ...(observation ?? { result }),
+      });
+      const evidenceId = hash(evidence);
+      await this.saveEvidence(sessionId, evidenceId, evidence);
       const safe = structuredClone(result) as {
         content?: { type: string; data?: string; mimeType?: string; text?: string }[];
         isError?: boolean;
@@ -305,7 +322,12 @@ export class PreviewToolsBroker {
         }
         if (item.text) item.text = item.text.replaceAll(this.options.directory, '[preview]');
       }
-      if (tool !== 'browser_snapshot') return { evidenceId, result: safe };
+      const response = {
+        evidenceId,
+        result: safe,
+        ...(observation ? { recordedResult: { evidenceId, ...observation } } : {}),
+      };
+      if (tool !== 'browser_snapshot') return response;
       const browserTools = z
         .object({
           tools: z
@@ -339,13 +361,11 @@ export class PreviewToolsBroker {
             },
           };
         });
-      const snapshotRef = returned?.ref ?? `snapshot_${randomUUID().replaceAll('-', '')}`;
-      if (shared && !result.isError) shared.control.snapshot(shared.epoch, snapshotRef);
+      if (shared && snapshotRef) shared.control.snapshot(shared.epoch, snapshotRef);
       return {
-        evidenceId,
-        result: safe,
+        ...response,
         browserTools,
-        ...(shared && !result.isError ? { epoch: shared.epoch, snapshotRef } : {}),
+        ...(shared && snapshotRef ? { epoch: shared.epoch, snapshotRef } : {}),
       };
     } finally {
       cancel();
@@ -444,6 +464,8 @@ export class PreviewToolsBroker {
 
   private async closeBrowser(leaseId: string) {
     this.handoffSnapshots.delete(leaseId);
+    for (const [key, effect] of this.effects)
+      if (effect.sharedLeaseId === leaseId) this.effects.delete(key);
     const pending = this.browsers.get(leaseId);
     if (!pending) return;
     this.browsers.delete(leaseId);

@@ -27,6 +27,11 @@ export class FakeContents extends EventEmitter {
   zoom = 0;
   zoomFactor = 1;
   mainFrame: { url: string } = { url: '' };
+  debugger = Object.assign(new EventEmitter(), {
+    attach: vi.fn(),
+    sendCommand: vi.fn(async (_method: string, _params?: object) => ({})),
+  });
+  isLoadingMainFrame = vi.fn(() => false);
   /** Rules put in with insertCSS, by key. */
   css = new Map<string, string>();
   openHandler: ((details: { url: string }) => Record<string, unknown>) | null = null;
@@ -173,6 +178,9 @@ export class FakeView {
   }
   setBounds(bounds: unknown) {
     this.bounds = bounds;
+  }
+  getBounds() {
+    return this.bounds;
   }
   setVisible(visible: boolean) {
     this.visible = visible;
@@ -321,7 +329,14 @@ export function memoryFiles() {
   return { files, io };
 }
 
-export function setup(options: { files?: BrowserFiles; mac?: boolean } = {}) {
+export function setup(
+  options: {
+    files?: BrowserFiles;
+    mac?: boolean;
+    shared?: boolean;
+    configurePage?: (page: FakeContents) => void;
+  } = {},
+) {
   const events: BrowserEvent[] = [];
   const sessions = new Map<string, FakeSession>();
   const views: FakeView[] = [];
@@ -335,7 +350,9 @@ export function setup(options: { files?: BrowserFiles; mac?: boolean } = {}) {
     origin: 'http://127.0.0.2:4321',
     pathPrefix: '/key-path/',
     headers: { 'x-corral-preview': 'lease-token' },
+    ...(options.shared ? { shared: true as const } : {}),
   };
+  let viewerId = '';
   const ports = {
     surface: () => ({
       addChildView: (view: FakeView) => void children.add(view),
@@ -352,16 +369,30 @@ export function setup(options: { files?: BrowserFiles; mac?: boolean } = {}) {
     createView: (init: { session?: Session; contents?: WebContents }) => {
       const view = new FakeView(init, init.contents as unknown as FakeContents | undefined);
       views.push(view);
+      if (views.length === 1) options.configurePage?.(view.webContents);
       return view as unknown as WebContentsView;
     },
-    createInputShield: undefined,
+    createInputShield: options.shared ? () => new FakeView({}) : undefined,
     send: (event: BrowserEvent) => void events.push(structuredClone(event)),
     focusHost: vi.fn(),
     hostZoom: () => 1.25,
     openExternal: vi.fn(),
     showItemInFolder: vi.fn(),
     resolveLease: vi.fn(async () => structuredClone(lease)),
-    previewControl: undefined,
+    previewControl: options.shared
+      ? vi.fn(
+          async (
+            action: string,
+            _sessionId: string,
+            leaseId: string,
+            request: { viewerId: string },
+          ) => {
+            if (action !== 'connect') return null;
+            viewerId = request.viewerId;
+            return { leaseId, phase: 'agent', epoch: 0, snapshotRef: null };
+          },
+        )
+      : undefined,
     files: options.files ?? memoryFiles().io,
     removePartition: vi.fn(),
     hostKey: () => '/home/person/.config/Corral/workspaces/default',
@@ -403,6 +434,7 @@ export function setup(options: { files?: BrowserFiles; mac?: boolean } = {}) {
     views,
     children,
     lease,
+    viewer: () => viewerId,
     sessionOf,
     /** Time passes; what was due by then runs, in order. */
     advance: (ms: number) => {
