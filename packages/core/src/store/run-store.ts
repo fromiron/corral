@@ -91,6 +91,7 @@ export interface RunSummary {
   projectId: string | null;
   /** The work session it belongs to, or null. */
   sessionId: string | null;
+  hasPendingInteractions?: true;
 }
 
 export interface StoredConversationTurn extends ConversationTurn {

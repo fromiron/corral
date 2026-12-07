@@ -53,7 +53,7 @@ bootstrap 링크는 해당 서버 프로세스가 실행 중인 동안 다른 �
 | GET /health | — | `ok`, schemaVersion, version, backendSessionId, agents(`mock`), `pathEngine: {engine: 'fff'｜'builtIn', reason?: 'loadFailed'｜'noBinary'｜'indexCap'｜'callFailed'｜'timeBudget'}`([파일 경로 검색](features/file-search.md)), `sharedDevelopment`(이 host가 Paddock을 공유하는가: 로컬 host는 true, [공유 개발 모드](workbench.md#공유-개발-모드)). 읽기만 하며 secret·경로 없음 |
 | POST /session | `{token}` | 서버 실행 중 유효한 bootstrap token을 교환해 HttpOnly·SameSite=Strict 세션 cookie. 잘못된 token은 401 |
 | GET /session | — | 세션 cookie가 유효하면 `{ok:true,csrfToken}`. 모든 변경 요청은 `x-corral-csrf` 헤더로 이 값을 보낸다 |
-| GET /runs | — | 실행 이력(최신 먼저): runId, status, corralId, startedAt, projectId(시작할 때의 프로젝트), sessionId. `POST /runs`는 `sessionId?`를 받고 팀 프로젝트의 세션이 아니면 `TARGET_NOT_FOUND` |
+| GET /runs | — | 실행 이력(최신 먼저): runId, status, corralId, startedAt, projectId(시작할 때의 프로젝트), sessionId. 세션의 응답 트레이에 열린 승인이나 질문이 있으면 `hasPendingInteractions: true`를 싣는다. `POST /runs`는 `sessionId?`를 받고 팀 프로젝트의 세션이 아니면 `TARGET_NOT_FOUND` |
 | GET /model-catalog | — | 내장 provider·엔드포인트와 모델 목록, provider별 연결 방법(`oauth`·`apiKey`). 엔드포인트의 모델은 `limits`(contextWindow·maxOutput·reasoning·imageInput 각각 `{value, source}`; source는 `config`·`known`·`response`·`catalog`·`default`)를 가진다. 자격 증명·상태 없음 |
 | GET /model-config | — | `modelProfiles`, `modelProviders`, `modelContextWindows`, `usingDefaults`, `revision`(설정 파일 내용 해시) |
 | POST /team-assistant | `TeamAssistantRequest` | `{ reply, model }`. 한 번 보낼 때 모델에 팀 구성 질문이나 제안을 한 번 요청한다. 저장이나 실행은 하지 않는다. [허용된 응답과 멱등 규칙](features/team-assistant.md#계약)을 따른다. |
@@ -360,6 +360,8 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 ## 5. timeout·재연결·다중 탭
 
 브라우저 timeout은 서버 명령 실패와 같지 않다. 같은 commandId로 receipt를 조회/재전송한다. 새 ID로 취소/승인을 재시도하면 이중 의미가 생길 수 있으므로 client SDK가 처리한다.
+
+첨부가 있는 `answer_user`의 클라이언트 복구 기록은 `runId`, `commandId`, 명령 ID를 뺀 요청의 SHA-256만 저장한다. 새로 고친 뒤에는 receipt를 읽는다. 같은 내용을 다시 제출해서 digest가 일치하면 기존 명령 ID를 쓴다. 답변 본문과 파일은 전송과 현재 화면의 명시적 재시도에만 쓴다.
 
 workspace의 활성 Run은 하나지만 탭은 여러 개일 수 있다. 탭별 controlRevision 갱신과 conflict UI가 필요하다. SSE가 끊겼다고 Run을 자동 취소하지 않는다. 승인 대기 상태를 유지한다.
 

@@ -977,7 +977,6 @@ function UserQuestionPrompt({
           if (readInFlight.current) return;
           // A question step's submit (Next, or Enter in a text answer) only moves on.
           if (stepped && !reviewing) goTo(step + 1);
-          else void submit();
         }}
         // Each question's form is its own landmark, told apart by its first question, and by its
         // run where several runs' requests stand together.
@@ -1038,8 +1037,9 @@ function UserQuestionPrompt({
               </Button>
             ) : (
               <Button
-                type="submit"
+                type="button"
                 disabled={busy || reading || (!unconfirmed && !validUserAnswers(request, answers))}
+                onClick={() => void submit()}
               >
                 {t(unconfirmed ? 'answerCheckReceipt' : 'sendAnswer')}
               </Button>

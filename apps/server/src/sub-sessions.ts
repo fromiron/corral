@@ -5,6 +5,7 @@ import {
   type ComparisonOrigin,
   canonicalJson,
   type MeetingHandoffOrigin,
+  type ModelProfileSnapshot,
   type SubSessionRequest,
 } from '@corral/contracts';
 import { type CorralRepository, planSessionCreate, type RunProjection } from '@corral/core';
@@ -187,7 +188,7 @@ export async function openComparison(
   files: WorkspaceService,
   parentId: string,
   request: CompareLaunchRequest,
-  validateModels: () => void,
+  prepareModels: () => Record<string, ModelProfileSnapshot>,
 ) {
   const requestHash = digest(canonicalJson({ parentId, ...request }));
   const read = () => {
@@ -218,7 +219,7 @@ export async function openComparison(
   const parent = readParent(db, parentId);
   if (parent.meeting_json)
     throw new WorkspaceError('CAPABILITY_DENIED', 'a meeting cannot launch a comparison');
-  validateModels();
+  const models = prepareModels();
   const source = await files.comparisonSource(parentId, parent.project_id);
   return db.transaction(() => {
     const recorded = read();
@@ -246,7 +247,7 @@ export async function openComparison(
         modelProfile,
         promptHash,
       });
-    return { sides, source, created: true };
+    return { sides, source, models, created: true };
   })();
 }
 

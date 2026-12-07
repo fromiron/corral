@@ -20,9 +20,12 @@ import {
   teamTemplate,
   waitForProjection,
 } from '@corral/core';
+import { SqliteCorralRepository } from '@corral/storage-sqlite';
 import { collaborationCorral, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
+import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 // docs/specs/features/sub-sessions.md over HTTP: opening from a Paddock, the start state, the
 // command's idempotency and the parent-merge read.
@@ -40,7 +43,10 @@ const git = (cwd: string, ...args: string[]) =>
   }).trim();
 const short = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 6);
 
-async function setup(agents: ConstructorParameters<typeof ScriptedAgentAdapter>[0] = { turns: 1 }) {
+async function setup(
+  agents: ConstructorParameters<typeof ScriptedAgentAdapter>[0] = { turns: 1 },
+  live = false,
+) {
   const root = mkdtempSync(join(tmpdir(), 'corral-sub-session-http-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', original]);
@@ -49,11 +55,14 @@ async function setup(agents: ConstructorParameters<typeof ScriptedAgentAdapter>[
   git(original, 'add', '.');
   git(original, 'commit', '-qm', 'first');
   const token = 'sub-sessions-http-fixture-0123456789abcdef';
+  const fake = live ? fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} }) : null;
+  if (fake) fake.live.agents = () => new ScriptedAgentAdapter(agents);
   const server = await startCorralServer({
     workspace: join(root, 'workspace'),
     worktreeRoot: join(root, 'copies'),
     bootstrapToken: token,
     agents: new ScriptedAgentAdapter(agents),
+    ...(fake ? { live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES } } : {}),
     port: 0,
   });
   cleanups.push(async () => {
@@ -216,6 +225,117 @@ it('branches from committed files without a parent Paddock and refuses both star
   }
   expect(s.server.coordinator.listRuns()).toEqual([]);
   expect(await s.workspaces.worktree(s.parent)).toBeNull();
+});
+
+it('refuses an unavailable comparison model before either session or setup is created', async () => {
+  const s = await setup(undefined, true);
+  const setupMarker = join(s.root, 'setup-ran');
+  await s.workspaces.configure('default', {
+    setupCommand: `touch '${setupMarker}'`,
+    setupRevision: 0,
+  });
+  const response = await s.post(`/sessions/${s.parent}/compare-launch`, {
+    commandId: 'compare_unavailable',
+    prompt: 'Use two connected models.',
+    modelProfiles: ['model-a', 'unknown-profile'],
+    mode: 'live',
+  });
+  expect(response.ok).toBe(false);
+  expect(await response.json()).toMatchObject({
+    error: { message: expect.stringContaining('unknown-profile') },
+  });
+  expect((await s.repository.listSessions('default')).map((row) => row.sessionId)).toEqual([
+    s.parent,
+  ]);
+  expect(existsSync(setupMarker)).toBe(false);
+  expect(s.server.coordinator.listRuns()).toEqual([]);
+});
+
+it('checks an outstanding comparison model against its sibling Run after both bindings change', async () => {
+  const s = await setup(undefined, true);
+  const prepare = vi.spyOn(WorkspaceService.prototype, 'prepareComparisonCopy');
+  prepare.mockRejectedValueOnce(new ToolRefusal('CAPABILITY_DENIED', 'setup can be retried'));
+  try {
+    const path = `/sessions/${s.parent}/compare-launch`;
+    const body = {
+      commandId: 'compare_model_rebound',
+      prompt: 'Use the two distinct models.',
+      modelProfiles: ['model-a', 'model-b'],
+      mode: 'live',
+    };
+    const first = (await (await s.post(path, body)).json()).sides;
+    expect(first).toHaveLength(2);
+    expect(first.filter((side: { runId: string | null }) => side.runId)).toHaveLength(1);
+    const configure = async (modelProfiles: typeof FAKE_PROFILES) => {
+      const url = `${s.server.url}/api/v1/model-config`;
+      const { revision } = await (await s.call(url)).json();
+      const updated = await s.call(url, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ revision, modelProfiles, modelProviders: [] }),
+      });
+      expect(updated.status).toBe(200);
+    };
+    const [firstProfile, secondProfile] = FAKE_PROFILES;
+    assert(firstProfile && secondProfile);
+    await configure([
+      { ...firstProfile, model: secondProfile.model },
+      { ...secondProfile, model: firstProfile.model },
+    ]);
+    prepare.mockClear();
+    const refused = (await (await s.post(path, body)).json()).sides;
+    for (const [index, side] of first.entries()) {
+      expect(refused[index]).toMatchObject(
+        side.runId ? { runId: side.runId } : { runId: null, error: { code: 'SCHEMA_INVALID' } },
+      );
+    }
+    expect(prepare).not.toHaveBeenCalled();
+    expect(s.server.coordinator.listRuns()).toHaveLength(1);
+    await configure(FAKE_PROFILES);
+    const retried = (await (await s.post(path, body)).json()).sides;
+    expect(retried.every((side: { runId: string | null }) => side.runId)).toBe(true);
+    expect(s.server.coordinator.listRuns()).toHaveLength(2);
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
+it('reports the started Run if its session entry fails and reconciles the same entry on retry', async () => {
+  const s = await setup();
+  const append = vi.spyOn(SqliteCorralRepository.prototype, 'addSessionEntry');
+  append.mockRejectedValueOnce(new Error('entry write unavailable'));
+  try {
+    const path = `/sessions/${s.parent}/compare-launch`;
+    const body = {
+      commandId: 'compare_entry_write',
+      prompt: 'Keep both Run IDs.',
+      modelProfiles: ['model-a', 'model-b'],
+      mode: 'mock',
+    };
+    const first = (await (await s.post(path, body)).json()).sides;
+    const failedEntry = first.find((side: { entryError?: unknown }) => side.entryError);
+    expect(failedEntry).toMatchObject({
+      runId: expect.stringMatching(/^run_/),
+      entryError: { code: 'STORAGE_UNAVAILABLE' },
+    });
+    expect((await s.repository.getSession(failedEntry.sessionId))?.entries).toEqual([]);
+    const second = (await (await s.post(path, body)).json()).sides;
+    const third = (await (await s.post(path, body)).json()).sides;
+    expect(second.map((side: { runId: string }) => side.runId)).toEqual(
+      first.map((side: { runId: string }) => side.runId),
+    );
+    expect(third).toEqual(second);
+    expect(s.server.coordinator.listRuns()).toHaveLength(2);
+    expect(
+      second.find((side: { sessionId: string }) => side.sessionId === failedEntry.sessionId)
+        ?.entryError,
+    ).toBeUndefined();
+    expect((await s.repository.getSession(failedEntry.sessionId))?.entries).toEqual([
+      expect.objectContaining({ runId: failedEntry.runId, text: body.prompt }),
+    ]);
+  } finally {
+    append.mockRestore();
+  }
 });
 
 it('starts from the parent HEAD and its uncommitted files, leaving the parent as it was', async () => {

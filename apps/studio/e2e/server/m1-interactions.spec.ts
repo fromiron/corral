@@ -146,6 +146,28 @@ test('linked delegation restores the parent and points to the one answer card wi
     },
   ]);
   await expect(question.getByRole('button', { name: 'Remove screenshot.png' })).toBeVisible();
+  const childRun = corral.server.coordinator.listRuns().find((run) => run.runId !== runId);
+  if (!childRun) throw new Error('fixture child run was not started');
+  const setPaused = (type: 'pause' | 'resume') =>
+    api(page, `/runs/${childRun.runId}/commands`, 'POST', {
+      schemaVersion: '0.1',
+      runId: childRun.runId,
+      commandId: `child_${type}`,
+      type,
+      payload: { scope: 'run' },
+    });
+  await setPaused('pause');
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(childRun.runId).projection.status)
+    .toBe('paused');
+  expect(await api(page, '/runs')).toContainEqual(
+    expect.objectContaining({
+      runId: childRun.runId,
+      status: 'paused',
+      hasPendingInteractions: true,
+    }),
+  );
+  await expect(question.getByRole('button', { name: 'Send answer' })).toBeEnabled();
   await page.goBack();
   await expect(requestBox(page)).toHaveValue('Parent still has a draft');
   await expect(row.locator('[data-delegation-focus]')).toBeFocused();
@@ -154,10 +176,10 @@ test('linked delegation restores the parent and points to the one answer card wi
   await expect(question).toHaveCount(1);
   await expect(question.getByRole('button', { name: 'Remove evidence.txt' })).toBeVisible();
   await expect(question.getByRole('button', { name: 'Remove screenshot.png' })).toBeVisible();
-  const childRun = corral.server.coordinator.listRuns().find((run) => run.runId !== runId);
-  if (!childRun) throw new Error('fixture child run was not started');
   await expect(page.locator(`[data-run-response="${childRun.runId}"]`)).toBeFocused();
   await question.getByRole('button', { name: 'Send answer' }).click();
+  await expect(question).toHaveCount(0);
+  await setPaused('resume');
   await expect(page.getByTestId('chat-result')).toContainText('I received the evidence.');
   expect(delivered).toBe(true);
   const archive = JSON.stringify(await api(page, `/runs/${childRun.runId}/export`));
@@ -193,6 +215,54 @@ test('the composer starts the same draft on two models and opens the existing co
         ?.modelProfile,
   );
   expect(new Set(models)).toEqual(new Set(['model-a', 'model-b']));
+});
+
+test('reloading after a lost compare response recovers both original starts', async ({
+  page,
+  corral,
+}) => {
+  corral.fake?.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage('Compared.')));
+  await corral.open('/');
+  await newConversation(page);
+  const prompt = 'Keep the comparison originally started for this draft.';
+  await requestBox(page).fill(prompt);
+  const requests: string[] = [];
+  await page.route('**/compare-launch', async (route) => {
+    requests.push(route.request().postDataJSON().commandId);
+    if (requests.length === 1) {
+      const started = await route.fetch();
+      expect(started.status()).toBe(201);
+      await route.abort();
+    } else {
+      await route.continue();
+    }
+  });
+  const launch = async () => {
+    await page.getByRole('button', { name: 'Compare two models' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Compare two models' });
+    await dialog.getByRole('button', { name: 'Start both runs' }).click();
+    return dialog;
+  };
+  const first = await launch();
+  await expect(first.getByRole('alert')).toContainText('Corral could not connect');
+  const original = corral.server.coordinator
+    .listRuns()
+    .map((run) => run.runId)
+    .sort();
+  expect(original).toHaveLength(2);
+  await page.reload();
+  await expect(requestBox(page)).toHaveValue(prompt);
+  const recovered = await launch();
+  await recovered.getByRole('link', { name: 'Open comparison' }).click();
+  expect(requests).toEqual([requests[0], requests[0]]);
+  expect(
+    corral.server.coordinator
+      .listRuns()
+      .map((run) => run.runId)
+      .sort(),
+  ).toEqual(original);
+  const params = new URL(page.url()).searchParams;
+  expect([params.get('a'), params.get('b')].sort()).toEqual(original);
 });
 
 test('attachments survive settings; the owned plan and question lead to one completed request', async ({

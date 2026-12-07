@@ -15,12 +15,13 @@ import {
 } from '@corral/contracts';
 import {
   applyEvent,
-  canonicalJson,
   canReadArtifactBody,
+  commandRecoveryRecord,
   emptyProjection,
   type RunProjection,
   type RuntimeSnapshot,
   type RuntimeTransport,
+  sameRecoveryCommand,
 } from '@corral/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { RunRecovery } from './recovery.ts';
@@ -451,22 +452,17 @@ export function createRunSession(
 
     const transmit = async (command: RunCommand, recover = false): Promise<Receipt> => {
       const { commandId, runId } = command;
-      const journal =
-        command.type === 'answer_user' &&
-        command.payload.answers.some((answer) => answer.attachments?.length)
-          ? undefined
-          : recovery;
       set({
         commandError: null,
         pendingCommandIds: [...get().pendingCommandIds, commandId],
         commandTypes: { ...get().commandTypes, [commandId]: command.type },
       });
       try {
-        journal?.pending(command);
+        recovery?.pending(commandRecoveryRecord(command));
         const receipt =
           (recover ? await transport.getReceipt(runId, commandId) : null) ??
           (await transport.sendCommand(command));
-        journal?.confirmed(runId, commandId);
+        recovery?.confirmed(runId, commandId);
         const unconfirmedCommands = { ...get().unconfirmedCommands };
         delete unconfirmedCommands[commandId];
         set({ unconfirmedCommands });
@@ -499,11 +495,12 @@ export function createRunSession(
       const unconfirmedCommands = { ...get().unconfirmedCommands };
       const commandTypes = { ...get().commandTypes };
       for (const command of saved) {
-        unconfirmedCommands[command.commandId] = {
-          command,
-          error: 'Previous response was not confirmed. Checking the host receipt.',
-        };
-        commandTypes[command.commandId] = command.type;
+        if ('type' in command)
+          unconfirmedCommands[command.commandId] = {
+            command,
+            error: 'Previous response was not confirmed. Checking the host receipt.',
+          };
+        commandTypes[command.commandId] = 'type' in command ? command.type : 'answer_user';
       }
       set({ unconfirmedCommands, commandTypes });
       for (const command of saved) {
@@ -667,12 +664,13 @@ export function createRunSession(
           commandId: '',
           runId,
         });
+        const identity = commandRecoveryRecord(candidate);
         const prior = [
           ...Object.values(get().unconfirmedCommands).map((entry) => entry.command),
           ...(recovery?.commands(runId) ?? []),
-        ].find((saved) => canonicalJson({ ...saved, commandId: '' }) === canonicalJson(candidate));
+        ].find((saved) => sameRecoveryCommand(commandRecoveryRecord(saved), identity));
         return prior
-          ? transmit(prior, true)
+          ? transmit({ ...candidate, commandId: prior.commandId }, true)
           : transmit({ ...candidate, commandId: newCommandId() });
       },
 

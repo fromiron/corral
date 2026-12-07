@@ -669,6 +669,7 @@ const cancelled = () => new Error('the auto request was cancelled before a run s
 export interface AutoStartContext<S extends AutoSignal = AutoSignal> {
   fileTools: boolean;
   signal?: S;
+  preparedModels?: Record<string, ModelProfileSnapshot>;
   /**
    * the stored session's completion criteria, read when the request was admitted. They stand in
    * for the team's or auto default; criteria the request carries itself (a meeting handoff's
@@ -877,7 +878,9 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
     }
     const refused = deps.precheck?.(request);
     if (refused) return { ...refused, autoRoute: null };
-    const prepared = deps.prepareModels?.(request);
+    const prepared = context.preparedModels
+      ? { ok: true as const, models: context.preparedModels }
+      : deps.prepareModels?.(request);
     if (prepared && !prepared.ok)
       return {
         runId: null,

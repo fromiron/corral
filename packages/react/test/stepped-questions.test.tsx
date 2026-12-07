@@ -332,6 +332,36 @@ it('a composing Enter neither advances nor sends; a plain Enter in a text answer
   expect(sendCommand).not.toHaveBeenCalled();
 });
 
+it('sends a single answer with a file only when the Send answer button is activated', async () => {
+  const { sendCommand } = setup({
+    key: 'one_file',
+    questions: [{ id: 'source', kind: 'text', prompt: 'Attach the source?' }],
+  });
+  const file = Object.assign(new File(['Evidence'], 'evidence.txt', { type: 'text/plain' }), {
+    arrayBuffer: async () => new TextEncoder().encode('Evidence').buffer,
+  });
+  fireEvent.drop(form(), { dataTransfer: { files: [file] } });
+  expect(await screen.findByRole('button', { name: 'Remove evidence.txt' })).toBeVisible();
+  await userEvent.type(screen.getByRole('textbox', { name: 'Your answer' }), 'Here{Enter}');
+  expect(sendCommand).not.toHaveBeenCalled();
+  send().focus();
+  await userEvent.keyboard('{Enter}');
+  expect(sendCommand).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      type: 'answer_user',
+      payload: expect.objectContaining({
+        answers: [
+          {
+            questionId: 'source',
+            text: 'Here',
+            attachments: [expect.objectContaining({ name: 'evidence.txt', text: 'Evidence' })],
+          },
+        ],
+      }),
+    }),
+  );
+});
+
 it('names who asks only where it tells something, and carries no execution id', () => {
   const { session } = setup();
   // A lone run's one role on its first attempt: its row already says whose question it is.

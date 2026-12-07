@@ -113,11 +113,16 @@ export function WorkTab({
   const liveSession = liveRunId ? runFor(liveRunId) : sessionFor(session.sessionId);
   const currentSearch = sessionRoute.useSearch();
   const linkedMessage = currentSearch.message;
-  const [departure] = useState(() => readDelegationReturn(session.sessionId));
-  const returning =
+  const [departure, setDeparture] = useState(() => readDelegationReturn(session.sessionId));
+  const [placedReturn, setPlacedReturn] = useState<string>();
+  const addressedReturn =
     currentSearch.delegationRun && currentSearch.delegationTask
       ? { runId: currentSearch.delegationRun, taskId: currentSearch.delegationTask }
-      : departure;
+      : undefined;
+  const returnKey = addressedReturn && `${addressedReturn.runId}/${addressedReturn.taskId}`;
+  const returning = linkedMessage
+    ? undefined
+    : ((returnKey === placedReturn ? undefined : addressedReturn) ?? departure);
   const origin = session.delegationOrigin;
   const parentId = session.parentSessionId;
   useEffect(() => {
@@ -232,7 +237,11 @@ export function WorkTab({
             }
             onMessagePlaced={
               returning
-                ? () => forgetDelegationReturn(session.sessionId, returning.runId, returning.taskId)
+                ? () => {
+                    forgetDelegationReturn(session.sessionId, returning.runId, returning.taskId);
+                    setDeparture(undefined);
+                    setPlacedReturn(returnKey);
+                  }
                 : undefined
             }
             landOn={landing ?? null}

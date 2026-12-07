@@ -1,5 +1,10 @@
 import { RunCommand, RunEvent } from '@corral/contracts';
-import { canonicalJson } from '@corral/core';
+import {
+  CommandReceiptReference,
+  type CommandRecoveryRecord,
+  commandRecoveryRecord,
+  sameRecoveryCommand,
+} from '@corral/core';
 
 export interface RecoveryStorage {
   getItem(key: string): string | null;
@@ -8,8 +13,8 @@ export interface RecoveryStorage {
 }
 
 export interface RunRecovery {
-  commands(runId: string): RunCommand[];
-  pending(command: RunCommand): void;
+  commands(runId: string): CommandRecoveryRecord[];
+  pending(command: CommandRecoveryRecord): void;
   confirmed(runId: string, commandId: string): void;
   events(runId: string): RunEvent[];
   committed(runId: string, events: RunEvent[]): void;
@@ -20,25 +25,7 @@ export function createRunRecovery(storage: RecoveryStorage, namespace: string): 
   if (!namespace) throw new Error('A recovery host namespace is required.');
   const key = (runId: string, kind: string) =>
     `corral:run-recovery:v1:${encodeURIComponent(namespace)}:${encodeURIComponent(runId)}:${kind}`;
-  const commands = (runId: string): RunCommand[] => {
-    try {
-      const raw = storage.getItem(key(runId, 'commands'));
-      if (!raw) return [];
-      if (raw.length > 2 * 1024 * 1024) throw new Error();
-      const values: unknown = JSON.parse(raw);
-      if (!Array.isArray(values) || values.length > 100) throw new Error();
-      const parsed = values.map((value) => RunCommand.parse(value));
-      if (
-        parsed.some((command) => command.runId !== runId) ||
-        new Set(parsed.map((command) => command.commandId)).size !== parsed.length
-      )
-        throw new Error();
-      return parsed;
-    } catch {
-      throw new Error('Command recovery storage is unavailable or invalid. No command was resent.');
-    }
-  };
-  const saveCommands = (runId: string, values: RunCommand[]) => {
+  const saveCommands = (runId: string, values: CommandRecoveryRecord[]) => {
     try {
       const raw = JSON.stringify(values);
       if (values.length > 100 || raw.length > 2 * 1024 * 1024) throw new Error();
@@ -49,14 +36,39 @@ export function createRunRecovery(storage: RecoveryStorage, namespace: string): 
       );
     }
   };
+  const commands = (runId: string): CommandRecoveryRecord[] => {
+    try {
+      const raw = storage.getItem(key(runId, 'commands'));
+      if (!raw) return [];
+      if (raw.length > 2 * 1024 * 1024) throw new Error();
+      const values: unknown = JSON.parse(raw);
+      if (!Array.isArray(values) || values.length > 100) throw new Error();
+      const parsed = values.map((value) =>
+        value && typeof value === 'object' && 'digest' in value
+          ? CommandReceiptReference.parse(value)
+          : RunCommand.parse(value),
+      );
+      if (
+        parsed.some((command) => command.runId !== runId) ||
+        new Set(parsed.map((command) => command.commandId)).size !== parsed.length
+      )
+        throw new Error();
+      const records = parsed.map(commandRecoveryRecord);
+      if (records.some((record, index) => record !== parsed[index])) saveCommands(runId, records);
+      return records;
+    } catch {
+      throw new Error('Command recovery storage is unavailable or invalid. No command was resent.');
+    }
+  };
   return {
     commands,
     pending(command) {
+      const record = commandRecoveryRecord(command);
       const saved = commands(command.runId);
       const prior = saved.find((entry) => entry.commandId === command.commandId);
-      if (prior && canonicalJson(prior) !== canonicalJson(command))
+      if (prior && !sameRecoveryCommand(prior, record))
         throw new Error('A recovery command ID already belongs to another request.');
-      if (!prior) saveCommands(command.runId, [...saved, command]);
+      if (!prior) saveCommands(command.runId, [...saved, record]);
     },
     confirmed(runId, commandId) {
       saveCommands(

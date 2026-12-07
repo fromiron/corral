@@ -12,8 +12,22 @@ const AnswerTextFiles = QuestionTextAttachment.safeExtend({ questionId: Identifi
   .array()
   .max(TEXT_ATTACHMENT_MAX_COUNT);
 
+export type AnswerAttachmentContent = TextContent | ImageContent;
+
+export function createAnswerAttachmentDelivery() {
+  const pending: AnswerAttachmentContent[] = [];
+  return {
+    record: (content: AnswerAttachmentContent[]) => pending.push(...structuredClone(content)),
+    take: () => pending.splice(0),
+  };
+}
+
 /** Authorized artifact reads carry pixels as image blocks, never base64 in prose. */
-export function corralToolResultContent(name: string, result: Record<string, unknown>) {
+export function corralToolResultContent(
+  name: string,
+  result: Record<string, unknown>,
+  recordAttachments?: (content: AnswerAttachmentContent[]) => void,
+) {
   const content: (TextContent | ImageContent)[] = [];
   if (
     name === 'ask_user' ||
@@ -41,6 +55,8 @@ export function corralToolResultContent(name: string, result: Record<string, unk
         mimeType: image.mime,
       })),
     );
+    if (name === 'ask_user' && result.status === 'answered' && content.length > 1)
+      recordAttachments?.(content.slice(1));
     return { content, details };
   }
   const advice = name === 'advise' ? adviceResultText(result) : null;

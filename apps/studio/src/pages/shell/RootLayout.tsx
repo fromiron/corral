@@ -112,9 +112,7 @@ function RootFrame() {
   const delegationLinks = useMemo(() => {
     const waiting = new Map(
       sidebar.runs.flatMap((run) =>
-        run.status === 'awaiting_user' && run.sessionId
-          ? [[run.sessionId, run.runId] as const]
-          : [],
+        run.hasPendingInteractions && run.sessionId ? [[run.sessionId, run.runId] as const] : [],
       ),
     );
     return sidebar.sessions.flatMap(({ sessionId, parentSessionId, title, delegationOrigin }) =>

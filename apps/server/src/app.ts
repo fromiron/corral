@@ -43,6 +43,7 @@ import {
   MeetingWithdrawDecisionRequest,
   MessageBranchPoint,
   MessageBranchRequest,
+  type ModelProfileSnapshot,
   OpenPullRequest,
   PermissionMode,
   type PullRequestDraft,
@@ -88,6 +89,7 @@ import {
   openRunArchive,
   type ProjectResult,
   parseWorkspaceConfig,
+  pendingInteractions,
   planRun,
   routeAdvisorOf,
   type SaveResult,
@@ -1782,7 +1784,22 @@ async function createCorralServer(
   });
 
   // ── runs ───────────────────────────────────────────────────────────────────
-  app.get('/api/v1/runs', async () => coordinator.listRuns());
+  app.get('/api/v1/runs', async () =>
+    coordinator.listRuns().map((run) => {
+      if (!run.sessionId || TERMINAL_RUN_STATUSES.has(run.status) || run.status === 'cancelling')
+        return run;
+      const projection = coordinator.findSnapshot(run.runId)?.projection;
+      if (!projection) return run;
+      const events = Object.values(projection.executions).some(
+        (execution) => execution.status === 'waiting_approval',
+      )
+        ? store.readEvents(run.runId, 0)
+        : [];
+      return pendingInteractions(events, projection).length
+        ? { ...run, hasPendingInteractions: true }
+        : run;
+    }),
+  );
   app.get('/api/v1/model-attempts', async (request, reply) => {
     const query = z
       .strictObject({
@@ -2282,6 +2299,7 @@ async function createCorralServer(
     body: AutoRunBody,
     signal: AbortSignal,
     controller: AbortController,
+    preparedModels?: Record<string, ModelProfileSnapshot>,
   ): Promise<
     | { ok: false; code: ErrorCode; message: string; owner?: CommandError['owner'] }
     | { ok: true; result: AutoResult; resend: boolean }
@@ -2335,6 +2353,7 @@ async function createCorralServer(
       {
         fileTools: false,
         signal,
+        ...(preparedModels ? { preparedModels } : {}),
         ...(sessionCriteria?.length ? { sessionCriteria } : {}),
         ...(sessionAdvisor ? { sessionAdvisor } : {}),
       },
@@ -3652,23 +3671,46 @@ async function createCorralServer(
     if (!body) return reply;
     const parentId = request.params.sessionId;
     try {
+      const sameModel = (a?: ModelProfileSnapshot, b?: ModelProfileSnapshot) =>
+        a?.modelId && a.modelId === b?.modelId && a.provider === b.provider;
+      const duplicateModel = 'choose two different connected models';
       const comparison = await openComparison(db, clock, files, parentId, body, () => {
         const selected = coordinator.prepareModels(body.modelProfiles, body.mode);
-        if (!selected.ok) return;
-        const first = selected.models[body.modelProfiles[0]];
-        const second = selected.models[body.modelProfiles[1]];
+        if (!selected.ok) throw new ToolRefusal(selected.error.code, selected.error.message);
         if (
-          first?.modelId &&
-          first.modelId === second?.modelId &&
-          first.provider === second.provider
+          sameModel(selected.models[body.modelProfiles[0]], selected.models[body.modelProfiles[1]])
         )
-          throw new WorkspaceError('SCHEMA_INVALID', 'choose two different connected models');
+          throw new WorkspaceError('SCHEMA_INVALID', duplicateModel);
+        return selected.models;
       });
+      const previous = comparison.sides.map(({ commandId }) => coordinator.startResult(commandId));
+      const outstanding = comparison.sides.filter(({ side }) => !previous[side]);
+      let prepared = comparison.models;
+      let modelError: CommandError | undefined;
+      if (!prepared && outstanding.length) {
+        const selected = coordinator.prepareModels(
+          outstanding.map(({ modelProfile }) => modelProfile),
+          body.mode,
+        );
+        if (!selected.ok) modelError = selected.error;
+        else {
+          prepared = selected.models;
+          const models = comparison.sides.map(({ side, modelProfile }) => {
+            const runId = previous[side]?.runId;
+            return runId
+              ? coordinator.getRunSnapshot(runId)?.models[modelProfile]
+              : selected.models[modelProfile];
+          });
+          if (sameModel(models[0], models[1]))
+            modelError = { code: 'SCHEMA_INVALID', message: duplicateModel };
+        }
+      }
       const permissionMode = body.permissionMode ?? 'ask';
       const start = async ({
         sessionId,
         modelProfile,
         commandId,
+        side: index,
       }: (typeof comparison.sides)[number]): Promise<CompareLaunchSide> => {
         const side = { sessionId, modelProfile };
         const refused = (error: CommandError): CompareLaunchSide => ({
@@ -3676,47 +3718,65 @@ async function createCorralServer(
           runId: null,
           error,
         });
-        try {
-          const current = await corrals.getSession(sessionId);
-          if (!current || current.archivedAt)
-            return refused({
-              code: 'TARGET_NOT_FOUND',
-              message: 'the comparison session is unavailable',
-            });
-          if (comparison.source && !coordinator.hasStartCommand(commandId))
-            await files.prepareComparisonCopy(
-              parentId,
-              sessionId,
-              current.title,
-              comparison.source,
-              compareShutdown.signal,
-            );
-          compareShutdown.signal.throwIfAborted();
-          const controller = new AbortController();
-          const started = await startAutoRun(
-            {
-              schemaVersion: SCHEMA_VERSION,
-              commandId,
-              sessionId,
-              brief: body.prompt,
-              mode: body.mode,
-              choice: { modelProfile },
-              permissionMode,
-              team: 'none',
-            },
-            controller.signal,
-            controller,
-          );
-          if (!started.ok) return refused({ code: started.code, message: started.message });
-          const { runId, receipt } = started.result;
-          if (!runId || receipt.error)
-            return refused(
-              receipt.error ?? {
-                code:
-                  receipt.status === 'cancelled' ? 'TARGET_TERMINAL' : 'REQUEST_OUTCOME_UNKNOWN',
-                message: 'the comparison run did not start',
+        let result = previous[index];
+        if (!result) {
+          if (modelError) return refused(modelError);
+          try {
+            const current = await corrals.getSession(sessionId);
+            if (!current || current.archivedAt)
+              return refused({
+                code: 'TARGET_NOT_FOUND',
+                message: 'the comparison session is unavailable',
+              });
+            if (comparison.source && !coordinator.hasStartCommand(commandId))
+              await files.prepareComparisonCopy(
+                parentId,
+                sessionId,
+                current.title,
+                comparison.source,
+                compareShutdown.signal,
+              );
+            compareShutdown.signal.throwIfAborted();
+            const controller = new AbortController();
+            const started = await startAutoRun(
+              {
+                schemaVersion: SCHEMA_VERSION,
+                commandId,
+                sessionId,
+                brief: body.prompt,
+                mode: body.mode,
+                choice: { modelProfile },
+                permissionMode,
+                team: 'none',
               },
+              controller.signal,
+              controller,
+              prepared,
             );
+            if (!started.ok) return refused({ code: started.code, message: started.message });
+            result = started.result;
+          } catch (error) {
+            result = coordinator.startResult(commandId);
+            if (!result)
+              return refused(
+                error instanceof WorkspaceError || error instanceof ToolRefusal
+                  ? { code: error.code, message: error.message }
+                  : {
+                      code: 'STORAGE_UNAVAILABLE',
+                      message: 'the comparison start could not be confirmed',
+                    },
+              );
+          }
+        }
+        const { runId, receipt } = result;
+        if (!runId)
+          return refused(
+            receipt.error ?? {
+              code: receipt.status === 'cancelled' ? 'TARGET_TERMINAL' : 'REQUEST_OUTCOME_UNKNOWN',
+              message: 'the comparison run did not start',
+            },
+          );
+        try {
           const saved = await corrals.addSessionEntry(sessionId, {
             intent: 'next',
             state: 'started',
@@ -3727,13 +3787,15 @@ async function createCorralServer(
           });
           if (!saved.ok) throw new Error('the comparison request could not be recorded');
           return { ...side, runId };
-        } catch (error) {
-          if (error instanceof WorkspaceError || error instanceof ToolRefusal)
-            return refused({ code: error.code, message: error.message });
-          return refused({
-            code: 'STORAGE_UNAVAILABLE',
-            message: 'the comparison start could not be confirmed',
-          });
+        } catch {
+          return {
+            ...side,
+            runId,
+            entryError: {
+              code: 'STORAGE_UNAVAILABLE',
+              message: 'the comparison request could not be recorded',
+            },
+          };
         }
       };
       const sides = await Promise.all([start(comparison.sides[0]), start(comparison.sides[1])]);

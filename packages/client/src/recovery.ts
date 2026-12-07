@@ -1,9 +1,8 @@
-import type { RunCommand } from '@corral/contracts';
-import { canonicalJson } from '@corral/core';
+import { type CommandRecoveryRecord, canonicalJson } from '@corral/core';
 
 export interface CommandRecovery {
-  commands(runId: string): RunCommand[];
-  pending(command: RunCommand): void;
+  commands(runId: string): CommandRecoveryRecord[];
+  pending(command: CommandRecoveryRecord): void;
   confirmed(runId: string, commandId: string): void;
 }
 export interface StartRecovery {

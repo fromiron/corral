@@ -25,6 +25,7 @@ import {
   type FauxResponseStep,
   fauxAssistantMessage,
   fauxToolCall,
+  getCurrentSystemPrompt,
   getCurrentTools,
 } from '@earendil-works/pi-ai';
 import { SettingsManager, shouldCompact } from '@earendil-works/pi-coding-agent';
@@ -2096,6 +2097,154 @@ describe('SDK worker through the product adapter (H2)', () => {
     expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'cancelled' });
   });
 });
+
+it.each([
+  ['core', 'image', false],
+  ['core', 'text', true],
+  ['SDK', 'image', false],
+  ['SDK', 'text', true],
+] as const)(
+  '%s refuses a missing question attachment (%s, retry=%s)',
+  async (worker, kind, retry) => {
+    const data = 'aW1hZ2U=';
+    const text = 'private question source';
+    const removeAt = retry ? 3 : 2;
+    const dispatched: number[] = [];
+    let payloadError: unknown;
+    const reply = fauxAssistantMessage('Finished.');
+    const responses: FauxResponseStep[] = [
+      fauxAssistantMessage(
+        [
+          fauxToolCall('ask_user', {
+            key: 'sources',
+            questions: [{ id: 'source', kind: 'text', prompt: 'Attach sources?' }],
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      ),
+      ...Array.from(
+        { length: removeAt - 1 },
+        (_, index): FauxResponseStep =>
+          async (context, options, _state, model) => {
+            const ordinal = index + 2;
+            const content = context.messages
+              .filter((message) => message.role === 'toolResult')
+              .flatMap((message) => message.content)
+              .map((part) =>
+                part.type === 'image'
+                  ? {
+                      type: 'image_url',
+                      image_url: { url: `data:${part.mimeType};base64,${part.data}` },
+                    }
+                  : { type: 'text', text: part.text },
+              );
+            expect(JSON.stringify(content)).toContain(data);
+            expect(JSON.stringify(content)).toContain(text);
+            const droppedType = kind === 'image' ? 'image_url' : 'text';
+            const removeHere = worker === 'core' && ordinal === removeAt;
+            const payload = {
+              ordinal,
+              system: getCurrentSystemPrompt(context.messages),
+              messages: [
+                {
+                  role: 'user',
+                  content: removeHere
+                    ? content.filter((part) => part.type !== droppedType)
+                    : content,
+                },
+              ],
+              ...(removeHere ? { metadata: { earlierContent: content } } : {}),
+            };
+            try {
+              await options?.onPayload?.(payload, model);
+            } catch (error) {
+              payloadError = error;
+              throw error;
+            }
+            dispatched.push(ordinal);
+            return ordinal === removeAt
+              ? reply
+              : fauxAssistantMessage('', {
+                  stopReason: 'error',
+                  errorMessage: 'HTTP 503: Service temporarily unavailable',
+                });
+          },
+      ),
+    ];
+    const executeTool: AgentHost['executeTool'] = async (toolCallId) => ({
+      ok: true,
+      toolCallId,
+      result: {
+        status: 'answered',
+        answers: [{ questionId: 'source' }],
+        images: [
+          {
+            kind: 'image_attachment',
+            imageId: 'image',
+            name: 'capture.png',
+            mime: 'image/png',
+            data,
+            bytes: 5,
+            width: 1,
+            height: 1,
+            sha256: hash,
+          },
+        ],
+        textAttachments: [
+          { ...createTextAttachment('notes.txt', 'text/plain', text), questionId: 'source' },
+        ],
+      },
+    });
+    const extension = `export default pi => {
+    pi.on('before_provider_request', ({payload}) => {
+      if (payload.ordinal !== ${removeAt}) return payload;
+      payload.metadata = { earlierContent: payload.messages[0].content };
+      payload.messages[0].content = payload.messages[0].content.filter(part =>
+        part.type !== ${JSON.stringify(kind === 'image' ? 'image_url' : 'text')});
+      return payload;
+    });
+  };`;
+    const run = runtime(responses, extension, {
+      executeTool,
+      recordProviderPayload: async () => {},
+    });
+    const start = run.input;
+    start.role.allowedCollaborationTools = ['ask_user'];
+    start.model.imageInput = true;
+    let adapter = run.adapter;
+    if (worker === 'core') {
+      delete start.harness;
+      delete start.role.harness;
+      const faux = createFauxCore({});
+      faux.setResponses(responses);
+      adapter = new PiAgentAdapter({
+        spawn: () => {
+          const pair = memoryChannelPair();
+          runWorker(pair.worker, {
+            streamFn: faux.streamSimple,
+            resolveModel: () => faux.getModel(),
+          });
+          return pair.host;
+        },
+        credentials: async () => ACCESS_TOKEN,
+      });
+    } else {
+      if (!start.harness) throw new Error('test harness is missing');
+      start.harness.allowedTools.push('ask_user');
+    }
+    const handle = await adapter.start(start, run.host);
+    const outcome = await handle.waitForSettlement();
+    expect(outcome.outcome).toBe('failed');
+    expect(payloadError).toEqual(
+      new Error(
+        kind === 'image'
+          ? 'required image missing from provider image fields'
+          : 'required question file missing from provider message content',
+      ),
+    );
+    expect(dispatched).toEqual(retry ? [2] : []);
+  },
+);
 
 it('a steer absorbed by reprepare does not trigger an extra SDK turn', async () => {
   const entered = new Gate(),

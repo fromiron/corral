@@ -92,8 +92,8 @@ export interface ComparisonOrigin {
 }
 
 export type CompareLaunchSide = { sessionId: string; modelProfile: string } & (
-  | { runId: string; error?: never }
-  | { runId: null; error: CommandError }
+  | { runId: string; error?: never; entryError?: CommandError }
+  | { runId: null; error: CommandError; entryError?: never }
 );
 export interface CompareLaunchResult {
   sides: [CompareLaunchSide, CompareLaunchSide];

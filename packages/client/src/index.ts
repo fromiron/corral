@@ -89,7 +89,7 @@ import type {
   UserTaskView,
   WorkspaceTarget,
 } from '@corral/contracts';
-import { canonicalJson } from '@corral/core';
+import { commandRecoveryRecord, sameRecoveryCommand } from '@corral/core';
 import type { CommandRecovery, StartRecovery } from './recovery.ts';
 
 export type {
@@ -660,15 +660,12 @@ export class HttpSseTransport implements RuntimeTransport {
 
   async sendCommand(command: RunCommand): Promise<Receipt> {
     if (this.recovery) {
+      const record = commandRecoveryRecord(command);
       const prior = this.recovery.commands
         .commands(command.runId)
-        .find(
-          (candidate) =>
-            canonicalJson({ ...candidate, commandId: '' }) ===
-            canonicalJson({ ...command, commandId: '' }),
-        );
-      if (prior) command = prior;
-      this.recovery.commands.pending(command);
+        .find((candidate) => sameRecoveryCommand(commandRecoveryRecord(candidate), record));
+      if (prior) command = { ...command, commandId: prior.commandId };
+      this.recovery.commands.pending({ ...record, commandId: command.commandId });
       const receipt = await this.getReceipt(command.runId, command.commandId);
       if (receipt) {
         this.recovery.commands.confirmed(command.runId, command.commandId);

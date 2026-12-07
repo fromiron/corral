@@ -45,6 +45,7 @@ import {
 } from './reasoning.ts';
 import { providerRequestFence } from './request-fence.ts';
 import {
+  assertAnswerAttachmentPayload,
   assertImagePayload,
   assertProtectedPayload,
   checkpointContext,
@@ -52,10 +53,15 @@ import {
   requestRecord,
   resumedMessages,
   withProtectedContext,
+  withRequiredAnswerAttachments,
   withRequiredImages,
 } from './request-record.ts';
 import { managedRetryStream, streamedText } from './request-retry.ts';
-import { corralToolResultContent } from './tool-result-content.ts';
+import {
+  type AnswerAttachmentContent,
+  corralToolResultContent,
+  createAnswerAttachmentDelivery,
+} from './tool-result-content.ts';
 import { normalizeUsage } from './usage.ts';
 import {
   adviseArguments,
@@ -279,6 +285,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     const authorized = new Map<string, string>();
     let logicalRequests = 0;
     let logicalRequestId = '';
+    const answerAttachments = createAnswerAttachmentDelivery();
+    let requiredAnswers: AnswerAttachmentContent[] = [];
 
     const intentTools = new Set<string>();
     const intents = (model?.contextWindow ?? 0) >= INTENT_MIN_WINDOW;
@@ -305,7 +313,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           (name === 'reply' && replyCompletesAssignment(start.assignment, reply.result ?? {}))
         )
           completionAccepted = true;
-        return corralToolResultContent(name, reply.result ?? {});
+        return corralToolResultContent(name, reply.result ?? {}, answerAttachments.record);
       },
     }));
 
@@ -346,8 +354,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       }
     };
     const prepareFixed = async (context: AgentContext, retryIndex: number) => {
-      if (!retryIndex) logicalRequestId = `request_${++logicalRequests}`;
-      let preparedContext = context;
+      if (!retryIndex) {
+        logicalRequestId = `request_${++logicalRequests}`;
+        requiredAnswers = answerAttachments.take();
+      }
+      let preparedContext = withRequiredAnswerAttachments(context, requiredAnswers);
       const prepare = async () => {
         unrecorded = true;
         const state = await call({ type: 'get_protected_context' });
@@ -484,7 +495,10 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               });
               return { type: 'reprepare' as const, directives: [] };
             }
-            let restored = withRequiredImages(compacted.context, start.images);
+            let restored = withRequiredAnswerAttachments(
+              withRequiredImages(compacted.context, start.images),
+              requiredAnswers,
+            );
             if (state.value) restored = withProtectedContext(restored, state.value).context;
             if (meter.measure(restored, model).tokens >= hardLimit)
               throw new Error('compacted context still exceeds model capacity');
@@ -612,10 +626,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       m: Model<string>,
       context: Context,
       options?: SimpleStreamOptions,
-      requireImages = true,
+      checkUserSources = true,
     ): ReturnType<StreamFn> {
       const measured = inspectContext(context);
-      if (requireImages) lastPrepared = context;
+      const answers = checkUserSources ? requiredAnswers : [];
+      if (checkUserSources) lastPrepared = context;
       const fence = providerRequestFence(m, undefined, options?.signal);
       const chosen = reasoningRequest(m, options, active?.reasoning);
       const outputCap = active ? requestOutputCap(chosen.model, active.maxOutputTokens) : undefined;
@@ -629,9 +644,16 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         ...(outputCap ? { maxTokens: outputCap } : {}),
         onPayload: async (payload, payloadModel) => {
           const actual = (await options?.onPayload?.(payload, payloadModel)) ?? payload;
-          const serialized = canonicalJson(JSON.parse(JSON.stringify(actual)));
+          const json = JSON.parse(JSON.stringify(actual)) as unknown;
+          const serialized = canonicalJson(json);
           assertProtectedPayload(actual, protectedSections, serialized);
-          if (requireImages) assertImagePayload(actual, start.images);
+          if (checkUserSources) {
+            assertImagePayload(actual, start.images);
+            assertAnswerAttachmentPayload(
+              m.api === 'bedrock-converse-stream' ? actual : json,
+              answers,
+            );
+          }
           const wire = verifyReasoningWire(
             m,
             actual,
