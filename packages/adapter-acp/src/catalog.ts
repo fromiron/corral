@@ -296,7 +296,15 @@ export async function discoverAcpCatalog(
     };
   };
   const result = await discover().catch(() => failed('handshake_failed'));
-  if ((await peer.close().catch((): TerminationMode => 'unconfirmed')) === 'unconfirmed')
-    result.warnings.push({ code: 'teardown_unconfirmed', modelId: null });
-  return result;
+  const teardown = await peer.close().catch((): TerminationMode => 'unconfirmed');
+  const postCloseError = peer.protocolError?.();
+  const finalResult = postCloseError
+    ? failed(
+        transportFailure(postCloseError),
+        result.warnings.filter((warning) => warning.code === 'restore_failed'),
+      )
+    : result;
+  if (teardown === 'unconfirmed')
+    finalResult.warnings.push({ code: 'teardown_unconfirmed', modelId: null });
+  return finalResult;
 }
