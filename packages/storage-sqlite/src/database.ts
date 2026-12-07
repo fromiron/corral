@@ -937,6 +937,19 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       guide_json TEXT NOT NULL CHECK(json_valid(guide_json))
     ) STRICT;`,
   },
+  {
+    name: '0061_pull_request_wake_events',
+    sql: `CREATE TABLE IF NOT EXISTS pull_request_wake_events (
+      event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL, number INTEGER NOT NULL, at TEXT NOT NULL,
+      outcome TEXT NOT NULL, reason TEXT NOT NULL, head_sha TEXT NOT NULL, next_head_sha TEXT,
+      changes_json TEXT NOT NULL CHECK (json_valid(changes_json)),
+      checks_json TEXT NOT NULL CHECK (json_valid(checks_json)),
+      entry_id TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS pull_request_wake_events_by_session
+      ON pull_request_wake_events (session_id, event_id);`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

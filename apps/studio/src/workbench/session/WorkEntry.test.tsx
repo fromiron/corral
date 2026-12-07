@@ -1,0 +1,329 @@
+// @vitest-environment jsdom
+import { ApiError } from '@corral/client';
+import type { PullRequestView } from '@corral/contracts';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { WORKSPACE_CHANGED } from '../workspaceEvents.ts';
+import { useWorkView, WorkEntry } from './WorkEntry.tsx';
+
+Element.prototype.getAnimations ??= () => [];
+const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
+vi.mock('use-intl', () => {
+  const say = (namespace: string) => (key: string, values?: Record<string, unknown>) =>
+    values ? `${namespace}.${key}(${Object.values(values).join(',')})` : `${namespace}.${key}`;
+  return {
+    useTranslations: (namespace: string) =>
+      Object.assign(say(namespace), {
+        rich: (key: string, values: Record<string, unknown>) =>
+          say(namespace)(
+            key,
+            Object.fromEntries(
+              Object.entries(values).filter(([, value]) => typeof value !== 'function'),
+            ),
+          ),
+      }),
+    useFormatter: () => ({ dateTime: (date: Date) => date.toISOString() }),
+  };
+});
+vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children, search }: { children?: React.ReactNode; search?: unknown }) => (
+    <a href="/" data-search={JSON.stringify(search)}>
+      {children}
+    </a>
+  ),
+}));
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  vi.unstubAllGlobals();
+});
+const settle = async () => {
+  for (let i = 0; i < 4; i++) await act(async () => {});
+};
+
+const PR_HEAD = 'c'.repeat(40);
+const seen = { head: PR_HEAD, observedAt: '2026-12-07T09:30:00.000Z', wakes: [] };
+const open: PullRequestView = {
+  kind: 'open',
+  branch: 'corral/fix-abc123',
+  base: 'main',
+  push: false,
+  pr: {
+    number: 12,
+    url: 'https://github.com/acme/widgets/pull/12',
+    title: 'Fix the login check',
+    state: 'open',
+    isDraft: false,
+    checks: { passed: 3, failed: 0, pending: 0 },
+    review: null,
+    conflicting: false,
+    headSha: PR_HEAD,
+  },
+  ...seen,
+};
+
+function Harness() {
+  const view = useWorkView('s1', true, '');
+  return view ? <WorkEntry sessionId="s1" view={view} /> : null;
+}
+
+async function render(view: PullRequestView, extra: Record<string, unknown> = {}) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const pullRequestPassive = vi.fn(async (_sessionId: string): Promise<PullRequestView> => view);
+  const pullRequest = vi.fn(async (_sessionId: string, _remote: boolean) => view);
+  fixture.services = { workspaces: { pullRequestPassive, pullRequest, ...extra } };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () => root.render(<Harness />));
+  await settle();
+  const chip = () => container.querySelector<HTMLButtonElement>('[data-work-entry]');
+  const button = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (node) => node.textContent === label,
+    );
+  const reveal = async () => {
+    await act(async () => chip()?.click());
+    await settle();
+  };
+  return { container, chip, button, reveal, pullRequestPassive, pullRequest };
+}
+
+it('reads the PR without acknowledging it and shows the branch and PR number', async () => {
+  const f = await render(open);
+  expect(f.pullRequestPassive.mock.calls).toEqual([['s1']]);
+  expect(f.pullRequest).not.toHaveBeenCalled();
+  expect(f.chip()?.textContent).toContain('corral/fix-abc123');
+  expect(f.chip()?.querySelector('[data-branch-tail]')?.textContent).toBe('-abc123');
+  expect(f.chip()?.textContent).toContain('#12');
+  expect(f.chip()?.hasAttribute('data-stale')).toBe(false);
+  await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
+  await settle();
+  expect(f.pullRequestPassive).toHaveBeenCalledTimes(2);
+  expect(f.pullRequest).not.toHaveBeenCalled();
+});
+
+it('marks the chip and its popover stale when the copy moved past the PR head', async () => {
+  const f = await render({ ...open, head: 'd'.repeat(40) });
+  expect(f.chip()?.hasAttribute('data-stale')).toBe(true);
+  expect(f.chip()?.textContent).toContain('Provenance.stale');
+  await f.reveal();
+  const stale = document.querySelector<HTMLElement>('[data-provenance="stale"]');
+  expect(stale?.textContent).toContain('Provenance.stale · ccccccc → ddddddd');
+  const link = document.querySelector<HTMLAnchorElement>(
+    'a[href="https://github.com/acme/widgets/pull/12"]',
+  );
+  expect(link?.textContent).toContain('Fix the login check');
+});
+
+const unopened: PullRequestView = {
+  kind: 'none',
+  branch: 'corral/fix-abc123',
+  base: 'main',
+  action: 'open',
+  previous: null,
+  ...seen,
+};
+const pullRequestDraft = () =>
+  vi.fn(async () => ({
+    title: 'Fix the login check',
+    body: '',
+    head: { branch: 'corral/fix-abc123', commit: 'a'.repeat(40) },
+    base: 'main',
+    source: 'commits',
+  }));
+
+const send = async (f: Awaited<ReturnType<typeof render>>) => {
+  await f.reveal();
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  await act(async () => f.button('PullRequests.dialog.open')?.click());
+  await settle();
+};
+const alert = () => document.querySelector('[role="alert"]')?.textContent;
+const closed = () =>
+  document
+    .querySelector('input[name="pull-request-title"]')
+    ?.closest('[role="dialog"]')
+    ?.hasAttribute('data-closed') ?? true;
+
+it('opens the Changes tab and the same PR dialog from its popover', async () => {
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft() });
+  expect(f.chip()?.textContent).not.toContain('#');
+  await f.reveal();
+  const changes = [...document.querySelectorAll<HTMLAnchorElement>('a[data-search]')].find(
+    (node) => node.textContent === 'PullRequests.work.openChanges',
+  );
+  expect(JSON.parse(changes?.dataset.search ?? '{}')).toEqual({ panel: 'changes' });
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  expect(document.querySelector<HTMLInputElement>('input[name="pull-request-title"]')?.value).toBe(
+    'Fix the login check',
+  );
+});
+
+it('reads the branch’s PR from GitHub once the PR is sent, so the watch starts', async () => {
+  const openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null }));
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockResolvedValue(open);
+  await f.reveal();
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  await act(async () => f.button('PullRequests.dialog.open')?.click());
+  await settle();
+  expect(openPullRequest).toHaveBeenCalledTimes(1);
+  expect(f.pullRequest.mock.calls).toEqual([['s1', true]]);
+  expect(closed()).toBe(true);
+});
+
+it('settles an unknown outcome by reading the branch, and lets the person send again when no PR is there', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw Object.assign(new Error('gh did not finish'), { code: 'REQUEST_OUTCOME_UNKNOWN' });
+  });
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  await f.reveal();
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  await act(async () => f.button('PullRequests.dialog.open')?.click());
+  await settle();
+  expect(f.pullRequest.mock.calls).toEqual([['s1', true]]);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'PullRequests.dialog.unconfirmed',
+  );
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+  f.pullRequest.mockResolvedValue(open);
+  await act(async () => f.button('PullRequests.dialog.open')?.click());
+  await settle();
+  expect(closed()).toBe(true);
+});
+
+it('settles a lost response by reading the branch, as it does an unknown outcome', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw new TypeError('Failed to fetch');
+  });
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockResolvedValue(open);
+  await send(f);
+  expect(f.pullRequest.mock.calls).toEqual([['s1', true]]);
+  expect(closed()).toBe(true);
+});
+
+it('settles a server answer that carries no rejection code by reading the branch', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw new ApiError(502, 'UNKNOWN', 'Bad Gateway');
+  });
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockResolvedValue(open);
+  await send(f);
+  expect(f.pullRequest.mock.calls).toEqual([['s1', true]]);
+  expect(closed()).toBe(true);
+});
+
+it('never says no PR is there when the check after an unknown outcome answers for another branch or none', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw Object.assign(new Error('gh did not finish'), { code: 'REQUEST_OUTCOME_UNKNOWN' });
+  });
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockResolvedValue({ ...unopened, branch: 'corral/other' } as PullRequestView);
+  await send(f);
+  expect(alert()).toBe('PullRequests.dialog.elsewhere(corral/fix-abc123)');
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  f.pullRequest.mockResolvedValue({ kind: 'hidden', reason: 'detached' });
+  await act(async () => f.button('PullRequests.dialog.readAgain')?.click());
+  await settle();
+  expect(alert()).toBe('PullRequests.dialog.elsewhere(corral/fix-abc123)');
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  f.pullRequest.mockResolvedValue(unopened);
+  await act(async () => f.button('PullRequests.dialog.readAgain')?.click());
+  await settle();
+  expect(alert()).toBe('PullRequests.dialog.unconfirmed');
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+  expect(openPullRequest).toHaveBeenCalledTimes(1);
+});
+
+it('stays open and offers another read when the PR opened but could not be read back', async () => {
+  const openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null }));
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockRejectedValue(new TypeError('Failed to fetch'));
+  await send(f);
+  expect(closed()).toBe(false);
+  expect(alert()).toBe('PullRequests.dialog.openedUnread');
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  f.pullRequest.mockResolvedValue({ kind: 'read_failed', branch: 'corral/fix-abc123' });
+  await act(async () => f.button('PullRequests.dialog.readAgain')?.click());
+  await settle();
+  expect(alert()).toBe('PullRequests.dialog.openedUnread');
+  f.pullRequest.mockResolvedValue(open);
+  await act(async () => f.button('PullRequests.dialog.readAgain')?.click());
+  await settle();
+  expect(f.pullRequest).toHaveBeenCalledTimes(3);
+  expect(openPullRequest).toHaveBeenCalledTimes(1);
+  expect(closed()).toBe(true);
+});
+
+it('says GitHub could not be read, never that no PR is there, when the check after an unknown outcome fails', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw Object.assign(new Error('gh did not finish'), { code: 'REQUEST_OUTCOME_UNKNOWN' });
+  });
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockResolvedValue({ kind: 'read_failed', branch: 'corral/fix-abc123' });
+  await send(f);
+  expect(alert()).toBe('PullRequests.dialog.unread');
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  f.pullRequest.mockResolvedValue(unopened);
+  await act(async () => f.button('PullRequests.dialog.readAgain')?.click());
+  await settle();
+  expect(alert()).toBe('PullRequests.dialog.unconfirmed');
+  expect(f.button('PullRequests.dialog.readAgain')).toBeUndefined();
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+  expect(openPullRequest).toHaveBeenCalledTimes(1);
+});
+
+it('offers a retry when the server could not read the copy’s branch at all', async () => {
+  const f = await render({ kind: 'read_failed' });
+  expect(f.chip()?.hasAttribute('data-unavailable')).toBe(true);
+  await f.reveal();
+  expect(document.body.textContent).toContain('PullRequests.readFailed');
+  f.pullRequestPassive.mockResolvedValue(open);
+  await act(async () => f.button('PullRequests.retry')?.click());
+  await settle();
+  expect(f.chip()?.textContent).toContain('#12');
+});
+
+it('says the PR could not be read instead of keeping the last branch and PR', async () => {
+  const f = await render(open);
+  expect(f.chip()?.textContent).toContain('#12');
+  f.pullRequestPassive.mockRejectedValue(new Error('offline'));
+  await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
+  await settle();
+  expect(f.chip()?.hasAttribute('data-unavailable')).toBe(true);
+  expect(f.chip()?.textContent).not.toContain('corral/fix-abc123');
+  expect(f.chip()?.textContent).not.toContain('#12');
+  await f.reveal();
+  expect(document.body.textContent).toContain('PullRequests.readFailed');
+  expect(document.querySelector('a[href="https://github.com/acme/widgets/pull/12"]')).toBeNull();
+  f.pullRequestPassive.mockResolvedValue(open);
+  await act(async () => f.button('PullRequests.retry')?.click());
+  await settle();
+  expect(f.chip()?.textContent).toContain('#12');
+});
+
+it('has no chip without a copy on a branch, and the branch alone when GitHub is not read', async () => {
+  expect((await render({ kind: 'hidden', reason: 'detached' })).chip()).toBeNull();
+  const f = await render({ kind: 'gh_missing', branch: 'corral/fix-abc123' });
+  expect(f.chip()?.textContent).toBe('corral/fix-abc123');
+  await f.reveal();
+  expect(document.body.textContent).toContain('PullRequests.ghMissing');
+});

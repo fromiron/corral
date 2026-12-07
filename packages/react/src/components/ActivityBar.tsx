@@ -298,6 +298,7 @@ export function ActivityBar({
   // Open with a line that says nothing, the Reins controls stand on the line; the panel keeps no
   // row of its own for them, and folds out only for what else it has.
   const onLine = Boolean(open && controls && line && lineSaysNothing(line));
+  const partsOnly = Boolean(line && !line.glyph && !line.state && !line.text && line.parts);
   const panelShown = open && Boolean(roles.length || plan || context || (controls && !onLine));
   // The Reins control the focus was on as the controls changed place: their new place gives it
   // back, or the toggle takes it when they went with the panel or that control cannot take it.
@@ -425,10 +426,11 @@ export function ActivityBar({
                 onLine && 'hidden',
               )}
             >
-              {onLine ? null : <Mark glyph={line.glyph} tone={line.tone} />}
+              {onLine || partsOnly ? null : <Mark glyph={line.glyph} tone={line.tone} />}
               {/* The words crossfade when they change, and swap at once with reduced motion;
                   the clock and counts tick in place. */}
               <span
+                hidden={partsOnly}
                 className={cn(
                   'relative flex min-w-0 items-center overflow-hidden transition-none',
                   // With decisions, the words take the room left, so it can be measured.

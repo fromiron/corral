@@ -37,6 +37,8 @@ const git = (cwd: string, ...args: string[]) =>
 
 type Call = { args: string[]; body?: string };
 
+const OBSERVED_AT = '2026-12-07T09:30:00.000Z';
+
 /** A repository whose origin is GitHub, a session copy on its own branch, and a fake gh. */
 function fixture(
   options: {
@@ -45,6 +47,9 @@ function fixture(
     sessionId?: string;
     observe?: PullRequestDeps['observe'];
     evidence?: PullRequestDeps['evidence'];
+    wakeLog?: PullRequestDeps['wakeLog'];
+    parentOf?: PullRequestDeps['parentOf'];
+    left?: PullRequestDeps['left'];
   } = {},
 ) {
   const root = temp();
@@ -66,7 +71,7 @@ function fixture(
   };
   const calls: Call[] = [];
   let prs: Record<string, unknown>[] = [];
-  let gh: (args: string[]) => GhResult = (args) => {
+  let gh: (args: string[]) => GhResult | Promise<GhResult> = (args) => {
     if (args[0] === 'pr' && args[1] === 'list') {
       const state = args[args.indexOf('--state') + 1];
       const listed = state === 'open' ? prs.filter((pr) => pr.state === 'OPEN') : prs;
@@ -100,11 +105,15 @@ function fixture(
       _context: { signal: AbortSignal; operationId: string; sessionId: string },
     ) => null as { title: string; body: string } | null,
   );
-  const service = new PullRequestService({
+  const deps: PullRequestDeps = {
     copyOf: (sessionId) =>
       sessionId === (options.sessionId ?? 's1') ? { worktree: copy, root } : null,
     ...(options.observe ? { observe: options.observe } : {}),
     ...(options.evidence ? { evidence: options.evidence } : {}),
+    ...(options.wakeLog ? { wakeLog: options.wakeLog } : {}),
+    ...(options.parentOf ? { parentOf: options.parentOf } : {}),
+    ...(options.left ? { left: options.left } : {}),
+    now: () => OBSERVED_AT,
     gh: async (args) => {
       const bodyFile = args.includes('--body-file') ? args[args.indexOf('--body-file') + 1] : null;
       calls.push({ args, ...(bodyFile ? { body: readFileSync(bodyFile, 'utf8') } : {}) });
@@ -112,13 +121,19 @@ function fixture(
     },
     draft: drafter,
     dataDir,
-  });
+  };
+  let service = new PullRequestService(deps);
   return {
     root,
     copy,
     commit,
     calls,
-    service,
+    get service() {
+      return service;
+    },
+    restart: () => {
+      service = new PullRequestService(deps);
+    },
     drafter,
     dataDir,
     setPrs: (value: Record<string, unknown>[]) => {
@@ -129,6 +144,8 @@ function fixture(
     },
   };
 }
+
+const BRANCH = 'corral/login-fix-abc123';
 
 const pr = (state: 'OPEN' | 'MERGED' | 'CLOSED', number: number, extra = {}) => ({
   number,
@@ -234,19 +251,59 @@ describe('the PR row', () => {
 
   it('has no row when nothing is ahead and no PR was ever opened', async () => {
     const f = fixture();
-    expect(await f.service.view('s1', true)).toEqual({ kind: 'hidden', reason: 'nothing_to_open' });
+    expect(await f.service.view('s1', true)).toEqual({
+      kind: 'hidden',
+      reason: 'nothing_to_open',
+      branch: BRANCH,
+    });
   });
 
   it('names a missing or signed-out gh only when there is something to open', async () => {
     const f = fixture();
     f.setGh(() => ({ code: 'missing', stdout: '' }));
-    expect(await f.service.view('s1', true)).toEqual({ kind: 'hidden', reason: 'nothing_to_open' });
+    expect(await f.service.view('s1', true)).toEqual({
+      kind: 'hidden',
+      reason: 'nothing_to_open',
+      branch: BRANCH,
+    });
     f.commit('b.txt', 'one');
-    expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_missing' });
+    expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_missing', branch: BRANCH });
     f.setGh(() => ({ code: 4, stdout: '' }));
-    expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_signed_out' });
+    expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_signed_out', branch: BRANCH });
     f.setGh(() => ({ code: 1, stdout: '' }));
-    expect(await f.service.view('s1', true)).toEqual({ kind: 'read_failed' });
+    expect(await f.service.view('s1', true)).toEqual({ kind: 'read_failed', branch: BRANCH });
+  });
+
+  it('says which commit GitHub has as the head, when it read it, and the copy’s own HEAD', async () => {
+    const f = fixture({
+      wakeLog: (sessionId, number) =>
+        sessionId === 's1' && number === 12
+          ? [
+              {
+                at: OBSERVED_AT,
+                number: 12,
+                outcome: 'woke',
+                reason: 'new_change',
+                headSha: 'a'.repeat(40),
+                nextHeadSha: null,
+                changes: ['checks_failed'],
+                checks: ['test'],
+              },
+            ]
+          : [],
+    });
+    const pushed = f.commit('b.txt', 'one');
+    f.setPrs([pr('OPEN', 12, { headRefOid: pushed })]);
+    expect(await f.service.view('s1', true)).toMatchObject({
+      kind: 'open',
+      head: pushed,
+      observedAt: OBSERVED_AT,
+      pr: { number: 12, headSha: pushed },
+      wakes: [{ outcome: 'woke', checks: ['test'] }],
+    });
+    const local = f.commit('c.txt', 'two');
+    const stale = await f.service.view('s1', false, 'passive');
+    expect(stale).toMatchObject({ kind: 'open', head: local, pr: { headSha: pushed } });
   });
 
   it.each(['list', 'create'])(
@@ -257,7 +314,7 @@ describe('the PR row', () => {
       const auth = { code: 1, stdout: '', stderr: 'HTTP 401: Requires authentication' };
       f.setGh((args) => (args[1] === command ? auth : { code: 0, stdout: '[]' }));
       if (command === 'list') {
-        expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_signed_out' });
+        expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_signed_out', branch: BRANCH });
         return;
       }
       expect(
@@ -274,7 +331,7 @@ describe('the PR row', () => {
   it('hides the row for a non-GitHub remote, a detached copy, the default branch or no Paddock', async () => {
     expect(
       await fixture({ remote: 'https://gitlab.com/acme/widgets.git' }).service.view('s1', true),
-    ).toEqual({ kind: 'hidden', reason: 'not_github' });
+    ).toEqual({ kind: 'hidden', reason: 'not_github', branch: BRANCH });
     const detached = fixture();
     git(detached.copy, 'checkout', '-q', '--detach');
     expect(await detached.service.view('s1', true)).toEqual({ kind: 'hidden', reason: 'detached' });
@@ -285,6 +342,7 @@ describe('the PR row', () => {
     expect(await onMain.service.view('s1', true)).toEqual({
       kind: 'hidden',
       reason: 'default_branch',
+      branch: 'main',
     });
     expect(await onMain.service.view('nobody', true)).toEqual({
       kind: 'hidden',
@@ -324,9 +382,49 @@ describe('the PR row', () => {
   it('without origin/HEAD and without gh, names gh only for unpushed commits', async () => {
     const f = fixture({ originHead: false });
     f.setGh(() => ({ code: 'missing', stdout: '' }));
-    expect(await f.service.view('s1', true)).toEqual({ kind: 'hidden', reason: 'nothing_to_open' });
+    expect(await f.service.view('s1', true)).toEqual({
+      kind: 'hidden',
+      reason: 'nothing_to_open',
+      branch: BRANCH,
+    });
     f.commit('b.txt', 'one');
-    expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_missing' });
+    expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_missing', branch: BRANCH });
+  });
+
+  it('reads passively without telling the watch, even when it has to ask GitHub', async () => {
+    const observe = vi.fn();
+    const f = fixture({ observe });
+    const pushed = f.commit('b.txt', 'one');
+    f.setPrs([pr('OPEN', 12, { headRefOid: pushed, comments: [{}] })]);
+    expect(await f.service.view('s1', false, 'passive')).toMatchObject({
+      kind: 'open',
+      pr: { number: 12 },
+    });
+    expect(f.calls.filter((call) => call.args[1] === 'list')).toHaveLength(1);
+    await f.service.view('s1', false, 'passive');
+    expect(f.calls.filter((call) => call.args[1] === 'list')).toHaveLength(1);
+    expect(observe).not.toHaveBeenCalled();
+    await f.service.view('s1', true);
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(observe.mock.calls[0]?.[3]).toBe('screen');
+  });
+
+  it('tells the watch which branch the copy is on before a screen or server read, never on a passive one', async () => {
+    const left = vi.fn();
+    const f = fixture({ left });
+    f.commit('b.txt', 'one');
+    await f.service.view('s1', true);
+    expect(left.mock.calls).toEqual([['s1', BRANCH]]);
+    git(f.copy, 'checkout', '-q', '--detach');
+    await f.service.view('s1', false, 'passive');
+    expect(left).toHaveBeenCalledTimes(1);
+    await f.service.view('s1', true, 'server');
+    expect(left.mock.calls.at(-1)).toEqual(['s1', null]);
+    git(f.root, 'checkout', '-q', '--detach');
+    git(f.copy, 'checkout', '-q', 'main');
+    await f.service.view('s1', false);
+    expect(left.mock.calls.at(-1)).toEqual(['s1', 'main']);
+    expect(left).toHaveBeenCalledTimes(3);
   });
 
   it('keeps the last GitHub read for local reads, and runs gh only when asked', async () => {
@@ -368,6 +466,60 @@ describe('the draft', () => {
       base: 'main',
       source: 'commits',
     });
+  });
+
+  it('names the commits a sub-session PR carries from its parent, counted from where it branched', async () => {
+    const parent = {
+      parentSessionId: 'parent',
+      parentTitle: 'Login rework',
+      forkCommit: '',
+      baseTree: '',
+    };
+    const f = fixture({ parentOf: async (id) => (id === 's1' ? parent : null) });
+    f.commit('p1.txt', 'Parent one');
+    parent.forkCommit = f.commit('p2.txt', 'Parent two');
+    parent.baseTree = 'e'.repeat(40);
+    f.commit('own.txt', 'Sub-session own');
+    expect(
+      await f.service.draft('s1', { signal: new AbortController().signal, operationId: 'op' }),
+    ).toMatchObject({
+      inheritedFromParent: {
+        commits: 2,
+        parentSessionId: 'parent',
+        parentTitle: 'Login rework',
+        forkCommit: parent.forkCommit,
+        baseTree: 'e'.repeat(40),
+      },
+    });
+    git(f.copy, 'reset', '-q', '--hard', 'HEAD~2');
+    expect(
+      await f.service.draft('s1', { signal: new AbortController().signal, operationId: 'op' }),
+    ).not.toHaveProperty('inheritedFromParent');
+  });
+
+  it('says the inherited commits cannot be counted without the remote base, never zero', async () => {
+    const parent = {
+      parentSessionId: 'parent',
+      parentTitle: 'Login rework',
+      forkCommit: '',
+      baseTree: 'e'.repeat(40),
+    };
+    const f = fixture({ parentOf: async () => parent });
+    parent.forkCommit = f.commit('p1.txt', 'Parent one');
+    f.commit('own.txt', 'Sub-session own');
+    git(f.root, 'update-ref', 'refs/heads/main', parent.forkCommit);
+    git(f.root, 'update-ref', '-d', 'refs/remotes/origin/main');
+    expect(
+      await f.service.draft('s1', { signal: new AbortController().signal, operationId: 'op' }),
+    ).toMatchObject({ inheritedFromParent: { commits: null, forkCommit: parent.forkCommit } });
+  });
+
+  it('says nothing of a parent for a session that has none', async () => {
+    const f = fixture({ parentOf: async () => null });
+    f.commit('b.txt', 'one');
+    expect(
+      await f.service.draft('s1', { signal: new AbortController().signal, operationId: 'op' }),
+    ).not.toHaveProperty('inheritedFromParent');
   });
 
   it("uses the model's text, first title line only, with local paths made relative", async () => {
@@ -567,6 +719,24 @@ describe('opening', () => {
     expect(await f.service.open('s1', request)).toMatchObject({ ok: true, pr: { number: 9 } });
   });
 
+  it('leaves the head commit unknown when GitHub answers with only the new PR’s address', async () => {
+    const f = fixture();
+    const head = f.commit('b.txt', 'one');
+    f.setGh((args) =>
+      args[1] === 'create'
+        ? { code: 0, stdout: 'https://github.com/acme/widgets/pull/31\n' }
+        : { code: 0, stdout: '[]' },
+    );
+    expect(
+      await f.service.open('s1', {
+        operationId: 'op_open_url',
+        title: 't',
+        body: '',
+        head: { branch: 'corral/login-fix-abc123', commit: head },
+      }),
+    ).toMatchObject({ ok: true, pr: { number: 31, headSha: null } });
+  });
+
   it('reports an unknown outcome when gh does not finish', async () => {
     const f = fixture();
     const head = f.commit('b.txt', 'one');
@@ -583,6 +753,49 @@ describe('opening', () => {
     ).toMatchObject({ ok: false, code: 'REQUEST_OUTCOME_UNKNOWN' });
     expect(existsSync(f.dataDir) && readdirSync(f.dataDir)).toEqual([]);
   });
+});
+
+// features/pull-requests.md 확인 필요: opening the conversation is not reading the PR.
+it('leaves the review and remarks item after a passive read, and clears it after a screen read', async () => {
+  const db = openDatabase(':memory:');
+  const repository = new SqliteCorralRepository(db, {
+    clock: new FakeClock(),
+    newCorralId: () => 'corral_x',
+  });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
+  if (!made.ok) throw new Error(made.message);
+  const sessionId = made.session.sessionId;
+  const watching: { current: PullRequestWatcher | null } = { current: null };
+  const f = fixture({
+    sessionId,
+    observe: (id, context, prs, source) => watching.current?.observe(id, context, prs, source),
+  });
+  const head = f.commit('b.txt', 'one');
+  const watcher = new PullRequestWatcher({
+    db,
+    now: () => OBSERVED_AT,
+    timers: { after: () => () => {}, turn: async () => {} },
+    getSession: (id) => repository.getSession(id),
+    addEntry: (id, entry) => repository.addSessionEntry(id, entry),
+    dismissEntry: async () => false,
+    read: async (id) => {
+      await f.service.view(id, true, 'server');
+    },
+    branch: (id) => f.service.branch(id),
+    queued: () => {},
+  });
+  watching.current = watcher;
+  f.setPrs([pr('OPEN', 12, { headRefOid: head })]);
+  await watcher.onRunEnded(sessionId);
+  f.setPrs([pr('OPEN', 12, { headRefOid: head, comments: [{}] })]);
+  await watcher.onRunEnded(sessionId);
+  const session = async () => [(await repository.getSession(sessionId))!];
+  expect(watcher.inboxItems(await session())).toMatchObject([{ detail: '#12 remarks' }]);
+  f.restart();
+  await f.service.view(sessionId, false, 'passive');
+  expect(watcher.inboxItems(await session())).toMatchObject([{ detail: '#12 remarks' }]);
+  await f.service.view(sessionId, true);
+  expect(watcher.inboxItems(await session())).toEqual([]);
 });
 
 // features/pull-requests.md 감시: the server's own read ends the watch of an archived session.
@@ -607,10 +820,11 @@ it('ends the watch of an archived session through a server read', async () => {
     timers: { after: () => () => {}, turn: async () => {} },
     getSession: (id) => repository.getSession(id),
     addEntry: (id, entry) => repository.addSessionEntry(id, entry),
-    dismissEntry: async () => {},
+    dismissEntry: async () => false,
     read: async (id) => {
       await f.service.view(id, true, 'server');
     },
+    branch: (id) => f.service.branch(id),
     queued: () => {},
   });
   watching.current = watcher;
@@ -629,4 +843,112 @@ it('ends the watch of an archived session through a server read', async () => {
   expect(archived.ok).toBe(true);
   await watcher.onRunEnded(sessionId);
   expect(endedAt()).not.toBeNull();
+});
+
+async function wired(options: { originHead?: boolean } = {}) {
+  const db = openDatabase(':memory:');
+  const repository = new SqliteCorralRepository(db, {
+    clock: new FakeClock(),
+    newCorralId: () => 'corral_x',
+  });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
+  if (!made.ok) throw new Error(made.message);
+  const sessionId = made.session.sessionId;
+  const watching: { current: PullRequestWatcher | null } = { current: null };
+  const f = fixture({
+    ...options,
+    sessionId,
+    observe: (id, context, prs, source) => watching.current?.observe(id, context, prs, source),
+    left: (id, branch) => watching.current?.leave(id, branch),
+  });
+  watching.current = new PullRequestWatcher({
+    db,
+    now: () => OBSERVED_AT,
+    timers: { after: () => () => {}, turn: async () => {} },
+    getSession: (id) => repository.getSession(id),
+    addEntry: (id, entry) => repository.addSessionEntry(id, entry),
+    dismissEntry: async () => false,
+    read: async (id) => {
+      await f.service.view(id, true, 'server');
+    },
+    branch: (id) => f.service.branch(id),
+    queued: () => {},
+  });
+  const watch = () =>
+    db
+      .prepare('SELECT number, branch, ended_at FROM pull_request_watches WHERE session_id=?')
+      .get(sessionId) as { number: number; branch: string; ended_at: string | null };
+  return { f, sessionId, watch };
+}
+
+it('keeps watching the PR of the branch the copy moved to when the old branch’s answer comes late', async () => {
+  const { f, sessionId, watch } = await wired();
+  const head = f.commit('b.txt', 'one');
+  const lists: Record<string, unknown[]> = {
+    [BRANCH]: [pr('OPEN', 12, { headRefOid: head })],
+    'corral/next': [pr('OPEN', 13, { headRefOid: head })],
+  };
+  const held: { release?: () => void; on: boolean } = { on: false };
+  f.setGh((args) => {
+    const branch = args[args.indexOf('--head') + 1] ?? '';
+    const answer = { code: 0, stdout: JSON.stringify(lists[branch] ?? []) };
+    if (!held.on || branch !== BRANCH) return answer;
+    return new Promise((resolve) => {
+      held.release = () => resolve(answer);
+    });
+  });
+  await f.service.view(sessionId, true);
+  expect(watch()).toMatchObject({ number: 12, ended_at: null });
+  held.on = true;
+  const late = f.service.view(sessionId, true);
+  for (let i = 0; i < 400 && !held.release; i++) await new Promise((done) => setTimeout(done, 5));
+  git(f.copy, 'checkout', '-q', '-b', 'corral/next');
+  await f.service.view(sessionId, true);
+  expect(watch()).toMatchObject({ number: 13, branch: 'corral/next', ended_at: null });
+  held.release?.();
+  await late;
+  expect(watch()).toMatchObject({ number: 13, branch: 'corral/next', ended_at: null });
+});
+
+it('ends the old branch’s watch even when GitHub cannot be read on the branch the copy moved to', async () => {
+  const { f, sessionId, watch } = await wired();
+  f.setPrs([pr('OPEN', 12, { headRefOid: f.commit('b.txt', 'one') })]);
+  await f.service.view(sessionId, true);
+  expect(watch()).toMatchObject({ number: 12, ended_at: null });
+  git(f.copy, 'checkout', '-q', '-b', 'corral/next');
+  f.setGh(() => ({ code: 1, stdout: '' }));
+  expect(await f.service.view(sessionId, true)).toEqual({
+    kind: 'read_failed',
+    branch: 'corral/next',
+  });
+  expect(watch().ended_at).not.toBeNull();
+});
+
+it('keeps the new branch’s watch when a read that saw the old branch reaches the watch late', async () => {
+  const { f, sessionId, watch } = await wired({ originHead: false });
+  const head = f.commit('b.txt', 'one');
+  const lists: Record<string, unknown[]> = {
+    [BRANCH]: [pr('OPEN', 12, { headRefOid: head })],
+    'corral/next': [pr('OPEN', 13, { headRefOid: head })],
+  };
+  const held: { release?: () => void } = {};
+  f.setGh((args) => {
+    if (args[0] === 'repo') {
+      const answer = { code: 0, stdout: JSON.stringify({ defaultBranchRef: { name: 'main' } }) };
+      if (held.release) return answer;
+      return new Promise((resolve) => {
+        held.release = () => resolve(answer);
+      });
+    }
+    const branch = args[args.indexOf('--head') + 1] ?? '';
+    return { code: 0, stdout: JSON.stringify(lists[branch] ?? []) };
+  });
+  const late = f.service.view(sessionId, true);
+  for (let i = 0; i < 400 && !held.release; i++) await new Promise((done) => setTimeout(done, 5));
+  git(f.copy, 'checkout', '-q', '-b', 'corral/next');
+  await f.service.view(sessionId, true);
+  expect(watch()).toMatchObject({ number: 13, branch: 'corral/next', ended_at: null });
+  held.release?.();
+  await late;
+  expect(watch()).toMatchObject({ number: 13, branch: 'corral/next', ended_at: null });
 });

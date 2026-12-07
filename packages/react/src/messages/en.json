@@ -3963,7 +3963,8 @@
     "prepareExecution": "Prepare a run",
     "closeResult": "Close result",
     "personalDefaults": "Personal default Harness",
-    "switchSession": "Switch conversation"
+    "switchSession": "Switch conversation",
+    "openParent": "Open parent conversation: {title}"
   },
   "WorkPlan": {
     "heading": "Work plan",
@@ -7111,9 +7112,45 @@
     "ghSignedOut": "Run {command} in a terminal",
     "readFailed": "Couldn't read the pull request",
     "retry": "Retry",
+    "head": {
+      "observed": "Read from GitHub {time}",
+      "stale": "The PR head is {pr}; this copy's HEAD is {local}. Read from GitHub {time}"
+    },
+    "wakes": {
+      "button": "Wake log {count}",
+      "title": "Wake log",
+      "outcome": {
+        "woke": "Woke",
+        "skipped": "Skipped",
+        "discarded": "Discarded"
+      },
+      "reason": {
+        "new_change": "New failure or conflict",
+        "pending_wake": "A wake was already waiting",
+        "wake_limit": "Woke three times in a row",
+        "no_start": "No start choice to wake with",
+        "newer_push": "The head moved",
+        "pr_closed": "The PR is no longer open",
+        "branch_changed": "The copy left the branch",
+        "pr_replaced": "Another PR took its place",
+        "session_archived": "The session was archived"
+      },
+      "failed": "Failed: {checks}"
+    },
+    "work": {
+      "openChanges": "Open Changes"
+    },
     "dialog": {
       "title": "Pull request",
       "into": "{head} → {base}",
+      "inherited": "{count, plural, one {Includes # commit} other {Includes # commits}} inherited from <parent>{title}</parent>",
+      "inheritedUnknown": "May include commits inherited from <parent>{title}</parent>. The <mono>{remoteBase}</mono> branch was not read, so they can't be counted.",
+      "compare": {
+        "session": "Session Brief",
+        "sessionRange": "<unit>fork point <mono>{fork}</mono></unit> <unit>· baseline tree <mono>{baseTree}</mono></unit> <unit>→ working tree</unit>",
+        "remote": "PR",
+        "remoteRange": "<mono>{base}</mono> <unit>→ <branch>{head}</branch></unit> <unit>· <mono>{commit}</mono></unit>"
+      },
       "titleLabel": "Title",
       "bodyLabel": "Description",
       "drafting": "Writing a draft…",
@@ -7122,6 +7159,11 @@
       "pushAndOpen": "Push and open PR",
       "moved": "The branch moved since this opened. Close it and open again.",
       "checking": "Checking whether the pull request opened…",
+      "unconfirmed": "GitHub shows no pull request for this branch yet. Open it again: Corral looks for that pull request first.",
+      "unread": "GitHub couldn't be read, so Corral can't tell yet whether the pull request opened.",
+      "elsewhere": "The copy is no longer on {branch}, so Corral can't tell yet whether the pull request opened.",
+      "openedUnread": "The pull request opened, but Corral couldn't read it back from GitHub, so it isn't watching it yet.",
+      "readAgain": "Read again",
       "captures": {
         "upload": "Upload {count, plural, one {# capture pair} other {# capture pairs}}",
         "pairs": "Capture pairs",
@@ -7141,6 +7183,7 @@
           "body_too_large": "The description is longer than GitHub allows. Shorten it, then open the pull request.",
           "pr_create_failed_after_upload": "The captures were uploaded to {branch} in {repository}, but GitHub did not create the pull request. Open it again to use the same captures.",
           "pr_outcome_unknown_after_upload": "The captures were uploaded to {branch} in {repository}. Checking whether the pull request opened…",
+          "pr_not_found_after_upload": "The captures were uploaded to {branch} in {repository}, but GitHub shows no pull request for this branch yet. Open it again to use the same captures.",
           "upload_outcome_unknown": "Corral could not confirm whether the captures were uploaded to {branch} in {repository}, so the pull request was not opened. Check that branch, or try again."
         }
       }

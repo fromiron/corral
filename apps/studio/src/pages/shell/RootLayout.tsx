@@ -113,7 +113,7 @@ function RootFrame() {
     | {
         project?: ProjectSummary;
         projectId?: string;
-        session?: { title: string; projectId: string };
+        session?: { title: string; projectId: string; parentSessionId?: string | null };
         definition?: { name: string };
         newTemplate?: WorkspaceTemplateId;
       }
@@ -399,6 +399,7 @@ function RootFrame() {
                     sessionId={
                       openSessionId && data?.session ? decodeURIComponent(openSessionId) : undefined
                     }
+                    parentSessionId={data?.session?.parentSessionId}
                     onOpenSession={(sessionId) =>
                       void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
                     }

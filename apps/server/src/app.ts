@@ -1643,6 +1643,31 @@ async function createCorralServer(
     },
     observe: (sessionId, context, prs, source) =>
       pullRequestWatch?.observe(sessionId, context, prs, source),
+    now: () => clock.nowIso(),
+    wakeLog: (sessionId, number) => pullRequestWatch?.wakeLog(sessionId, number) ?? [],
+    left: (sessionId, branch) => pullRequestWatch?.leave(sessionId, branch),
+    parentOf: async (sessionId) => {
+      const session = await corrals.getSession(sessionId);
+      const parent = session?.parentSessionId
+        ? await corrals.getSession(session.parentSessionId)
+        : null;
+      if (!parent || !files.subSessionReady(sessionId)) return null;
+      const copy = db
+        .prepare(
+          'SELECT base_commit, base_tree, copy_generation FROM session_worktrees WHERE session_id=? AND removed_at IS NULL',
+        )
+        .get(sessionId) as
+        | { base_commit: string; base_tree: string; copy_generation: number }
+        | undefined;
+      return copy?.copy_generation === 1
+        ? {
+            parentSessionId: parent.sessionId,
+            parentTitle: parent.title,
+            forkCommit: copy.base_commit,
+            baseTree: copy.base_tree,
+          }
+        : null;
+    },
     copyOf: (sessionId) => files.copyOf(sessionId),
     gh,
     dataDir: pullRequestData,
@@ -2388,15 +2413,17 @@ async function createCorralServer(
     timers: options.timers ?? systemTimers,
     getSession: (sessionId) => corrals.getSession(sessionId),
     addEntry: (sessionId, entry) => corrals.addSessionEntry(sessionId, entry),
-    dismissEntry: async (sessionId, entryId, reason) => {
-      await corrals.updateSessionEntry(sessionId, entryId, {
-        state: 'dismissed',
-        dismissal: { by: 'corral', reason },
-      });
-    },
+    dismissEntry: async (sessionId, entryId, reason) =>
+      (
+        await corrals.updateSessionEntry(sessionId, entryId, {
+          state: 'dismissed',
+          dismissal: { by: 'corral', reason },
+        })
+      ).ok,
     read: async (sessionId) => {
       await pullRequests.view(sessionId, true, 'server');
     },
+    branch: (sessionId) => pullRequests.branch(sessionId),
     queued: (sessionId) => void sessionQueue?.onEntryQueued(sessionId),
   });
   pullRequestWatch.resume();
@@ -3640,13 +3667,18 @@ async function createCorralServer(
       return workspaceFail(reply, error);
     }
   });
-  app.get<SessionParams & { Querystring: { remote?: string } }>(
+  app.get<SessionParams & { Querystring: { remote?: string; passive?: string } }>(
     '/api/v1/sessions/:sessionId/pull-request',
     async (request, reply) => {
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
+      const passive = request.query.passive === '1';
       return pullRequests
-        .view(session.sessionId, request.query.remote === '1')
+        .view(
+          session.sessionId,
+          !passive && request.query.remote === '1',
+          passive ? 'passive' : 'screen',
+        )
         .catch(() => ({ kind: 'read_failed' as const }));
     },
   );

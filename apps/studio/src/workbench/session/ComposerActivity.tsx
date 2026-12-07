@@ -26,6 +26,7 @@ import { OverviewAccess } from '../widgets/OverviewWidgets.tsx';
 import { revealPendingTray, useRespondInConversation, useTrayStore } from './pendingTrayState.ts';
 import { useLineHold } from './settle.ts';
 import { type ActivityAdvisor, type ActivityRole, roleSeen, useActivity } from './useActivity.ts';
+import { useWorkView, WorkEntry } from './WorkEntry.tsx';
 
 const toMs = (value: string | null | undefined) => (value ? Date.parse(value) : undefined);
 
@@ -143,39 +144,50 @@ export function ComposerActivity({
       model.chips.includes('changes') &&
       (model.changesLabel === 'error' || model.changeFiles !== 0),
   );
+  const work = useWorkView(
+    sessionId,
+    !changesTabShown,
+    `${ownActive?.runId ?? ''}\n${model?.runId ?? ''}`,
+  );
   const parts =
-    lastRun || counted || changes ? (
+    lastRun || counted || changes || work ? (
       <>
         {lastRun ? (
           // The run's place leaves with the dot after it.
           <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap @max-2xl/composer-surface:hidden">
             {lastRun}
-            {counted || changes ? <MetaDot /> : null}
+            {counted || changes || work ? <MetaDot /> : null}
           </span>
         ) : null}
         {counted ? (
-          <span className="flex min-w-0 items-center gap-1.5">
-            {/* The plan by its name and count, the same at rest and live: the run row and the
-                spinner say whether the run goes on (composer-flow.md, the activity bar, rule 4). */}
-            <span data-testid="activity-plan" className="shrink-0 whitespace-nowrap tabular-nums">
-              {tw('planClosed', { done: counted.completed, total: counted.total })}
-            </span>
-            {step ? (
-              // The step leaves with the dot before it.
-              <span className="flex min-w-0 items-center gap-1.5 @max-xl/composer-surface:hidden">
-                <MetaDot />
-                <span
-                  data-testid="activity-step"
-                  className="min-w-0 max-w-64 truncate @max-xl/composer-surface:hidden"
-                >
-                  {step}
-                </span>
-              </span>
-            ) : null}
+          // The plan by its name and count, the same at rest and live: the run row and the
+          // spinner say whether the run goes on (composer-flow.md, the activity bar, rule 4).
+          <span data-testid="activity-plan" className="shrink-0 whitespace-nowrap tabular-nums">
+            {tw('planClosed', { done: counted.completed, total: counted.total })}
           </span>
         ) : null}
-        {counted && changes ? <MetaDot /> : null}
+        {counted && step ? (
+          // The step leaves with the dot before it.
+          <span className="flex min-w-0 items-center gap-1.5 @max-2xl/composer-surface:hidden">
+            <MetaDot />
+            <span
+              data-testid="activity-step"
+              className="min-w-0 max-w-64 truncate @max-2xl/composer-surface:hidden"
+            >
+              {step}
+            </span>
+          </span>
+        ) : null}
+        {counted && (changes || work) ? <MetaDot /> : null}
         {changes && model ? <ChangesChip model={model} /> : null}
+        {changes && work ? <MetaDot /> : null}
+        {work ? (
+          <WorkEntry
+            sessionId={sessionId}
+            view={work}
+            leading={line.kind === 'none' && !lastRun && !counted && !changes}
+          />
+        ) : null}
       </>
     ) : null;
 
@@ -236,7 +248,7 @@ export function ComposerActivity({
   const closed = ((): ActivityBarLine | null => {
     switch (line.kind) {
       case 'none':
-        return null;
+        return work ? { glyph: null, tone: 'neutral', parts } : null;
       case 'disconnected':
         return {
           glyph: 'failed',
