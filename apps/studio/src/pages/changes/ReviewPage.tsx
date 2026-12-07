@@ -421,6 +421,7 @@ export function ReviewContent({
                   sessionId={session.sessionId}
                   from={changes.from}
                   to={changes.to}
+                  active={jump}
                   onJump={(next) => {
                     choose(next.path);
                     setJump(next);

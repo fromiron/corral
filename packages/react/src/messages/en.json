@@ -4637,8 +4637,8 @@
       "title": "Attached references",
       "plain": "Text attachment",
       "injected": "Injected · {time}",
-      "not_found": "Offered · not found in the sent request",
-      "unconfirmed": "Offered · no sent request record"
+      "not_found": "Offered · not found",
+      "unconfirmed": "Offered · no record"
     }
   },
   "ModelImport": {
@@ -5258,7 +5258,7 @@
     "threadSource": "Conversation",
     "pullRequestSource": "Pull request",
     "threadTurns": "{count, plural, one {# turn} other {# turns}}",
-    "truncated": "truncated",
+    "truncated": "Truncated",
     "pinned": "Pinned snapshot"
   },
   "Git": {
@@ -7740,20 +7740,22 @@
   },
   "Aside": {
     "title": "Aside",
-    "readOnly": "Read-only · does not change the conversation",
+    "readOnly": "Read-only",
+    "unrecorded": "Not recorded in the conversation",
     "close": "Close aside",
     "question": "Question",
     "placeholder": "Ask about this conversation",
     "ask": "Ask",
     "waiting": "Waiting for the answer…",
     "stop": "Stop",
+    "stopFailed": "Could not stop the aside. Try again.",
     "retry": "Ask again",
     "failed": {
       "refused": "The aside did not start. Check the model settings.",
       "ended": "The aside ended without an answer.",
       "unavailable": "Could not send the aside. Try again."
     },
-    "basis": "From {turns, plural, one {# turn} other {# turns}} · through run {run}",
+    "basis": "From {turns, plural, one {# turn} other {# turns}} · through Run #{run}",
     "basisNone": "No ended turns yet",
     "again": "New question",
     "cite": "Cite to composer",

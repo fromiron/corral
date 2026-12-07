@@ -13,6 +13,7 @@ import {
   threadPin,
   triggerAt,
   valueCommand,
+  withoutMentions,
 } from './composerMenu.ts';
 
 // the composer's `/` commands and `@` references.
@@ -149,6 +150,38 @@ describe('composer triggers', () => {
       '/autocompaction 200k\nand more',
     ])
       expect(valueCommand(text, commands), text).toBeNull();
+  });
+
+  it('reads a multi-line command whole, even while it cannot run', () => {
+    const run = () => {};
+    const aside = { slash: 'aside', takesValue: true, multiline: true, run };
+    const stash = { slash: 'stash', takesValue: true, multiline: true, disabled: true, run };
+    const commands = [aside, stash, { slash: 'autocompaction', takesValue: true, run }];
+    expect(valueCommand('/aside why\nand how?', commands)).toEqual({
+      command: aside,
+      value: 'why\nand how?',
+    });
+    expect(valueCommand('/aside\nwhy?', commands)?.value).toBe('why?');
+    expect(valueCommand('/stash first\n\nsecond', commands)).toEqual({
+      command: stash,
+      value: 'first\n\nsecond',
+    });
+    expect(valueCommand('/autocompaction\n200k', commands)).toBeNull();
+    expect(valueCommand('/asidex why', commands)).toBeNull();
+  });
+
+  it('separates the picked references from the text around them', () => {
+    const file: MentionItem = {
+      id: 'file:notes',
+      kind: 'file',
+      label: 'my notes.md',
+      reference: { kind: 'file', path: 'my notes.md' },
+    };
+    expect(withoutMentions('Read @"my notes.md" and fix it', [file])).toEqual({
+      rest: 'Read and fix it',
+      tokens: ['@"my notes.md"'],
+    });
+    expect(withoutMentions('Only text', [file])).toEqual({ rest: 'Only text', tokens: [] });
   });
 
   it('opens commands only for `/` at the very start', () => {

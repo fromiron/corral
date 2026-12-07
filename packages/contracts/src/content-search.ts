@@ -48,6 +48,7 @@ export interface ComparisonSearchMatch {
   column: number;
   length: number;
   preview: string;
+  highlight: { start: number; length: number } | null;
 }
 export interface ComparisonSearchResult {
   from: string;

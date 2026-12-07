@@ -505,6 +505,27 @@ describe('side question (features/transparent-context.md 곁질문)', () => {
     );
   });
 
+  it('settles only itself, never sweeping the ordinary runs beside it', async () => {
+    const s = setup();
+    const first = await turn(s, 'cmd_swept_first', '첫 요청');
+    const second = await turn(s, 'cmd_swept_second', '둘째 요청', {
+      conversation: { throughRunId: first.runId },
+    });
+    const swept: string[] = [];
+    const retain = s.store.retainArtifactBodies.bind(s.store);
+    s.store.retainArtifactBodies = (runId, ids) => {
+      swept.push(runId);
+      retain(runId, ids);
+    };
+    const aside = ask(s, 'cmd_aside_swept', '곁질문', {
+      aside: true,
+      conversation: { throughRunId: second.runId },
+    });
+    await waitForProjection(s.transport, aside.runId ?? '', (p) => ended(p.status));
+    expect(swept).not.toContain(first.runId);
+    expect(swept).not.toContain(second.runId);
+  });
+
   it('starts only as an explicit aside, and an aside only with its own definition', () => {
     const s = setup();
     expect(ask(s, 'cmd_unflagged', '질문', {}).receipt.error?.code).toBe('CAPABILITY_DENIED');

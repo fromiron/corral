@@ -1,6 +1,7 @@
 import type { FileSideView } from '@corral/client';
 import {
   canonicalJson,
+  TERMINAL_RUN_STATUSES,
   type TextAttachment,
   type TextAttachmentProvenance,
   type WorkspaceTarget,
@@ -90,9 +91,24 @@ async function readThread(
   source: Extract<PinnedSource, { kind: 'thread' }>,
 ): Promise<SourceRead> {
   try {
-    const session = await services.repository.getSession(source.sessionId);
+    const [session, runs] = await Promise.all([
+      services.repository.getSession(source.sessionId),
+      services.transport.listRuns(),
+    ]);
     if (!session || session.projectId !== source.projectId) return unavailable();
-    return { state: session.revision === source.revision ? 'current' : 'stale' };
+    const latest =
+      runs
+        .filter(
+          (run) => run.sessionId === source.sessionId && TERMINAL_RUN_STATUSES.has(run.status),
+        )
+        .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+        .at(-1)?.runId ?? null;
+    return {
+      state:
+        session.revision === source.revision && latest === source.throughRunId
+          ? 'current'
+          : 'stale',
+    };
   } catch {
     return unavailable();
   }

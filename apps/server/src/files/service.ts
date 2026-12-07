@@ -3306,8 +3306,11 @@ export class WorkspaceService implements FileTools {
   ): Promise<ComparisonSearchResult> {
     const row = this.worktree(sessionId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
+    const input = ComparisonSearch.parse(raw);
+    await this.requireSessionTree(sessionId, input.from);
+    await this.requireSessionTree(sessionId, input.to);
     try {
-      return await searchComparison(row.worktree_path, ComparisonSearch.parse(raw), signal);
+      return await searchComparison(row.worktree_path, input, signal);
     } catch (error) {
       if (signal.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'the search was cancelled');
       if (error instanceof GitError)

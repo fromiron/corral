@@ -81,13 +81,35 @@ export function pullRequestPin(number: number, label: string): PinItem {
 }
 
 export function valueCommand<
-  C extends { slash?: string | undefined; takesValue?: boolean; disabled?: boolean },
+  C extends {
+    slash?: string | undefined;
+    takesValue?: boolean;
+    multiline?: boolean;
+    disabled?: boolean;
+  },
 >(text: string, commands: readonly C[]): { command: C; value: string | undefined } | null {
+  const block = /^\/(\S+)(?:\s+([\s\S]+))?$/.exec(text.trim());
+  const whole = block
+    ? commands.find((c) => c.takesValue && c.multiline && c.slash === block[1])
+    : undefined;
+  if (whole) return { command: whole, value: block?.[2]?.trim() || undefined };
   const match = /^\/(\S+)(?:[ \t]+(.+))?$/.exec(text.trim());
   const command = match
     ? commands.find((c) => c.takesValue && !c.disabled && c.slash === match[1])
     : undefined;
   return command ? { command, value: match?.[2]?.trim() || undefined } : null;
+}
+
+export function withoutMentions(text: string, picked: readonly MentionItem[]) {
+  const named = picked.filter(
+    (item, index) =>
+      picked.findIndex((other) => other.id === item.id) === index &&
+      pickedReferences(text, [item]).length > 0,
+  );
+  return {
+    rest: named.reduce((left, item) => removeMention(left, item, picked), text).trim(),
+    tokens: named.map(mentionToken),
+  };
 }
 
 /** Replaces the trigger with `token` and a following space; returns the new caret too. */
@@ -143,6 +165,17 @@ export function selectMention(item: MentionItem, picked: readonly MentionItem[])
 
 const mentionPattern = (token: string) =>
   new RegExp(`(^|\\s)${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'g');
+
+export const hasPin = (text: string, token: string) => mentionPattern(token).test(text);
+
+export function removePin(text: string, token: string) {
+  let removed = false;
+  return text.replace(mentionPattern(token), (match, before: string, at: number) => {
+    if (removed) return match;
+    removed = true;
+    return before === ' ' && text[at + match.length] === ' ' ? '' : before;
+  });
+}
 
 /** Remove this exact reference, leaving longer paths and line ranges intact. */
 export function removeMention(

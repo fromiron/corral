@@ -43,7 +43,15 @@ import { usePublishComposerAnnotate } from '../browser/annotate.tsx';
 import { noteNumber } from '../browser/noteChips.ts';
 import { ComposerSurface } from '../ComposerSurface.tsx';
 import type { SendChoice, SendKeyRole } from '../composerIntent.ts';
-import { type PinItem, removeMention, selectMention, valueCommand } from '../composerMenu.ts';
+import {
+  hasPin,
+  type PinItem,
+  removeMention,
+  removePin,
+  selectMention,
+  valueCommand,
+  withoutMentions,
+} from '../composerMenu.ts';
 import type { FileReference } from '../FilePanel.tsx';
 import { StopCommandContext } from '../panel/runHeadControls.ts';
 import { usePreferences } from '../preferences.ts';
@@ -196,16 +204,22 @@ function SessionComposer({
   const imageFiles = useRef<HTMLInputElement>(null);
   const autoSaving = useRef(false);
   const mounted = useRef(true);
+  const releaseAside = useRef(() => {});
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      releaseAside.current();
     };
   }, []);
   // sessions are live wherever live is possible; simulation stays in the demo and
   // the team editor.
   const runMode = sessionRunMode(mode, live);
   const [busy, setBusy] = useState(false);
+  const [pinning, setPinning] = useState(0);
+  const currentSession = useRef(session.sessionId);
+  currentSession.current = session.sessionId;
+  const currentText = useRef('');
   const [choosingAuto, setChoosingAuto] = useState(false);
   const autoRequest = useRef<AutoRequest | null>(null);
   const cancelAuto = useCallback(
@@ -402,9 +416,11 @@ function SessionComposer({
   const lastPick = useRef<{ role: SendKeyRole } | { choice: SendChoice }>({ role: 'send' });
   /** Sends as a key, or a choice in the send menu, says (features/composer-flow.md "전송"). */
   const send = async (pick: { role: SendKeyRole } | { choice: SendChoice }, readOnly = false) => {
+    if (pinning) return;
     const typed = valueCommand(text, slashCommands);
     if (typed) {
-      onText('');
+      if (typed.command.disabled) return busy ? undefined : setNotice(typed.command.hint ?? null);
+      if (!typed.command.multiline) onText('');
       return void typed.command.run(typed.value);
     }
     setNotice(null);
@@ -595,7 +611,9 @@ function SessionComposer({
     onEdit: draft.takeBack,
   });
   const keys = useComposerKeys({ draft, entries: session.entries, write });
+  currentText.current = text;
   const onText = (value: string) => {
+    currentText.current = value;
     keys.resetRecall();
     if (pasteStatus !== 'inline') setPasteStatus(null);
     write(value);
@@ -661,13 +679,25 @@ function SessionComposer({
   const pinContext = async (item: PinItem) => {
     const api = services.workspaces;
     if (!api) return;
+    const sessionId = session.sessionId;
+    const here = () => mounted.current && currentSession.current === sessionId;
+    const unpin = () => onText(removePin(currentText.current, item.token));
     setNotice(null);
-    if (attachments.length >= TEXT_ATTACHMENT_MAX_COUNT) return setNotice(tc('pin.full'));
+    if (attachments.length >= TEXT_ATTACHMENT_MAX_COUNT) {
+      unpin();
+      return setNotice(tc('pin.full'));
+    }
+    setPinning((count) => count + 1);
     try {
-      const { attachment } = await api.pinContext(session.sessionId, item.request);
-      if (mounted.current && !addAttachment(attachment)) setNotice(tc('pin.full'));
+      const { attachment } = await api.pinContext(sessionId, item.request);
+      if (!here() || !hasPin(currentText.current, item.token)) return;
+      if (!addAttachment(attachment)) {
+        unpin();
+        setNotice(tc('pin.full'));
+      }
     } catch (failure) {
-      if (!mounted.current) return;
+      if (!here()) return;
+      unpin();
       const code = failure instanceof ApiError ? failure.code : null;
       setNotice(
         tc(
@@ -678,16 +708,21 @@ function SessionComposer({
               : 'pin.failed',
         ),
       );
+    } finally {
+      if (mounted.current) setPinning((count) => count - 1);
     }
   };
-  const stashNow = (value?: string) => {
-    const result = stashPrompt(session.sessionId, value ?? text, {
+  const stashNow = (source: string) => {
+    const { rest, tokens } = withoutMentions(source, picked);
+    const result = stashPrompt(session.sessionId, rest, {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
     });
     if (!result.ok) return setNotice(tc(`stash.${result.reason}`));
-    write('');
-    setNotice(attachments.length || images.length ? tc('stash.keptAttachments') : null);
+    write(tokens.length ? `${tokens.join(' ')} ` : '');
+    setNotice(
+      attachments.length || images.length || tokens.length ? tc('stash.keptAttachments') : null,
+    );
     input.current?.focus();
   };
   const restoreStashed = (id: string) => {
@@ -700,15 +735,12 @@ function SessionComposer({
     sessionId: session.sessionId,
     modelProfile: autoChoice.modelProfile,
     mode: runMode,
-    basis: () => {
-      const endedRuns = runs.filter((run) => TERMINAL_RUN_STATUSES.has(run.status));
-      const last = endedRuns.at(-1);
-      return {
-        turns: endedRuns.length,
-        throughRun: last ? runs.findIndex((run) => run.runId === last.runId) + 1 : null,
-      };
+    runNumber: (runId) => {
+      const index = runs.findIndex((run) => run.runId === runId);
+      return index < 0 ? null : index + 1;
     },
   });
+  releaseAside.current = aside.release;
   const contextCommands: AppCommand[] = [
     {
       id: 'composer:aside',
@@ -718,9 +750,13 @@ function SessionComposer({
       icon: CircleHelp,
       keywords: ['aside', 'btw', '곁질문', '질문'],
       takesValue: true,
+      multiline: true,
       disabled: !aside.available,
       hint: tc('aside.unavailable'),
-      run: (value) => aside.open(value),
+      run: (value) => {
+        aside.open(value);
+        onText('');
+      },
     },
     {
       id: 'composer:stash',
@@ -730,9 +766,10 @@ function SessionComposer({
       icon: Archive,
       keywords: ['stash', '보관'],
       takesValue: true,
+      multiline: true,
       disabled: !text.trim() || busy,
       hint: tc('stash.empty'),
-      run: (value) => stashNow(value),
+      run: (value) => stashNow(value ?? ''),
     },
   ];
   useRegisterCommands('composer-context', contextCommands);
@@ -811,7 +848,8 @@ function SessionComposer({
         onClose={backToInput}
       />
     ),
-    sendDisabled: busy || !text.trim() || (unavailable && !valueCommand(text, slashCommands)),
+    sendDisabled:
+      busy || pinning > 0 || !text.trim() || (unavailable && !valueCommand(text, slashCommands)),
     send: (role) => void send({ role }),
   };
   const compose = (
@@ -895,7 +933,7 @@ function SessionComposer({
         <>
           <AttachMenu
             onAddReference={() => insertMentionTrigger(input.current, text, write)}
-            onStash={() => stashNow()}
+            onStash={() => stashNow(text)}
             stashDisabled={busy || !text.trim()}
             serverMode={mode === 'server'}
             imagesDisabled={attachBusy || images.length >= IMAGE_MAX_COUNT}
@@ -912,7 +950,7 @@ function SessionComposer({
             sessionId={session.sessionId}
             canStash={Boolean(text.trim())}
             disabled={busy}
-            onStash={() => stashNow()}
+            onStash={() => stashNow(text)}
             onRestore={(entry) => restoreStashed(entry.id)}
           />
         </>

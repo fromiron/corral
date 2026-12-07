@@ -13,6 +13,15 @@ vi.mock('use-intl', () => ({
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key} ${JSON.stringify(values)}` : key,
 }));
+function browser() {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  Element.prototype.getAnimations ??= () => [];
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+}
 afterEach(() => {
   searchComparison.mockReset();
   vi.unstubAllGlobals();
@@ -26,7 +35,15 @@ const found: ComparisonSearchResult = {
   query: 'needle',
   caseSensitive: false,
   matches: [
-    { path: 'src/a.ts', side: 'base', line: 3, column: 7, length: 6, preview: 'const needle = 1;' },
+    {
+      path: 'src/a.ts',
+      side: 'base',
+      line: 3,
+      column: 7,
+      length: 6,
+      preview: 'const needle = 1;',
+      highlight: { start: 6, length: 6 },
+    },
     {
       path: 'src/b.ts',
       side: 'head',
@@ -34,6 +51,7 @@ const found: ComparisonSearchResult = {
       column: 31,
       length: 6,
       preview: `${'x'.repeat(30)}Needle here`,
+      highlight: { start: 30, length: 6 },
     },
     {
       path: 'src/a.ts',
@@ -42,6 +60,7 @@ const found: ComparisonSearchResult = {
       column: 15,
       length: 6,
       preview: '        const needle = needle2;',
+      highlight: { start: 14, length: 6 },
     },
     {
       path: 'src/a.ts',
@@ -50,6 +69,7 @@ const found: ComparisonSearchResult = {
       column: 24,
       length: 6,
       preview: '        const needle = needle2;',
+      highlight: { start: 23, length: 6 },
     },
   ],
   searchedFiles: 2,
@@ -59,7 +79,7 @@ const found: ComparisonSearchResult = {
 };
 
 it('groups matches by file and line, says the search was cut off, and jumps to the chosen line', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  browser();
   searchComparison.mockResolvedValue(found);
   const onJump = vi.fn();
   const container = document.createElement('div');
@@ -105,7 +125,7 @@ it('groups matches by file and line, says the search was cut off, and jumps to t
     expect(previews).toEqual([
       'const needle = 1;',
       'const needle = needle2;',
-      `…${'x'.repeat(8)}Needle here`,
+      `…${'x'.repeat(20)}Needle here`,
     ]);
     const rows = container.querySelectorAll<HTMLButtonElement>(
       '[data-testid="comparison-search-match"]',
@@ -124,7 +144,7 @@ it('groups matches by file and line, says the search was cut off, and jumps to t
 });
 
 it('cancels the earlier search when a new one starts and keeps only the latest answer', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  browser();
   const signals: AbortSignal[] = [];
   const answers: ((value: ComparisonSearchResult) => void)[] = [];
   searchComparison.mockImplementation(
@@ -155,6 +175,76 @@ it('cancels the earlier search when a new one starts and keeps only the latest a
     await act(async () => root.unmount());
     expect(signals[1]?.aborted).toBe(true);
   } finally {
+    container.remove();
+  }
+});
+
+it('marks the hits where the server placed them, keeps whole words ahead of them and shows the row it opened', async () => {
+  browser();
+  const masked = 'token=[REDACTED] export const settings = loadConfiguration(needle)';
+  searchComparison.mockResolvedValue({
+    ...found,
+    truncated: false,
+    matches: [
+      {
+        path: 'src/c.ts',
+        side: 'head',
+        line: 2,
+        column: 90,
+        length: 6,
+        preview: masked,
+        highlight: { start: masked.indexOf('needle'), length: 6 },
+      },
+      {
+        path: 'src/c.ts',
+        side: 'head',
+        line: 5,
+        column: 7,
+        length: 6,
+        preview: 'key=[REDACTED]',
+        highlight: null,
+      },
+    ],
+  } satisfies ComparisonSearchResult);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const render = (line: number | null) =>
+    root.render(
+      <ComparisonSearch
+        sessionId="session"
+        from={from}
+        to={to}
+        active={line ? { from, to, path: 'src/c.ts', side: 'head', line, at: 1 } : null}
+        onJump={() => {}}
+      />,
+    );
+  try {
+    await act(async () => render(null));
+    const input = container.querySelector('input') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+        input,
+        'needle',
+      );
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => input.form?.requestSubmit());
+    const rows = () => [
+      ...container.querySelectorAll<HTMLButtonElement>('[data-testid="comparison-search-match"]'),
+    ];
+    expect([...container.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual([
+      'needle',
+    ]);
+    expect(rows().map((row) => row.lastElementChild?.textContent)).toEqual([
+      '…loadConfiguration(needle)',
+      'key=[REDACTED]',
+    ]);
+    expect(rows()[0]?.title).toBe(masked);
+    expect(rows().map((row) => row.getAttribute('aria-current'))).toEqual([null, null]);
+    await act(async () => render(5));
+    expect(rows().map((row) => row.getAttribute('aria-current'))).toEqual([null, 'true']);
+  } finally {
+    await act(async () => root.unmount());
     container.remove();
   }
 });

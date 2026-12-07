@@ -295,6 +295,11 @@
     "status": "payload_schema_to_implement"
   },
   {
+    "type": "model.attachments_sent",
+    "requiredContent": "modelCallId,attachments[sha256,bytes] (text attachments found in a recorded payload that passed the dispatch gate)",
+    "status": "implemented"
+  },
+  {
     "type": "extension.ui_requested",
     "requiredContent": "requestId,executionId,attemptNo,kind,bodyRef,bodyHash,deadline",
     "status": "payload_schema_to_implement"

@@ -13,6 +13,7 @@ import type {
   ModelRequestRecord,
   ProtectedContext,
   ProviderPayloadRecord,
+  SentAttachments,
 } from './harness.ts';
 import type { MeetingRunOrigin } from './meeting.ts';
 import type { RequestPreparation } from './model-requests.ts';
@@ -261,6 +262,7 @@ export interface AgentHost {
   ): Promise<ExtensionUiResult>;
   notifyExtensionUi?(notice: ExtensionUiNotice): Promise<void>;
   recordProviderPayload?(record: ProviderPayloadRecord): Promise<void>;
+  recordSentAttachments?(record: SentAttachments): Promise<void>;
   pendingDirectives?(): DeliveredDirective[];
   beginNativeTool?(toolCallId: string, argsHash: string): Promise<void>;
   finishNativeTool?(toolCallId: string, outcome: 'succeeded' | 'failed'): Promise<void>;

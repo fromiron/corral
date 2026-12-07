@@ -983,6 +983,17 @@
                               }
                             ]
                           },
+                          "throughRunId": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "turns": {
                             "type": "integer",
                             "minimum": 0,
@@ -1003,6 +1014,7 @@
                           "sessionId",
                           "revision",
                           "throughEntryId",
+                          "throughRunId",
                           "turns",
                           "snapshotAt",
                           "truncated"

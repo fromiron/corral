@@ -279,6 +279,7 @@ export function DiffCode({
           theme,
           themeType,
           diffStyle: layout,
+          expandUnchanged: reveal !== undefined,
           enableLineSelection: true,
           enableGutterUtility: Boolean(onPick),
           hunkSeparators: 'line-info',

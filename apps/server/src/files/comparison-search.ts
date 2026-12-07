@@ -71,6 +71,27 @@ async function blobSizes(cwd: string, blobs: string[], signal: AbortSignal) {
   return sizes;
 }
 
+const OPEN = '\uE000';
+const CLOSE = '\uE001';
+
+function charStart(text: string, index: number) {
+  return index > 0 && index < text.length && /[\uDC00-\uDFFF]/.test(text.charAt(index))
+    ? index - 1
+    : index;
+}
+
+function locate(line: string, redacted: string, index: number, length: number) {
+  if (line.includes(OPEN) || line.includes(CLOSE)) return null;
+  const hit = line.slice(index, index + length);
+  const marked = redactCredentials(
+    `${line.slice(0, index)}${OPEN}${hit}${CLOSE}${line.slice(index + length)}`,
+  );
+  const open = marked.indexOf(OPEN);
+  const close = marked.indexOf(CLOSE);
+  if (open < 0 || close < open || marked.slice(open + 1, close) !== hit) return null;
+  return marked.replace(OPEN, '').replace(CLOSE, '') === redacted ? open : null;
+}
+
 function isText(bytes: Buffer): string | null {
   if (bytes.includes(0)) return null;
   try {
@@ -158,22 +179,32 @@ export async function searchComparison(
       }
       searched = true;
       for (const [index, line] of text.split(/\r\n|\r|\n/).entries()) {
-        for (const match of line.matchAll(matcher)) {
+        const found = [...line.matchAll(matcher)];
+        if (!found.length) continue;
+        const redacted = redactCredentials(line);
+        const located = found.map((match) => locate(line, redacted, match.index, match[0].length));
+        const from = charStart(
+          redacted,
+          Math.max(0, (located.find((at) => at !== null) ?? 0) - 120),
+        );
+        const to = charStart(redacted, Math.min(redacted.length, from + limits.preview));
+        const preview = redacted.slice(from, to);
+        for (const [position, match] of found.entries()) {
           if (result.matches.length === limits.matches) {
             result.truncated = true;
             break scan;
           }
-          const start = Math.max(0, match.index - 120);
+          const at = located[position] ?? null;
+          const length = match[0].length;
           const hit: ComparisonSearchMatch = {
             path: file.path,
             side: side.side,
             line: index + 1,
             column: match.index + 1,
-            length: match[0].length,
-            preview: redactCredentials(line.slice(start, start + limits.preview)).slice(
-              0,
-              limits.preview,
-            ),
+            length,
+            preview,
+            highlight:
+              at !== null && at >= from && at + length <= to ? { start: at - from, length } : null,
           };
           result.matches.push(hit);
         }

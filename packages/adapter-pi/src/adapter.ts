@@ -586,6 +586,7 @@ class WorkerExecution {
       case 'harness_report':
       case 'harness_tools':
       case 'request_record':
+      case 'request_attachments':
       case 'native_tool_start':
       case 'native_tool_finish': {
         try {
@@ -600,9 +601,15 @@ class WorkerExecution {
               payloadHash: frame.payloadHash,
               payloadBytes: frame.payloadBytes,
               ...(frame.skills ? { skills: frame.skills } : {}),
-              ...(frame.attachments ? { attachments: frame.attachments } : {}),
               ...(frame.reasoning ? { reasoning: frame.reasoning } : {}),
               ...(frame.contextUsage ? { contextUsage: frame.contextUsage } : {}),
+            });
+          } else if (frame.type === 'request_attachments') {
+            if (!this.host.recordSentAttachments)
+              throw new Error('attachment recording unavailable');
+            await this.host.recordSentAttachments({
+              modelCallId: frame.modelCallId,
+              attachments: frame.attachments,
             });
           } else if (frame.type === 'native_tool_start')
             await this.host.beginNativeTool!(frame.toolCallId, frame.argsHash);

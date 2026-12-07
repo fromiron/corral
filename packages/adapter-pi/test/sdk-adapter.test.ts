@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  type AgentHandle,
   type AgentHost,
   type AgentStartInput,
   CollaborationTool,
@@ -2243,6 +2244,59 @@ it.each([
       ),
     );
     expect(dispatched).toEqual(retry ? [2] : []);
+  },
+);
+
+it.each(['sdk', 'core'] as const)(
+  'reports the attachments a request carried only when nothing stops its dispatch (%s worker)',
+  async (worker) => {
+    const pinned = createTextAttachment('pinned.md', 'text/markdown', 'pinned body');
+    const carried: FauxResponseStep = async (context, options, _state, model) => {
+      await options?.onPayload?.(
+        { system: getCurrentSystemPrompt(context.messages), messages: context.messages },
+        model,
+      );
+      return fauxAssistantMessage('Done.');
+    };
+    const reported = async (cancel: boolean) => {
+      const sent: unknown[] = [];
+      let handle: AgentHandle | undefined;
+      const run = runtime([carried], '', {
+        recordProviderPayload: async () => {
+          if (cancel) void handle?.cancel('stopped before dispatch');
+        },
+        recordSentAttachments: async (record) => {
+          sent.push(record);
+        },
+      });
+      const start = run.input;
+      start.inputs[0]!.text = directiveWithAttachments('Read this', [pinned]);
+      let adapter = run.adapter;
+      if (worker === 'core') {
+        delete start.harness;
+        delete start.role.harness;
+        const faux = createFauxCore({});
+        faux.setResponses([carried]);
+        adapter = new PiAgentAdapter({
+          spawn: () => {
+            const pair = memoryChannelPair();
+            runWorker(pair.worker, {
+              streamFn: faux.streamSimple,
+              resolveModel: () => faux.getModel(),
+            });
+            return pair.host;
+          },
+          credentials: async () => ACCESS_TOKEN,
+        });
+      }
+      handle = await adapter.start(start, run.host);
+      await handle.waitForSettlement();
+      return sent;
+    };
+    expect(await reported(false)).toEqual([
+      { modelCallId: 'call_1', attachments: [{ sha256: pinned.sha256, bytes: pinned.bytes }] },
+    ]);
+    expect(await reported(true)).toEqual([]);
   },
 );
 

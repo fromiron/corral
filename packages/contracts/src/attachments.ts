@@ -164,6 +164,7 @@ export const TextAttachmentProvenance = z.discriminatedUnion('kind', [
     sessionId: Identifier,
     revision: z.int().min(0),
     throughEntryId: Identifier.nullable(),
+    throughRunId: Identifier.nullable(),
     turns: z.int().min(0),
     snapshotAt: z.iso.datetime(),
     truncated: z.boolean(),

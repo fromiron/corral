@@ -248,7 +248,7 @@ async function mount({
       })),
       fileVersions: vi.fn(async (_s: string, _f: string, _t: string, path: string) => ({
         path,
-        before: { kind: 'text', text: 'old line\n' },
+        before: { kind: 'text', text: 'old line\nold second\nold third\n' },
         after: { kind: 'text', text: 'new line\nsecond line\nthird line\n' },
       })),
       hunks: async () => ({
@@ -258,6 +258,27 @@ async function mount({
         patchHash: 'c'.repeat(64),
         hunks: [{ id: 'd'.repeat(64), patch: '@@ -1 +1,3 @@\n-old line\n+new line' }],
       }),
+      searchComparison: vi.fn(async () => ({
+        from,
+        to: copy.to,
+        query: 'old',
+        caseSensitive: false,
+        matches: [
+          {
+            path: copy.files[0],
+            side: 'base',
+            line: 2,
+            column: 1,
+            length: 3,
+            preview: 'old second',
+            highlight: { start: 0, length: 3 },
+          },
+        ],
+        searchedFiles: 1,
+        totalFiles: 1,
+        skippedFiles: 0,
+        truncated: false,
+      })),
       verifications: async () => [],
       fileOperations: async () => [],
       decisions: async () => [],
@@ -1301,4 +1322,36 @@ it('regroups when a new answer moves a file to another group', async () => {
     ['b.ts', 'c.ts'],
     ['a.ts', 'b.ts'],
   ]);
+});
+
+it('a search jump in the raw view shows the side it found and marks the line', async () => {
+  reviewWidth(1280);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  Element.prototype.getAnimations ??= () => [];
+  const scrolled = vi.fn();
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scrolled;
+  cleanups.push(async () => {
+    Element.prototype.scrollIntoView = scroll;
+  });
+  const view = await mount();
+  const input = view.container.querySelector<HTMLInputElement>('search input');
+  if (!input) throw new Error('Missing comparison search');
+  await act(async () => setValue(input, 'old'));
+  await act(async () => input.form?.requestSubmit());
+  await act(async () => {});
+  const match = view.container.querySelector<HTMLButtonElement>(
+    '[data-testid="comparison-search-match"]',
+  );
+  await act(async () => match?.click());
+  await act(async () => {});
+  await view.click('Files.raw');
+  const line = view.container.querySelector('[data-testid="raw-jump-line"]');
+  expect(line?.textContent).toBe('old second');
+  expect(line?.closest('pre')?.textContent).toBe('old line\nold second\nold third\n');
+  expect(scrolled.mock.contexts).toContain(line);
 });

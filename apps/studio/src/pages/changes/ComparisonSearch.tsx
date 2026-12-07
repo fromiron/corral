@@ -1,5 +1,6 @@
 import type { ComparisonSearchMatch, ComparisonSearchResult } from '@corral/contracts';
-import { cn, fontWeights, Input } from '@corral/react/components';
+import { cn, fontWeights, Input, ScrollArea } from '@corral/react/components';
+import { Search as SearchIcon } from '@corral/react/icons';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -26,7 +27,17 @@ export interface ComparisonRow {
   matches: ComparisonSearchMatch[];
 }
 
-const LEAD = 8;
+const LEAD = 20;
+
+function trimLead(text: string) {
+  const trimmed = text.trimStart();
+  if (trimmed.length <= LEAD) return trimmed;
+  const starts = [...trimmed.matchAll(/(?<=[^\p{L}\p{N}_$])[\p{L}\p{N}_$]/gu)].map(
+    (word) => word.index,
+  );
+  const start = starts.find((at) => trimmed.length - at <= LEAD) ?? starts.at(-1);
+  return `…${start === undefined ? trimmed.slice(-LEAD) : trimmed.slice(start)}`;
+}
 
 export function groupByFile(matches: readonly ComparisonSearchMatch[]) {
   const files = new Map<string, Map<string, ComparisonRow>>();
@@ -41,19 +52,16 @@ export function groupByFile(matches: readonly ComparisonSearchMatch[]) {
   return [...files].map(([path, rows]) => ({ path, rows: [...rows.values()] }));
 }
 
-export function previewSegments(row: ComparisonRow, query: string, caseSensitive: boolean) {
+export function previewSegments(row: ComparisonRow) {
   const [first] = row.matches;
   if (!first) return [];
   const text = first.preview;
-  const start = first.column - 1 - Math.min(first.column - 1, 120);
-  const same = (value: string) =>
-    caseSensitive ? value === query : value.toLowerCase() === query.toLowerCase();
   const hits = row.matches
-    .map((match) => ({
-      from: match.column - 1 - start,
-      to: match.column - 1 - start + match.length,
-    }))
-    .filter((hit) => hit.from >= 0 && hit.to <= text.length && same(text.slice(hit.from, hit.to)));
+    .flatMap(({ highlight }) =>
+      highlight ? [{ from: highlight.start, to: highlight.start + highlight.length }] : [],
+    )
+    .filter((hit) => hit.to <= text.length)
+    .sort((a, b) => a.from - b.from);
   const segments: { at: number; text: string; hit: boolean }[] = [];
   let at = 0;
   for (const hit of hits) {
@@ -64,10 +72,7 @@ export function previewSegments(row: ComparisonRow, query: string, caseSensitive
   }
   if (at < text.length) segments.push({ at, text: text.slice(at), hit: false });
   const lead = segments[0];
-  if (lead && !lead.hit) {
-    const trimmed = lead.text.trimStart();
-    lead.text = hits.length && trimmed.length > LEAD ? `…${trimmed.slice(-LEAD)}` : trimmed;
-  }
+  if (lead && !lead.hit) lead.text = hits.length ? trimLead(lead.text) : lead.text.trimStart();
   return segments;
 }
 
@@ -75,11 +80,13 @@ export function ComparisonSearch({
   sessionId,
   from,
   to,
+  active,
   onJump,
 }: {
   sessionId: string;
   from: string;
   to: string;
+  active?: ComparisonJump | null;
   onJump: (jump: ComparisonJump) => void;
 }) {
   const t = useTranslations('Review');
@@ -122,14 +129,21 @@ export function ComparisonSearch({
           void run();
         }}
       >
-        <Input
-          type="search"
-          aria-label={t('search.title')}
-          placeholder={t('search.placeholder')}
-          maxLength={200}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
+        <span className="relative flex min-w-0">
+          <SearchIcon
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            className="[&_input]:pl-8"
+            type="search"
+            aria-label={t('search.title')}
+            placeholder={t('search.placeholder')}
+            maxLength={200}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </span>
       </form>
       {shown ? (
         <p
@@ -149,77 +163,91 @@ export function ComparisonSearch({
                   total: shown.result.totalFiles,
                 })}
           {result?.truncated ? (
-            <span data-testid="comparison-search-truncated" className="text-warning">
-              {' · '}
+            <span data-testid="comparison-search-truncated" className="block text-warning">
               {t('search.truncated')}
             </span>
           ) : null}
         </p>
       ) : null}
       {result?.matches.length ? (
-        <div className="flex max-h-72 min-w-0 flex-col gap-2 overflow-auto">
-          {groupByFile(result.matches).map((group) => (
-            <section key={group.path} aria-label={group.path} className="flex min-w-0 flex-col">
-              <h4
-                className="m-0 truncate px-1 font-mono text-caption"
-                style={semibold}
-                title={group.path}
-              >
-                {group.path}
-              </h4>
-              <ul className="m-0 flex list-none flex-col p-0">
-                {group.rows.map((row) => (
-                  <li key={`${row.side}:${row.line}`}>
-                    <button
-                      type="button"
-                      data-testid="comparison-search-match"
-                      aria-label={t('search.open', {
-                        path: group.path,
-                        side: row.side,
-                        line: row.line,
-                      })}
-                      onClick={() =>
-                        onJump({
-                          from,
-                          to,
-                          path: group.path,
-                          side: row.side,
-                          line: row.line,
-                          at: Date.now(),
-                        })
-                      }
-                      className="grid w-full min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-baseline gap-x-1.5 rounded-sm px-1 py-0.5 text-left text-caption hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <span
-                        className={cn(
-                          'font-mono',
-                          row.side === 'base' ? 'text-destructive' : 'text-success',
-                        )}
-                      >
-                        {row.side}
-                      </span>
-                      <span className="text-muted-foreground tabular-nums">L{row.line}</span>
-                      <span className="truncate whitespace-pre font-mono">
-                        {previewSegments(row, result.query, result.caseSensitive).map((segment) =>
-                          segment.hit ? (
-                            <mark
-                              key={segment.at}
-                              className="rounded-xs bg-warning/30 text-foreground"
-                            >
-                              {segment.text}
-                            </mark>
-                          ) : (
-                            <span key={segment.at}>{segment.text}</span>
-                          ),
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
+        <ScrollArea scrollFade className="min-w-0" viewportClassName="max-h-72">
+          <div className="flex min-w-0 flex-col gap-2">
+            {groupByFile(result.matches).map((group) => (
+              <section key={group.path} aria-label={group.path} className="flex min-w-0 flex-col">
+                <h4
+                  className="m-0 truncate px-1 font-mono text-caption"
+                  style={semibold}
+                  title={group.path}
+                >
+                  {group.path}
+                </h4>
+                <ul className="m-0 flex list-none flex-col p-0">
+                  {group.rows.map((row) => {
+                    const current =
+                      active?.from === from &&
+                      active.to === to &&
+                      active.path === group.path &&
+                      active.side === row.side &&
+                      active.line === row.line;
+                    return (
+                      <li key={`${row.side}:${row.line}`}>
+                        <button
+                          type="button"
+                          data-testid="comparison-search-match"
+                          aria-current={current ? 'true' : undefined}
+                          title={row.matches[0]?.preview}
+                          aria-label={t('search.open', {
+                            path: group.path,
+                            side: row.side,
+                            line: row.line,
+                          })}
+                          onClick={() =>
+                            onJump({
+                              from,
+                              to,
+                              path: group.path,
+                              side: row.side,
+                              line: row.line,
+                              at: Date.now(),
+                            })
+                          }
+                          className={cn(
+                            'grid w-full min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-baseline gap-x-1.5 rounded-sm px-1 py-0.5 text-left text-caption focus-visible:outline-2 focus-visible:outline-ring',
+                            current ? 'bg-selected' : 'hover:bg-muted',
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'font-mono',
+                              row.side === 'base' ? 'text-destructive' : 'text-success',
+                            )}
+                          >
+                            {row.side}
+                          </span>
+                          <span className="text-muted-foreground tabular-nums">L{row.line}</span>
+                          <span className="truncate whitespace-pre font-mono">
+                            {previewSegments(row).map((segment) =>
+                              segment.hit ? (
+                                <mark
+                                  key={segment.at}
+                                  className="rounded-sm bg-warning/30 text-foreground"
+                                >
+                                  {segment.text}
+                                </mark>
+                              ) : (
+                                <span key={segment.at}>{segment.text}</span>
+                              ),
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </ScrollArea>
       ) : null}
     </search>
   );

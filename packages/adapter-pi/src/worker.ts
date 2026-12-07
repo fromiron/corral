@@ -671,17 +671,25 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               payloadHash: createHash('sha256').update(serialized).digest('hex'),
               payloadBytes: Buffer.byteLength(serialized),
               skills: [],
-              attachments: attachmentEvidence(
-                [
-                  ...start.inputs.map((input) => input.text),
-                  ...[...directives.values()].map((directive) => directive.text),
-                ],
-                serialized,
-              ),
               ...(contextUsage ? { contextUsage } : {}),
               ...(wire ? { reasoning: wire } : {}),
             });
             if (reply.type !== 'ack' || cancelled) throw new Error('provider payload refused');
+            const attachments = attachmentEvidence(
+              [
+                ...start.inputs.map((input) => input.text),
+                ...[...directives.values()].map((directive) => directive.text),
+              ],
+              serialized,
+            );
+            if (attachments) {
+              const sent = await call({
+                type: 'request_attachments',
+                modelCallId: active.modelCallId,
+                attachments,
+              });
+              if (sent.type !== 'ack' || cancelled) throw new Error('provider payload refused');
+            }
           }
           fence?.approve(actual);
           return actual;

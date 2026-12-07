@@ -627,13 +627,6 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                   modelCallId,
                   payloadHash: createHash('sha256').update(serialized).digest('hex'),
                   payloadBytes: Buffer.byteLength(serialized),
-                  attachments: attachmentEvidence(
-                    [
-                      ...start.inputs.map((input) => input.text),
-                      ...[...directives.values()].map((directive) => directive.text),
-                    ],
-                    serialized,
-                  ),
                   skills: [...skillBodies.values()]
                     .filter((skill) => serialized.includes(JSON.stringify(skill.text).slice(1, -1)))
                     .map((skill) => ({
@@ -645,6 +638,17 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                   ...(wire ? { reasoning: wire } : {}),
                   contextUsage,
                 });
+                if (cancelled || options?.signal?.aborted)
+                  throw new Error('cancelled before HTTP dispatch');
+                const attachments = attachmentEvidence(
+                  [
+                    ...start.inputs.map((input) => input.text),
+                    ...[...directives.values()].map((directive) => directive.text),
+                  ],
+                  serialized,
+                );
+                if (attachments)
+                  await ack({ type: 'request_attachments', modelCallId, attachments });
                 if (cancelled || options?.signal?.aborted)
                   throw new Error('cancelled before HTTP dispatch');
                 fence?.approve(actual);

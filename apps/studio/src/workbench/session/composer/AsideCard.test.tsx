@@ -6,22 +6,103 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type Aside, AsideCard, useAside } from './AsideCard.tsx';
 
-const transport = vi.hoisted(() => ({
-  startExplain: vi.fn(),
-  getSnapshot: vi.fn(),
-  subscribe: vi.fn(),
-  getConversationTurn: vi.fn(),
-  getArtifactText: vi.fn(),
+const fixture = vi.hoisted(() => ({
+  transport: {
+    startExplain: vi.fn(),
+    getSnapshot: vi.fn(),
+    subscribe: vi.fn(),
+    getConversationTurn: vi.fn(),
+    getArtifactText: vi.fn(),
+  },
+  cancelled: [] as string[],
+  refuseCancel: false,
 }));
+const transport = fixture.transport;
 vi.mock('../../../services.tsx', () => ({
-  useServices: () => ({ mode: 'server', transport }),
+  useServices: () => ({
+    mode: 'server',
+    transport: fixture.transport,
+    runFor: (runId: string) => ({
+      getState: () => ({
+        runId,
+        pendingCommandIds: [],
+        open: async () => {},
+        sendCommand: async () => {
+          fixture.cancelled.push(runId);
+          return fixture.refuseCancel
+            ? { status: 'rejected', error: { code: 'TARGET_TERMINAL', message: 'no' } }
+            : { status: 'accepted', error: null };
+        },
+      }),
+    }),
+  }),
 }));
 vi.mock('use-intl', () => ({
-  useTranslations: () => (key: string) => key,
+  useTranslations: () => (key: string, values?: Record<string, unknown>) =>
+    values ? `${key} ${JSON.stringify(values)}` : key,
   useFormatter: () => ({ dateTime: () => '', number: (value: number) => String(value) }),
   useLocale: () => 'en',
 }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+  fixture.cancelled.length = 0;
+  fixture.refuseCancel = false;
+});
+
+const started = (throughRunId: string, turns: number) =>
+  transport.subscribe.mockImplementation(
+    (_runId: string, _after: number, handlers: { onEvent(event: unknown): void }) => {
+      handlers.onEvent({
+        type: 'run.started',
+        payload: {
+          conversation: {
+            throughRunId,
+            turns: Array.from({ length: turns }, (_, index) => ({
+              runId: `run-${index}`,
+              artifactVersionId: null,
+            })),
+            omittedTurns: 0,
+            contextHash: 'a'.repeat(64),
+          },
+        },
+      });
+      return () => {};
+    },
+  );
+
+async function mountAside() {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let aside: Aside | null = null;
+  function Harness() {
+    const input = useRef<HTMLTextAreaElement>(null);
+    aside = useAside({
+      sessionId: 'session',
+      modelProfile: 'shared',
+      mode: 'live',
+      runNumber: (runId) => (runId === 'run-through' ? 5 : null),
+    });
+    return <AsideCard aside={aside} modelLabel="Model A" inputRef={input} onCite={() => true} />;
+  }
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<Harness />));
+  return {
+    container,
+    aside: () => aside as unknown as Aside,
+    dispose: async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+function running(runId: string) {
+  const projection = emptyProjection(runId);
+  projection.status = 'running';
+  return { projection, seq: 1 };
+}
 
 it('answers read-only and cites only what the person chose, as a reply of the aside run', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -33,6 +114,7 @@ it('answers read-only and cites only what the person chose, as a reply of the as
   transport.startExplain.mockResolvedValue({ runId: 'aside-run' });
   transport.getSnapshot.mockResolvedValue({ projection, seq: 1 });
   transport.getConversationTurn.mockResolvedValue({ answer: 'First part. Second part.' });
+  started('run-through', 2);
   const cited: TextAttachment[] = [];
   let aside: Aside | null = null;
   function Harness() {
@@ -41,7 +123,7 @@ it('answers read-only and cites only what the person chose, as a reply of the as
       sessionId: 'session',
       modelProfile: 'shared',
       mode: 'live',
-      basis: () => ({ turns: 2, throughRun: 2 }),
+      runNumber: (runId) => (runId === 'run-through' ? 2 : null),
     });
     return (
       <>
@@ -68,7 +150,9 @@ it('answers read-only and cites only what the person chose, as a reply of the as
       expect.objectContaining({ sessionId: 'session', question: '요약해 주세요', aside: true }),
     );
     expect(transport.startExplain.mock.calls[0]?.[0]).not.toHaveProperty('startFrom');
-    expect(container.textContent).toContain('readOnly · Model A');
+    expect(container.textContent).toContain('readOnly');
+    expect(container.textContent).toContain('Model A');
+    expect(container.textContent).toContain('basis {"turns":2,"run":2}');
     const body = container.querySelector<HTMLElement>('[data-run-id="aside-run"]');
     expect(body?.dataset.modelCallId).toBe('call-1');
     expect(cited).toHaveLength(0);
@@ -97,5 +181,57 @@ it('answers read-only and cites only what the person chose, as a reply of the as
   } finally {
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+
+it('a second aside stops the first one still running', async () => {
+  transport.startExplain
+    .mockResolvedValueOnce({ runId: 'run-a' })
+    .mockResolvedValueOnce({ runId: 'run-b' });
+  transport.getSnapshot.mockImplementation(async (runId: string) => running(runId));
+  transport.subscribe.mockImplementation(() => () => {});
+  const view = await mountAside();
+  try {
+    await act(async () => void view.aside().open('first'));
+    expect(fixture.cancelled).toEqual([]);
+    await act(async () => void view.aside().open('second'));
+    expect(fixture.cancelled).toEqual(['run-a']);
+  } finally {
+    await view.dispose();
+  }
+});
+
+it('stopping the composer stops the aside it started', async () => {
+  transport.startExplain.mockResolvedValueOnce({ runId: 'run-a' });
+  transport.getSnapshot.mockImplementation(async (runId: string) => running(runId));
+  transport.subscribe.mockImplementation(() => () => {});
+  const view = await mountAside();
+  try {
+    await act(async () => void view.aside().open('first'));
+    await act(async () => view.aside().release());
+    expect(fixture.cancelled).toEqual(['run-a']);
+  } finally {
+    await view.dispose();
+  }
+});
+
+it('keeps a run it lost track of, so closing still stops it, and says when it could not', async () => {
+  transport.startExplain.mockResolvedValueOnce({ runId: 'run-a' });
+  transport.getSnapshot.mockRejectedValue(new Error('stream lost'));
+  transport.subscribe.mockImplementation(() => () => {});
+  const view = await mountAside();
+  try {
+    await act(async () => void view.aside().open('first'));
+    expect(view.aside().state).toMatchObject({ phase: 'failed', runId: 'run-a' });
+    fixture.refuseCancel = true;
+    await act(async () => view.aside().close());
+    expect(fixture.cancelled).toEqual(['run-a']);
+    expect(view.container.textContent).toContain('stopFailed');
+    fixture.refuseCancel = false;
+    await act(async () => view.aside().close());
+    expect(fixture.cancelled).toEqual(['run-a', 'run-a']);
+    expect(view.aside().state).toBeNull();
+  } finally {
+    await view.dispose();
   }
 });

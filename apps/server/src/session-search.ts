@@ -7,7 +7,12 @@ import {
   type SessionSearchSource,
   type SessionTriageView,
 } from '@corral/contracts';
-import { canReadArtifactBody, type RunProjection, type StoredConversationTurn } from '@corral/core';
+import {
+  ASIDE_DEFINITION_PREFIX,
+  canReadArtifactBody,
+  type RunProjection,
+  type StoredConversationTurn,
+} from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
@@ -178,9 +183,14 @@ export class SessionSearch {
       if (!includeTranscript) return;
       const runs = this.db
         .prepare(
-          'SELECT id,session_id,last_seq,projection_json FROM runs WHERE session_id IN (SELECT id FROM work_sessions)',
+          'SELECT id,session_id,last_seq,projection_json FROM runs WHERE session_id IN (SELECT id FROM work_sessions) AND substr(corral_id,1,?)!=?',
         )
-        .all() as { id: string; session_id: string; last_seq: number; projection_json: string }[];
+        .all(ASIDE_DEFINITION_PREFIX.length, ASIDE_DEFINITION_PREFIX) as {
+        id: string;
+        session_id: string;
+        last_seq: number;
+        projection_json: string;
+      }[];
       for (const run of runs) {
         const conversationKey = `conversation:${run.id}`;
         if (!state.get(conversationKey)) {

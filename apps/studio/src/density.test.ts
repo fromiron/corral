@@ -43,6 +43,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/PullRequestDialog.tsx',
     'apps/studio/src/workbench/PullRequestCaptures.tsx',
     'apps/studio/src/workbench/PullRequestLineage.tsx',
+    'apps/studio/src/pages/changes/ComparisonSearch.tsx',
   ],
   files: [
     'apps/studio/src/workbench/FilePanel.tsx',
@@ -146,6 +147,9 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/TextAttachments.tsx',
     'apps/studio/src/workbench/ImageAttachments.tsx',
     'apps/studio/src/workbench/context/ContextAttachments.tsx',
+    'apps/studio/src/workbench/session/composer/AsideCard.tsx',
+    'apps/studio/src/workbench/session/composer/PromptStash.tsx',
+    'apps/studio/src/workbench/widgets/AttachedReferences.tsx',
     'apps/studio/src/workbench/browser/NoteChips.tsx',
     'apps/studio/src/workbench/widgets/ChatWidgets.tsx',
     'apps/studio/src/workbench/widgets/OverviewWidgets.tsx',
@@ -264,6 +268,30 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/annotate/StyleView.tsx', near: /<SizeScope size="compact">/ },
   // The copy button over a code block: an icon button inside a field.
   { file: 'packages/react/src/components/CopyTextButton.tsx', near: /code \?/ },
+  // A pin's "Truncated" mark sits on its name row beside the byte size: a caption-sized badge,
+  // like the kit DiffReview's file row badges.
+  {
+    file: 'apps/studio/src/workbench/context/ContextAttachments.tsx',
+    near: /<SizeScope size="compact">/,
+  },
+  // An aside is a note inside the composer, not a turn: the kit permission card's compact
+  // controls and badge, while its answer keeps the body size.
+  {
+    file: 'apps/studio/src/workbench/session/composer/AsideCard.tsx',
+    near: /<SizeScope size="compact">/,
+  },
+  // The stash list opens from a composer chip: its rows' Restore and Delete are the kit
+  // composer's slot controls, compact.
+  {
+    file: 'apps/studio/src/workbench/session/composer/PromptStash.tsx',
+    near: /<SizeScope size="compact">/,
+  },
+  // The attached references under a reply are caption rows with their state badges, like the
+  // kit DiffReview's file rows.
+  {
+    file: 'apps/studio/src/workbench/widgets/AttachedReferences.tsx',
+    near: /<SizeScope size="compact">/,
+  },
 ];
 
 /** Fixed kit sizes, also inside a size expression: the compact steps. */

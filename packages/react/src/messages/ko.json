@@ -2798,10 +2798,10 @@
       "expandBoth": "변경 없는 줄 펼치기"
     },
     "search": {
-      "title": "바뀐 파일 내용 찾기",
+      "title": "바뀐 파일 내용 검색",
       "placeholder": "바뀐 내용 검색",
-      "searching": "찾는 중…",
-      "failed": "찾지 못했습니다: {message}",
+      "searching": "검색 중…",
+      "failed": "검색하지 못했습니다: {message}",
       "summary": "일치 {matches}개 · 파일 {searched}/{total}",
       "truncated": "결과가 잘렸습니다",
       "open": "{path}의 {side} {line}번째 줄 열기"
@@ -4637,8 +4637,8 @@
       "title": "첨부한 참조",
       "plain": "텍스트 첨부",
       "injected": "실림 · {time}",
-      "not_found": "제안함 · 보낸 요청에서 찾지 못함",
-      "unconfirmed": "제안함 · 보낸 요청 기록 없음"
+      "not_found": "제안함 · 찾지 못함",
+      "unconfirmed": "제안함 · 기록 없음"
     }
   },
   "ModelImport": {
@@ -7740,20 +7740,22 @@
   },
   "Aside": {
     "title": "곁질문",
-    "readOnly": "읽기 전용 · 대화에 기록되지 않습니다",
+    "readOnly": "읽기 전용",
+    "unrecorded": "대화에 기록되지 않습니다",
     "close": "곁질문 닫기",
     "question": "질문",
     "placeholder": "이 대화에 대해 물어보세요",
     "ask": "묻기",
     "waiting": "답을 기다리는 중…",
     "stop": "중지",
+    "stopFailed": "곁질문을 멈추지 못했습니다. 다시 시도하세요.",
     "retry": "다시 묻기",
     "failed": {
       "refused": "곁질문을 시작하지 못했습니다. 모델 설정을 확인하세요.",
       "ended": "곁질문이 답 없이 끝났습니다.",
       "unavailable": "곁질문을 보내지 못했습니다. 다시 시도하세요."
     },
-    "basis": "차례 {turns}개 · 실행 {run}까지",
+    "basis": "차례 {turns}개 · 실행 #{run}까지",
     "basisNone": "끝난 차례 없음",
     "again": "새 질문",
     "cite": "입력창에 인용",

@@ -10,9 +10,10 @@ import {
   ComparisonSearch,
   type TextAttachment,
 } from '@corral/contracts';
-import { waitForProjection } from '@corral/core';
+import { type RunSummary, type WorkSession, waitForProjection } from '@corral/core';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
+import { type ContextPinDeps, pinContext } from '../src/context-pins.ts';
 import { searchComparison } from '../src/files/comparison-search.ts';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import type { GhRunner } from '../src/pull-requests/gh.ts';
@@ -109,6 +110,9 @@ async function setup(options: { gh?: GhRunner } = {}) {
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+const wellFormed = (text: string | undefined) =>
+  text !== undefined &&
+  !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text);
 
 describe('pinned conversation references (features/transparent-context.md 고정 참조)', () => {
   it('pins a same-project conversation at its revision and leaves an earlier pin as it was', async () => {
@@ -136,6 +140,17 @@ describe('pinned conversation references (features/transparent-context.md 고정
     expect(again.provenance).toMatchObject({ kind: 'thread', turns: 2 });
     expect(again.sha256).not.toBe(pinned.sha256);
     expect(pinned.text).not.toContain('many writers');
+  });
+
+  it('lists the conversations to pin by title only, without their entries', async () => {
+    const s = await setup();
+    const source = await s.session('Schema notes');
+    await s.turn(source, 'cmd_titles', 'A long request body that stays on the server');
+    const listed = await s.send('GET', '/sessions?projectId=default&view=titles');
+    expect(listed.status).toBe(200);
+    expect(listed.body).toEqual([
+      { sessionId: source, title: 'Schema notes', archivedAt: null, meeting: false },
+    ]);
   });
 
   it('cuts long turns, stays under its byte cap and says it was truncated', async () => {
@@ -178,6 +193,151 @@ describe('pinned conversation references (features/transparent-context.md 고정
     ])
       expect((await refused(body))[0]).toBe(400);
     expect((await s.pin('session_missing', { kind: 'thread', sessionId: asker })).status).toBe(404);
+  });
+});
+
+describe('pinning without a server (features/transparent-context.md 고정 참조)', () => {
+  const at = '2026-12-07T00:00:00.000Z';
+  const conversation = (over: Partial<WorkSession>): WorkSession => ({
+    sessionId: 'session_source',
+    projectId: 'default',
+    corralId: null,
+    auto: null,
+    title: 'Source',
+    objective: '',
+    pinned: false,
+    revision: 3,
+    createdAt: at,
+    updatedAt: at,
+    archivedAt: null,
+    autoStart: false,
+    entries: [],
+    ...over,
+  });
+  const run = (index: number, status: RunSummary['status'] = 'succeeded'): RunSummary => ({
+    runId: `run_${String(index).padStart(2, '0')}`,
+    status,
+    corralId: 'corral_x',
+    startedAt: `2026-12-07T00:00:${String(index).padStart(2, '0')}.000Z`,
+    projectId: 'default',
+    sessionId: 'session_source',
+  });
+  const deps = (
+    sessions: WorkSession[],
+    over: Partial<ContextPinDeps> = {},
+  ): ContextPinDeps & { read: string[] } => {
+    const read: string[] = [];
+    return {
+      read,
+      session: async (id) => sessions.find((session) => session.sessionId === id) ?? null,
+      runs: () => [],
+      turn: (runId) => {
+        read.push(runId);
+        return { request: `asked in ${runId}`, answer: `answered in ${runId}` };
+      },
+      folders: async () => ({ repository: null, roots: ['/home/person/work'] }),
+      gh: async () => ({ code: 1, stdout: '' }),
+      now: () => at,
+      ...over,
+    };
+  };
+  const asker = conversation({ sessionId: 'session_asker', title: 'Asker' });
+
+  it('reads only the newest turns it keeps and names the last ended run', async () => {
+    const runs = [...Array.from({ length: 10 }, (_, i) => run(i + 1)), run(11, 'running')];
+    const d = deps([asker, conversation({})], { runs: () => runs });
+    const pinned = await pinContext(d, 'session_asker', {
+      kind: 'thread',
+      sessionId: 'session_source',
+    });
+    if (!pinned.ok) throw new Error(pinned.message);
+    expect(d.read).toEqual(runs.slice(2, 10).map((r) => r.runId));
+    expect(pinned.attachment.provenance).toMatchObject({
+      kind: 'thread',
+      turns: 8,
+      truncated: true,
+      throughRunId: 'run_10',
+    });
+  });
+
+  it('points at the request that began the last turn, not a later steer', async () => {
+    const entry = (entryId: string, intent: 'next' | 'steer') => ({
+      entryId,
+      intent,
+      text: entryId,
+      createdAt: at,
+      state: 'accepted',
+      runId: 'run_01',
+      executionId: null,
+      detail: null,
+    });
+    const source = conversation({
+      entries: [entry('entry_request', 'next'), entry('entry_steer', 'steer')],
+    } as Partial<WorkSession>);
+    const pinned = await pinContext(
+      deps([asker, source], { runs: () => [run(1)] }),
+      'session_asker',
+      {
+        kind: 'thread',
+        sessionId: 'session_source',
+      },
+    );
+    if (!pinned.ok) throw new Error(pinned.message);
+    expect(pinned.attachment.provenance).toMatchObject({ throughEntryId: 'entry_request' });
+  });
+
+  it('cuts on whole characters and masks the title it is named after', async () => {
+    const source = conversation({
+      title: `Deploy token=abcdefgh12345678 from /home/person/secret ${'😀'.repeat(80)}`,
+    });
+    const pinned = await pinContext(
+      deps([asker, source], {
+        runs: () => [run(1)],
+        turn: () => ({ request: `${'a'.repeat(1_999)}${'😀'.repeat(5)}`, answer: null }),
+      }),
+      'session_asker',
+      { kind: 'thread', sessionId: 'session_source' },
+    );
+    if (!pinned.ok) throw new Error(pinned.message);
+    expect(wellFormed(pinned.attachment.text)).toBe(true);
+    expect(wellFormed(pinned.attachment.name)).toBe(true);
+    expect(pinned.attachment.name).not.toContain('abcdefgh12345678');
+    expect(pinned.attachment.name).not.toContain('/home/person');
+  });
+
+  it('masks a pull request’s title, description and paths, and says when a field was cut', async () => {
+    const dir = gitRepo('https://github.com/o/r.git').dir;
+    const pinned = await pinContext(
+      deps([asker], {
+        folders: async () => ({ repository: dir, roots: [dir] }),
+        gh: async () => ({
+          code: 0,
+          stdout: JSON.stringify({
+            number: 7,
+            title: `Fix token=abcdefgh12345678 ${'t'.repeat(400)}`,
+            state: 'OPEN',
+            isDraft: false,
+            body: 'See /Users/person/notes.txt and api_key=supersecretvalue1',
+            url: 'https://github.com/o/r/pull/7',
+            baseRefName: 'main',
+            headRefName: 'feature',
+            headRefOid: 'c'.repeat(40),
+            files: [{ path: 'keys/sk-abcdefghijklmnop.txt', additions: 1, deletions: 0 }],
+          }),
+        }),
+      }),
+      'session_asker',
+      { kind: 'pull_request', number: 7 },
+    );
+    if (!pinned.ok) throw new Error(pinned.message);
+    for (const secret of [
+      'abcdefgh12345678',
+      '/Users/person',
+      'supersecretvalue1',
+      'sk-abcdefghij',
+    ])
+      expect(pinned.attachment.text).not.toContain(secret);
+    expect(pinned.attachment.provenance).toMatchObject({ truncated: true });
   });
 });
 
@@ -277,6 +437,26 @@ describe('side question (features/transparent-context.md 곁질문)', () => {
     });
     expect([withResult.status, withResult.body.error.code]).toEqual([400, 'SCHEMA_INVALID']);
   });
+
+  it('answers a resend with the first start even after another turn ended', async () => {
+    const s = await setup();
+    const sessionId = await s.session('Aside resend');
+    await s.turn(sessionId, 'cmd_before', 'Plan the schema');
+    const body = {
+      commandId: 'cmd_aside_resend',
+      sessionId,
+      question: 'What did we decide?',
+      modelProfile: 'model-a',
+      mode: 'mock',
+      aside: true,
+    };
+    const first = await s.send('POST', '/runs/explain', body);
+    expect(first.status).toBe(201);
+    await waitForProjection(s.transport, first.body.runId, (p) => p.status === 'succeeded');
+    await s.turn(sessionId, 'cmd_after', 'Add an index');
+    const again = await s.send('POST', '/runs/explain', body);
+    expect([again.status, again.body.runId]).toEqual([200, first.body.runId]);
+  });
 });
 
 describe('comparison search (features/transparent-context.md 비교 검색)', () => {
@@ -326,6 +506,11 @@ describe('comparison search (features/transparent-context.md 비교 검색)', ()
     ]);
     expect(result.matches[0]?.preview).toBe('old needle here');
     expect(result.matches[1]?.preview).toBe('NEW Needle here, [credential redacted]');
+    expect(result.matches.slice(0, 3).map((match) => match.highlight)).toEqual([
+      { start: 4, length: 6 },
+      { start: 4, length: 6 },
+      null,
+    ]);
     expect(result.searchedFiles).toBe(3);
     expect(result.matches).toHaveLength(200);
     expect(result.truncated).toBe(true);
@@ -337,6 +522,62 @@ describe('comparison search (features/transparent-context.md 비교 검색)', ()
     );
     expect(exact.matches.map((match) => [match.path, match.side])).toEqual([['a.txt', 'head']]);
     expect(exact.truncated).toBe(false);
+  });
+
+  it('masks the whole line before cutting its preview, and marks hits within that preview', async () => {
+    const { dir, run } = gitRepo();
+    writeFileSync(join(dir, 'a.txt'), 'start\n');
+    run('add', '.');
+    run('commit', '-q', '-m', 'base');
+    const from = run('rev-parse', 'HEAD^{tree}');
+    writeFileSync(
+      join(dir, 'a.txt'),
+      `token=${'s'.repeat(200)} needle\n${'😀'.repeat(130)}x needle\n`,
+    );
+    run('add', '.');
+    run('commit', '-q', '-m', 'head');
+    const result = await searchComparison(
+      dir,
+      input(from, run('rev-parse', 'HEAD^{tree}'), 'needle'),
+      new AbortController().signal,
+    );
+    const [masked, wide] = result.matches;
+    expect(masked?.preview).toBe('[credential redacted] needle');
+    expect(masked?.highlight).toEqual({ start: 22, length: 6 });
+    expect(wellFormed(wide?.preview)).toBe(true);
+    const hit = wide?.highlight;
+    expect(hit && wide.preview.slice(hit.start, hit.start + hit.length)).toBe('needle');
+  });
+
+  it('searches only trees this conversation keeps', async () => {
+    const s = await setup();
+    const { dir, run } = gitRepo();
+    writeFileSync(join(dir, 'a.txt'), 'needle old\n');
+    run('add', '.');
+    run('commit', '-q', '-m', 'old');
+    const foreign = run('rev-parse', 'HEAD^{tree}');
+    const foreignCommit = run('rev-parse', 'HEAD');
+    writeFileSync(join(dir, 'a.txt'), 'needle new\n');
+    run('add', '.');
+    run('commit', '-q', '-m', 'base');
+    const base = run('rev-parse', 'HEAD^{tree}');
+    expect((await s.send('PUT', '/projects/default/workspace', { path: dir })).status).toBe(201);
+    expect((await s.send('PATCH', '/projects/default/workspace', { trusted: true })).status).toBe(
+      200,
+    );
+    const sessionId = await s.session('Review');
+    expect((await s.send('POST', `/sessions/${sessionId}/worktree`)).status).toBeLessThan(300);
+    const search = (from: string, to: string) =>
+      s.send('POST', `/sessions/${sessionId}/review/search`, { from, to, query: 'needle' });
+    expect((await search(base, base)).status).toBe(200);
+    for (const [from, to] of [
+      [foreign, base],
+      [base, foreign],
+      [foreignCommit, base],
+    ] as const) {
+      const refused = await search(from, to);
+      expect([refused.status, refused.body.error?.code]).toEqual([409, 'REVISION_CONFLICT']);
+    }
   });
 
   it('stops when the request is dropped', async () => {

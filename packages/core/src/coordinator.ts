@@ -94,6 +94,7 @@ import {
   RuntimeContext,
   type RuntimeFiles,
   type Scheduler,
+  SentAttachments,
   SessionConversation,
   type SetBreakpointsCommand,
   StartRunRequest,
@@ -4933,6 +4934,11 @@ export class Coordinator {
     return this.store.getCommand(START_SCOPE, commandId) !== null;
   }
 
+  startedConversation(commandId: string): string | null {
+    const runId = this.store.getCommand(START_SCOPE, commandId)?.runId;
+    return (runId && this.store.getRun(runId)?.snapshot.conversation?.throughRunId) || null;
+  }
+
   /** Reserve a cancelled auto start before its POST arrives; the command ID stays consumed. */
   cancelAutoStart(commandId: string, sessionId: string): StartRunResult {
     if (!Identifier.safeParse(commandId).success || !Identifier.safeParse(sessionId).success)
@@ -5194,12 +5200,14 @@ export class Coordinator {
   private releaseSettledBodies(runId?: string) {
     const summaries = this.store.listRuns();
     const current = runId ? this.store.getRun(runId) : null;
+    const sweepsSession =
+      !!current?.sessionId && !isAsideRun({ corralId: current.snapshot.definition.id });
     const candidates = summaries
       .filter(
         (summary) =>
           !runId ||
           summary.runId === runId ||
-          (current?.sessionId && summary.sessionId === current.sessionId),
+          (sweepsSession && summary.sessionId === current?.sessionId),
       )
       .map((summary) => this.store.getRun(summary.runId)!)
       .filter((run) => canReleaseArtifactBodies(run.projection));
@@ -9486,6 +9494,7 @@ export class Coordinator {
       return ProtectedContext.parse({ version: 1, text, hash: hashOf(text) });
     };
     const recordedPayloads = new Set<string>();
+    const sentAttachments = new Set<string>();
     let committedCheckpointChunks = new Set<string>();
     const committedCheckpointSources = new Map<
       string,
@@ -10359,6 +10368,19 @@ export class Coordinator {
           throw new Error('unknown or already recorded request');
         this.commit(run, [{ type: 'model.payload_recorded', executionId, payload: record }]);
         recordedPayloads.add(record.modelCallId);
+      },
+      recordSentAttachments: async (raw: SentAttachments) => {
+        requireActive();
+        const record = SentAttachments.parse(raw);
+        if (
+          !recordedPayloads.has(record.modelCallId) ||
+          lastCall?.modelCallId !== record.modelCallId ||
+          sentAttachments.has(record.modelCallId) ||
+          run.projection.modelCalls[record.modelCallId]?.finished
+        )
+          throw new Error('unknown or already reported request');
+        this.commit(run, [{ type: 'model.attachments_sent', executionId, payload: record }]);
+        sentAttachments.add(record.modelCallId);
       },
       pendingDirectives: () =>
         run.projection.directiveOrder.flatMap((id) => {

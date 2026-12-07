@@ -8,6 +8,7 @@ const pinned = createTextAttachment('thread.md', 'text/markdown', '고정한 대
   sessionId: 'session_b',
   revision: 3,
   throughEntryId: 'entry_9',
+  throughRunId: 'run_9',
   turns: 2,
   snapshotAt: '2026-12-07T00:00:00.000Z',
   truncated: false,
@@ -33,10 +34,16 @@ describe('attachment evidence (features/transparent-context.md 실린 첨부의 
     ]);
   });
 
+  it('matches the framed block, never the bare body found elsewhere in the payload', () => {
+    const short = createTextAttachment('role.txt', 'text/plain', 'user');
+    const asked = directiveWithAttachments('Look', [short]);
+    expect(attachmentEvidence([asked], payloadWith('Look'))).toEqual([]);
+  });
+
   it('finds every body of a request that the payload carries as a whole', () => {
     expect(
       attachmentEvidence([brief], payloadWith(brief))
-        .map((item) => item.sha256)
+        ?.map((item) => item.sha256)
         .sort(),
     ).toEqual([pinned.sha256, other.sha256].sort());
   });

@@ -5,7 +5,14 @@ import {
   type TextAttachment,
 } from '@corral/contracts';
 import { createTextAttachment, type RuntimeTransport, waitForProjection } from '@corral/core';
-import { Button, fontWeights, MessageBody, Textarea } from '@corral/react/components';
+import {
+  Badge,
+  Button,
+  fontWeights,
+  MessageBody,
+  SizeScope,
+  Textarea,
+} from '@corral/react/components';
 import { X } from '@corral/react/icons';
 import { type RefObject, useCallback, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -19,55 +26,108 @@ export interface AsideBasis {
   throughRun: number | null;
 }
 
-type Asked = { question: string; basis: AsideBasis };
+type Asked = { question: string };
 export type AsideState =
   | { phase: 'asking'; draft: string }
-  | (Asked & { phase: 'waiting'; runId: string | null })
-  | (Asked & { phase: 'answered'; runId: string; modelCallId: string; answer: string })
+  | (Asked & { phase: 'waiting'; runId: string | null; stopFailed?: boolean })
+  | (Asked & {
+      phase: 'answered';
+      runId: string;
+      modelCallId: string;
+      answer: string;
+      basis: AsideBasis;
+    })
   | (Asked & {
       phase: 'failed';
       runId: string | null;
       reason: 'refused' | 'ended' | 'unavailable';
+      stopFailed?: boolean;
     });
 
 type ExplainTransport = RuntimeTransport & Partial<Pick<HttpSseTransport, 'startExplain'>>;
+
+function startedBasis(
+  transport: RuntimeTransport,
+  runId: string,
+  runNumber: (runId: string) => number | null,
+) {
+  return new Promise<AsideBasis>((resolve) => {
+    let done = false;
+    let stop: (() => void) | undefined;
+    const finish = (basis: AsideBasis) => {
+      if (done) return;
+      done = true;
+      stop?.();
+      resolve(basis);
+    };
+    stop = transport.subscribe(runId, 0, {
+      onEvent: (event) => {
+        if (event.type !== 'run.started') return;
+        const conversation = event.payload.conversation;
+        finish({
+          turns: conversation?.turns.length ?? 0,
+          throughRun: conversation ? runNumber(conversation.throughRunId) : null,
+        });
+      },
+      onError: () => finish({ turns: 0, throughRun: null }),
+    });
+    if (done) stop();
+  });
+}
 
 export function useAside({
   sessionId,
   modelProfile,
   mode,
-  basis,
+  runNumber,
 }: {
   sessionId: string;
   modelProfile: string;
   mode: 'mock' | 'live';
-  basis: () => AsideBasis;
+  runNumber: (runId: string) => number | null;
 }) {
   const services = useServices();
   const transport = services.transport as ExplainTransport;
   const available = services.mode === 'server' && typeof transport.startExplain === 'function';
   const [state, setState] = useState<AsideState | null>(null);
   const attempt = useRef(0);
+  const active = useRef<string | null>(null);
   const cancelRun = (runId: string) =>
-    void runCommand(
-      {
-        services,
-        newId: newCommandId,
-        setError: () => {},
-        onChange: () => {},
-        onResult: () => {},
-      },
-      'cancel',
-      runId,
-    );
+    new Promise<boolean>((resolve) => {
+      let failed = false;
+      runCommand(
+        {
+          services,
+          newId: newCommandId,
+          setError: () => {},
+          onChange: () => {},
+          onResult: (_runId, failure) => {
+            failed = failure !== null;
+          },
+        },
+        'cancel',
+        runId,
+      ).then(
+        () => {
+          if (!failed && active.current === runId) active.current = null;
+          resolve(!failed);
+        },
+        () => resolve(false),
+      );
+    });
+  const settle = (runId: string) => {
+    if (active.current === runId) active.current = null;
+  };
   const ask = async (question: string) => {
     const id = ++attempt.current;
-    const asked = { question, basis: basis() };
+    const asked = { question };
+    if (active.current) void cancelRun(active.current);
     setState({ phase: 'waiting', runId: null, ...asked });
     if (!transport.startExplain) {
       setState({ phase: 'failed', runId: null, reason: 'unavailable', ...asked });
       return;
     }
+    let known: string | null = null;
     try {
       const started = await transport.startExplain({
         commandId: newCommandId(),
@@ -79,17 +139,23 @@ export function useAside({
       });
       const runId = started.runId;
       if (id !== attempt.current) {
-        if (runId) cancelRun(runId);
+        if (runId) void cancelRun(runId);
         return;
       }
       if (!runId) {
         setState({ phase: 'failed', runId: null, reason: 'refused', ...asked });
         return;
       }
+      known = runId;
+      active.current = runId;
       setState({ phase: 'waiting', runId, ...asked });
-      const ended = await waitForProjection(transport, runId, (projection) =>
-        TERMINAL_RUN_STATUSES.has(projection.status),
-      );
+      const [ended, basis] = await Promise.all([
+        waitForProjection(transport, runId, (projection) =>
+          TERMINAL_RUN_STATUSES.has(projection.status),
+        ),
+        startedBasis(transport, runId, runNumber),
+      ]);
+      settle(runId);
       if (id !== attempt.current) return;
       const modelCallId = Object.values(ended.executions)
         .flatMap((execution) => execution.modelCallIds)
@@ -101,30 +167,52 @@ export function useAside({
       if (id !== attempt.current) return;
       setState(
         ended.status === 'succeeded' && answer && modelCallId
-          ? { phase: 'answered', runId, modelCallId, answer, ...asked }
+          ? { phase: 'answered', runId, modelCallId, answer, basis, ...asked }
           : { phase: 'failed', runId, reason: 'ended', ...asked },
       );
     } catch {
       if (id === attempt.current)
-        setState({ phase: 'failed', runId: null, reason: 'unavailable', ...asked });
+        setState({ phase: 'failed', runId: known, reason: 'unavailable', ...asked });
     }
   };
-  const stop = () => {
-    if (state?.phase !== 'waiting') return;
-    attempt.current += 1;
-    if (state.runId) cancelRun(state.runId);
-    setState({ phase: 'asking', draft: state.question });
+  const halt = async () => {
+    const runId = active.current;
+    if (!runId) return true;
+    const stopped = await cancelRun(runId);
+    if (!stopped)
+      setState((current) =>
+        current && (current.phase === 'waiting' || current.phase === 'failed')
+          ? { ...current, stopFailed: true }
+          : current,
+      );
+    return stopped;
   };
-  const close = () => {
+  const stop = async () => {
+    if (state?.phase !== 'waiting') return;
+    const question = state.question;
+    if (!(await halt())) return;
     attempt.current += 1;
-    if (state?.phase === 'waiting' && state.runId) cancelRun(state.runId);
+    setState({ phase: 'asking', draft: question });
+  };
+  const close = async () => {
+    if (!(await halt())) return;
+    attempt.current += 1;
     setState(null);
   };
   const open = (question?: string) => {
     if (question?.trim()) void ask(question.trim());
-    else setState({ phase: 'asking', draft: '' });
+    else {
+      if (active.current) void cancelRun(active.current);
+      attempt.current += 1;
+      setState({ phase: 'asking', draft: '' });
+    }
   };
-  return { available, state, setState, open, ask, stop, close };
+  const release = () => {
+    attempt.current += 1;
+    if (active.current) void cancelRun(active.current);
+    active.current = null;
+  };
+  return { available, state, setState, open, ask, stop, close, release };
 }
 
 export type Aside = ReturnType<typeof useAside>;
@@ -173,106 +261,124 @@ export function AsideCard({
     if (added) inputRef.current?.focus();
   };
   return (
-    <section
-      data-slot="composer-aside"
-      aria-label={t('title')}
-      className="mx-1.5 mb-1 flex min-w-0 flex-col gap-2 rounded-lg fill-group px-3 py-2"
-    >
-      <header className="flex min-w-0 items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <p className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
-            {t('title')}
-          </p>
-          <p className="truncate text-micro text-muted-foreground">
-            {t('readOnly')} · {modelLabel}
-          </p>
-        </div>
-        <Button variant="ghost" size="icon" aria-label={t('close')} onClick={aside.close}>
-          <X />
-        </Button>
-      </header>
-      {state.phase === 'asking' ? (
-        <form
-          className="flex min-w-0 flex-col gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (state.draft.trim()) void aside.ask(state.draft.trim());
-          }}
-        >
-          <Textarea
-            ref={focusOnOpen}
-            aria-label={t('question')}
-            placeholder={t('placeholder')}
-            value={state.draft}
-            maxLength={12_000}
-            rows={2}
-            onChange={(event) => aside.setState({ phase: 'asking', draft: event.target.value })}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                event.currentTarget.form?.requestSubmit();
-              }
-              if (event.key === 'Escape') aside.close();
-            }}
-          />
-          <div className="flex justify-end">
-            <Button type="submit" disabled={!state.draft.trim()}>
-              {t('ask')}
-            </Button>
+    <SizeScope size="compact">
+      <section
+        data-slot="composer-aside"
+        aria-label={t('title')}
+        className="mx-1.5 mb-1 flex min-w-0 flex-col gap-2 rounded-lg border border-dashed border-border px-3 py-2"
+      >
+        <header className="flex min-w-0 items-start gap-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <p className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
+                {t('title')}
+              </p>
+              <Badge className="shrink-0">{t('readOnly')}</Badge>
+            </div>
+            <p className="flex min-w-0 items-baseline gap-2 text-micro text-muted-foreground">
+              <span className="min-w-0 flex-1">{t('unrecorded')}</span>
+              <span className="max-w-[50%] shrink-0 truncate" title={modelLabel}>
+                {modelLabel}
+              </span>
+            </p>
           </div>
-        </form>
-      ) : (
-        <>
-          <p className="whitespace-pre-wrap break-words text-caption text-muted-foreground">
-            {state.question}
-          </p>
-          {state.phase === 'waiting' ? (
-            <div className="flex items-center justify-between gap-2">
-              <p role="status" className="text-caption text-muted-foreground">
-                {t('waiting')}
-              </p>
-              <Button variant="ghost" onClick={aside.stop}>
-                {t('stop')}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t('close')}
+            onClick={() => void aside.close()}
+          >
+            <X />
+          </Button>
+        </header>
+        {state.phase === 'asking' ? (
+          <form
+            className="flex min-w-0 flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (state.draft.trim()) void aside.ask(state.draft.trim());
+            }}
+          >
+            <Textarea
+              ref={focusOnOpen}
+              aria-label={t('question')}
+              placeholder={t('placeholder')}
+              value={state.draft}
+              maxLength={12_000}
+              rows={2}
+              onChange={(event) => aside.setState({ phase: 'asking', draft: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+                if (event.key === 'Escape') void aside.close();
+              }}
+            />
+            <div className="flex justify-end">
+              <Button type="submit" disabled={!state.draft.trim()}>
+                {t('ask')}
               </Button>
             </div>
-          ) : state.phase === 'failed' ? (
-            <div className="flex items-center justify-between gap-2">
-              <p role="alert" className="text-caption text-warning">
-                {t(`failed.${state.reason}`)}
-              </p>
-              <Button variant="ghost" onClick={() => void aside.ask(state.question)}>
-                {t('retry')}
-              </Button>
-            </div>
-          ) : (
-            <>
-              <div className="max-h-60 min-w-0 overflow-y-auto">
-                <ReplyBody runId={state.runId} modelCallId={state.modelCallId}>
-                  <MessageBody text={state.answer} markdown size="chat" copy={false} />
-                </ReplyBody>
-              </div>
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <p className="min-w-0 flex-1 text-micro text-muted-foreground">
-                  {state.basis.throughRun
-                    ? t('basis', { turns: state.basis.turns, run: state.basis.throughRun })
-                    : t('basisNone')}
+          </form>
+        ) : (
+          <>
+            <p className="whitespace-pre-wrap break-words text-caption text-muted-foreground">
+              {state.question}
+            </p>
+            {state.phase === 'waiting' ? (
+              <div className="flex items-center justify-between gap-2">
+                <p role="status" className="text-caption text-muted-foreground">
+                  {t('waiting')}
                 </p>
-                <Button variant="ghost" onClick={() => aside.open()}>
-                  {t('again')}
-                </Button>
-                <Button variant="tertiary" onClick={cite}>
-                  {t('cite')}
+                <Button variant="ghost" onClick={() => void aside.stop()}>
+                  {t('stop')}
                 </Button>
               </div>
-              {citeFailed ? (
+            ) : state.phase === 'failed' ? (
+              <div className="flex items-center justify-between gap-2">
                 <p role="alert" className="text-caption text-warning">
-                  {t('citeFull')}
+                  {t(`failed.${state.reason}`)}
                 </p>
-              ) : null}
-            </>
-          )}
-        </>
-      )}
-    </section>
+                <Button variant="ghost" onClick={() => void aside.ask(state.question)}>
+                  {t('retry')}
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="max-h-60 min-w-0 overflow-y-auto">
+                  <ReplyBody runId={state.runId} modelCallId={state.modelCallId}>
+                    <MessageBody text={state.answer} markdown copy={false} />
+                  </ReplyBody>
+                </div>
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <p className="min-w-0 flex-1 text-micro text-muted-foreground">
+                    {state.basis.throughRun
+                      ? t('basis', { turns: state.basis.turns, run: state.basis.throughRun })
+                      : t('basisNone')}
+                  </p>
+                  <Button variant="ghost" onClick={() => aside.open()}>
+                    {t('again')}
+                  </Button>
+                  <Button variant="tertiary" onClick={cite}>
+                    {t('cite')}
+                  </Button>
+                </div>
+                {citeFailed ? (
+                  <p role="alert" className="text-caption text-warning">
+                    {t('citeFull')}
+                  </p>
+                ) : null}
+              </>
+            )}
+            {(state.phase === 'waiting' || state.phase === 'failed') && state.stopFailed ? (
+              <p role="alert" className="text-caption text-warning">
+                {t('stopFailed')}
+              </p>
+            ) : null}
+          </>
+        )}
+      </section>
+    </SizeScope>
   );
 }

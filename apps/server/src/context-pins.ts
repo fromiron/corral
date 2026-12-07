@@ -48,8 +48,16 @@ const refuse = (code: ErrorCode, message: string): ContextPinResult => ({
 
 const bytesOf = (text: string) => Buffer.byteLength(text, 'utf8');
 
+function sliceChars(text: string, max: number) {
+  if (text.length <= max) return text;
+  const end = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;
+  return text.slice(0, end);
+}
+
 function cut(text: string, max: number) {
-  return text.length > max ? { text: `${text.slice(0, max)}…`, cut: true } : { text, cut: false };
+  return text.length > max
+    ? { text: `${sliceChars(text, max)}…`, cut: true }
+    : { text, cut: false };
 }
 
 function fitBytes(text: string, max: number) {
@@ -59,11 +67,13 @@ function fitBytes(text: string, max: number) {
 }
 
 function attachmentName(base: string) {
-  const name = base
-    .replace(/[/\\\p{Cc}]+/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 100);
+  const name = sliceChars(
+    base
+      .replace(/[/\\\p{Cc}]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+    100,
+  ).trim();
   return `${name || 'conversation'}.md`;
 }
 
@@ -95,11 +105,11 @@ async function pinThread(
   const ended = deps
     .runs()
     .filter((run) => run.sessionId === target.sessionId && TERMINAL_RUN_STATUSES.has(run.status))
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
-    .flatMap((run) => {
-      const turn = deps.turn(run.runId);
-      return turn ? [{ runId: run.runId, ...turn }] : [];
-    });
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const kept = ended.slice(-CONTEXT_PIN_LIMITS.turns).flatMap((run) => {
+    const turn = deps.turn(run.runId);
+    return turn ? [{ runId: run.runId, ...turn }] : [];
+  });
   const snapshotAt = deps.now();
   const objective = cut(clean(target.objective), CONTEXT_PIN_LIMITS.objective);
   let truncated = objective.cut || ended.length > CONTEXT_PIN_LIMITS.turns;
@@ -111,7 +121,7 @@ async function pinThread(
     ].join('\n');
   const blocks: { runId: string; text: string }[] = [];
   let used = bytesOf(head(CONTEXT_PIN_LIMITS.turns)) + 64;
-  for (const turn of ended.slice(-CONTEXT_PIN_LIMITS.turns).reverse()) {
+  for (const turn of kept.reverse()) {
     const asked = cut(clean(turn.request), CONTEXT_PIN_LIMITS.request);
     const answered =
       turn.answer === null ? null : cut(clean(turn.answer), CONTEXT_PIN_LIMITS.answer);
@@ -135,16 +145,18 @@ async function pinThread(
   ].join('\n');
   const last = blocks.at(-1)?.runId;
   const throughEntryId = last
-    ? (target.entries.findLast((entry) => entry.runId === last)?.entryId ?? null)
+    ? (target.entries.find((entry) => entry.runId === last && entry.intent !== 'steer')?.entryId ??
+      null)
     : null;
   return {
     ok: true,
-    attachment: createTextAttachment(attachmentName(target.title), 'text/markdown', text, {
+    attachment: createTextAttachment(attachmentName(clean(target.title)), 'text/markdown', text, {
       kind: 'thread',
       projectId: target.projectId,
       sessionId: target.sessionId,
       revision: target.revision,
       throughEntryId,
+      throughRunId: ended.at(-1)?.runId ?? null,
       turns: blocks.length,
       snapshotAt,
       truncated,
@@ -173,7 +185,12 @@ async function pinPullRequest(
   requester: WorkSession,
   number: number,
 ): Promise<ContextPinResult> {
-  const { repository: folder } = await deps.folders(requester.sessionId, requester.projectId);
+  const { repository: folder, roots } = await deps.folders(
+    requester.sessionId,
+    requester.projectId,
+  );
+  const clean = (value: unknown, max: number) =>
+    cut(redactCredentialsAndPaths(text(value), roots), max);
   const origin = folder
     ? parseGitHubRemote(
         await gitText(folder, ['config', '--get', 'remote.origin.url']).catch(() => ''),
@@ -205,23 +222,37 @@ async function pinPullRequest(
     return refuse('CAPABILITY_DENIED', 'GitHub could not be read');
   }
   const headSha = text(pr.headRefOid);
-  const baseRefName = text(pr.baseRefName).slice(0, 255);
+  const baseRef = text(pr.baseRefName);
+  const baseRefName = sliceChars(baseRef, 255);
   if (pr.number !== number || !/^[a-f0-9]{40}$/.test(headSha) || !baseRefName)
     return refuse('CAPABILITY_DENIED', 'GitHub could not be read');
   const observedAt = deps.now();
   const listed = Array.isArray(pr.files) ? pr.files : [];
-  const files = listed.slice(0, CONTEXT_PIN_LIMITS.files).map((file) => {
+  const paths = listed.slice(0, CONTEXT_PIN_LIMITS.files).map((file) => {
     const entry = (file ?? {}) as { path?: unknown; additions?: unknown; deletions?: unknown };
-    return `- ${text(entry.path).slice(0, 300)} (+${Number(entry.additions) || 0} −${Number(entry.deletions) || 0})`;
+    const path = clean(entry.path, 300);
+    return {
+      cut: path.cut,
+      line: `- ${path.text} (+${Number(entry.additions) || 0} −${Number(entry.deletions) || 0})`,
+    };
   });
-  const body = cut(text(pr.body), CONTEXT_PIN_LIMITS.body);
-  let truncated = body.cut || listed.length > files.length;
+  const files = paths.map((path) => path.line);
+  const title = clean(pr.title, 300);
+  const headRef = clean(pr.headRefName, 255);
+  const body = clean(pr.body, CONTEXT_PIN_LIMITS.body);
+  let truncated =
+    baseRefName !== baseRef ||
+    body.cut ||
+    title.cut ||
+    headRef.cut ||
+    paths.some((path) => path.cut) ||
+    listed.length > files.length;
   const render = (description: string) =>
     [
-      `# Pull request #${number}: ${text(pr.title).slice(0, 300)}`,
+      `# Pull request #${number}: ${title.text}`,
       `Repository: ${repository}`,
       `State: ${text(pr.state)}${pr.isDraft === true ? ' (draft)' : ''}`,
-      `Base: ${baseRefName}; head: ${text(pr.headRefName).slice(0, 255)} at ${headSha}`,
+      `Base: ${baseRefName}; head: ${headRef.text} at ${headSha}`,
       `Observed: ${observedAt}`,
       ...(typeof pr.url === 'string' ? [`URL: ${pr.url}`] : []),
       '',

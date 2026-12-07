@@ -174,6 +174,14 @@ export function FileDiff({
   const before = sides ? sideText(sides.before) : null;
   const after = sides ? sideText(sides.after) : null;
   const source = sides?.after.kind === 'text' ? sides.after.text : (before ?? '');
+  const jumped = jump ? aroundLine(jump.side === 'base' ? before : after, jump.line) : null;
+  const showJump = useCallback(
+    (node: HTMLElement | null) => {
+      if (node && jumpedAt !== undefined)
+        node.scrollIntoView({ block: 'center', inline: 'nearest' });
+    },
+    [jumpedAt],
+  );
   const download = () => {
     const url = URL.createObjectURL(new Blob([source], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
@@ -338,7 +346,21 @@ export function FileDiff({
                   fill && 'min-h-0 flex-1',
                 )}
               >
-                {source}
+                {jumped ? (
+                  <>
+                    {jumped.before}
+                    <mark
+                      ref={showJump}
+                      data-testid="raw-jump-line"
+                      className="inline-block w-full rounded-sm bg-selected text-foreground"
+                    >
+                      {jumped.line}
+                    </mark>
+                    {jumped.after}
+                  </>
+                ) : (
+                  source
+                )}
               </pre>
             </div>
           ) : diff && diff !== 'stopped' ? (
@@ -400,6 +422,20 @@ export function FileDiff({
       )}
     </div>
   );
+}
+
+function aroundLine(text: string | null, line: number) {
+  if (text === null) return null;
+  let start = 0;
+  for (let at = 1; at < line; at++) {
+    const next = text.indexOf('\n', start);
+    if (next < 0) return null;
+    start = next + 1;
+  }
+  const end = text.indexOf('\n', start);
+  return end < 0
+    ? { before: text.slice(0, start), line: text.slice(start), after: '' }
+    : { before: text.slice(0, start), line: text.slice(start, end), after: text.slice(end) };
 }
 
 export function ProvenanceMark({

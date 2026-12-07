@@ -22,22 +22,24 @@ export function attachedReferences(
   events: readonly RunEvent[],
 ): AttachedReference[] {
   if (!runId) return [];
-  const offered = new Map<string, TextAttachment>();
-  const offer = (items: readonly TextAttachment[] | undefined) => {
-    for (const item of items ?? []) if (!offered.has(item.sha256)) offered.set(item.sha256, item);
+  const offered = new Map<string, { item: TextAttachment; at: number }>();
+  const offer = (items: readonly TextAttachment[] | undefined, at: number) => {
+    for (const item of items ?? [])
+      if (!offered.has(item.sha256)) offered.set(item.sha256, { item, at });
   };
-  for (const entry of entries) if (entry.runId === runId) offer(entry.attachments);
-  for (const event of events)
+  for (const entry of entries) if (entry.runId === runId) offer(entry.attachments, -1);
+  for (const [at, event] of events.entries())
     if (event.runId === runId && event.type === 'directive.accepted')
-      offer(event.payload.attachments);
+      offer(event.payload.attachments, at);
   if (!offered.size) return [];
-  const confirmed = events.flatMap((event) =>
-    event.runId === runId && event.type === 'model.payload_recorded' && event.payload.attachments
-      ? [{ recordedAt: event.recordedAt, found: event.payload.attachments }]
+  const sent = [...events.entries()].flatMap(([at, event]) =>
+    event.runId === runId && event.type === 'model.attachments_sent'
+      ? [{ at, recordedAt: event.recordedAt, found: event.payload.attachments }]
       : [],
   );
-  return [...offered.values()].map((item) => {
-    const first = confirmed.find((record) =>
+  return [...offered.values()].map(({ item, at }) => {
+    const checked = sent.filter((record) => record.at > at);
+    const first = checked.find((record) =>
       record.found.some((found) => found.sha256 === item.sha256 && found.bytes === item.bytes),
     );
     return {
@@ -47,7 +49,7 @@ export function attachedReferences(
       source: item.provenance ?? null,
       state: first
         ? { kind: 'injected', recordedAt: first.recordedAt }
-        : confirmed.length
+        : checked.length
           ? { kind: 'not_found' }
           : { kind: 'unconfirmed' },
     };

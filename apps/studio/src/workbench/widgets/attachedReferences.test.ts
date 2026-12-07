@@ -9,6 +9,7 @@ const pinned = createTextAttachment('Release notes.md', 'text/markdown', '# Rele
   sessionId: 'session-b',
   revision: 3,
   throughEntryId: null,
+  throughRunId: null,
   turns: 2,
   snapshotAt: '2026-12-07T09:00:00.000Z',
   truncated: false,
@@ -16,16 +17,17 @@ const pinned = createTextAttachment('Release notes.md', 'text/markdown', '# Rele
 const steered = createTextAttachment('later.txt', 'text/plain', 'sent while running');
 const payload = (runId: string, recordedAt: string, found?: { sha256: string; bytes: number }[]) =>
   ({
-    type: 'model.payload_recorded',
+    type: found ? 'model.attachments_sent' : 'model.payload_recorded',
     runId,
     recordedAt,
-    payload: {
-      modelCallId: `call-${recordedAt}`,
-      payloadHash: 'b'.repeat(64),
-      payloadBytes: 1,
-      skills: [],
-      ...(found ? { attachments: found } : {}),
-    },
+    payload: found
+      ? { modelCallId: `call-${recordedAt}`, attachments: found }
+      : {
+          modelCallId: `call-${recordedAt}`,
+          payloadHash: 'b'.repeat(64),
+          payloadBytes: 1,
+          skills: [],
+        },
   }) as unknown as RunEvent;
 const directive = (runId: string) =>
   ({
@@ -64,6 +66,20 @@ describe('offered and injected attachments', () => {
         ]),
       ]),
     ).toEqual([['Release notes.md', { kind: 'not_found' }]]);
+  });
+
+  it('counts only requests sent after the attachment was offered', () => {
+    expect(
+      states([
+        payload('run-1', '2026-12-07T09:02:00.000Z', [
+          { sha256: pinned.sha256, bytes: pinned.bytes },
+        ]),
+        directive('run-1'),
+      ]),
+    ).toEqual([
+      ['Release notes.md', { kind: 'injected', recordedAt: '2026-12-07T09:02:00.000Z' }],
+      ['later.txt', { kind: 'unconfirmed' }],
+    ]);
   });
 
   it('reads only the shown run, adding what its directives offered', () => {

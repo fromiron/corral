@@ -155,6 +155,48 @@ it('does not hide a missing body that remains readable', () => {
   }
 });
 
+it('keeps a side question out of the transcript it reads (features/transparent-context.md 곁질문)', () => {
+  const { db, search } = transcriptFixture();
+  try {
+    const projection = emptyProjection('run_aside');
+    projection.status = 'succeeded';
+    db.prepare(
+      "INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{}','succeeded',1,?,'y','session')",
+    ).run(JSON.stringify(projection));
+    db.prepare('INSERT INTO artifact_texts VALUES (?,?,?)').run(
+      'run_aside',
+      'aside_answer',
+      'asidebodytoken',
+    );
+    const event = {
+      type: 'artifact.version_created',
+      runSeq: 1,
+      payload: { artifactVersionId: 'aside_answer' },
+    };
+    db.prepare('INSERT INTO run_events VALUES (?,?,?,?,?)').run(
+      'run_aside',
+      1,
+      'event_aside',
+      event.type,
+      JSON.stringify(event),
+    );
+    new SqliteRunStore(db).putConversationTurn('run_aside', {
+      runId: 'run_aside',
+      request: 'asidequestiontoken',
+      answer: 'asideanswertoken',
+      artifactVersionId: 'aside_answer',
+      status: 'succeeded',
+    });
+    for (const query of ['asidequestiontoken', 'asideanswertoken', 'asidebodytoken'])
+      expect(search.search({ query, includeTranscript: true }).hits).toEqual([]);
+    expect(
+      search.search({ query: 'ordinaryanswertoken', includeTranscript: true }).hits,
+    ).toHaveLength(1);
+  } finally {
+    db.close();
+  }
+});
+
 it('finds an advisor’s advice as model text, never as the person’s message', () => {
   const { db, search } = transcriptFixture();
   try {

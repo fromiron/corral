@@ -248,6 +248,13 @@ import type {
   WorkSession,
 } from '@corral/core';
 
+export interface SessionTitle {
+  sessionId: string;
+  title: string;
+  archivedAt: string | null;
+  meeting: boolean;
+}
+
 /** POST /api/v1/runs/auto. */
 export interface AutoRunStart {
   harness?: import('@corral/contracts').HarnessBindingRef;
@@ -3213,6 +3220,9 @@ export class WorkspacesApi {
       body: JSON.stringify(input),
       signal,
     });
+  }
+  sessionTitles(projectId: string): Promise<SessionTitle[]> {
+    return this.send(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
   }
   pinContext(sessionId: string, input: ContextPinRequest): Promise<{ attachment: TextAttachment }> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/context-pin`, 'POST', input);

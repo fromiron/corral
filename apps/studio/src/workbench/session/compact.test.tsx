@@ -95,7 +95,11 @@ function projection() {
   return value;
 }
 
-async function mount(running: RunSummary | null, snapshot = projection()) {
+async function mount(
+  running: RunSummary | null,
+  snapshot = projection(),
+  workspaces: Record<string, unknown> | null = null,
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
@@ -139,7 +143,7 @@ async function mount(running: RunSummary | null, snapshot = projection()) {
     mode: 'server',
     live: true,
     workspaceId: 'host',
-    workspaces: null,
+    workspaces,
     startAuto: vi.fn(),
   };
   const container = document.createElement('div');
@@ -207,4 +211,83 @@ it('/compact says why and sends nothing when no execution is running', async () 
   expect(document.body.textContent).toContain(
     'No execution is still running, so compaction was not sent.',
   );
+});
+
+async function enter(container: HTMLElement, text: string) {
+  const input = container.querySelector('textarea');
+  await act(async () => {
+    input?.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, text);
+    input?.setSelectionRange(text.length, text.length);
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  return input;
+}
+
+const stashed = () =>
+  JSON.parse(window.localStorage.getItem('corral:prompt-stash:v1:session') ?? '[]') as {
+    text: string;
+  }[];
+
+it('/stash keeps several lines as one prompt and never sends them', async () => {
+  const { container } = await mount(null);
+  const input = await enter(container, '/stash first line\nsecond line');
+  expect(stashed().map((entry) => entry.text)).toEqual(['first line\nsecond line']);
+  expect(input?.value).toBe('');
+  const services = fixture.services as { transport: { startRun: ReturnType<typeof vi.fn> } };
+  expect(services.transport.startRun).not.toHaveBeenCalled();
+});
+
+it('a bare /stash keeps nothing and leaves the text in place', async () => {
+  const { container } = await mount(null);
+  const input = await enter(container, '/stash');
+  expect(stashed()).toEqual([]);
+  expect(input?.value).toBe('/stash');
+  expect(document.body.textContent).toContain('There is no text to stash.');
+});
+
+it('/aside over several lines is never sent as a request, even when it cannot run', async () => {
+  const { container } = await mount(null);
+  const input = await enter(container, '/aside why\nand how?');
+  const services = fixture.services as { transport: { startRun: ReturnType<typeof vi.fn> } };
+  expect(services.transport.startRun).not.toHaveBeenCalled();
+  expect(input?.value).toBe('/aside why\nand how?');
+  expect(document.body.textContent).toContain('An aside needs a server connection.');
+});
+
+it('a pull request that cannot be pinned leaves no token, and nothing sends while it pins', async () => {
+  let refuse: (error: Error) => void = () => {};
+  const pinContext = vi.fn(
+    () =>
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+  );
+  const { container } = await mount(null, projection(), { pinContext });
+  const input = container.querySelector('textarea');
+  await act(async () => {
+    input?.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+      input,
+      'see #12',
+    );
+    input?.setSelectionRange(7, 7);
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+  await act(async () => {
+    input?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+  });
+  expect(pinContext).toHaveBeenCalledTimes(1);
+  expect(input?.value).toBe('see #12 ');
+  const send = container.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
+  expect(send?.disabled).toBe(true);
+  await act(async () => refuse(new Error('offline')));
+  expect(input?.value).toBe('see ');
+  expect(document.body.textContent).toContain(messages.Composer.pin.failed);
 });

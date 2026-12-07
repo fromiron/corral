@@ -322,10 +322,6 @@ export const ProviderPayloadRecord = z.strictObject({
     )
     .max(MAX_SNAPSHOT_RESOURCES)
     .optional(),
-  attachments: z
-    .array(z.strictObject({ sha256: ContentHash, bytes: z.int().min(0) }))
-    .max(64)
-    .optional(),
   reasoning: ReasoningWire.optional(),
   modelCallId: Identifier,
   payloadHash: ContentHash,
@@ -337,6 +333,12 @@ export const ProviderPayloadRecord = z.strictObject({
   contextUsage: ContextUsageSnapshot.optional(),
 });
 export type ProviderPayloadRecord = z.infer<typeof ProviderPayloadRecord>;
+
+export const SentAttachments = z.strictObject({
+  modelCallId: Identifier,
+  attachments: z.array(z.strictObject({ sha256: ContentHash, bytes: z.int().min(0) })).max(64),
+});
+export type SentAttachments = z.infer<typeof SentAttachments>;
 
 export const HarnessProfile = z.strictObject({
   permissionPolicy: ToolPermissionPolicy.optional(),

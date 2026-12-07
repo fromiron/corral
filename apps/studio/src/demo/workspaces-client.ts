@@ -135,6 +135,7 @@ export function createDemoWorkspaces(
     searchContents: noDocuments,
     searchComparison: noGit,
     pinContext: noGit,
+    sessionTitles: noGit,
     readFile: (scope, path) => as(call('readFile', scope, path)),
     gitStatus: noGit,
     gitDiff: noGit,

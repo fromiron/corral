@@ -168,10 +168,10 @@ export function useMentionSearch({
         return [];
       });
       out.push(...rankFuzzy(query, roleItems, (i) => `${i.label} ${i.detail}`, 4));
-      if (!pins) return { items: out, unread };
+      if (!pins || !workspaces) return { items: out, unread };
       if (!query || !threads.current)
-        threads.current = repository
-          .listSessions(projectId)
+        threads.current = workspaces
+          .sessionTitles(projectId)
           .then((sessions) =>
             sessions
               .filter(

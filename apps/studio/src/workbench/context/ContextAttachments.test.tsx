@@ -164,3 +164,28 @@ it('shows that a source is intact apart from whether it still applies', async ()
   await act(async () => f.button(item.name, 'openSource')?.click());
   expect(status()?.textContent).toBe('current · applies.config_changed');
 });
+
+it('marks a cut pin beside its size and keeps quiet while the pin holds', async () => {
+  const pin = createTextAttachment('Harbor review', 'text/plain', 'turns', {
+    kind: 'thread',
+    projectId: 'project',
+    sessionId: 'session_2',
+    revision: 4,
+    throughEntryId: null,
+    throughRunId: 'run_2',
+    turns: 8,
+    snapshotAt: '2026-12-07T10:00:00.000Z',
+    truncated: true,
+  });
+  const f = await fixture([pin], async () => null);
+  f.inspect.mockResolvedValue({ state: 'pinned' });
+  await f.expand(pin.name);
+  const summary = f.row(pin.name)?.querySelector('summary');
+  const nameRow = summary?.querySelector('[title="Harbor review"]')?.parentElement;
+  expect(nameRow?.textContent).toContain('truncated');
+  expect(summary?.textContent?.match(/truncated/g)).toHaveLength(1);
+  expect(summary?.querySelector('[role="status"]')).toBeNull();
+  f.inspect.mockResolvedValue({ state: 'stale' });
+  await act(async () => f.button(pin.name, 'openSource')?.click());
+  expect(summary?.querySelector('[role="status"]')?.textContent).toBe('stale');
+});

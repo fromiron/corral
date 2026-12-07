@@ -2154,7 +2154,9 @@ async function createCorralServer(
         );
     }
     if (body.aside) {
-      const throughRunId = conversationRun(coordinator.listRuns(), body.sessionId);
+      const throughRunId = resend
+        ? coordinator.startedConversation(body.commandId)
+        : conversationRun(coordinator.listRuns(), body.sessionId);
       const asked = coordinator.startRun({
         schemaVersion: SCHEMA_VERSION,
         commandId: body.commandId,
@@ -3834,12 +3836,22 @@ async function createCorralServer(
             : 'STORAGE_UNAVAILABLE';
     return fail(reply, code, result.message);
   };
-  app.get<{ Querystring: { projectId?: string } }>('/api/v1/sessions', async (request, reply) => {
-    const projectId = request.query.projectId;
-    if (!projectId) return fail(reply, 'SCHEMA_INVALID', 'projectId is required');
-    await sessionTriage.refreshList(projectId);
-    return corrals.listSessions(projectId);
-  });
+  app.get<{ Querystring: { projectId?: string; view?: string } }>(
+    '/api/v1/sessions',
+    async (request, reply) => {
+      const projectId = request.query.projectId;
+      if (!projectId) return fail(reply, 'SCHEMA_INVALID', 'projectId is required');
+      if (request.query.view === 'titles')
+        return (await corrals.listSessions(projectId)).map((session) => ({
+          sessionId: session.sessionId,
+          title: session.title,
+          archivedAt: session.archivedAt,
+          meeting: Boolean(session.meeting),
+        }));
+      await sessionTriage.refreshList(projectId);
+      return corrals.listSessions(projectId);
+    },
+  );
   app.post('/api/v1/sessions', async (request, reply) => {
     const body = parse(CreateSession, request, reply);
     if (!body) return reply;

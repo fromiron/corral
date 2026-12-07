@@ -8,7 +8,12 @@ import { DiffCode, SourceCode } from './PierreCode.tsx';
 const shown = vi.hoisted(() => ({
   views: [] as {
     style?: Record<string, unknown>;
-    options: { unsafeCSS?: string; theme?: unknown; themeType?: unknown };
+    options: {
+      unsafeCSS?: string;
+      theme?: unknown;
+      themeType?: unknown;
+      expandUnchanged?: boolean;
+    };
   }[],
   palette: null as object | null,
   pool: { setRenderOptions: vi.fn(async (_options: { theme: unknown }) => {}) },
@@ -161,3 +166,18 @@ it.each(sources)(
     expect(JSON.stringify(shown.registered)).toContain('var(--syntax-keyword)');
   },
 );
+
+it('opens the unchanged lines a search jumps into and keeps them folded otherwise', async () => {
+  const diff = { name: 'a.ts', hunks: [] } as unknown as FileDiffMetadata;
+  await render(<DiffCode diff={diff} layout="unified" comments={[]} />);
+  expect(shown.views.at(-1)?.options.expandUnchanged).toBeFalsy();
+  await render(
+    <DiffCode
+      diff={diff}
+      layout="unified"
+      comments={[]}
+      reveal={{ line: 40, side: 'deletions', at: 1 }}
+    />,
+  );
+  expect(shown.views.at(-1)?.options.expandUnchanged).toBe(true);
+});
