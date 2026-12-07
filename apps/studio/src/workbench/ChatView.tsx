@@ -599,68 +599,72 @@ export function ChatView({
     position.current();
     return { following, held: () => restoreAnchor.current === anchor };
   };
-  const jumped = useRef<string | undefined>(undefined);
   // While a linked row waits to join, a key or a pointer the person presses means they went on
   // elsewhere: the row then does not take the focus. Focus the app moves by itself does not count
   // (features/session-panel.md 접근성).
-  const waiting = useRef<{ messageId: string; pressed: boolean; stop: () => void } | null>(null);
-  useEffect(() => () => waiting.current?.stop(), []);
+  const waiting = useRef<{
+    key: string;
+    placed: PlacedRow | null;
+    pressed: boolean;
+    focused: boolean;
+  } | null>(null);
   // A linked row may join the items later; `place` reads the current items and list itself.
   // biome-ignore lint/correctness/useExhaustiveDependencies: rerun when the items or list change
   useLayoutEffect(() => {
-    if (!messageId) {
-      jumped.current = undefined;
-      waiting.current?.stop();
-      waiting.current = null;
-      return;
+    const key = messageId ? JSON.stringify([sessionId, messageId, messagePart]) : undefined;
+    const previous = waiting.current;
+    if (previous?.key !== key) {
+      if (!previous?.focused && previous?.placed?.held()) restoreAnchor.current = null;
+      waiting.current = key ? { key, placed: null, pressed: false, focused: false } : null;
     }
-    const key = messagePart ? `${messageId}/${messagePart}` : messageId;
-    if (waiting.current?.messageId !== key) {
-      waiting.current?.stop();
-      const wait = { messageId: key, pressed: false, stop: () => {} };
-      const press = (event: Event) => {
-        if (event instanceof KeyboardEvent && event.repeat) return;
-        wait.pressed = true;
-        wait.stop();
-      };
-      window.addEventListener('keydown', press, true);
-      window.addEventListener('pointerdown', press, true);
-      wait.stop = () => {
-        window.removeEventListener('keydown', press, true);
-        window.removeEventListener('pointerdown', press, true);
-      };
-      waiting.current = wait;
-    }
-    if (jumped.current === key) return;
-    if (!place.current(messageId, messageOffset, messagePart)) return;
-    jumped.current = key;
     const wait = waiting.current;
-    // Going to a message ends there: the focus goes with it (features/session-panel.md 접근성).
+    if (!messageId || !wait || wait.focused) return;
+    wait.placed ??= place.current(messageId, messageOffset, messagePart);
     if (wait.pressed) return;
+
+    let stopped = false;
+    let observer: MutationObserver | undefined;
+    const stop = () => {
+      stopped = true;
+      observer?.disconnect();
+      window.removeEventListener('keydown', press, true);
+      window.removeEventListener('pointerdown', press, true);
+    };
+    const press = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.repeat) return;
+      wait.pressed = true;
+      stop();
+    };
     const focus = () => {
+      if (stopped) return false;
       const row = [
         ...(content.current?.querySelectorAll<HTMLElement>('[data-chat-item]') ?? []),
       ].find((element) => element.dataset.chatItem === messageId);
       const target = messagePart
         ? chatPart(row, messagePart)?.querySelector<HTMLElement>('[data-delegation-focus]')
         : row;
-      if (messagePart && !target) return false;
-      wait.stop();
+      if (!target?.isConnected) return false;
       if (messagePart) position.current();
-      target?.focus({ preventScroll: true });
+      target.focus({ preventScroll: true });
+      if (stopped || target.ownerDocument.activeElement !== target) return false;
+      wait.focused = true;
+      stop();
       onMessagePlaced?.();
       return true;
     };
-    if (!focus() && content.current) {
-      const observer = new MutationObserver(focus);
-      observer.observe(content.current, { childList: true, subtree: true });
-      const stop = wait.stop;
-      wait.stop = () => {
-        stop();
-        observer.disconnect();
-      };
+    window.addEventListener('keydown', press, true);
+    window.addEventListener('pointerdown', press, true);
+    if (wait.placed && !focus() && !stopped && content.current) {
+      observer = new MutationObserver(focus);
+      observer.observe(content.current, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['hidden', 'inert', 'disabled', 'tabindex'],
+      });
     }
-  }, [messageId, messagePart, messageOffset, onMessagePlaced, items, rows]);
+    return stop;
+  }, [sessionId, messageId, messagePart, messageOffset, onMessagePlaced, items, rows]);
   // followEnd only writes refs.
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs only
   useEffect(() => {

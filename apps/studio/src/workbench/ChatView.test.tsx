@@ -598,9 +598,11 @@ it('a row holding the focus itself stays focusable while the window loses the fo
  */
 async function mountConversation(initial: {
   items: { id: string; content: React.ReactNode }[];
+  sessionId?: string;
   sent?: number;
   landOn?: string;
   messageId?: string;
+  onMessagePlaced?: () => void;
 }) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
@@ -636,15 +638,18 @@ async function mountConversation(initial: {
   });
   let sent = initial.sent ?? 0;
   let items = initial.items;
+  let sessionId = initial.sessionId ?? 'session-follow';
+  let messageId = initial.messageId;
   const draw = () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <ChatView
-          sessionId="session-follow"
+          sessionId={sessionId}
           sent={sent}
           items={items}
           landOn={initial.landOn}
-          messageId={initial.messageId}
+          messageId={messageId}
+          onMessagePlaced={initial.onMessagePlaced}
           composer={<textarea aria-label="request" />}
         />
       </IntlProvider>,
@@ -672,9 +677,16 @@ async function mountConversation(initial: {
     act(async () => {
       for (const callback of [...resizeCallbacks]) callback([]);
     });
-  const update = async (next: { items?: typeof items; sent?: number }) => {
+  const update = async (next: {
+    items?: typeof items;
+    sent?: number;
+    sessionId?: string;
+    messageId?: string | undefined;
+  }) => {
     if (next.items) items = next.items;
     if (next.sent !== undefined) sent = next.sent;
+    if (next.sessionId !== undefined) sessionId = next.sessionId;
+    if ('messageId' in next) messageId = next.messageId;
     await act(draw);
   };
   return {
@@ -1185,7 +1197,12 @@ it('virtualizes the timeline the same way for three rows as for two hundred', as
 async function mountLong(
   count: number,
   content?: (index: number) => React.ReactNode,
-  place: { landOn?: string; messageId?: string; client?: number } = {},
+  place: {
+    landOn?: string;
+    messageId?: string;
+    client?: number;
+    onMessagePlaced?: () => void;
+  } = {},
 ) {
   const chat = await mountConversation({
     items: Array.from({ length: count }, (_, index) => ({
@@ -1194,6 +1211,7 @@ async function mountLong(
     })),
     landOn: place.landOn,
     messageId: place.messageId,
+    onMessagePlaced: place.onMessagePlaced,
   });
   if (place.client) chat.metrics.client = place.client;
   chat.metrics.height = 24 + count * 260 + 8;
@@ -1250,6 +1268,52 @@ async function mountLong(
   // Assigned onto the fixture, so its scroll position stays a live getter.
   return Object.assign(chat, { scroll, held, key, grow });
 }
+
+it('completes message placement once the offscreen row mounts and takes focus', async () => {
+  sessionStorage.clear();
+  const onMessagePlaced = vi.fn(() => document.activeElement);
+  const chat = await mountLong(60, undefined, { onMessagePlaced });
+  await chat.scroll(0);
+  await chat.update({ messageId: 'turn-30' });
+  expect(chat.container.querySelector('[data-chat-item="turn-30"]')).toBeNull();
+  expect(onMessagePlaced).not.toHaveBeenCalled();
+
+  await chat.scroll(chat.top);
+  const row = chat.container.querySelector('[data-chat-item="turn-30"]');
+  expect(row).not.toBeNull();
+  expect(document.activeElement).toBe(row);
+  expect(onMessagePlaced.mock.results).toEqual([{ type: 'return', value: row }]);
+  await chat.resize();
+  expect(onMessagePlaced).toHaveBeenCalledTimes(1);
+});
+
+it.each(['target', 'session'] as const)(
+  'cancels pending message focus when its %s changes',
+  async (change) => {
+    sessionStorage.clear();
+    const onMessagePlaced = vi.fn(() => document.activeElement);
+    const chat = await mountLong(60, undefined, { onMessagePlaced });
+    await chat.scroll(0);
+    await chat.update({ messageId: 'turn-30' });
+    const earlierOffset = chat.top;
+    expect(chat.container.querySelector('[data-chat-item="turn-30"]')).toBeNull();
+    expect(onMessagePlaced).not.toHaveBeenCalled();
+
+    if (change === 'target') await chat.update({ messageId: 'turn-41' });
+    else await chat.update({ sessionId: 'different-session', messageId: undefined });
+    const nextOffset = chat.top;
+    await chat.scroll(earlierOffset);
+    expect(chat.container.querySelector('[data-chat-item="turn-30"]')).not.toBeNull();
+    expect(onMessagePlaced).not.toHaveBeenCalled();
+    if (change === 'target') {
+      await chat.scroll(nextOffset);
+      const row = chat.container.querySelector('[data-chat-item="turn-41"]');
+      expect(row).not.toBeNull();
+      expect(document.activeElement).toBe(row);
+      expect(onMessagePlaced.mock.results).toEqual([{ type: 'return', value: row }]);
+    }
+  },
+);
 
 it('a focused row kept mounted away from the window holds the rows between them as space', async () => {
   sessionStorage.clear();

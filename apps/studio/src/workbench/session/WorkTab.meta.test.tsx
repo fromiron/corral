@@ -245,6 +245,36 @@ it('focuses a different parent message and discards the saved delegation return'
   expect(document.activeElement).toBe(container.querySelector('[data-chat-item="m1"]'));
 });
 
+it('keeps a search-selected parent message pending until its row mounts and receives focus', async () => {
+  sessionStorage.clear();
+  fixture.search = { message: 'm2' };
+  const departure = { runId: 'run_origin', taskId: 'task_origin', offset: 0, message: 'm1' };
+  rememberDelegationReturn('session_meta', departure);
+  const between = Array.from({ length: 30 }, (_, index) =>
+    entry(`between-${index}`, { intent: 'next', runId: null }),
+  );
+  const { container } = await show([
+    entry('m1', { intent: 'next', runId: 'run_one' }),
+    entry('origin', { intent: 'next', runId: 'run_origin' }),
+    ...between,
+    entry('m2', { intent: 'next', runId: 'run_two' }),
+  ]);
+  const row = () => container.querySelector('[data-chat-item="m2"]');
+  expect(row()).toBeNull();
+  expect(readDelegationReturn('session_meta')).toEqual(departure);
+  expect(document.activeElement).not.toBe(container.querySelector('[data-delegation-focus]'));
+
+  const timeline = container.querySelector<HTMLElement>('[data-testid="chat-timeline"]');
+  if (!timeline) throw new Error('Conversation fixture missing');
+  await act(async () => {
+    timeline.scrollTop = (between.length + 2) * 260;
+    timeline.dispatchEvent(new Event('scroll'));
+  });
+  expect(row()).not.toBeNull();
+  expect(document.activeElement).toBe(row());
+  expect(readDelegationReturn('session_meta')).toBeUndefined();
+});
+
 it('each instruction gets its own directive, by the command it was sent as', async () => {
   record('run_one', [
     directive('directive_b', 'cmd_b', 'delivered'),

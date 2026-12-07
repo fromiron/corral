@@ -113,12 +113,16 @@ export function WorkTab({
   const liveSession = liveRunId ? runFor(liveRunId) : sessionFor(session.sessionId);
   const currentSearch = sessionRoute.useSearch();
   const [departure, setDeparture] = useState(() => readDelegationReturn(session.sessionId));
-  const capturedReturn = departure?.message === currentSearch.message ? departure : undefined;
-  const [supersededMessage, setSupersededMessage] = useState(() => capturedReturn?.message);
-  const linkedMessage =
-    currentSearch.message === supersededMessage ? undefined : currentSearch.message;
-  if (supersededMessage !== undefined && currentSearch.message !== supersededMessage)
-    setSupersededMessage(undefined);
+  const [returnAddress, setReturnAddress] = useState(() =>
+    departure && departure.message === currentSearch.message
+      ? { message: departure.message }
+      : undefined,
+  );
+  const atReturnAddress =
+    returnAddress !== undefined && returnAddress.message === currentSearch.message;
+  const capturedReturn = atReturnAddress ? departure : undefined;
+  const linkedMessage = atReturnAddress ? undefined : currentSearch.message;
+  if (returnAddress && !atReturnAddress) setReturnAddress(undefined);
   const [placedReturn, setPlacedReturn] = useState<string>();
   const addressedReturn =
     currentSearch.delegationRun && currentSearch.delegationTask
