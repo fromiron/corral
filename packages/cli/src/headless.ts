@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
-import { ProofBriefView } from '@corral/contracts';
+import { PublicProofBriefView } from '@corral/contracts';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { listEvals } from '../../../apps/server/src/harness-diff/evals.ts';
 import { inspectConfig } from '../../../apps/server/src/repo-config/inspect.ts';
@@ -23,7 +23,7 @@ export async function headless(args: string[], options: Options, io: CliIO) {
     try {
       const raw = new SqliteRunStore(db).getPublicProof(target);
       if (!raw) throw new CliError('This run has no recorded public proof.');
-      const proof = ProofBriefView.parse(JSON.parse(raw));
+      const proof = PublicProofBriefView.parse(JSON.parse(raw));
       if (options.json) io.write(JSON.stringify(proof));
       else {
         io.write(

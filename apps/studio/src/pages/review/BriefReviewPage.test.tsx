@@ -6,6 +6,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import {
   briefView,
+  click,
+  HEAD,
   messages,
   render,
   reviewGuide,
@@ -41,6 +43,9 @@ function services() {
     proofCaptureImageUrl: (_: string, captureId: string) => `/captures/${captureId}.png`,
     captureProofBrief: vi.fn(async () => ({})),
     generateReviewGuide: vi.fn(async () => reviewGuide),
+    reviewGuideFile: vi.fn(async () => {
+      throw new Error('Pinned Head unavailable');
+    }),
     decisions: vi.fn(async () => []),
     integrations: vi.fn(async () => []),
     decide: vi.fn(),
@@ -152,5 +157,25 @@ it('shows the saved review guide on the reader without a generation action', asy
   expect(textOf(guide)).toContain('Agent summary');
   expect(textOf(guide)).toContain('Stale');
   expect(textOf(container)).not.toMatch(/Generate review guide|Regenerate/);
+  expect(workspaces.generateReviewGuide).not.toHaveBeenCalled();
+});
+
+it('opens a reader anchor with the saved Head and both line numbers', async () => {
+  const workspaces = services();
+  workspaces.proofBrief.mockResolvedValue(briefView({ reviewGuide }));
+  const { container } = await show(true);
+  const guide = container.querySelector('[data-testid="brief-review-guide"]');
+  await click(
+    [...(guide?.querySelectorAll('button, a') ?? [])].find(
+      (element) => textOf(element) === 'src/parser.ts:12–15',
+    ),
+  );
+  expect(workspaces.reviewGuideFile).toHaveBeenCalledWith('session', {
+    guideId: reviewGuide.guideId,
+    headTree: HEAD,
+    path: 'src/parser.ts',
+    line: 12,
+    endLine: 15,
+  });
   expect(workspaces.generateReviewGuide).not.toHaveBeenCalled();
 });

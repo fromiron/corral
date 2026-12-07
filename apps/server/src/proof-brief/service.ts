@@ -5,6 +5,7 @@ import {
   type Clock,
   ProofBriefView,
   type ProofProvenance,
+  type ReviewGuideFileRequest,
   type Scheduler,
   VerificationReport,
   VisualCompareBlock,
@@ -78,6 +79,14 @@ export class ProofBriefService {
       () => this.trees(sessionId),
       () => this.review(sessionId).inputs.lines,
     );
+  }
+  readReviewGuideFile(sessionId: string, input: ReviewGuideFileRequest) {
+    const { files, reviewGuides } = this.deps;
+    const copy = files.copyOf(sessionId);
+    const worktree = files.worktreeView(sessionId);
+    if (!reviewGuides || !copy || !worktree)
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
+    return reviewGuides.file(sessionId, copy.worktree, worktree, input);
   }
   async view(sessionId: string, projectId: string): Promise<ProofBriefView> {
     const { db, files, store } = this.deps;
@@ -173,7 +182,7 @@ export class ProofBriefService {
       checksCompare: checks,
       visualCompare: visual,
       extraBlocks: extras,
-      reviewGuide: (await this.deps.reviewGuides?.view(sessionId, trees)) ?? null,
+      reviewGuide: (await this.deps.reviewGuides?.view(sessionId, trees, inputs.lines)) ?? null,
     });
     if (run) {
       const proof = JSON.stringify(publicProof(view));

@@ -2550,6 +2550,17 @@ export class WorkspacesApi {
   generateReviewGuide(sessionId: string): Promise<import('@corral/contracts').ReviewGuideView> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/review-guide`, 'POST');
   }
+  reviewGuideFile(
+    sessionId: string,
+    { line, endLine, ...anchor }: import('@corral/contracts').ReviewGuideFileRequest,
+  ): Promise<import('@corral/contracts').ReviewGuideFileView> {
+    const query = new URLSearchParams(anchor);
+    if (line !== undefined) query.set('line', String(line));
+    if (endLine !== undefined) query.set('endLine', String(endLine));
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/proof-brief/review-guide/file?${query}`,
+    );
+  }
   captureProofBrief(
     sessionId: string,
     scenarioId: string,

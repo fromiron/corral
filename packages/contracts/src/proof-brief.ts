@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ResourcePath } from './harness.ts';
+import { ContentHash, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { ExternalTurnView } from './model-requests.ts';
 
@@ -214,6 +214,7 @@ export const ReviewGuideComparisonKey = z.strictObject({
   headSha: TreeHash,
   headTree: TreeHash,
   mergeBase: TreeHash.nullable(),
+  criteriaHash: ContentHash,
 });
 export type ReviewGuideComparisonKey = z.infer<typeof ReviewGuideComparisonKey>;
 export const ReviewGuideStop = z
@@ -272,12 +273,30 @@ export const ReviewGuideView = z.discriminatedUnion('status', [
       'head_changed',
       'files_changed',
       'merge_base_changed',
+      'criteria_changed',
       'paddock_changed',
       'comparison_unavailable',
     ]),
   }),
 ]);
 export type ReviewGuideView = z.infer<typeof ReviewGuideView>;
+export const ReviewGuideFileRequest = z
+  .strictObject({
+    guideId: Identifier,
+    headTree: TreeHash,
+    path: ResourcePath,
+    line: z.int().positive().optional(),
+    endLine: z.int().positive().optional(),
+  })
+  .refine(({ line, endLine }) =>
+    line === undefined ? endLine === undefined : endLine !== undefined && line <= endLine,
+  );
+export type ReviewGuideFileRequest = z.infer<typeof ReviewGuideFileRequest>;
+export const ReviewGuideFileView = ReviewGuideFileRequest.safeExtend({
+  baseTree: TreeHash,
+  text: z.string(),
+});
+export type ReviewGuideFileView = z.infer<typeof ReviewGuideFileView>;
 export const ProofBriefView = z.strictObject({
   externalTurns: z.array(ExternalTurnView).optional(),
   sessionId: Identifier,
@@ -294,3 +313,4 @@ export const ProofBriefView = z.strictObject({
   reviewGuide: ReviewGuideView.nullable().optional(),
 });
 export type ProofBriefView = z.infer<typeof ProofBriefView>;
+export const PublicProofBriefView = ProofBriefView.omit({ reviewGuide: true });

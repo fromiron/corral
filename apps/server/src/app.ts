@@ -50,6 +50,7 @@ import {
   type Receipt,
   RestoreCheckpoint,
   ResumeRuntimeRequest,
+  ReviewGuideFileRequest,
   type RunEvent,
   RunInput,
   RunReferences,
@@ -1569,11 +1570,14 @@ async function createCorralServer(
     if (!registry)
       throw new ToolRefusal('COMMAND_NOT_SUPPORTED', 'This server has no live model connection.');
     const session = await corrals.getSession(sessionId);
-    const latest = session?.entries.findLast((entry) => entry.start || entry.auto?.modelProfile);
+    if (!session) throw new ToolRefusal('TARGET_NOT_FOUND', 'No such session');
+    if (session.archivedAt)
+      throw new ToolRefusal('TARGET_TERMINAL', 'This conversation is archived.');
+    const latest = session.entries.findLast((entry) => entry.start || entry.auto?.modelProfile);
     const profileId =
       latest?.start?.choice.modelProfile ??
       latest?.auto?.modelProfile ??
-      session?.auto?.modelProfile ??
+      session.auto?.modelProfile ??
       null;
     const answer = await registry.requestOneText({ ...input, profileId }, signal);
     if (!answer.ok) throw new ToolRefusal(answer.code, answer.message);
@@ -3230,8 +3234,30 @@ async function createCorralServer(
     async (request, reply) => {
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
+      if (session.archivedAt)
+        return fail(reply, 'TARGET_TERMINAL', 'This conversation is archived.');
       try {
         return await proofBriefs.generateReviewGuide(session.sessionId);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+  app.get<SessionParams>(
+    '/api/v1/sessions/:sessionId/proof-brief/review-guide/file',
+    async (request, reply) => {
+      const input = z
+        .strictObject({
+          ...ReviewGuideFileRequest.shape,
+          line: z.coerce.number().optional(),
+          endLine: z.coerce.number().optional(),
+        })
+        .pipe(ReviewGuideFileRequest)
+        .safeParse(request.query);
+      if (!input.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid review guide anchor.');
+      try {
+        const file = await proofBriefs.readReviewGuideFile(request.params.sessionId, input.data);
+        return reply.header('cache-control', 'private, no-store').send(file);
       } catch (error) {
         return workspaceFail(reply, error);
       }

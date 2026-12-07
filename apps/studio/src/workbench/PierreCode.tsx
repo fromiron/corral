@@ -13,7 +13,15 @@ import {
   WorkerPoolContextProvider,
 } from '@pierre/diffs/react';
 import HighlightWorker from '@pierre/diffs/worker/worker.js?worker';
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslations } from 'use-intl';
 import { type DiffLabels, localizeDiffLabels } from './diffLabels.ts';
 import { usePreferences } from './preferences.ts';
@@ -90,10 +98,12 @@ export function SourceCode({
   path,
   text,
   onSelect,
+  revealRange,
 }: {
   path: string;
   text: string;
-  onSelect: (range: { start: number; end: number }) => void;
+  onSelect?: (range: { start: number; end: number }) => void;
+  revealRange?: { start: number; end: number } | undefined;
 }) {
   const { theme: themeType } = usePreferences();
   const theme = useDiffThemes();
@@ -104,15 +114,37 @@ export function SourceCode({
     () => [{ id: path, type: 'file', file, version: seen.version }],
     [path, file, seen.version],
   );
+  const start = revealRange?.start;
+  const reveal = useCallback(
+    (view: CodeViewHandle<undefined, undefined> | null) => {
+      if (start !== undefined)
+        view?.scrollTo({
+          type: 'line',
+          id: path,
+          lineNumber: start,
+          align: 'start',
+          behavior: 'instant',
+        });
+    },
+    [path, start],
+  );
   return (
     <CodeFrame theme={theme}>
       <CodeView
+        ref={revealRange ? reveal : null}
         className={viewerClass}
         items={items}
-        options={{ ...codeOptions, theme, themeType, enableLineSelection: true }}
+        {...(revealRange ? { selectedLines: { id: path, range: revealRange } } : {})}
+        options={{
+          ...codeOptions,
+          ...(onSelect ? {} : { overflow: 'wrap' }),
+          theme,
+          themeType,
+          enableLineSelection: true,
+        }}
         onSelectedLinesChange={(selection) => {
           if (selection)
-            onSelect({
+            onSelect?.({
               start: Math.min(selection.range.start, selection.range.end),
               end: Math.max(selection.range.start, selection.range.end),
             });

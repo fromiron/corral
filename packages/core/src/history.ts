@@ -1,4 +1,4 @@
-import { PublicArchive, PublicProof, publicTimeline } from './public-history.ts';
+import { PublicArchive, publicTimeline } from './public-history.ts';
 
 export { publicProof, publicRunAt } from './public-history.ts';
 
@@ -18,6 +18,7 @@ import {
   MeetingRunOrigin,
   ModelProfileSnapshot,
   PermissionMode,
+  PublicProofBriefView,
   ResumedFrom,
   RunEvent,
   RuntimeCheckpointManifest,
@@ -117,7 +118,7 @@ export function exportRunArchive(
         inertFallback: true,
         status: run.projection.status,
         ...publicTimeline(events),
-        proofBrief: proof ? PublicProof.parse(JSON.parse(proof)) : null,
+        proofBrief: proof ? PublicProofBriefView.parse(JSON.parse(proof)) : null,
         meetingDecision: origin
           ? {
               decisionVersionHash: bytesToHex(sha256(utf8ToBytes(origin.decisionVersionId))),

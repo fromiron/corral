@@ -92,6 +92,7 @@ export const reviewGuide: ReviewGuideView = {
     headSha: HEAD,
     headTree: HEAD,
     mergeBase: BASE,
+    criteriaHash: 'd'.repeat(64),
   },
   status: 'current',
   provenance: { kind: 'agent_summary', recordedAt: at },

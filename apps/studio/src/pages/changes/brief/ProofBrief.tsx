@@ -159,7 +159,6 @@ export function ProofBrief({
           sessionId={brief.sessionId}
           guide={brief.reviewGuide}
           onGenerate={onGenerateReviewGuide}
-          openFile={openFile}
         />
       ) : null}
       {brief.externalTurns?.length ? (
@@ -291,7 +290,12 @@ export function ProofBriefPanel({
               : undefined
           }
           onGenerateReviewGuide={
-            desk && !readOnly && !unchanged && workspaces && services.mode === 'server'
+            desk &&
+            !readOnly &&
+            !session.archivedAt &&
+            !unchanged &&
+            workspaces &&
+            services.mode === 'server'
               ? async () => {
                   try {
                     await workspaces.generateReviewGuide(session.sessionId);

@@ -81,7 +81,9 @@ test.describe('visual review guide', () => {
     page,
     corral,
   }, testInfo) => {
-    const { sessionId, copy } = await fixture(page, corral);
+    const { sessionId, copy, text } = await fixture(page, corral);
+    const compared = text.replace('Line 1:', 'Changed line 1:');
+    const readme = join(copy, 'README.md');
     const longPath = `review-${'very-long-file-name-'.repeat(6)}notes.txt`;
     writeFileSync(join(copy, longPath), 'Uncovered in the guide\n');
     corral.fake?.replyText(
@@ -91,8 +93,8 @@ test.describe('visual review guide', () => {
             title: 'Read the layout marker',
             rationale: 'Read the marker beside the changed line.',
             filePath: 'README.md',
-            startLine: 2,
-            endLine: 2,
+            startLine: 35,
+            endLine: 36,
           },
         ],
         diagram: {
@@ -100,7 +102,7 @@ test.describe('visual review guide', () => {
           title: 'Layout changes',
           nodes: [{ nodeId: 'readme', label: 'Layout marker', change: 'changed' }],
           edges: [],
-          fileBindings: [{ nodeId: 'readme', path: 'README.md', line: 1 }],
+          fileBindings: [{ nodeId: 'readme', path: 'README.md', line: 35 }],
         },
       }),
     );
@@ -112,11 +114,15 @@ test.describe('visual review guide', () => {
     const guide = page.getByTestId('brief-review-guide');
     await expect(guide.getByText('1 of 3 changed files covered', { exact: true })).toBeVisible();
     await expect(guide.getByRole('img', { name: /Layout changes/ })).toBeVisible();
-    await guide.getByRole('button', { name: 'README.md:2', exact: true }).click();
-    await expect(page.getByRole('tab', { name: 'README.md', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    writeFileSync(readme, `Worktree-only line\n${compared}`);
+    await guide.getByRole('button', { name: 'README.md:35–36', exact: true }).click();
+    const excerpt = page.getByRole('dialog', { name: 'README.md:35–36', exact: true });
+    await expect(excerpt.getByText('Line 35: layout marker 35', { exact: true })).toBeInViewport();
+    await expect(excerpt.getByText('Worktree-only line', { exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(excerpt).toBeHidden();
+    await expect(guide.getByRole('button', { name: 'README.md:35–36', exact: true })).toBeFocused();
+    writeFileSync(readme, compared);
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
@@ -127,6 +133,13 @@ test.describe('visual review guide', () => {
     await expect(guide.getByRole('button', { name: /리뷰 가이드 만들기|다시 만들기/ })).toHaveCount(
       0,
     );
+    writeFileSync(readme, `Reader worktree-only line\n${compared}`);
+    await guide.getByRole('button', { name: 'README.md:35', exact: true }).click();
+    const pinned = page.getByRole('dialog', { name: 'README.md:35', exact: true });
+    await expect(pinned.getByText('Line 35: layout marker 35', { exact: true })).toBeInViewport();
+    await expect(pinned.getByText('Reader worktree-only line', { exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(pinned).toBeHidden();
     await guide.getByText('미포함 파일', { exact: true }).press('Enter');
     const uncovered = guide.getByRole('link', { name: longPath, exact: true });
     await expect(uncovered).toBeVisible();

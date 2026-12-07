@@ -26,6 +26,7 @@ When patch or file input is incomplete, leave out what you cannot explain. Do no
 export type ReviewGuideTarget = {
   directory: string;
   comparison: ReviewGuideView['comparison'];
+  criteria: readonly string[];
 };
 
 const ProposedGuide = z.object({
@@ -51,8 +52,7 @@ const truncate = (text: string, limit: number) =>
   text.length <= limit ? text : `${text.slice(0, limit)}\n[Excerpt truncated]`;
 
 export async function reviewGuideInput(
-  { directory, comparison: { baseTree, headTree } }: ReviewGuideTarget,
-  lines: readonly string[],
+  { directory, comparison: { baseTree, headTree }, criteria: lines }: ReviewGuideTarget,
   runGit: typeof git,
   signal: AbortSignal,
 ) {
@@ -142,23 +142,32 @@ export async function verifiedGuideContent(
   let diagram: ReviewGuideView['diagram'];
   if (parsedDiagram.success) {
     const { title, nodes, edges, fileBindings, kind } = parsedDiagram.data;
-    const nodeIds = new Set(nodes.map((node) => node.nodeId));
+    const nodeIds = new Map<string, string>();
+    const verifiedNodes = [];
+    for (const node of nodes) {
+      if (nodeIds.has(node.nodeId)) continue;
+      const nodeId = `node_${nodeIds.size + 1}`;
+      nodeIds.set(node.nodeId, nodeId);
+      verifiedNodes.push({ ...node, nodeId, label: proofLabel(node.label).slice(0, 120) });
+    }
     const bindings = [];
     for (const candidate of fileBindings) {
       const binding = FileBinding.safeParse(candidate);
-      if (
-        binding.success &&
-        nodeIds.has(binding.data.nodeId) &&
-        (await valid(binding.data.path, binding.data.line))
-      )
-        bindings.push(binding.data);
+      if (!binding.success) continue;
+      const nodeId = nodeIds.get(binding.data.nodeId);
+      if (nodeId && (await valid(binding.data.path, binding.data.line)))
+        bindings.push({ ...binding.data, nodeId });
     }
     diagram = {
       kind,
       title: proofLabel(title).slice(0, 120),
       provenance,
-      nodes: nodes.map((node) => ({ ...node, label: proofLabel(node.label).slice(0, 120) })),
-      edges: edges.filter(({ from, to }) => nodeIds.has(from) && nodeIds.has(to)),
+      nodes: verifiedNodes,
+      edges: edges.flatMap((edge) => {
+        const from = nodeIds.get(edge.from);
+        const to = nodeIds.get(edge.to);
+        return from && to ? [{ from, to }] : [];
+      }),
       fileBindings: bindings,
     };
   }

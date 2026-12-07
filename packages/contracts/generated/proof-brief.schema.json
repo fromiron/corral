@@ -2991,6 +2991,10 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "criteriaHash": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
                     }
                   },
                   "required": [
@@ -3002,7 +3006,8 @@
                     "headRef",
                     "headSha",
                     "headTree",
-                    "mergeBase"
+                    "mergeBase",
+                    "criteriaHash"
                   ],
                   "additionalProperties": false
                 },
@@ -3299,6 +3304,10 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "criteriaHash": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
                     }
                   },
                   "required": [
@@ -3310,7 +3319,8 @@
                     "headRef",
                     "headSha",
                     "headTree",
-                    "mergeBase"
+                    "mergeBase",
+                    "criteriaHash"
                   ],
                   "additionalProperties": false
                 },
@@ -3550,6 +3560,7 @@
                     "head_changed",
                     "files_changed",
                     "merge_base_changed",
+                    "criteria_changed",
                     "paddock_changed",
                     "comparison_unavailable"
                   ]

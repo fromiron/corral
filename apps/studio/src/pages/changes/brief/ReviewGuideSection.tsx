@@ -1,11 +1,19 @@
 import { ApiError } from '@corral/client';
-import { canonicalJson, type ReviewGuideView } from '@corral/contracts';
+import {
+  canonicalJson,
+  type ReviewGuideFileRequest,
+  type ReviewGuideView,
+} from '@corral/contracts';
 import {
   Banner,
   BannerDescription,
   BannerTitle,
   Button,
   cn,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
   focusRing,
   fontWeights,
   Meter,
@@ -13,19 +21,28 @@ import {
   shortTree,
   useProvenanceLabels,
 } from '@corral/react/components';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { lazy, Suspense, useId, useRef, useState } from 'react';
+import { Link } from '@tanstack/react-router';
+import { lazy, type RefObject, Suspense, useId, useRef, useState } from 'react';
 import { createTranslator, useFormatter, useLocale, useTranslations } from 'use-intl';
+import { useServices } from '../../../services.tsx';
+import { useReading } from '../../../workbench/reading.ts';
 import { reviewGuideMessages } from './review-guide-messages.ts';
 
 const AnswerBlocks = lazy(() =>
   import('@corral/react/artifacts').then((module) => ({ default: module.AnswerBlocks })),
 );
+const SourceCode = lazy(() =>
+  import('../../../workbench/PierreCode.tsx').then((module) => ({ default: module.SourceCode })),
+);
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 const pathText = 'min-w-0 font-mono [overflow-wrap:anywhere]';
 const pathLink = cn(pathText, focusRing, 'block w-fit max-w-full py-1 text-caption underline');
-type OpenFile = (path: string, line?: number) => Promise<void> | void;
+
+function useGuideTranslations() {
+  const locale = useLocale();
+  return createTranslator({ locale, messages: reviewGuideMessages[locale === 'ko' ? 'ko' : 'en'] });
+}
 
 function generationFailure(error: unknown) {
   if (error instanceof ApiError) {
@@ -35,6 +52,8 @@ function generationFailure(error: unknown) {
         return 'modelUnavailable';
       case 'REVISION_CONFLICT':
         return 'comparisonMoved';
+      case 'TARGET_TERMINAL':
+        return 'sessionArchived';
       case 'REQUEST_OUTCOME_UNKNOWN':
         return 'outcomeUnknown';
     }
@@ -46,32 +65,92 @@ function reviewFile(sessionId: string, file: string) {
   return { to: '/sessions/$sessionId/review', params: { sessionId }, search: { file } } as const;
 }
 
+function fileLabel(path: string, line?: number, endLine = line) {
+  if (line === undefined) return path;
+  return `${path}:${line}${endLine === line ? '' : `–${endLine}`}`;
+}
+
+function GuideFileDialog({
+  sessionId,
+  anchor,
+  open,
+  onClose,
+  returnFocus,
+}: {
+  sessionId: string;
+  anchor: ReviewGuideFileRequest;
+  open: boolean;
+  onClose: () => void;
+  returnFocus: RefObject<HTMLElement | null>;
+}) {
+  const t = useGuideTranslations();
+  const tf = useTranslations('Files');
+  const { workspaces } = useServices();
+  const read = useReading(sessionId, canonicalJson(anchor), () =>
+    workspaces ? workspaces.reviewGuideFile(sessionId, anchor) : Promise.reject(new Error()),
+  );
+  const file = read.state === 'ready' ? read.value : null;
+  const loading = (
+    <p role="status" className="text-caption text-muted-foreground">
+      {tf('computing')}
+    </p>
+  );
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent size="xl" finalFocus={returnFocus} className="flex min-w-0 flex-col gap-3 p-4">
+        <DialogTitle className={cn(pathText, 'pr-7')}>
+          {fileLabel(anchor.path, anchor.line, anchor.endLine)}
+        </DialogTitle>
+        <DialogDescription>
+          {t('pinnedHead', { head: shortTree(anchor.headTree) })}
+        </DialogDescription>
+        {file ? (
+          <Suspense fallback={loading}>
+            <SourceCode
+              key={canonicalJson(anchor)}
+              path={file.path}
+              text={file.text}
+              revealRange={
+                file.line && file.endLine ? { start: file.line, end: file.endLine } : undefined
+              }
+            />
+          </Suspense>
+        ) : read.state === 'failed' ? (
+          <Banner status="error" role="alert">
+            <BannerDescription>{t('fileUnavailable')}</BannerDescription>
+          </Banner>
+        ) : (
+          loading
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function ReviewGuideSection({
   sessionId,
   guide,
   onGenerate,
-  openFile,
 }: {
   sessionId: string;
   guide: ReviewGuideView | null | undefined;
   onGenerate: (() => Promise<void>) | undefined;
-  openFile: OpenFile | undefined;
 }) {
-  const locale = useLocale();
-  const t = createTranslator({
-    locale,
-    messages: reviewGuideMessages[locale === 'ko' ? 'ko' : 'en'],
-  });
+  const t = useGuideTranslations();
   const briefLabels = useTranslations('ProofBrief');
   const labels = useProvenanceLabels();
-  const visualLabels = useTranslations('VisualBlocks');
   const format = useFormatter();
-  const navigate = useNavigate();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ReturnType<typeof generationFailure> | null>(null);
-  const [fileFailure, setFileFailure] = useState<string | null>(null);
+  const [file, setFile] = useState<{ open: boolean; anchor: ReviewGuideFileRequest } | null>(null);
   const stale = guide?.status === 'stale';
   const generate = async () => {
     if (!onGenerate || busy) return;
@@ -86,14 +165,19 @@ export function ReviewGuideSection({
       setBusy(false);
     }
   };
-  const open = openFile ?? ((path: string) => navigate(reviewFile(sessionId, path)));
-  const openStop = async (path: string, line: number) => {
-    setFileFailure(null);
-    try {
-      await open(path, line);
-    } catch {
-      setFileFailure(path);
-    }
+  const open = (path: string, line?: number, endLine = line) => {
+    if (guide?.status !== 'current') return;
+    returnFocus.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : heading.current;
+    setFile({
+      open: true,
+      anchor: {
+        guideId: guide.guideId,
+        headTree: guide.comparison.headTree,
+        path,
+        ...(line !== undefined ? { line, endLine } : {}),
+      },
+    });
   };
   const coverage = guide?.coverage;
   return (
@@ -167,7 +251,7 @@ export function ReviewGuideSection({
             <ol className="m-0 flex min-w-0 list-decimal flex-col gap-3 ps-5">
               {guide.stops.map((stop) => {
                 const { filePath, startLine, endLine, linkedCriteriaIds } = stop;
-                const anchor = `${filePath}:${startLine}${endLine === startLine ? '' : `–${endLine}`}`;
+                const anchor = fileLabel(filePath, startLine, endLine);
                 return (
                   <li key={canonicalJson(stop)} className="min-w-0 [overflow-wrap:anywhere]">
                     <h4 className="m-0 text-body" style={semibold}>
@@ -178,7 +262,7 @@ export function ReviewGuideSection({
                       <span className={cn(pathText, 'text-caption text-muted-foreground')}>
                         {anchor}
                       </span>
-                    ) : openFile ? (
+                    ) : (
                       <Button
                         variant="ghost"
                         size="compact"
@@ -186,16 +270,12 @@ export function ReviewGuideSection({
                           pathText,
                           '-mx-2 h-auto max-w-full justify-start whitespace-normal px-2 py-1 text-left',
                         )}
-                        onClick={() => void openStop(filePath, startLine)}
+                        onClick={() => open(filePath, startLine, endLine)}
                       >
                         {anchor}
                       </Button>
-                    ) : (
-                      <Link {...reviewFile(sessionId, filePath)} className={pathLink}>
-                        {anchor}
-                      </Link>
                     )}
-                    {linkedCriteriaIds?.length ? (
+                    {!stale && linkedCriteriaIds?.length ? (
                       <p className="m-0 text-caption text-muted-foreground">
                         {t('criteria', { ids: linkedCriteriaIds.join(', ') })}
                       </p>
@@ -206,11 +286,6 @@ export function ReviewGuideSection({
             </ol>
           ) : !guide.diagram ? (
             <p className="m-0 text-caption text-muted-foreground">{t('noAnchors')}</p>
-          ) : null}
-          {fileFailure && !stale ? (
-            <p role="alert" className="m-0 text-caption text-destructive [overflow-wrap:anywhere]">
-              {visualLabels('openFailed', { path: fileFailure })}
-            </p>
           ) : null}
         </div>
       ) : null}
@@ -244,6 +319,15 @@ export function ReviewGuideSection({
             </details>
           ) : null}
         </div>
+      ) : null}
+      {file ? (
+        <GuideFileDialog
+          sessionId={sessionId}
+          anchor={file.anchor}
+          open={file.open}
+          onClose={() => setFile({ ...file, open: false })}
+          returnFocus={returnFocus}
+        />
       ) : null}
     </section>
   );

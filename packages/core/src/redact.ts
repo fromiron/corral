@@ -13,7 +13,7 @@ export function redactCredentialsAndPaths(raw: string, workspaceRoots: readonly 
     .replace(/(bearer\s+)[\w.+/=-]+/gi, '$1[redacted]')
     .replace(/\b(?:sk-|rt-|eyJ)[\w.-]{8,}/g, '[redacted]')
     .replace(
-      /\b[\w-]*(?:token|secret|password|api[_-]?key)[\w-]*\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)/gi,
+      /(?:["']|\b)[\w-]*(?:token|secret|password|api[_-]?key)[\w-]*["']?\s*[:=]\s*(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|\S+)/gi,
       '[credential redacted]',
     )
     .replace(/(?:[A-Za-z]:\\|(?<![:/\w\]])\/)(?:[^\s:<>"'|]+[\\/])*[^\s:<>"'|]*/g, '[path]');

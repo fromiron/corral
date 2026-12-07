@@ -322,7 +322,10 @@ it('generates on demand and labels the ordered guide as an agent summary with ex
     proofBrief.mockResolvedValue(briefView({ reviewGuide: guide }));
     return guide;
   });
-  services({ proofBrief, generateReviewGuide });
+  const reviewGuideFile = vi.fn(async () => {
+    throw new Error('Pinned Head unavailable');
+  });
+  services({ proofBrief, generateReviewGuide, reviewGuideFile });
   const openFile = vi.fn();
   const { container } = await render(
     <AnswerHostContext.Provider value={{ openFile }}>
@@ -347,12 +350,19 @@ it('generates on demand and labels the ordered guide as an agent summary with ex
     'c.ts',
   ]);
   expect(section?.querySelector('details a')?.getAttribute('href')).toContain('file=a.ts');
+  expect(section?.querySelector('details a')?.getAttribute('href')).not.toContain('line=');
   await click(button('src/parser.ts:12–15'));
-  await click(button('src/parser.ts:12'));
-  expect(openFile.mock.calls).toEqual([
-    ['src/parser.ts', 12],
-    ['src/parser.ts', 12],
-  ]);
+  expect(reviewGuideFile).toHaveBeenCalledWith('session', {
+    guideId: guide.guideId,
+    headTree: HEAD,
+    path: 'src/parser.ts',
+    line: 12,
+    endLine: 15,
+  });
+  expect(openFile).not.toHaveBeenCalled();
+  expect(textOf(document.querySelector('[role="dialog"] [role="alert"]'))).toContain(
+    'The file from the compared Head could not be verified.',
+  );
   expect(button('Generate review guide')).toBeUndefined();
 });
 
