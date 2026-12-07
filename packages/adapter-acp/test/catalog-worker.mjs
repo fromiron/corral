@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline';
 
-const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
+const frame = (msg) => `${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`;
+const send = (msg) => process.stdout.write(frame(msg));
 const effort = (current, values) => ({
   id: 'effort',
   name: 'Effort',
@@ -36,13 +37,25 @@ for await (const line of createInterface({ input: process.stdin })) {
     });
   else if (msg.method === 'session/new') {
     if (msg.params.cwd !== '/tmp/home' || process.env.HOME !== '/tmp/home') process.exit(6);
-    send({
-      id: msg.id,
-      result: {
-        sessionId: 's1',
-        configOptions: options('alpha', [effort('low', ['low', 'high'])]),
-      },
-    });
+    process.stdout.write(
+      frame({
+        id: msg.id,
+        result: {
+          sessionId: 's1',
+          configOptions: options('alpha', [effort('low', ['low', 'high'])]),
+        },
+      }) +
+        frame({
+          method: 'session/update',
+          params: {
+            sessionId: 's1',
+            update: {
+              sessionUpdate: 'config_option_update',
+              configOptions: options('alpha', [effort('high', ['low', 'high'])]),
+            },
+          },
+        }),
+    );
   } else if (msg.method === 'session/set_config_option') {
     send({ id: msg.id, result: { configOptions: options(msg.params.value, []) } });
     const extra =

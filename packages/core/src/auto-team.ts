@@ -37,6 +37,7 @@ import {
 } from './advisor/tools.ts';
 import { canonicalJson } from './canonical-json.ts';
 import type { StartRunResult } from './coordinator.ts';
+import { piModelProfiles } from './model-profiles.ts';
 import type { CorralRecord } from './repository/index.ts';
 import { rolePrompt } from './role-prompt.ts';
 import { basePatternFromGoal, draftFromPlan, type TeamWording } from './team-draft.ts';
@@ -940,7 +941,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
         : conversation;
       if (sourceTeam) definition.sourceTeam = sourceTeam;
       // A saved team's roles may use other models; each must be prepared before the start.
-      const profiles = [...new Set(definition.roles.map((role) => role.modelProfile))];
+      const profiles = piModelProfiles(definition);
       let teamModels = models;
       if (models && profiles.some((profile) => !models[profile])) {
         const again = deps.prepareModels?.(request, profiles);

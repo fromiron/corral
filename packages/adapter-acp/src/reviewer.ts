@@ -31,8 +31,9 @@ interface Review extends ReviewConfig {
   model?: string;
 }
 type Offered = { id?: unknown; category?: unknown; currentValue?: unknown };
+const listOf = (options: unknown) => (Array.isArray(options) ? (options as Offered[]) : []);
 const offered = (options: unknown, configId: string) =>
-  (Array.isArray(options) ? (options as Offered[]) : []).find((option) => option?.id === configId);
+  listOf(options).find((option) => option?.id === configId);
 const selectsModel = (option: Offered | undefined) =>
   option?.id === 'model' || option?.category === 'model';
 const count = (n: unknown) =>
@@ -278,8 +279,12 @@ export async function runReview(options: Review) {
       listed = reply.configOptions;
       if (offered(listed, setting.configId)?.currentValue !== setting.value)
         throw new Error('ACP setting not confirmed');
-      const model = config && offered(listed, config.model.configId);
-      if (model && model.currentValue !== config.model.value) throw new Error('ACP model changed');
+      if (
+        listOf(listed).some(
+          (option) => selectsModel(option) && option.currentValue !== config?.model.value,
+        )
+      )
+        throw new Error('ACP model changed');
       options.onApplied?.(setting);
     }
     if (cancelled) throw new Error('ACP cancelled');

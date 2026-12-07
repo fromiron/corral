@@ -43,6 +43,7 @@ type Pending = {
   deadline: ReturnType<typeof setTimeout>;
 };
 export type TerminationMode = 'normal' | 'forced' | 'unconfirmed';
+export class AcpTimeout extends Error {}
 
 export function connect(
   binary: string,
@@ -77,11 +78,11 @@ export function connect(
     buffer = '',
     broken = false,
     invalidFrame = false;
-  const fail = () => {
+  const fail = (cause?: unknown) => {
     broken = true;
     if (pending) {
       clearTimeout(pending.deadline);
-      pending.reject(new Error('ACP connection failed'));
+      pending.reject(cause instanceof AcpTimeout ? cause : new Error('ACP connection failed'));
       pending = undefined;
     }
   };
@@ -117,9 +118,12 @@ export function connect(
           pending = undefined;
           clearTimeout(item.deadline);
           const result = record(msg.result);
+          const code = record(msg.error)?.code;
           if (msg.error || !result)
             item.reject(
-              Object.assign(new Error('ACP request refused'), { code: record(msg.error)?.code }),
+              Object.assign(new Error('ACP request refused'), {
+                code: Number.isInteger(code) ? code : -32603,
+              }),
             );
           else item.resolve(result);
         } else throw new Error();
@@ -136,7 +140,13 @@ export function connect(
       if (broken || pending || child.stdin.writableEnded)
         return reject(new Error('ACP connection unavailable'));
       const id = ++next;
-      pending = { id, method, resolve, reject, deadline: setTimeout(fail, timeout) };
+      pending = {
+        id,
+        method,
+        resolve,
+        reject,
+        deadline: setTimeout(() => fail(new AcpTimeout(`ACP ${method} timed out`)), timeout),
+      };
       send({ id, method, params });
     });
   const groupGone = () => {

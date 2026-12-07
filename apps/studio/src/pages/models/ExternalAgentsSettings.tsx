@@ -260,7 +260,10 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
           {t('checking')}
         </p>
       ) : catalog.failure ? (
-        <p role="alert" className="m-0 text-caption text-danger">
+        <p
+          role="alert"
+          className={`m-0 text-caption ${agent.observed.runnable === 'blocked' ? 'text-danger' : 'text-warning'}`}
+        >
           {t(`failure.${catalog.failure.reason}`)}
         </p>
       ) : null}

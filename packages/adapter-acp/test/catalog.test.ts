@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { type CatalogConnect, discoverAcpCatalog, probeAcpAgent } from '../src/index.ts';
+import { AcpTimeout } from '../src/transport.ts';
 
 type Message = Record<string, unknown>;
 const thinking = (current: string, values: string[]) => ({
@@ -32,7 +33,7 @@ function fakeAgent(
   {
     quiet = true,
     teardown = 'normal' as const,
-  }: { quiet?: boolean; teardown?: 'normal' | 'unconfirmed' } = {},
+  }: { quiet?: boolean; teardown?: 'normal' | 'unconfirmed' | 'rejects' } = {},
 ) {
   const calls: { method: string; params: Message }[] = [];
   let closed = 0;
@@ -54,6 +55,7 @@ function fakeAgent(
       },
       async close() {
         closed++;
+        if (teardown === 'rejects') throw new Error('kill EPERM');
         return teardown;
       },
     };
@@ -182,6 +184,7 @@ it.each([
   [Object.assign(new Error('refused'), { code: -32000 }), 'auth_required'],
   [Object.assign(new Error('refused'), { code: -32603 }), 'session_refused'],
   [new Error('ACP connection failed'), 'connection_lost'],
+  [new AcpTimeout('ACP session/new timed out'), 'handshake_failed'],
 ])('ends a refused session as %s without authenticating or prompting', async (error, reason) => {
   const fake = fakeAgent((method) => (method === 'initialize' ? init : error));
   expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toEqual({
@@ -194,35 +197,86 @@ it.each([
   expect(fake.closedCount()).toBe(1);
 });
 
-it('fails as a lost connection when the transport drops mid-probe instead of blaming the model', async () => {
+it.each([
+  [new Error('ACP connection failed'), 'connection_lost'],
+  [Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }), 'connection_lost'],
+  [new AcpTimeout('ACP session/set_config_option timed out'), 'handshake_failed'],
+] as const)(
+  'stops on %s mid-probe, restores the first model and keeps no partial list',
+  async (error, reason) => {
+    const fake = fakeAgent((method, params) => {
+      if (method === 'initialize') return init;
+      if (method === 'session/new')
+        return { sessionId: 'probe-session', configOptions: state('gemini-pro', []) };
+      if (params.value === 'gemini-flash') return error;
+      return { configOptions: state(String(params.value), []) };
+    });
+    expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toEqual({
+      status: 'failed',
+      reason,
+      agentVersion: '1.4.2',
+      warnings: [],
+    });
+    expect(fake.calls.map((call) => call.params.value ?? null)).toEqual([
+      null,
+      null,
+      'gemini-flash',
+      'gemini-pro',
+    ]);
+  },
+);
+
+it('reports a failed restore when the transport is gone after it dropped', async () => {
+  let gone = false;
   const fake = fakeAgent((method, params) => {
     if (method === 'initialize') return init;
     if (method === 'session/new')
       return { sessionId: 'probe-session', configOptions: state('gemini-pro', []) };
-    if (params.value === 'gemini-flash') return new Error('ACP connection failed');
+    if (gone || params.value === 'gemini-flash') {
+      gone = true;
+      return new Error('ACP connection unavailable');
+    }
     return { configOptions: state(String(params.value), []) };
   });
   expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toEqual({
     status: 'failed',
     reason: 'connection_lost',
     agentVersion: '1.4.2',
-    warnings: [],
+    warnings: [{ code: 'restore_failed', modelId: 'gemini-pro' }],
   });
 });
 
-it('keeps an unconfirmed shutdown warning on a failed discovery', async () => {
-  const fake = fakeAgent(
-    (method) =>
-      method === 'initialize' ? init : Object.assign(new Error('refused'), { code: -32000 }),
-    { teardown: 'unconfirmed' },
-  );
+it.each([
+  [new Error('ACP connection failed'), 'connection_lost'],
+  [Object.assign(new Error('ACP request refused'), { code: -32603 }), 'handshake_failed'],
+  [new AcpTimeout('ACP initialize timed out'), 'handshake_failed'],
+] as const)('ends an initialize that fails with %s as %s', async (error, reason) => {
+  const fake = fakeAgent(() => error);
   expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toEqual({
     status: 'failed',
-    reason: 'auth_required',
-    agentVersion: '1.4.2',
-    warnings: [{ code: 'teardown_unconfirmed', modelId: null }],
+    reason,
+    agentVersion: null,
+    warnings: [],
   });
+  expect(fake.calls.map((call) => call.method)).toEqual(['initialize']);
 });
+
+it.each(['unconfirmed', 'rejects'] as const)(
+  'keeps the shutdown warning on a failed discovery when teardown %s',
+  async (teardown) => {
+    const fake = fakeAgent(
+      (method) =>
+        method === 'initialize' ? init : Object.assign(new Error('refused'), { code: -32000 }),
+      { teardown },
+    );
+    expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toEqual({
+      status: 'failed',
+      reason: 'auth_required',
+      agentVersion: '1.4.2',
+      warnings: [{ code: 'teardown_unconfirmed', modelId: null }],
+    });
+  },
+);
 
 it('restores the first model after switching to the only listed model', async () => {
   const pair = (model: string) => [
@@ -302,7 +356,7 @@ it('marks options as incomplete when updates do not settle before the barrier gi
   });
 });
 
-it('discovers over the isolated stdio transport and waits for an update sent 40 ms after the reply', async () => {
+it('discovers over the isolated stdio transport, reads an update sent with the session reply and waits for one sent 40 ms after a switch', async () => {
   const worker = readFileSync(new URL('./catalog-worker.mjs', import.meta.url), 'utf8');
   const result = await discoverAcpCatalog({
     id: 'stdio',
@@ -314,7 +368,7 @@ it('discovers over the isolated stdio transport and waits for an update sent 40 
     agentVersion: '2.0.0',
     defaultModelId: 'alpha',
     models: [
-      { modelId: 'alpha', options: [{ id: 'effort', currentValue: 'low' }] },
+      { modelId: 'alpha', options: [{ id: 'effort', currentValue: 'high' }] },
       { modelId: 'beta', options: [{ id: 'effort', currentValue: 'max' }] },
     ],
     warnings: [],

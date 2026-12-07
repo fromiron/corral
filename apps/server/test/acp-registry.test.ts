@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -229,6 +230,26 @@ test('one discovery runs per command and a caller whose command changed gets a c
   }
 });
 
+test('a registration removed during discovery ends that request in a revision conflict', async () => {
+  const f = catalogFixture();
+  try {
+    const agent = await f.registry.register({ preset: 'custom', command: ['agy', 'acp'] });
+    let finish!: (result: CatalogDiscovery) => void;
+    f.discover.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = f.registry.discoverCatalog(agent.agentId);
+    await vi.waitFor(() => expect(f.discover).toHaveBeenCalledOnce());
+    f.registry.remove(agent.agentId);
+    finish(reported);
+    await expect(pending).rejects.toMatchObject({ status: 409, code: 'REVISION_CONFLICT' });
+  } finally {
+    f.close();
+  }
+});
+
 test('agents sharing a command share one discovery but each caller gets its own registration', async () => {
   const f = catalogFixture();
   try {
@@ -315,6 +336,28 @@ test('the cache file keeps no command text and separates workspaces and resolved
   } finally {
     vi.unstubAllEnvs();
     f.close();
+  }
+});
+
+test('a cache file in the old command-keyed format is removed when first read', () => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-cache-legacy-'));
+  const file = join(root, 'external-agent-catalog-v1.json');
+  const command = ['agy', 'acp', '--token=sk-legacy-secret'];
+  try {
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        agents: {
+          [JSON.stringify(command)]: { command, reported: null, failure: null, confirmed: [] },
+        },
+      }),
+    );
+    const cache = new ExternalAgentCatalogCache(file);
+    expect(existsSync(file) ? readFileSync(file, 'utf8') : '').not.toContain('sk-legacy-secret');
+    expect(cache.read('a'.repeat(64))).toBeNull();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

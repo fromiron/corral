@@ -6,6 +6,7 @@ const update = (update) => send({ method: 'session/update', params: { sessionId:
 let pending;
 const applied = [];
 const current = { model: 'auto', thinking: 'low' };
+let shifted = false;
 const listed = () => [
   {
     id: 'model',
@@ -23,6 +24,18 @@ const listed = () => [
     currentValue: current.thinking,
     options: [],
   },
+  ...(shifted
+    ? [
+        {
+          id: 'active_model',
+          name: 'Active model',
+          category: 'model',
+          type: 'select',
+          currentValue: 'other',
+          options: [],
+        },
+      ]
+    : []),
 ];
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, params, id } = JSON.parse(line);
@@ -44,6 +57,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     applied.push(`${params.configId}=${params.value}`);
     if (params.value !== 'unconfirmed') current[params.configId] = params.value;
     if (params.value === 'drift') current.model = 'other';
+    if (params.value === 'shift') shifted = true;
     send({ id, result: { configOptions: listed() } });
   }
   if (method === 'session/prompt') {

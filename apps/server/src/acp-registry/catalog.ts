@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
-  existsSync,
   openSync,
   readFileSync,
   renameSync,
@@ -77,6 +76,14 @@ function withLock<T>(file: string, work: () => T): T {
   }
 }
 
+function readCache(file: string): unknown {
+  try {
+    return statSync(file).size > 16 * 1024 * 1024 ? null : JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 export class ExternalAgentCatalogCache {
   private readonly file: string | null;
   private entries: Record<string, Entry> = {};
@@ -87,14 +94,12 @@ export class ExternalAgentCatalogCache {
   }
 
   private load(): Record<string, Entry> {
-    if (!this.file) return this.entries;
-    try {
-      if (!existsSync(this.file) || statSync(this.file).size > 16 * 1024 * 1024) return {};
-      const parsed = CacheFile.safeParse(JSON.parse(readFileSync(this.file, 'utf8')));
-      return parsed.success ? parsed.data.agents : {};
-    } catch {
-      return {};
-    }
+    const file = this.file;
+    if (!file) return this.entries;
+    const parsed = CacheFile.safeParse(readCache(file));
+    if (parsed.success) return parsed.data.agents;
+    rmSync(file, { force: true });
+    return {};
   }
 
   read(key: string): Entry | null {

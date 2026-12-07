@@ -138,12 +138,18 @@ export class AgentRegistry {
       presets,
     };
   }
-  private read(id: string) {
+  private find(id: string) {
     const row = this.db
       .prepare('SELECT agent_json FROM external_agents WHERE agent_id=?')
       .get(id) as { agent_json: string } | undefined;
-    if (!row) throw missing('No such external agent');
-    return { agent: ExternalAgent.parse(JSON.parse(row.agent_json)), raw: row.agent_json };
+    return row
+      ? { agent: ExternalAgent.parse(JSON.parse(row.agent_json)), raw: row.agent_json }
+      : null;
+  }
+  private read(id: string) {
+    const found = this.find(id);
+    if (!found) throw missing('No such external agent');
+    return found;
   }
   get(id: string) {
     return this.read(id).agent;
@@ -235,9 +241,9 @@ export class AgentRegistry {
       this.discovering.set(key, work);
     }
     await work;
-    const current = this.get(id);
-    if (JSON.stringify(current.command) !== JSON.stringify(command))
-      throw conflict('External agent command changed during discovery');
+    const current = this.find(id)?.agent;
+    if (!current || JSON.stringify(current.command) !== JSON.stringify(command))
+      throw conflict('External agent registration changed during discovery');
     return this.view(current);
   }
   confirmSetting(key: string, modelId: string | null, setting: AcpConfigSetting) {

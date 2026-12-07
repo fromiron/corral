@@ -141,6 +141,14 @@ it.each([
     /model changed/,
     [{ configId: 'model', value: 'gemini-pro' }],
   ],
+  [
+    [
+      { configId: 'model', value: 'gemini-pro' },
+      { configId: 'thinking', value: 'shift' },
+    ],
+    /model changed/,
+    [{ configId: 'model', value: 'gemini-pro' }],
+  ],
 ] as [[Setting, Setting?], RegExp, Setting[]][])(
   'does not prompt when %j names the wrong option or loses the chosen model',
   async (settings, error, applied) => {
