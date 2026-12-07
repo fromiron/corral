@@ -13,6 +13,7 @@ import {
   ModelRequestRecord,
   PermissionMode,
   ProviderPayloadRecord,
+  SentAttachments,
 } from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
 import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
@@ -137,6 +138,7 @@ export const RunStarted = event(
     /** the meeting answer this Run is; such Runs have no Corral usage limits. */
     meeting: MeetingRunOrigin.optional(),
     meetingHandoff: MeetingHandoffOrigin.optional(),
+    aside: z.literal(true).optional(),
   }),
 );
 export const RunStateChanged = event(
@@ -842,6 +844,7 @@ export const ModelRequestRecorded = event(
   ModelRequestRecord.extend({ modelCallId: Identifier, snapshotHash: ContentHash.optional() }),
 );
 export const ModelPayloadRecorded = event('model.payload_recorded', ProviderPayloadRecord);
+export const ModelAttachmentsSent = event('model.attachments_sent', SentAttachments);
 export const SkillRead = event(
   'skill.read',
   z.strictObject({
@@ -959,6 +962,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   HarnessLoadFailed,
   ModelRequestRecorded,
   ModelPayloadRecorded,
+  ModelAttachmentsSent,
   RunStarted,
   RunStateChanged,
   RunInterrupted,

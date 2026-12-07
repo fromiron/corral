@@ -46,6 +46,7 @@ const Snapshot = z.strictObject({
   requiredReviewSources: z.record(Identifier, z.array(Identifier)).optional(),
   meeting: MeetingRunOrigin.optional(),
   meetingHandoff: MeetingHandoffOrigin.optional(),
+  aside: z.literal(true).optional(),
   permissionMode: PermissionMode.optional(),
   trustedCheckFingerprints: z.array(ContentHash).optional(),
   checks: EffectiveHarnessSnapshot.shape.projectTools,
@@ -262,6 +263,7 @@ export function openRunArchive(input: unknown) {
       canonicalJson(snapshot.imageProfiles ?? null) ||
     canonicalJson(first.payload.autoRoute ?? null) !== canonicalJson(snapshot.autoRoute ?? null) ||
     canonicalJson(first.payload.meeting ?? null) !== canonicalJson(snapshot.meeting ?? null) ||
+    Boolean(first.payload.aside) !== Boolean(snapshot.aside) ||
     canonicalJson(first.payload.branchedFrom ?? null) !==
       canonicalJson(snapshot.branchedFrom ?? null) ||
     canonicalJson(first.payload.resumedFrom ?? null) !==

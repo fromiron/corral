@@ -20,6 +20,7 @@ export interface AppCommand extends Command {
   slash?: string;
   icon?: LucideIcon;
   takesValue?: boolean;
+  multiline?: boolean;
   run(value?: string): void | Promise<void>;
   /** Present but not possible now (the reason is in `hint`); still listed so it is findable. */
   disabled?: boolean;

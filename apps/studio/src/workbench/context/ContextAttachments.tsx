@@ -4,10 +4,10 @@ import {
   textAttachmentKey,
 } from '@corral/contracts';
 import { validTextAttachments } from '@corral/core';
-import { Button } from '@corral/react/components';
-import { ChevronRight, X } from '@corral/react/icons';
+import { Badge, Button, SizeScope } from '@corral/react/components';
+import { ChevronRight, GitPullRequest, MessagesSquare, X } from '@corral/react/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 
 /**
  * `state` says whether the frozen source can still be read as captured. `applies` says, apart
@@ -15,7 +15,7 @@ import { useTranslations } from 'use-intl';
  * earlier tree can be read while its file has changed since. Absent when it cannot be judged.
  */
 export interface ContextSourceStatus {
-  state: 'current' | 'stale' | 'unavailable';
+  state: 'current' | 'stale' | 'unavailable' | 'pinned';
   applies?: 'yes' | 'files_changed' | 'config_changed' | 'unknown';
   reason?: string;
 }
@@ -28,10 +28,31 @@ export interface ContextAttachmentsProps {
   onReplace(item: TextAttachment): Promise<TextAttachment | null>;
 }
 
+export const isTruncated = (source: TextAttachmentProvenance | null | undefined) =>
+  (source?.kind === 'thread' || source?.kind === 'pull_request') && source.truncated;
+
+export function usePinPoint() {
+  const format = useFormatter();
+  return (source: TextAttachmentProvenance | undefined): string | null => {
+    if (source?.kind !== 'thread' && source?.kind !== 'pull_request') return null;
+    const at = format.dateTime(
+      new Date(source.kind === 'thread' ? source.snapshotAt : source.observedAt),
+      { dateStyle: 'short', timeStyle: 'short' },
+    );
+    return [
+      source.kind === 'thread'
+        ? `rev ${source.revision}`
+        : `head ${source.headSha.slice(0, 7)} → ${source.baseRefName}`,
+      at,
+    ].join(' · ');
+  };
+}
+
 /** Display only: source metadata never resolves to HTML, a URL or executable content. */
 export function AttachmentSource({ source }: { source: TextAttachmentProvenance }) {
   const t = useTranslations('Context');
   const tb = useTranslations('Browser');
+  const pinPoint = usePinPoint();
   let label: string;
   switch (source.kind) {
     case 'preview':
@@ -54,6 +75,12 @@ export function AttachmentSource({ source }: { source: TextAttachmentProvenance 
       break;
     case 'page':
       label = `${tb('noteSource')} · ${source.origin}${source.path} · #${source.generation} · ${source.pickedAt}`;
+      break;
+    case 'thread':
+      label = `${t('threadSource')} · ${t('threadTurns', { count: source.turns })} · ${pinPoint(source)}`;
+      break;
+    case 'pull_request':
+      label = `${t('pullRequestSource')} · ${source.repository}#${source.number} · ${pinPoint(source)}`;
       break;
   }
   return <p className="break-all text-caption text-muted-foreground">{label}</p>;
@@ -126,6 +153,8 @@ function CaptureRow({
   onRemove(): void;
 }) {
   const t = useTranslations('Context');
+  const format = useFormatter();
+  const pinPoint = usePinPoint()(item.provenance);
   const latest = useRef({ item, inspect, onOpen, onReplace });
   latest.current = { item, inspect, onOpen, onReplace };
   const alive = useRef(true);
@@ -185,6 +214,12 @@ function CaptureRow({
       : t(status.state);
   const label =
     applies && applies !== 'yes' ? `${stateLabel} · ${t(`applies.${applies}`)}` : stateLabel;
+  const kind = item.provenance?.kind;
+  const pin = kind === 'thread' || kind === 'pull_request';
+  const holds =
+    (status.state === 'current' || status.state === 'pinned') && (!applies || applies === 'yes');
+  const KindIcon =
+    kind === 'thread' ? MessagesSquare : kind === 'pull_request' ? GitPullRequest : null;
   return (
     <li className="flex min-w-0 flex-col gap-0.5 rounded-lg fill-group px-2 py-1">
       <div className="flex min-w-0 items-start gap-1">
@@ -196,18 +231,35 @@ function CaptureRow({
         >
           <summary className="flex cursor-pointer list-none items-center gap-1 rounded-sm py-1 text-caption [&::-webkit-details-marker]:hidden">
             <ChevronRight className="size-3 shrink-0 group-open:rotate-90" />
+            {KindIcon ? (
+              <KindIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+            ) : null}
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="flex min-w-0 items-center gap-1">
                 <span className="min-w-0 flex-1 truncate" title={item.name}>
                   {item.name}
                 </span>
-                <span className="shrink-0 text-muted-foreground">{item.bytes} B</span>
+                {isTruncated(item.provenance) ? (
+                  <SizeScope size="compact">
+                    <Badge color="amber" className="shrink-0">
+                      {t('truncated')}
+                    </Badge>
+                  </SizeScope>
+                ) : null}
+                <span className="shrink-0 text-muted-foreground tabular-nums">
+                  {format.number(item.bytes)} B
+                </span>
               </span>
-              {item.provenance ? (
+              {pinPoint ? (
+                <span className="truncate leading-4 text-muted-foreground" title={pinPoint}>
+                  {pinPoint}
+                </span>
+              ) : null}
+              {item.provenance && !(pin && (holds || status.state === 'checking')) ? (
                 <span
                   role="status"
                   title={label}
-                  className={`truncate leading-4 ${status.state === 'current' && (!applies || applies === 'yes') ? 'text-muted-foreground' : 'text-warning'}`}
+                  className={`truncate leading-4 ${holds ? 'text-muted-foreground' : 'text-warning'}`}
                 >
                   {label}
                 </span>

@@ -87,7 +87,9 @@ export class SqliteRunStore implements RunStore {
         'SELECT snapshot_json, projection_json, session_id FROM runs WHERE id = ?',
       ),
       listRuns: db.prepare(
-        `SELECT id, status, corral_id, started_at, project_id, session_id FROM runs
+        `SELECT id, status, corral_id, started_at, project_id, session_id,
+           COALESCE(json_extract(snapshot_json, '$.aside'), 0) AS is_aside
+         FROM runs
          ORDER BY started_at DESC, rowid DESC`,
       ),
       readEvents: db.prepare(
@@ -253,6 +255,7 @@ export class SqliteRunStore implements RunStore {
       started_at: string;
       project_id: string | null;
       session_id: string | null;
+      is_aside: number;
     }[];
     return rows.map((row) => ({
       runId: row.id,
@@ -261,6 +264,7 @@ export class SqliteRunStore implements RunStore {
       startedAt: row.started_at,
       projectId: row.project_id ?? 'default',
       sessionId: row.session_id,
+      ...(row.is_aside ? { aside: true as const } : {}),
     }));
   }
 

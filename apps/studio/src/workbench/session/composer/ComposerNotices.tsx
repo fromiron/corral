@@ -255,6 +255,7 @@ export function ComposerNotices({
         hideList
       />
       <SourceAttachments
+        sessionId={sessionId}
         value={plainAttachments}
         onChange={(next) => draft.setAttachments([...next, ...notes])}
         disabled={busy || attachmentsBusy}

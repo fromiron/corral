@@ -27,6 +27,7 @@ import {
   RuntimeCheckpointRecord,
   RuntimeCheckpointState,
   RuntimeContext,
+  SentAttachments,
   SessionConversation,
   TaskBrief,
   ToolDescriptor,
@@ -101,6 +102,12 @@ export const WorkerFrame = z.discriminatedUnion('type', [
     ...head,
     requestId: RequestId,
     ...ProviderPayloadRecord.shape,
+  }),
+  z.strictObject({
+    type: z.literal('request_attachments'),
+    ...head,
+    requestId: RequestId,
+    ...SentAttachments.shape,
   }),
   z.strictObject({ type: z.literal('request_dispatched'), ...head, modelCallId: Identifier }),
   z.strictObject({

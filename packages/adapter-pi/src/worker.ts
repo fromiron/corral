@@ -15,11 +15,13 @@ import {
 import {
   type AssistantMessage,
   type Context,
+  createAssistantMessageEventStream,
   type Message,
   type Model,
   normalizeContext,
   type SimpleStreamOptions,
 } from '@earendil-works/pi-ai';
+import { attachmentEvidence } from './attachment-evidence.ts';
 import type { Channel } from './channel.ts';
 import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import type { EndpointSpec } from './endpoint.ts';
@@ -632,6 +634,17 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       const answers = checkUserSources ? requiredAnswers : [];
       if (checkUserSources) lastPrepared = context;
       const fence = providerRequestFence(m, undefined, options?.signal);
+      let recordUnfencedSent: (() => Promise<void>) | null = null;
+      let unfencedSent: Promise<void> | null = null;
+      const flushUnfencedSent = async () => {
+        if (!unfencedSent) {
+          const sendSent = recordUnfencedSent;
+          if (!sendSent) return;
+          recordUnfencedSent = null;
+          unfencedSent = sendSent().catch(() => undefined);
+        }
+        await unfencedSent;
+      };
       const chosen = reasoningRequest(m, options, active?.reasoning);
       const outputCap = active ? requestOutputCap(chosen.model, active.maxOutputTokens) : undefined;
       const stream = deps.streamFn(chosen.model, normalizeContext(context), {
@@ -642,6 +655,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         ...(fence ? { fetch: fence.fetch, transport: 'sse' as const } : {}),
         ...(keyOf(active.apiKey) ? { apiKey: keyOf(active.apiKey) } : {}),
         ...(outputCap ? { maxTokens: outputCap } : {}),
+        onResponse: async (response, responseModel) => {
+          const flushed = flushUnfencedSent();
+          await options?.onResponse?.(response, responseModel);
+          await flushed;
+        },
         onPayload: async (payload, payloadModel) => {
           const actual = (await options?.onPayload?.(payload, payloadModel)) ?? payload;
           const json = JSON.parse(JSON.stringify(actual)) as unknown;
@@ -673,14 +691,69 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               ...(contextUsage ? { contextUsage } : {}),
               ...(wire ? { reasoning: wire } : {}),
             });
-            if (reply.type !== 'ack' || cancelled) throw new Error('provider payload refused');
+            if (reply.type !== 'ack' || cancelled || options?.signal?.aborted)
+              throw new Error('provider payload refused');
+            const attachments = attachmentEvidence(
+              [
+                ...start.inputs.map((input) => input.text),
+                ...[...directives.values()].map((directive) => directive.text),
+              ],
+              serialized,
+            );
+            const recordSent = attachments
+              ? () =>
+                  call({
+                    type: 'request_attachments',
+                    modelCallId: active.modelCallId,
+                    attachments,
+                  })
+              : null;
+            recordUnfencedSent = recordSent ? () => recordSent().then(() => undefined) : null;
+            fence?.approve(actual, () => flushUnfencedSent());
+            return actual;
           }
           fence?.approve(actual);
           return actual;
         },
       });
       port.send({ type: 'request_dispatched', ...head, modelCallId: active.modelCallId });
-      return stream;
+      if (fence) return stream;
+      const out = createAssistantMessageEventStream();
+      void (async () => {
+        try {
+          const inner = await stream;
+          for await (const event of inner) {
+            if (event.type !== 'error') await flushUnfencedSent();
+            else if (unfencedSent) await unfencedSent;
+            out.push(event);
+          }
+          out.end(await inner.result());
+        } catch (error) {
+          if (unfencedSent) await unfencedSent;
+          const aborted = cancelled || Boolean(options?.signal?.aborted);
+          const message: AssistantMessage = {
+            role: 'assistant',
+            content: [],
+            api: chosen.model.api,
+            provider: chosen.model.provider,
+            model: chosen.model.id,
+            usage: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 0,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: aborted ? 'aborted' : 'error',
+            errorMessage: error instanceof Error ? error.message : String(error),
+            timestamp: Date.now(),
+          };
+          out.push({ type: 'error', reason: aborted ? 'aborted' : 'error', error: message });
+          out.end(message);
+        }
+      })();
+      return out;
     }
 
     agent = new Agent({

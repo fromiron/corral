@@ -96,6 +96,7 @@ import {
   RuntimeContext,
   type RuntimeFiles,
   type Scheduler,
+  SentAttachments,
   SessionConversation,
   type SetBreakpointsCommand,
   StartRunRequest,
@@ -217,6 +218,7 @@ import {
   SequentialPlanRunner,
   type StepOutcome,
 } from './runner.ts';
+import { isAsideRun } from './session-runs.ts';
 import {
   InMemoryRunStore,
   type RunSnapshot,
@@ -1092,7 +1094,10 @@ export class Coordinator {
     if (!shared) {
       const running = this.store
         .listRuns()
-        .find((run) => affected(run.sessionId) && !TERMINAL_RUN_STATUSES.has(run.status));
+        .find(
+          (run) =>
+            !isAsideRun(run) && affected(run.sessionId) && !TERMINAL_RUN_STATUSES.has(run.status),
+        );
       if (running) throw refuse(runHolder(running.runId, running.sessionId));
     }
     if (key === null) this.restoringFiles = true;
@@ -1886,7 +1891,8 @@ export class Coordinator {
       return { runId: null, receipt: rejected(raw.commandId, 'none', schemaError(parsed.error)) };
     }
     const sent = parsed.data;
-    const payloadHash = recovery?.requestHash ?? branch?.requestHash ?? hashOf(sent);
+    const payloadHash =
+      recovery?.requestHash ?? branch?.requestHash ?? hashOf(withoutAsideConversation(sent));
     const withFiles = !!sent.forkFrom && 'files' in sent.forkFrom;
     const forkRound = sent.forkFrom && 'round' in sent.forkFrom ? sent.forkFrom.round : undefined;
     const bound =
@@ -1949,6 +1955,31 @@ export class Coordinator {
       });
     const resolved = this.resolveDefinition(request);
     if ('error' in resolved) return refuse(resolved.error);
+    const aside = 'aside' in request && request.aside === true;
+    if (aside) {
+      const parsed = CorralDefinition.safeParse(resolved.definition);
+      if (
+        !parsed.success ||
+        !request.sessionId ||
+        'corralId' in request ||
+        ('autoRoute' in request && request.autoRoute) ||
+        ('meeting' in request && request.meeting) ||
+        parsed.data.sharedOutrider ||
+        parsed.data.roles.length !== 1 ||
+        parsed.data.capabilityLinks.length ||
+        parsed.data.roles.some(
+          (role) =>
+            needsHarness(role) ||
+            role.allowedWorkTools.length > 0 ||
+            role.allowedCollaborationTools.length > 0 ||
+            role.answer !== 'final_reply',
+        )
+      )
+        return refuse({
+          code: 'CAPABILITY_DENIED',
+          message: 'a side question is one tool-free final-reply role in its own session',
+        });
+    }
     if (withFiles && !bound)
       return refuse({
         code: 'CAPABILITY_DENIED',
@@ -2193,7 +2224,7 @@ export class Coordinator {
       });
     }
     const target =
-      request.sessionId && !meeting
+      request.sessionId && !meeting && !aside
         ? continuationTarget(
             planned.definition,
             models,
@@ -2240,7 +2271,10 @@ export class Coordinator {
         }
       } else if (this.importedHistory) {
         const history = this.importedHistory(sessionId);
-        if (history && !this.store.listRuns().some((run) => run.sessionId === sessionId))
+        if (
+          history &&
+          !this.store.listRuns().some((run) => run.sessionId === sessionId && !isAsideRun(run))
+        )
           handoffPacket = buildProviderHandoff(
             { kind: 'imported', sessionId, history },
             targetState.target,
@@ -2589,7 +2623,7 @@ export class Coordinator {
         trustedCheckFingerprints = trustedCheckFingerprints.filter((fingerprint) =>
           policySource.snapshot.trustedCheckFingerprints?.includes(fingerprint),
         );
-      this.files?.acquireRun?.(runId, request.sessionId, writesFiles);
+      this.files?.acquireRun?.(runId, aside ? undefined : request.sessionId, writesFiles);
     } catch (error) {
       return refuse(
         error instanceof ToolRefusal
@@ -2659,6 +2693,7 @@ export class Coordinator {
       ...(Object.keys(imageProfiles).length ? { imageProfiles } : {}),
       ...('autoRoute' in request && request.autoRoute ? { autoRoute: request.autoRoute } : {}),
       ...('meeting' in request && request.meeting ? { meeting: request.meeting } : {}),
+      ...(aside ? { aside: true as const } : {}),
       startedAt: this.clock.nowIso(),
     };
     const run: LiveRun = {
@@ -2755,6 +2790,7 @@ export class Coordinator {
           ...(snapshot.autoRoute ? { autoRoute: snapshot.autoRoute } : {}),
           ...(snapshot.meetingHandoff ? { meetingHandoff: snapshot.meetingHandoff } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
+          ...(snapshot.aside ? { aside: true as const } : {}),
           ...(snapshot.resumedFrom ? { resumedFrom: snapshot.resumedFrom } : {}),
           ...(snapshot.branchedFrom ? { branchedFrom: snapshot.branchedFrom } : {}),
         },
@@ -3121,7 +3157,7 @@ export class Coordinator {
     };
     const order = this.store
       .listRuns()
-      .filter((summary) => summary.sessionId === sessionId)
+      .filter((summary) => summary.sessionId === sessionId && !isAsideRun(summary))
       .map((summary) => summary.runId)
       .reverse();
     return order
@@ -3291,7 +3327,7 @@ export class Coordinator {
         : null;
     };
     const through = read(throughRunId);
-    if (!through || (through.sessionId ?? null) !== sessionId)
+    if (!through || (through.sessionId ?? null) !== sessionId || isAsideRun(through.snapshot))
       return notFound(`session ${sessionId} has no run ${throughRunId}`);
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
@@ -5152,7 +5188,7 @@ export class Coordinator {
   // ── queries ───────────────────────────────────────────────────────────────
 
   listRuns(): RunSummary[] {
-    return this.store.listRuns();
+    return this.store.listRuns().filter((run) => !isAsideRun(run));
   }
 
   /** Recent finished live runs of one saved revision, step by step. */
@@ -5437,14 +5473,14 @@ export class Coordinator {
   private releaseSettledBodies(runId?: string) {
     const summaries = this.store.listRuns();
     const current = runId ? this.store.getRun(runId) : null;
+    const sweepsSession =
+      !!current?.sessionId && !current.snapshot.providerHandoff && !isAsideRun(current.snapshot);
     const candidates = summaries
       .filter(
         (summary) =>
           !runId ||
           summary.runId === runId ||
-          (!current?.snapshot.providerHandoff &&
-            current?.sessionId &&
-            summary.sessionId === current.sessionId),
+          (sweepsSession && summary.sessionId === current?.sessionId),
       )
       .map((summary) => this.store.getRun(summary.runId)!)
       .filter((run) => canReleaseArtifactBodies(run.projection));
@@ -5458,9 +5494,10 @@ export class Coordinator {
             : this.primaryConversationTurn(run),
         );
     const changes: { runId: string; events: RunEvent[]; projection: RunProjection }[] = [];
+    const ordinary = summaries.filter((summary) => !isAsideRun(summary));
     for (const run of candidates) {
       const latest = run.sessionId
-        ? summaries.find((summary) => {
+        ? ordinary.find((summary) => {
             if (summary.sessionId !== run.sessionId || summary.status !== 'succeeded') return false;
             const candidate = this.store.getRun(summary.runId);
             return (
@@ -5473,13 +5510,15 @@ export class Coordinator {
       const branched = this.store.hasForkBranch?.(run.runId) === true;
       const superseded = !branched && !!latest && latest.runId !== run.runId;
       // Step results stay so the run can be forked, until a later run of its session succeeds.
-      const later = summaries.slice(
-        0,
-        Math.max(
-          summaries.findIndex((summary) => summary.runId === run.runId),
+      const later = summaries
+        .slice(
           0,
-        ),
-      );
+          Math.max(
+            summaries.findIndex((summary) => summary.runId === run.runId),
+            0,
+          ),
+        )
+        .filter((summary) => !isAsideRun(summary));
       const stepsSuperseded =
         !branched &&
         (!!run.snapshot.meeting ||
@@ -9759,6 +9798,7 @@ export class Coordinator {
       return ProtectedContext.parse({ version: 1, text, hash: hashOf(text) });
     };
     const recordedPayloads = new Set<string>();
+    const sentAttachments = new Set<string>();
     let committedCheckpointChunks = new Set<string>();
     const committedCheckpointSources = new Map<
       string,
@@ -10632,6 +10672,19 @@ export class Coordinator {
           throw new Error('unknown or already recorded request');
         this.commit(run, [{ type: 'model.payload_recorded', executionId, payload: record }]);
         recordedPayloads.add(record.modelCallId);
+      },
+      recordSentAttachments: async (raw: SentAttachments) => {
+        requireActive();
+        const record = SentAttachments.parse(raw);
+        if (
+          !recordedPayloads.has(record.modelCallId) ||
+          lastCall?.modelCallId !== record.modelCallId ||
+          sentAttachments.has(record.modelCallId) ||
+          run.projection.modelCalls[record.modelCallId]?.finished
+        )
+          throw new Error('unknown or already reported request');
+        this.commit(run, [{ type: 'model.attachments_sent', executionId, payload: record }]);
+        sentAttachments.add(record.modelCallId);
       },
       pendingDirectives: () =>
         run.projection.directiveOrder.flatMap((id) => {
@@ -13069,6 +13122,12 @@ function rejected(
     relatedEventIds: [],
     error,
   };
+}
+
+function withoutAsideConversation(request: StartRunRequest | CreateRunRequest) {
+  if (!('aside' in request) || request.aside !== true) return request;
+  const { conversation: _, ...asked } = request;
+  return asked;
 }
 
 function conflict(commandId: string, runId: string): Receipt {

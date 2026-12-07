@@ -4,7 +4,7 @@ import type { AppCommand } from '../../../commandRegistry.ts';
 import { sendKeyLabel } from '../../../shortcuts.ts';
 import { ComposerInput } from '../../ComposerInput.tsx';
 import type { SendKeyRole } from '../../composerIntent.ts';
-import type { MentionItem, MentionSearch } from '../../composerMenu.ts';
+import type { MentionItem, MentionSearch, PinItem } from '../../composerMenu.ts';
 import type { Preferences } from '../../preferences.ts';
 import { KeyHint, type KeyMeaning, type SendRow } from './SendControls.tsx';
 
@@ -42,6 +42,7 @@ export interface ComposerMenus {
   commands: AppCommand[];
   searchMentions: (query: string) => Promise<MentionSearch>;
   onMention: (item: MentionItem) => MentionItem;
+  onPin?: (item: PinItem, start: number) => void;
 }
 
 /** Stop in Send's place while nothing is written and the work goes (composer-flow.md "활동 바"). */
@@ -198,6 +199,7 @@ export function ComposerCard({
           commands={menus?.commands ?? []}
           searchMentions={menus?.searchMentions ?? noMentions}
           onMention={menus?.onMention ?? same}
+          onPin={menus?.onPin}
         />
       )}
       leftSlot={

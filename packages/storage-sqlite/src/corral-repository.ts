@@ -32,6 +32,7 @@ import {
   type SessionChange,
   type SessionEntryChange,
   type SessionResult,
+  type SessionTitle,
   StoredCorralDefinition,
   StoredCorralDefinitionDraft,
   sortProjects,
@@ -113,6 +114,10 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
            auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
            (SELECT origin_json FROM imported_cli_sessions WHERE session_id = work_sessions.id) AS import_json
            FROM work_sessions WHERE project_id = ?`,
+      ),
+      sessionTitles: db.prepare(
+        `SELECT id, title, archived_at, meeting_json IS NOT NULL AS meeting FROM work_sessions
+           WHERE project_id = ? ORDER BY pinned DESC, updated_at DESC, id ASC`,
       ),
       session: db.prepare(
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
@@ -240,6 +245,22 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
 
   async listSessions(projectId: string): Promise<WorkSession[]> {
     return sortSessions((this.sql.sessions.all(projectId) as SessionRow[]).map(sessionFromRow));
+  }
+
+  async listSessionTitles(projectId: string): Promise<SessionTitle[]> {
+    return (
+      this.sql.sessionTitles.all(projectId) as {
+        id: string;
+        title: string;
+        archived_at: string | null;
+        meeting: number;
+      }[]
+    ).map((row) => ({
+      sessionId: row.id,
+      title: row.title,
+      archivedAt: row.archived_at,
+      meeting: row.meeting === 1,
+    }));
   }
 
   async getSession(sessionId: string): Promise<WorkSession | null> {

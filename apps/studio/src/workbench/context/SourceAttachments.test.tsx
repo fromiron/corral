@@ -11,9 +11,13 @@ vi.mock('./sources.ts', () => ({
   readAttachmentSource: fixture.read,
   recaptureAttachmentSource: fixture.recapture,
 }));
-vi.mock('use-intl', () => ({
-  useTranslations: (namespace: string) => (key: string) => `${namespace}.${key}`,
-}));
+vi.mock('use-intl', async (original) => {
+  const actual = await original<typeof import('use-intl')>();
+  return {
+    useTranslations: (namespace: string) => (key: string) => `${namespace}.${key}`,
+    useFormatter: () => actual.createFormatter({ locale: 'en', timeZone: 'UTC' }),
+  };
+});
 
 it('stale sources open the unchanged read-only capture and replacement requires explicit confirmation', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
