@@ -134,7 +134,7 @@ describe('composer model picker', () => {
     });
     await waitFor(() => expect(policy).toHaveAttribute('aria-expanded', 'false'));
     await user.click(policy);
-    await user.click(await screen.findByRole('option', { name: 'Keep existing behavior (unset)' }));
+    await user.click(await screen.findByRole('option', { name: 'Not specified' }));
     expect(onChange).toHaveBeenLastCalledWith({ modelProfile: 'model-a' });
   });
 

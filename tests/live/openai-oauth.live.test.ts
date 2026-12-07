@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PiAgentAdapter, processChannel, WORKER_ENTRY } from '@corral/adapter-pi';
-import { type RunEvent, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { type AgentAdapter, type RunEvent, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { Coordinator, InProcessTransport, usageTotals, waitForProjection } from '@corral/core';
 import {
   DEFAULT_PROFILES,
@@ -26,6 +26,9 @@ import { candidateHash } from '../../tools/release/candidate.ts';
 // quality, only for runtime behaviour.
 
 const enabled = process.env.CORRAL_LIVE === '1';
+const profileRequestLimit = 3;
+const outputTokenLimit = 256;
+const callsCap = DEFAULT_PROFILES.length * profileRequestLimit + 1;
 const candidate = enabled ? candidateHash() : '';
 let passedProfiles = 0;
 let passedAbort = false;
@@ -45,7 +48,7 @@ afterAll(() => {
   if (enabled) {
     writeFileSync(
       join(import.meta.dirname, '.last-run.json'),
-      `${JSON.stringify({ ranAt: new Date().toISOString(), results, releaseProof: { candidate, passed: passedProfiles === DEFAULT_PROFILES.length && passedAbort && candidate === candidateHash(), completedAt: new Date().toISOString(), callsCap: DEFAULT_PROFILES.length * 3 + 1, outputTokensPerCall: 256 } }, null, 2)}\n`,
+      `${JSON.stringify({ ranAt: new Date().toISOString(), results, releaseProof: { candidate, passed: passedProfiles === DEFAULT_PROFILES.length && passedAbort && candidate === candidateHash(), completedAt: new Date().toISOString(), callsCap, outputTokensPerCall: outputTokenLimit } }, null, 2)}\n`,
     );
   }
 });
@@ -58,10 +61,33 @@ function report(label: string, value: unknown) {
   console.log(`[live] ${label}: ${JSON.stringify(value)}`);
 }
 
+function smokeAgent(requestLimit: number, onText?: (runId: string) => void) {
+  const pi = new PiAgentAdapter({
+    spawn: () => processChannel(WORKER_ENTRY),
+    credentials: (model) => registry.credentials(model),
+  });
+  let requests = 0;
+  const agents: AgentAdapter = {
+    start: (input, host) =>
+      pi.start(input, {
+        ...host,
+        async prepareModelRequest(...args) {
+          if (++requests > requestLimit) throw new Error('OpenAI smoke request limit reached');
+          const permit = await host.prepareModelRequest(...args);
+          return { ...permit, maxOutputTokens: Math.min(permit.maxOutputTokens, outputTokenLimit) };
+        },
+        streamText(chunk) {
+          host.streamText(chunk);
+          onText?.(input.runId);
+        },
+      }),
+  };
+  return { agents, requestCount: () => requests };
+}
+
 describe.skipIf(!enabled)('OpenAI sign-in live smoke', () => {
   beforeAll(async () => {
-    if (DEFAULT_PROFILES.length * 3 + 1 > 10)
-      throw new Error('Live smoke exceeds its 10 model-call cap');
+    if (callsCap > 10) throw new Error('Live smoke exceeds its 10 model-call cap');
     await registry.refreshStatus();
     const [openai] = registry.authView();
     if (!openai?.signedIn) {
@@ -83,20 +109,20 @@ describe.skipIf(!enabled)('OpenAI sign-in live smoke', () => {
       const resolution = registry.resolve(profile, 'live');
       if (!resolution.ok) throw new Error(`${profile}: ${resolution.reason}`);
       workspaceDirs.push(mkdtempSync(join(tmpdir(), 'corral-live-')));
+      const smoke = smokeAgent(profileRequestLimit);
       const transport = new InProcessTransport(
         new Coordinator({
           clock: systemClock,
           ids: new RandomIdFactory(),
           models: registry,
-          agents: new PiAgentAdapter({
-            spawn: () => processChannel(WORKER_ENTRY),
-            credentials: (model) => registry.credentials(model),
-          }),
+          agents: smoke.agents,
         }),
       );
       const definition = linearCorral(['writer'], 'live-smoke');
       definition.input.brief = 'Reply with one short sentence naming a primary colour.';
-      for (const role of definition.roles) role.modelProfile = profile;
+      const writer = definition.roles[0]!;
+      writer.modelProfile = profile;
+      writer.answer = 'final_reply';
       const { runId, receipt } = await transport.startRun({
         schemaVersion: '0.1',
         commandId: `cmd_live_${profile}`,
@@ -109,10 +135,15 @@ describe.skipIf(!enabled)('OpenAI sign-in live smoke', () => {
       const final = await waitForProjection(transport, runId, (p) => p.status !== 'running');
       const started = events.find((e) => e.type === 'run.started');
       const usage = events.flatMap((e) => (e.type === 'model.finished' ? [e.payload] : []));
+      const payloads = events.filter((e) => e.type === 'model.payload_recorded');
+      const versions = final.output?.artifactVersionIds ?? [];
       report(`${profile} status`, {
         status: final.status,
         reason: final.statusReason,
         failedExecutions: Object.values(final.executions).filter((e) => e.error !== null).length,
+        modelRequests: smoke.requestCount(),
+        submittedVersions: versions.length,
+        reasoningWire: payloads.map((e) => e.payload.reasoning),
       });
       report(
         `${profile} model`,
@@ -123,9 +154,16 @@ describe.skipIf(!enabled)('OpenAI sign-in live smoke', () => {
         usage.map((u) => ({ ...u.normalizedUsage, certainty: u.certainty })),
       );
       expect(final.status).toBe('succeeded');
+      expect(versions).toHaveLength(1);
+      expect((await transport.getArtifactText(runId, versions[0]!))?.trim()).toBeTruthy();
+      expect(smoke.requestCount()).toBeLessThanOrEqual(profileRequestLimit);
       expect(usage.length).toBeGreaterThan(0);
-      expect(usage.length).toBeLessThanOrEqual(3);
+      expect(usage.length).toBeLessThanOrEqual(profileRequestLimit);
       expect(usage.every((u) => u.certainty === 'reported')).toBe(true);
+      for (const u of usage)
+        expect(u.normalizedUsage.outputTokens).toBeLessThanOrEqual(outputTokenLimit);
+      expect(payloads.length).toBeGreaterThan(0);
+      for (const event of payloads) expect(event.payload.reasoning?.kind).toBe('omitted');
       expect(JSON.stringify(events)).not.toMatch(/eyJ|Bearer/);
       passedProfiles += 1;
     },
@@ -135,43 +173,29 @@ describe.skipIf(!enabled)('OpenAI sign-in live smoke', () => {
   it('an aborted request settles as cancelled; its usage is recorded as the provider left it', async () => {
     await registry.refreshStatus();
     let streamed = 0;
-    let calls = 0;
     const events: RunEvent[] = [];
-    const adapter = new PiAgentAdapter({
-      spawn: () => processChannel(WORKER_ENTRY),
-      credentials: (model) => registry.credentials(model),
+    const smoke = smokeAgent(1, (runId) => {
+      if (++streamed === 3)
+        coordinator.submit({
+          schemaVersion: '0.1',
+          commandId: 'live_abort_on_stream',
+          runId,
+          type: 'cancel',
+          payload: { scope: { kind: 'run' }, reason: 'live stream cancellation fixture' },
+        });
     });
     const coordinator = new Coordinator({
       clock: systemClock,
       ids: new RandomIdFactory(),
       models: registry,
-      agents: {
-        start: (input, host) =>
-          adapter.start(input, {
-            ...host,
-            prepareModelRequest(...args) {
-              if (++calls > 1) throw new Error('Live abort smoke allows one model request');
-              return host.prepareModelRequest(...args);
-            },
-            streamText(chunk) {
-              host.streamText?.(chunk);
-              if (++streamed === 3)
-                coordinator.submit({
-                  schemaVersion: '0.1',
-                  commandId: 'live_abort_on_stream',
-                  runId: input.runId,
-                  type: 'cancel',
-                  payload: { scope: { kind: 'run' }, reason: 'live stream cancellation fixture' },
-                });
-            },
-          }),
-      },
+      agents: smoke.agents,
     });
     const transport = new InProcessTransport(coordinator);
     const definition = linearCorral(['writer'], 'live-abort');
     definition.input.brief =
       'Count slowly from one to two hundred, one number per line. Respond as plain text.';
     definition.roles[0]!.modelProfile = 'model-a';
+    definition.roles[0]!.answer = 'final_reply';
     definition.roles[0]!.allowedWorkTools = [];
     definition.roles[0]!.allowedCollaborationTools = [];
     const started = await transport.startRun({
@@ -200,12 +224,16 @@ describe.skipIf(!enabled)('OpenAI sign-in live smoke', () => {
       );
       report('abort', {
         status: final.status,
-        modelRequests: calls,
+        modelRequests: smoke.requestCount(),
         textChunks: streamed,
         payloads: events.filter((event) => event.type === 'model.payload_recorded').length,
         unknown: usageTotals(final).unknown,
       });
-      expect(calls).toBe(1);
+      expect(smoke.requestCount()).toBe(1);
+      for (const call of Object.values(final.modelCalls)) {
+        if (call.usage?.outputTokens != null)
+          expect(call.usage.outputTokens).toBeLessThanOrEqual(outputTokenLimit);
+      }
       expect(streamed).toBeGreaterThanOrEqual(3);
       expect(events.some((event) => event.type === 'model.payload_recorded')).toBe(true);
       expect(final.status).toBe('cancelled');

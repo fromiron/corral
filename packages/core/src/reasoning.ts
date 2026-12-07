@@ -39,12 +39,18 @@ export function reasoningError(
     : `reasoning ${policy.level} is not supported by this model`;
 }
 
-/** A fixed level or the provider default, as asked. */
+/** Resolve a request without writing the inherited default into the saved role. */
 export function fixedReasoning(
   policy: ReasoningPolicy | undefined,
   preparationId: string,
+  model?: ModelProfileSnapshot,
 ): ReasoningResolution | undefined {
-  if (!policy) return undefined;
+  if (!policy) {
+    const nativeOpenAI = model?.provider === 'openai' || model?.provider === 'openai-codex';
+    if (!nativeOpenAI || model.auth === 'mock' || model.reasoning?.providerDefault === false)
+      return undefined;
+    policy = { mode: 'provider_default' };
+  }
   return {
     preparationId,
     requested: policy,

@@ -11018,7 +11018,7 @@ export class Coordinator {
           const questions = this.parentQuestions(run, input);
           const present = new Set(preparation?.presentQuestionIds ?? []);
           const appended = questions.filter((question) => !present.has(question.questionId));
-          const reasoning = fixedReasoning(input.role.reasoning, preparationId);
+          const reasoning = fixedReasoning(input.role.reasoning, preparationId, input.model);
           // Wait for a model slot; a waiting execution is not in a request and holds none.
           const queuedAt = this.clock.monotonicMs();
           await this.acquireModelSlot(run, input);

@@ -145,9 +145,7 @@ export const KeyboardAndContainment: Story = {
     });
     const policy = within(dialog).getByRole('combobox', { name: 'Reasoning effort' });
     await userEvent.click(policy);
-    await expect(
-      await page.findByRole('option', { name: 'Keep existing behavior (unset)' }),
-    ).toBeVisible();
+    await expect(await page.findByRole('option', { name: 'Not specified' })).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(policy).toHaveAttribute('aria-expanded', 'false'));
     await expect(dialog).toBeVisible();

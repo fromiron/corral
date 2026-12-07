@@ -3696,7 +3696,7 @@
   "Reasoning": {
     "label": "Reasoning effort",
     "inherit": "Use saved role setting",
-    "legacy": "Keep existing behavior (unset)",
+    "legacy": "Not specified",
     "provider_default": "Provider default",
     "unsupported": "unsupported",
     "unsupportedHint": "This model does not support this level. Choose another model or effort level.",

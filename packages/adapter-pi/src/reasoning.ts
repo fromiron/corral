@@ -86,7 +86,7 @@ export function assertReasoningCapabilities(
     throw new Error('model reasoning capabilities changed since run start');
 }
 
-/** An omitted role setting deliberately preserves the earlier serializer behavior. */
+/** Without a resolved request policy, keep the caller's Pi options. */
 export function reasoningRequest(
   model: Model<Api>,
   options: SimpleStreamOptions | undefined,
