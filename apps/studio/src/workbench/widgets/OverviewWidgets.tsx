@@ -39,6 +39,7 @@ import {
 import { useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'use-intl';
+import { LivePreviewRows, useLivePreviews } from '../livePreviews.tsx';
 import { PresenceMark } from '../PresenceMark.tsx';
 import {
   AgentsDetail,
@@ -59,9 +60,14 @@ import {
 import { type ChatWidgetModel, useChatWidget } from './useChatWidgets.tsx';
 
 /** Supporting run information stays available on demand at every conversation width. */
-export function OverviewAccess() {
+export function OverviewAccess({ withoutRun = false }: { withoutRun?: boolean }) {
   const model = useChatWidget();
-  return model?.runId ? <OverviewPopover model={model} /> : null;
+  const previews = useLivePreviews();
+  if (!model) return null;
+  const showsPreview = Boolean(previews?.leases.length || previews?.state === 'failed');
+  return (withoutRun ? !model.runId && showsPreview : Boolean(model.runId)) ? (
+    <OverviewPopover model={model} />
+  ) : null;
 }
 
 /** The widgets whose detail opens in Overview's own place. */
@@ -74,7 +80,6 @@ export function OverviewPopover({ model }: { model: ChatWidgetModel }) {
   const [detail, setDetail] = useState<OverviewDetail | null>(null);
   // The occupancy pill's click sets this before the popover opens, so that open shows the detail.
   const fromOccupancy = useRef(false);
-  if (!model.runId) return null;
   const occupancy = model.context.percent;
   const occupancyName = occupancy != null ? contextLabel(model.context, t, locale) : null;
   return (
@@ -173,8 +178,7 @@ export function OverviewWidgets({
         ?.querySelector<HTMLElement>(`[data-overview-widget="${from}"] button`)
         ?.focus();
   }, [detail]);
-  // Without a run there is no overview to inspect.
-  if (!model.runId) return null;
+  if (!model.runId) return <LivePreviewRows className="p-3" />;
   if (model.readState === 'error')
     return (
       <div role="alert" className="flex flex-col items-start gap-2 p-4 text-body">
@@ -182,6 +186,7 @@ export function OverviewWidgets({
         <Button variant="secondary" onClick={model.retryRead}>
           {t('retry')}
         </Button>
+        <LivePreviewRows />
       </div>
     );
   return (
@@ -225,11 +230,14 @@ export function OverviewWidgets({
           )}
         </div>
       ) : (
-        overviewWidgets(model).map((widget) => (
-          <div key={widget} data-overview-widget={widget}>
-            <Widget widget={widget} model={model} open={choose} />
-          </div>
-        ))
+        <>
+          {overviewWidgets(model).map((widget) => (
+            <div key={widget} data-overview-widget={widget}>
+              <Widget widget={widget} model={model} open={choose} />
+            </div>
+          ))}
+          <LivePreviewRows />
+        </>
       )}
     </section>
   );

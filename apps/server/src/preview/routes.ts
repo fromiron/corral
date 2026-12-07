@@ -1,5 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { SECURITY_HEADERS } from '../security.ts';
+import { boundedSseWriter } from '../sse.ts';
 import type { PreviewService } from './service.ts';
 import type { PreviewToolsBroker } from './tools.ts';
 
@@ -7,8 +9,13 @@ import type { PreviewToolsBroker } from './tools.ts';
 export function registerPreviewRoutes(
   app: FastifyInstance,
   previews: PreviewService,
-  tools?: PreviewToolsBroker,
+  options: {
+    tools?: PreviewToolsBroker;
+    streams: Set<() => void>;
+    sessionExists: (sessionId: string) => boolean;
+  },
 ) {
+  const { tools, streams, sessionExists } = options;
   const params = z.object({ sessionId: z.string().min(1).max(200) });
   if (tools)
     app.get('/api/v1/sessions/:sessionId/preview-evidence/:evidenceId', async (request, reply) => {
@@ -26,7 +33,39 @@ export function registerPreviewRoutes(
   app.get('/api/v1/sessions/:sessionId/previews', async (request, reply) => {
     const parsed = params.safeParse(request.params);
     if (!parsed.success) return reply.code(400).send({ code: 'SCHEMA_INVALID' });
-    return previews.list(parsed.data.sessionId);
+    if (!sessionExists(parsed.data.sessionId))
+      return reply.code(404).send({ code: 'TARGET_NOT_FOUND' });
+    return reply
+      .header('cache-control', 'private, no-store')
+      .send(previews.list(parsed.data.sessionId));
+  });
+  app.get('/api/v1/sessions/:sessionId/previews/events', async (request, reply) => {
+    const parsed = params.safeParse(request.params);
+    if (!parsed.success) return reply.code(400).send({ code: 'SCHEMA_INVALID' });
+    const { sessionId } = parsed.data;
+    if (!sessionExists(sessionId)) return reply.code(404).send({ code: 'TARGET_NOT_FOUND' });
+    if (streams.size >= 16) return reply.code(429).send({ code: 'LIMIT_REACHED' });
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'private, no-store',
+      'x-accel-buffering': 'no',
+    });
+    const close = () => res.destroy();
+    const send = boundedSseWriter(res, close);
+    const changed = () => send('event: workspace.preview\ndata: {}\n\n');
+    const unsubscribe = previews.onChange(sessionId, changed);
+    const heartbeat = setInterval(() => send(': ping\n\n'), 15_000);
+    heartbeat.unref();
+    streams.add(close);
+    res.once('close', () => {
+      unsubscribe();
+      clearInterval(heartbeat);
+      streams.delete(close);
+    });
+    changed();
   });
   app.post('/api/v1/sessions/:sessionId/previews', async (request, reply) => {
     const parsed = params.safeParse(request.params);

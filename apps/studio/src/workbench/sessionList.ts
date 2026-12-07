@@ -137,6 +137,7 @@ export const SESSION_GROUPS = [
   'completed',
   'cancelled',
   'empty',
+  'settled',
 ] as const;
 export type SessionGroupId = (typeof SESSION_GROUPS)[number];
 
@@ -210,13 +211,15 @@ export function sessionGroups(
     const state = sessionGroupOf(presence, has.has('uncertain_terminal'));
     const review = REVIEW_KINDS.filter((kind) => has.has(kind));
     const id: SessionGroupId =
-      state === 'attention' || RESPONSE_KINDS.some((kind) => has.has(kind))
-        ? 'attention'
-        : state === 'running'
-          ? 'running'
-          : review.length
-            ? 'review'
-            : state;
+      !session.archivedAt && session.triage?.settled
+        ? 'settled'
+        : state === 'attention' || RESPONSE_KINDS.some((kind) => has.has(kind))
+          ? 'attention'
+          : state === 'running'
+            ? 'running'
+            : review.length
+              ? 'review'
+              : state;
     return {
       id,
       kind: presence.kind,
@@ -226,8 +229,12 @@ export function sessionGroups(
   };
   const rank = (id: SessionGroupId) => SESSION_GROUPS.indexOf(id);
   const grouped = new Map<SessionGroupId, { rows: SessionGroupRow[]; count: number }>();
-  for (const root of sessionTree(sessions)) {
-    let first: SessionGroupId = 'empty';
+  const settled = (session: WorkSession) => !session.archivedAt && session.triage?.settled;
+  for (const root of [
+    ...sessionTree(sessions.filter((session) => !settled(session))),
+    ...sessionTree(sessions.filter(settled)),
+  ]) {
+    let first: SessionGroupId = 'settled';
     let count = 0;
     type Built = {
       node: SessionNode<WorkSession>;

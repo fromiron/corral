@@ -181,6 +181,10 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     return operation?.completion ?? null;
   }
 
+  completion(operationId: string) {
+    return this.operations.get(operationId)?.completion;
+  }
+
   /** A proxy must establish the socket first, then attest before sending request bytes. */
   attestConnection(operationId: string, port: number, peerPort: number) {
     const operation = this.operations.get(operationId);

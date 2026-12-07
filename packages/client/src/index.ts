@@ -2307,6 +2307,7 @@ export interface CopyRemovalPlan {
   bindingId: string;
   copyGeneration: number;
   missing: boolean;
+  branch?: string | null;
   /** Changes in the copy's own Git state; null when they could not be read. */
   git: { staged: number; unstaged: number; untracked: number; unmerged: number } | null;
   owners: {
@@ -2603,6 +2604,33 @@ export class WorkspacesApi {
   }
   previews(sessionId: string): Promise<import('./preview.ts').WorkspacePreview[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/previews`);
+  }
+  watchPreviews(
+    sessionId: string,
+    handlers: { changed: () => void; error: () => void },
+  ): () => void {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const connect = async () => {
+      try {
+        const response = await this.http.request(
+          `/sessions/${encodeURIComponent(sessionId)}/previews/events`,
+          { signal, headers: { accept: 'text/event-stream' } },
+        );
+        if (!response.ok || !response.body) throw await apiError(response);
+        await readSse(
+          response.body,
+          (frame) => {
+            if (frame.event === 'workspace.preview') handlers.changed();
+          },
+          () => signal.aborted,
+        );
+      } finally {
+        if (!signal.aborted) handlers.error();
+      }
+    };
+    void connect().catch(() => {});
+    return () => controller.abort();
   }
   startPreview(
     sessionId: string,
@@ -3015,6 +3043,18 @@ export class WorkspacesApi {
   /** What removing the copy would lose; reads only. */
   removalPlan(sessionId: string): Promise<CopyRemovalPlan> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree/removal`);
+  }
+  worktreeCandidates(projectId: string): Promise<import('@corral/contracts').WorktreeCandidate[]> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/worktree-candidates`);
+  }
+  settleSession(
+    sessionId: string,
+    change: { settled: boolean; expectedRevision: number },
+  ): Promise<import('@corral/contracts').SessionTriageView> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/triage`, 'PATCH', change);
+  }
+  sessionTriage(projectId: string): Promise<import('@corral/contracts').ProjectSessionTriage[]> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/session-triage`);
   }
   changes(sessionId: string, scope: ChangeScopeQuery, group?: 'run'): Promise<ChangeSetView> {
     const query =

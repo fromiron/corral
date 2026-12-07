@@ -937,6 +937,23 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       guide_json TEXT NOT NULL CHECK(json_valid(guide_json))
     ) STRICT;`,
   },
+  {
+    name: '0061_session_triage_and_branch_search',
+    sql: `
+      ALTER TABLE session_worktrees ADD COLUMN last_observed_branch TEXT;
+      ALTER TABLE work_sessions ADD COLUMN triage_json TEXT CHECK (triage_json IS NULL OR json_valid(triage_json));
+      ALTER TABLE work_sessions ADD COLUMN triage_watermark TEXT;
+      ALTER TABLE work_sessions ADD COLUMN triage_evidence_at TEXT;
+      CREATE INDEX run_events_by_recorded_at ON run_events (run_id, json_extract(event_json, '$.recordedAt'));
+      CREATE TABLE session_triage_observations (
+        session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('pr_merged', 'parent_merged', 'pr_attention')),
+        source TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        PRIMARY KEY (session_id, kind)
+      ) STRICT;
+    `,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

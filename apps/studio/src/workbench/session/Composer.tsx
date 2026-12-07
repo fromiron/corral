@@ -2,19 +2,29 @@ import {
   type AutoModelChoice,
   IMAGE_MAX_COUNT,
   TERMINAL_RUN_STATUSES,
+  TEXT_ATTACHMENT_MAX_BYTES,
   TEXT_ATTACHMENT_MAX_COUNT,
   textAttachmentKey,
 } from '@corral/contracts';
-import type {
-  CorralSummary,
-  RunSummary,
-  SessionEntry,
-  SessionIntent,
-  WorkSession,
+import {
+  type CorralSummary,
+  createTextAttachment,
+  type RunSummary,
+  type SessionEntry,
+  type SessionIntent,
+  type WorkSession,
 } from '@corral/core';
 import { useCancelConfirmation } from '@corral/react';
 import { useRouter } from '@tanstack/react-router';
-import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import {
+  type ClipboardEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useRegisterCommands, useRegisteredCommands } from '../../commandRegistry.ts';
 import { useRemembered } from '../../pages/Workbench.tsx';
@@ -34,12 +44,13 @@ import { clearSentComposerDraft, readComposerDraft } from '../sessionDraft.ts';
 import { useMentionSearch } from '../useMentionSearch.ts';
 import { useModelProfiles, useTeamRoles } from '../useModels.ts';
 import { type FolderState, UNKNOWN_FOLDER } from '../WorkFolderNotice.tsx';
+import { OverviewAccess } from '../widgets/OverviewWidgets.tsx';
 import { ComposerActivity } from './ComposerActivity.tsx';
 import { ComposerQueue } from './ComposerQueue.tsx';
 import { ComposerHeader, ComposerStatus, PreRun } from './ComposerStatus.tsx';
 import { AdvisorControl, openAdvisorControl } from './composer/AdvisorControl.tsx';
 import { AdmissionFailed, useWorktreeAdmission } from './composer/admission.tsx';
-import { composerAvailability } from './composer/availability.ts';
+import { composerAvailability, requestTextLimit } from './composer/availability.ts';
 import {
   ComposerCard,
   type ComposerStop,
@@ -193,6 +204,10 @@ function SessionComposer({
   useEffect(() => () => cancelAuto(), [cancelAuto]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pasteStatus, setPasteStatus] = useState<
+    'inline' | 'tooLarge' | 'full' | 'busy' | 'invalid' | null
+  >(null);
+  const inlinePasteKeyAt = useRef<number | null>(null);
   // UX-04: why the last request did not start; the text stays in the box to send again.
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [teamOpen, setTeamOpen] = useState(false);
@@ -570,6 +585,7 @@ function SessionComposer({
   const keys = useComposerKeys({ draft, entries: session.entries, write });
   const onText = (value: string) => {
     keys.resetRecall();
+    if (pasteStatus !== 'inline') setPasteStatus(null);
     write(value);
   };
 
@@ -591,6 +607,33 @@ function SessionComposer({
   const attachBusy = busy || draft.attachmentsBusy || draft.imagesBusy;
   // Text attachments ride every send; images only a new request.
   const textAttachable = attachments.length < TEXT_ATTACHMENT_MAX_COUNT;
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const fromInlineKey =
+      inlinePasteKeyAt.current !== null && performance.now() - inlinePasteKeyAt.current < 1000;
+    inlinePasteKeyAt.current = null;
+    setPasteStatus(null);
+    if (fromInlineKey || pasteStatus === 'inline') return;
+    const pasted = event.clipboardData.getData('text/plain');
+    if (!pasted) return;
+    const field = event.currentTarget;
+    const replaced = field.selectionEnd - field.selectionStart;
+    const length = field.value.length - replaced + pasted.replace(/\r\n?/g, '\n').length;
+    if (length <= requestTextLimit(keyIntent)) return;
+    event.preventDefault();
+    if (new TextEncoder().encode(pasted).length > TEXT_ATTACHMENT_MAX_BYTES)
+      return setPasteStatus('tooLarge');
+    if (!textAttachable) return setPasteStatus('full');
+    if (attachBusy) return setPasteStatus('busy');
+    try {
+      const attachment = createTextAttachment('pasted-text.txt', 'text/plain', pasted);
+      const key = textAttachmentKey(attachment);
+      setAttachments((items) =>
+        items.some((item) => textAttachmentKey(item) === key) ? items : [...items, attachment],
+      );
+    } catch {
+      setPasteStatus('invalid');
+    }
+  };
 
   useRegisterCommands(
     'composer',
@@ -678,7 +721,13 @@ function SessionComposer({
       inputRef={input}
       text={text}
       onText={onText}
-      onKeyDown={keys.onKeyDown}
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v')
+          inlinePasteKeyAt.current = performance.now();
+        else inlinePasteKeyAt.current = null;
+        keys.onKeyDown(event);
+      }}
+      onPaste={onPaste}
       sendKey={prefs.sendKey}
       sendLabel={t('send')}
       target={joinTarget}
@@ -695,6 +744,11 @@ function SessionComposer({
       }}
       notices={
         <>
+          {pasteStatus ? (
+            <p role="status" className="text-caption text-muted-foreground">
+              {tc(`paste.${pasteStatus}`)}
+            </p>
+          ) : null}
           {admission.failure ? (
             <AdmissionFailed
               failure={admission.failure}
@@ -743,6 +797,10 @@ function SessionComposer({
           textDisabled={attachBusy || !textAttachable}
           onAttachImages={() => imageFiles.current?.click()}
           onAttachText={() => textFiles.current?.click()}
+          onPasteInline={() => {
+            setPasteStatus('inline');
+            backToInput();
+          }}
           onAttachMaterials={() => setMaterialsOpen(true)}
         />
       }
@@ -761,6 +819,7 @@ function SessionComposer({
       }
       afterTarget={
         <>
+          <OverviewAccess withoutRun />
           {/* While the run's record is read, what a send is is not known: no request settings. */}
           {(intent === 'next' || intent === 'queue') && !blocked && !loading ? (
             <TeamChoice

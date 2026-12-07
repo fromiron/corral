@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import type { GitDiff, GitDiffRequest, GitStatus, UserGitTarget } from '@corral/contracts';
+import { openDatabase } from '@corral/storage-sqlite';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -112,6 +113,157 @@ async function fixture() {
     server,
   };
 }
+
+it('searches the branch observed after a terminal switch and the PR stored by the watcher', async () => {
+  const s = await fixture();
+  const [copy] = s.copies;
+  assert(copy);
+  const before = await s.status(copy.prefix);
+  assert(before.head.branch);
+  const hits = async (query: string) => (await s.workspaces.searchSessions({ query })).hits;
+  expect(await hits(before.head.branch)).toContainEqual(
+    expect.objectContaining({ sessionId: copy.sessionId, branch: before.head.branch }),
+  );
+  git(copy.path, 'switch', '-qc', 'fixture/new-search-branch');
+  await s.status(copy.prefix);
+  expect((await hits(before.head.branch)).some((hit) => hit.sessionId === copy.sessionId)).toBe(
+    false,
+  );
+  expect(await hits('fixture/new-search-branch')).toContainEqual(
+    expect.objectContaining({ sessionId: copy.sessionId, branch: 'fixture/new-search-branch' }),
+  );
+
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    const url = 'https://github.com/example/example/pull/471';
+    db.prepare(`INSERT INTO pull_request_watches
+      (session_id,branch,number,url,base,head_sha,failed_checks_json,conflicting,started_at)
+      VALUES (?, ?, 471, ?, 'main', 'head', '[]', 0, '2026-10-01T00:00:00.000Z')`).run(
+      copy.sessionId,
+      'fixture/new-search-branch',
+      url,
+    );
+    for (const query of ['#471', url])
+      expect(await hits(query)).toContainEqual(
+        expect.objectContaining({ sessionId: copy.sessionId, pullRequest: { number: 471, url } }),
+      );
+    git(copy.path, 'switch', '-q', '--detach');
+    await s.status(copy.prefix);
+    expect(await hits('fixture/new-search-branch')).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+it('classifies reclaim candidates from the real worktree and protections without deleting copies', async () => {
+  const s = await fixture();
+  const [protectedCopy, clean] = s.copies;
+  assert(protectedCopy && clean);
+  const base = await s.status(protectedCopy.prefix);
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    writeFileSync(join(protectedCopy.path, 'dirty.txt'), 'local edits');
+    db.prepare(`INSERT INTO workspace_access
+      (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state,tree)
+      VALUES ('run','fixture_writer',?,?,?,1,'active',NULL)`).run(
+      protectedCopy.sessionId,
+      protectedCopy.path,
+      protectedCopy.generation,
+    );
+    db.prepare(`INSERT INTO file_operations
+      (id,session_id,run_id,execution_id,tool_call_id,kind,path,state,created_at,updated_at)
+      VALUES ('write_fixture',?,'fixture_writer','exec','tool','write','a.txt','uncertain','now','now')`).run(
+      protectedCopy.sessionId,
+    );
+    db.prepare(`INSERT INTO runs
+      (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id)
+      VALUES ('fixture_writer','corral','hash','{}','running',0,'{}','2026-11-16',?)`).run(
+      protectedCopy.sessionId,
+    );
+    db.prepare(`INSERT INTO file_checkpoints
+      (id,session_id,run_id,kind,manifest_json,manifest_hash,state,pinned,created_at)
+      SELECT 'checkpoint',session_id,NULL,'manual','{"target":"working_copy"}',NULL,'ready',1,created_at
+      FROM session_worktrees WHERE session_id=?`).run(protectedCopy.sessionId);
+    const response = await s.request('/api/v1/projects/default/worktree-candidates');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sessionId: protectedCopy.sessionId,
+          title: 'Git A',
+          branch: base.head.branch,
+          copyGeneration: protectedCopy.generation,
+          status: 'protected',
+          reasons: [
+            expect.objectContaining({ kind: 'active_writer' }),
+            expect.objectContaining({ kind: 'dirty', untracked: 1 }),
+            expect.objectContaining({ kind: 'uncertain_write', count: 1 }),
+            expect.objectContaining({ kind: 'active_run', count: 1 }),
+            expect.objectContaining({ kind: 'retained_checkpoint', count: 1 }),
+          ],
+        }),
+        expect.objectContaining({ sessionId: clean.sessionId, status: 'reclaimable', reasons: [] }),
+      ]),
+    );
+    expect(readFileSync(join(protectedCopy.path, 'dirty.txt'), 'utf8')).toBe('local edits');
+    expect(readFileSync(join(clean.path, 'a.txt'), 'utf8')).toBe('base\n');
+    expect(git(protectedCopy.path, 'rev-parse', 'HEAD').toString().trim()).toBe(base.head.oid);
+  } finally {
+    db.close();
+  }
+});
+
+it('records parent merge evidence when Git status reads a child commit into its parent', async () => {
+  const s = await fixture();
+  const [parent] = s.copies;
+  assert(parent);
+  const { sessionId } = await s.workspaces.openSubSession(parent.sessionId, {
+    commandId: 'create_child',
+    title: 'Child',
+  });
+  const read = async () => (await s.request(`/api/v1/sessions/${sessionId}`)).json();
+  await s.status(parent.prefix);
+  expect((await read()).triage).toBeUndefined();
+  const child = join(s.root, 'copies', s.binding.bindingId, sessionId);
+  writeFileSync(join(child, 'child.txt'), 'reviewed change');
+  git(child, 'add', '.');
+  git(child, 'commit', '-qm', 'Child work');
+  const branch = git(child, 'branch', '--show-current').toString().trim();
+  git(parent.path, 'merge', '--ff-only', branch);
+  await s.status(parent.prefix);
+  expect((await read()).triage).toMatchObject({ settled: true, reason: 'parent_merged' });
+});
+
+it('notifies the session of a ready preview and its stop through the lifecycle stream', async () => {
+  const s = await fixture();
+  const [copy] = s.copies;
+  assert(copy);
+  writeFileSync(join(copy.path, 'preview.html'), '<title>Fixture preview</title>');
+  const events: string[] = [];
+  const close = s.workspaces.watchPreviews(copy.sessionId, {
+    changed: () => events.push('changed'),
+    error: () => events.push('failed'),
+  });
+  try {
+    await vi.waitFor(() => expect(events).toEqual(['changed']));
+    const preview = await s.workspaces.startPreview(copy.sessionId, { path: 'preview.html' });
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    expect(await s.workspaces.previews(copy.sessionId)).toEqual([
+      expect.objectContaining({
+        leaseId: preview.leaseId,
+        provenance: 'live_worktree',
+        owner: { kind: 'user' },
+      }),
+    ]);
+    await s.workspaces.stopPreview(copy.sessionId, preview.leaseId);
+    await vi.waitFor(() => expect(events).toEqual(['changed', 'changed', 'changed']));
+    expect(
+      (await s.workspaces.previews(copy.sessionId)).filter((item) => item.state === 'ready'),
+    ).toEqual([]);
+  } finally {
+    close();
+  }
+});
 
 it('discovers the original and two copies and reads each real index and worktree separately', async () => {
   const s = await fixture();

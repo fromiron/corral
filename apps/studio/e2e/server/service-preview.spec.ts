@@ -148,6 +148,7 @@ setTimeout(() => server.listen(${port}, '127.0.0.1'), 500);
     await openPane(page, 'Preview');
     const previews = page.getByRole('region', { name: 'Open previews', exact: true });
     await expect(previews).toContainText('Local app');
+    await expect(previews).toContainText('Run #1 · live worktree');
     await expect(previews.getByRole('link', { name: 'View run', exact: true })).toBeVisible();
     const commands = page.getByTestId('worktree-command-panel');
     await expect(commands).toContainText('node preview-app.cjs');
@@ -158,6 +159,18 @@ setTimeout(() => server.listen(${port}, '127.0.0.1'), 500);
         expect.objectContaining({ leaseId, operationId, kind: 'service', state: 'ready' }),
       ]),
     );
+    await page
+      .getByRole('banner')
+      .getByRole('button', { name: /Actions for/ })
+      .click();
+    await page.getByRole('menuitem', { name: 'Settle', exact: true }).click();
+    await expect(page.getByText('Settled · your choice', { exact: true })).toBeVisible();
+    expect(
+      await (await page.request.get(`${prefix}/processes/${operationId}`)).json(),
+    ).toMatchObject({
+      state: 'running',
+    });
+    await expect(previews).toContainText('Run #1 · live worktree');
     await page.screenshot({ path: testInfo.outputPath('service-preview.png') });
     await stopRun(page);
     await expect

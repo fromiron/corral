@@ -1,4 +1,3 @@
-import type { WorkspacePreview } from '@corral/client';
 import { Button, fontWeights } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -6,6 +5,7 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { previewDesktop as desktop } from '../desktop.tsx';
 import { useServices } from '../services.tsx';
 import { usePreviewTabs } from './browser/previewTabs.tsx';
+import { useLivePreviews, usePreviewSource } from './livePreviews.tsx';
 import { PreviewView } from './PreviewView.tsx';
 
 /** Human and model open the same run-owned lease; source navigation keeps concurrent runs distinct. */
@@ -19,38 +19,30 @@ export function PreviewLeases({
 }) {
   const t = useTranslations('Preview');
   const format = useFormatter();
-  const { workspaces, mode } = useServices();
+  const { workspaces } = useServices();
   // The desktop's browser tab, else its separate preview window, else an inline frame.
   const tabs = usePreviewTabs();
   const interactive = Boolean(tabs || desktop);
-  const [leases, setLeases] = useState<WorkspacePreview[]>([]);
+  const list = useLivePreviews();
+  const source = usePreviewSource();
+  const leases = list?.sessionId === sessionId ? list.leases : [];
   const [opened, setOpened] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const reported = useRef(onRead);
   reported.current = onRead;
   useEffect(() => {
-    if (!workspaces || mode !== 'server') return;
-    let live = true;
-    const refresh = () =>
-      void workspaces.previews(sessionId).then(
-        (items) => {
-          if (!live) return;
-          setLeases(items.filter((lease) => lease.runId && lease.state === 'ready'));
-          reported.current?.(items.some((lease) => lease.state === 'ready'));
-        },
-        () => {
-          if (!live) return;
-          setLeases([]);
-          reported.current?.(false);
-        },
-      );
-    refresh();
-    const timer = setInterval(refresh, 3000);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
-  }, [sessionId, workspaces, mode]);
+    if (list?.sessionId === sessionId && list.state === 'ready')
+      reported.current?.(list.leases.length > 0);
+  }, [list, sessionId]);
+  if (list?.state === 'failed')
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-caption">
+        <p role="status">{t('readFailed')}</p>
+        <Button size="compact" variant="tertiary" onClick={list.retry}>
+          {t('retryList')}
+        </Button>
+      </div>
+    );
   if (!leases.length) return null;
   return (
     <section aria-label={t('opened')} className="flex flex-col gap-2 border-b border-border pb-2">
@@ -69,6 +61,7 @@ export function PreviewLeases({
                 {format.dateTime(new Date(lease.createdAt), { timeStyle: 'short' })}
               </time>
             </div>
+            <p className="text-muted-foreground">{source(lease)}</p>
             <div className="flex flex-wrap items-center gap-2">
               {interactive || lease.kind === 'static' ? (
                 <Button
@@ -91,20 +84,21 @@ export function PreviewLeases({
               ) : (
                 <span className="text-muted-foreground">{t('desktopOnly')}</span>
               )}
-              <Link
-                className="text-primary underline"
-                to="/sessions/$sessionId"
-                params={{ sessionId }}
-                search={{ panel: 'run', run: lease.runId, view: 'run' }}
-              >
-                {t('runSource')}
-              </Link>
+              {lease.owner?.kind !== 'user' && lease.runId ? (
+                <Link
+                  className="text-primary underline"
+                  to="/sessions/$sessionId"
+                  params={{ sessionId }}
+                  search={{ panel: 'run', run: lease.runId, view: 'run' }}
+                >
+                  {t('runSource')}
+                </Link>
+              ) : null}
               <Button
                 variant="ghost"
                 onClick={async () => {
                   try {
                     await workspaces?.stopPreview(sessionId, lease.leaseId);
-                    setLeases((items) => items.filter((item) => item.leaseId !== lease.leaseId));
                   } catch (reason) {
                     setError(reason instanceof Error ? reason.message : String(reason));
                   }

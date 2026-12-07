@@ -108,6 +108,7 @@ import {
   VerificationReport,
   type WorkbenchOperation,
   type WorkspaceTarget,
+  type WorktreeCandidate,
 } from '@corral/contracts';
 import {
   type FileTools,
@@ -309,6 +310,7 @@ export interface CopyRemovalPlan {
   bindingId: string;
   copyGeneration: number;
   missing: boolean;
+  branch: string | null;
   /** Changes in the copy's own Git state; null when they could not be read. */
   git: { staged: number; unstaged: number; untracked: number; unmerged: number } | null;
   owners: {
@@ -1325,11 +1327,11 @@ export class WorkspaceService implements FileTools {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO session_worktrees (session_id, binding_id, worktree_path,
-           base_commit, base_tree, reviewed_tree, created_at, removed_at, copy_generation)
+           base_commit, base_tree, reviewed_tree, created_at, removed_at, copy_generation, last_observed_branch)
          VALUES (?, ?, ?, ?, ?, NULL, ?, NULL,
-           COALESCE((SELECT copy_generation+1 FROM session_worktrees WHERE session_id=?),1))`,
+           COALESCE((SELECT copy_generation+1 FROM session_worktrees WHERE session_id=?),1), ?)`,
       )
-      .run(sessionId, binding.id, path, head, tree, this.clock.nowIso(), sessionId);
+      .run(sessionId, binding.id, path, head, tree, this.clock.nowIso(), sessionId, branch);
     return this.worktreeView(sessionId) as WorktreeView;
   }
 
@@ -1344,12 +1346,14 @@ export class WorkspaceService implements FileTools {
     const row = this.worktree(sessionId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
     const missing = !existsSync(row.worktree_path);
+    let branch: string | null = null;
     let git: CopyRemovalPlan['git'] = null;
     if (!missing)
       try {
         const status = await this.lease(row.worktree_path, () =>
           readUserGitStatus(row.worktree_path),
         );
+        branch = status.head.branch;
         git = { staged: 0, unstaged: 0, untracked: 0, unmerged: 0 };
         for (const entry of status.entries) {
           if (entry.kind === 'untracked') git.untracked += 1;
@@ -1381,6 +1385,7 @@ export class WorkspaceService implements FileTools {
       bindingId: row.binding_id,
       copyGeneration: row.copy_generation,
       missing,
+      branch,
       git,
       owners,
       draftComments: count(
@@ -1398,6 +1403,70 @@ export class WorkspaceService implements FileTools {
         .filter((run) => !TERMINAL_RUN_STATUSES.has(run.status as never))
         .map((run) => run.id),
     };
+  }
+
+  async worktreeCandidates(projectId: string): Promise<WorktreeCandidate[]> {
+    const copies = this.db
+      .prepare(`
+      SELECT w.session_id, w.copy_generation, w.last_observed_branch, s.title
+      FROM session_worktrees w JOIN work_sessions s ON s.id=w.session_id
+      WHERE s.project_id=? AND w.removed_at IS NULL ORDER BY s.updated_at DESC, s.id
+    `)
+      .all(projectId) as {
+      session_id: string;
+      copy_generation: number;
+      last_observed_branch: string | null;
+      title: string;
+    }[];
+    const result: WorktreeCandidate[] = [];
+    for (const copy of copies) {
+      const id = copy.session_id;
+      const plan = await this.removalPlan(id).catch(() => null);
+      const current = this.worktree(id);
+      if (!current || current.copy_generation !== copy.copy_generation) continue;
+
+      const reasons: WorktreeCandidate['reasons'] = [];
+      if (plan) {
+        for (const owner of plan.owners)
+          reasons.push({
+            kind:
+              owner.state === 'uncertain'
+                ? 'uncertain_owner'
+                : owner.writer
+                  ? 'active_writer'
+                  : 'active_reader',
+            ownerKind: owner.kind,
+            ownerId: owner.id,
+            ...(owner.operation ? { operation: owner.operation } : {}),
+          });
+        if (plan.missing) reasons.push({ kind: 'missing' });
+        else if (!plan.git) reasons.push({ kind: 'read_failed' });
+        else if (Object.values(plan.git).some((count) => count > 0))
+          reasons.push({ kind: 'dirty', ...plan.git });
+        if (plan.uncertainWrites)
+          reasons.push({ kind: 'uncertain_write', count: plan.uncertainWrites });
+        if (plan.openRuns.length) reasons.push({ kind: 'active_run', count: plan.openRuns.length });
+        if (plan.draftComments) reasons.push({ kind: 'draft_comment', count: plan.draftComments });
+      } else reasons.push({ kind: 'read_failed' });
+
+      const retained = this.db
+        .prepare(`
+        SELECT count(*) AS n FROM file_checkpoints
+        WHERE session_id=? AND state='ready' AND created_at>=?
+          AND coalesce(json_extract(manifest_json, '$.target'),'working_copy')='working_copy'
+      `)
+        .get(id, current.created_at) as { n: number };
+      if (retained.n) reasons.push({ kind: 'retained_checkpoint', count: retained.n });
+      result.push({
+        sessionId: id,
+        title: copy.title,
+        branch: plan?.git ? plan.branch : copy.last_observed_branch,
+        copyGeneration: copy.copy_generation,
+        status: reasons.length ? 'protected' : 'reclaimable',
+        reasons,
+      });
+    }
+    return result;
   }
 
   async removeWorktree(sessionId: string, expectedGeneration?: number) {
@@ -3370,6 +3439,20 @@ export class WorkspaceService implements FileTools {
       this.userGitTarget(scope, target);
       if ((await this.userGitRoot(scope)) !== root)
         throw new WorkspaceError('REVISION_CONFLICT', 'the Git folder changed');
+      if (target.kind === 'session')
+        this.db
+          .prepare(`
+          UPDATE session_worktrees SET last_observed_branch=?
+          WHERE session_id=? AND binding_id=? AND copy_generation=? AND removed_at IS NULL
+            AND last_observed_branch IS NOT ?
+        `)
+          .run(
+            status.head.branch,
+            target.sessionId,
+            target.bindingId,
+            target.copyGeneration,
+            status.head.branch,
+          );
       return { ...status, target };
     });
   }
@@ -6026,6 +6109,12 @@ export class WorkspaceService implements FileTools {
     return this.taskRuntime.read(operationId, offset);
   }
 
+  previewProcessCompletion(operationId: string): Promise<unknown> | undefined {
+    return (
+      this.commandServices.get(operationId)?.completion ?? this.taskRuntime.completion(operationId)
+    );
+  }
+
   /** Stops the task's process group and waits for its cleanup to be confirmed. */
   async stopTask(sessionId: string, operationId: string): Promise<UserTaskView> {
     this.taskReceipt(sessionId, operationId);
@@ -6590,17 +6679,22 @@ export class WorkspaceService implements FileTools {
             () => null,
           )
         : null;
-    const commits =
-      branch && parent && parentPaddock
-        ? Number(
-            await gitText(parent.worktree_path, [
-              'rev-list',
-              '--count',
-              `HEAD..refs/heads/${branch}`,
-            ]),
-          )
+    const childHead =
+      own && branch
+        ? await gitText(own.worktree_path, ['rev-parse', `refs/heads/${branch}`]).catch(() => null)
         : null;
-    return { parentSessionId: parentId, branch: branch || null, commits, parentPaddock };
+    const commits =
+      childHead && parent && parentPaddock
+        ? Number(await gitText(parent.worktree_path, ['rev-list', '--count', `HEAD..${childHead}`]))
+        : null;
+    const mergedHead = commits === 0 && childHead !== own?.base_commit ? childHead : null;
+    return {
+      parentSessionId: parentId,
+      branch: branch || null,
+      commits,
+      parentPaddock,
+      mergedHead,
+    };
   }
 
   private async seedCopy(

@@ -21,6 +21,7 @@ import {
   Trash2,
 } from '@corral/react/icons';
 import {
+  type ClipboardEventHandler,
   type KeyboardEvent,
   type RefObject,
   useEffect,
@@ -83,6 +84,7 @@ export function ComposerInput({
   value,
   onChange,
   onKeyDown,
+  onPaste,
   sendKey,
   onSend,
   commands,
@@ -98,6 +100,7 @@ export function ComposerInput({
   onChange: (value: string) => void;
   /** Keys the menu and the send keys do not take (history). */
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onPaste?: ClipboardEventHandler<HTMLTextAreaElement>;
   /** The send key the person chose (Settings › General). */
   sendKey: Preferences['sendKey'];
   /** One of the three send keys was pressed (features/composer-flow.md "전송"). */
@@ -385,6 +388,7 @@ export function ComposerInput({
         rows={1}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
+        onPaste={onPaste}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onChange={(e) => {
           setCaret(e.target.selectionStart);

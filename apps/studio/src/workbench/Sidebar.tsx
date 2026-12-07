@@ -131,6 +131,7 @@ export function useCorralSidebar() {
     void version;
     let seen: NotificationTarget[] | null = null;
     let runKey: string | null = null;
+    let attentionKey: string | null = null;
     const watcher = watchRunList(transport, async (result, currentRead, force) => {
       try {
         if ('error' in result) throw result.error;
@@ -143,8 +144,20 @@ export function useCorralSidebar() {
           .map((run) => `${run.runId}:${run.status}`)
           .sort()
           .join(',');
+        const nextAttentionKey = items
+          ? JSON.stringify(
+              items.map((item) => [
+                item.sessionId,
+                item.kind,
+                item.runId,
+                item.terminalId,
+                item.executionId,
+                item.kind === 'pull_request' ? item.detail : null,
+              ]),
+            )
+          : attentionKey;
         // Full session entries are needed only after a run changes or an explicit wake-up.
-        if (force || nextRunKey !== runKey) {
+        if (force || nextRunKey !== runKey || nextAttentionKey !== attentionKey) {
           const [ps, teams] = await Promise.all([repository.listProjects(), repository.list()]);
           const activeProjects = ps.filter((project) => !project.archivedAt);
           const lists = await Promise.all(
@@ -156,6 +169,7 @@ export function useCorralSidebar() {
           setCorrals(teams);
           setSessions(latestSessions);
           runKey = nextRunKey;
+          attentionKey = nextAttentionKey;
         }
         if (!currentRead()) return;
         if (terminalItems) setTerminalAttention(terminalItems);
@@ -309,6 +323,7 @@ export const Sidebar = memo(function Sidebar({
     )[] = [];
     const groups = new Map<string, WorkSession[]>();
     for (const session of model.sessions) {
+      if (session.triage?.settled) continue;
       const group = groups.get(session.projectId) ?? [];
       group.push(session);
       groups.set(session.projectId, group);

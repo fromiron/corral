@@ -35,6 +35,9 @@ export function createDemoWorkspaces(
     throw new Error('Development tasks require the local server.');
   };
   return {
+    worktreeCandidates: async () => [],
+    settleSession: noGit,
+    sessionTriage: async () => [],
     exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
     registerInteractiveCanvas: noTasks,
     releaseInteractiveCanvas: async () => undefined,
@@ -70,6 +73,7 @@ export function createDemoWorkspaces(
     commandOutput: noCheckpoints,
     stopCommand: noCheckpoints,
     previews: async () => [],
+    watchPreviews: () => () => {},
     startPreview: async () => {
       throw new Error('File previews require the local server.');
     },

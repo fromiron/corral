@@ -2,9 +2,63 @@ import {
   newConversation,
   openConversationDetails,
   openSessionSearch,
+  openSettings,
   requestBox,
 } from '../workbench.ts';
 import { expect, test } from './harness.ts';
+
+test('settles a conversation with an attached paste and opens an editable investigation draft', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await newConversation(page);
+  const request = requestBox(page);
+  await request.fill('Keep this draft.');
+  await request.evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'x'.repeat(21_000));
+    input.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(request).toHaveValue('Keep this draft.');
+  await expect(page.getByText('pasted-text.txt', { exact: true })).toBeVisible();
+  const sessionUrl = page.url();
+  await page
+    .getByRole('banner')
+    .getByRole('button', { name: /Actions for/ })
+    .click();
+  await page.getByRole('menuitem', { name: 'Settle', exact: true }).click();
+  await expect(page.getByText('Settled · your choice', { exact: true })).toBeVisible();
+  const sessionId = new URL(sessionUrl).pathname.split('/').at(-1);
+  const saved = await (
+    await page.request.get(`${corral.server.url}/api/v1/sessions/${sessionId}`)
+  ).json();
+  expect(saved).toMatchObject({ archivedAt: null, triage: { settled: true, reason: 'manual' } });
+  const diagnostics = await openSettings(page, 'Diagnostics');
+  await diagnostics.getByRole('button', { name: 'Start investigation draft' }).click();
+  await expect(requestBox(page)).toHaveValue(/^Corral diagnostics\n/);
+  expect(page.url()).not.toBe(sessionUrl);
+  await requestBox(page).fill('Editable diagnosis.');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  await page.goto(`${corral.server.url}/projects/${saved.projectId}`);
+  await expect(page.getByText('Settled', { exact: true })).toBeVisible();
+  await page.evaluate(async (id) => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    const response = await fetch(`/api/v1/sessions/${id}/entries`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+      body: JSON.stringify({ intent: 'next', text: 'Newly recorded request', state: 'refused' }),
+    });
+    if (!response.ok) throw new Error(`Fixture entry failed: ${response.status}`);
+  }, sessionId);
+  await expect(
+    page.getByText('Active again · new conversation or Run activity (settled · your choice)', {
+      exact: true,
+    }),
+  ).toBeVisible({ timeout: 12_000 });
+});
 
 test('archived sessions run only after explicit sending and stay archived', async ({
   page,

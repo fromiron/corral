@@ -85,6 +85,7 @@ import { ProjectMaterials } from '../../workbench/ProjectMaterials.tsx';
 import { isSendKey, usePreferences } from '../../workbench/preferences.ts';
 import { RunList } from '../../workbench/RunList.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
+import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
 import { SharedConfigEcho } from '../../workbench/SharedConfigEcho.tsx';
 import { readCriteria } from '../../workbench/sessionCriteria.ts';
 import { writeDraft } from '../../workbench/sessionDraft.ts';
@@ -261,7 +262,7 @@ interface ProjectInbox {
   evidence: ReadonlyMap<string, SessionEvidenceView>;
   /** The latest evidence read failed; `evidence` is then empty, never the last values. */
   evidenceFailed: boolean;
-  /** Reads both again. */
+  /** Reads the lists again. */
   retry: () => void;
 }
 
@@ -273,6 +274,7 @@ const NO_EVIDENCE: ReadonlyMap<string, SessionEvidenceView> = new Map();
  */
 function useProjectInbox(projectId: string): ProjectInbox {
   const { workspaces, mode } = useServices();
+  const router = useRouter();
   const [items, setItems] = useState<InboxItemView[]>([]);
   const [failed, setFailed] = useState(false);
   const [evidence, setEvidence] = useState(NO_EVIDENCE);
@@ -331,9 +333,25 @@ function useProjectInbox(projectId: string): ProjectInbox {
           },
         )
       : () => {};
+    let triageKey = '[]';
+    const triageList =
+      recorded && workspaces.sessionTriage
+        ? latest(
+            () => workspaces.sessionTriage(projectId),
+            (list) => {
+              const key = JSON.stringify(list);
+              if (key === triageKey) return;
+              triageKey = key;
+              projectsChanged();
+              void router.invalidate();
+            },
+            () => {},
+          )
+        : () => {};
     const load = () => {
       inbox();
       facts();
+      triageList();
     };
     reload.current = load;
     load();
@@ -342,7 +360,7 @@ function useProjectInbox(projectId: string): ProjectInbox {
       live = false;
       clearInterval(timer);
     };
-  }, [workspaces, projectId, recorded]);
+  }, [workspaces, projectId, recorded, router]);
   const retry = useCallback(() => reload.current(), []);
   return { items, failed, evidence, evidenceFailed, retry };
 }
@@ -1017,7 +1035,7 @@ function EnvironmentPanel({
 }
 
 /** Groups a person closes less often than they open; the others start open. */
-const START_COLLAPSED: readonly SessionGroupId[] = ['cancelled', 'empty'];
+const START_COLLAPSED: readonly SessionGroupId[] = ['cancelled', 'empty', 'settled'];
 
 /**
  * The project's work sessions and meetings, grouped by state (docs/specs/workbench.md#세션-목록의-
@@ -1392,8 +1410,15 @@ function SessionRow({
           {x.meeting ? <span className="sr-only">{t('meeting')}</span> : null}
           {/* Narrow: the facts and time take a second line under the title. */}
           <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-            <span className={cn('min-w-0 truncate text-foreground', size.type.body)}>
-              {x.title}
+            <span className="flex min-w-0 flex-col">
+              <span className={cn('min-w-0 truncate text-foreground', size.type.body)}>
+                {x.title}
+              </span>
+              {x.triage?.reason && !x.archivedAt ? (
+                <span className="text-caption text-muted-foreground">
+                  <SessionTriageStatus triage={x.triage} />
+                </span>
+              ) : null}
             </span>
             <span
               className={cn(

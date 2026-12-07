@@ -112,3 +112,25 @@ export interface UserTaskView {
   createdAt: string;
   updatedAt: string;
 }
+export type WorktreeProtection =
+  | { kind: 'missing' | 'read_failed' }
+  | { kind: 'dirty'; staged: number; unstaged: number; untracked: number; unmerged: number }
+  | {
+      kind: 'active_writer' | 'active_reader' | 'uncertain_owner';
+      ownerKind: 'user' | 'run';
+      ownerId: string;
+      operation?: string;
+    }
+  | {
+      kind: 'uncertain_write' | 'active_run' | 'retained_checkpoint' | 'draft_comment';
+      count: number;
+    };
+
+export interface WorktreeCandidate {
+  sessionId: string;
+  title: string;
+  branch: string | null;
+  copyGeneration: number;
+  status: 'reclaimable' | 'protected';
+  reasons: WorktreeProtection[];
+}

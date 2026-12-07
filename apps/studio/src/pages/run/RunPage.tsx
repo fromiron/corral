@@ -102,6 +102,7 @@ import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { RunResultVersions } from '../../workbench/RunResultVersions.tsx';
 import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards.tsx';
 import { RunTimeChart } from '../../workbench/RunTimeChart.tsx';
+import { RuntimeRecovery } from '../../workbench/RuntimeRecovery.tsx';
 import { RunViews } from '../../workbench/RunViews.tsx';
 import { runFlowChecks } from '../../workbench/runFlowChecks.ts';
 import { useRespondInConversation } from '../../workbench/session/PendingTray.tsx';
@@ -283,6 +284,7 @@ function RunWorkspace({
 }) {
   const t = useTranslations('RunPage');
   const m = useTranslations('RunMonitor');
+  const recovery = useTranslations('RuntimeRecovery');
   const lr = useTranslations('LoopRounds');
   const tp = useTranslations('Presence');
   const harness = useTranslations('Harness');
@@ -297,6 +299,7 @@ function RunWorkspace({
   const respondElsewhere = embedded && (sessionId || conversation) ? conversationResponds : null;
   const { previewUrl, workspaces, harnesses } = useServices();
   const projection = useStore(session, (s) => s.projection);
+  const streamError = useStore(session, (s) => s.streamError);
   const events = useStore(session, (s) => s.events);
   const past = useRunPast(session, search.atSeq);
   const shown = past ? past.snapshot.projection : projection;
@@ -702,6 +705,18 @@ function RunWorkspace({
         }}
         onOpenArtifact={(id) => openArtifact(id)}
       />
+      {projection && !TERMINAL_RUN_STATUSES.has(projection.status) && streamError ? (
+        <div role="status" className="flex flex-wrap items-center gap-2 px-4 py-1 text-caption">
+          <p>{recovery('reconnectHint')}</p>
+          <Button
+            size="compact"
+            variant="tertiary"
+            onClick={() => void session.getState().open(runId)}
+          >
+            {recovery('reconnect')}
+          </Button>
+        </div>
+      ) : null}
       {projection?.forkedFrom ? (
         <RunForkOrigin
           runId={projection.runId}
@@ -739,6 +754,31 @@ function RunWorkspace({
             hidden={steeringOpen && !documentOpen}
             className="min-h-0 flex-1"
           >
+            {projection?.status === 'interrupted' &&
+            projection.mode === 'live' &&
+            workspaces &&
+            !past ? (
+              <div className="px-4 py-2 text-caption">
+                <RuntimeRecovery
+                  runId={runId}
+                  sessionId={sessionId}
+                  onReviewEffects={() => {
+                    setView('events');
+                    setSearch({
+                      view: undefined,
+                      execution: undefined,
+                      artifact: undefined,
+                      result: undefined,
+                    });
+                  }}
+                  uncertainEffects={Object.values(projection.effects).some(
+                    (effect) =>
+                      effect.outcome === 'unknown' ||
+                      (effect.dispatched && effect.status !== 'settled'),
+                  )}
+                />
+              </div>
+            ) : null}
             <RunDisplayProvider snapshot={past?.snapshot ?? null}>
               <RunViews
                 {...(past ? {} : { runId })}

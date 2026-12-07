@@ -19,6 +19,7 @@ import {
   type RunReference,
   RunReferences,
   SESSION_TITLE_MAX,
+  type SessionTriageView,
   StartFrom,
   type TextAttachment,
 } from '@corral/contracts';
@@ -216,6 +217,7 @@ export interface WorkSession {
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
+  triage?: SessionTriageView;
   /** Whether the server starts the first queued request when the session's run ends. */
   autoStart: boolean;
   /**

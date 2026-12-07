@@ -5,6 +5,7 @@ import {
   SessionSearchRequest,
   type SessionSearchResult,
   type SessionSearchSource,
+  type SessionTriageView,
 } from '@corral/contracts';
 import { canReadArtifactBody, type RunProjection, type StoredConversationTurn } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
@@ -12,6 +13,9 @@ import type { Db } from '@corral/storage-sqlite';
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
 const sourceHash = (text: string) => createHash('sha256').update(text).digest('hex');
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const metadataJoins = `LEFT JOIN session_worktrees w ON w.session_id=s.id AND w.removed_at IS NULL
+  LEFT JOIN pull_request_watches pr ON pr.session_id=s.id`;
+const prMetadata = (number: number | null, url: string | null) => (url ? `#${number}\n${url}` : '');
 
 function sourceExcerpt(text: string, normalized: string, query: string) {
   const match = normalized.indexOf(query);
@@ -82,7 +86,9 @@ export class SessionSearch {
       );
       const sessions = this.db
         .prepare(
-          'SELECT s.*,p.name AS project_name,p.revision AS project_revision FROM work_sessions s JOIN projects p ON p.id=s.project_id',
+          `SELECT s.*,p.name AS project_name,p.revision AS project_revision,
+            w.last_observed_branch,w.copy_generation,pr.number AS pr_number,pr.url AS pr_url
+           FROM work_sessions s JOIN projects p ON p.id=s.project_id ${metadataJoins}`,
         )
         .all() as {
         id: string;
@@ -92,13 +98,33 @@ export class SessionSearch {
         project_name: string;
         project_revision: number;
         entries_json: string;
+        last_observed_branch: string | null;
+        copy_generation: number | null;
+        pr_number: number | null;
+        pr_url: string | null;
       }[];
       for (const session of sessions) {
         const id = `metadata:${session.id}`,
-          cursor = `v2:${session.revision}:${session.project_revision}`;
+          cursor = JSON.stringify([
+            3,
+            session.revision,
+            session.project_revision,
+            session.copy_generation,
+            session.last_observed_branch,
+            session.pr_number,
+            session.pr_url,
+          ]);
         if ((state.get(id) as { cursor: string } | undefined)?.cursor !== cursor) {
           this.db.prepare('DELETE FROM session_search_v1 WHERE id=?').run(id);
-          const text = `${session.project_name}\n${session.title}\n${session.objective}`;
+          const text = [
+            session.project_name,
+            session.title,
+            session.objective,
+            session.last_observed_branch,
+            prMetadata(session.pr_number, session.pr_url),
+          ]
+            .filter(Boolean)
+            .join('\n');
           add.run(
             id,
             session.id,
@@ -255,7 +281,7 @@ export class SessionSearch {
       request.projectId ?? null,
       request.projectId ?? null,
     ];
-    const from = `FROM session_search_v1 d JOIN work_sessions s ON s.id=d.session_id JOIN projects p ON p.id=s.project_id
+    const from = `FROM session_search_v1 d JOIN work_sessions s ON s.id=d.session_id JOIN projects p ON p.id=s.project_id ${metadataJoins}
       WHERE ${match} AND (?=1 OR d.kind='session') AND (?=1 OR (s.archived_at IS NULL AND p.archived_at IS NULL)) AND (? IS NULL OR s.project_id=?)`;
     const group = `CASE WHEN d.run_id IS NULL THEN json_array(d.id) ELSE json_array(d.session_id,d.run_id,d.source_hash) END`;
     const total = (
@@ -266,6 +292,7 @@ export class SessionSearch {
     const rows = this.db
       .prepare(
         `SELECT d.*,s.title,s.project_id,s.archived_at,p.archived_at AS project_archived,
+        s.triage_json,w.last_observed_branch,pr.number AS pr_number,pr.url AS pr_url,
         max(d.rowid) AS newest,
         json_group_array(json_object('kind',d.kind,'runId',d.run_id,'entryId',d.entry_id,'artifactVersionId',d.artifact_id,'sequence',d.sequence)) AS sources,
         (SELECT count(*) FROM runs older JOIN runs current ON current.id=d.run_id
@@ -289,6 +316,10 @@ export class SessionSearch {
       run_number: number;
       archived_at: string | null;
       project_archived: string | null;
+      triage_json: string | null;
+      last_observed_branch: string | null;
+      pr_number: number | null;
+      pr_url: string | null;
     }[];
     return {
       indexVersion: 1,
@@ -298,6 +329,19 @@ export class SessionSearch {
         const sources = (JSON.parse(row.sources) as SessionSearchSource[]).sort(
           (a, b) => (a.sequence ?? 0) - (b.sequence ?? 0),
         );
+        const branch =
+          row.kind === 'session' &&
+          row.last_observed_branch &&
+          normalize(row.last_observed_branch).includes(query)
+            ? row.last_observed_branch
+            : null;
+        const pr =
+          row.kind === 'session' &&
+          row.pr_number !== null &&
+          row.pr_url &&
+          normalize(prMetadata(row.pr_number, row.pr_url)).includes(query)
+            ? { number: row.pr_number, url: row.pr_url }
+            : null;
         return {
           sessionId: row.session_id,
           title: row.title,
@@ -311,6 +355,9 @@ export class SessionSearch {
           ...(row.run_number ? { runNumber: row.run_number } : {}),
           ...(sources.length > 1 ? { sources } : {}),
           archived: Boolean(row.archived_at || row.project_archived),
+          ...(branch ? { branch } : {}),
+          ...(pr ? { pullRequest: pr } : {}),
+          ...(row.triage_json ? { triage: JSON.parse(row.triage_json) as SessionTriageView } : {}),
         };
       }),
     };

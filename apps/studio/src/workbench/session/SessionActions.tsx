@@ -103,6 +103,7 @@ export function SessionActions({
   const t = useTranslations('Sessions');
   const tw = useTranslations('Workbench');
   const td = useTranslations('Desktop');
+  const tTriage = useTranslations('SessionTriage');
   const chatDensityRow = useChatDensityRow();
   const { repository, sessionDeletion } = useServices();
   const router = useRouter();
@@ -178,7 +179,26 @@ export function SessionActions({
   };
   const tcmd = useTranslations('Commands');
   const tdock = useTranslations('Docking');
-  const { workspaces, browser } = useServices();
+  const { workspaces, browser, mode } = useServices();
+  const [settling, setSettling] = useState(false);
+  const toggleSettled = async () => {
+    if (!workspaces || settling) return;
+    setSettling(true);
+    try {
+      await workspaces.settleSession(session.sessionId, {
+        settled: !session.triage?.settled,
+        expectedRevision: session.revision,
+      });
+      setError(null);
+      projectsChanged();
+      await router.invalidate();
+    } catch {
+      setError(tTriage('failed'));
+      await router.invalidate();
+    } finally {
+      setSettling(false);
+    }
+  };
   const [openingSub, setOpeningSub] = useState(false);
   const unfinishedSub = useRef<{ commandId: string; title: string } | null>(null);
   const openSubSession = async () => {
@@ -486,6 +506,11 @@ export function SessionActions({
           <MenuItem onClick={() => void update({ pinned: !session.pinned })}>
             {session.pinned ? t('unpin') : t('pin')}
           </MenuItem>
+          {mode === 'server' && workspaces?.settleSession && !session.archivedAt ? (
+            <MenuItem disabled={settling} onClick={() => void toggleSettled()}>
+              {tTriage(session.triage?.settled ? 'unsettle' : 'settle')}
+            </MenuItem>
+          ) : null}
           <MenuItem onClick={() => void update({ archived: !session.archivedAt })}>
             {session.archivedAt ? t('restore') : t('archive')}
           </MenuItem>
