@@ -1,4 +1,4 @@
-import type { AutoModelChoice } from '@corral/contracts';
+import { type AutoModelChoice, inheritsProviderReasoning } from '@corral/contracts';
 
 import {
   type ModelOption,
@@ -35,13 +35,20 @@ export function AutoModelMenu({
     tc = useTranslations('Composer'),
     tn = useTranslations('Connections');
   const profile = profiles.find((p) => p.profileId === value.modelProfile);
+  const inheritsDefault = inheritsProviderReasoning(
+    profile?.provider,
+    profile?.reasoningCapabilities,
+  );
   const effort =
     value.reasoning?.mode === 'fixed'
       ? tq(`level.${value.reasoning.level}`)
-      : value.reasoning?.mode === 'route'
-        ? t('reasoningRoute')
-        : tq(value.reasoning?.mode ?? 'legacy');
-  const visibleEffort = showReasoning && value.reasoning ? effort : null;
+      : tq(value.reasoning?.mode ?? (inheritsDefault ? 'provider_default' : 'legacy'));
+  const visibleEffort =
+    showReasoning &&
+    value.reasoning &&
+    !(inheritsDefault && value.reasoning.mode === 'provider_default')
+      ? effort
+      : null;
   const fixedLevel = value.reasoning?.mode === 'fixed' ? value.reasoning.level : null;
   const description = [
     tc('nextRequest'),
@@ -63,21 +70,18 @@ export function AutoModelMenu({
       disabled: true,
     });
   const options: ModelPickerChoice[] = [
-    { value: '', label: tq('legacy'), shortLabel: tc('modelPicker.policyDefault') },
+    ...(inheritsDefault
+      ? []
+      : [{ value: '', label: tq('legacy'), shortLabel: tc('modelPicker.policyDefault') }]),
     {
       value: 'provider_default',
       label: tq('provider_default'),
-      disabled: !profile?.reasoningCapabilities?.providerDefault,
+      disabled: !inheritsDefault && !profile?.reasoningCapabilities?.providerDefault,
     },
     ...levels,
-    {
-      value: 'route',
-      label: t('reasoningRoute'),
-      shortLabel: tc('modelPicker.policyRoute'),
-      disabled: !profile?.reasoningCapabilities?.levels.includes('medium'),
-    },
   ];
-  const requested = reasoningValue(value.reasoning);
+  const requested =
+    !value.reasoning && inheritsDefault ? 'provider_default' : reasoningValue(value.reasoning);
   // Named profiles first, then one group per connected provider (features/model-connections.md).
   const models: ModelOption[] = profileChoices(profiles, {
     profiles: tc('modelPicker.profiles'),

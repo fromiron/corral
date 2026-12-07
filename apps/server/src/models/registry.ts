@@ -12,7 +12,6 @@ import { providerFailure } from '@corral/adapter-pi/request-policy';
 import type {
   AgentStartInput,
   AutoModelChoice,
-  AutoRouteLevel,
   ModelProfileSnapshot,
   ModelRequestIntent,
   ProfileContextOverrides,
@@ -25,7 +24,7 @@ import { canonicalJson, unusableTeamProposal } from '@corral/contracts';
 import {
   AUTO_ROUTE_MAX_RESPONSE_BYTES,
   AUTO_ROUTE_TIMEOUT_MS,
-  autoRouterPrompt,
+  AUTO_ROUTER_PROMPT,
   FALLBACK_OUTPUT_TOKENS,
   fixedReasoning,
   type ModelContextWindow,
@@ -862,7 +861,6 @@ export class ModelRegistry implements ModelResolver {
     brief: string,
     choice: AutoModelChoice,
     signal?: AbortSignal,
-    levels?: readonly AutoRouteLevel[],
     pinned?: ModelProfileSnapshot,
     operation?: { requestId: string; sessionId?: string },
   ): Promise<RouteAnswer> {
@@ -936,7 +934,7 @@ export class ModelRegistry implements ModelResolver {
       const stream = this.managedStream(
         request.model,
         {
-          systemPrompt: autoRouterPrompt(levels),
+          systemPrompt: AUTO_ROUTER_PROMPT,
           messages: [{ role: 'user', content: brief, timestamp: Date.now() }],
         },
         request.options,

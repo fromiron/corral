@@ -783,17 +783,17 @@ export function describeCorralRepositoryContract(
         });
       });
 
-      it('an auto session can let the start model choose the reasoning', async () => {
+      it('an auto session saves provider default and retains the actual reasoning of completed entries', async () => {
         const repo = makeRepository();
         const created = await repo.createSession({ projectId: 'default', title: 'S' });
         if (!created.ok) throw new Error(created.message);
         const saved = await repo.updateSession(created.session.sessionId, {
-          auto: { modelProfile: 'model-a', reasoning: { mode: 'route' } },
+          auto: { modelProfile: 'model-a', reasoning: { mode: 'provider_default' } },
           expectedRevision: 1,
         });
         expect(saved.ok && saved.session.auto).toEqual({
           modelProfile: 'model-a',
-          reasoning: { mode: 'route' },
+          reasoning: { mode: 'provider_default' },
         });
         const request = {
           commandId: 'cmd_record_once',

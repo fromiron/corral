@@ -122,7 +122,7 @@ Source: [Hive model API](https://docs.thehive.ai/docs/glm-53-flash). The documen
 
 ## Ultra (removed)
 
-Multi-model Ultra and candidate comparison and competition have been removed. They cannot be started from the message box, `/ultra`, HTTP, the CLI (`--ultra`, `--ultra-models`, `--ultra-verifier`) or a meeting hand-off. Earlier Ultra runs no longer open. The conversation shows that Ultra was removed and the run cannot be opened, and an unfinished run is stopped on restart like any other run. A meeting hand-off saved as Ultra cannot be started. The highest-reasoning-level metadata of model profiles and per-request reasoning stay, separately from Ultra.
+Multi-model Ultra and candidate comparison and competition have been removed. They cannot be started from the message box, `/ultra`, HTTP, the CLI (`--ultra`, `--ultra-models`, `--ultra-verifier`) or a meeting hand-off. Earlier Ultra runs no longer open. The conversation shows that Ultra was removed and the run cannot be opened, and an unfinished run is stopped on restart like any other run. A meeting hand-off saved as Ultra cannot be started. Model profiles still report their supported reasoning levels.
 
 ## No usage limits
 

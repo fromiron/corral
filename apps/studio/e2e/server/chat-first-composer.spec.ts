@@ -59,10 +59,20 @@ test('a default chat starts with no team, one conversation turn and keeps its an
   await expect(page.getByRole('button', { name: 'Request options', exact: true })).toHaveCount(0);
   await expect(teamChip(page)).toContainText('No Crew');
   await expect(page.getByRole('button', { name: 'Attachments', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Model(: .+)?$/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Model(: .+)?$/ })).not.toContainText(
-    'Not specified',
+  const model = page.getByRole('button', { name: /^Model(: .+)?$/ });
+  await model.click();
+  await page.getByRole('combobox', { name: 'Reasoning effort' }).click();
+  await expect(page.getByRole('option', { name: 'Provider default', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
   );
+  await expect(page.getByRole('option', { name: 'Not specified', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('option', { name: 'Chosen per request', exact: true })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(model).not.toContainText('Not specified');
   await expect(
     page.getByRole('combobox', { name: 'Permissions for next request', exact: true }),
   ).toContainText('Default policy');

@@ -1,4 +1,4 @@
-import type { RoleRunOverrides } from '@corral/contracts';
+import { inheritsProviderReasoning, type RoleRunOverrides } from '@corral/contracts';
 
 import {
   fontWeights,
@@ -39,6 +39,7 @@ export function RunRoleOverrides({
         <div className="mt-2 flex flex-col gap-3">
           {roles.map((role) => {
             const override = value[role.roleId] ?? {};
+            const savedProfile = profiles?.find((p) => p.profileId === role.profileId);
             const profile = profiles?.find(
               (p) => p.profileId === (override.modelProfile ?? role.profileId),
             );
@@ -83,7 +84,15 @@ export function RunRoleOverrides({
                   {t('saved')}:{' '}
                   {role.reasoning?.mode === 'fixed'
                     ? role.reasoning.level
-                    : (role.reasoning?.mode ?? t('legacy'))}
+                    : t(
+                        role.reasoning?.mode ??
+                          (inheritsProviderReasoning(
+                            savedProfile?.provider,
+                            savedProfile?.reasoningCapabilities,
+                          )
+                            ? 'provider_default'
+                            : 'legacy'),
+                      )}
                 </span>
               </fieldset>
             );

@@ -3062,7 +3062,6 @@
       "reasoning": "Reasoning",
       "effort": "Effort",
       "policyDefault": "Default",
-      "policyRoute": "Per request",
       "demo": "Simulation",
       "demoEmpty": "The demo runs without a live model.",
       "search": "Search models",

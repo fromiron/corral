@@ -1,4 +1,5 @@
 import {
+  inheritsProviderReasoning,
   type ReasoningCapabilities,
   ReasoningLevel,
   type ReasoningPolicy,
@@ -9,16 +10,22 @@ import { fontWeights, Select } from './index.ts';
 export function ReasoningSelect({
   value,
   capabilities,
+  provider,
   onChange,
   inherit = false,
 }: {
   value?: ReasoningPolicy | null;
   capabilities?: ReasoningCapabilities | undefined;
+  provider?: string | null | undefined;
   onChange: (policy: ReasoningPolicy | null) => void;
   inherit?: boolean;
 }) {
   const t = useTranslations('Reasoning');
-  const selected = value?.mode === 'fixed' ? value.level : (value?.mode ?? '');
+  const inheritsDefault = !inherit && inheritsProviderReasoning(provider, capabilities);
+  const selected =
+    value?.mode === 'fixed'
+      ? value.level
+      : (value?.mode ?? (inheritsDefault ? 'provider_default' : ''));
   const levels = capabilities?.levels ?? ReasoningLevel.options;
   const unsupported = value?.mode === 'fixed' && !levels.includes(value.level);
   return (
@@ -37,7 +44,7 @@ export function ReasoningSelect({
           );
         }}
         options={[
-          { value: '', label: t(inherit ? 'inherit' : 'legacy') },
+          ...(inheritsDefault ? [] : [{ value: '', label: t(inherit ? 'inherit' : 'legacy') }]),
           {
             value: 'provider_default',
             label: t('provider_default'),

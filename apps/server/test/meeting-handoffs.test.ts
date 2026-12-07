@@ -1,7 +1,13 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CorralDefinition, type MeetingHandoffRequest, type Receipt } from '@corral/contracts';
+import {
+  CorralDefinition,
+  canonicalJson,
+  type MeetingHandoffRequest,
+  type Receipt,
+} from '@corral/contracts';
 import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -306,6 +312,46 @@ it('reads never start a round and explicit rediscussion pins the terminal result
     }),
   );
   expect(receipt.result?.artifactVersionId).toBe('version_1');
+});
+
+it('replays an older auto handoff and starts its saved draft with provider default', async () => {
+  const f = await setup();
+  const sourceSessionId = f.source.sessionId;
+  const request = {
+    ...f.request,
+    action: 'draft' as const,
+    execution: {
+      kind: 'auto' as const,
+      choice: { modelProfile: 'model-a', reasoning: { mode: 'provider_default' as const } },
+    },
+  };
+  const old = { kind: 'auto', choice: { modelProfile: 'model-a', reasoning: { mode: 'route' } } };
+  const draft = await f.service.send(sourceSessionId, request);
+  const hash = createHash('sha256')
+    .update(canonicalJson({ sourceSessionId, request: { ...request, execution: old } }))
+    .digest('hex');
+  const row = f.db
+    .prepare('SELECT payload_json FROM meeting_handoffs WHERE command_id=?')
+    .get(request.commandId) as { payload_json: string };
+  const stored = JSON.parse(row.payload_json);
+  stored.hash = hash;
+  stored.start.execution = old;
+  stored.receipt.execution = old;
+  f.db
+    .prepare('UPDATE meeting_handoffs SET request_hash=?, payload_json=? WHERE command_id=?')
+    .run(hash, JSON.stringify(stored), request.commandId);
+  expect(await f.service.send(sourceSessionId, request)).toMatchObject({
+    entryId: draft.entryId,
+    execution: request.execution,
+  });
+  await expect(
+    f.service.send(sourceSessionId, { ...request, targetHasDraft: true }),
+  ).rejects.toThrow(/different content/);
+  await f.service.startDraft(sourceSessionId, request.commandId, {
+    commandId: 'launch_legacy',
+    targetHasDraft: false,
+  });
+  expect(f.start.mock.calls.map(([input]) => input.execution)).toEqual([request.execution]);
 });
 
 it('explicitly launches a draft once using its pinned request and original entry', async () => {

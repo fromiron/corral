@@ -9,6 +9,7 @@ import { InputMessage } from './ui/input-message.tsx';
 const profiles: ProfileInfo[] = [
   {
     profileId: 'first',
+    provider: 'openai',
     label: 'Provider A · Model A',
     modelId: 'model-a',
     available: true,

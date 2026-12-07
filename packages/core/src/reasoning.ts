@@ -1,4 +1,5 @@
 import {
+  inheritsProviderReasoning,
   type ModelProfileSnapshot,
   ReasoningLevel,
   type ReasoningPolicy,
@@ -31,7 +32,7 @@ export function reasoningError(
   if (model.auth === 'mock') return null;
   const capability = model.reasoning;
   if (policy.mode === 'provider_default')
-    return capability?.providerDefault
+    return capability?.providerDefault || inheritsProviderReasoning(model.provider, capability)
       ? null
       : 'provider default reasoning is not verified for this transport';
   return capability?.levels.includes(policy.level)
@@ -46,8 +47,7 @@ export function fixedReasoning(
   model?: ModelProfileSnapshot,
 ): ReasoningResolution | undefined {
   if (!policy) {
-    const nativeOpenAI = model?.provider === 'openai' || model?.provider === 'openai-codex';
-    if (!nativeOpenAI || model.auth === 'mock' || model.reasoning?.providerDefault === false)
+    if (model?.auth === 'mock' || !inheritsProviderReasoning(model?.provider, model?.reasoning))
       return undefined;
     policy = { mode: 'provider_default' };
   }

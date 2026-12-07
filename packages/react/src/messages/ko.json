@@ -3059,7 +3059,6 @@
       "reasoning": "추론",
       "effort": "노력 수준",
       "policyDefault": "기본",
-      "policyRoute": "요청별",
       "demo": "시뮬레이션",
       "demoEmpty": "데모에서는 실제 모델을 호출하지 않습니다.",
       "search": "모델 찾기",
