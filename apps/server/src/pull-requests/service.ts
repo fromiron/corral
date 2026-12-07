@@ -194,11 +194,12 @@ export class PullRequestService {
     source: PullRequestRead = 'screen',
   ): Promise<PullRequestView> {
     const local = await this.local(sessionId);
-    const away =
-      'kind' in local &&
-      local.kind === 'hidden' &&
-      (local.reason === 'detached' || local.reason === 'default_branch');
-    const on = away ? null : 'branch' in local ? local.branch : undefined;
+    const on =
+      'branch' in local
+        ? local.branch
+        : 'kind' in local && local.kind === 'hidden' && local.reason === 'detached'
+          ? null
+          : undefined;
     if (source !== 'passive' && on !== undefined) await this.deps.left?.(sessionId, on);
     if ('kind' in local) return local;
     const branch = local.branch;

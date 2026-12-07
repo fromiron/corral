@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ApiError } from '@corral/client';
 import type { PullRequestView } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -217,6 +218,39 @@ it('settles a lost response by reading the branch, as it does an unknown outcome
   await send(f);
   expect(f.pullRequest.mock.calls).toEqual([['s1', true]]);
   expect(closed()).toBe(true);
+});
+
+it('settles a server answer that carries no rejection code by reading the branch', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw new ApiError(502, 'UNKNOWN', 'Bad Gateway');
+  });
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockResolvedValue(open);
+  await send(f);
+  expect(f.pullRequest.mock.calls).toEqual([['s1', true]]);
+  expect(closed()).toBe(true);
+});
+
+it('never says no PR is there when the check after an unknown outcome answers for another branch or none', async () => {
+  const openPullRequest = vi.fn(async () => {
+    throw Object.assign(new Error('gh did not finish'), { code: 'REQUEST_OUTCOME_UNKNOWN' });
+  });
+  const f = await render(unopened, { pullRequestDraft: pullRequestDraft(), openPullRequest });
+  f.pullRequest.mockResolvedValue({ ...unopened, branch: 'corral/other' } as PullRequestView);
+  await send(f);
+  expect(alert()).toBe('PullRequests.dialog.elsewhere(corral/fix-abc123)');
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  f.pullRequest.mockResolvedValue({ kind: 'hidden', reason: 'detached' });
+  await act(async () => f.button('PullRequests.dialog.readAgain')?.click());
+  await settle();
+  expect(alert()).toBe('PullRequests.dialog.elsewhere(corral/fix-abc123)');
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  f.pullRequest.mockResolvedValue(unopened);
+  await act(async () => f.button('PullRequests.dialog.readAgain')?.click());
+  await settle();
+  expect(alert()).toBe('PullRequests.dialog.unconfirmed');
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+  expect(openPullRequest).toHaveBeenCalledTimes(1);
 });
 
 it('stays open and offers another read when the PR opened but could not be read back', async () => {

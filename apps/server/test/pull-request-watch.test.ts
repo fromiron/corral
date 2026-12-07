@@ -55,7 +55,7 @@ async function setup(
     if (!first.ok) throw new Error(first.message);
   }
   let listed = [pr()];
-  let branch = 'corral/login-fix';
+  let branch: string | null = 'corral/login-fix';
   const timers: (() => void)[] = [];
   const queued = vi.fn();
   const watcher: PullRequestWatcher = new PullRequestWatcher({
@@ -85,7 +85,9 @@ async function setup(
       });
       return dismissed.ok;
     },
-    read: (id) => watcher.observe(id, { branch, base: 'main' }, listed, 'server'),
+    read: async (id) => {
+      if (branch) await watcher.observe(id, { branch, base: 'main' }, listed, 'server');
+    },
     branch: async () => branch,
     queued,
   });
@@ -112,7 +114,7 @@ async function setup(
     set: (next: WatchedPr) => {
       listed = [next];
     },
-    move: (to: string, prs: WatchedPr[] = []) => {
+    move: (to: string | null, prs: WatchedPr[] = []) => {
       branch = to;
       listed = prs;
     },
@@ -389,12 +391,24 @@ it('ends the watch when the copy is on another branch, a detached HEAD or the de
   await f.watcher.leave(f.sessionId, 'corral/login-fix');
   expect(await settled(f)).toEqual([['queued', undefined]]);
   expect(f.watch().ended_at).toBeNull();
+  f.move(null);
   await f.watcher.leave(f.sessionId, null);
   expect(await settled(f)).toEqual([['dismissed', 'watch_ended']]);
   expect(log(f, 12)[0]).toEqual(['discarded', 'branch_changed']);
   expect(f.watch().ended_at).not.toBeNull();
+  f.move('corral/other');
   await f.watcher.leave(f.sessionId, 'corral/other');
   expect(log(f, 12)).toHaveLength(2);
+});
+
+it('ignores a leave from a read that saw a branch the copy has since left', async () => {
+  const f = await setup();
+  await f.watcher.onRunEnded(f.sessionId);
+  f.move('corral/other', [pr({ number: 13, url: 'https://github.com/acme/widgets/pull/13' })]);
+  await f.watcher.onRunEnded(f.sessionId);
+  await f.watcher.leave(f.sessionId, 'corral/login-fix');
+  expect(f.watch()).toMatchObject({ number: 13, branch: 'corral/other', ended_at: null });
+  expect(log(f, 13)).toEqual([]);
 });
 
 it('drops a GitHub answer that comes after the copy left the branch it was asked for', async () => {

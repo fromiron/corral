@@ -140,6 +140,7 @@ export class PullRequestWatcher {
 
   leave(sessionId: string, branch: string | null): Promise<void> {
     return this.inTurn(sessionId, async () => {
+      if ((await this.deps.branch(sessionId)) !== branch) return;
       const row = this.row(sessionId);
       if (row && !row.ended_at && row.branch !== branch) await this.end(row, 'branch_changed');
     });

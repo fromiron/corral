@@ -7150,6 +7150,7 @@
       "checking": "Checking whether the pull request opened…",
       "unconfirmed": "GitHub shows no pull request for this branch yet. Open it again: Corral looks for that pull request first.",
       "unread": "GitHub couldn't be read, so Corral can't tell yet whether the pull request opened.",
+      "elsewhere": "The copy is no longer on {branch}, so Corral can't tell yet whether the pull request opened.",
       "openedUnread": "The pull request opened, but Corral couldn't read it back from GitHub, so it isn't watching it yet.",
       "readAgain": "Read again",
       "captures": {

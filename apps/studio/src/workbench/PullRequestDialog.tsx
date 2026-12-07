@@ -237,11 +237,13 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
     const settle = async (opened: boolean, absent: string) => {
       const read = await (async () => workspaces.pullRequest(sessionId, true))().catch(() => null);
       const unread = !read || UNREAD.has(read.kind);
-      if ((read?.kind === 'open' && read.branch === draft.head.branch) || (opened && !unread)) {
+      const here =
+        (read?.kind === 'open' || read?.kind === 'none') && read.branch === draft.head.branch;
+      if ((here && read?.kind === 'open') || (opened && !unread)) {
         done();
         return;
       }
-      if (unread) {
+      if (!here) {
         const recheck = () => {
           step('checking', t('dialog.checking'));
           void settle(opened, absent);
@@ -249,7 +251,11 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
         mine((value) => ({
           ...value,
           phase: 'ready',
-          error: t(opened ? 'dialog.openedUnread' : 'dialog.unread'),
+          error: opened
+            ? t('dialog.openedUnread')
+            : unread
+              ? t('dialog.unread')
+              : t('dialog.elsewhere', { branch: draft.head.branch }),
           recheck,
         }));
         return;
@@ -285,7 +291,10 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
         step('ready', t(`dialog.captures.errors.${reason}`, where));
         return;
       }
-      if (uploaded || (sent && (code === undefined || code === 'REQUEST_OUTCOME_UNKNOWN'))) {
+      if (
+        uploaded ||
+        (sent && (code === undefined || code === 'UNKNOWN' || code === 'REQUEST_OUTCOME_UNKNOWN'))
+      ) {
         step(
           'checking',
           uploaded

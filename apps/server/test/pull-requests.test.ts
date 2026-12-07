@@ -423,7 +423,7 @@ describe('the PR row', () => {
     git(f.root, 'checkout', '-q', '--detach');
     git(f.copy, 'checkout', '-q', 'main');
     await f.service.view('s1', false);
-    expect(left.mock.calls.at(-1)).toEqual(['s1', null]);
+    expect(left.mock.calls.at(-1)).toEqual(['s1', 'main']);
     expect(left).toHaveBeenCalledTimes(3);
   });
 
@@ -845,7 +845,7 @@ it('ends the watch of an archived session through a server read', async () => {
   expect(endedAt()).not.toBeNull();
 });
 
-async function wired() {
+async function wired(options: { originHead?: boolean } = {}) {
   const db = openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
@@ -856,6 +856,7 @@ async function wired() {
   const sessionId = made.session.sessionId;
   const watching: { current: PullRequestWatcher | null } = { current: null };
   const f = fixture({
+    ...options,
     sessionId,
     observe: (id, context, prs, source) => watching.current?.observe(id, context, prs, source),
     left: (id, branch) => watching.current?.leave(id, branch),
@@ -921,4 +922,33 @@ it('ends the old branch’s watch even when GitHub cannot be read on the branch 
     branch: 'corral/next',
   });
   expect(watch().ended_at).not.toBeNull();
+});
+
+it('keeps the new branch’s watch when a read that saw the old branch reaches the watch late', async () => {
+  const { f, sessionId, watch } = await wired({ originHead: false });
+  const head = f.commit('b.txt', 'one');
+  const lists: Record<string, unknown[]> = {
+    [BRANCH]: [pr('OPEN', 12, { headRefOid: head })],
+    'corral/next': [pr('OPEN', 13, { headRefOid: head })],
+  };
+  const held: { release?: () => void } = {};
+  f.setGh((args) => {
+    if (args[0] === 'repo') {
+      const answer = { code: 0, stdout: JSON.stringify({ defaultBranchRef: { name: 'main' } }) };
+      if (held.release) return answer;
+      return new Promise((resolve) => {
+        held.release = () => resolve(answer);
+      });
+    }
+    const branch = args[args.indexOf('--head') + 1] ?? '';
+    return { code: 0, stdout: JSON.stringify(lists[branch] ?? []) };
+  });
+  const late = f.service.view(sessionId, true);
+  for (let i = 0; i < 400 && !held.release; i++) await new Promise((done) => setTimeout(done, 5));
+  git(f.copy, 'checkout', '-q', '-b', 'corral/next');
+  await f.service.view(sessionId, true);
+  expect(watch()).toMatchObject({ number: 13, branch: 'corral/next', ended_at: null });
+  held.release?.();
+  await late;
+  expect(watch()).toMatchObject({ number: 13, branch: 'corral/next', ended_at: null });
 });
