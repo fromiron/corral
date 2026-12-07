@@ -79,8 +79,10 @@ export function connect(
     buffer = '',
     broken = false,
     invalidFrame = false;
+  let failure: Error | undefined;
   const fail = (cause: Error = new Error('ACP connection failed')) => {
     broken = true;
+    if (!failure || cause instanceof AcpInvalidFrame) failure = cause;
     if (pending) {
       clearTimeout(pending.deadline);
       pending.reject(cause);
@@ -95,7 +97,12 @@ export function connect(
     });
   });
   child.stdin.on('error', fail);
-  child.stdout.on('error', fail).on('end', fail);
+  child.stdout.on('error', fail).on('end', () => {
+    if (buffer) {
+      invalidFrame = true;
+      fail(new AcpInvalidFrame('ACP sent an unreadable frame'));
+    } else fail();
+  });
   const send = (message: object) => {
     if (!broken && child.stdin.writable && !child.stdin.writableEnded)
       child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
@@ -138,7 +145,8 @@ export function connect(
   });
   const request = (method: string, params: object, timeout = 5000) =>
     new Promise<Message>((resolve, reject) => {
-      if (broken || pending || child.stdin.writableEnded)
+      if (broken) return reject(failure ?? new Error('ACP connection unavailable'));
+      if (pending || child.stdin.writableEnded)
         return reject(new Error('ACP connection unavailable'));
       const id = ++next;
       pending = {
@@ -203,6 +211,9 @@ export function connect(
     },
     get cleanExit() {
       return child.exitCode === 0 && !invalidFrame && !buffer;
+    },
+    get protocolError() {
+      return failure instanceof AcpInvalidFrame ? failure : undefined;
     },
   };
 }

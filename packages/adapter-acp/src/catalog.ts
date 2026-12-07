@@ -19,6 +19,7 @@ export interface CatalogPeer {
   readonly cwd: string;
   request(method: string, params: object): Promise<Message>;
   barrier(): Promise<boolean>;
+  protocolError?(): Error | undefined;
   close(): Promise<TerminationMode>;
 }
 export type CatalogConnect = (
@@ -66,9 +67,11 @@ const sandboxed: CatalogConnect = ({ binary, args }, onNotification) => {
     cwd: '/tmp/home',
     request: (method, params) => peer.request(method, params, 10_000),
     barrier: () =>
-      new Promise<boolean>((resolve) => {
+      new Promise<boolean>((resolve, reject) => {
+        if (peer.protocolError) return reject(peer.protocolError);
         const start = performance.now();
         const wait = () => {
+          if (peer.protocolError) return reject(peer.protocolError);
           const now = performance.now();
           const quiet = now - Math.max(start, heard);
           if (quiet >= QUIET_MS) resolve(true);
@@ -77,6 +80,7 @@ const sandboxed: CatalogConnect = ({ binary, args }, onNotification) => {
         };
         setTimeout(wait, QUIET_MS);
       }),
+    protocolError: () => peer.protocolError,
     close: peer.close,
   };
 };
@@ -180,8 +184,16 @@ export async function discoverAcpCatalog(
       return { lost: transportFailure(error) };
     }
     const replied = readOptions(reply.configOptions);
+    const protocolError = peer.protocolError?.();
+    if (protocolError) return { lost: transportFailure(protocolError) };
     if (replied.find(isModel)?.currentValue !== value) return { state: null, complete: true };
-    const { seen, complete } = await settled();
+    let settledResult: { seen: unknown[]; complete: boolean };
+    try {
+      settledResult = await settled();
+    } catch (error) {
+      return { lost: transportFailure(error) };
+    }
+    const { seen, complete } = settledResult;
     const later = seen
       .map(readOptions)
       .filter((state) => state.find(isModel)?.currentValue === value);
@@ -199,6 +211,7 @@ export async function discoverAcpCatalog(
     }
     const version = record(init.agentInfo)?.version;
     agentVersion = typeof version === 'string' && /^[\w.+-]{1,64}$/.test(version) ? version : null;
+    if (peer.protocolError?.()) return failed(transportFailure(peer.protocolError()));
     if (init.protocolVersion !== 1)
       return failed(
         Number.isSafeInteger(init.protocolVersion) ? 'unsupported_version' : 'handshake_failed',
@@ -215,10 +228,18 @@ export async function discoverAcpCatalog(
             : 'session_refused',
       );
     }
+    if (peer.protocolError?.()) return failed(transportFailure(peer.protocolError()));
     if (typeof session.sessionId !== 'string' || !session.sessionId)
       return failed('session_refused');
     sessionId = session.sessionId;
-    const opened = await settled();
+    let opened: { seen: unknown[]; complete: boolean };
+    try {
+      const protocolError = peer.protocolError?.();
+      if (protocolError) throw protocolError;
+      opened = await settled();
+    } catch (error) {
+      return failed(transportFailure(error));
+    }
     const initial = readOptions(opened.seen.at(-1) ?? session.configOptions);
     const modelOption = initial.find(isModel);
     const current = modelOption?.currentValue ?? null;

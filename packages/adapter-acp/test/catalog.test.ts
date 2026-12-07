@@ -282,6 +282,47 @@ it('ends an unreadable initialize reply on an open pipe as a failed handshake', 
 });
 
 it.each([
+  ['initialize', 'after-init', []],
+  ['single-session', 'after-session', []],
+  ['restore', 'after-restore', [{ code: 'restore_failed', modelId: 'alpha' }]],
+] as const)(
+  'ends as handshake_failed when malformed JSON follows a valid %s reply in one write',
+  async (stage, id, warnings) => {
+    const worker = `
+      import { createInterface } from 'node:readline';
+      const stage = ${JSON.stringify(stage)};
+      const frame = (msg) => JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\\n';
+      const single = [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'alpha', options: [{ value: 'alpha', name: 'Alpha' }] }];
+      const pair = (m) => [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: m, options: [{ value: 'alpha', name: 'Alpha' }, { value: 'beta', name: 'Beta' }] }];
+      for await (const line of createInterface({ input: process.stdin })) {
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') {
+          const ok = frame({ id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'x', version: '1.4.2' }, agentCapabilities: {} } });
+          process.stdout.write(stage === 'initialize' ? ok + '{bad\\n' : ok);
+        } else if (msg.method === 'session/new') {
+          const ok = frame({ id: msg.id, result: { sessionId: 's1', configOptions: stage === 'single-session' ? single : pair('alpha') } });
+          process.stdout.write(stage === 'single-session' ? ok + '{bad\\n' : ok);
+        } else if (msg.method === 'session/set_config_option') {
+          const ok = frame({ id: msg.id, result: { configOptions: pair(msg.params.value) } });
+          process.stdout.write(stage === 'restore' && msg.params.value === 'alpha' ? ok + '{bad\\n' : ok);
+        }
+      }`;
+    expect(
+      await discoverAcpCatalog({
+        id,
+        command: process.execPath,
+        args: ['--input-type=module', '-e', worker],
+      }),
+    ).toEqual({
+      status: 'failed',
+      reason: 'handshake_failed',
+      agentVersion: '1.4.2',
+      warnings,
+    });
+  },
+);
+
+it.each([
   [new Error('ACP connection failed'), 'connection_lost'],
   [Object.assign(new Error('ACP request refused'), { code: -32603 }), 'handshake_failed'],
   [new AcpTimeout('ACP initialize timed out'), 'handshake_failed'],
