@@ -98,11 +98,12 @@ export function createDesktopPreviewChannel(post: (message: object) => void) {
       };
       if (message.type === 'preview-browser-reply' && message.requestId)
         replies.get(message.requestId)?.(message.ok === true);
-      if (!message.connectionId) return;
-      const transport = transports.get(message.connectionId)?.transport;
-      if (message.type === 'preview-browser-message' && message.message)
-        transport?.onmessage?.(message.message);
-      if (message.type === 'preview-browser-detached') transport?.close();
+      const { connectionId, message: payload } = message;
+      if (!connectionId) return;
+      if (message.type === 'preview-browser-message' && payload)
+        setImmediate(() => transports.get(connectionId)?.transport.onmessage?.(payload));
+      if (message.type === 'preview-browser-detached')
+        transports.get(connectionId)?.transport.close();
     },
     disconnect() {
       connected = false;

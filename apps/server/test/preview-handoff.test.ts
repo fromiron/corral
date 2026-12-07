@@ -19,6 +19,16 @@ const sessionId = 'session_main';
 const runId = 'run_preview';
 const cancellation = { aborted: false, onCancel: () => () => {} };
 
+type BrowserPacket = {
+  type: string;
+  connectionId: string;
+  message?: {
+    id?: number;
+    method?: string;
+    params?: { context?: { auxData?: { isDefault?: boolean } } };
+  };
+};
+
 async function filesUnder(directory: string) {
   const files = await readdir(directory, { recursive: true, withFileTypes: true });
   return Promise.all(
@@ -136,8 +146,11 @@ it.runIf(electron)(
     const firstAttachment = new Gate();
     const connections: string[] = [];
     const detachedConnections: string[] = [];
+    const initialPageBatch: BrowserPacket[] = [];
+    let initialFrameTreeId: number | undefined;
+    let coalescedInitialContext = false;
     const channel = createDesktopPreviewChannel((raw) => {
-      const message = raw as { type: string; connectionId: string };
+      const message = raw as BrowserPacket;
       if (message.type === 'preview-browser-open') {
         connections.push(message.connectionId);
         if (connections.length === 1) {
@@ -146,9 +159,34 @@ it.runIf(electron)(
         }
       }
       if (message.type === 'preview-browser-detach') detachedConnections.push(message.connectionId);
+      if (
+        message.type === 'preview-browser-command' &&
+        message.connectionId === connections[1] &&
+        message.message?.method === 'Page.getFrameTree'
+      )
+        initialFrameTreeId = message.message.id;
       send(raw);
     });
-    output.on('line', (line) => channel.receive(JSON.parse(line)));
+    output.on('line', (line) => {
+      const message = JSON.parse(line) as BrowserPacket;
+      if (
+        message.type === 'preview-browser-message' &&
+        message.connectionId === connections[1] &&
+        (initialPageBatch.length ||
+          (initialFrameTreeId !== undefined && message.message?.id === initialFrameTreeId))
+      ) {
+        initialPageBatch.push(message);
+        if (
+          message.message?.method === 'Runtime.executionContextCreated' &&
+          message.message.params?.context?.auxData?.isDefault
+        ) {
+          coalescedInitialContext = true;
+          for (const packet of initialPageBatch.splice(0)) channel.receive(packet);
+        }
+        return;
+      }
+      channel.receive(message);
+    });
     child.once('close', channel.disconnect);
     child.stdin.on('error', channel.disconnect);
     let navigations = 0;
@@ -242,6 +280,7 @@ it.runIf(electron)(
       expect(connections[1]).not.toBe(connections[0]);
       const initial = await retry;
       expect(JSON.stringify(initial.result)).toContain('initial');
+      expect(coalescedInitialContext).toBe(true);
       await ask('test-open', {
         sessionId,
         leaseId,
