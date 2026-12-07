@@ -205,6 +205,28 @@ it.each(['captured', 'link'] as const)(
   },
 );
 
+it('places a captured delegation over the parent history message once', async () => {
+  fixture.search = { message: 'm1' };
+  rememberDelegationReturn('session_meta', {
+    runId: 'run_origin',
+    taskId: 'task_origin',
+    offset: 0,
+  });
+  const { container, redraw } = await show([
+    entry('m1', { intent: 'next', runId: 'run_one' }),
+    entry('origin', { intent: 'next', runId: 'run_origin' }),
+    entry('m2', { intent: 'next', runId: 'run_other' }),
+  ]);
+  expect(document.activeElement).toBe(container.querySelector('[data-delegation-focus]'));
+  await redraw();
+  expect(document.activeElement).toBe(container.querySelector('[data-delegation-focus]'));
+  for (const message of ['m2', 'm1']) {
+    fixture.search = { message };
+    await redraw();
+    expect(document.activeElement).toBe(container.querySelector(`[data-chat-item="${message}"]`));
+  }
+});
+
 it('each instruction gets its own directive, by the command it was sent as', async () => {
   record('run_one', [
     directive('directive_b', 'cmd_b', 'delivered'),

@@ -652,6 +652,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             assertAnswerAttachmentPayload(
               m.api === 'bedrock-converse-stream' ? actual : json,
               answers,
+              m.api,
             );
           }
           const wire = verifyReasoningWire(

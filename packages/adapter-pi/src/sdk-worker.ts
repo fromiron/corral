@@ -604,6 +604,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 assertAnswerAttachmentPayload(
                   model.api === 'bedrock-converse-stream' ? actual : json,
                   requiredAnswers,
+                  model.api,
                 );
                 const wire = verifyReasoningWire(
                   model,

@@ -1,6 +1,7 @@
 import { RunCommand, RunEvent } from '@corral/contracts';
 import {
   CommandReceiptReference,
+  type CommandRecovery,
   type CommandRecoveryRecord,
   commandRecoveryRecord,
   sameRecoveryCommand,
@@ -12,24 +13,25 @@ export interface RecoveryStorage {
   removeItem(key: string): void;
 }
 
-export interface RunRecovery {
-  commands(runId: string): CommandRecoveryRecord[];
-  pending(command: CommandRecoveryRecord): void;
-  confirmed(runId: string, commandId: string): void;
+export interface RunRecovery extends CommandRecovery {
   events(runId: string): RunEvent[];
   committed(runId: string, events: RunEvent[]): void;
 }
 
-/** Storage is already bound to one host. The namespace remains explicit for browser clients. */
-export function createRunRecovery(storage: RecoveryStorage, namespace: string): RunRecovery {
+const recoveryKey = (namespace: string, runId: string, kind: 'commands' | 'events') =>
+  `corral:run-recovery:v1:${encodeURIComponent(namespace)}:${encodeURIComponent(runId)}:${kind}`;
+
+export function createRunCommandRecovery(
+  storage: Pick<RecoveryStorage, 'getItem' | 'setItem'>,
+  namespace: string,
+): CommandRecovery {
   if (!namespace) throw new Error('A recovery host namespace is required.');
-  const key = (runId: string, kind: string) =>
-    `corral:run-recovery:v1:${encodeURIComponent(namespace)}:${encodeURIComponent(runId)}:${kind}`;
+  const key = (runId: string) => recoveryKey(namespace, runId, 'commands');
   const saveCommands = (runId: string, values: CommandRecoveryRecord[]) => {
     try {
       const raw = JSON.stringify(values);
       if (values.length > 100 || raw.length > 2 * 1024 * 1024) throw new Error();
-      storage.setItem(key(runId, 'commands'), raw);
+      storage.setItem(key(runId), raw);
     } catch {
       throw new Error(
         'Could not save command recovery state. Check the host receipt before retrying.',
@@ -38,7 +40,7 @@ export function createRunRecovery(storage: RecoveryStorage, namespace: string): 
   };
   const commands = (runId: string): CommandRecoveryRecord[] => {
     try {
-      const raw = storage.getItem(key(runId, 'commands'));
+      const raw = storage.getItem(key(runId));
       if (!raw) return [];
       if (raw.length > 2 * 1024 * 1024) throw new Error();
       const values: unknown = JSON.parse(raw);
@@ -76,9 +78,16 @@ export function createRunRecovery(storage: RecoveryStorage, namespace: string): 
         commands(runId).filter((command) => command.commandId !== commandId),
       );
     },
+  };
+}
+
+export function createRunRecovery(storage: RecoveryStorage, namespace: string): RunRecovery {
+  const key = (runId: string) => recoveryKey(namespace, runId, 'events');
+  return {
+    ...createRunCommandRecovery(storage, namespace),
     events(runId) {
       try {
-        const raw = storage.getItem(key(runId, 'events'));
+        const raw = storage.getItem(key(runId));
         if (!raw || raw.length > 4 * 1024 * 1024) return [];
         const values: unknown = JSON.parse(raw);
         if (!Array.isArray(values)) return [];
@@ -94,8 +103,8 @@ export function createRunRecovery(storage: RecoveryStorage, namespace: string): 
     committed(runId, events) {
       try {
         const value = JSON.stringify(events);
-        if (value.length > 4 * 1024 * 1024) storage.removeItem(key(runId, 'events'));
-        else storage.setItem(key(runId, 'events'), value);
+        if (value.length > 4 * 1024 * 1024) storage.removeItem(key(runId));
+        else storage.setItem(key(runId), value);
       } catch {
         // Keep the previous contiguous prefix; the server supplies every missing event.
       }

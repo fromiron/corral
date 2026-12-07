@@ -10,6 +10,12 @@ export const CommandReceiptReference = z.strictObject({
 });
 export type CommandRecoveryRecord = RunCommand | z.infer<typeof CommandReceiptReference>;
 
+export interface CommandRecovery {
+  commands(runId: string): CommandRecoveryRecord[];
+  pending(command: CommandRecoveryRecord): void;
+  confirmed(runId: string, commandId: string): void;
+}
+
 export function commandRecoveryRecord(command: CommandRecoveryRecord): CommandRecoveryRecord {
   if (
     'type' in command &&

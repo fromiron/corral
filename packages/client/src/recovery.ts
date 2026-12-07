@@ -1,10 +1,7 @@
-import { type CommandRecoveryRecord, canonicalJson } from '@corral/core';
+import { canonicalJson } from '@corral/core';
 
-export interface CommandRecovery {
-  commands(runId: string): CommandRecoveryRecord[];
-  pending(command: CommandRecoveryRecord): void;
-  confirmed(runId: string, commandId: string): void;
-}
+export type { CommandRecovery } from '@corral/core';
+
 export interface StartRecovery {
   /** Explicit retries may receive a fresh UI ID; match only the entire immutable request. */
   prepare<T extends { commandId: string }>(path: string, request: T): T;

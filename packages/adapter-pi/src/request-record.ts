@@ -128,11 +128,12 @@ function assertImageBlocks(
       !blocks.some((block) => {
         if (!block || typeof block !== 'object') return false;
         const value = block as Record<string, unknown>;
-        if (value.type === 'image_url' || value.type === 'input_image')
-          return (
-            value.image_url === url || (value.image_url as { url?: unknown } | null)?.url === url
-          );
+        if (value.type === 'image_url' || value.type === 'input_image') {
+          const imageUrl = value.image_url ?? value.imageUrl;
+          return imageUrl === url || (imageUrl as { url?: unknown } | null)?.url === url;
+        }
         if (value.type === 'image') {
+          if (value.data === image.data && value.mimeType === image.mime) return true;
           const source = value.source as {
             type?: string;
             data?: string;
@@ -212,12 +213,13 @@ export function withRequiredAnswerAttachments<T extends { messages: AgentMessage
   };
 }
 
-function providerContent(payload: unknown): unknown[] {
+function providerContent(payload: unknown, api: string): unknown[] {
   const body = payload as {
     messages?: unknown;
     input?: unknown;
     contents?: unknown;
     request?: { contents?: unknown };
+    context?: { messages?: unknown };
   } | null;
   const contentOf = (part: unknown): unknown[] => {
     if (Array.isArray(part)) return part.flatMap(contentOf);
@@ -237,10 +239,18 @@ function providerContent(payload: unknown): unknown[] {
       ];
     return [part];
   };
-  return [body?.messages, body?.input, body?.contents, body?.request?.contents].flatMap((items) => {
+  const transcripts =
+    api === 'pi-messages'
+      ? [body?.context?.messages]
+      : [body?.messages, body?.input, body?.contents, body?.request?.contents];
+  return transcripts.flatMap((items) => {
     if (!Array.isArray(items)) return [];
     return items.flatMap((item) => {
-      if (item?.role === 'user' || item?.role === 'tool')
+      if (
+        item?.role === 'user' ||
+        item?.role === 'tool' ||
+        (api === 'pi-messages' && item?.role === 'toolResult')
+      )
         return contentOf(item.content ?? item.parts);
       if (item?.type === 'function_call_output' || item?.type === 'custom_tool_call_output')
         return contentOf(item.output);
@@ -252,9 +262,10 @@ function providerContent(payload: unknown): unknown[] {
 export function assertAnswerAttachmentPayload(
   payload: unknown,
   required: readonly AnswerAttachmentContent[],
+  api: string,
 ): void {
   if (!required.length) return;
-  const blocks = providerContent(payload);
+  const blocks = providerContent(payload, api);
   const texts = blocks.flatMap((block) => {
     if (typeof block === 'string') return [block];
     const part = block as { type?: string; text?: unknown } | null;

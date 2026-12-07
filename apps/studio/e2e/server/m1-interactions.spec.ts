@@ -55,13 +55,21 @@ test('linked delegation restores the parent and points to the one answer card wi
     title: 'Parent work',
   });
   await api(page, `/sessions/${sessionId}/worktree`, 'POST', {});
+  let messageId: string | undefined;
   for (let index = 0; index < 10; index++) {
-    await api(page, `/sessions/${sessionId}/entries`, 'POST', {
-      intent: 'next',
-      text: `Earlier request ${index}`,
-      state: 'refused',
-    });
+    const result = await api<{ session: { entries: { entryId: string }[] } }>(
+      page,
+      `/sessions/${sessionId}/entries`,
+      'POST',
+      {
+        intent: 'next',
+        text: `Earlier request ${index}`,
+        state: 'refused',
+      },
+    );
+    if (index === 2) messageId = result.session.entries.at(-1)?.entryId;
   }
+  if (!messageId) throw new Error('fixture message was not recorded');
   const { runId } = corral.server.coordinator.startRun({
     schemaVersion: '0.1',
     commandId: 'delegation_round_trip',
@@ -79,7 +87,9 @@ test('linked delegation restores the parent and points to the one answer card wi
   await expect
     .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
     .toBe('succeeded');
-  await corral.open(`/sessions/${sessionId}`);
+  const parentAddress = `/sessions/${sessionId}?message=${messageId}`;
+  await corral.open(parentAddress);
+  await expect(page.locator(`[data-chat-item="${messageId}"]`)).toBeFocused();
   await requestBox(page).fill('Parent still has a draft');
   const row = page.locator('[data-chat-part^="delegation:"]').first();
   const rowOffset = () =>
@@ -98,10 +108,21 @@ test('linked delegation restores the parent and points to the one answer card wi
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/sessions\/session_sub_/);
   const back = page.getByRole('link', { name: 'Back to parent delegation' });
-  await back.click();
+  await expect(back).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL((url) => url.searchParams.get('message') === messageId);
   await expect(requestBox(page)).toHaveValue('Parent still has a draft');
   await expect(row.locator('[data-delegation-focus]')).toBeFocused();
   expect(Math.abs((await rowOffset()) - before)).toBeLessThanOrEqual(2);
+  const linked = row.getByRole('link', { name: /^Open separate sub-session/ });
+  await linked.scrollIntoViewIfNeeded();
+  await linked.focus();
+  const beforeLink = await rowOffset();
+  await page.keyboard.press('Enter');
+  await back.click();
+  await expect(requestBox(page)).toHaveValue('Parent still has a draft');
+  await expect(row.locator('[data-delegation-focus]')).toBeFocused();
+  expect(Math.abs((await rowOffset()) - beforeLink)).toBeLessThanOrEqual(2);
 
   const privateText = 'Private contents from /tmp/notes.txt';
   let delivered = false;
@@ -187,6 +208,97 @@ test('linked delegation restores the parent and points to the one answer card wi
   expect(archive).not.toContain(privateText);
   expect(archive).not.toContain('iVBORw0');
 });
+
+for (const committed of [true, false]) {
+  test(`Studio recovers the original attachment answer after reload when it ${committed ? 'reached' : 'missed'} the host`, async ({
+    page,
+    corral,
+  }) => {
+    corral.fake?.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall('ask_user', {
+            key: 'receipt',
+            questions: [{ id: 'source', kind: 'text', prompt: 'Can you attach the source?' }],
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      ),
+      fauxAssistantMessage('I received the source.'),
+    ]);
+    await corral.open('/');
+    await newConversation(page);
+    await requestBox(page).fill('Ask me for the source.');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const question = page.locator('[data-pending-tray] [data-question]');
+    await expect(question).toHaveCount(1);
+    const runId = corral.server.coordinator.listRuns()[0]?.runId;
+    if (!runId) throw new Error('fixture Run was not started');
+    const { workspaceId } = await api<{ workspaceId: string }>(page, '/run-modes');
+    const journalKey = `corral:run-recovery:v1:${encodeURIComponent(workspaceId)}:${runId}:commands`;
+    const text = 'Private text in the question attachment.';
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==';
+    const attach = async () => {
+      const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        question.getByRole('button', { name: 'Attach files', exact: true }).click(),
+      ]);
+      await chooser.setFiles([
+        { name: 'source.txt', mimeType: 'text/plain', buffer: Buffer.from(text) },
+        { name: 'source.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') },
+      ]);
+      await expect(question.getByRole('button', { name: 'Remove source.png' })).toBeVisible();
+    };
+    const commandsUrl = `/api/v1/runs/${runId}/commands`;
+    const posted: string[] = [];
+    await page.route(`**${commandsUrl}`, async (route) => {
+      const request = route.request().postDataJSON();
+      if (request?.type !== 'answer_user') return route.continue();
+      posted.push(request.commandId);
+      if (posted.length > 1) return route.continue();
+      if (committed) {
+        const response = await route.fetch();
+        expect((await response.json()).status).toBe('applied');
+      }
+      await route.abort();
+    });
+    await attach();
+    const lost = page.waitForEvent('requestfailed', {
+      predicate: (request) => request.method() === 'POST' && request.url().endsWith(commandsUrl),
+    });
+    await question.getByRole('button', { name: 'Send answer' }).click();
+    await lost;
+    expect(posted).toHaveLength(1);
+    const commandId = posted[0];
+    const stored = await page.evaluate(() => ({ ...localStorage, ...sessionStorage }));
+    expect(JSON.parse(stored[journalKey] ?? '[]')).toEqual([
+      { runId, commandId, digest: expect.stringMatching(/^[a-f0-9]{64}$/) },
+    ]);
+    expect(JSON.stringify(stored)).not.toContain(text);
+    expect(JSON.stringify(stored)).not.toContain('iVBORw0');
+    if (committed)
+      await expect
+        .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+        .toBe('succeeded');
+    const lookup = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        response.url().endsWith(`${commandsUrl}/${commandId}`),
+    );
+    await page.reload();
+    expect((await lookup).status()).toBe(committed ? 200 : 404);
+    if (!committed) {
+      await attach();
+      await question.getByRole('button', { name: 'Send answer' }).click();
+    }
+    await expect(page.getByTestId('chat-result')).toContainText('I received the source.');
+    expect(posted).toEqual(committed ? [commandId] : [commandId, commandId]);
+    await expect
+      .poll(() => page.evaluate((key) => sessionStorage.getItem(key) ?? '[]', journalKey))
+      .toBe('[]');
+  });
+}
 
 test('the composer starts the same draft on two models and opens the existing comparison', async ({
   page,

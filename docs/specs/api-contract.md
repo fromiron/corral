@@ -361,7 +361,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 
 브라우저 timeout은 서버 명령 실패와 같지 않다. 같은 commandId로 receipt를 조회/재전송한다. 새 ID로 취소/승인을 재시도하면 이중 의미가 생길 수 있으므로 client SDK가 처리한다.
 
-첨부가 있는 `answer_user`의 클라이언트 복구 기록은 `runId`, `commandId`, 명령 ID를 뺀 요청의 SHA-256만 저장한다. 새로 고친 뒤에는 receipt를 읽는다. 같은 내용을 다시 제출해서 digest가 일치하면 기존 명령 ID를 쓴다. 답변 본문과 파일은 전송과 현재 화면의 명시적 재시도에만 쓴다.
+서버에 연결한 Studio는 작업공간별로 브라우저 탭에 Run 명령 복구 기록을 보관한다. 첨부가 있는 `answer_user`는 `runId`, `commandId`, 명령 ID를 뺀 요청의 SHA-256만 저장한다. 새로 고친 뒤에는 열린 세션에서 이미 종료된 Run도 미확정 명령의 receipt를 읽는다. 같은 내용을 다시 제출해서 digest가 일치하면 기존 명령 ID를 쓴다. 답변 본문과 파일은 전송과 현재 화면의 명시적 재시도에만 쓴다.
 
 workspace의 활성 Run은 하나지만 탭은 여러 개일 수 있다. 탭별 controlRevision 갱신과 conflict UI가 필요하다. SSE가 끊겼다고 Run을 자동 취소하지 않는다. 승인 대기 상태를 유지한다.
 

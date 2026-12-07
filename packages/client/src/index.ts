@@ -602,24 +602,29 @@ type RunDefinitionRecord = Pick<RunSnapshot, 'definition' | 'source'>;
 
 export class HttpSseTransport implements RuntimeTransport {
   private readonly http: Http;
-  private readonly recovery?: { commands: CommandRecovery; starts: StartRecovery };
+  private readonly recovery?: { commands: CommandRecovery; starts?: StartRecovery };
   private readonly pendingAutoIds = new Map<string, string>();
   private readonly runDefinitions = new Map<string, Promise<RunDefinitionRecord | null>>();
 
   constructor(
     options: HttpOptions,
-    recovery?: { commands: CommandRecovery; starts: StartRecovery },
+    recovery?: { commands: CommandRecovery; starts?: StartRecovery },
   ) {
     this.http = new Http(options);
     this.recovery = recovery;
+  }
+
+  get commandRecovery(): CommandRecovery | undefined {
+    return this.recovery?.commands;
   }
 
   private async recoverStart(
     path: string,
     request: { commandId: string },
   ): Promise<(StartRunResult & { autoRoute?: AutoRoute | null }) | null> {
-    if (!this.recovery) return null;
-    this.recovery.starts.pending(path, request);
+    const starts = this.recovery?.starts;
+    if (!starts) return null;
+    starts.pending(path, request);
     const response = await this.http.request(
       `/start-commands/${encodeURIComponent(request.commandId)}`,
     );
@@ -628,7 +633,7 @@ export class HttpSseTransport implements RuntimeTransport {
     const result = (await response.json()) as StartRunResult & { autoRoute?: AutoRoute | null };
     if (result.receipt?.commandId !== request.commandId)
       throw new Error('Start receipt identity mismatch.');
-    this.recovery.starts.confirmed(request.commandId);
+    starts.confirmed(request.commandId);
     return result;
   }
 
@@ -641,7 +646,7 @@ export class HttpSseTransport implements RuntimeTransport {
     }
     // Standalone Editor RunControls creates a new view/ID after reload. Recover the exact
     // unresolved saved-revision request before considering it a new Run.
-    request = this.recovery?.starts.prepare('/runs', request) ?? request;
+    request = this.recovery?.starts?.prepare('/runs', request) ?? request;
     const recovered = await this.recoverStart('/runs', request);
     if (recovered) return recovered;
     const response = await this.http.request('/runs', {
@@ -650,7 +655,7 @@ export class HttpSseTransport implements RuntimeTransport {
     });
     const body = (await response.json()) as Partial<StartRunResult> & { error?: ApiError };
     if (!body.receipt) throw await apiErrorFrom(response, body);
-    this.recovery?.starts.confirmed(request.commandId);
+    this.recovery?.starts?.confirmed(request.commandId);
     return {
       runId: body.runId ?? null,
       receipt: body.receipt,
@@ -666,10 +671,12 @@ export class HttpSseTransport implements RuntimeTransport {
         .find((candidate) => sameRecoveryCommand(commandRecoveryRecord(candidate), record));
       if (prior) command = { ...command, commandId: prior.commandId };
       this.recovery.commands.pending({ ...record, commandId: command.commandId });
-      const receipt = await this.getReceipt(command.runId, command.commandId);
-      if (receipt) {
-        this.recovery.commands.confirmed(command.runId, command.commandId);
-        return receipt;
+      if (prior) {
+        const receipt = await this.getReceipt(command.runId, command.commandId);
+        if (receipt) {
+          this.recovery.commands.confirmed(command.runId, command.commandId);
+          return receipt;
+        }
       }
     }
     const response = await this.http.request(
@@ -707,7 +714,7 @@ export class HttpSseTransport implements RuntimeTransport {
     mode: 'mock' | 'live';
     startFrom?: { runId: string; artifactVersionId: string };
   }): Promise<StartRunResult> {
-    request = this.recovery?.starts.prepare('/runs/explain', request) ?? request;
+    request = this.recovery?.starts?.prepare('/runs/explain', request) ?? request;
     const recovered = await this.recoverStart('/runs/explain', request);
     if (recovered) return recovered;
     const response = await this.http.request('/runs/explain', {
@@ -716,7 +723,7 @@ export class HttpSseTransport implements RuntimeTransport {
     });
     const body = (await response.json()) as Partial<StartRunResult> & { error?: ApiError };
     if (!body.receipt) throw await apiErrorFrom(response, body);
-    this.recovery?.starts.confirmed(request.commandId);
+    this.recovery?.starts?.confirmed(request.commandId);
     return { runId: body.runId ?? null, receipt: body.receipt };
   }
 
@@ -726,7 +733,7 @@ export class HttpSseTransport implements RuntimeTransport {
     signal?: AbortSignal,
   ): Promise<StartRunResult & { autoRoute: AutoRoute | null }> {
     const callerId = request.commandId;
-    request = this.recovery?.starts.prepare('/runs/auto', request) ?? request;
+    request = this.recovery?.starts?.prepare('/runs/auto', request) ?? request;
     if (callerId !== request.commandId) this.pendingAutoIds.set(callerId, request.commandId);
     try {
       const recovered = await this.recoverStart('/runs/auto', request);
@@ -741,7 +748,7 @@ export class HttpSseTransport implements RuntimeTransport {
         error?: ApiError;
       };
       if (!body.receipt) throw await apiErrorFrom(response, body);
-      this.recovery?.starts.confirmed(request.commandId);
+      this.recovery?.starts?.confirmed(request.commandId);
       return {
         runId: body.runId ?? null,
         receipt: body.receipt,

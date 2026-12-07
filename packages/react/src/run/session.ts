@@ -15,6 +15,7 @@ import {
 } from '@corral/contracts';
 import {
   applyEvent,
+  type CommandRecovery,
   canReadArtifactBody,
   commandRecoveryRecord,
   emptyProjection,
@@ -126,9 +127,9 @@ export function defaultCommandId(): string {
 }
 
 export function createRunSession(
-  transport: RuntimeTransport,
+  transport: RuntimeTransport & { readonly commandRecovery?: CommandRecovery },
   newCommandId: () => string = defaultCommandId,
-  recovery?: RunRecovery,
+  recovery?: CommandRecovery & Partial<Pick<RunRecovery, 'events' | 'committed'>>,
 ): RunSessionStore {
   let unsubscribe: (() => void) | null = null;
   let generation = 0;
@@ -164,7 +165,7 @@ export function createRunSession(
      * the Timeline's event list. Events are applied in batches, so a long replay renders once.
      */
     const follow = async (runId: string, version: number) => {
-      const restored = recovery?.events(runId) ?? [];
+      const restored = recovery?.events?.(runId) ?? [];
       set({
         projection: restored.reduce(applyEvent, emptyProjection(runId)),
         initialLoadSeq: typeof transport.getSnapshot === 'function' ? null : undefined,
@@ -209,7 +210,7 @@ export function createRunSession(
           events: [...get().events, ...batch],
           streamError: null,
         });
-        recovery?.committed(runId, get().events);
+        recovery?.committed?.(runId, get().events);
         for (const event of batch) {
           if (event.type === 'user_input.answered' || event.type === 'extension.ui_answered')
             settleUnsentAnswer(store, event.payload.requestId, 'answered');
@@ -458,7 +459,8 @@ export function createRunSession(
         commandTypes: { ...get().commandTypes, [commandId]: command.type },
       });
       try {
-        recovery?.pending(commandRecoveryRecord(command));
+        if (recovery && recovery !== transport.commandRecovery)
+          recovery.pending(commandRecoveryRecord(command));
         const receipt =
           (recover ? await transport.getReceipt(runId, commandId) : null) ??
           (await transport.sendCommand(command));

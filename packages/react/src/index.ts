@@ -105,7 +105,12 @@ export {
   projectionPresence,
   statusPresence,
 } from './run/projectionPresence.ts';
-export { createRunRecovery, type RecoveryStorage, type RunRecovery } from './run/recovery.ts';
+export {
+  createRunCommandRecovery,
+  createRunRecovery,
+  type RecoveryStorage,
+  type RunRecovery,
+} from './run/recovery.ts';
 export { type RequestInputs, requestInputs, requestUsage } from './run/request-inputs.ts';
 export {
   type ResultGroup,

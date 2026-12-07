@@ -4,84 +4,90 @@ import { expect, it } from 'vitest';
 import { HttpSseTransport } from '../src/index.ts';
 import { type CommandRecovery, createStartRecovery } from '../src/recovery.ts';
 
-it('recovers an attachment answer receipt without journaling the answer or reposting it', async () => {
-  type Record = ReturnType<CommandRecovery['commands']>[number];
-  let raw = '[]';
-  const commands: CommandRecovery = {
-    commands: () => JSON.parse(raw) as Record[],
-    pending: (entry) => {
-      raw = JSON.stringify([entry]);
-      if (raw.length > 2 * 1024 * 1024) throw new Error('journal quota');
-    },
-    confirmed: () => {
-      raw = '[]';
-    },
-  };
-  const text = 'private recovery fixture text';
-  const data = `iVBORw0KGgoA${'AAAA'.repeat(Math.floor((IMAGE_MAX_BYTES - 16) / 3))}`;
-  const command = AnswerUserCommand.parse({
-    schemaVersion: '0.1',
-    type: 'answer_user',
-    runId: 'run_question',
-    commandId: 'original_answer',
-    expectedControlRevision: 2,
-    payload: {
-      requestId: 'question_one',
-      executionId: 'exec_one',
-      attemptNo: 1,
-      schemaHash: 'a'.repeat(64),
-      answers: [
-        {
-          questionId: 'source',
-          attachments: [
-            createTextAttachment('notes.txt', 'text/plain', text),
-            ...['first.png', 'second.png'].map((name) => ({
-              kind: 'image_attachment',
-              name,
-              data,
-            })),
-          ],
-        },
-      ],
-    },
-  });
-  expect(JSON.stringify(command).length).toBeGreaterThan(2 * 1024 * 1024);
-  let posted = 0;
-  const receipt = { status: 'applied', commandId: command.commandId, runId: command.runId };
-  const client = () =>
-    new HttpSseTransport(
-      {
-        baseUrl: 'http://fixture.invalid',
-        fetch: async (url, init) => {
-          const path = new URL(String(url)).pathname;
-          if (path.endsWith('/session')) return Response.json({ csrfToken: 'fixture' });
-          if (init?.method === 'POST') {
-            expect(JSON.parse(String(init.body))).toEqual(command);
-            posted++;
-            throw new TypeError('answer response lost');
-          }
-          expect(path).toMatch(/\/commands\/original_answer$/);
-          return posted ? Response.json(receipt) : new Response(null, { status: 404 });
-        },
+it.each(['original_answer', 'fresh_answer'])(
+  'recovers an attachment answer receipt for retry ID %s without storing or reposting the answer',
+  async (retryId) => {
+    type Record = ReturnType<CommandRecovery['commands']>[number];
+    let raw = '[]';
+    const commands: CommandRecovery = {
+      commands: () => JSON.parse(raw) as Record[],
+      pending: (entry) => {
+        raw = JSON.stringify([entry]);
+        if (raw.length > 2 * 1024 * 1024) throw new Error('journal quota');
       },
-      { commands, starts: createStartRecovery({ getItem: () => null, setItem: () => {} }, 'h') },
-    );
-  await expect(client().sendCommand(command)).rejects.toThrow('answer response lost');
-  expect(JSON.parse(raw)).toEqual([
-    {
+      confirmed: () => {
+        raw = '[]';
+      },
+    };
+    const text = 'private recovery fixture text';
+    const data = `iVBORw0KGgoA${'AAAA'.repeat(Math.floor((IMAGE_MAX_BYTES - 16) / 3))}`;
+    const command = AnswerUserCommand.parse({
+      schemaVersion: '0.1',
+      type: 'answer_user',
       runId: 'run_question',
       commandId: 'original_answer',
-      digest: expect.stringMatching(/^[0-9a-f]{64}$/),
-    },
-  ]);
-  expect(raw).not.toContain(text);
-  expect(raw).not.toContain('iVBORw0');
-  await expect(client().sendCommand({ ...command, commandId: 'fresh_answer' })).resolves.toEqual(
-    receipt,
-  );
-  expect(posted).toBe(1);
-  expect(raw).toBe('[]');
-});
+      expectedControlRevision: 2,
+      payload: {
+        requestId: 'question_one',
+        executionId: 'exec_one',
+        attemptNo: 1,
+        schemaHash: 'a'.repeat(64),
+        answers: [
+          {
+            questionId: 'source',
+            attachments: [
+              createTextAttachment('notes.txt', 'text/plain', text),
+              ...['first.png', 'second.png'].map((name) => ({
+                kind: 'image_attachment',
+                name,
+                data,
+              })),
+            ],
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(command).length).toBeGreaterThan(2 * 1024 * 1024);
+    let posted = 0;
+    const lookedUp: string[] = [];
+    const receipt = { status: 'applied', commandId: command.commandId, runId: command.runId };
+    const client = () =>
+      new HttpSseTransport(
+        {
+          baseUrl: 'http://fixture.invalid',
+          fetch: async (url, init) => {
+            const path = new URL(String(url)).pathname;
+            if (path.endsWith('/session')) return Response.json({ csrfToken: 'fixture' });
+            if (init?.method === 'POST') {
+              expect(JSON.parse(String(init.body))).toEqual(command);
+              posted++;
+              throw new TypeError('answer response lost');
+            }
+            lookedUp.push(path);
+            return posted ? Response.json(receipt) : new Response(null, { status: 404 });
+          },
+        },
+        { commands, starts: createStartRecovery({ getItem: () => null, setItem: () => {} }, 'h') },
+      );
+    await expect(client().sendCommand(command)).rejects.toThrow('answer response lost');
+    expect(lookedUp).toEqual([]);
+    expect(JSON.parse(raw)).toEqual([
+      {
+        runId: 'run_question',
+        commandId: 'original_answer',
+        digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+      },
+    ]);
+    expect(raw).not.toContain(text);
+    expect(raw).not.toContain('iVBORw0');
+    await expect(client().sendCommand({ ...command, commandId: retryId })).resolves.toEqual(
+      receipt,
+    );
+    expect(posted).toBe(1);
+    expect(lookedUp).toEqual(['/api/v1/runs/run_question/commands/original_answer']);
+    expect(raw).toBe('[]');
+  },
+);
 
 it.each(['auto', 'explain'] as const)(
   '%s recovers a lost start response when a retry supplies a fresh ID',

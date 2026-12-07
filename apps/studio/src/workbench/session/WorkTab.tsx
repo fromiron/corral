@@ -112,8 +112,14 @@ export function WorkTab({
   const { binding } = useBinding(session.projectId);
   const liveSession = liveRunId ? runFor(liveRunId) : sessionFor(session.sessionId);
   const currentSearch = sessionRoute.useSearch();
-  const linkedMessage = currentSearch.message;
   const [departure, setDeparture] = useState(() => readDelegationReturn(session.sessionId));
+  const [supersededMessage, setSupersededMessage] = useState(() =>
+    departure ? currentSearch.message : undefined,
+  );
+  const linkedMessage =
+    currentSearch.message === supersededMessage ? undefined : currentSearch.message;
+  if (supersededMessage !== undefined && currentSearch.message !== supersededMessage)
+    setSupersededMessage(undefined);
   const [placedReturn, setPlacedReturn] = useState<string>();
   const addressedReturn =
     currentSearch.delegationRun && currentSearch.delegationTask

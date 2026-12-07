@@ -84,13 +84,24 @@ export function PendingTray({
 }) {
   const t = useTranslations('Sessions');
   const trun = useTranslations('Run');
-  const { runFor, retainRun } = useServices();
+  const { runFor, retainRun, hasUnconfirmedRunCommands } = useServices();
   const tray = useTrayStore();
   // The session's own runs that may still wait. A run read as another session's is answered there.
   const key = runs
     .filter((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status))
     .map((run) => run.runId)
     .join(',');
+  const terminalRecoveryKey = hasUnconfirmedRunCommands
+    ? runs
+        .filter(
+          (run) =>
+            run.sessionId === sessionId &&
+            TERMINAL_RUN_STATUSES.has(run.status) &&
+            hasUnconfirmedRunCommands(run.runId),
+        )
+        .map((run) => run.runId)
+        .join(',')
+    : '';
   const stores = useMemo(
     () => (key ? key.split(',').map((runId) => [runId, runFor(runId)] as const) : []),
     [key, runFor],
@@ -102,10 +113,15 @@ export function PendingTray({
       void store.getState().open(runId);
       return release;
     });
+    for (const runId of terminalRecoveryKey ? terminalRecoveryKey.split(',') : []) {
+      const release = retainRun(runId);
+      releases.push(release);
+      void runFor(runId).getState().open(runId).finally(release);
+    }
     return () => {
       for (const release of releases) release();
     };
-  }, [stores, retainRun]);
+  }, [stores, retainRun, runFor, terminalRecoveryKey]);
   const subscribe = useCallback(
     (notify: () => void) => {
       const off = stores.map(([, store]) => store.subscribe(notify));
