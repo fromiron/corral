@@ -43,6 +43,7 @@ export interface WatchedPr {
   number: number;
   url: string;
   state: string;
+  baseRefName?: string;
   headRefOid: string;
   mergedAt?: string | null;
   statusCheckRollup?: {
@@ -101,7 +102,7 @@ export interface PullRequestWatcherDeps {
   dismissEntry(
     sessionId: string,
     entryId: string,
-    reason: 'newer_push' | 'watch_ended',
+    reason: 'newer_push' | 'base_changed' | 'watch_ended',
   ): Promise<boolean>;
   read(sessionId: string): Promise<void>;
   branch(sessionId: string): Promise<string | null>;
@@ -162,8 +163,9 @@ export class PullRequestWatcher {
     context: PullRequestWatchContext,
     prs: readonly WatchedPr[],
     source: 'screen' | 'server',
+    chosen?: WatchedPr | null,
   ): Promise<{ source: string; at: string } | undefined> {
-    return this.inTurn(sessionId, () => this.transition(sessionId, context, prs, source));
+    return this.inTurn(sessionId, () => this.transition(sessionId, context, prs, source, chosen));
   }
 
   leave(sessionId: string, branch: string | null): Promise<void> {
@@ -192,11 +194,12 @@ export class PullRequestWatcher {
     context: PullRequestWatchContext,
     prs: readonly WatchedPr[],
     source: 'screen' | 'server',
+    chosen?: WatchedPr | null,
   ): Promise<{ source: string; at: string } | undefined> {
     if ((await this.deps.branch(sessionId)) !== context.branch) return;
     const found = this.row(sessionId);
     const row = found && !found.ended_at ? found : null;
-    const open = prs.find((pr) => pr.state === 'OPEN');
+    const open = chosen === undefined ? (prs.find((pr) => pr.state === 'OPEN') ?? null) : chosen;
     if (!open) {
       const watched =
         found && sameCopy(found, context) ? prs.find((pr) => pr.number === found.number) : null;
@@ -244,8 +247,10 @@ export class PullRequestWatcher {
       this.start(sessionId, context, open);
       return;
     }
+    const base = open.baseRefName ?? row.base;
+    const current = base !== row.base ? await this.retarget(row, open, base) : row;
     const associatedHead =
-      open.headRefOid === context.head ? context.head : row.associated_head_sha;
+      open.headRefOid === context.head ? context.head : current.associated_head_sha;
     if (source === 'screen') {
       this.deps.db
         .prepare(
@@ -256,7 +261,31 @@ export class PullRequestWatcher {
         .run(open.url, associatedHead, remarksOf(open), remarksOf(open), reviewOf(open), sessionId);
       return;
     }
-    await this.evaluate(row, context, open);
+    await this.evaluate(current, context, open);
+  }
+
+  private async retarget(row: Row, pr: WatchedPr, base: string): Promise<Row> {
+    await this.dropPending(row, 'base_changed');
+    const baseline = evaluatePullRequestWatch(null, {
+      headSha: pr.headRefOid,
+      checks: watchedChecks(pr),
+      mergeable: pr.mergeable ?? 'UNKNOWN',
+    }).next;
+    const failed = JSON.stringify(baseline.failedChecks);
+    this.deps.db
+      .prepare(
+        `UPDATE pull_request_watches SET base=?, head_sha=?, failed_checks_json=?, conflicting=?
+         WHERE session_id=?`,
+      )
+      .run(base, baseline.headSha, failed, baseline.conflicting ? 1 : 0, row.session_id);
+    return {
+      ...row,
+      base,
+      head_sha: baseline.headSha,
+      failed_checks_json: failed,
+      conflicting: baseline.conflicting ? 1 : 0,
+      pending_entry: null,
+    };
   }
 
   onRunEnded(sessionId: string): Promise<void> {
@@ -289,6 +318,11 @@ export class PullRequestWatcher {
         runId: null,
         detail: `#${row.number} ${row.needs}`,
       }));
+  }
+
+  watched(sessionId: string): { branch: string; number: number } | null {
+    const row = this.row(sessionId);
+    return row && !row.ended_at ? { branch: row.branch, number: row.number } : null;
   }
 
   wakeLog(sessionId: string, number: number): PullRequestWakeEvent[] {
@@ -346,7 +380,7 @@ export class PullRequestWatcher {
         context.branch,
         pr.number,
         pr.url,
-        context.base,
+        pr.baseRefName ?? context.base,
         baseline.headSha,
         JSON.stringify(baseline.failedChecks),
         baseline.conflicting ? 1 : 0,
@@ -399,13 +433,17 @@ export class PullRequestWatcher {
       .run(this.deps.now(), row.session_id);
   }
 
-  private async dropPending(row: Row, reason: EndReason) {
+  private async dropPending(row: Row, reason: EndReason | 'base_changed') {
     if (!row.pending_entry) return;
     const session = await this.deps.getSession(row.session_id);
     const entry = session?.entries.find((item) => item.entryId === row.pending_entry);
     if (
       entry?.state === 'queued' &&
-      (await this.deps.dismissEntry(row.session_id, entry.entryId, 'watch_ended'))
+      (await this.deps.dismissEntry(
+        row.session_id,
+        entry.entryId,
+        reason === 'base_changed' ? reason : 'watch_ended',
+      ))
     ) {
       this.record(row, row.number, {
         outcome: 'discarded',
@@ -468,7 +506,7 @@ export class PullRequestWatcher {
           text: pullRequestWakeText({
             number: pr.number,
             url: pr.url,
-            base: row.base,
+            base: pr.baseRefName ?? row.base,
             headSha: pr.headRefOid,
             changes: report.changes,
           }),
@@ -513,11 +551,12 @@ export class PullRequestWatcher {
           evaluatePullRequestWatch(watchState(current), observation).changes.length > 0);
       this.deps.db
         .prepare(
-          `UPDATE pull_request_watches SET url=?, associated_head_sha=?, head_sha=?, failed_checks_json=?, conflicting=?,
+          `UPDATE pull_request_watches SET url=?, base=?, associated_head_sha=?, head_sha=?, failed_checks_json=?, conflicting=?,
            wakes=?, review=?, remarks_now=?, pending_entry=?, needs=? WHERE session_id=?`,
         )
         .run(
           pr.url,
+          pr.baseRefName ?? row.base,
           pr.headRefOid === context.head ? context.head : current.associated_head_sha,
           report.next.headSha,
           JSON.stringify(report.next.failedChecks),

@@ -60,7 +60,6 @@ export function PreviewLeases({
       <div className="flex flex-wrap items-center gap-2 text-caption">
         <p role="status">{t('readFailed')}</p>
         <Button
-          size="compact"
           variant="tertiary"
           onClick={sharedList?.retry ?? (() => setAttempt((value) => value + 1))}
         >

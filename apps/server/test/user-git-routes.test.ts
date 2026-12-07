@@ -161,6 +161,8 @@ async function watchedMergeFixture() {
         baseRefName: 'main',
         updatedAt: clock.nowIso(),
         mergedAt: state === 'MERGED' ? clock.nowIso() : null,
+        headRepositoryOwner: { login: 'acme' },
+        headRepository: { name: 'widgets' },
       },
     ]),
   });
@@ -462,6 +464,8 @@ it('uses watched copy and head identity and actual merge time for PR settle evid
     baseRefName: 'main',
     url: `https://github.com/acme/widgets/pull/${number}`,
     updatedAt: clock.nowIso(),
+    headRepositoryOwner: { login: 'acme' },
+    headRepository: { name: 'widgets' },
   });
   const readPr = () => s.workspaces.pullRequest(copy.sessionId, true);
   const triage = async () => (await s.repository.getSession(copy.sessionId))?.triage;

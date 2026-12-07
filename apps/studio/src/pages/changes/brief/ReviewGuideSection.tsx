@@ -17,10 +17,10 @@ import {
   focusRing,
   fontWeights,
   Meter,
-  Provenance,
   shortTree,
   useProvenanceLabels,
 } from '@corral/react/components';
+import { Bot } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { lazy, type RefObject, Suspense, useId, useRef, useState } from 'react';
 import { createTranslator, useFormatter, useLocale, useTranslations } from 'use-intl';
@@ -227,9 +227,16 @@ export function ReviewGuideSection({
         </Banner>
       ) : null}
       {guide ? (
-        <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-dashed border-muted-foreground/60 p-3">
+        <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-dashed border-muted-foreground/80 p-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <Provenance provenance={guide.provenance} />
+            <span
+              data-provenance={guide.provenance.kind}
+              className="inline-flex items-center gap-1.5 text-caption text-foreground"
+            >
+              <Bot aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              {labels.agentSummary}
+              <span className="sr-only">{`. ${labels.agentDetail}`}</span>
+            </span>
             <time
               dateTime={guide.provenance.recordedAt}
               className="text-caption text-muted-foreground"
@@ -276,7 +283,7 @@ export function ReviewGuideSection({
                         size="compact"
                         className={cn(
                           pathText,
-                          '-mx-2 h-auto max-w-full justify-start whitespace-normal px-2 py-1 text-left',
+                          '-mx-2 h-auto max-w-full justify-start whitespace-normal px-2 py-1 text-left underline',
                         )}
                         onClick={() => open(filePath, startLine, endLine)}
                       >

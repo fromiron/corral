@@ -59,6 +59,7 @@ import type {
   PullRequestDraftRequest,
   PullRequestImagesConfig,
   PullRequestImagesInspection,
+  PullRequestPushCheck,
   PullRequestSummary,
   PullRequestView,
   QueuedMeetingMessage,
@@ -3053,6 +3054,13 @@ export class WorkspacesApi {
     request: OpenPullRequest,
   ): Promise<{ pr: PullRequestSummary }> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/pull-request`, 'POST', request);
+  }
+  checkPullRequestPush(sessionId: string, request: PullRequestPushCheck): Promise<{ ok: true }> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/pull-request/push-check`,
+      'POST',
+      request,
+    );
   }
   /** Removes the copy; with `generation`, only that copy, never one made again since. */
   removeWorktree(sessionId: string, generation?: number): Promise<null> {

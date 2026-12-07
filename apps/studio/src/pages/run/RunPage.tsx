@@ -709,11 +709,7 @@ function RunWorkspace({
       {projection && !TERMINAL_RUN_STATUSES.has(projection.status) && streamError ? (
         <div role="status" className="flex flex-wrap items-center gap-2 px-4 py-1 text-caption">
           <p>{recovery('reconnectHint')}</p>
-          <Button
-            size="compact"
-            variant="tertiary"
-            onClick={() => void session.getState().open(runId)}
-          >
+          <Button variant="tertiary" onClick={() => void session.getState().open(runId)}>
             {recovery('reconnect')}
           </Button>
         </div>

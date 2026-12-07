@@ -14,7 +14,7 @@ import { type Db, MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type GhResult, type GhRunner, ghRunner } from '../src/pull-requests/gh.ts';
 import { PullRequestImages } from '../src/pull-requests/images.ts';
-import { PullRequestService } from '../src/pull-requests/service.ts';
+import { type PullRequestDeps, PullRequestService } from '../src/pull-requests/service.ts';
 
 const close: (() => void)[] = [];
 afterEach(() => {
@@ -237,7 +237,7 @@ it.each([false, true])(
     }
   },
 );
-async function sessionFixture() {
+async function sessionFixture(extra: (root: string) => Partial<PullRequestDeps> = () => ({})) {
   const root = mkdtempSync(join(tmpdir(), 'pr-image-service'));
   close.push(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args: string[]) =>
@@ -256,7 +256,8 @@ async function sessionFixture() {
   git('add', '.');
   git('commit', '-qm', 'feature');
   const head = git('rev-parse', 'HEAD^{tree}'),
-    commit = git('rev-parse', 'HEAD');
+    commit = git('rev-parse', 'HEAD'),
+    forked = git('rev-parse', 'main');
   const observed = (tree: string) =>
     ({
       kind: 'observed',
@@ -302,7 +303,18 @@ async function sessionFixture() {
         code: 0,
         stdout: JSON.stringify(
           state.already
-            ? [{ state: 'OPEN', number: 9, url: 'https://github.com/acme/widgets/pull/9' }]
+            ? [
+                {
+                  state: 'OPEN',
+                  number: 9,
+                  url: 'https://github.com/acme/widgets/pull/9',
+                  baseRefName: 'main',
+                  headRefName: 'topic',
+                  headRefOid: commit,
+                  headRepositoryOwner: { login: 'acme' },
+                  headRepository: { name: 'widgets' },
+                },
+              ]
             : [],
         ),
       };
@@ -311,7 +323,8 @@ async function sessionFixture() {
       return { code: state.createCode, stdout: 'https://github.com/acme/widgets/pull/8' };
     }
     if (args.at(-1) === '.sha') return { code: 0, stdout: commit };
-    if (args.at(-1) === '.merge_base_commit.commit.tree.sha') return { code: 0, stdout: base };
+    if (args.at(-1)?.startsWith('.merge_base_commit'))
+      return { code: 0, stdout: `${forked} ${base}` };
     return g.gh(args, input);
   };
   const start = () => {
@@ -337,6 +350,7 @@ async function sessionFixture() {
         state.reads++;
         return Buffer.alloc(state.size);
       },
+      ...extra(root),
     });
     return { service, images, db };
   };
@@ -347,6 +361,9 @@ async function sessionFixture() {
   const d = await draft();
   const request = {
     head: d.head,
+    base: d.base,
+    repository: d.repository,
+    mergeBase: d.mergeBase,
     title: d.title,
     body: d.body,
     operationId: 'open',
@@ -357,7 +374,7 @@ async function sessionFixture() {
       ),
     },
   };
-  return { ...g, ...f, start, githubState: g.state, state, draft, proof, pair, request };
+  return { ...g, ...f, root, git, start, githubState: g.state, state, draft, proof, pair, request };
 }
 it.each(['visibility', 'capture', 'ids', 'destination', 'disabled'] as const)(
   'requires renewed consent after %s drift',
@@ -380,6 +397,44 @@ it.each(['visibility', 'capture', 'ids', 'destination', 'disabled'] as const)(
     expect(f.writes).toHaveLength(0);
   },
 );
+it('binds consent to the base: a consent given for main is not one for the parent branch', async () => {
+  const parent = mkdtempSync(join(tmpdir(), 'pr-image-parent'));
+  close.push(() => rmSync(parent, { recursive: true, force: true }));
+  const copy = join(parent, 'copy');
+  const f = await sessionFixture((root) => ({
+    copyOf: (id) => ({ worktree: id === 'p' ? copy : root, root, copyGeneration: 1 }),
+    ancestorsOf: async (id) =>
+      id === 's' ? [{ sessionId: 'p', title: 'Parent', decision: null }] : [],
+  }));
+  f.git('worktree', 'add', '-q', '-b', 'stack/parent', copy, 'main');
+  f.git('update-ref', 'refs/remotes/origin/stack/parent', 'main');
+  const signal = new AbortController().signal;
+  const intoParent = await f.service.draft('s', {
+    signal,
+    operationId: 'parent',
+    base: 'stack/parent',
+  });
+  expect(intoParent.proofImages?.consentFingerprint).toBeTruthy();
+  expect(intoParent.proofImages?.consentFingerprint).not.toBe(
+    f.request.proofImages.consentFingerprint,
+  );
+  expect(
+    await f.service.open('s', { ...f.request, operationId: 'stale', base: 'stack/parent' }),
+  ).toMatchObject({ code: 'REVISION_CONFLICT', reason: 'consent_changed' });
+  expect(f.writes).toHaveLength(0);
+  expect(
+    await f.service.open('s', {
+      ...f.request,
+      operationId: 'fresh',
+      base: 'stack/parent',
+      proofImages: {
+        consentFingerprint: intoParent.proofImages!.consentFingerprint!,
+        pairCaptureIds: f.request.proofImages.pairCaptureIds,
+      },
+    }),
+  ).toMatchObject({ ok: true });
+  expect(f.writes.length).toBeGreaterThan(0);
+});
 it.each(['removed', '```md\n## Proof Brief\n```', '~~~\n## Proof Brief\n~~~'])(
   'preserves edited body %s',
   async (body) => {
@@ -389,12 +444,35 @@ it.each(['removed', '```md\n## Proof Brief\n```', '~~~\n## Proof Brief\n~~~'])(
     expect(f.writes).toHaveLength(0);
   },
 );
-it('returns an already open PR before stale head or upload checks', async () => {
+it('returns an already open PR of the same head before upload checks, and no PR of another head', async () => {
   const f = await sessionFixture();
   f.state.already = true;
-  f.request.head.commit = sha('unrelated');
+  expect(
+    await f.service.open('s', {
+      ...f.request,
+      operationId: 'other_head',
+      head: { ...f.request.head, commit: sha('unrelated') },
+    }),
+  ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'branch_moved' });
   expect(await f.service.open('s', f.request)).toMatchObject({ ok: true, pr: { number: 9 } });
   expect(f.writes).toHaveLength(0);
+});
+it('binds consent to the PR repository and head commit, not only to the trees', async () => {
+  const f = await sessionFixture();
+  f.git('remote', 'set-url', 'origin', 'git@github.com:acme/gadgets.git');
+  expect(await f.service.open('s', f.request)).toMatchObject({
+    code: 'REVISION_CONFLICT',
+    reason: 'repository_changed',
+  });
+  expect(
+    await f.service.open('s', { ...f.request, operationId: 'moved', repository: 'acme/gadgets' }),
+  ).toMatchObject({ code: 'REVISION_CONFLICT', reason: 'consent_changed' });
+  expect(f.writes).toHaveLength(0);
+  f.git('remote', 'set-url', 'origin', 'git@github.com:acme/widgets.git');
+  f.git('commit', '--amend', '-qm', 'same tree, new commit');
+  const again = await f.draft();
+  expect(again.proofImages?.eligiblePairs).toHaveLength(1);
+  expect(again.proofImages?.consentFingerprint).not.toBe(f.request.proofImages.consentFingerprint);
 });
 it.each(['individual', 'total', 'body'])('enforces %s limit before publishing', async (limit) => {
   const f = await sessionFixture();

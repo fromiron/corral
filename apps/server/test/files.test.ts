@@ -1749,7 +1749,15 @@ describe('review, applying and reverting', () => {
 
     // Decisions go stale when the copy changes; unreviewed writes show in the inbox.
     await call('write_file', { path: 'd.txt', text: 'dee\n' });
+    expect(await review.latestDecision('session_1')).toEqual({
+      decision: 'approved',
+      stale: false,
+    });
     expect((await review.decisions('session_1'))[0]?.stale).toBe(true);
+    expect(await review.latestDecision('session_1')).toEqual({
+      decision: 'approved',
+      stale: true,
+    });
     const inbox = review.inbox(
       [{ sessionId: 'session_1', title: 't', entries: [{ state: 'queued', text: 'next' }] }],
       [{ runId: 'run_1', status: 'awaiting_user', sessionId: 'session_1' }],

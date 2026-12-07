@@ -154,12 +154,17 @@ function evidenceStatus(provenance: ProofProvenance, tree: string) {
       return 'Comparison unavailable: ' + provenance.reason;
   }
 }
-export function proofSection(brief: Proof, baseTree: string | null, headTree: string) {
+export function proofSection(
+  brief: Proof,
+  { base, baseTree, headTree }: { base: string; baseTree: string | null; headTree: string },
+) {
   const lines = ['## Proof Brief', ''];
+  const short = (tree: string | null) => tree?.slice(0, 8) || 'unverified';
   if (brief.baseTree !== baseTree || brief.headTree !== headTree)
-    return [...lines, 'Stale — Proof Brief trees do not match the verified PR comparison.'].join(
-      '\n',
-    );
+    return [
+      ...lines,
+      `Stale — the Session Brief compares ${short(brief.baseTree)} → ${short(brief.headTree)}; this PR compares ${base} ${short(baseTree)} → ${short(headTree)}.`,
+    ].join('\n');
   lines.push(`Base ${baseTree} · Head ${headTree}`, '');
   const { criteriaMatrix, checksCompare, visualCompare } = brief;
   const count = (key: 'reviewFindings' | 'counterFindings') =>

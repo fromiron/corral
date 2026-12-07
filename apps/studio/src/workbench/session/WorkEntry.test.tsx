@@ -61,6 +61,8 @@ const open: PullRequestView = {
     review: null,
     conflicting: false,
     headSha: PR_HEAD,
+    baseRefName: 'main',
+    headRefName: 'corral/fix-abc123',
   },
   ...seen,
 };
@@ -140,7 +142,7 @@ const pullRequestDraft = () =>
   vi.fn(async () => ({
     title: 'Fix the login check',
     body: '',
-    head: { branch: 'corral/fix-abc123', commit: 'a'.repeat(40) },
+    head: { branch: 'corral/fix-abc123', commit: PR_HEAD },
     base: 'main',
     source: 'commits',
   }));
@@ -172,6 +174,23 @@ it('opens the Changes tab and the same PR dialog from its popover', async () => 
   expect(document.querySelector<HTMLInputElement>('input[name="pull-request-title"]')?.value).toBe(
     'Fix the login check',
   );
+});
+
+it('offers the same base choices as the Changes tab in the dialog it opens', async () => {
+  const f = await render(
+    {
+      ...unopened,
+      baseOptions: [
+        { branch: 'main', parent: null },
+        { branch: 'corral/parent', parent: { sessionId: 'parent', title: 'Rework sign-in' } },
+      ],
+    } as PullRequestView,
+    { pullRequestDraft: pullRequestDraft() },
+  );
+  await f.reveal();
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  expect(document.querySelector('#pull-request-base')).not.toBeNull();
 });
 
 it('reads the branch’s PR from GitHub once the PR is sent, so the watch starts', async () => {

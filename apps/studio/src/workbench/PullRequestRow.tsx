@@ -21,8 +21,8 @@ import {
   pushBranch,
   usePullRequestDialog,
 } from './PullRequestDialog.tsx';
+import { LineageRail, READ_TIME } from './PullRequestLineage.tsx';
 
-const READ_TIME = { dateStyle: 'short', timeStyle: 'short' } as const;
 const TODAY_TIME = { timeStyle: 'short' } as const;
 
 export function PullRequestFacts({ summary }: { summary: PullRequestSummary }) {
@@ -193,29 +193,31 @@ export function PullRequestRow({
       data-pull-request-row=""
       className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-caption text-muted-foreground"
     >
-      {view.kind === 'gh_missing' ? t('ghMissing') : null}
-      {view.kind === 'gh_signed_out' ? t('ghSignedOut', { command: 'gh auth login' }) : null}
-      {view.kind === 'read_failed' ? (
-        <>
-          <span>{t('readFailed')}</span>
-          <Button variant="ghost" onClick={onChanged}>
-            {t('retry')}
-          </Button>
-        </>
-      ) : null}
-      {summary ? (
-        <>
-          <span className="inline-flex items-center gap-1.5 text-foreground">
-            <GitPullRequest size={14} aria-hidden className="shrink-0" />
-            {t('number', { number: summary.number })}
-          </span>
-          <PullRequestFacts summary={summary} />
-        </>
-      ) : null}
-      {view.kind === 'open' ? <PullRequestHeadMark view={view} /> : null}
+      <span className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-3 gap-y-1">
+        {view.kind === 'gh_missing' ? t('ghMissing') : null}
+        {view.kind === 'gh_signed_out' ? t('ghSignedOut', { command: 'gh auth login' }) : null}
+        {view.kind === 'read_failed' ? (
+          <>
+            <span>{t('readFailed')}</span>
+            <Button variant="ghost" onClick={onChanged}>
+              {t('retry')}
+            </Button>
+          </>
+        ) : null}
+        {summary ? (
+          <>
+            <span className="inline-flex items-center gap-1.5 text-foreground">
+              <GitPullRequest size={14} aria-hidden className="shrink-0" />
+              {t('number', { number: summary.number })}
+            </span>
+            <PullRequestFacts summary={summary} />
+          </>
+        ) : null}
+        {view.kind === 'open' ? <PullRequestHeadMark view={view} /> : null}
+      </span>
       <span
         data-pull-request-actions=""
-        className="ml-auto inline-flex items-center gap-3 empty:hidden"
+        className="ml-auto inline-flex shrink-0 items-center gap-3 empty:hidden"
       >
         {view.kind === 'open' && view.push ? (
           <Button variant="tertiary" disabled={pushing} onClick={() => void push()}>
@@ -231,7 +233,11 @@ export function PullRequestRow({
           <Button
             variant="tertiary"
             onClick={() =>
-              dialog.begin(view.action as Opening, { branch: view.branch, base: view.base })
+              dialog.begin(
+                view.action as Opening,
+                { branch: view.branch, base: view.base },
+                view.baseOptions,
+              )
             }
           >
             {t(view.action === 'push_and_open' ? 'pushAndOpen' : 'open')}
@@ -250,6 +256,9 @@ export function PullRequestRow({
           </a>
         ) : null}
       </span>
+      {(view.kind === 'open' || view.kind === 'none') && view.lineage ? (
+        <LineageRail lineage={view.lineage} />
+      ) : null}
       {dialog.element}
     </div>
   );

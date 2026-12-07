@@ -7768,6 +7768,17 @@ export class WorkspaceService implements FileTools {
     }
   }
 
+  async observedTree(sessionId: string): Promise<string | null> {
+    const row = this.worktree(sessionId);
+    if (!row) return null;
+    return gitText(row.worktree_path, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `refs/corral/${sessionId}/latest`,
+    ]).catch(() => null);
+  }
+
   /** The working copy's tree now, pinned as the session's latest. */
   async latestTree(sessionId: string): Promise<string | null> {
     const row = this.worktree(sessionId);

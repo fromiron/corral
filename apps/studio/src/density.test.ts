@@ -42,6 +42,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/PullRequestRow.tsx',
     'apps/studio/src/workbench/PullRequestDialog.tsx',
     'apps/studio/src/workbench/PullRequestCaptures.tsx',
+    'apps/studio/src/workbench/PullRequestLineage.tsx',
   ],
   files: [
     'apps/studio/src/workbench/FilePanel.tsx',

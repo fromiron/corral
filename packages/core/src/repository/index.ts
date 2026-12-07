@@ -84,6 +84,7 @@ export type SessionEntryDismissalReason =
   | 'edited'
   | 'another_run_ended'
   | 'newer_push'
+  | 'base_changed'
   | 'watch_ended';
 export interface SessionEntryDismissal {
   by: 'person' | 'corral';
@@ -94,6 +95,7 @@ const DISMISSALS: Record<SessionEntryDismissalReason, SessionEntryDismissal['by'
   edited: 'person',
   another_run_ended: 'corral',
   newer_push: 'corral',
+  base_changed: 'corral',
   watch_ended: 'corral',
 };
 export const validDismissal = (value: unknown): value is SessionEntryDismissal => {

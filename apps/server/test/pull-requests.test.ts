@@ -50,6 +50,8 @@ function fixture(
     wakeLog?: PullRequestDeps['wakeLog'];
     parentOf?: PullRequestDeps['parentOf'];
     left?: PullRequestDeps['left'];
+    ancestorsOf?: PullRequestDeps['ancestorsOf'];
+    watched?: PullRequestDeps['watched'];
   } = {},
 ) {
   const root = temp();
@@ -70,11 +72,15 @@ function fixture(
     return git(copy, 'rev-parse', 'HEAD');
   };
   const calls: Call[] = [];
+  const copies = new Map<string, string>([[options.sessionId ?? 's1', copy]]);
   let prs: Record<string, unknown>[] = [];
   let gh: (args: string[]) => GhResult | Promise<GhResult> = (args) => {
     if (args[0] === 'pr' && args[1] === 'list') {
       const state = args[args.indexOf('--state') + 1];
-      const listed = state === 'open' ? prs.filter((pr) => pr.state === 'OPEN') : prs;
+      const head = args.includes('--head') ? args[args.indexOf('--head') + 1] : null;
+      const listed = (state === 'open' ? prs.filter((pr) => pr.state === 'OPEN') : prs).filter(
+        (pr) => head === null || pr.headRefName === undefined || pr.headRefName === head,
+      );
       return { code: 0, stdout: JSON.stringify(listed) };
     }
     if (args[0] === 'pr' && args[1] === 'create') {
@@ -90,6 +96,9 @@ function fixture(
         statusCheckRollup: [],
         reviewDecision: '',
         mergeable: 'MERGEABLE',
+        headRefName: args[args.indexOf('--head') + 1],
+        headRepositoryOwner: { login: 'acme' },
+        headRepository: { name: 'widgets' },
       };
       prs = [...prs, pr];
       return { code: 0, stdout: `${pr.url}\n` };
@@ -106,15 +115,17 @@ function fixture(
     ) => null as { title: string; body: string } | null,
   );
   const deps: PullRequestDeps = {
-    copyOf: (sessionId) =>
-      sessionId === (options.sessionId ?? 's1')
-        ? { worktree: copy, root, copyGeneration: 1 }
-        : null,
+    copyOf: (sessionId) => {
+      const worktree = copies.get(sessionId);
+      return worktree ? { worktree, root, copyGeneration: 1 } : null;
+    },
+    ...(options.ancestorsOf ? { ancestorsOf: options.ancestorsOf } : {}),
     ...(options.observe ? { observe: options.observe } : {}),
     ...(options.evidence ? { evidence: options.evidence } : {}),
     ...(options.wakeLog ? { wakeLog: options.wakeLog } : {}),
     ...(options.parentOf ? { parentOf: options.parentOf } : {}),
     ...(options.left ? { left: options.left } : {}),
+    ...(options.watched ? { watched: options.watched } : {}),
     now: () => OBSERVED_AT,
     gh: async (args) => {
       const bodyFile = args.includes('--body-file') ? args[args.indexOf('--body-file') + 1] : null;
@@ -128,6 +139,7 @@ function fixture(
   return {
     root,
     copy,
+    copies,
     commit,
     calls,
     get service() {
@@ -148,6 +160,64 @@ function fixture(
 }
 
 const BRANCH = 'corral/login-fix-abc123';
+const PARENT = 'corral/parent-def456';
+
+/** An open PR as the repository-wide list names it: same repository unless a fork owner is given. */
+const stacked = (number: number, base: string, head: string, owner = 'acme', name = 'widgets') => ({
+  ...pr('OPEN', number, { baseRefName: base, headRefOid: `${number}`.padStart(40, 'a') }),
+  headRefName: head,
+  headRepositoryOwner: { login: owner },
+  headRepository: { name },
+});
+const listing =
+  (all: readonly Record<string, unknown>[]) =>
+  (args: string[]): GhResult => {
+    if (args[1] !== 'list') return { code: 1, stdout: '' };
+    const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+    const head = flag('--head');
+    const base = flag('--base');
+    const found = all.filter(
+      (item) =>
+        (!head || item.headRefName === head) &&
+        (!base || item.baseRefName === base) &&
+        (flag('--state') !== 'open' || item.state === 'OPEN'),
+    );
+    return { code: 0, stdout: JSON.stringify(found.slice(0, Number(flag('--limit')))) };
+  };
+const stackList = (calls: Call[]) =>
+  calls.filter((call) => call.args[1] === 'list' && !call.args.includes('--head'));
+
+/** A sub-session whose parent copy is on PARENT, two parent commits ahead of main. */
+function subSession(
+  options: { published?: boolean; decision?: boolean; observe?: PullRequestDeps['observe'] } = {},
+) {
+  const fork = { parentSessionId: 'p1', parentTitle: 'Login rework', forkCommit: '', baseTree: '' };
+  const f = fixture({
+    ...(options.observe ? { observe: options.observe } : {}),
+    parentOf: async (id) => (id === 's1' ? fork : null),
+    ancestorsOf: async (id) =>
+      id === 's1'
+        ? [
+            {
+              sessionId: 'p1',
+              title: 'Login rework',
+              decision: options.decision ? { decision: 'approved', stale: false } : null,
+            },
+          ]
+        : [],
+  });
+  f.commit('p1.txt', 'Parent one');
+  fork.forkCommit = f.commit('p2.txt', 'Parent two');
+  fork.baseTree = git(f.copy, 'rev-parse', 'HEAD^{tree}');
+  git(f.root, 'branch', PARENT, fork.forkCommit);
+  if (options.published !== false)
+    git(f.root, 'update-ref', `refs/remotes/origin/${PARENT}`, fork.forkCommit);
+  const parentCopy = join(temp(), 'parent');
+  git(f.root, 'worktree', 'add', '-q', parentCopy, PARENT);
+  f.copies.set('p1', parentCopy);
+  const own = f.commit('own.txt', 'Sub-session own');
+  return { f, fork, own };
+}
 
 const pr = (state: 'OPEN' | 'MERGED' | 'CLOSED', number: number, extra = {}) => ({
   number,
@@ -161,6 +231,22 @@ const pr = (state: 'OPEN' | 'MERGED' | 'CLOSED', number: number, extra = {}) => 
   statusCheckRollup: [],
   reviewDecision: '',
   mergeable: 'UNKNOWN',
+  headRepositoryOwner: { login: 'acme' },
+  headRepository: { name: 'widgets' },
+  ...extra,
+});
+
+const opening = (
+  f: ReturnType<typeof fixture>,
+  commit: string,
+  extra: { operationId: string; title?: string; body?: string },
+) => ({
+  title: 't',
+  body: '',
+  head: { branch: BRANCH, commit },
+  base: 'main',
+  repository: 'acme/widgets',
+  mergeBase: git(f.root, 'rev-parse', 'refs/remotes/origin/main'),
   ...extra,
 });
 
@@ -319,14 +405,9 @@ describe('the PR row', () => {
         expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_signed_out', branch: BRANCH });
         return;
       }
-      expect(
-        await f.service.open('s1', {
-          operationId: 'open',
-          head: { branch: git(f.copy, 'branch', '--show-current'), commit },
-          title: 'Title',
-          body: '',
-        }),
-      ).toMatchObject({ ok: false, code: 'CAPABILITY_DENIED', reason: 'gh_signed_out' });
+      expect(await f.service.open('s1', opening(f, commit, { operationId: 'open' }))).toMatchObject(
+        { ok: false, code: 'CAPABILITY_DENIED', reason: 'gh_signed_out' },
+      );
     },
   );
 
@@ -451,6 +532,399 @@ describe('the PR row', () => {
   });
 });
 
+describe('the lineage rail', () => {
+  const read = async (f: ReturnType<typeof fixture>) => {
+    const view = await f.service.view('s1', true);
+    return 'lineage' in view ? view.lineage : undefined;
+  };
+
+  it('places a PR in a complete linear stack, linked to the PR it sits on', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    f.setPrs([
+      stacked(41, 'main', 'corral/a'),
+      stacked(42, 'corral/a', BRANCH),
+      stacked(43, BRANCH, 'corral/c'),
+    ]);
+    const lineage = await read(f);
+    expect(lineage?.stack).toMatchObject({
+      status: 'linear',
+      root: 'main',
+      openBelow: false,
+      openAbove: false,
+      position: 2,
+      total: 3,
+      observedAt: OBSERVED_AT,
+    });
+    const layers = lineage?.stack.layers ?? [];
+    expect(layers.map((layer) => [layer.pr?.number, layer.current])).toEqual([
+      [41, false],
+      [42, true],
+      [43, false],
+    ]);
+    expect(layers[layers.findIndex((layer) => layer.current) - 1]?.pr?.number).toBe(41);
+    expect(stackList(f.calls)[0]?.args).toEqual(
+      expect.arrayContaining(['--repo', 'acme/widgets', '--state', 'open', '--limit', '100']),
+    );
+  });
+
+  it('counts only the PRs of the stack: the top of main ← #41 ← #42 is 2/2', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    f.setPrs([stacked(41, 'main', 'corral/a'), stacked(42, 'corral/a', BRANCH)]);
+    expect((await read(f))?.stack).toMatchObject({ status: 'linear', position: 2, total: 2 });
+  });
+
+  it.each([
+    [
+      'a second PR stacked on the branch below',
+      [
+        stacked(41, 'main', 'corral/a'),
+        stacked(42, 'corral/a', BRANCH),
+        stacked(50, 'corral/a', 'corral/z'),
+      ],
+      { status: 'forked', openBelow: false, openAbove: false },
+    ],
+    [
+      'two PRs stacked on this one',
+      [
+        stacked(42, 'main', BRANCH),
+        stacked(43, BRANCH, 'corral/c'),
+        stacked(44, BRANCH, 'corral/d'),
+      ],
+      { status: 'forked', openBelow: false, openAbove: true },
+    ],
+    [
+      'a cycle',
+      [stacked(42, 'corral/x', BRANCH), stacked(60, BRANCH, 'corral/x')],
+      { status: 'cycle', openBelow: true, openAbove: true },
+    ],
+    [
+      'a base branch with no open PR',
+      [stacked(42, 'corral/a', BRANCH)],
+      { status: 'broken', root: 'corral/a', openBelow: true },
+    ],
+    [
+      'the only link coming from a fork',
+      [stacked(41, 'main', 'corral/a', 'someone', 'widgets'), stacked(42, 'corral/a', BRANCH)],
+      { status: 'broken', root: 'corral/a', openBelow: true },
+    ],
+    [
+      'the only link coming from another repository of the same owner',
+      [stacked(41, 'main', 'corral/a', 'acme', 'gadgets'), stacked(42, 'corral/a', BRANCH)],
+      { status: 'broken', root: 'corral/a', openBelow: true },
+    ],
+  ])('never claims a position for %s', async (_, prs, expected) => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    f.setPrs(prs);
+    expect((await read(f))?.stack).toMatchObject({ ...expected, position: null, total: null });
+  });
+
+  it('says the list was cut short instead of placing a PR in a stack it could not read whole', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    const others = Array.from({ length: 98 }, (_, i) => stacked(100 + i, 'main', `corral/o${i}`));
+    f.setPrs([stacked(41, 'main', 'corral/a'), stacked(42, 'corral/a', BRANCH), ...others]);
+    expect((await read(f))?.stack).toMatchObject({
+      status: 'truncated',
+      openAbove: true,
+      position: null,
+      total: null,
+    });
+  });
+
+  it('says the list was cut short even for a PR that looks alone on it', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    const others = Array.from({ length: 99 }, (_, i) => stacked(100 + i, 'main', `corral/o${i}`));
+    f.setPrs([stacked(42, 'main', BRANCH), ...others]);
+    expect((await read(f))?.stack).toMatchObject({
+      status: 'truncated',
+      root: 'main',
+      openAbove: true,
+      layers: [{ branch: BRANCH, pr: { number: 42 }, current: true }],
+      position: null,
+    });
+  });
+
+  it('says the list was cut short when this branch’s PR fell outside it', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    const others = Array.from({ length: 100 }, (_, i) => stacked(100 + i, 'main', `corral/o${i}`));
+    f.setGh(listing([...others, stacked(21, 'main', BRANCH)]));
+    expect((await read(f))?.stack).toMatchObject({
+      status: 'truncated',
+      root: 'main',
+      openAbove: true,
+      layers: [{ branch: BRANCH, pr: { number: 21 }, current: true }],
+      position: null,
+    });
+  });
+
+  it('picks no number and no base for this branch when two open PRs share it as head', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    f.setPrs([
+      stacked(41, 'main', 'corral/a'),
+      stacked(42, 'main', BRANCH),
+      stacked(43, 'corral/a', BRANCH),
+    ]);
+    expect((await read(f))?.stack).toMatchObject({
+      status: 'forked',
+      root: null,
+      openBelow: true,
+      layers: [{ branch: BRANCH, pr: null, current: true, commits: null }],
+      position: null,
+    });
+  });
+
+  it('has no rail for a PR into the default branch with nothing stacked on it', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    f.setPrs([stacked(42, 'main', BRANCH), stacked(43, 'main', 'corral/other')]);
+    expect(await read(f)).toBeUndefined();
+  });
+
+  it('drops the rail when the repository list cannot be read', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    f.setPrs([stacked(41, 'main', 'corral/a'), stacked(42, 'corral/a', BRANCH)]);
+    expect(await read(f)).toBeDefined();
+    f.setGh((args) =>
+      args.includes('--head')
+        ? { code: 0, stdout: JSON.stringify([stacked(42, 'corral/a', BRANCH)]) }
+        : { code: 1, stdout: '', stderr: 'HTTP 502' },
+    );
+    expect(await read(f)).toBeUndefined();
+  });
+
+  it('puts an unopened sub-session above its parent’s PR, with the parent session and its decision', async () => {
+    const { f } = subSession({ decision: true });
+    f.setPrs([stacked(41, 'main', PARENT)]);
+    const lineage = await read(f);
+    expect(lineage?.parent).toEqual({ sessionId: 'p1', title: 'Login rework', branch: PARENT });
+    expect(lineage?.stack).toMatchObject({
+      status: 'linear',
+      root: 'main',
+      position: null,
+      total: null,
+    });
+    expect(lineage?.stack.layers).toEqual([
+      {
+        branch: PARENT,
+        pr: expect.objectContaining({ number: 41 }),
+        current: false,
+        commits: null,
+        session: {
+          sessionId: 'p1',
+          title: 'Login rework',
+          decision: { decision: 'approved', stale: false },
+        },
+      },
+      { branch: BRANCH, pr: null, current: true, commits: 1, session: null },
+    ]);
+  });
+
+  it('reads the repository list only on a screen read of GitHub, never on a passive, server or local read', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    f.setPrs([stacked(41, 'main', 'corral/a'), stacked(42, 'corral/a', BRANCH)]);
+    await f.service.view('s1', false, 'passive');
+    await f.service.view('s1', true, 'server');
+    await f.service.view('s1', false, 'screen');
+    expect(stackList(f.calls)).toHaveLength(0);
+    await f.service.view('s1', true, 'screen');
+    expect(stackList(f.calls)).toHaveLength(1);
+    expect(await f.service.view('s1', false, 'passive')).toMatchObject({
+      lineage: { stack: { position: 2 } },
+    });
+    expect(stackList(f.calls)).toHaveLength(1);
+  });
+});
+
+describe('the base of a sub-session PR', () => {
+  const signal = new AbortController().signal;
+
+  it('offers the published parent branch beside the default branch', async () => {
+    const { f } = subSession();
+    expect(await f.service.view('s1', true)).toMatchObject({
+      kind: 'none',
+      base: 'main',
+      baseOptions: [
+        { branch: 'main', parent: null },
+        { branch: PARENT, parent: { sessionId: 'p1', title: 'Login rework' } },
+      ],
+    });
+  });
+
+  it('offers no choice while the parent branch is not on the remote', async () => {
+    const { f } = subSession({ published: false });
+    expect(await f.service.view('s1', true)).not.toHaveProperty('baseOptions');
+    await expect(
+      f.service.draft('s1', { signal, operationId: 'op', base: PARENT }),
+    ).rejects.toThrow();
+  });
+
+  it('drafts against the parent branch: no inherited commits, only the sub-session’s own change', async () => {
+    const { f, fork, own } = subSession();
+    const intoMain = await f.service.draft('s1', { signal, operationId: 'op_main' });
+    expect(intoMain).toMatchObject({ base: 'main', inheritedFromParent: { commits: 2 } });
+    expect(intoMain.body).toContain('- Parent one');
+    const intoParent = await f.service.draft('s1', {
+      signal,
+      operationId: 'op_parent',
+      base: PARENT,
+    });
+    expect(intoParent).toMatchObject({
+      base: PARENT,
+      mergeBase: fork.forkCommit,
+      head: { branch: BRANCH, commit: own },
+      inheritedFromParent: { commits: 0, forkCommit: fork.forkCommit },
+    });
+    expect(intoParent.body).toBe('## Summary\n\n- Sub-session own\n\n## Testing\n\nNot run');
+    const input = f.drafter.mock.calls.at(-1)?.[0];
+    expect(input?.base).toBe(PARENT);
+    expect(input?.diff).toContain('own.txt');
+    expect(input?.diff).not.toContain('p1.txt');
+    expect(input?.diffStat).not.toContain('p2.txt');
+  });
+
+  it('opens the PR into the chosen parent branch', async () => {
+    const { f, own } = subSession();
+    const draft = await f.service.draft('s1', { signal, operationId: 'op', base: PARENT });
+    expect(
+      await f.service.open('s1', {
+        operationId: 'op_open',
+        title: 't',
+        body: '',
+        head: draft.head,
+        base: draft.base,
+        repository: draft.repository,
+        mergeBase: draft.mergeBase,
+      }),
+    ).toMatchObject({ ok: true, pr: { baseRefName: PARENT, headRefName: BRANCH } });
+    const create = f.calls.find((call) => call.args[1] === 'create');
+    expect(
+      create?.args.slice(create.args.indexOf('--base'), create.args.indexOf('--base') + 2),
+    ).toEqual(['--base', PARENT]);
+    expect(own).toBe(git(f.copy, 'rev-parse', 'HEAD'));
+  });
+
+  it('refuses a base that is not offered, and a base that moved since the draft', async () => {
+    const { f, fork } = subSession();
+    const draft = await f.service.draft('s1', { signal, operationId: 'op', base: PARENT });
+    const request = {
+      title: 't',
+      body: '',
+      head: draft.head,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    };
+    expect(
+      await f.service.open('s1', { ...request, operationId: 'op_a', base: 'corral/elsewhere' }),
+    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'base_unavailable' });
+    const rewritten = git(
+      f.root,
+      'commit-tree',
+      '-p',
+      'main',
+      '-m',
+      'rebased',
+      `${fork.forkCommit}^{tree}`,
+    );
+    git(f.root, 'update-ref', `refs/remotes/origin/${PARENT}`, rewritten);
+    expect(
+      await f.service.open('s1', {
+        ...request,
+        operationId: 'op_b',
+        base: PARENT,
+      }),
+    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'base_moved' });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
+  });
+
+  const retry = (f: ReturnType<typeof fixture>, own: string, operationId = 'op_retry') =>
+    f.service.open('s1', {
+      ...opening(f, own, { operationId }),
+      base: PARENT,
+      mergeBase: git(f.root, 'merge-base', `refs/remotes/origin/${PARENT}`, own),
+    });
+
+  it('never takes an open PR into another base as the outcome of a lost open', async () => {
+    const { f, own } = subSession();
+    f.setPrs([{ ...pr('OPEN', 9, { headRefOid: own }), headRefName: BRANCH }]);
+    expect(await retry(f, own)).toMatchObject({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+      reason: 'other_base',
+    });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
+    f.setPrs([{ ...pr('OPEN', 9, { headRefOid: own, baseRefName: PARENT }), headRefName: BRANCH }]);
+    expect(await retry(f, own)).toMatchObject({ ok: true, pr: { number: 9, baseRefName: PARENT } });
+  });
+
+  it('recovers the PR into the requested base when the branch has open PRs into two bases, and keeps showing and watching it', async () => {
+    const observe = vi.fn();
+    const { f, own } = subSession({ observe });
+    f.setPrs([
+      { ...pr('OPEN', 9, { headRefOid: own }), headRefName: BRANCH },
+      { ...pr('OPEN', 10, { headRefOid: own, baseRefName: PARENT }), headRefName: BRANCH },
+    ]);
+    expect(await retry(f, own)).toMatchObject({
+      ok: true,
+      pr: { number: 10, baseRefName: PARENT },
+    });
+    expect(await f.service.view('s1', true)).toMatchObject({ kind: 'open', pr: { number: 10 } });
+    expect(observe.mock.calls.at(-1)?.[4]).toMatchObject({ number: 10, baseRefName: PARENT });
+  });
+
+  it('finds the PR into the requested base however far down a crowded branch list it is', async () => {
+    const { f, own } = subSession();
+    const forks = Array.from({ length: 19 }, (_, i) => ({
+      ...pr('OPEN', 100 + i, { baseRefName: PARENT }),
+      headRefName: BRANCH,
+      headRepositoryOwner: { login: `fork${i}` },
+    }));
+    f.setGh(
+      listing([
+        { ...pr('OPEN', 30), headRefName: BRANCH },
+        ...forks,
+        { ...pr('OPEN', 21, { headRefOid: own, baseRefName: PARENT }), headRefName: BRANCH },
+      ]),
+    );
+    expect(await retry(f, own)).toMatchObject({ ok: true, pr: { number: 21 } });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
+  });
+
+  it('pins the draft to commits and never reads the working tree, saying so when the base cannot be pinned', async () => {
+    const { f, fork } = subSession({ published: false });
+    f.setPrs([stacked(41, 'main', PARENT)]);
+    await f.service.view('s1', true);
+    writeFileSync(join(f.copy, 'a.txt'), 'uncommitted edit\n');
+    const unpinned = await f.service.draft('s1', { signal, operationId: 'op_a', base: PARENT });
+    expect(unpinned).toMatchObject({
+      title: BRANCH,
+      base: PARENT,
+      mergeBase: null,
+      source: 'commits',
+      inheritedFromParent: { commits: null },
+    });
+    expect(unpinned.body).toBe(
+      `## Summary\n\nThe comparison with ${PARENT} is not available in this copy, so no commits or changes are listed.\n\n## Testing\n\nNot run`,
+    );
+    expect(f.drafter).not.toHaveBeenCalled();
+    f.setPrs([{ ...stacked(41, 'main', PARENT), headRefOid: fork.forkCommit }]);
+    await f.service.view('s1', true);
+    expect(
+      await f.service.draft('s1', { signal, operationId: 'op_b', base: PARENT }),
+    ).toMatchObject({ mergeBase: fork.forkCommit, inheritedFromParent: { commits: 0 } });
+    const input = f.drafter.mock.calls.at(-1)?.[0];
+    expect(input?.diff).toContain('own.txt');
+    expect(input?.diff).not.toContain('uncommitted edit');
+  });
+});
+
 describe('the draft', () => {
   it('falls back to the commit list without a model', async () => {
     const f = fixture();
@@ -466,6 +940,8 @@ describe('the draft', () => {
       body: '## Summary\n\n- Fix the login check\n- Add the check\n\n## Testing\n\nNot run',
       head: { branch: 'corral/login-fix-abc123', commit: head },
       base: 'main',
+      repository: 'acme/widgets',
+      mergeBase: git(f.root, 'rev-parse', 'main'),
       source: 'commits',
     });
   });
@@ -666,12 +1142,14 @@ describe('opening', () => {
   it('opens with the reviewed title and body, from a body file it removes', async () => {
     const f = fixture();
     const head = f.commit('b.txt', 'one');
-    const opened = await f.service.open('s1', {
-      operationId: 'op_open_1',
-      title: 'Fix the login check',
-      body: 'Body text',
-      head: { branch: 'corral/login-fix-abc123', commit: head },
-    });
+    const opened = await f.service.open(
+      's1',
+      opening(f, head, {
+        operationId: 'op_open_1',
+        title: 'Fix the login check',
+        body: 'Body text',
+      }),
+    );
     expect(opened).toMatchObject({ ok: true, pr: { number: 12, state: 'open' } });
     const create = f.calls.find((call) => call.args[1] === 'create');
     expect(create?.args).toEqual(
@@ -695,13 +1173,76 @@ describe('opening', () => {
     const head = f.commit('b.txt', 'one');
     f.commit('c.txt', 'two');
     expect(
+      await f.service.open('s1', opening(f, head, { operationId: 'op_open_2' })),
+    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'branch_moved' });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
+  });
+
+  it('checks the remote head and merge base before opening, whatever the body says', async () => {
+    const f = fixture();
+    const head = f.commit('b.txt', 'one');
+    const request = opening(f, head, { operationId: 'op_remote_1', body: 'No proof section' });
+    let remote = { head: 'f'.repeat(40), mergeBase: request.mergeBase };
+    f.setGh((args) =>
+      args[0] === 'api' && args[1]?.includes('/commits/')
+        ? { code: 0, stdout: `${remote.head}\n` }
+        : args[0] === 'api' && args[1]?.includes('/compare/')
+          ? { code: 0, stdout: `${remote.mergeBase} ${'e'.repeat(40)}\n` }
+          : { code: 0, stdout: '[]' },
+    );
+    expect(await f.service.open('s1', request)).toMatchObject({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+      reason: 'head_moved',
+    });
+    remote = { head, mergeBase: 'd'.repeat(40) };
+    expect(await f.service.open('s1', { ...request, operationId: 'op_remote_2' })).toMatchObject({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+      reason: 'base_moved',
+    });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
+  });
+
+  it('refuses a draft made for another repository', async () => {
+    const f = fixture();
+    const head = f.commit('b.txt', 'one');
+    expect(
       await f.service.open('s1', {
-        operationId: 'op_open_2',
-        title: 't',
-        body: '',
-        head: { branch: 'corral/login-fix-abc123', commit: head },
+        ...opening(f, head, { operationId: 'op_repo' }),
+        repository: 'acme/gadgets',
       }),
-    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'repository_changed' });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
+  });
+
+  it('opens a PR of its own beside a fork’s PR on a branch of the same name, and neither shows nor watches the fork’s', async () => {
+    const observe = vi.fn();
+    const f = fixture({ observe });
+    const head = f.commit('b.txt', 'one');
+    f.setPrs([
+      {
+        ...pr('OPEN', 9, { headRefOid: head }),
+        headRefName: BRANCH,
+        headRepositoryOwner: { login: 'someone' },
+      },
+    ]);
+    expect(await f.service.view('s1', true)).toMatchObject({ kind: 'none' });
+    expect(observe.mock.calls.at(-1)?.[4]).toBeNull();
+    expect(await f.service.open('s1', opening(f, head, { operationId: 'op_fork' }))).toMatchObject({
+      ok: true,
+      pr: { number: 12 },
+    });
+    expect(f.calls.some((call) => call.args[1] === 'create')).toBe(true);
+  });
+
+  it('takes no open PR whose head is another commit as the outcome of a lost open', async () => {
+    const f = fixture();
+    const head = f.commit('b.txt', 'one');
+    f.setPrs([pr('OPEN', 9, { headRefOid: 'c'.repeat(40) })]);
+    expect(
+      await f.service.open('s1', opening(f, head, { operationId: 'op_other_head' })),
+    ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'branch_moved' });
     expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
   });
 
@@ -709,12 +1250,7 @@ describe('opening', () => {
     const f = fixture();
     const head = f.commit('b.txt', 'one');
     f.setPrs([pr('OPEN', 9, { headRefOid: head })]);
-    const request = {
-      operationId: 'op_open_3',
-      title: 't',
-      body: '',
-      head: { branch: 'corral/login-fix-abc123', commit: head },
-    };
+    const request = opening(f, head, { operationId: 'op_open_3' });
     expect(await f.service.open('s1', request)).toMatchObject({ ok: true, pr: { number: 9 } });
     expect(f.calls.some((call) => call.args[1] === 'create')).toBe(false);
     f.setPrs([]);
@@ -730,12 +1266,7 @@ describe('opening', () => {
         : { code: 0, stdout: '[]' },
     );
     expect(
-      await f.service.open('s1', {
-        operationId: 'op_open_url',
-        title: 't',
-        body: '',
-        head: { branch: 'corral/login-fix-abc123', commit: head },
-      }),
+      await f.service.open('s1', opening(f, head, { operationId: 'op_open_url' })),
     ).toMatchObject({ ok: true, pr: { number: 31, headSha: null } });
   });
 
@@ -746,12 +1277,7 @@ describe('opening', () => {
       args[1] === 'create' ? { code: 'timeout', stdout: '' } : { code: 0, stdout: '[]' },
     );
     expect(
-      await f.service.open('s1', {
-        operationId: 'op_open_4',
-        title: 't',
-        body: '',
-        head: { branch: 'corral/login-fix-abc123', commit: head },
-      }),
+      await f.service.open('s1', opening(f, head, { operationId: 'op_open_4' })),
     ).toMatchObject({ ok: false, code: 'REQUEST_OUTCOME_UNKNOWN' });
     expect(existsSync(f.dataDir) && readdirSync(f.dataDir)).toEqual([]);
   });
@@ -770,7 +1296,8 @@ it('leaves the review and remarks item after a passive read, and clears it after
   const watching: { current: PullRequestWatcher | null } = { current: null };
   const f = fixture({
     sessionId,
-    observe: (id, context, prs, source) => watching.current?.observe(id, context, prs, source),
+    observe: (id, context, prs, source, open) =>
+      watching.current?.observe(id, context, prs, source, open),
   });
   const head = f.commit('b.txt', 'one');
   const watcher = new PullRequestWatcher({
@@ -800,6 +1327,58 @@ it('leaves the review and remarks item after a passive read, and clears it after
   expect(watcher.inboxItems(await session())).toEqual([]);
 });
 
+it('keeps watching the PR it opened after the server starts again, beside a newer PR into another base', async () => {
+  const db = openDatabase(':memory:');
+  const repository = new SqliteCorralRepository(db, {
+    clock: new FakeClock(),
+    newCorralId: () => 'corral_x',
+  });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
+  if (!made.ok) throw new Error(made.message);
+  const sessionId = made.session.sessionId;
+  const watching: { current: PullRequestWatcher | null } = { current: null };
+  const f = fixture({
+    sessionId,
+    observe: (id, context, prs, source, open) =>
+      watching.current?.observe(id, context, prs, source, open),
+    watched: (id) => watching.current?.watched(id) ?? null,
+  });
+  const head = f.commit('b.txt', 'one');
+  const watcher = new PullRequestWatcher({
+    db,
+    now: () => OBSERVED_AT,
+    timers: { after: () => () => {}, turn: async () => {} },
+    getSession: (id) => repository.getSession(id),
+    addEntry: (id, entry) => repository.addSessionEntry(id, entry),
+    dismissEntry: async () => false,
+    read: async (id) => {
+      await f.service.view(id, true, 'server');
+    },
+    branch: (id) => f.service.branch(id),
+    queued: () => {},
+  });
+  watching.current = watcher;
+  f.setPrs([
+    { ...pr('OPEN', 9, { headRefOid: head, baseRefName: 'release' }), headRefName: BRANCH },
+    { ...pr('OPEN', 21, { headRefOid: head }), headRefName: BRANCH },
+  ]);
+  expect(
+    await f.service.open(sessionId, opening(f, head, { operationId: 'op_open_21' })),
+  ).toMatchObject({ ok: true, pr: { number: 21 } });
+  await f.service.view(sessionId, true);
+  f.restart();
+  await watcher.onRunEnded(sessionId);
+  expect(await f.service.view(sessionId, false)).toMatchObject({
+    kind: 'open',
+    pr: { number: 21 },
+  });
+  expect(
+    db
+      .prepare('SELECT number, ended_at FROM pull_request_watches WHERE session_id=?')
+      .get(sessionId),
+  ).toEqual({ number: 21, ended_at: null });
+});
+
 // features/pull-requests.md 감시: the server's own read ends the watch of an archived session.
 it('ends the watch of an archived session through a server read', async () => {
   const db = openDatabase(':memory:');
@@ -813,9 +1392,8 @@ it('ends the watch of an archived session through a server read', async () => {
   const watching: { current: PullRequestWatcher | null } = { current: null };
   const f = fixture({
     sessionId,
-    observe: async (id, context, prs, source) => {
-      await watching.current?.observe(id, context, prs, source);
-    },
+    observe: (id, context, prs, source, open) =>
+      watching.current?.observe(id, context, prs, source, open),
   });
   f.setPrs([pr('OPEN', 12, { headRefOid: f.commit('b.txt', 'one') })]);
   const watcher = new PullRequestWatcher({
@@ -862,7 +1440,8 @@ async function wired(options: { originHead?: boolean } = {}) {
   const f = fixture({
     ...options,
     sessionId,
-    observe: (id, context, prs, source) => watching.current?.observe(id, context, prs, source),
+    observe: (id, context, prs, source, open) =>
+      watching.current?.observe(id, context, prs, source, open),
     left: (id, branch) => watching.current?.leave(id, branch),
   });
   watching.current = new PullRequestWatcher({
@@ -955,4 +1534,234 @@ it('keeps the new branch’s watch when a read that saw the old branch reaches t
   held.release?.();
   await late;
   expect(watch()).toMatchObject({ number: 13, branch: 'corral/next', ended_at: null });
+});
+
+it('keeps watching PR #21 across restart when 20 other PRs crowd it off the branch page', async () => {
+  const db = openDatabase(':memory:');
+  const repository = new SqliteCorralRepository(db, {
+    clock: new FakeClock(),
+    newCorralId: () => 'corral_x',
+  });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
+  if (!made.ok) throw new Error(made.message);
+  const sessionId = made.session.sessionId;
+  const watching: { current: PullRequestWatcher | null } = { current: null };
+  const f = fixture({
+    sessionId,
+    observe: (id, context, prs, source, open) =>
+      watching.current?.observe(id, context, prs, source, open),
+    watched: (id) => watching.current?.watched(id) ?? null,
+  });
+  const head = f.commit('b.txt', 'one');
+  const watcher = new PullRequestWatcher({
+    db,
+    now: () => OBSERVED_AT,
+    timers: { after: () => () => {}, turn: async () => {} },
+    getSession: (id) => repository.getSession(id),
+    addEntry: (id, entry) => repository.addSessionEntry(id, entry),
+    dismissEntry: async () => false,
+    read: async (id) => {
+      await f.service.view(id, true, 'server');
+    },
+    branch: (id) => f.service.branch(id),
+    queued: () => {},
+  });
+  watching.current = watcher;
+  const pr21 = { ...pr('OPEN', 21, { headRefOid: head }), headRefName: BRANCH };
+  const crowded = [
+    { ...pr('OPEN', 9, { headRefOid: head, baseRefName: 'release' }), headRefName: BRANCH },
+    ...Array.from({ length: 19 }, (_, idx) => ({
+      ...pr('OPEN', 100 + idx, { headRefOid: head }),
+      headRefName: BRANCH,
+      headRepositoryOwner: { login: `fork-${idx}` },
+      headRepository: { name: 'widgets' },
+    })),
+  ];
+  f.setGh((args) => {
+    if (args[0] === 'pr' && args[1] === 'view' && args[2] === '21')
+      return { code: 0, stdout: JSON.stringify(pr21) };
+    if (args[0] === 'pr' && args[1] === 'list') {
+      if (args.includes('--base')) return { code: 0, stdout: JSON.stringify([pr21]) };
+      return { code: 0, stdout: JSON.stringify(crowded) };
+    }
+    return { code: 1, stdout: '' };
+  });
+  expect(
+    await f.service.open(sessionId, opening(f, head, { operationId: 'op_open_crowded_21' })),
+  ).toMatchObject({ ok: true, pr: { number: 21 } });
+  await f.service.view(sessionId, true);
+  f.restart();
+  await watcher.onRunEnded(sessionId);
+  expect(await f.service.view(sessionId, false)).toMatchObject({
+    kind: 'open',
+    pr: { number: 21 },
+  });
+  expect(
+    db
+      .prepare('SELECT number, ended_at FROM pull_request_watches WHERE session_id=?')
+      .get(sessionId),
+  ).toEqual({ number: 21, ended_at: null });
+});
+
+it('rejects checkPush when origin has a push URL pointing at another repository', async () => {
+  const f = fixture();
+  const head = f.commit('b.txt', 'one');
+  const draft = await f.service.draft('s1', {
+    signal: new AbortController().signal,
+    operationId: 'op_push_url',
+  });
+  git(f.root, 'remote', 'set-url', '--push', 'origin', 'https://github.com/acme/other-widgets.git');
+  expect(
+    await f.service.checkPush('s1', {
+      head: { branch: BRANCH, commit: head },
+      base: draft.base,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    }),
+  ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'repository_changed' });
+});
+
+it('runs checkPush without calling gh when origin/HEAD is missing and returns branch_moved on main', async () => {
+  const f = fixture({ originHead: false });
+  const head = f.commit('b.txt', 'one');
+  const draft = await f.service.draft('s1', {
+    signal: new AbortController().signal,
+    operationId: 'op_no_origin_head',
+  });
+  f.restart();
+  const callsBefore = f.calls.length;
+  expect(
+    await f.service.checkPush('s1', {
+      head: { branch: BRANCH, commit: head },
+      base: draft.base,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    }),
+  ).toEqual({ ok: true });
+  expect(f.calls.slice(callsBefore)).toEqual([]);
+  git(f.root, 'checkout', '-q', '--detach');
+  git(f.copy, 'checkout', '-q', 'main');
+  expect(
+    await f.service.checkPush('s1', {
+      head: { branch: BRANCH, commit: head },
+      base: draft.base,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    }),
+  ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'branch_moved' });
+  expect(f.calls.slice(callsBefore)).toEqual([]);
+});
+
+it('rejects checkPush for a withdrawn parent base after restart even when origin/HEAD is missing', async () => {
+  const f = fixture({
+    originHead: false,
+    ancestorsOf: async () => [{ sessionId: 'p1', title: 'Parent', decision: null }],
+  });
+  const parentCopy = join(temp(), 'parent');
+  git(f.root, 'worktree', 'add', '-q', '-b', 'corral/parent-abc', parentCopy, 'main');
+  f.copies.set('p1', parentCopy);
+  writeFileSync(join(parentCopy, 'p.txt'), 'parent\n');
+  git(parentCopy, 'add', 'p.txt');
+  git(parentCopy, 'commit', '-q', '-m', 'parent work');
+  const parentHead = git(parentCopy, 'rev-parse', 'HEAD');
+  git(f.root, 'update-ref', 'refs/remotes/origin/corral/parent-abc', parentHead);
+  git(f.copy, 'reset', '--hard', '-q', parentHead);
+  const head = f.commit('b.txt', 'child work');
+  const draft = await f.service.draft('s1', {
+    signal: new AbortController().signal,
+    operationId: 'op_withdrawn_parent',
+    base: 'corral/parent-abc',
+  });
+  expect(draft.base).toBe('corral/parent-abc');
+  git(f.root, 'update-ref', '-d', 'refs/remotes/origin/corral/parent-abc');
+  expect(
+    await f.service.checkPush('s1', {
+      head: { branch: BRANCH, commit: head },
+      base: draft.base,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    }),
+  ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'base_unavailable' });
+  f.restart();
+  const callsBefore = f.calls.length;
+  expect(
+    await f.service.checkPush('s1', {
+      head: { branch: BRANCH, commit: head },
+      base: draft.base,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    }),
+  ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'base_unavailable' });
+  expect(f.calls.slice(callsBefore)).toEqual([]);
+});
+
+it('returns read_failed instead of hiding a watched PR when direct lookup fails transiently at 0 commits ahead', async () => {
+  const db = openDatabase(':memory:');
+  const repository = new SqliteCorralRepository(db, {
+    clock: new FakeClock(),
+    newCorralId: () => 'corral_x',
+  });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
+  if (!made.ok) throw new Error(made.message);
+  const sessionId = made.session.sessionId;
+  const watching: { current: PullRequestWatcher | null } = { current: null };
+  const f = fixture({
+    sessionId,
+    observe: (id, context, prs, source, open) =>
+      watching.current?.observe(id, context, prs, source, open),
+    watched: (id) => watching.current?.watched(id) ?? null,
+  });
+  const head = f.commit('b.txt', 'one');
+  const watcher = new PullRequestWatcher({
+    db,
+    now: () => OBSERVED_AT,
+    timers: { after: () => () => {}, turn: async () => {} },
+    getSession: (id) => repository.getSession(id),
+    addEntry: (id, entry) => repository.addSessionEntry(id, entry),
+    dismissEntry: async () => false,
+    read: async (id) => {
+      await f.service.view(id, true, 'server');
+    },
+    branch: (id) => f.service.branch(id),
+    queued: () => {},
+  });
+  watching.current = watcher;
+  const pr21 = { ...pr('OPEN', 21, { headRefOid: head }), headRefName: BRANCH };
+  const crowded = [
+    { ...pr('OPEN', 9, { headRefOid: head, baseRefName: 'release' }), headRefName: BRANCH },
+    ...Array.from({ length: 19 }, (_, idx) => ({
+      ...pr('OPEN', 100 + idx, { headRefOid: head }),
+      headRefName: BRANCH,
+      headRepositoryOwner: { login: `fork-${idx}` },
+      headRepository: { name: 'widgets' },
+    })),
+  ];
+  let failDirect = false;
+  f.setGh((args) => {
+    if (args[0] === 'pr' && args[1] === 'view' && args[2] === '21')
+      return failDirect
+        ? { code: 1, stdout: '', stderr: 'HTTP 503' }
+        : { code: 0, stdout: JSON.stringify(pr21) };
+    if (args[0] === 'pr' && args[1] === 'list') {
+      if (args.includes('--base')) return { code: 0, stdout: JSON.stringify([pr21]) };
+      return { code: 0, stdout: JSON.stringify(crowded) };
+    }
+    return { code: 1, stdout: '' };
+  });
+  expect(
+    await f.service.open(sessionId, opening(f, head, { operationId: 'op_open_503_21' })),
+  ).toMatchObject({ ok: true, pr: { number: 21 } });
+  await f.service.view(sessionId, true);
+  git(f.root, 'update-ref', 'refs/remotes/origin/main', head);
+  failDirect = true;
+  f.restart();
+  expect(await f.service.view(sessionId, true)).toEqual({
+    kind: 'read_failed',
+    branch: BRANCH,
+  });
+  expect(
+    db
+      .prepare('SELECT number, ended_at FROM pull_request_watches WHERE session_id=?')
+      .get(sessionId),
+  ).toEqual({ number: 21, ended_at: null });
 });

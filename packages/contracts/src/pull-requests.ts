@@ -19,6 +19,8 @@ export const PullRequestSummary = z.strictObject({
   review: z.enum(['approved', 'changes_requested', 'review_required']).nullable(),
   conflicting: z.boolean(),
   headSha: CommitSha.nullable(),
+  baseRefName: z.string(),
+  headRefName: z.string(),
 });
 export type PullRequestSummary = z.infer<typeof PullRequestSummary>;
 
@@ -38,6 +40,7 @@ export const PullRequestWakeEvent = z.strictObject({
     'wake_limit',
     'no_start',
     'newer_push',
+    'base_changed',
     'pr_closed',
     'branch_changed',
     'pr_replaced',
@@ -50,11 +53,65 @@ export const PullRequestWakeEvent = z.strictObject({
 });
 export type PullRequestWakeEvent = z.infer<typeof PullRequestWakeEvent>;
 
+export const PullRequestStackLayer = z.strictObject({
+  branch: z.string().min(1),
+  pr: z
+    .strictObject({
+      number: z.number().int().positive(),
+      url: z.string().url(),
+      isDraft: z.boolean(),
+      headSha: CommitSha.nullable(),
+    })
+    .nullable(),
+  current: z.boolean(),
+  commits: z.int().nonnegative().nullable(),
+  session: z
+    .strictObject({
+      sessionId: Identifier,
+      title: z.string(),
+      decision: z
+        .strictObject({
+          decision: z.enum(['approved', 'changes_requested']),
+          stale: z.boolean(),
+        })
+        .nullable(),
+    })
+    .nullable(),
+});
+export type PullRequestStackLayer = z.infer<typeof PullRequestStackLayer>;
+
+export const PullRequestStack = z.strictObject({
+  status: z.enum(['linear', 'forked', 'cycle', 'broken', 'truncated']),
+  root: z.string().nullable(),
+  openBelow: z.boolean(),
+  openAbove: z.boolean(),
+  layers: z.array(PullRequestStackLayer).min(1),
+  position: z.int().positive().nullable(),
+  total: z.int().positive().nullable(),
+  observedAt: z.iso.datetime(),
+});
+export type PullRequestStack = z.infer<typeof PullRequestStack>;
+
+export const PullRequestLineage = z.strictObject({
+  stack: PullRequestStack,
+  parent: z
+    .strictObject({ sessionId: Identifier, title: z.string(), branch: z.string().nullable() })
+    .nullable(),
+});
+export type PullRequestLineage = z.infer<typeof PullRequestLineage>;
+
+export const PullRequestBaseOption = z.strictObject({
+  branch: z.string().min(1).max(255),
+  parent: z.strictObject({ sessionId: Identifier, title: z.string() }).nullable(),
+});
+export type PullRequestBaseOption = z.infer<typeof PullRequestBaseOption>;
+
 const known = { branch: z.string().optional() };
 const observed = {
   head: CommitSha,
   observedAt: z.iso.datetime(),
   wakes: z.array(PullRequestWakeEvent),
+  lineage: PullRequestLineage.optional(),
 };
 
 export const PullRequestView = z.discriminatedUnion('kind', [
@@ -80,12 +137,24 @@ export const PullRequestView = z.discriminatedUnion('kind', [
     base: z.string(),
     action: z.enum(['push_and_open', 'open', 'sync']).nullable(),
     previous: PullRequestSummary.nullable(),
+    baseOptions: z.array(PullRequestBaseOption).min(2).optional(),
     ...observed,
   }),
 ]);
 export type PullRequestView = z.infer<typeof PullRequestView>;
 
-export const PullRequestDraftRequest = z.strictObject({ operationId: Identifier });
+export const PullRequestBaseBranch = z
+  .string()
+  .max(255)
+  .regex(
+    /^(?![-/.])(?!@$)(?!HEAD$)(?!.*(?:\.\.|@\{|\/\.|\/\/|\.lock(?:\/|$)|[/.]$))[^\p{Cc}\s~^:?*\[\\]+$/u,
+  );
+export const isGitBranchName = (value: string) => PullRequestBaseBranch.safeParse(value).success;
+
+export const PullRequestDraftRequest = z.strictObject({
+  operationId: Identifier,
+  base: PullRequestBaseBranch.optional(),
+});
 export type PullRequestDraftRequest = z.infer<typeof PullRequestDraftRequest>;
 
 export const PullRequestImagesBranch = z
@@ -160,6 +229,8 @@ export const PullRequestDraft = z.strictObject({
   body: z.string(),
   head: PullRequestHead,
   base: z.string(),
+  repository: z.string(),
+  mergeBase: CommitSha.nullable(),
   proofImages: proofImagesDraft.optional(),
   source: z.enum(['model', 'commits']),
   inheritedFromParent: z
@@ -182,8 +253,19 @@ export const OpenPullRequest = z.strictObject({
     .strictObject({ consentFingerprint: z.string().min(1), pairCaptureIds: z.array(captureIds) })
     .optional(),
   head: PullRequestHead,
+  base: PullRequestBaseBranch,
+  repository: z.string().min(1).max(512),
+  mergeBase: CommitSha.nullable(),
 });
 export type OpenPullRequest = z.infer<typeof OpenPullRequest>;
+
+export const PullRequestPushCheck = OpenPullRequest.pick({
+  head: true,
+  base: true,
+  repository: true,
+  mergeBase: true,
+});
+export type PullRequestPushCheck = z.infer<typeof PullRequestPushCheck>;
 
 export function* pullRequestSections(body: string) {
   let previous: { start: number; name: string } | undefined;

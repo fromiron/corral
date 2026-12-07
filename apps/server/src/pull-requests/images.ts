@@ -355,12 +355,20 @@ export class PullRequestImages {
 }
 
 type DraftImages = NonNullable<PullRequestDraft['proofImages']>;
+export interface PullRequestComparison {
+  repository: string;
+  base: string;
+  head: { branch: string; commit: string };
+  mergeBase: string | null;
+  baseTree: string | null;
+  headTree: string;
+}
 export function draftImages(
   inspection: Inspection,
   brief: ProofBriefView | null | undefined,
-  baseTree: string | null,
-  headTree: string,
+  comparison: PullRequestComparison,
 ): DraftImages {
+  const { baseTree, headTree } = comparison;
   const configured = inspection.config.mode !== 'off';
   const destination =
     inspection.resolvedRepository && inspection.branch
@@ -401,6 +409,12 @@ export function draftImages(
           .update(
             JSON.stringify({
               ...destination,
+              pullRequest: {
+                repository: comparison.repository.toLowerCase(),
+                base: comparison.base,
+                head: comparison.head,
+                mergeBase: comparison.mergeBase,
+              },
               baseTree,
               headTree,
               pairCaptureIds: eligiblePairs.map((p) => [p.baseCaptureId, p.headCaptureId]),

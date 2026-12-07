@@ -37,9 +37,9 @@
 |---|---|---|---|
 | **Phase 0** | SSOT 통합 | `feat/harbor-glassbox-ade` 브랜치 및 단일 작업 계획 확정 | 완료 |
 | **Wave 1A** | 수동 채팅 작업 진입점 · 부모 크럼 · PR 감시 출처 | 비확인(non-acknowledging) PR 상태 읽기 · 활동 바 변경 칩 확장 · 경로 바 부모 크럼(0-커밋 포함) · 서브세션 PR 상속 커밋/비교 구분 고지 · PR 감시 깨우기 출처 로그 | 완료 (Astra · Fable 승인 · 통합 완료) |
-| **Wave 1B** | 로컬 외부 에디터 열기 | 메인 프레임 IPC 가드 + 클릭 시점 신뢰·실경로·`bindingId`·`copyGeneration` 재검증 + allowlist 고정 실행파일/argv(원본 폴백 금지) + Split-Button | Astra 승인 · 통합 완료 (통합 시각 검수 대기) |
-| **Wave 1C** | 시각적 PR 코드 리뷰 가이드 | [Proof Brief의 리뷰 가이드](../specs/features/proof-brief.md#시각적-리뷰-가이드) · 호스트 검증 파일 연결·양쪽 파일 문맥 마스킹·호스트 계산 커버리지·비교별 신선도 | Astra 승인 · 통합 완료 (통합 시각 검수 대기) |
-| **Wave 2A** | 스택 PR 계보 레일 & 자식 PR `base` 선택 | 선형 체인 기반 계보 레일(`unknown` 폴백 포함) + `pull-requests.md` 개정 · `OpenPullRequest` base 바인딩 · 복구·Brief·`consentFingerprint` 일괄 정렬 | 재검수 중 (Astra v2 · Fable v2) |
+| **Wave 1B** | 로컬 외부 에디터 열기 | 메인 프레임 IPC 가드 + 클릭 시점 신뢰·실경로·`bindingId`·`copyGeneration` 재검증 + allowlist 고정 실행파일/argv(원본 폴백 금지) + Split-Button | 완료 (Astra · Fable 승인 · 통합 완료) |
+| **Wave 1C** | 시각적 PR 코드 리뷰 가이드 | [Proof Brief의 리뷰 가이드](../specs/features/proof-brief.md#시각적-리뷰-가이드) · 호스트 검증 파일 연결·양쪽 파일 문맥 마스킹·호스트 계산 커버리지·비교별 신선도 | 완료 (Astra · Fable 승인 · 통합 완료) |
+| **Wave 2A** | 스택 PR 계보 레일 & 자식 PR `base` 선택 | 선형 체인 기반 계보 레일(`unknown` 폴백 포함) + `pull-requests.md` 개정 · `OpenPullRequest` base 바인딩 · 복구·Brief·`consentFingerprint` 일괄 정렬 | 완료 (Astra · Fable 승인 · 통합 완료) |
 | **Wave 2B** | 위임 출처 추적 · 질문 파일 첨부 · 2모델 `/compare` | 위임 `sourceTask/run/attempt` 영속화 · 부모 복귀 앵커 · 자식 응답 포인터 · `UserAnswers` 첨부(비공개 저장·공개 export 차단·headless 호환) · 2모델 병렬 서브세션→`/compare` | Astra 승인 · 통합 완료 (통합 시각 검수 대기) |
 | **Wave 2C** | 증거 기반 정리(Settle) · 회수 후보 · 검색/입력 마감 | PR 머지·Brief 판정·부모 합치기 기반 파생 정리 + 이벤트 워터마크 복귀 · `removalPlan()` 읽기 전용 회수 후보 · `lastObservedBranch+copyGeneration` 검색 · 잔여 문자 한도 붙여넣기 자동 첨부(≤64 KiB) · 마스킹 진단→조사 초안 · 이벤트 기반 실행 중 미리보기(`live worktree`) · 재시작 복구 표시 | Astra 승인 · 통합 완료 (통합 시각 검수 대기) |
 | **Wave 2D** | 투명한 컨텍스트 확장 | revision/hash 고정 `@thread`/`#PR` 칩(`request-inputs`·`ContextInspector` 제안 vs 실주입 분리) · 읽기 전용 곁질문(`/runs/explain` + `reply-citation`) · 프롬프트 보관함 · 다중 파일 비교 검색 | 대기 |

@@ -49,6 +49,7 @@ import {
   type PullRequestDraft,
   PullRequestDraftRequest,
   PullRequestImagesConfig,
+  PullRequestPushCheck,
   QueuedMeetingMessage,
   type Receipt,
   RestoreCheckpoint,
@@ -183,7 +184,7 @@ import { recordedRuns } from './pull-requests/evidence.ts';
 import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.ts';
 import { PrImagesError, PullRequestImages } from './pull-requests/images.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
-import { PullRequestService } from './pull-requests/service.ts';
+import { type Ancestor, PullRequestService } from './pull-requests/service.ts';
 import { PullRequestWatcher } from './pull-requests/watch.ts';
 import { drainRejectedBody } from './rejected-body.ts';
 import { FeatureError, missing, registerSharedConfig } from './repo-config/routes.ts';
@@ -436,7 +437,14 @@ const EntryChange = z.strictObject({
   dismissal: z
     .strictObject({
       by: z.enum(['person', 'corral']),
-      reason: z.enum(['removed', 'edited', 'another_run_ended', 'newer_push', 'watch_ended']),
+      reason: z.enum([
+        'removed',
+        'edited',
+        'another_run_ended',
+        'newer_push',
+        'base_changed',
+        'watch_ended',
+      ]),
     })
     .nullable()
     .optional(),
@@ -1699,9 +1707,9 @@ async function createCorralServer(
       if (!file?.isFile()) throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
       return file.size;
     },
-    observe: async (sessionId, context, prs, source) => {
+    observe: async (sessionId, context, prs, source, open) => {
       sessionTriage.observeHead(sessionId, context.head, context.copyGeneration);
-      const merged = await pullRequestWatch?.observe(sessionId, context, prs, source);
+      const merged = await pullRequestWatch?.observe(sessionId, context, prs, source, open);
       if (merged)
         sessionTriage.observe(
           sessionId,
@@ -1715,6 +1723,23 @@ async function createCorralServer(
     now: () => clock.nowIso(),
     wakeLog: (sessionId, number) => pullRequestWatch?.wakeLog(sessionId, number) ?? [],
     left: (sessionId, branch) => pullRequestWatch?.leave(sessionId, branch),
+    watched: (sessionId) => pullRequestWatch?.watched(sessionId) ?? null,
+    ancestorsOf: async (sessionId) => {
+      const found: Ancestor[] = [];
+      let session = await corrals.getSession(sessionId);
+      const seen = new Set([sessionId]);
+      while (session?.parentSessionId && !seen.has(session.parentSessionId) && found.length < 8) {
+        seen.add(session.parentSessionId);
+        session = await corrals.getSession(session.parentSessionId);
+        if (!session) break;
+        found.push({
+          sessionId: session.sessionId,
+          title: session.title,
+          decision: await review.latestDecision(session.sessionId).catch(() => null),
+        });
+      }
+      return found;
+    },
     parentOf: async (sessionId) => {
       const session = await corrals.getSession(sessionId);
       const parent = session?.parentSessionId
@@ -3982,7 +4007,13 @@ async function createCorralServer(
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
       const fingerprint = createHash('sha256')
-        .update(canonicalJson({ kind: 'pull_request_draft', sessionId: session.sessionId }))
+        .update(
+          canonicalJson({
+            kind: 'pull_request_draft',
+            sessionId: session.sessionId,
+            base: body.base ?? null,
+          }),
+        )
         .digest('hex');
       return modelOperation<{ ok: true; draft: PullRequestDraft }>(
         reply,
@@ -3993,6 +4024,7 @@ async function createCorralServer(
             const draft = await pullRequests.draft(session.sessionId, {
               signal,
               operationId: body.operationId,
+              ...(body.base === undefined ? {} : { base: body.base }),
             });
             return { ok: true as const, draft };
           } catch (error) {
@@ -4017,6 +4049,19 @@ async function createCorralServer(
       ? { pr: opened.pr }
       : fail(reply, opened.code, opened.message, undefined, opened.reason);
   });
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/pull-request/push-check',
+    async (request, reply) => {
+      const body = parse(PullRequestPushCheck, request, reply);
+      if (!body) return reply;
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      const checked = await pullRequests.checkPush(session.sessionId, body);
+      return checked.ok
+        ? { ok: true }
+        : fail(reply, checked.code, checked.message, undefined, checked.reason);
+    },
+  );
   app.get<SessionParams>('/api/v1/sessions/:sessionId/deletion', async (request, reply) => {
     const preview = previewSessionDeletion(db, request.params.sessionId);
     if (!preview) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
