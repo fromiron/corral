@@ -229,10 +229,10 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
         if (!next && !saving) onClose();
       }}
     >
-      <DialogContent size="lg" className="overflow-hidden">
+      <DialogContent size="lg" position="top" className="origin-top overflow-hidden">
         <form
           id={formId}
-          className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
+          className="grid max-h-[calc(88dvh-4rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
           onSubmit={create}
         >
           <DialogHeader>
@@ -268,7 +268,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                     <fieldset
                       key={item.key}
                       aria-label={t('participantDefault', { number })}
-                      className={`min-w-0 rounded-sm p-1.5 transition-colors motion-reduce:transition-none ${item.open ? 'fill-group' : ''}`}
+                      className={`min-w-0 p-1.5 transition-colors motion-reduce:transition-none ${item.open ? 'fill-group' : ''}`}
                     >
                       <div className={`grid items-center gap-2 ${COLUMNS}`}>
                         <Tooltip content={t('participantDetails', { number })}>

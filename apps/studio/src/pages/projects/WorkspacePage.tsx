@@ -65,6 +65,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useFormatter, useTranslations } from 'use-intl';
 import { projectName, projectsChanged, setCurrentProject } from '../../projects.ts';
 import { workspaceRoute } from '../../router.tsx';
@@ -137,6 +138,9 @@ export function WorkspacePage() {
     );
   const { newSession } = workspaceRoute.useSearch();
   const [meeting, setMeeting] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [emptyStart, setEmptyStart] = useState<HTMLElement | null>(null);
+  const unlisted = !showArchived && sessions.every((x) => x.archivedAt);
   const shown = projectName(project, tp('defaultName'));
   const inboxReturn = workHref(href);
 
@@ -208,6 +212,7 @@ export function WorkspacePage() {
                           focus={Boolean(newSession)}
                           projectId={projectId}
                           corrals={corrals}
+                          into={unlisted ? emptyStart : 'header'}
                         />
                         <Button variant="secondary" onClick={() => setMeeting(true)}>
                           <Users aria-hidden />
@@ -242,7 +247,14 @@ export function WorkspacePage() {
               projectId={projectId}
               counts={{ sessions: sessions.filter((x) => !x.archivedAt).length, runs: runs.length }}
               sessions={
-                <SessionList sessions={sessions} runs={runs} inbox={inbox} archived={archived} />
+                <SessionList
+                  sessions={sessions}
+                  runs={runs}
+                  inbox={inbox}
+                  showArchived={showArchived}
+                  onShowArchived={setShowArchived}
+                  startSlot={archived ? null : setEmptyStart}
+                />
               }
               runs={runsPanel}
               environment={
@@ -588,17 +600,20 @@ function ProjectMenu({
 const AUTO_TEAM = 'auto:';
 
 /**
- * Starts a conversation at once. Its menu opens the name, purpose and team first; those details
- * are remembered for the project and nothing runs until the first request is sent.
+ * Starts a conversation at once; its menu opens the name, purpose and team first, remembered for
+ * the project, and nothing runs before the first request. The buttons stand `into` the header, the
+ * empty list's box, or nowhere while that box's tab is hidden; the form stays mounted here.
  */
 function NewConversation({
   focus,
   projectId,
   corrals,
+  into,
 }: {
   focus: boolean;
   projectId: string;
   corrals: CorralSummary[];
+  into: 'header' | HTMLElement | null;
 }) {
   const t = useTranslations('Sessions');
   const tw = useTranslations('Workspace');
@@ -733,7 +748,7 @@ function NewConversation({
     start();
   }, [focus]);
 
-  return (
+  const buttons = (
     <>
       <div className="flex items-center gap-px">
         <Button disabled={saving} onClick={start} className="rounded-r-none focus-visible:z-10">
@@ -780,6 +795,11 @@ function NewConversation({
           {error}
         </p>
       ) : null}
+    </>
+  );
+  return (
+    <>
+      {into === 'header' ? buttons : into ? createPortal(buttons, into) : null}
       <Dialog
         open={detailsOpen}
         onOpenChange={(open) => {
@@ -1059,20 +1079,23 @@ const START_COLLAPSED: readonly SessionGroupId[] = ['cancelled', 'empty', 'settl
 
 /**
  * The project's work sessions and meetings, grouped by state (docs/specs/workbench.md#세션-목록의-
- * 상태와-처리할-항목) and searchable. Without any, one empty state names what a session is; the
- * header's New conversation starts the first, and a missing model is the one other step.
+ * 상태와-처리할-항목) and searchable. Without any, one empty state holds New conversation in
+ * `startSlot` (null in an archived project) and, when no model is ready, the way to one.
  */
 function SessionList({
   sessions,
   runs,
   inbox,
-  archived,
+  showArchived,
+  onShowArchived,
+  startSlot,
 }: {
   sessions: WorkSession[];
   runs: RunSummary[];
   inbox: ProjectInbox;
-  /** An archived project starts nothing. */
-  archived: boolean;
+  showArchived: boolean;
+  onShowArchived: (shown: boolean) => void;
+  startSlot: ((box: HTMLElement | null) => void) | null;
 }) {
   const t = useTranslations('Sessions');
   const replay = useTranslations('ReplayArchive');
@@ -1087,7 +1110,6 @@ function SessionList({
     !profiles.some((profile) => profile.available);
   const id = useId();
   const [query, setQuery] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState<string | null>(null);
   const { repository, sessionDeletion } = useServices();
@@ -1204,21 +1226,29 @@ function SessionList({
         </p>
       ) : null}
       {none ? (
-        <div className="grid justify-items-center gap-4">
-          <div className="w-full">
-            <EmptyState title={t('emptyTitle')} />
-          </div>
-          {needsModel && !archived ? (
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button variant="tertiary" render={<Link {...navigation.link('models')} />}>
-                {t('connectModel')}
-              </Button>
-              <Button variant="ghost" render={<Link to="/replay" search={{ sample: true }} />}>
-                {replay('sampleEntry')}
-              </Button>
-            </div>
-          ) : null}
-        </div>
+        <EmptyState
+          title={t('emptyTitle')}
+          action={
+            startSlot ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <div ref={startSlot} className="contents" />
+                {needsModel ? (
+                  <>
+                    <Button variant="tertiary" render={<Link {...navigation.link('models')} />}>
+                      {t('connectModel')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      render={<Link to="/replay" search={{ sample: true }} />}
+                    >
+                      {replay('sampleEntry')}
+                    </Button>
+                  </>
+                ) : null}
+              </div>
+            ) : undefined
+          }
+        />
       ) : groups.length === 0 ? (
         <p className="px-2 py-2 text-body text-muted-foreground">{t('noMatches')}</p>
       ) : (
@@ -1277,7 +1307,7 @@ function SessionList({
           size="compact"
           className="self-start"
           aria-pressed={showArchived}
-          onClick={() => setShowArchived(!showArchived)}
+          onClick={() => onShowArchived(!showArchived)}
         >
           {showArchived ? t('hideArchived') : t('showArchived', { count: archivedCount })}
         </Button>

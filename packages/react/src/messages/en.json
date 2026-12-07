@@ -6035,7 +6035,8 @@
   },
   "MeetingsDecisions": {
     "gate": "Final decision",
-    "waiting": "The secretary's write-up becomes the final decision here",
+    "waiting": "Ask the secretary to propose a decision for you to review and adopt.",
+    "startDiscussion": "Send an agenda item in the conversation to get started.",
     "version": "Decision v{number}",
     "proposed": "Proposed",
     "fullContent": "Full content",

@@ -106,6 +106,25 @@ export const AllEfforts: Story = {
       reasoning: { mode: 'fixed', level: 'max' },
     });
     await waitForPopup(canvasElement);
+    const assertVisibleMaximum = async () => {
+      const maximum = page.getByRole('tab', { name: 'Maximum', selected: true });
+      await waitFor(() => {
+        const { left, right } = maximum.getBoundingClientRect();
+        const strip = page.getByRole('tablist', { name: 'Effort' }).parentElement;
+        if (!strip) throw new Error('Missing effort tab strip');
+        const bounds = strip.getBoundingClientRect();
+        expect(left).toBeGreaterThanOrEqual(bounds.left);
+        expect(right).toBeLessThanOrEqual(bounds.right);
+      });
+    };
+    await assertVisibleMaximum();
+    await userEvent.keyboard('{Escape}');
+    const trigger = within(canvasElement).getByRole('button', { name: /^Model:/ });
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await userEvent.keyboard('{Enter}');
+    await waitForPopup(canvasElement);
+    await expect(page.getByRole('combobox', { name: 'Search models' })).toHaveFocus();
+    await assertVisibleMaximum();
   },
 };
 

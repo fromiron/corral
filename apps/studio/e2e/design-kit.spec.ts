@@ -223,7 +223,8 @@ test('described select choices stay separated and readable without losing a draf
     await page.setViewportSize({ width, height: 844 });
     await picker.click();
     const options = page.getByRole('option');
-    await expect(options).toHaveCount(4);
+    await expect(options).toHaveCount(5);
+    await expect(page.getByRole('option', { name: /^Accept edits & checks/ })).toBeVisible();
     await expect
       .poll(() =>
         options.evaluateAll((rows) =>
@@ -255,4 +256,26 @@ test('described select choices stay separated and readable without losing a draf
   await expect(picker).toHaveText('Ask');
   await expect(picker).toHaveAttribute('aria-expanded', 'false');
   await expect(requestBox(page)).toHaveValue('Keep this draft');
+});
+
+test('expanding a participant keeps the meeting form anchored and its submit action reachable', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New meeting', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create a meeting' });
+  const details = dialog.getByRole('button', { name: 'Participant 1 nicknames and role' });
+  const before = await details.evaluate((element) => element.getBoundingClientRect().y);
+  await details.click();
+  await expect(details).toHaveAttribute('aria-expanded', 'true');
+  await expect(
+    dialog.getByRole('textbox', { name: 'Participant 1 nicknames (optional)' }),
+  ).toBeVisible();
+  const after = await details.evaluate((element) => element.getBoundingClientRect().y);
+  expect(Math.abs(after - before)).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 390, height: 520 });
+  const create = dialog.getByRole('button', { name: 'Create meeting', exact: true });
+  await expect(create).toBeInViewport({ ratio: 1 });
+  await create.click({ trial: true });
 });

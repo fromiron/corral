@@ -1140,11 +1140,9 @@ it('every send key sends to the meeting, Alt+Enter too, and an IME composition n
   });
   expect(f.meetings.send).toHaveBeenCalledTimes(3);
   expect(f.box.value).toBe('한글');
-  // One meaning, said once: the key hint names the send key alone, and there is no send menu
+  // One meaning, said by Send's own name: no key line repeats it, and there is no send menu
   // (it would never open); its place beside Send is kept, so Send sits where a conversation's does.
-  const keys = [...f.container.querySelectorAll('[data-slot="composer-key"]')];
-  expect(keys).toHaveLength(1);
-  expect(keys[0]?.textContent).toContain('keyHint.meeting');
+  expect(f.container.querySelector('[data-slot="composer-keys"]')).toBeNull();
   expect(f.container.querySelector('[data-slot="composer-send-menu"]')).toBeNull();
   expect(f.button('sendMenu')).toBeUndefined();
   expect(f.container.querySelector('[data-slot="composer-send-menu-place"]')).not.toBeNull();

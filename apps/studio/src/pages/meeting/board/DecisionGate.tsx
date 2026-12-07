@@ -20,7 +20,7 @@ import {
   useShape,
 } from '@corral/react/components';
 import { Check, Copy, Ellipsis, Link } from '@corral/react/icons';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useServices } from '../../../services.tsx';
@@ -102,6 +102,8 @@ export function DecisionGate({
   const [copied, setCopied] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const returnFocus = useRef(false);
+  const adoptedVersion = useRef<string | null>(null);
+  const versionLabelId = useId();
   const gate = decisionGate(view);
   const shape = useShape();
 
@@ -174,6 +176,7 @@ export function DecisionGate({
         setError(result.message);
         return;
       }
+      if ('decision' in result) adoptedVersion.current = result.decision.versionId;
       changeDecisionEdit(sessionId, { draft: null, withdrawal: null, command: null });
       await onChange();
     } catch (failure) {
@@ -311,10 +314,21 @@ export function DecisionGate({
       const copiedNow = copied === decisionText(decision.content, (field) => t(field));
       return frame(
         <>
-          <Badge color="green" className="self-start" data-gate-state>
+          <Badge id={versionLabelId} color="green" className="self-start" data-gate-state>
             {t('version', { number })}
           </Badge>
-          <h3 className="text-title wrap-anywhere" style={semibold}>
+          <h3
+            aria-describedby={versionLabelId}
+            tabIndex={-1}
+            className={cn('text-title wrap-anywhere', focusRing)}
+            style={semibold}
+            ref={(node) => {
+              if (!node || adoptedVersion.current !== decision.versionId) return;
+              adoptedVersion.current = null;
+              reveal(node.parentElement);
+              node.focus({ preventScroll: true });
+            }}
+          >
             {decision.content.goal}
           </h3>
         </>,
@@ -513,7 +527,7 @@ export function DecisionGate({
           {shown}
         </Elevated>
       ) : (
-        <p className="text-muted-foreground">{t('waiting')}</p>
+        <p className="text-muted-foreground">{t('startDiscussion')}</p>
       )}
       {error ? (
         <p role="alert" className="text-danger wrap-anywhere">

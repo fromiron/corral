@@ -130,6 +130,25 @@ it('names the Korean row’s sections as places', async () => {
   expect(jumps.map((button) => button.textContent)).toEqual(['라이브러리', '패키지']);
 });
 
+it('moves to the packages section without scrolling animation when motion is reduced', async () => {
+  api.entries.mockResolvedValueOnce([hook]);
+  const container = await show();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('prefers-reduced-motion'),
+  }));
+  const packages = container.querySelector<HTMLElement>('#resources-packages');
+  if (!packages) throw new Error('Missing packages section');
+  const scrollIntoView = vi.fn();
+  packages.scrollIntoView = scrollIntoView;
+  const jump = [...container.querySelectorAll<HTMLButtonElement>('nav button')].find(
+    (button) => button.textContent === messages.Packages.title,
+  );
+  if (!jump) throw new Error('Missing packages shortcut');
+  await act(async () => jump.click());
+  expect(document.activeElement).toBe(packages);
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
+});
+
 const second = { ...hook, resourceHash: 'hash_2', name: 'Notify on finish' };
 const archivedHook = {
   ...hook,

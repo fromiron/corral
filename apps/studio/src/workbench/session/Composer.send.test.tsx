@@ -566,10 +566,12 @@ describe('the target', () => {
 });
 
 describe('the key line', () => {
-  it('is there with only Send while nothing runs, and with the three keys while a run goes', async () => {
+  it('is not there while every key sends a new request, and names the three keys while a run goes', async () => {
     const f = await mount({ active: null });
-    expect(f.keysLine()?.textContent).toContain(messages.Composer.keyHint.new);
-    expect(f.keysLine()?.textContent).not.toContain(messages.Composer.keyHint.join);
+    // Send's name already says what the send key does; its tooltip names the key.
+    expect(f.keysLine()).toBeNull();
+    await f.type('First question');
+    expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
     await f.render(running);
     for (const kind of ['join', 'interrupt', 'queue'] as const)
       expect(f.keysLine()?.textContent).toContain(messages.Composer.keyHint[kind]);
@@ -802,8 +804,7 @@ describe('a run its record says ended, before the run list does', () => {
     );
     expect(f.container.textContent).not.toContain(messages.Composer.targetNone);
     expect(f.targetButton()).toBeNull();
-    expect(f.keyCount()).toBe(1);
-    expect(f.keysLine()?.textContent).toContain(messages.Composer.keyHint.new);
+    expect(f.keysLine()).toBeNull();
     await f.press();
     expect(f.sendCommand).not.toHaveBeenCalled();
     expect(f.startAuto).toHaveBeenCalledTimes(1);
@@ -984,7 +985,6 @@ describe('a fixed target', () => {
 
 describe('the tool line', () => {
   it.each([
-    ['nothing runs', null, {}, 1],
     ['the target cannot be cut', running, { exec_writer: 'waiting_children' }, 2],
     ['the target can be cut', running, { exec_writer: 'active' }, 3],
   ] as const)('lists each usable key once when %s', async (_, active, executions, count) => {

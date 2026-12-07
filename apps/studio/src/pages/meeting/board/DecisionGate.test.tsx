@@ -175,10 +175,10 @@ const type = async (box: Element, text: string) =>
     box.dispatchEvent(new Event('input', { bubbles: true }));
   });
 
-it('with nothing to adopt the gate is one line, with no action and no handoff', async () => {
-  const f = await mount({ ...view, minutes: [] } as unknown as MeetingView);
+it('directs a meeting without discussion back to chat to start', async () => {
+  const f = await mount({ ...view, rounds: [], minutes: [] });
   expect(f.gate().dataset.decisionGate).toBe('waiting');
-  expect(f.gate().textContent).toBe('waiting');
+  expect(f.gate().textContent).toBe('startDiscussion');
   expect(f.container.querySelector('button')).toBeNull();
 });
 

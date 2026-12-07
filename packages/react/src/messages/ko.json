@@ -6032,7 +6032,8 @@
   },
   "MeetingsDecisions": {
     "gate": "최종 결정",
-    "waiting": "비서가 정리하면 여기에 최종 결정이 섭니다",
+    "waiting": "비서에게 정리를 요청한 뒤 결정 후보를 검토하고 채택하세요.",
+    "startDiscussion": "대화에서 안건을 보내세요.",
     "version": "결정 v{number}",
     "proposed": "제안됨",
     "fullContent": "전체 내용",

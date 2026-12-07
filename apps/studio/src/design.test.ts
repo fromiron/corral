@@ -99,8 +99,8 @@ describe('design guard (Workbench polish P0)', () => {
     expect(found).toEqual([]);
   });
 
-  // DESIGN.md: radii are Tailwind's default scale, one value per name. Corral draws sm, lg, xl and
-  // 3xl; md (6px), 2xl (16px) and the deprecated bare `rounded` (sm again) stay out of its code.
+  // DESIGN.md: radii are Tailwind's default scale, one value per name. Corral draws sm, lg and xl
+  // (3xl is the kit's pill shape); md (6px), 2xl (16px) and the bare `rounded` stay out of its code.
   it('names radii by the Tailwind steps Corral draws, never md, 2xl or the bare alias', () => {
     const side = '(?:-(?:t|b|l|r|s|e|tl|tr|bl|br|ss|se|es|ee))?';
     const unused = new RegExp(`(?<![\\w-])rounded${side}(?:-(?:md|2xl))?(?![\\w(-])`, 'g');
