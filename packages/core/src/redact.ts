@@ -33,3 +33,10 @@ export function redactCredentialsAndPaths(
     '[path]',
   );
 }
+
+export function redactPortableText(text: string): string {
+  return redactCredentialsAndPaths(text, [], {
+    preserveLines: true,
+    additionalPathPattern: /\bfile:\/\/[^\s<>"']+/gi,
+  });
+}

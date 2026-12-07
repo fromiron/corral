@@ -6,6 +6,7 @@ import {
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
+import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it } from 'vitest';
 import {
   Coordinator,
@@ -24,7 +25,7 @@ const SESSION = 'session_chat';
 const ended = (status: string) => ['succeeded', 'failed', 'cancelled'].includes(status);
 
 function setup(
-  options: { maxArtifactBytes?: number; gate?: Gate; namespace?: string } = {},
+  options: { maxArtifactBytes?: number; gate?: Gate; namespace?: string; providers?: true } = {},
   store = new InMemoryRunStore(),
 ) {
   const starts: AgentStartInput[] = [];
@@ -33,6 +34,22 @@ function setup(
     clock: new FakeClock(),
     // A second Coordinator on the same store needs its own IDs.
     ids: new SequentialIdFactory(options.namespace),
+    ...(options.providers
+      ? {
+          models: {
+            resolve: (profile: string) => ({
+              ok: true as const,
+              snapshot: {
+                profile,
+                provider: profile,
+                modelId: `${profile}-model`,
+                auth: 'api_key' as const,
+              },
+            }),
+          },
+          admitExternalRoles: () => ({ writer: false }),
+        }
+      : {}),
     policy: {
       ...SPEC_HARD_CAPS,
       maxArtifactBytes: options.maxArtifactBytes ?? SPEC_HARD_CAPS.maxArtifactBytes,
@@ -64,6 +81,14 @@ function begin(
   agents = ['writer'],
 ) {
   const definition = linearCorral(agents);
+  if (optionsForProviders(extra)) {
+    const { profile, externalAgentId, ...rest } = extra;
+    for (const role of definition.roles) {
+      role.modelProfile = profile;
+      if (typeof externalAgentId === 'string') role.externalAgentId = externalAgentId;
+    }
+    extra = rest;
+  }
   definition.input = { ...definition.input, brief };
   return s.coordinator.startRun({
     schemaVersion: '0.1',
@@ -73,6 +98,12 @@ function begin(
     sessionId: SESSION,
     ...extra,
   } as Parameters<Coordinator['startRun']>[0]);
+}
+
+function optionsForProviders(
+  extra: Record<string, unknown>,
+): extra is { profile: string } & Record<string, unknown> {
+  return typeof extra.profile === 'string';
 }
 
 async function turn(
@@ -91,10 +122,89 @@ async function turn(
 const startOf = (s: Setup, runId: string) => s.starts.filter((input) => input.runId === runId);
 const briefOf = (input: AgentStartInput | undefined) =>
   input?.inputs.find((i) => i.name === 'brief')?.text;
+const handoffOf = (input: AgentStartInput | undefined) =>
+  input?.inputs.find((i) => i.name === 'Provider handoff')?.text;
 const started = (s: Setup, runId: string) =>
   s.store.readEvents(runId, 0)[0]?.payload as Record<string, unknown>;
 
 describe('session conversation continuity', () => {
+  it('pins an inspectable, bounded packet when a conversation changes provider', async () => {
+    const s = setup({ providers: true });
+    const first = await turn(s, 'old', '가'.repeat(4500), { profile: 'first-provider' });
+    const second = await turn(
+      s,
+      'recent',
+      'Use /home/person/private, file:///home/person/data and api_key=private-token',
+      {
+        profile: 'first-provider',
+        conversation: { throughRunId: first.runId },
+      },
+    );
+    expect(started(s, second.runId).providerHandoff).toBeUndefined();
+    const original = s.store.getRun(second.runId);
+    const next = {
+      profile: 'second-provider',
+      conversation: { throughRunId: second.runId },
+    };
+    const third = await turn(s, 'switch', 'Continue here', next);
+    expect(started(s, third.runId).providerHandoff).toMatchObject({
+      sourceRunId: second.runId,
+      sourceKind: 'pi',
+      sourceLabel: 'first-provider-model',
+      targetKind: 'pi',
+      targetLabel: 'second-provider-model',
+      unobservedSource: false,
+      includedCount: 1,
+      omittedRange: { omittedCount: 1, firstIndex: 1, lastIndex: 1, firstRunId: first.runId },
+    });
+    const packet = s.coordinator.getProviderHandoff(third.runId);
+    expect(packet?.text).toContain('Use [path]');
+    expect(packet?.text).not.toMatch(/private-token|\/home\/person|가/);
+    expect(packet?.metadata.byteCount).toBe(utf8ToBytes(packet?.text ?? '').length);
+    expect(handoffOf(startOf(s, third.runId)[0])).toBe(packet?.text);
+    expect(startOf(s, third.runId)[0]?.conversation).toBeUndefined();
+    expect((await turn(s, 'switch', 'Continue here', next)).runId).toBe(third.runId);
+    expect(s.store.getRun(second.runId)).toEqual(original);
+    expect(JSON.stringify(exportRunArchive(s.store, third.runId))).not.toContain('Use [path]');
+    const point = { sourceRunId: third.runId, requestStart: true as const };
+    const preview = s.coordinator.branchPreview(point);
+    const rerun = await s.coordinator.branchRun(
+      { ...point, commandId: 'rerun_switch', expectedHash: preview.hash },
+      async () => ({ sessionId: 'session_replay' }),
+    );
+    if (!rerun.runId) throw new Error(rerun.receipt.error?.message ?? 'the rerun did not start');
+    await waitForProjection(s.transport, rerun.runId, (p) => ended(p.status));
+    expect(handoffOf(startOf(s, rerun.runId)[0])).toBe(packet?.text);
+    expect(s.coordinator.getProviderHandoff(rerun.runId)).toEqual(packet);
+  });
+
+  it('carries explicit text to and from a fresh external ACP execution', async () => {
+    const s = setup({ providers: true });
+    const first = await turn(s, 'pi_turn', 'Earlier question', { profile: 'model-a' });
+    const external = await turn(s, 'external_turn', 'Review this', {
+      profile: 'model-a',
+      externalAgentId: 'local-reviewer',
+      mode: 'live',
+      conversation: { throughRunId: first.runId },
+    });
+    expect(started(s, external.runId).providerHandoff).toMatchObject({
+      sourceKind: 'pi',
+      targetKind: 'external_acp',
+      targetLabel: 'local-reviewer',
+    });
+    expect(handoffOf(startOf(s, external.runId)[0])).toContain('Earlier question');
+    const next = await turn(s, 'back_to_pi', 'Continue the review', {
+      profile: 'model-a',
+      conversation: { throughRunId: external.runId },
+    });
+    expect(started(s, next.runId).providerHandoff).toMatchObject({
+      sourceKind: 'external_acp',
+      unobservedSource: true,
+      targetKind: 'pi',
+    });
+    expect(handoffOf(startOf(s, next.runId)[0])).toContain('Review this');
+  });
+
   it('a follow-up carries earlier requests and answers as turns and keeps its brief as typed', async () => {
     const s = setup();
     const first = await turn(s, 'cmd_first', '피보나치 수열 설명해봐');

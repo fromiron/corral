@@ -32,6 +32,7 @@ export function cancellationFromSignal(signal: AbortSignal): DecisionCancellatio
 export interface RequestRuntimeOptions {
   store: ModelAttemptStore;
   onUsage?(intent: ModelRequestIntent): void;
+  onResponseHeaders?(providerId: string, headers: Headers, observedAt: string): void;
   acquire(signal: DecisionCancellation): Promise<() => void>;
   adopt?(intent: ModelRequestIntent): {
     release(): void;
@@ -303,6 +304,7 @@ export class ModelRequestRuntime {
             fetch: async (input, init) => {
               const received = await (options.fetch ?? globalThis.fetch)(input, init);
               response = { status: received.status, headers: new Headers(received.headers) };
+              this.options.onResponseHeaders?.(model.provider, response.headers, now());
               return received;
             },
             onProviderStreamEvent: async (data, selected) => {

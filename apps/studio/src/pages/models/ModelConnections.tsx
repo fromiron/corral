@@ -44,6 +44,7 @@ import {
   modelReady,
   sortConnections,
 } from './modelConnections.ts';
+import { ProviderQuotaDetails } from './ProviderQuotaDetails.tsx';
 
 /** A list longer than this gets a filter inside its row. */
 const FILTER_FROM = 12;
@@ -219,6 +220,11 @@ export function ModelConnections({
           catalog={catalog}
           profiles={profiles}
           config={config}
+          quota={
+            models && (provider.signedIn || state.kind === 'connected')
+              ? () => models.providerQuota(provider.providerId)
+              : null
+          }
           open={expanded === provider.providerId}
           busy={working}
           error={errors[provider.providerId] ?? null}
@@ -402,6 +408,7 @@ function ConnectionDetails({
   catalog,
   profiles,
   config,
+  quota,
   open,
   busy,
   error,
@@ -418,6 +425,7 @@ function ConnectionDetails({
   catalog: CatalogProvider[];
   profiles: ModelProfileView[];
   config: ModelConfig | null;
+  quota: (() => Promise<import('@corral/contracts').ProviderQuotaSnapshot>) | null;
   /** The row is expanded; folding it clears its filter. */
   open: boolean;
   busy: boolean;
@@ -641,6 +649,12 @@ function ConnectionDetails({
         <p role="alert" className="m-0 text-caption text-danger">
           {error}
         </p>
+      ) : null}
+      {quota ? (
+        <ProviderQuotaDetails
+          key={`${provider.providerId}:${provider.method}:${provider.source}:${provider.endpoint}`}
+          read={quota}
+        />
       ) : null}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-border pt-2.5">
         {provider.endpoint ? (

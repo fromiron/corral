@@ -78,6 +78,7 @@ export function OverviewPopover({ model }: { model: ChatWidgetModel }) {
   const t = useTranslations('Widgets');
   const locale = useLocale();
   const [detail, setDetail] = useState<OverviewDetail | null>(null);
+  const popup = useRef<{ close(): void; unmount(): void } | null>(null);
   // The occupancy pill's click sets this before the popover opens, so that open shows the detail.
   const fromOccupancy = useRef(false);
   const occupancy = model.context.percent;
@@ -85,6 +86,7 @@ export function OverviewPopover({ model }: { model: ChatWidgetModel }) {
   return (
     <div className="session-widget-access ml-auto flex shrink-0 items-center justify-end gap-1">
       <Popover
+        actionsRef={popup}
         onOpenChange={(open, change) => {
           const occupancyPressed = fromOccupancy.current;
           fromOccupancy.current = false;
@@ -133,7 +135,12 @@ export function OverviewPopover({ model }: { model: ChatWidgetModel }) {
           width={detail === 'context' ? 'lg' : 'md'}
           padding="none"
         >
-          <OverviewWidgets model={model} detail={detail} onDetail={setDetail} />
+          <OverviewWidgets
+            model={model}
+            detail={detail}
+            onDetail={setDetail}
+            onNavigate={() => popup.current?.close()}
+          />
         </PopoverPopup>
       </Popover>
     </div>
@@ -149,10 +156,12 @@ export function OverviewWidgets({
   model,
   detail: chosen,
   onDetail,
+  onNavigate,
 }: {
   model: ChatWidgetModel;
   detail?: OverviewDetail | null;
   onDetail?: (detail: OverviewDetail | null) => void;
+  onNavigate?: () => void;
 }) {
   const t = useTranslations('Widgets.overview');
   const [own, setOwn] = useState<OverviewDetail | null>(null);
@@ -222,7 +231,7 @@ export function OverviewWidgets({
             {t('heading')}
           </Button>
           {detail === 'context' ? (
-            <ContextDetail model={model} />
+            <ContextDetail model={model} onNavigate={onNavigate} />
           ) : detail === 'usage' && model.usage ? (
             <UsageDetail model={model} usage={model.usage} />
           ) : (

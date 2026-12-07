@@ -14,7 +14,84 @@ import {
   fauxAssistantMessage,
 } from '@earendil-works/pi-ai';
 import { expect, it, vi } from 'vitest';
+import { ProviderQuota } from '../src/models/provider-quota.ts';
 import { cancellationFromSignal, ModelRequestRuntime } from '../src/models/request-runtime.ts';
+
+it('observes quota from the physical provider response without converting reset durations or inferring limits', async () => {
+  const time = '2026-12-07T00:00:00.000Z';
+  const quota = new ProviderQuota(() => time);
+  const records = new Map<string, ModelAttempt>();
+  const runtime = new ModelRequestRuntime({
+    store: {
+      put: (attempt) => records.set(attempt.attemptId, structuredClone(attempt)),
+      get: (id) => records.get(id) ?? null,
+      list: () => [...records.values()],
+    },
+    acquire: async () => () => {},
+    now: () => new Date(time),
+    onResponseHeaders: (id, headers, observedAt) => quota.observe(id, headers, observedAt),
+  });
+  const model = createFauxCore({ provider: 'anthropic', models: [{ id: 'test', name: 'Test' }] })
+    .models[0]!;
+  const send = vi.fn(
+    async () =>
+      new Response('', {
+        headers: {
+          'x-ratelimit-remaining-requests': '17',
+          'x-ratelimit-reset-requests': '1m17s',
+          'anthropic-ratelimit-input-tokens-limit': '100',
+          'anthropic-ratelimit-input-tokens-remaining': '0',
+          'anthropic-ratelimit-input-tokens-reset': '2026-12-07T00:01:00Z',
+          'x-api-key': 'regression-secret',
+        },
+      }),
+  );
+  expect(await quota.read('anthropic')).toMatchObject({ status: 'unsupported' });
+  expect(send).not.toHaveBeenCalled();
+  await runtime
+    .stream(
+      {
+        streamSimple: (_model, _context, options) => {
+          const out = createAssistantMessageEventStream();
+          void (async () => {
+            await options?.fetch?.('https://test.invalid');
+            const message = fauxAssistantMessage('Done.');
+            out.push({ type: 'done', reason: 'stop', message });
+            out.end(message);
+          })();
+          return out;
+        },
+      },
+      model,
+      { messages: [] },
+      {
+        requestId: 'quota-fixture',
+        owner: { kind: 'draft', id: 'quota-fixture' },
+        purpose: 'draft',
+        revision: 0,
+      },
+      { fetch: send },
+    )
+    .result();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(await quota.read('anthropic')).toEqual({
+    providerId: 'anthropic',
+    source: 'response_headers',
+    observedAt: time,
+    status: 'reported',
+    windows: [
+      {
+        label: 'Input tokens',
+        remaining: 0,
+        limit: 100,
+        unit: 'tokens',
+        resetAt: '2026-12-07T00:01:00.000Z',
+      },
+      { label: 'Requests', remaining: 17, limit: null, unit: 'requests', resetAt: null },
+    ],
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+});
 
 it.each([false, true])(
   'zero usage is reported only when present in the provider frame (%s)',

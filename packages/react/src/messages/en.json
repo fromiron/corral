@@ -1,4 +1,66 @@
 {
+  "CliImport": {
+    "title": "Import CLI conversations",
+    "description": "Find Claude Code and Codex conversations recorded in this project folder.",
+    "linkProject": "Link a project folder before looking for CLI conversations.",
+    "scan": "Scan CLI conversations",
+    "scanning": "Scanning CLI conversations…",
+    "scanFailed": "Could not scan CLI conversations. Try again.",
+    "import": "Import",
+    "importNamed": "Import {name}",
+    "importing": "Importing conversation…",
+    "importFailed": "Could not import this conversation. Scan again to refresh the list.",
+    "found": "{count, plural, one {# conversation found} other {# conversations found}}",
+    "empty": "No conversations found in this project.",
+    "limited": "The scan reached its limit. These are partial results.",
+    "history": "Imported conversation",
+    "provenance": "Imported · not observed by Corral",
+    "source": { "claude_code": "Claude Code", "codex": "Codex" },
+    "importedAt": "Imported {time}",
+    "truncated": "{count, plural, one {# earlier message omitted} other {# earlier messages omitted}}",
+    "showMessages": "{count, plural, one {Read # message} other {Read # messages}}",
+    "reading": "Reading imported messages…",
+    "readFailed": "Could not load the imported conversation.",
+    "retry": "Retry",
+    "role": { "user": "User", "assistant": "Assistant" }
+  },
+  "ProviderHandoff": {
+    "title": "Provider Handoff",
+    "route": "{source} → {target}",
+    "builtAt": "Prepared {time}",
+    "turnCounts": "{included, number} turns included · {omitted, number} omitted",
+    "messageCounts": "{included, number} messages included · {omitted, number} omitted",
+    "openRun": "Open source run",
+    "openImport": "Open imported conversation",
+    "range": "Omitted range {first, number}–{last, number}",
+    "preview": "Read carried text",
+    "empty": "The packet contains no excerpts.",
+    "loading": "Loading the handoff…",
+    "failed": "Could not load the handoff text.",
+    "retry": "Retry"
+  },
+  "ProviderQuota": {
+    "check": "Check remaining quota",
+    "checking": "Checking quota…",
+    "observedAt": "Observed at {time}",
+    "checkedAt": "Checked at {time}",
+    "source": {
+      "response_headers": "Model response headers",
+      "provider_endpoint": "Provider query"
+    },
+    "unsupported": "This connection has no supported quota source.",
+    "notReported": "Remaining quota was not reported.",
+    "failed": "Could not check remaining quota.",
+    "remaining": "{remaining, number} remaining",
+    "limit": "Limit {limit, number}",
+    "resetAt": "Resets {time}",
+    "window": {
+      "requests": "Requests",
+      "tokens": "Tokens",
+      "inputTokens": "Input tokens",
+      "outputTokens": "Output tokens"
+    }
+  },
   "RunSetupSummary": {
     "heading": "Will apply",
     "savedRevision": "Saved version {revision, number}",

@@ -18,6 +18,8 @@ import {
   MeetingRunOrigin,
   ModelProfileSnapshot,
   PermissionMode,
+  ProviderContinuationTarget,
+  ProviderHandoffMetadata,
   PublicProofBriefView,
   ResumedFrom,
   RunEvent,
@@ -51,6 +53,8 @@ const Snapshot = z.strictObject({
   resumedFrom: ResumedFrom.optional(),
   branchedFrom: BranchedFrom.optional(),
   conversation: ContinuedConversation.optional(),
+  continuationTarget: ProviderContinuationTarget.optional(),
+  providerHandoff: ProviderHandoffMetadata.optional(),
   definition: CorralDefinition,
   definitionHash: z.string().regex(/^[0-9a-f]{64}$/),
   source: z

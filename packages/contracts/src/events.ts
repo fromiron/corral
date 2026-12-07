@@ -19,6 +19,7 @@ import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
 import { MeetingReadPath, MeetingRunOrigin } from './meeting.ts';
 import { MeetingHandoffOrigin } from './meeting-handoff.ts';
 import { PreviewControlReleased, PreviewControlTaken } from './preview-control.ts';
+import { ProviderHandoffMetadata } from './provider-portability.ts';
 import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
@@ -126,6 +127,7 @@ export const RunStarted = event(
     }).optional(),
     /** The session turns this run carries as conversation. */
     conversation: ContinuedConversation.optional(),
+    providerHandoff: ProviderHandoffMetadata.optional(),
     harnesses: z.record(Identifier, EffectiveHarnessSnapshot).optional(),
     /** The session project's checks a check Decision runs, pinned at start. */
     checks: EffectiveHarnessSnapshot.shape.projectTools.unwrap().optional(),

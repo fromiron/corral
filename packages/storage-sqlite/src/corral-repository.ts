@@ -1,4 +1,9 @@
-import type { Clock, CorralDefinition } from '@corral/contracts';
+import {
+  type CliSessionSource,
+  type Clock,
+  type CorralDefinition,
+  ImportedCliHistory,
+} from '@corral/contracts';
 import {
   type CorralRecord,
   type CorralRepository,
@@ -105,13 +110,15 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
       sessions: db.prepare(
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
-           auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json
+           auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
+           (SELECT origin_json FROM imported_cli_sessions WHERE session_id = work_sessions.id) AS import_json
            FROM work_sessions WHERE project_id = ?`,
       ),
       session: db.prepare(
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
-           auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json
+           auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
+           (SELECT origin_json FROM imported_cli_sessions WHERE session_id = work_sessions.id) AS import_json
            FROM work_sessions WHERE id = ?`,
       ),
       upsertSession: db.prepare(
@@ -128,6 +135,15 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
            objective = excluded.objective, pinned = excluded.pinned,
            revision = excluded.revision, updated_at = excluded.updated_at,
            archived_at = excluded.archived_at, entries_json = excluded.entries_json`,
+      ),
+      importedSession: db.prepare(
+        'SELECT session_id FROM imported_cli_sessions WHERE source = ? AND native_session_id = ?',
+      ),
+      importedHistory: db.prepare(
+        'SELECT origin_json, messages_json FROM imported_cli_sessions WHERE session_id = ?',
+      ),
+      insertImportedHistory: db.prepare(
+        'INSERT INTO imported_cli_sessions (source, native_session_id, session_id, origin_json, messages_json) VALUES (?, ?, ?, ?, ?)',
       ),
     };
   }
@@ -238,6 +254,68 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
       return this.saveSession(
         planSessionCreate(input, { now: this.clock.nowIso(), sessionId: this.newId('session') }),
       );
+    })();
+  }
+
+  importedSession(source: CliSessionSource, nativeSessionId: string) {
+    const row = this.sql.importedSession.get(source, nativeSessionId) as
+      | { session_id: string }
+      | undefined;
+    return row ? this.session(row.session_id) : null;
+  }
+
+  importedHistory(sessionId: string): ImportedCliHistory | null {
+    const row = this.sql.importedHistory.get(sessionId) as
+      | {
+          origin_json: string;
+          messages_json: string;
+        }
+      | undefined;
+    return row
+      ? ImportedCliHistory.parse({
+          origin: JSON.parse(row.origin_json),
+          messages: JSON.parse(row.messages_json),
+        })
+      : null;
+  }
+
+  createImportedSession(input: {
+    projectId: string;
+    title: string;
+    nativeSessionId: string;
+    history: ImportedCliHistory;
+  }): SessionResult {
+    return this.db.transaction((): SessionResult => {
+      const { projectId, title, nativeSessionId } = input;
+      const history = ImportedCliHistory.parse(input.history);
+      const existing = this.importedSession(history.origin.source, nativeSessionId);
+      if (existing)
+        return existing.projectId === projectId
+          ? { ok: true, session: existing }
+          : { ok: false, error: 'not_found', message: 'no matching CLI session in this project' };
+      const refused = projectRefusal(this.project(projectId), projectId);
+      if (refused && !refused.ok)
+        return { ok: false, error: 'not_found', message: refused.message };
+      const result = this.saveSession(
+        planSessionCreate(
+          { projectId, title },
+          {
+            now: history.origin.importedAt,
+            sessionId: this.newId('session'),
+          },
+        ),
+      );
+      if (!result.ok) return result;
+      this.sql.insertImportedHistory.run(
+        history.origin.source,
+        nativeSessionId,
+        result.session.sessionId,
+        JSON.stringify(history.origin),
+        JSON.stringify(history.messages),
+      );
+      const session = this.session(result.session.sessionId);
+      if (!session) throw new Error('imported session was not saved');
+      return { ok: true, session };
     })();
   }
 
@@ -436,6 +514,7 @@ interface SessionRow {
   delegation_origin_json: string | null;
   comparison_origin_json: string | null;
   triage_json: string | null;
+  import_json?: string | null;
 }
 
 function sessionFromRow(row: SessionRow): WorkSession {
@@ -461,6 +540,9 @@ function sessionFromRow(row: SessionRow): WorkSession {
       row.comparison_origin_json === null ? null : readJson(row.comparison_origin_json, row.id),
     ...(row.triage_json
       ? { triage: readJson<WorkSession['triage']>(row.triage_json, row.id) }
+      : {}),
+    ...(row.import_json
+      ? { imported: readJson<WorkSession['imported']>(row.import_json, row.id) }
       : {}),
     entries: readJson(row.entries_json, row.id),
     auto: row.auto_json === null ? null : readJson(row.auto_json, row.id),

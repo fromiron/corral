@@ -794,6 +794,10 @@ export class HttpSseTransport implements RuntimeTransport {
     return turn;
   }
 
+  providerHandoff(runId: string): Promise<import('@corral/contracts').ProviderHandoffPacket> {
+    return this.http.json(`/runs/${encodeURIComponent(runId)}/provider-handoff`);
+  }
+
   listRuns(): Promise<RunSummary[]> {
     return this.http.json('/runs');
   }
@@ -1345,6 +1349,23 @@ export class RestCorralRepository implements CorralRepository {
     return this.projectWrite('/sessions', 'POST', input) as Promise<SessionResult>;
   }
 
+  scanCliSessions(projectId: string): Promise<import('@corral/contracts').CliImportScan> {
+    return this.http.json(`/projects/${encodeURIComponent(projectId)}/cli-sessions/scan`, {
+      method: 'POST',
+    });
+  }
+
+  importCliSession(projectId: string, candidateId: string): Promise<WorkSession> {
+    return this.http.json(`/projects/${encodeURIComponent(projectId)}/cli-sessions/import`, {
+      method: 'POST',
+      body: JSON.stringify({ candidateId }),
+    });
+  }
+
+  importedHistory(sessionId: string): Promise<import('@corral/contracts').ImportedCliHistory> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/imported-history`);
+  }
+
   updateSession(sessionId: string, change: SessionChange): Promise<SessionResult> {
     return this.projectWrite(
       `/sessions/${encodeURIComponent(sessionId)}`,
@@ -1656,6 +1677,12 @@ export class ModelsApi {
 
   auth(): Promise<ProviderAuthView[]> {
     return this.http.json('/model-auth');
+  }
+
+  providerQuota(providerId: string): Promise<import('@corral/contracts').ProviderQuotaSnapshot> {
+    return this.http.json(`/models/providers/${encodeURIComponent(providerId)}/quota`, {
+      method: 'POST',
+    });
   }
 
   startLogin(providerId: string): Promise<LoginView> {

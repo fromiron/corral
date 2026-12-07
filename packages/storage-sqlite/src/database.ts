@@ -1039,6 +1039,17 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
         db.exec('ALTER TABLE pull_request_watches ADD COLUMN associated_head_sha TEXT');
     },
   },
+  {
+    name: '0065_imported_cli_sessions',
+    sql: `CREATE TABLE IF NOT EXISTS imported_cli_sessions (
+      source TEXT NOT NULL CHECK (source IN ('claude_code', 'codex')),
+      native_session_id TEXT NOT NULL,
+      session_id TEXT NOT NULL UNIQUE REFERENCES work_sessions(id) ON DELETE CASCADE,
+      origin_json TEXT NOT NULL CHECK (json_valid(origin_json)),
+      messages_json TEXT NOT NULL CHECK (json_valid(messages_json)),
+      PRIMARY KEY (source, native_session_id)
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

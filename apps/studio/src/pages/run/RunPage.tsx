@@ -92,6 +92,7 @@ import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { ExecutionEvidence } from '../../workbench/ExecutionEvidence.tsx';
 import { ExportReplayButton } from '../../workbench/ExportReplayButton.tsx';
+import { ProviderHandoff } from '../../workbench/ProviderHandoff.tsx';
 import { useRunHeadCarriesControls } from '../../workbench/panel/runHeadControls.ts';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { RunDetailSearch } from '../../workbench/panels/routes.ts';
@@ -709,11 +710,7 @@ function RunWorkspace({
       {projection && !TERMINAL_RUN_STATUSES.has(projection.status) && streamError ? (
         <div role="status" className="flex flex-wrap items-center gap-2 px-4 py-1 text-caption">
           <p>{recovery('reconnectHint')}</p>
-          <Button
-            size="compact"
-            variant="tertiary"
-            onClick={() => void session.getState().open(runId)}
-          >
+          <Button variant="tertiary" onClick={() => void session.getState().open(runId)}>
             {recovery('reconnect')}
           </Button>
         </div>
@@ -755,6 +752,11 @@ function RunWorkspace({
             hidden={steeringOpen && !documentOpen}
             className="min-h-0 flex-1"
           >
+            {projection?.providerHandoff ? (
+              <div className="px-4 py-3">
+                <ProviderHandoff key={runId} runId={runId} record={projection.providerHandoff} />
+              </div>
+            ) : null}
             {projection?.status === 'interrupted' &&
             projection.mode === 'live' &&
             workspaces &&

@@ -3425,6 +3425,162 @@
               ],
               "additionalProperties": false
             },
+            "providerHandoff": {
+              "type": "object",
+              "properties": {
+                "sourceKind": {
+                  "type": "string",
+                  "enum": [
+                    "pi",
+                    "external_acp",
+                    "imported"
+                  ]
+                },
+                "sourceRunId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sourceSessionId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "sourceLabel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "sourceProviderId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "sourceCli": {
+                  "type": "string",
+                  "enum": [
+                    "claude_code",
+                    "codex"
+                  ]
+                },
+                "targetKind": {
+                  "type": "string",
+                  "enum": [
+                    "pi",
+                    "external_acp"
+                  ]
+                },
+                "targetLabel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "targetProviderId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "builtAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "unobservedSource": {
+                  "type": "boolean"
+                },
+                "byteBudget": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16384
+                },
+                "characterBudget": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 8192
+                },
+                "byteCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16384
+                },
+                "characterCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8192
+                },
+                "textHash": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "includedCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "omittedRange": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "omittedCount": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "firstIndex": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "lastIndex": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "firstRunId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                        },
+                        "lastRunId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                        }
+                      },
+                      "required": [
+                        "omittedCount",
+                        "firstIndex",
+                        "lastIndex"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "sourceKind",
+                "sourceRunId",
+                "sourceSessionId",
+                "sourceLabel",
+                "targetKind",
+                "targetLabel",
+                "builtAt",
+                "unobservedSource",
+                "byteBudget",
+                "characterBudget",
+                "byteCount",
+                "characterCount",
+                "textHash",
+                "includedCount",
+                "omittedRange"
+              ],
+              "additionalProperties": false
+            },
             "harnesses": {
               "type": "object",
               "propertyNames": {

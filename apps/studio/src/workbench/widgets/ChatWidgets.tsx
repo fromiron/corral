@@ -12,6 +12,7 @@ import { ArrowRight, ChevronDown, FileDiff } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ComponentProps, type ReactNode, useId, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
+import { ProviderHandoff } from '../ProviderHandoff.tsx';
 import type { SessionSearch } from '../panels/routes.ts';
 import { formatCount } from './numbers.ts';
 import { RunStatusAnnouncement } from './RunStatusAnnouncement.tsx';
@@ -134,7 +135,13 @@ function CompactRequest({
 }
 
 /** ContextInspector: what the presented run's last request held. */
-export function ContextDetail({ model }: { model: ChatWidgetModel }) {
+export function ContextDetail({
+  model,
+  onNavigate,
+}: {
+  model: ChatWidgetModel;
+  onNavigate?: () => void;
+}) {
   const t = useTranslations('Widgets');
   const tc = useTranslations('Widgets.category');
   const { context } = model;
@@ -176,6 +183,14 @@ export function ContextDetail({ model }: { model: ChatWidgetModel }) {
           </p>
         ) : null}
       </div>
+      {model.runId && model.providerHandoff ? (
+        <ProviderHandoff
+          key={model.runId}
+          runId={model.runId}
+          record={model.providerHandoff}
+          onNavigate={onNavigate}
+        />
+      ) : null}
       {/* Before a measured request the heading and its badge already say so; no line repeats it. */}
       {context.tokens != null ? (
         <div className="flex items-center justify-between gap-4">

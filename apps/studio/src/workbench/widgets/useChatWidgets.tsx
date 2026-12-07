@@ -70,6 +70,7 @@ export interface ChatWidgetModel {
   readState: 'empty' | 'loading' | 'ready' | 'error';
   retryRead: () => void;
   context: ContextPresentation;
+  providerHandoff?: import('@corral/contracts').ProviderHandoffMetadata;
   reserveTokens: number | null;
   chips: ReturnType<typeof visibleWidgets>;
   changesLabel: 'provisional' | 'fixed' | 'unavailable' | 'error' | null;
@@ -573,6 +574,7 @@ function useChatWidgetState(
     simulated: Boolean(simulated),
     readState,
     retryRead: retryCurrentRead,
+    providerHandoff: projection?.providerHandoff,
     context:
       readState === 'error'
         ? { ...context, completeness: 'error' }

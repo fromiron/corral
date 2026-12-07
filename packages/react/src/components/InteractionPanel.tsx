@@ -884,7 +884,6 @@ function UserQuestionPrompt({
             <Button
               type="button"
               variant="ghost"
-              size="compact"
               onClick={() => document.getElementById(inputId)?.click()}
             >
               <FileIcon />
@@ -895,7 +894,6 @@ function UserQuestionPrompt({
                 key={questionAttachmentKey(file)}
                 type="button"
                 variant="tertiary"
-                size="compact"
                 aria-label={t('answerRemoveAttachment', { name: file.name })}
                 className="min-w-0 max-w-full"
                 onClick={() => {

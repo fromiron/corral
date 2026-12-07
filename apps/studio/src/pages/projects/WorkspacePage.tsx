@@ -65,7 +65,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 import { projectName, projectsChanged, setCurrentProject } from '../../projects.ts';
 import { workspaceRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
@@ -106,6 +106,7 @@ import { useSessionAge } from '../../workbench/useSessionAge.ts';
 import { useSettledPresence } from '../../workbench/useSettledPresence.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
+import { CliImportDialog } from './CliImportDialog.tsx';
 
 // A project's workspace (docs/specs/workbench.md#전역-셸과-화면-틀): the kit page frame with the
 // project's name, folder state, pending count and actions, then Sessions · Runs · Environment ·
@@ -214,7 +215,12 @@ export function WorkspacePage() {
                         </Button>
                       </>
                     )}
-                    <ProjectMenu project={project} onError={(message) => setErrors([message])} />
+                    <ProjectMenu
+                      key={projectId}
+                      project={project}
+                      linked={folder.state === 'ready' && !folder.binding.missing}
+                      onError={(message) => setErrors([message])}
+                    />
                   </div>
                 </div>
                 {project.archivedAt ? (
@@ -469,15 +475,19 @@ function ProjectTabs({
 /** The project's "more" menu: rename, archive or restore, and the way to all projects. */
 function ProjectMenu({
   project,
+  linked,
   onError,
 }: {
   project: ProjectSummary;
+  linked: boolean;
   onError: (message: string) => void;
 }) {
   const t = useTranslations('Projects');
-  const { repository } = useServices();
+  const ti = useTranslations('CliImport');
+  const { repository, cliImports } = useServices();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const shown = projectName(project, t('defaultName'));
@@ -506,6 +516,9 @@ function ProjectMenu({
           <Ellipsis />
         </MenuTrigger>
         <MenuPopup align="end" className="min-w-52">
+          {cliImports && !project.archivedAt ? (
+            <MenuItem onClick={() => setImportOpen(true)}>{ti('title')}</MenuItem>
+          ) : null}
           <MenuItem
             onClick={() => {
               setName(shown);
@@ -524,6 +537,13 @@ function ProjectMenu({
           <MenuItem render={<Link to="/projects" />}>{t('allProjects')}</MenuItem>
         </MenuPopup>
       </Menu>
+      {importOpen ? (
+        <CliImportDialog
+          projectId={project.projectId}
+          linked={linked}
+          onClose={() => setImportOpen(false)}
+        />
+      ) : null}
       <Dialog open={editing} onOpenChange={(open) => !open && setEditing(false)}>
         <DialogContent>
           <form onSubmit={submit}>
@@ -1354,6 +1374,8 @@ function SessionRow({
   const presenceText = useTranslations('Presence');
   const t = useTranslations('Sessions');
   const ti = useTranslations('Inbox');
+  const imported = useTranslations('CliImport');
+  const format = useFormatter();
   const ago = useSessionAge();
   const size = useSize();
   const terminal = uncertainSessionTerminal(x.sessionId, attention);
@@ -1414,6 +1436,24 @@ function SessionRow({
               <span className={cn('min-w-0 truncate text-foreground', size.type.body)}>
                 {x.title}
               </span>
+              {x.imported ? (
+                <span className="mt-0.5 flex flex-wrap items-center gap-1 text-caption text-muted-foreground">
+                  <Badge>{imported('provenance')}</Badge>
+                  {imported(`source.${x.imported.source}`)}
+                  {' · '}
+                  <time dateTime={x.imported.importedAt}>
+                    {imported('importedAt', {
+                      time: format.dateTime(new Date(x.imported.importedAt), {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      }),
+                    })}
+                  </time>
+                  {x.imported.omittedMessageCount
+                    ? ` · ${imported('truncated', { count: x.imported.omittedMessageCount })}`
+                    : null}
+                </span>
+              ) : null}
               {x.triage?.reason && !x.archivedAt ? (
                 <span className="text-caption text-muted-foreground">
                   <SessionTriageStatus triage={x.triage} />

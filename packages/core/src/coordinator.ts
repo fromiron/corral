@@ -47,6 +47,7 @@ import {
   ImageGenerationProfile,
   type ImageGenerationResult,
   ImageInput,
+  type ImportedCliHistory,
   type InputBinding,
   isWorkAgent,
   LspQuery,
@@ -67,6 +68,7 @@ import {
   type PreviewServiceRegistration,
   type PreviewToolName,
   ProtectedContext,
+  type ProviderHandoffPacket,
   ProviderPayloadRecord,
   type ReasoningLevel,
   type ReasoningPolicy,
@@ -192,6 +194,13 @@ import {
   toolGrantKey,
   toolRunGrant,
 } from './projection.ts';
+import {
+  buildProviderHandoff,
+  continuationTarget,
+  type ExternalContinuationTarget,
+  PROVIDER_HANDOFF,
+  providerHandoffHash,
+} from './provider-handoff.ts';
 import { fittedLevel, fixedReasoning, levelRank, reasoningError } from './reasoning.ts';
 import { recipeAttempts } from './review-recipe.ts';
 import { planRun, type RunPlan } from './run-plan.ts';
@@ -439,6 +448,8 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 }
 
 export interface CoordinatorDeps {
+  externalContinuationTarget?: ExternalContinuationTarget;
+  importedHistory?(sessionId: string): ImportedCliHistory | null;
   admitExternalRoles?(
     roles: readonly AgentRole[],
     sessionId: string | undefined,
@@ -954,6 +965,8 @@ class StorageUnavailableError extends Error {}
 
 export class Coordinator {
   private readonly admitExternalRoles: CoordinatorDeps['admitExternalRoles'];
+  private readonly externalContinuationTarget: CoordinatorDeps['externalContinuationTarget'];
+  private readonly importedHistory: CoordinatorDeps['importedHistory'];
   private readonly clock: Clock;
   private readonly ids: IdFactory;
   private readonly agents: AgentAdapter;
@@ -1003,6 +1016,8 @@ export class Coordinator {
 
   constructor(deps: CoordinatorDeps) {
     this.admitExternalRoles = deps.admitExternalRoles;
+    this.externalContinuationTarget = deps.externalContinuationTarget;
+    this.importedHistory = deps.importedHistory;
     this.clock = deps.clock;
     this.ids = deps.ids;
     this.agents = deps.agents;
@@ -1424,6 +1439,15 @@ export class Coordinator {
       const definition = JSON.parse(canonicalJson(source.snapshot.definition)) as CorralDefinition;
       const began = this.conversationOf(source);
       if (began && 'error' in began) throw new ToolRefusal(began.error.code, began.error.message);
+      const handoff = source.snapshot.providerHandoff;
+      if (
+        handoff &&
+        (handoff.byteCount > this.policy.maxArtifactBytes || !this.getProviderHandoff(source.runId))
+      )
+        throw new ToolRefusal(
+          'CAPABILITY_DENIED',
+          'the source provider handoff is unavailable at this budget',
+        );
       const files = point.contextOnly ? null : (this.files?.runStartFiles?.(source.runId) ?? null);
       const modelHashes = Object.fromEntries(
         Object.entries(source.snapshot.models).map(([id, model]) => [id, hashOf(model)]),
@@ -1435,7 +1459,14 @@ export class Coordinator {
         ]),
       );
       const preview: MessageBranchPreview = {
-        hash: hashOf({ point, definition, files, modelHashes, harnessHashes }),
+        hash: hashOf({
+          point,
+          definition,
+          files,
+          modelHashes,
+          harnessHashes,
+          ...(handoff ? { handoff: handoff.textHash } : {}),
+        }),
         sourceRunId: source.runId,
         artifactVersionId: null,
         sourceSeq: 1,
@@ -1998,15 +2029,24 @@ export class Coordinator {
       : resolved;
     if ('error' in seeded) return refuse(seeded.error);
     // a resumed, branched or meeting context already carries its own history.
-    const conversation =
-      request.conversation && !recovery && !branch && !meeting
-        ? this.sessionConversation(sent.sessionId, request.conversation.throughRunId)
-        : branch && branch.preview.artifactVersionId === null
-          ? this.conversationOf(branch.source)
-          : forkSource && !recovery && !meeting
-            ? this.conversationOf(forkSource)
-            : undefined;
-    if (conversation && 'error' in conversation) return refuse(conversation.error);
+    const throughRunId =
+      !recovery && !branch && !meeting ? request.conversation?.throughRunId : undefined;
+    const through = throughRunId ? this.store.getRun(throughRunId) : null;
+    if (
+      throughRunId &&
+      (!sent.sessionId ||
+        through?.sessionId !== sent.sessionId ||
+        !TERMINAL_RUN_STATUSES.has(through.projection.status))
+    )
+      return refuse({ code: 'TARGET_NOT_FOUND', message: 'no such ended run in this session' });
+    const inheritedConversation =
+      branch && branch.preview.artifactVersionId === null
+        ? this.conversationOf(branch.source)
+        : forkSource && !recovery && !meeting
+          ? this.conversationOf(forkSource)
+          : undefined;
+    if (inheritedConversation && 'error' in inheritedConversation)
+      return refuse(inheritedConversation.error);
     const referenced = request.references?.length
       ? this.withReferences(seeded.definition, request.references)
       : seeded;
@@ -2139,6 +2179,69 @@ export class Coordinator {
         message: unusable.map((u) => u.message).join('; '),
       });
     }
+    const target =
+      request.sessionId && !meeting
+        ? continuationTarget(
+            planned.definition,
+            models,
+            request.mode,
+            this.externalContinuationTarget,
+          )
+        : undefined;
+    const source =
+      through &&
+      (through.snapshot.continuationTarget ??
+        continuationTarget(
+          through.snapshot.definition,
+          through.snapshot.models,
+          through.snapshot.mode,
+          this.externalContinuationTarget,
+        ));
+    const sessionId = request.sessionId;
+    const handoffSource =
+      branch?.preview.artifactVersionId === null && branch.source.snapshot.providerHandoff
+        ? branch.source.runId
+        : null;
+    const replayHandoff = handoffSource ? this.getProviderHandoff(handoffSource) : null;
+    if (handoffSource && !replayHandoff)
+      return refuse({
+        code: 'CAPABILITY_DENIED',
+        message: 'the source provider handoff is unavailable',
+      });
+    let handoffPacket: ProviderHandoffPacket | undefined = replayHandoff ?? undefined;
+    if (sessionId && target && !request.startFrom && !recovery && !forkFrom && !branch) {
+      if (through && source && (source.kind !== target.kind || source.key !== target.key)) {
+        const { turns, omitted } = this.sessionTurns(sessionId, through.runId);
+        handoffPacket = buildProviderHandoff(
+          {
+            kind: source.kind,
+            sessionId,
+            runId: through.runId,
+            label: source.label,
+            turns,
+            providerId: source.providerId,
+            previouslyOmitted: omitted,
+          },
+          target,
+          this.clock.nowIso(),
+          this.policy.maxArtifactBytes,
+        );
+      } else if (!through && this.importedHistory) {
+        const history = this.importedHistory(sessionId);
+        if (history && !this.store.listRuns().some((run) => run.sessionId === sessionId))
+          handoffPacket = buildProviderHandoff(
+            { kind: 'imported', sessionId, history },
+            target,
+            this.clock.nowIso(),
+            this.policy.maxArtifactBytes,
+          );
+      }
+    }
+    const conversation =
+      through && sessionId && !handoffPacket
+        ? this.sessionConversation(sessionId, through.runId)
+        : inheritedConversation;
+    if (conversation && 'error' in conversation) return refuse(conversation.error);
     const images: ImageInput[] = [];
     if (planned.definition.input.images?.length) {
       const consultRoles = new Set(
@@ -2514,6 +2617,8 @@ export class Coordinator {
           }
         : {}),
       ...(conversation ? { conversation: conversation.provenance } : {}),
+      ...(target ? { continuationTarget: target } : {}),
+      ...(handoffPacket ? { providerHandoff: handoffPacket.metadata } : {}),
       ...(recovery
         ? {
             resumedFrom: {
@@ -2633,6 +2738,7 @@ export class Coordinator {
               }
             : {}),
           ...(snapshot.conversation ? { conversation: snapshot.conversation } : {}),
+          ...(snapshot.providerHandoff ? { providerHandoff: snapshot.providerHandoff } : {}),
           ...(snapshot.autoRoute ? { autoRoute: snapshot.autoRoute } : {}),
           ...(snapshot.meetingHandoff ? { meetingHandoff: snapshot.meetingHandoff } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
@@ -2686,6 +2792,7 @@ export class Coordinator {
             SESSION_CONVERSATION,
             canonicalJson(conversation.conversation),
           );
+        if (handoffPacket) this.store.putArtifactText(runId, PROVIDER_HANDOFF, handoffPacket.text);
         if (recovery && snapshot.resumedFrom)
           this.store.putArtifactText(
             runId,
@@ -5110,6 +5217,15 @@ export class Coordinator {
     return this.store.getRun(runId)?.snapshot ?? null;
   }
 
+  getProviderHandoff(runId: string): ProviderHandoffPacket | null {
+    const metadata = this.getRunSnapshot(runId)?.providerHandoff;
+    if (!metadata) return null;
+    const text = this.store.getArtifactText(runId, PROVIDER_HANDOFF);
+    return text !== null && providerHandoffHash(text) === metadata.textHash
+      ? { metadata, text }
+      : null;
+  }
+
   observePreviewControl(runId: string, input: PreviewControlObservation): boolean {
     const run = this.live.get(runId);
     if (!run || TERMINAL_RUN_STATUSES.has(run.projection.status)) return false;
@@ -5183,7 +5299,9 @@ export class Coordinator {
         (summary) =>
           !runId ||
           summary.runId === runId ||
-          (current?.sessionId && summary.sessionId === current.sessionId),
+          (!current?.snapshot.providerHandoff &&
+            current?.sessionId &&
+            summary.sessionId === current.sessionId),
       )
       .map((summary) => this.store.getRun(summary.runId)!)
       .filter((run) => canReleaseArtifactBodies(run.projection));
@@ -5203,6 +5321,7 @@ export class Coordinator {
             if (summary.sessionId !== run.sessionId || summary.status !== 'succeeded') return false;
             const candidate = this.store.getRun(summary.runId);
             return (
+              (!candidate?.snapshot.providerHandoff || summary.runId === run.runId) &&
               candidate?.snapshot.meeting?.participantId === run.snapshot.meeting?.participantId &&
               !!candidate?.projection.output?.artifactVersionIds.length
             );
@@ -5223,7 +5342,10 @@ export class Coordinator {
         (!!run.snapshot.meeting ||
           (!!run.sessionId &&
             later.some(
-              (summary) => summary.sessionId === run.sessionId && summary.status === 'succeeded',
+              (summary) =>
+                summary.sessionId === run.sessionId &&
+                summary.status === 'succeeded' &&
+                !this.store.getRun(summary.runId)?.snapshot.providerHandoff,
             )));
       const retained = [
         ...new Set([
@@ -5248,6 +5370,7 @@ export class Coordinator {
         changes.push({ runId: run.runId, ...prepared });
       }
       const operational: string[] = [];
+      if (run.snapshot.providerHandoff) operational.push(PROVIDER_HANDOFF);
       // A meeting participant owns one current context for its next turn, never a checkpoint archive.
       if (run.snapshot.meeting && !superseded) {
         const checkpoint = Object.values(run.projection.runtimeCheckpoints ?? {}).at(-1);
@@ -6550,6 +6673,15 @@ export class Coordinator {
       : (item ? [{ kind: 'run_input' as const, name: 'criteria' }] : bindings).map((binding) =>
           this.resolveInputs(run, spec.nodeId, [binding], spec.iterationId, requiredSources),
         );
+    const handoffText =
+      run.snapshot.providerHandoff &&
+      run.snapshot.continuationTarget?.nodeId === spec.nodeId &&
+      !item &&
+      !contextRef &&
+      spec.assignment.kind === 'scheduled' &&
+      !spec.inputs
+        ? (this.getProviderHandoff(run.runId)?.text ?? null)
+        : null;
     const input: AgentStartInput = {
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
       ...(conversation ? { conversation } : {}),
@@ -6607,6 +6739,17 @@ export class Coordinator {
         ...(callables.replyToChildren ? { replyToChildren: true } : {}),
       },
       inputs: spec.inputs ?? [
+        ...(handoffText
+          ? [
+              {
+                name: 'Provider handoff',
+                kind: 'run_input' as const,
+                artifactVersionId: null,
+                sourceRef: PROVIDER_HANDOFF,
+                text: handoffText,
+              },
+            ]
+          : []),
         ...images.map((image) => ({
           name: image.name,
           kind: 'explicit_version' as const,
