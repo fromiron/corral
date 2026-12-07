@@ -38,14 +38,16 @@ export type KeyMeaning = SendKind | 'meeting';
  */
 export type SendRow = Situation | 'meeting';
 
+const SAYS_SEND: ReadonlySet<KeyMeaning> = new Set(['new', 'meeting']);
+
 /**
- * The keys usable now and what each sends, on one line whose height never changes: Send alone
- * while nothing runs, the three keys while a run goes. A key that sends the same as one before
- * it is left out (an execution that cannot be cut joins with the interrupt key too). It closes
- * the tool line's left side, next to Send. It shows whole or not at all: where the line runs
- * short the folder notice gives way first, and only then does the hint drop (the send menu
- * lists the same keys). While the run's record is being read the keys are not known yet: the
- * line keeps its place, empty.
+ * The keys usable now and what each sends, on one line whose height never changes, once a key
+ * sends other than Send's name says (a run goes); until then Send's tooltip names its key. A key
+ * that sends the same as one before it is left out (an execution that cannot be cut joins with
+ * the interrupt key too). It closes the tool line's left side, next to Send. It shows whole or
+ * not at all: where the line runs short the folder notice gives way first, and only then does
+ * the hint drop (the send menu lists the same keys). While the run's record is being read the
+ * keys are not known yet: the line keeps its place, empty.
  */
 export function KeyHint({
   keys,
@@ -61,6 +63,7 @@ export function KeyHint({
   const tc = useTranslations('Composer');
   const labels = sendKeyLabels(sendKey);
   const shown = loading ? [] : usableRoles(keys, situation);
+  if (!loading && shown.every((role) => SAYS_SEND.has(keys[role]))) return null;
   return (
     <p
       data-slot="composer-keys"

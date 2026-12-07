@@ -1209,9 +1209,10 @@ it('shows the send keys on the tool line, never a send mode to choose first', as
   const finished = { ...active, runId: 'finished', sessionId, status: 'succeeded' as const };
   const f = await mount(sessionId, null, [], [finished]);
   const line = f.container.querySelector('[data-slot="composer-notes"]');
-  // Idle, every key sends a new request: the status line names nothing and the keys say Send.
+  // Idle, every key sends a new request: the status line names nothing, and no key line repeats
+  // what Send's own name says.
   expect(line?.textContent).not.toContain(messages.Sessions.intent.next);
-  expect(keys(f.container)).toContain(messages.Composer.keyHint.new);
+  expect(f.container.querySelector('[data-slot="composer-keys"]')).toBeNull();
   expect(f.container.querySelector('[data-slot="composer-target"]')).toBeNull();
   // A running target: the keys join, interrupt and queue, and the target is named.
   const running = await mount('two_modes', { ...active, sessionId: 'two_modes' });

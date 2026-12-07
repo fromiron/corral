@@ -367,7 +367,14 @@ it('says the pending count once, in the header', async () => {
   expect(container.textContent?.match(/2 pending/g)).toHaveLength(1);
 });
 
-it('shows one empty state when the project has no sessions; the header alone starts one', async () => {
+const named = (root: ParentNode, name: string) =>
+  [...root.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (button) => (button.getAttribute('aria-label') ?? button.textContent) === name,
+  );
+const emptyBox = (container: HTMLElement) =>
+  container.querySelector<HTMLElement>('[role="tabpanel"] [data-slot="empty-state"]');
+
+it('shows one empty state holding the start when the project has no sessions', async () => {
   fixture.data = { ...fixture.data, sessions: [] };
   const createSession = vi.fn(async () => ({ ok: true, session: session('session_9', 'New') }));
   fixture.services = {
@@ -378,21 +385,68 @@ it('shows one empty state when the project has no sessions; the header alone sta
   const { container, router } = await render();
   const panel = container.querySelector<HTMLElement>('[role="tabpanel"]') as HTMLElement;
   expect(panel.querySelectorAll('.border-dashed')).toHaveLength(1);
-  expect(panel.textContent).toContain(messages.Sessions.emptyTitle);
+  const box = emptyBox(container) as HTMLElement;
+  expect(box.textContent).toContain(messages.Sessions.emptyTitle);
   // The old getting-started card and its separate sentence are gone.
   expect(container.textContent).not.toContain('Getting started');
   expect(panel.querySelectorAll('p').length).toBeLessThanOrEqual(1);
-  // One primary start on the page: the header's, not a second one under the empty state.
-  expect(panel.querySelectorAll('button')).toHaveLength(0);
-  const starts = [...container.querySelectorAll('button')].filter(
-    (button) => button.textContent === 'New conversation',
-  );
-  expect(starts).toHaveLength(1);
+  // The header's start moved into the box with its menu; New meeting stays in the header.
+  expect(named(box, 'New conversation')).toHaveLength(1);
+  expect(named(box, messages.Workspace.newConversationMenu)).toHaveLength(1);
+  expect(named(container, 'New conversation')).toHaveLength(1);
+  expect(named(box, 'New meeting')).toHaveLength(0);
+  expect(named(container, 'New meeting')).toHaveLength(1);
   // It starts one session, then the conversation opens.
-  await act(async () => starts[0]?.click());
+  await act(async () => named(box, 'New conversation')[0]?.click());
   await settle();
   expect(createSession).toHaveBeenCalledTimes(1);
   expect(router.state.location.pathname).toBe('/sessions/session_9');
+});
+
+it('keeps New conversation out of the header on every tab while nothing is listed, so no tab moves', async () => {
+  const archived = { ...session('session_old', 'Old'), archivedAt: '2026-11-11T00:00:00.000Z' };
+  fixture.data = { ...fixture.data, sessions: [archived] };
+  const { container } = await render();
+  const header = () =>
+    named(container, 'New conversation').filter((b) => !emptyBox(container)?.contains(b));
+  expect(named(emptyBox(container) as HTMLElement, 'New conversation')).toHaveLength(1);
+  expect(header()).toHaveLength(0);
+  // Another tab: the header stays as it was, so the tab strip keeps its place.
+  await act(async () => tabs(container)[1]?.click());
+  expect(emptyBox(container)).toBeNull();
+  expect(named(container, 'New conversation')).toHaveLength(0);
+  expect(named(container, 'New meeting')).toHaveLength(1);
+  await act(async () => tabs(container)[0]?.click());
+  expect(named(emptyBox(container) as HTMLElement, 'New conversation')).toHaveLength(1);
+  // Showing the archived conversation fills the list, so the start goes back up.
+  const show = named(container, messages.Sessions.showArchived.replace('{count}', '1'));
+  await act(async () => show[0]?.click());
+  expect(emptyBox(container)).toBeNull();
+  expect(header()).toHaveLength(1);
+});
+
+it('puts the way to a model beside the start, and nothing in an archived project', async () => {
+  fixture.data = { ...fixture.data, sessions: [] };
+  fixture.services = { ...fixture.services, live: true, models: {} };
+  const first = await render();
+  const box = emptyBox(first.container) as HTMLElement;
+  const names = [...box.querySelectorAll('button, a')].map(
+    (node) => node.getAttribute('aria-label') ?? node.textContent,
+  );
+  expect(names).toEqual([
+    'New conversation',
+    messages.Workspace.newConversationMenu,
+    messages.Sessions.connectModel,
+    messages.ReplayArchive.sampleEntry,
+  ]);
+  for (const dispose of disposals.splice(0)) await dispose();
+  fixture.data = {
+    ...fixture.data,
+    project: { ...project, archivedAt: '2026-11-11T00:00:00.000Z' },
+  };
+  const { container } = await render();
+  expect(emptyBox(container)?.querySelectorAll('button, a')).toHaveLength(0);
+  expect(named(container, 'New conversation')).toHaveLength(0);
 });
 
 it('opens the newest empty conversation instead of making another', async () => {
