@@ -19,6 +19,16 @@ export const ReasoningCapabilities = z.strictObject({
     .optional(),
 });
 export type ReasoningCapabilities = z.infer<typeof ReasoningCapabilities>;
+export function inheritsProviderReasoning(
+  provider: string | null | undefined,
+  capabilities?: ReasoningCapabilities,
+): boolean {
+  return (
+    (provider === 'openai' || provider === 'openai-codex') &&
+    capabilities?.providerDefault !== false
+  );
+}
+
 export const RoleRunOverride = z
   .strictObject({
     modelProfile: Identifier.optional(),

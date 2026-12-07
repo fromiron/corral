@@ -15,6 +15,7 @@ vi.mock('./SettingsPage.tsx', () => ({
   SettingsLayout: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock('@tanstack/react-router', () => ({
+  useRouter: () => undefined,
   Link: ({ to, children, ...props }: { to: string; children?: ReactNode }) => (
     <a {...props} href={to}>
       {children}

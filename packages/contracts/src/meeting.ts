@@ -117,6 +117,7 @@ export type MeetingConfig = z.infer<typeof MeetingConfig>;
 /** What was recorded when a round asked one participant; its progress is the Run's. */
 export const MeetingAnswer = z.strictObject({
   contextOrder: z.int().min(0).optional(),
+  contextStanding: z.boolean().optional(),
   /** Completion/mention processing is durable even when parallel answers finish out of order. */
   followed: z.boolean().optional(),
   participantId: Identifier,
@@ -210,19 +211,28 @@ export const MeetingDecisionItemMeta = z.strictObject({
 export type MeetingDecisionItemMeta = z.infer<typeof MeetingDecisionItemMeta>;
 const CardText = z.string().trim().min(1).max(4000);
 const CardTitle = z.string().trim().min(1).max(120);
+const DecisionTopic = z.string().trim().min(1).max(40);
+export const MeetingImportance = z.enum(['core', 'detail']);
+export type MeetingImportance = z.infer<typeof MeetingImportance>;
 const BoardCard = z.strictObject({
   cardId: Identifier,
   kind: z.enum(['pin', 'issue', 'claim', 'agreement', 'dissent', 'unverified', 'candidate']),
   title: CardTitle.optional(),
   text: CardText,
   sourceRefs: z.array(MeetingAnswerReference),
+  importance: MeetingImportance.optional(),
+  contests: Identifier.optional(),
 });
 const AlternativeGroup = z.strictObject({
   groupId: Identifier,
   label: CardText,
   cardIds: z.array(Identifier).min(2),
   proposedBy: z.literal('secretary').optional(),
+  topic: DecisionTopic.optional(),
+  importance: MeetingImportance.optional(),
+  roundId: Identifier.optional(),
 });
+const BoardAnchor = z.strictObject({ targetId: Identifier, anchored: z.boolean() });
 const Challenge = z.strictObject({
   cardId: Identifier,
   roundId: Identifier,
@@ -243,7 +253,7 @@ export const MeetingBoardAction = z.discriminatedUnion('kind', [
     source: MeetingAnswerReference,
     text: CardText,
   }),
-  AlternativeGroup.omit({ groupId: true, proposedBy: true }).extend({
+  AlternativeGroup.pick({ label: true, cardIds: true }).extend({
     kind: z.literal('group_alternatives'),
   }),
   z.strictObject({ kind: z.literal('ungroup_alternatives'), groupId: Identifier }),
@@ -267,6 +277,7 @@ export const MeetingBoardAction = z.discriminatedUnion('kind', [
     kind: z.literal('clear_card_disposition'),
     cardIds: z.array(Identifier).min(1).max(100),
   }),
+  BoardAnchor.extend({ kind: z.literal('set_anchor') }),
   z.strictObject({ kind: z.literal('set_live_notes'), paused: z.boolean() }),
 ]);
 export type MeetingBoardAction = z.infer<typeof MeetingBoardAction>;
@@ -281,6 +292,7 @@ export const MeetingBoardState = z.strictObject({
   alternativeGroups: z.array(AlternativeGroup),
   challenges: z.array(Challenge),
   cardDispositions: z.array(Disposition),
+  anchors: z.array(BoardAnchor).optional(),
   order: z.array(Identifier).optional(),
   commands: z.array(
     z.strictObject({ commandId: Identifier, hash: z.string(), roundId: Identifier.optional() }),
@@ -295,19 +307,25 @@ export const MeetingNoteStatement = MeetingAnswerReference.extend(Titled);
 export const MeetingNoteAgreement = z.strictObject({
   ...Titled,
   supporters: z.array(MeetingAnswerReference).min(1).max(200),
+  importance: MeetingImportance.optional(),
 });
 export const MeetingDecisionPoint = z.strictObject({
   title: z.string().trim().min(1).max(200),
+  topic: DecisionTopic.optional(),
+  importance: MeetingImportance.optional(),
   options: z
     .array(z.strictObject({ ...Titled, sources: z.array(MeetingAnswerReference).min(1).max(12) }))
     .min(2)
     .max(6),
 });
 export type MeetingDecisionPoint = z.infer<typeof MeetingDecisionPoint>;
+const Weighed = { importance: MeetingImportance.optional(), contests: Identifier.optional() };
 export const MeetingNoteFact = z.strictObject({
   ...Titled,
   sources: z.array(MeetingAnswerReference).max(12).optional(),
+  ...Weighed,
 });
+export const MeetingLiveDissent = MeetingNoteStatement.extend(Weighed);
 
 export const MeetingMinutesDocument = z.strictObject({
   issues: z.array(NoteLine).max(100),
@@ -329,7 +347,7 @@ export type MeetingMinutesDocument = z.infer<typeof MeetingMinutesDocument>;
 export const MeetingLiveNotesDocument = z.strictObject({
   decisionPoints: z.array(MeetingDecisionPoint).max(8),
   agreements: z.array(MeetingNoteAgreement).max(20),
-  remainingDissent: z.array(MeetingNoteStatement).max(20),
+  remainingDissent: z.array(MeetingLiveDissent).max(20),
   unverifiedFacts: z.array(MeetingNoteFact).max(20),
 });
 export type MeetingLiveNotesDocument = z.infer<typeof MeetingLiveNotesDocument>;

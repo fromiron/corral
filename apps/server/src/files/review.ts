@@ -344,6 +344,19 @@ export class ReviewService {
     }));
   }
 
+  async latestDecision(
+    sessionId: string,
+  ): Promise<{ decision: DecisionView['decision']; stale: boolean } | null> {
+    const row = this.db
+      .prepare(
+        'SELECT decision, to_tree FROM review_decisions WHERE session_id = ? ORDER BY created_at DESC LIMIT 1',
+      )
+      .get(sessionId) as { decision: DecisionView['decision']; to_tree: string } | undefined;
+    if (!row) return null;
+    const observed = await this.files.observedTree(sessionId);
+    return { decision: row.decision, stale: observed !== null && observed !== row.to_tree };
+  }
+
   decide(
     sessionId: string,
     input: { from: string; to: string; decision: DecisionView['decision']; note: string },

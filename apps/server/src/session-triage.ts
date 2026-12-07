@@ -1,0 +1,326 @@
+import type {
+  Clock,
+  ProjectSessionTriage,
+  SessionResurfaceReason,
+  SessionSettleReason,
+  SessionTriageView,
+} from '@corral/contracts';
+import type { Db } from '@corral/storage-sqlite';
+
+type ObservationKind = Exclude<SessionSettleReason, 'manual' | 'proof_approved'>;
+type Activity = { at: string; reason: SessionResurfaceReason };
+type MergeEvidence = {
+  at: string;
+  reason: ObservationKind;
+  source: string;
+  copyGeneration: number;
+};
+type Evidence = MergeEvidence | { at: string; reason: 'proof_approved' };
+type VerifyMerge = (
+  id: string,
+  target: { head: string; copyGeneration: number; reason: ObservationKind },
+) => Promise<'current' | 'stale' | 'blocked'>;
+interface SessionRow {
+  revision: number;
+  archived_at: string | null;
+  triage_json: string | null;
+  triage_watermark: string | null;
+  triage_activity_watermark: number;
+  triage_evidence_at: string | null;
+}
+
+export class SessionTriage {
+  private readonly db: Db;
+  private readonly clock: Clock;
+  private readonly hasInboxItems: (id: string) => boolean;
+  private readonly verifyMerge?: VerifyMerge;
+
+  constructor(
+    db: Db,
+    clock: Clock,
+    hasInboxItems: (id: string) => boolean = () => false,
+    verifyMerge?: VerifyMerge,
+  ) {
+    this.db = db;
+    this.clock = clock;
+    this.hasInboxItems = hasInboxItems;
+    this.verifyMerge = verifyMerge;
+  }
+
+  private row(id: string) {
+    return this.db
+      .prepare(`
+      SELECT revision, archived_at, triage_json, triage_watermark, triage_activity_watermark,
+        triage_evidence_at
+      FROM work_sessions WHERE id=?
+    `)
+      .get(id) as SessionRow | undefined;
+  }
+
+  read(id: string): SessionTriageView | null {
+    const saved = this.row(id)?.triage_json;
+    return saved ? (JSON.parse(saved) as SessionTriageView) : null;
+  }
+
+  observe(id: string, kind: ObservationKind, source: string, at: string, generation: number) {
+    this.db
+      .prepare(`
+      INSERT INTO session_triage_observations (session_id, kind, source, observed_at, copy_generation)
+      SELECT session_id, @kind, @source, @at, copy_generation FROM session_worktrees
+      WHERE session_id=@id AND copy_generation=@generation AND removed_at IS NULL
+      ON CONFLICT(session_id, kind) DO UPDATE SET source=excluded.source,
+        observed_at=excluded.observed_at, copy_generation=excluded.copy_generation
+      WHERE excluded.copy_generation IS NOT copy_generation
+        OR (excluded.source<>source AND excluded.observed_at>observed_at)
+    `)
+      .run({ id, kind, source, at, generation });
+  }
+
+  observeHead(id: string, head: string | null, generation: number) {
+    this.db
+      .prepare(`
+      DELETE FROM session_triage_observations WHERE session_id=@id AND copy_generation=@generation
+        AND kind IN ('pr_merged', 'parent_merged')
+        AND (@suffix IS NULL OR substr(source, -length(@suffix))<>@suffix)
+    `)
+      .run({ id, generation, suffix: head === null ? null : `:${head}` });
+  }
+
+  clearParentMerge(id: string, parentId: string) {
+    const prefix = `${parentId}:`;
+    this.db
+      .prepare(`
+      DELETE FROM session_triage_observations
+      WHERE session_id=@id AND kind='parent_merged'
+        AND substr(source, 1, length(@prefix))=@prefix
+    `)
+      .run({ id, prefix });
+  }
+
+  private evidence(id: string) {
+    return this.db
+      .prepare(`
+      SELECT at, reason, source, copyGeneration FROM (
+        SELECT o.observed_at AS at, o.kind AS reason, o.source, o.copy_generation AS copyGeneration
+        FROM session_triage_observations o
+        JOIN session_worktrees w ON w.session_id=o.session_id AND w.copy_generation=o.copy_generation
+        WHERE o.session_id=@id AND o.kind IN ('pr_merged', 'parent_merged') AND w.removed_at IS NULL
+        UNION ALL
+        SELECT created_at, 'proof_approved', NULL, NULL FROM (
+          SELECT created_at, decision FROM review_decisions WHERE session_id=@id
+          ORDER BY created_at DESC, rowid DESC LIMIT 1
+        ) WHERE decision='approved'
+      ) ORDER BY at DESC, reason LIMIT 1
+    `)
+      .get({ id }) as Evidence | undefined;
+  }
+
+  private activity(id: string, after: string, sequence: number | null = null) {
+    return this.db
+      .prepare(`
+      WITH observed(at, reason) AS (
+        SELECT json_extract(e.event_json,'$.recordedAt') AS at,
+          CASE
+            WHEN e.type IN ('user_input.requested','extension.ui_requested') THEN 'question'
+            WHEN e.type IN ('approval.requested','approval.resolved') THEN 'approval'
+            WHEN e.type='run.interrupted' OR
+              (e.type='run.state_changed' AND json_extract(e.event_json,'$.payload.to')='failed')
+              THEN 'failure'
+            WHEN e.type='advice.admitted' OR
+              (e.type='run.state_changed' AND json_extract(e.event_json,'$.payload.to')='awaiting_user')
+              THEN 'attention'
+            ELSE 'activity'
+          END AS reason
+        FROM runs r JOIN run_events e ON e.run_id=r.id
+        WHERE r.session_id=@id AND json_extract(e.event_json,'$.recordedAt')>@after
+        UNION ALL SELECT started_at, 'activity' FROM runs WHERE session_id=@id
+        UNION ALL SELECT json_extract(entry.value,'$.createdAt'),
+          CASE WHEN json_extract(entry.value,'$.pullRequest.number') IS NULL
+            THEN 'activity' ELSE 'pr_attention' END
+          FROM work_sessions s, json_each(s.entries_json) entry WHERE s.id=@id
+        UNION ALL SELECT json_extract(round.value,'$.createdAt'), 'activity'
+          FROM work_sessions s, json_each(s.meeting_json,'$.rounds') round WHERE s.id=@id
+        UNION ALL SELECT updated_at, CASE state WHEN 'uncertain' THEN 'uncertain_write' ELSE 'failure' END
+          FROM file_operations WHERE session_id=@id AND state IN ('uncertain', 'failed')
+        UNION ALL SELECT f.updated_at, 'attention' FROM file_operations f
+          JOIN session_worktrees w ON w.session_id=f.session_id AND w.removed_at IS NULL
+          WHERE f.session_id=@id AND f.state='applied' AND f.created_at>coalesce(w.reviewed_at,'')
+        UNION ALL SELECT op.updated_at, 'uncertain_terminal' FROM workbench_operations op
+          JOIN workspace_access a ON a.owner_kind='user' AND a.owner_id=op.operation_id
+          JOIN session_worktrees w ON w.session_id=a.session_id AND w.copy_generation=a.copy_generation
+          WHERE a.session_id=@id AND w.removed_at IS NULL AND a.state='uncertain'
+            AND op.kind='terminal' AND op.state='uncertain'
+        UNION ALL SELECT ended_at, 'failure' FROM verifications
+          WHERE session_id=@id AND state IN ('failed', 'error')
+        UNION ALL SELECT updated_at, 'failure' FROM integrations
+          WHERE session_id=@id AND state IN ('partial','conflict','failed')
+        UNION ALL SELECT created_at, 'attention' FROM lsp_proposals
+          WHERE session_id=@id AND state='pending'
+        UNION ALL SELECT created_at, CASE decision WHEN 'approved' THEN 'approval' ELSE 'attention' END
+          FROM review_decisions WHERE session_id=@id
+      )
+      SELECT at, reason FROM (
+        SELECT at, reason FROM observed WHERE at>@after
+        UNION ALL SELECT recorded_at, reason FROM session_triage_activity
+          WHERE session_id=@id AND (recorded_at>@after OR sequence>@sequence)
+      ) ORDER BY at DESC, reason='activity', reason LIMIT 1
+    `)
+      .get({ id, after, sequence }) as Activity | undefined;
+  }
+
+  private outstanding(id: string): boolean {
+    return (
+      Boolean(
+        this.db
+          .prepare(`
+      SELECT 1 WHERE EXISTS (
+        SELECT 1 FROM runs WHERE session_id=@id AND status NOT IN ('succeeded','failed','cancelled','interrupted')
+      ) OR EXISTS (
+        SELECT 1 FROM workspace_access WHERE session_id=@id AND state='uncertain'
+      )
+    `)
+          .get({ id }),
+      ) || this.hasInboxItems(id)
+    );
+  }
+
+  private save(
+    id: string,
+    view: SessionTriageView,
+    watermark: string,
+    evidenceAt: string | null,
+    updatedAt?: string,
+  ) {
+    this.db
+      .prepare(`
+      UPDATE work_sessions SET triage_json=@view,
+        triage_watermark=max(coalesce(triage_watermark,''), @watermark),
+        triage_activity_watermark=coalesce((
+          SELECT sequence FROM session_triage_activity WHERE session_id=@id
+        ),0),
+        triage_evidence_at=nullif(max(coalesce(triage_evidence_at,''), coalesce(@evidenceAt,'')),''),
+        revision=revision+1, updated_at=max(updated_at, coalesce(@updatedAt, updated_at))
+      WHERE id=@id
+    `)
+      .run({ id, view: JSON.stringify(view), watermark, evidenceAt, updatedAt: updatedAt ?? null });
+  }
+
+  set(id: string, settled: boolean, expectedRevision: number) {
+    return this.db.transaction(() => {
+      const row = this.row(id);
+      if (!row) return { ok: false, error: 'TARGET_NOT_FOUND' } as const;
+      if (row.revision !== expectedRevision)
+        return { ok: false, error: 'REVISION_CONFLICT' } as const;
+      const current = this.read(id);
+      if (current?.settled === settled) return { ok: true, triage: current } as const;
+      const now = this.clock.nowIso();
+      const watermark = this.activity(id, now)?.at ?? now;
+      const evidence = this.evidence(id);
+      const triage: SessionTriageView = settled
+        ? { settled, reason: 'manual', settledAt: now }
+        : { ...current, settled, resurfaced: { reason: 'manual', at: now } };
+      this.save(id, triage, watermark, evidence?.at ?? row.triage_evidence_at);
+      return { ok: true, triage } as const;
+    })();
+  }
+
+  async refresh(id: string) {
+    const merge = this.refreshObserved(id);
+    if (!merge || !this.verifyMerge) return;
+    const head = /:([0-9a-f]{40}|[0-9a-f]{64})$/.exec(merge.source)?.[1];
+    const state = head
+      ? await this.verifyMerge(id, {
+          head,
+          copyGeneration: merge.copyGeneration,
+          reason: merge.reason,
+        })
+      : 'stale';
+    if (state === 'current') this.refreshObserved(id, merge);
+    if (state === 'stale')
+      this.db
+        .prepare(`
+      DELETE FROM session_triage_observations WHERE session_id=@id AND kind=@reason
+        AND source=@source AND observed_at=@at AND copy_generation=@copyGeneration
+    `)
+        .run({ id, ...merge });
+  }
+
+  private refreshObserved(id: string, verified?: MergeEvidence) {
+    return this.db.transaction(() => {
+      const row = this.row(id);
+      if (!row || row.archived_at) return;
+      const current = this.read(id);
+      const evidence = this.evidence(id);
+      if (current?.settled && row.triage_watermark) {
+        const activity = this.activity(id, row.triage_watermark, row.triage_activity_watermark);
+        if (activity)
+          this.save(
+            id,
+            { ...current, settled: false, resurfaced: activity },
+            activity.at,
+            evidence?.at ?? row.triage_evidence_at,
+            activity.at,
+          );
+      } else if (
+        evidence &&
+        (!row.triage_evidence_at || evidence.at > row.triage_evidence_at) &&
+        !this.outstanding(id) &&
+        !this.activity(id, evidence.at)
+      ) {
+        if (evidence.reason !== 'proof_approved') {
+          if (!verified) return evidence;
+          if (
+            evidence.reason !== verified.reason ||
+            evidence.source !== verified.source ||
+            evidence.at !== verified.at ||
+            evidence.copyGeneration !== verified.copyGeneration
+          )
+            return;
+        }
+        const now = this.clock.nowIso();
+        this.save(id, { settled: true, reason: evidence.reason, settledAt: now }, now, evidence.at);
+      }
+    })();
+  }
+
+  async refreshList(projectId?: string) {
+    const rows = this.db
+      .prepare(`
+      SELECT s.id FROM work_sessions s JOIN projects p ON p.id=s.project_id
+      WHERE s.archived_at IS NULL
+        AND (@projectId IS NULL AND p.archived_at IS NULL OR s.project_id=@projectId)
+        AND (
+          json_extract(s.triage_json,'$.settled')=1 OR EXISTS (
+            SELECT 1 FROM session_triage_observations o
+            JOIN session_worktrees w ON w.session_id=o.session_id AND w.copy_generation=o.copy_generation
+            WHERE o.session_id=s.id AND o.kind IN ('pr_merged','parent_merged') AND w.removed_at IS NULL
+              AND o.observed_at>coalesce(s.triage_evidence_at,'')
+          ) OR EXISTS (
+            SELECT 1 FROM review_decisions d WHERE d.session_id=s.id AND d.decision='approved'
+              AND d.created_at>coalesce(s.triage_evidence_at,'')
+          )
+        )
+    `)
+      .all({ projectId: projectId ?? null }) as { id: string }[];
+    for (const row of rows) await this.refresh(row.id);
+  }
+
+  async list(projectId?: string): Promise<ProjectSessionTriage[]> {
+    await this.refreshList(projectId);
+    const rows = this.db
+      .prepare(`
+      SELECT s.id AS sessionId,s.revision,s.updated_at AS updatedAt,s.triage_json
+      FROM work_sessions s JOIN projects p ON p.id=s.project_id
+      WHERE (@projectId IS NULL AND p.archived_at IS NULL OR s.project_id=@projectId)
+        AND s.archived_at IS NULL AND s.triage_json IS NOT NULL
+      ORDER BY s.id
+    `)
+      .all({ projectId: projectId ?? null }) as (Omit<ProjectSessionTriage, 'triage'> & {
+      triage_json: string;
+    })[];
+    return rows.map(({ triage_json, ...row }) => ({
+      ...row,
+      triage: JSON.parse(triage_json) as SessionTriageView,
+    }));
+  }
+}

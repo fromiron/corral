@@ -53,6 +53,8 @@ export function simulatedMeetingNotes(request: {
   if (first && second)
     notes.decisionPoints.push({
       title: 'Simulation: whose example reply to follow?',
+      topic: 'Example reply',
+      importance: 'core',
       options: [first, second].map(({ name, roundId, participantId }) => ({
         title: name,
         text: `Simulation: follow the example reply from ${name}.`,

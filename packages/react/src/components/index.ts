@@ -214,6 +214,8 @@ export {
   usePresenceWord,
 } from './PresenceBadge.tsx';
 export {
+  type CatalogProvenance,
+  type MarkedProvenance,
   Provenance,
   type ProvenanceLabels,
   shortTree,

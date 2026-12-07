@@ -139,6 +139,57 @@ it('compares recorded requests and pinned team names even after the current team
   expect(renamed).not.toHaveBeenCalled();
 });
 
+it('names each side by its model when two sibling runs share a conversation name and number', async () => {
+  fixture.search = { a: 'run_left', b: 'run_right' };
+  const model = (modelId: string) => ({
+    model: { profile: modelId, provider: 'openai', modelId, auth: 'oauth' as const },
+  });
+  const summary = (runId: string, sessionId: string) => ({
+    runId,
+    sessionId,
+    status: 'succeeded',
+    corralId: 'team',
+    projectId: 'project_current',
+    startedAt: '2026-10-30T01:00:00Z',
+  });
+  fixture.services = {
+    transport: {
+      getSnapshot: async (runId: string) => ({
+        projection: projectionWith({
+          runId,
+          status: 'succeeded',
+          startedAt: '2026-10-30T01:00:00Z',
+          corralId: 'team',
+          modelProfiles: model(runId === 'run_left' ? 'gpt-test-a' : 'gpt-test-b'),
+        }),
+      }),
+      listRuns: async () => [
+        summary('run_left', 'session_left'),
+        summary('run_right', 'session_right'),
+      ],
+      getRunDefinition: async () => linearCorral(['writer']),
+    },
+    repository: {
+      getSession: async (sessionId: string) => ({
+        sessionId,
+        title: 'Same request',
+        entries: [{ runId: sessionId.replace('session', 'run'), intent: 'next', text: 'Same' }],
+      }),
+    },
+  };
+  const container = await renderPage();
+  await settle();
+  const heads = [...container.querySelectorAll('[data-part="run"] h4')].map((h) => h.textContent);
+  expect(heads).toEqual([
+    'Same request · Run #1 · gpt-test-a',
+    'Same request · Run #1 · gpt-test-b',
+  ]);
+  const columns = [...container.querySelectorAll('th[scope="col"]')].map(
+    (cell) => cell.firstElementChild?.textContent,
+  );
+  expect(columns).toEqual(heads);
+});
+
 const chooseLink = (container: HTMLElement) =>
   container.querySelector('a[href="/projects/project_current#runs"]');
 const named = (container: HTMLElement, name: string) =>

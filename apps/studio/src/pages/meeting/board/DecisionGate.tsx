@@ -1,9 +1,15 @@
-import type { MeetingDecisionContent, MeetingView } from '@corral/contracts';
-import { planCriteriaLimit, type WorkSession } from '@corral/core';
+import type {
+  MeetingDecisionContent,
+  MeetingDecisionItemMeta,
+  MeetingView,
+} from '@corral/contracts';
+import { meetingBoardDraft, planCriteriaLimit, type WorkSession } from '@corral/core';
 import {
   Badge,
   Button,
+  cn,
   Elevated,
+  focusRing,
   fontWeights,
   Menu,
   MenuItem,
@@ -13,8 +19,8 @@ import {
   Textarea,
   useShape,
 } from '@corral/react/components';
-import { Ellipsis } from '@corral/react/icons';
-import { type ReactNode, useRef, useState } from 'react';
+import { Check, Copy, Ellipsis, Link } from '@corral/react/icons';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useServices } from '../../../services.tsx';
@@ -24,13 +30,16 @@ import { MeetingHandoff } from '../../../workbench/MeetingHandoff.tsx';
 import { reveal } from '../../../workbench/reviewNavigation.ts';
 import {
   adoptedFrom,
+  type BoardCard,
   type CandidateRef,
+  type DecisionField,
   decisionGate,
   meetingCandidates,
   openItems,
   unfiledDispositions,
 } from './boardModel.ts';
 import {
+  candidateDraft,
   changeDecisionEdit,
   claimedItems,
   DECISION_FIELDS,
@@ -40,9 +49,22 @@ import {
   openCandidateDraft,
   openRevisionDraft,
 } from './decisionDraft.ts';
+import type { FinalLink } from './MeetingBoard.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
-const SUMMARY_LINES = 3;
+const NOTHING: MeetingDecisionContent = {
+  goal: '',
+  scope: [],
+  excludedScope: [],
+  acceptanceCriteria: [],
+  remainingDissent: [],
+  evidence: [],
+  risks: [],
+  actions: [],
+  rejectedAlternatives: [],
+};
+const everydayDecision = (content: MeetingDecisionContent) =>
+  content.acceptanceCriteria.length === 0 && content.actions.length === 0;
 const candidateKey = (ref: CandidateRef) => `${ref.minutesId}/${ref.candidate.candidateId}`;
 const keyed = (values: readonly string[]) =>
   values.map((value, index) => ({ value, key: `${index}:${value}` }));
@@ -51,13 +73,20 @@ export function DecisionGate({
   session,
   view,
   onChange,
+  link,
+  onAskSecretary,
+  askDisabled = false,
 }: {
   session: WorkSession;
   view: MeetingView;
   onChange(): Promise<void>;
+  link?: FinalLink | undefined;
+  onAskSecretary?: (() => void) | undefined;
+  askDisabled?: boolean;
 }) {
   const t = useTranslations('MeetingsDecisions');
   const tb = useTranslations('MeetingBoard');
+  const th = useTranslations('MeetingsHandoff');
   const { meetings } = useServices();
   const sessionId = session.sessionId;
   const draft = useStore(meetingDecisionEdits, (all) => all[sessionId]?.draft ?? null);
@@ -69,8 +98,12 @@ export function DecisionGate({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [chosen, setChosen] = useState<string | null>(null);
+  const [handoffShown, setHandoffShown] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const returnFocus = useRef(false);
+  const adoptedVersion = useRef<string | null>(null);
+  const versionLabelId = useId();
   const gate = decisionGate(view);
   const shape = useShape();
 
@@ -94,16 +127,16 @@ export function DecisionGate({
     else returnFocus.current = true;
   };
 
-  const run = async (kind: 'adopt' | 'withdraw') => {
-    const cleanedDraft = draft && {
-      ...draft,
+  const run = async (kind: 'adopt' | 'withdraw', adopting: DecisionDraft | null = draft) => {
+    const cleanedDraft = adopting && {
+      ...adopting,
       content: {
-        ...draft.content,
-        goal: draft.content.goal.trim(),
+        ...adopting.content,
+        goal: adopting.content.goal.trim(),
         ...Object.fromEntries(
           DECISION_FIELDS.map((field) => [
             field,
-            draft.content[field].map((line) => line.trim()).filter(Boolean),
+            adopting.content[field].map((line) => line.trim()).filter(Boolean),
           ]),
         ),
       },
@@ -143,6 +176,7 @@ export function DecisionGate({
         setError(result.message);
         return;
       }
+      if ('decision' in result) adoptedVersion.current = result.decision.versionId;
       changeDecisionEdit(sessionId, { draft: null, withdrawal: null, command: null });
       await onChange();
     } catch (failure) {
@@ -157,30 +191,33 @@ export function DecisionGate({
     ...(open.dissent ? [t('openDissent', { count: open.dissent })] : []),
     ...(open.unverified ? [t('openUnverified', { count: open.unverified })] : []),
   ].join(' · ');
+  const cardOf = (cardId: string | undefined) =>
+    view.board?.cards.find((card) => card.cardId === cardId);
   const frame = (
     head: ReactNode,
     content: MeetingDecisionContent,
+    items: readonly MeetingDecisionItemMeta[],
     foot: ReactNode,
     diagnostics?: string,
   ) => (
-    <div className="grid min-w-0 gap-x-6 gap-y-3 @2xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] @2xl:grid-rows-[auto_1fr]">
+    <div className="flex min-w-0 flex-col gap-4">
       <div className="flex min-w-0 flex-col gap-2">{head}</div>
-      <div className="flex min-w-0 flex-col gap-3 @2xl:col-start-2 @2xl:row-span-2 @2xl:row-start-1">
-        <div className="grid min-w-0 gap-3 @3xl:grid-cols-2">
-          <SummaryList title={t('acceptanceCriteria')} values={content.acceptanceCriteria} />
-          <SummaryList title={t('actions')} values={content.actions} />
-        </div>
-        <details data-gate-content>
-          <summary>{t('fullContent')}</summary>
-          <div className="mt-2 flex flex-col gap-2">
-            <DecisionContent content={content} />
-            {diagnostics ? <MeetingDiagnostics text={diagnostics} /> : null}
-          </div>
-        </details>
+      <div data-gate-content className="flex min-w-0 flex-col gap-3">
+        <DecisionDocument content={content} items={items} cardOf={cardOf} link={link} />
+        {diagnostics ? <MeetingDiagnostics text={diagnostics} /> : null}
       </div>
-      <div className="flex min-w-0 flex-col gap-3 @2xl:col-start-1 @2xl:row-start-2">{foot}</div>
+      <div className="flex min-w-0 flex-col gap-3">{foot}</div>
     </div>
   );
+  const copyDecision = async (content: MeetingDecisionContent) => {
+    const text = decisionText(content, (field) => t(field));
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(text);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    }
+  };
 
   const body = () => {
     if (draft)
@@ -241,16 +278,62 @@ export function DecisionGate({
     if (gate.kind === 'decision') {
       const { decision, number } = gate;
       const unfiled = unfiledDispositions(view, decision);
+      const everyday = everydayDecision(decision.content) && !handoffShown;
+      const menu = (
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                data-gate-menu
+                aria-label={tb('cardActions', { text: decision.content.goal })}
+                disabled={busy}
+                ref={takeFocusBack}
+              />
+            }
+          >
+            <Ellipsis />
+          </MenuTrigger>
+          <MenuPopup align="start">
+            {everyday ? (
+              <MenuItem onClick={() => setHandoffShown(true)}>{th('open')}</MenuItem>
+            ) : null}
+            <MenuItem onClick={(event) => openRevisionDraft(view, decision, event.currentTarget)}>
+              {t('revise')}
+            </MenuItem>
+            <MenuItem
+              variant="destructive"
+              onClick={() => setWithdrawal({ versionId: decision.versionId, reason: '' })}
+            >
+              {t('withdraw')}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      );
+      const copiedNow = copied === decisionText(decision.content, (field) => t(field));
       return frame(
         <>
-          <Badge color="green" className="self-start" data-gate-state>
+          <Badge id={versionLabelId} color="green" className="self-start" data-gate-state>
             {t('version', { number })}
           </Badge>
-          <h3 className="text-subtitle wrap-anywhere" style={semibold}>
+          <h3
+            aria-describedby={versionLabelId}
+            tabIndex={-1}
+            className={cn('text-title wrap-anywhere', focusRing)}
+            style={semibold}
+            ref={(node) => {
+              if (!node || adoptedVersion.current !== decision.versionId) return;
+              adoptedVersion.current = null;
+              reveal(node.parentElement);
+              node.focus({ preventScroll: true });
+            }}
+          >
             {decision.content.goal}
           </h3>
         </>,
         decision.content,
+        decision.itemMetadata ?? [],
         <>
           {planCriteriaLimit(decision.content.acceptanceCriteria) ? (
             <p role="status" className="text-warning">
@@ -263,43 +346,32 @@ export function DecisionGate({
             </p>
           ) : null}
           {openLine ? <p className="text-muted-foreground">{openLine}</p> : null}
-          <MeetingHandoff
-            session={session}
-            decision={decision}
-            onChange={onChange}
-            lead
-            beside={
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      data-gate-menu
-                      aria-label={tb('cardActions', { text: decision.content.goal })}
-                      disabled={busy}
-                      ref={takeFocusBack}
-                    />
-                  }
-                >
-                  <Ellipsis />
-                </MenuTrigger>
-                <MenuPopup align="start">
-                  <MenuItem
-                    onClick={(event) => openRevisionDraft(view, decision, event.currentTarget)}
-                  >
-                    {t('revise')}
-                  </MenuItem>
-                  <MenuItem
-                    variant="destructive"
-                    onClick={() => setWithdrawal({ versionId: decision.versionId, reason: '' })}
-                  >
-                    {t('withdraw')}
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
-            }
-          />
+          {everyday ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Button disabled={busy} onClick={() => void copyDecision(decision.content)}>
+                {copiedNow ? <Check /> : <Copy />}
+                {t(copiedNow ? 'copied' : 'copyDecision')}
+              </Button>
+              {menu}
+            </div>
+          ) : (
+            <MeetingHandoff
+              session={session}
+              decision={decision}
+              onChange={onChange}
+              lead
+              beside={menu}
+              startOpen={handoffShown}
+              onClose={
+                handoffShown
+                  ? () => {
+                      returnFocus.current = true;
+                      setHandoffShown(false);
+                    }
+                  : undefined
+              }
+            />
+          )}
           {withdrawal?.versionId === decision.versionId ? (
             <form
               className="flex flex-col gap-2"
@@ -345,7 +417,12 @@ export function DecisionGate({
     }
     if (gate.kind === 'candidates') {
       const shown =
-        gate.candidates.find((ref) => candidateKey(ref) === chosen) ?? gate.candidates[0]!;
+        gate.candidates.find((ref) => candidateKey(ref) === chosen) ?? gate.candidates[0];
+      if (!shown) return null;
+      const projected = view.board
+        ? meetingBoardDraft(shown.candidate.content, view.board)
+        : { content: shown.candidate.content, itemMetadata: [] };
+      const everyday = everydayDecision(projected.content);
       return frame(
         <>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -366,15 +443,28 @@ export function DecisionGate({
               />
             ) : null}
           </div>
-          <h3 className="text-subtitle wrap-anywhere" style={semibold}>
+          <h3 className="text-title wrap-anywhere" style={semibold}>
             {shown.candidate.content.goal}
           </h3>
         </>,
-        shown.candidate.content,
+        projected.content,
+        projected.itemMetadata,
         <>
           {openLine ? <p className="text-muted-foreground">{openLine}</p> : null}
-          <div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {everyday ? (
+              <Button
+                data-gate-decide
+                disabled={busy}
+                onClick={() =>
+                  void run('adopt', candidateDraft(view, shown.minutesId, shown.candidate))
+                }
+              >
+                {t('decideAsIs')}
+              </Button>
+            ) : null}
             <Button
+              variant={everyday ? 'tertiary' : 'primary'}
               disabled={busy}
               ref={takeFocusBack}
               onClick={(event) =>
@@ -387,7 +477,31 @@ export function DecisionGate({
         </>,
       );
     }
-    return null;
+    const soFar = view.board
+      ? meetingBoardDraft({ ...NOTHING, goal: t('soFar') }, view.board)
+      : null;
+    const ask = onAskSecretary ? (
+      <div>
+        <Button data-gate-ask disabled={askDisabled} onClick={onAskSecretary}>
+          {t('askSecretary')}
+        </Button>
+      </div>
+    ) : null;
+    if (soFar?.itemMetadata.length)
+      return frame(
+        <h3 className="text-caption text-muted-foreground" style={semibold}>
+          {t('soFar')}
+        </h3>,
+        soFar.content,
+        soFar.itemMetadata,
+        ask,
+      );
+    return ask ? (
+      <div className="flex min-w-0 flex-col gap-3">
+        <p className="text-muted-foreground">{t('waiting')}</p>
+        {ask}
+      </div>
+    ) : null;
   };
   const shown = body();
 
@@ -405,14 +519,15 @@ export function DecisionGate({
     <section
       aria-label={t('gate')}
       data-decision-gate={draft ? 'draft' : gate.kind}
-      className="@container flex min-w-0 flex-col gap-3 text-body"
+      tabIndex={-1}
+      className={cn('@container flex min-w-0 flex-col gap-3 rounded-lg text-body', focusRing)}
     >
       {shown ? (
         <Elevated offset={1} className={`${shape.container} min-w-0 p-4`}>
           {shown}
         </Elevated>
       ) : (
-        <p className="text-muted-foreground">{t('waiting')}</p>
+        <p className="text-muted-foreground">{t('startDiscussion')}</p>
       )}
       {error ? (
         <p role="alert" className="text-danger wrap-anywhere">
@@ -482,7 +597,12 @@ export function DecisionGate({
                   <details>
                     <summary>{t('fullContent')}</summary>
                     <div className="mt-2">
-                      <DecisionContent content={decision.content} />
+                      <DecisionDocument
+                        content={decision.content}
+                        items={[]}
+                        cardOf={cardOf}
+                        link={undefined}
+                      />
                     </div>
                   </details>
                 </article>
@@ -495,59 +615,131 @@ export function DecisionGate({
   );
 }
 
-function SummaryList({ title, values }: { title: string; values: readonly string[] }) {
-  const t = useTranslations('MeetingsDecisions');
-  const more = values.length - SUMMARY_LINES;
-  return (
-    <div className="min-w-0">
-      <h4 className="text-caption text-muted-foreground" style={semibold}>
-        {title}
-      </h4>
-      {values.length ? (
-        <ul className="list-outside list-disc pl-5">
-          {keyed(values.slice(0, SUMMARY_LINES)).map((line) => (
-            <li key={line.key} className="wrap-anywhere">
-              <span className="line-clamp-2">{line.value}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-muted-foreground">{t('noneRecorded')}</p>
-      )}
-      {more > 0 ? (
-        <p className="text-caption text-muted-foreground">{t('more', { count: more })}</p>
-      ) : null}
-    </div>
-  );
+type Section = { key: string; title: string; fields: readonly DecisionField[]; always: boolean };
+
+function sections(content: MeetingDecisionContent, title: (key: string) => string): Section[] {
+  const of = (key: string, fields: readonly DecisionField[], always: boolean): Section => ({
+    key,
+    title: title(key),
+    fields,
+    always,
+  });
+  return everydayDecision(content)
+    ? [
+        of('chosen', ['scope'], false),
+        of('reasons', ['evidence'], false),
+        of('notChosen', ['rejectedAlternatives', 'excludedScope'], false),
+        of('remainingDissent', ['remainingDissent'], false),
+        of('risks', ['risks'], false),
+      ]
+    : [
+        of('scope', ['scope'], true),
+        of('excluded', ['excludedScope', 'rejectedAlternatives'], true),
+        of('acceptanceCriteria', ['acceptanceCriteria'], true),
+        of('actions', ['actions'], true),
+        of('remainingDissent', ['remainingDissent'], false),
+        of('evidence', ['evidence'], false),
+        of('risks', ['risks'], false),
+      ];
 }
 
-function TextList({ title, values }: { title: string; values: readonly string[] }) {
-  const t = useTranslations('MeetingsDecisions');
-  return (
-    <div>
-      <h4 style={semibold}>{title}</h4>
-      {values.length ? (
-        <ul className="list-outside list-disc pl-5">
-          {keyed(values).map((line) => (
-            <li key={line.key} className="wrap-anywhere">
-              {line.value}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-muted-foreground">{t('noneRecorded')}</p>
-      )}
-    </div>
-  );
+function decisionText(content: MeetingDecisionContent, title: (key: string) => string) {
+  return [
+    content.goal,
+    ...sections(content, title).flatMap((section) => {
+      const lines = section.fields.flatMap((field) => content[field]);
+      return lines.length ? ['', section.title, ...lines.map((line) => `- ${line}`)] : [];
+    }),
+  ].join('\n');
 }
 
-function DecisionContent({ content }: { content: MeetingDecisionContent }) {
+function DecisionDocument({
+  content,
+  items,
+  cardOf,
+  link,
+}: {
+  content: MeetingDecisionContent;
+  items: readonly MeetingDecisionItemMeta[];
+  cardOf(cardId: string | undefined): BoardCard | undefined;
+  link: FinalLink | undefined;
+}) {
   const t = useTranslations('MeetingsDecisions');
+  const linked = new Map(
+    items.flatMap((item) =>
+      item.boardCardId && cardOf(item.boardCardId)
+        ? [[`${item.field}:${item.index}`, item.boardCardId] as const]
+        : [],
+    ),
+  );
   return (
-    <div className="flex flex-col gap-2">
-      {DECISION_FIELDS.map((field) => (
-        <TextList key={field} title={t(field)} values={content[field]} />
-      ))}
+    <div className="flex min-w-0 flex-col gap-3">
+      {sections(content, (key) => t(key)).map((section) => {
+        const lines = section.fields.flatMap((field) =>
+          content[field].map((value, index) => ({
+            value,
+            key: `${field}:${index}`,
+            cardId: linked.get(`${field}:${index}`),
+          })),
+        );
+        if (!lines.length && !section.always) return null;
+        return (
+          <div key={section.key} data-final-section={section.key} className="min-w-0">
+            <h4 className="text-caption text-muted-foreground" style={semibold}>
+              {section.title}
+            </h4>
+            {lines.length ? (
+              <ul className="list-outside list-disc pl-5">
+                {lines.map((line) => {
+                  const card = cardOf(line.cardId);
+                  return (
+                    <li key={line.key} className="wrap-anywhere">
+                      {link && card ? (
+                        <button
+                          type="button"
+                          data-final-line={card.cardId}
+                          data-final-hot={link.hot === card.cardId || undefined}
+                          aria-label={t('showCard', { text: card.title ?? line.value })}
+                          className={cn(
+                            'group/line -mx-1 block w-[calc(100%+0.5rem)] rounded-sm px-1 text-start transition-colors duration-(--duration-fast) hover:bg-hover data-final-hot:bg-active',
+                            focusRing,
+                          )}
+                          onPointerEnter={() => link.onHot(card.cardId)}
+                          onPointerLeave={() => link.onHot(null)}
+                          onFocus={() => link.onHot(card.cardId)}
+                          onBlur={() => link.onHot(null)}
+                          onClick={() => link.onShowCard(card.cardId)}
+                        >
+                          {card.title ? (
+                            <>
+                              <span data-final-title style={semibold}>
+                                {card.title}
+                              </span>
+                              <span aria-hidden="true" className="text-muted-foreground">
+                                {' — '}
+                              </span>
+                            </>
+                          ) : null}
+                          {line.value}
+                          <Link
+                            aria-hidden="true"
+                            data-final-source
+                            className="ms-1.5 inline size-3 align-[-0.1em] text-muted-foreground transition-colors duration-(--duration-fast) group-hover/line:text-foreground group-focus-visible/line:text-foreground group-data-final-hot/line:text-foreground"
+                          />
+                        </button>
+                      ) : (
+                        line.value
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground">{t('noneRecorded')}</p>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

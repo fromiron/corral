@@ -1,3 +1,4 @@
+import { AUTO_TEMPLATE_VERSION, type AutoRoute, canonicalJson } from '@corral/contracts';
 import {
   collaborationCorral,
   FakeClock,
@@ -10,10 +11,12 @@ import { describe, expect, it } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { exportRunArchive, openRunArchive } from '../src/history.ts';
 import {
+  autoDefinition,
   Coordinator,
   createAutoStarter,
   InMemoryRunStore,
   InProcessTransport,
+  sha256Hex,
   waitForProjection,
 } from '../src/index.ts';
 
@@ -102,17 +105,60 @@ describe('record archives', () => {
       agents: new ScriptedAgentAdapter({ turns: 1 }),
     });
     const runtime = new InProcessTransport(coordinator);
-    const starter = createAutoStarter({ startRun: (request) => coordinator.startRun(request) });
-    const { runId, autoRoute } = await starter.start(
-      {
-        commandId: 'cmd_auto_archive',
-        brief: 'What is a run?',
-        mode: 'mock',
-        choice: { modelProfile: 'model-a', reasoning: { mode: 'route' } },
+    const request = {
+      commandId: 'cmd_auto_archive',
+      brief: 'What is a run?',
+      mode: 'mock' as const,
+      choice: { modelProfile: 'model-a', reasoning: { mode: 'provider_default' as const } },
+    };
+    const previousChoice = { modelProfile: 'model-a', reasoning: { mode: 'route' as const } };
+    const autoRoute: AutoRoute = {
+      template: 'single',
+      templateVersion: AUTO_TEMPLATE_VERSION,
+      source: 'local',
+      reason: 'One answer.',
+      modelProfile: previousChoice.modelProfile,
+      reasoning: previousChoice.reasoning,
+      reasoningChoice: { level: 'medium', source: 'local' },
+      usage: null,
+      inputHash: sha256Hex(request.brief),
+      requestHash: sha256Hex(canonicalJson({ ...request, choice: previousChoice })),
+    };
+    const { runId } = coordinator.startRun({
+      schemaVersion: '0.1',
+      commandId: request.commandId,
+      mode: request.mode,
+      autoRoute,
+      definition: autoDefinition({
+        id: 'auto_archive',
+        template: 'single',
+        brief: request.brief,
+        choice: { modelProfile: 'model-a', reasoning: { mode: 'fixed', level: 'medium' } },
+        fileTools: false,
+      }),
+    });
+    if (!runId) throw new Error('archived run expected');
+    const starter = createAutoStarter({
+      startRun: () => {
+        throw new Error('a repeated command must keep the original run');
       },
-      { fileTools: false },
-    );
-    if (!runId || !autoRoute) throw new Error('auto run expected');
+      previousStart: (id, hash, original) => {
+        const previous = coordinator.startResult(id, hash, original);
+        return (
+          previous && {
+            ...previous,
+            autoRoute: previous.runId
+              ? (coordinator.getRunSnapshot(previous.runId)?.autoRoute ?? null)
+              : null,
+          }
+        );
+      },
+    });
+    expect(await starter.start(request, { fileTools: false })).toMatchObject({ runId, autoRoute });
+    expect(
+      (await starter.start({ ...request, brief: 'A different request' }, { fileTools: false }))
+        .receipt.error?.code,
+    ).toBe('IDEMPOTENCY_CONFLICT');
     await waitForProjection(runtime, runId, (p) => p.status === 'succeeded');
     const { projection: final } = await runtime.getSnapshot(runId);
     const archive = exportRunArchive(store, runId, { privateTranscript: true });
@@ -314,4 +360,35 @@ it('opens a scrubbed public run at an earlier sequence without a server', async 
   expect(() => openRunArchive({ ...archive, formatVersion: 99 })).toThrow(
     /unsupported.*version.*99/i,
   );
+});
+
+it('rejects the private review guide field when exporting or opening a public Proof Brief', async () => {
+  const { store, runId } = await recordedRun();
+  const tree = 'a'.repeat(40);
+  const provenance = { kind: 'unavailable', reason: 'not_run' } as const;
+  const proof = {
+    sessionId: 'session',
+    baseTree: tree,
+    headTree: tree,
+    latestVerdict: null,
+    overallProvenance: provenance,
+    criteriaMatrix: {
+      kind: 'criteria_matrix',
+      rows: [],
+      unlinkedChecks: [],
+      latestVerdict: null,
+      provenance,
+    },
+    checksCompare: { kind: 'checks_compare', rows: [], provenance },
+    visualCompare: { kind: 'visual_compare', pairs: [], provenance },
+    extraBlocks: [],
+  };
+  const archive = exportRunArchive(store, runId);
+  expect(openRunArchive({ ...archive, proofBrief: proof })).toMatchObject({ proofBrief: proof });
+  const supplied = { ...proof, reviewGuide: null };
+  expect(() => openRunArchive({ ...archive, proofBrief: supplied })).toThrow();
+  const withSuppliedProof = Object.assign(store, {
+    getPublicProof: () => JSON.stringify(supplied),
+  });
+  expect(() => exportRunArchive(withSuppliedProof, runId)).toThrow();
 });

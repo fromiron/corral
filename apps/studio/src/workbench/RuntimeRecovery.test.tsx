@@ -88,6 +88,42 @@ it('says why a checkpoint whose text was released cannot be continued', async ()
   }
 });
 
+it('names manual verification for an interrupted effect and disables the checkpoint start', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const checkpoint = {
+    checkpointId: 'checkpoint_unknown',
+    contextHash: 'a'.repeat(64),
+    tree: null,
+    runtime: 'pi-core',
+    createdAt: '2026-11-10T00:00:00Z',
+    ready: false,
+    blockers: ['unsettled_effects'],
+  } as unknown as RuntimeCheckpointView;
+  const resumeRuntime = vi.fn();
+  fixture.services = {
+    workspaces: { runtimeCheckpoints: async () => [checkpoint], resumeRuntime },
+  };
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  cleanups.push(async () => act(async () => root.unmount()));
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={en} timeZone="UTC">
+        <RuntimeRecovery runId="run_1" sessionId={null} />
+      </IntlProvider>,
+    ),
+  );
+  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+    en.RuntimeRecovery.manualVerification,
+  );
+  const start = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === en.RuntimeRecovery.continue,
+  );
+  expect(start?.disabled).toBe(true);
+  start?.click();
+  expect(resumeRuntime).not.toHaveBeenCalled();
+});
+
 it('writes the checkpoint time in the chosen language, not the browser’s', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const createdAt = '2026-11-10T16:08:27Z';

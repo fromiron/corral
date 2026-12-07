@@ -1,27 +1,9 @@
 import { DiagramDiffBlock, ProofBriefView } from '@corral/contracts';
 import type { RunStore, StoredRun } from '@corral/core';
-import { git } from '../files/git.ts';
-import { safeRelative } from '../files/service.ts';
-import { readGitBlob } from '../files/user-git.ts';
 import { MAX_EXTRA_BLOCKS, proofLabel, resolveExtraBlock } from './extra-block.ts';
 import { fencedJson } from './fences.ts';
 import type { metricRecords } from './metrics.ts';
-
-async function treeText(directory: string, tree: string, path: string) {
-  try {
-    const rel = safeRelative(path);
-    const listing = await git(directory, ['ls-tree', '-z', tree, '--', `:(literal)${rel}`], {
-      maxBuffer: 4096,
-    });
-    const entry = /^100(?:644|755) blob ([0-9a-f]+)\t([^\0]+)\0$/.exec(listing.stdout.toString());
-    const oid = entry?.[1];
-    if (!oid || entry?.[2] !== rel) return null;
-    const file = await readGitBlob(directory, oid, {});
-    return file.kind === 'text' ? file.text : null;
-  } catch {
-    return null;
-  }
-}
+import { treeText } from './tree-file.ts';
 
 function artifactBlock(input: unknown) {
   if (

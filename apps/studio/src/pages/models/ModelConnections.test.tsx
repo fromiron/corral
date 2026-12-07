@@ -231,6 +231,76 @@ afterEach(async () => {
 });
 
 describe('Connections tab', () => {
+  it('reads quota on demand and gives a meter only to a reported positive limit', async () => {
+    fixture.models.providerQuota = vi.fn(async () => ({
+      providerId: 'openai',
+      source: 'response_headers' as const,
+      observedAt: '2026-12-07T00:00:00.000Z',
+      status: 'reported' as const,
+      windows: [
+        { label: 'Requests', unit: 'requests', remaining: 12, limit: null, resetAt: null },
+        { label: 'Tokens', unit: 'tokens', remaining: 0, limit: 100, resetAt: null },
+      ],
+    }));
+    await show();
+    await toggle('OpenAI');
+    expect(fixture.models.providerQuota).not.toHaveBeenCalled();
+    await click(control('Check remaining quota'));
+    expect(fixture.models.providerQuota).toHaveBeenCalledWith('openai');
+    const open = row('OpenAI');
+    expect(open?.textContent).toContain('12 remaining');
+    expect(open?.textContent).toContain('Observed at');
+    expect(open?.textContent).toContain('Model response headers');
+    expect(open?.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    expect(open?.querySelector('[role="progressbar"]')?.getAttribute('aria-label')).toBe('Tokens');
+  });
+
+  it('clears the previous connection quota and labels a response without a quota report', async () => {
+    fixture.models.providerQuota = vi.fn(async () => ({
+      providerId: 'hive',
+      source: 'response_headers' as const,
+      observedAt: '2026-12-07T00:00:00.000Z',
+      status: 'not_reported' as const,
+      windows: [],
+    }));
+    await show([hive({ quotaRevision: '1' })]);
+    await toggle('Hive');
+    await click(control('Check remaining quota'));
+    expect(row('Hive')?.textContent).toContain('Remaining quota was not reported.');
+    expect(row('Hive')?.textContent).toContain('Observed at');
+    expect(row('Hive')?.querySelector('[role="progressbar"]')).toBeNull();
+
+    await show([hive({ quotaRevision: '2' })]);
+    expect(row('Hive')?.textContent).not.toContain('Remaining quota was not reported.');
+    expect(control('Check remaining quota')).toBeDefined();
+    expect(fixture.models.providerQuota).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing was observed yet for an unsupported quota, and names a failed check and its next step', async () => {
+    fixture.models.providerQuota = vi.fn(async () => ({
+      providerId: 'hive',
+      source: 'response_headers' as const,
+      observedAt: '2026-12-07T00:00:00.000Z',
+      status: 'unsupported' as const,
+      windows: [],
+    }));
+    await show([hive({ quotaRevision: '1' })]);
+    await toggle('Hive');
+    await click(control('Check remaining quota'));
+    const unsupported = row('Hive')?.textContent ?? '';
+    expect(unsupported).toContain(messages.ProviderQuota.unsupported);
+    expect(unsupported).not.toContain(messages.ProviderQuota.source.response_headers);
+    expect(unsupported).not.toContain('Checked at');
+
+    fixture.models.providerQuota = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    await click(control('Check remaining quota'));
+    const alert = row('Hive')?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(messages.ProviderQuota.failed);
+    expect(alert?.textContent).toContain(messages.ProviderQuota.failedNext);
+  });
+
   it('shows each connection as one line: the method and count, or the one thing to do', async () => {
     await show();
     // Rows that need the person come first, then the connected ones, each by name.
@@ -250,7 +320,7 @@ describe('Connections tab', () => {
     expect(control('Connect: Mistral')).toBeDefined();
     expect(visibleText(row('Hive'))).toBe('Hive Key refused Enter the key again');
     // The page shows the list and one Add action; no description paragraph.
-    expect(control('Add connection')).toBeDefined();
+    expect(control('Add provider')).toBeDefined();
     expect(all('p', container).filter((p) => visibleText(p).length > 40)).toEqual([]);
   });
 

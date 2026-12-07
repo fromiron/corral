@@ -40,7 +40,10 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/HarnessProposalDialog.tsx',
     'apps/studio/src/workbench/RegressionEvalDialog.tsx',
     'apps/studio/src/workbench/PullRequestRow.tsx',
+    'apps/studio/src/workbench/PullRequestDialog.tsx',
     'apps/studio/src/workbench/PullRequestCaptures.tsx',
+    'apps/studio/src/workbench/PullRequestLineage.tsx',
+    'apps/studio/src/pages/changes/ComparisonSearch.tsx',
   ],
   files: [
     'apps/studio/src/workbench/FilePanel.tsx',
@@ -104,16 +107,17 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/pages/meeting/MeetingActions.tsx',
     'apps/studio/src/pages/meeting/MeetingMessage.tsx',
     'apps/studio/src/pages/meeting/AnswerCard.tsx',
+    'apps/studio/src/pages/meeting/BlindDeck.tsx',
     'apps/studio/src/workbench/session/composer/meeting.tsx',
     'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
-    'apps/studio/src/workbench/MeetingRecords.tsx',
     'apps/studio/src/workbench/MeetingEvidence.tsx',
     'apps/studio/src/workbench/MeetingHandoff.tsx',
     'apps/studio/src/workbench/MeetingParticipants.tsx',
     'apps/studio/src/workbench/MeetingDiagnostics.tsx',
     'apps/studio/src/pages/meeting/board/MeetingBoard.tsx',
     'apps/studio/src/pages/meeting/board/DecisionGate.tsx',
-    'apps/studio/src/pages/meeting/board/BoardPulse.tsx',
+    'apps/studio/src/pages/meeting/board/RoundNotes.tsx',
+    'apps/studio/src/pages/meeting/board/DecisionRail.tsx',
     'apps/studio/src/workbench/plan/PlanOptionsPanel.tsx',
     'apps/studio/src/workbench/plan/SessionPlanPanel.tsx',
   ],
@@ -143,9 +147,13 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/TextAttachments.tsx',
     'apps/studio/src/workbench/ImageAttachments.tsx',
     'apps/studio/src/workbench/context/ContextAttachments.tsx',
+    'apps/studio/src/workbench/session/composer/AsideCard.tsx',
+    'apps/studio/src/workbench/session/composer/PromptStash.tsx',
+    'apps/studio/src/workbench/widgets/AttachedReferences.tsx',
     'apps/studio/src/workbench/browser/NoteChips.tsx',
     'apps/studio/src/workbench/widgets/ChatWidgets.tsx',
     'apps/studio/src/workbench/widgets/OverviewWidgets.tsx',
+    'apps/studio/src/workbench/session/WorkEntry.tsx',
     'apps/studio/src/workbench/ArchivedSessionNotice.tsx',
     'apps/studio/src/workbench/WorkFolderNotice.tsx',
     'apps/studio/src/workbench/ProjectMaterials.tsx',
@@ -181,9 +189,6 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // The approval card's subject chips sit in a line of caption text above that row; a chip
   // larger than the decision it leads to reads as the main action.
   { file: 'packages/react/src/components/ApprovalPanel.tsx', near: /onOpenArtifact\(id\)/ },
-  // The meeting records panel's head, as the kit AgentRun side panel's head.
-  { file: 'apps/studio/src/workbench/MeetingRecords.tsx', near: /onWiden/ },
-  { file: 'apps/studio/src/workbench/MeetingRecords.tsx', near: /'closeRecords'/ },
   // The decision board's cards: each card ends in its ruling row (Adopt, Reject, Choose), which
   // the kit permission card keeps compact, and a lane holds many of them side by side.
   {
@@ -198,7 +203,8 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // view switch compact, and the pair matches the zoom controls it shares the stage with.
   { file: 'packages/react/src/components/RunCanvas.tsx', near: /onDisplayChange\(option\)/ },
   // The meeting's top bar actions: the kit path bar keeps its actions compact.
-  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /ref=\{recordsToggle\}/ },
+  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /onView\('chat'\)/ },
+  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /onView\('board'\)/ },
   { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /'sessionActions'/ },
   // The Brief reader's way back to its conversation is a top bar action, compact as the kit
   // path bar keeps its actions.
@@ -206,6 +212,9 @@ const keptSmall: { file: string; near: RegExp }[] = [
     file: 'apps/studio/src/pages/review/BriefReviewPage.tsx',
     near: /variant="ghost" size="compact" render=\{conversationLink\}/,
   },
+  // The blind deck's header is a caption line over the answers: its arrangement pair are the
+  // kit's smallest quiet buttons, as in a sent message's meta line.
+  { file: 'apps/studio/src/pages/meeting/BlindDeck.tsx', near: /<SizeScope size="compact">/ },
   // The meeting composer's action row: the kit composer's slot controls are compact.
   { file: 'apps/studio/src/workbench/session/composer/meeting.tsx', near: /'attachmentActions'/ },
   {
@@ -259,6 +268,32 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/annotate/StyleView.tsx', near: /<SizeScope size="compact">/ },
   // The copy button over a code block: an icon button inside a field.
   { file: 'packages/react/src/components/CopyTextButton.tsx', near: /code \?/ },
+  // An answer's attachment chip: its remove button sits inside the caption-sized chip.
+  { file: 'packages/react/src/components/InteractionPanel.tsx', near: /answerRemoveAttachment/ },
+  // A pin's "Truncated" mark sits on its name row beside the byte size: a caption-sized badge,
+  // like the kit DiffReview's file row badges.
+  {
+    file: 'apps/studio/src/workbench/context/ContextAttachments.tsx',
+    near: /<SizeScope size="compact">/,
+  },
+  // An aside is a note inside the composer, not a turn: the kit permission card's compact
+  // controls and badge, and its answer in the compact Markdown step.
+  {
+    file: 'apps/studio/src/workbench/session/composer/AsideCard.tsx',
+    near: /<SizeScope size="compact">/,
+  },
+  // The stash list opens from a composer chip: its rows' Restore and Delete are the kit
+  // composer's slot controls, compact.
+  {
+    file: 'apps/studio/src/workbench/session/composer/PromptStash.tsx',
+    near: /<SizeScope size="compact">/,
+  },
+  // The attached references under a reply are caption rows with their state badges, like the
+  // kit DiffReview's file rows.
+  {
+    file: 'apps/studio/src/workbench/widgets/AttachedReferences.tsx',
+    near: /<SizeScope size="compact">/,
+  },
 ];
 
 /** Fixed kit sizes, also inside a size expression: the compact steps. */

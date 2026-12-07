@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { type CorralServer, startCorralServer } from '@corral/server';
+import { type CorralServer, type ServerOptions, startCorralServer } from '@corral/server';
 import { FAKE_PROFILES, fakeOpenAI } from '@corral/server/testing';
 import { ScriptedAgentAdapter, type ScriptedAgentOptions } from '@corral/testkit';
 import { type CompatibleEndpoint, startCompatibleEndpoint } from '@corral/testkit/endpoint';
@@ -48,6 +48,7 @@ export interface Harness {
 }
 
 type Fake = ReturnType<typeof fakeOpenAI>;
+type ProviderTestOptions = Pick<ServerOptions, 'cliSessionImport' | 'providerQuotaReader'>;
 type LocalIntelligence = NonNullable<Parameters<typeof startCorralServer>[0]['localIntelligence']>;
 
 /**
@@ -92,6 +93,7 @@ async function serve(
   endpoint: CompatibleEndpoint | null,
   agentReply: AgentReply,
   meetingScores: readonly number[] | null,
+  providers: ProviderTestOptions,
   port = 0,
 ) {
   if (!existsSync(join(STUDIO, 'index.html'))) {
@@ -122,6 +124,7 @@ async function serve(
     );
   }
   return startCorralServer({
+    ...providers,
     workspace,
     port,
     staticDir: STUDIO,
@@ -186,6 +189,7 @@ export const test = base.extend<{
   compatibleEndpoint: boolean;
   agentReply: AgentReply;
   meetingScores: readonly number[] | null;
+  providerOptions: { setup(workspace: string): ProviderTestOptions } | null;
   corral: Harness;
 }>({
   replyDelayMs: [50, { option: true }],
@@ -201,6 +205,7 @@ export const test = base.extend<{
   agentReply: [null, { option: true }],
   /** The meeting selector's score per participant, in place of the local AI; none: analysis off. */
   meetingScores: [null, { option: true }],
+  providerOptions: [null, { option: true }],
   corral: async (
     {
       page,
@@ -213,6 +218,7 @@ export const test = base.extend<{
       compatibleEndpoint,
       agentReply,
       meetingScores,
+      providerOptions,
     },
     use,
   ) => {
@@ -234,7 +240,16 @@ export const test = base.extend<{
         })
       : null;
     const endpoint = compatibleEndpoint ? await startCompatibleEndpoint() : null;
-    let server = await serve(workspace, replyDelayMs, fake, endpoint, agentReply, meetingScores);
+    const providers = providerOptions?.setup(workspace) ?? {};
+    let server = await serve(
+      workspace,
+      replyDelayMs,
+      fake,
+      endpoint,
+      agentReply,
+      meetingScores,
+      providers,
+    );
     const harness: Harness = {
       get server() {
         return server;
@@ -262,6 +277,7 @@ export const test = base.extend<{
           endpoint,
           agentReply,
           meetingScores,
+          providers,
           port,
         );
       },

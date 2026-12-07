@@ -1,4 +1,4 @@
-import { ProofBriefView, RunEvent } from '@corral/contracts';
+import { type ProofBriefView, PublicProofBriefView, RunEvent } from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { z } from 'zod';
@@ -99,8 +99,8 @@ function clean(schema: Field, value: unknown): unknown {
   return null;
 }
 export function publicProof(view: ProofBriefView) {
-  const schema = z.toJSONSchema(ProofBriefView, { io: 'input' }) as Field;
-  return ProofBriefView.parse(clean(schema, view));
+  const schema = z.toJSONSchema(PublicProofBriefView, { io: 'input' }) as Field;
+  return PublicProofBriefView.parse(clean(schema, view));
 }
 export function scrubRunEvents(events: RunEvent[]) {
   return events.map((event) => {

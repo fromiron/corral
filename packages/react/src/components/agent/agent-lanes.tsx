@@ -84,6 +84,7 @@ interface LaneTask {
   gaps?: { startedAt: number; endedAt: number }[];
   /** Attributes for the span's button (ids, test hooks, data attributes). */
   buttonProps?: Record<`data-${string}`, string | undefined>;
+  observation?: { detail: string };
 }
 
 /** One lane. */
@@ -94,6 +95,7 @@ interface LaneAgent {
   model?: string;
   logo?: AgentMark;
   tasks: LaneTask[];
+  observation?: boolean;
 }
 
 /** A dashed curve from the end of one task to the start of another. */
@@ -325,7 +327,9 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
     const size = useSize(sizeProp);
     const reduce = useReducedMotion() ?? false;
 
-    const anyLive = agents.some((a) => a.tasks.some((t) => isLive(t.status)));
+    const anyLive = agents.some((a) =>
+      a.tasks.some((t) => (t.observation ? t.endedAt === undefined : isLive(t.status))),
+    );
     const ticking = useNow(1000, nowProp === undefined && anyLive);
     const now = nowProp ?? ticking;
     const labels = useMemo(() => ({ ...defaultLabels, ...labelOverrides }), [labelOverrides]);
@@ -373,7 +377,7 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
     const spanY = (row: number, track: number) =>
       rowTop(row) + 10 + track * (blockHeight(rowHeight) + 4) + blockHeight(rowHeight) / 2;
 
-    const running = agents.filter((a) => agentState(a) === 'running').length;
+    const running = agents.filter((a) => !a.observation && agentState(a) === 'running').length;
     const waitingTasks = agents.flatMap((a) =>
       a.tasks.filter((t) => t.status === 'waiting').map((t) => ({ agent: a, task: t })),
     );
@@ -408,6 +412,7 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
       <SizeScope size={sizeProp}>
         <AgentCard
           ref={ref}
+          data-slot="agent-lanes"
           className={cn('@container', className)}
           onKeyDown={handleKey}
           {...props}
@@ -469,8 +474,13 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
             >
               {agents.map((agent) => {
                 const state = agentState(agent);
-                const chip =
-                  state === 'waiting' ? labels.needsYouChip : state === 'idle' ? labels.idle : null;
+                const chip = agent.observation
+                  ? null
+                  : state === 'waiting'
+                    ? labels.needsYouChip
+                    : state === 'idle'
+                      ? labels.idle
+                      : null;
                 return (
                   <li key={agent.id} className="flex min-w-0 items-center gap-2.5 pr-3 pl-4">
                     <AgentAvatar name={agent.name} logo={agent.logo} size={24} />
@@ -631,25 +641,48 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
                     aria-label={labels.lane(agent.name)}
                     style={{ top: rowTop(row), height: rowSize(row) }}
                   >
-                    {agent.tasks.map((task) => (
-                      <LaneBlock
-                        key={task.id}
-                        agent={agent}
-                        task={task}
-                        now={now}
-                        left={pct(task.startedAt)}
-                        width={pct(task.endedAt ?? now) - pct(task.startedAt)}
-                        open={openId === task.id}
-                        popupId={`${uid}-${task.id}`}
-                        onToggle={() => setOpen(openId === task.id ? null : task.id)}
-                        selected={selectedTaskId === task.id}
-                        onSelect={onSelectTask ? () => onSelectTask(task.id) : undefined}
-                        labels={labels}
-                        pct={pct}
-                        top={10 + (index.get(task.id)?.track ?? 0) * (blockHeight(rowHeight) + 4)}
-                        height={blockHeight(rowHeight)}
-                      />
-                    ))}
+                    {agent.tasks.map((task) =>
+                      task.observation ? (
+                        <li
+                          key={task.id}
+                          className={cn(
+                            shape.chip,
+                            size.type.caption,
+                            'absolute min-w-1 content-center truncate border border-info bg-card px-1.5 text-info',
+                          )}
+                          data-observed-interval=""
+                          aria-label={`${task.label}. ${task.observation.detail}. ${labels.timing(task, now)}`}
+                          title={`${task.label} · ${task.observation.detail}`}
+                          style={{
+                            left: `${pct(task.startedAt)}%`,
+                            width: `${pct(task.endedAt ?? now) - pct(task.startedAt)}%`,
+                            top:
+                              10 + (index.get(task.id)?.track ?? 0) * (blockHeight(rowHeight) + 4),
+                            height: blockHeight(rowHeight),
+                          }}
+                        >
+                          {task.observation.detail}
+                        </li>
+                      ) : (
+                        <LaneBlock
+                          key={task.id}
+                          agent={agent}
+                          task={task}
+                          now={now}
+                          left={pct(task.startedAt)}
+                          width={pct(task.endedAt ?? now) - pct(task.startedAt)}
+                          open={openId === task.id}
+                          popupId={`${uid}-${task.id}`}
+                          onToggle={() => setOpen(openId === task.id ? null : task.id)}
+                          selected={selectedTaskId === task.id}
+                          onSelect={onSelectTask ? () => onSelectTask(task.id) : undefined}
+                          labels={labels}
+                          pct={pct}
+                          top={10 + (index.get(task.id)?.track ?? 0) * (blockHeight(rowHeight) + 4)}
+                          height={blockHeight(rowHeight)}
+                        />
+                      ),
+                    )}
                   </ul>
                 ))}
               </div>

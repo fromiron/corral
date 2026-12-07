@@ -195,11 +195,13 @@ export async function readGitBlob(
   root: string,
   object: string | null,
   env: Environment,
+  runGit = git,
 ): Promise<GitFileSide> {
   if (!object) return { kind: 'absent' };
-  const bytes = Number(await gitText(root, ['cat-file', '-s', object], env));
+  const { stdout: size } = await runGit(root, ['cat-file', '-s', object], { env });
+  const bytes = Number(size.toString().trim());
   if (bytes > MAX_TEXT) return { kind: 'too_large', bytes };
-  const { stdout } = await git(root, ['cat-file', 'blob', object], {
+  const { stdout } = await runGit(root, ['cat-file', 'blob', object], {
     env,
     maxBuffer: MAX_TEXT + 1,
   });

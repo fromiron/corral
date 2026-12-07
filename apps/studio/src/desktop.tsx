@@ -3,6 +3,7 @@ import { FolderOpen } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BrowserBridge } from '../../desktop/src/browser-bridge.ts';
+import type { EditorBridge } from '../../desktop/src/editor-bridge.ts';
 import type { NotificationTarget } from './workbench/notifications.ts';
 
 interface DesktopInfo {
@@ -49,6 +50,7 @@ interface DesktopBridge extends PreviewBridge {
   onCommand(callback: (id: string) => void): () => void;
   /** The session panel's browser tab (features/browser-tab.md); absent in older shells. */
   browser?: BrowserBridge;
+  editors?: EditorBridge;
 }
 declare global {
   interface Window {

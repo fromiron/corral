@@ -59,10 +59,20 @@ test('a default chat starts with no team, one conversation turn and keeps its an
   await expect(page.getByRole('button', { name: 'Request options', exact: true })).toHaveCount(0);
   await expect(teamChip(page)).toContainText('No Crew');
   await expect(page.getByRole('button', { name: 'Attachments', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Model(: .+)?$/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Model(: .+)?$/ })).not.toContainText(
-    'Keep existing behavior (unset)',
+  const model = page.getByRole('button', { name: /^Model(: .+)?$/ });
+  await model.click();
+  await page.getByRole('combobox', { name: 'Reasoning effort' }).click();
+  await expect(page.getByRole('option', { name: 'Provider default', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
   );
+  await expect(page.getByRole('option', { name: 'Not specified', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('option', { name: 'Chosen per request', exact: true })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(model).not.toContainText('Not specified');
   await expect(
     page.getByRole('combobox', { name: 'Permissions for next request', exact: true }),
   ).toContainText('Default policy');
@@ -109,11 +119,11 @@ test('a default chat starts with no team, one conversation turn and keeps its an
   const snapshot = run ? corral.server.coordinator.getRunSnapshot(run.runId) : null;
   expect(snapshot?.autoRoute ?? null).toBeNull();
   expect(snapshot?.definition.roles.map((role) => role.name)).toEqual(['Assistant', 'Helper']);
-  expect(
-    run
-      ? Object.keys(corral.server.coordinator.getSnapshot(run.runId).projection.modelCalls).length
-      : 0,
-  ).toBe(1);
+  const calls = run
+    ? Object.values(corral.server.coordinator.getSnapshot(run.runId).projection.modelCalls)
+    : [];
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.reasoning).toMatchObject({ source: 'provider-default', resolved: null });
   expect(await savedCorrals(page)).toEqual([]);
 
   // Reload keeps both the session identity and explicit conversation intent (compose=true).

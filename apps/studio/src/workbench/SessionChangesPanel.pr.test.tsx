@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { PullRequestView } from '@corral/contracts';
+import type { PullRequestView, PullRequestWakeEvent } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -12,10 +12,24 @@ import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 Element.prototype.getAnimations ??= () => [];
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
-vi.mock('use-intl', () => ({
-  useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
-    values ? `${namespace}.${key}(${Object.values(values).join(',')})` : `${namespace}.${key}`,
-}));
+vi.mock('use-intl', () => {
+  const say = (namespace: string) => (key: string, values?: Record<string, unknown>) =>
+    values ? `${namespace}.${key}(${Object.values(values).join(',')})` : `${namespace}.${key}`;
+  return {
+    useTranslations: (namespace: string) =>
+      Object.assign(say(namespace), {
+        rich: (key: string, values: Record<string, unknown>) =>
+          say(namespace)(
+            key,
+            Object.fromEntries(
+              Object.entries(values).filter(([, value]) => typeof value !== 'function'),
+            ),
+          ),
+      }),
+    useFormatter: () => ({ dateTime: (date: Date) => date.toISOString() }),
+    useNow: () => new Date('2026-12-07T12:00:00.000Z'),
+  };
+});
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../router.tsx', () => ({ reviewRoute: {} }));
 vi.mock('@tanstack/react-router', () => ({
@@ -74,6 +88,7 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
         indexHash: 'b'.repeat(64),
       })),
       parentMerge: vi.fn(async () => null),
+      checkPullRequestPush: vi.fn(async () => ({ ok: true })),
       pullRequest,
       ...extra,
     },
@@ -117,6 +132,9 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
   return { container, pullRequest, onViewChange, row, button, show };
 }
 
+const PR_HEAD = 'c'.repeat(40);
+const seen = { head: PR_HEAD, observedAt: '2026-12-07T09:30:00.000Z', wakes: [] };
+
 const open: PullRequestView = {
   kind: 'open',
   branch: 'corral/fix-abc123',
@@ -131,7 +149,11 @@ const open: PullRequestView = {
     checks: { passed: 3, failed: 1, pending: 0 },
     review: 'changes_requested',
     conflicting: false,
+    headSha: PR_HEAD,
+    baseRefName: 'main',
+    headRefName: 'corral/fix-abc123',
   },
+  ...seen,
 };
 
 it('shows an open PR with its checks, review and a link that opens GitHub in a new window', async () => {
@@ -165,6 +187,7 @@ it('sends the person to the Git view when the remote branch differs', async () =
     base: 'main',
     action: 'sync',
     previous: null,
+    ...seen,
   });
   await act(async () => f.button('PullRequests.sync')?.click());
   expect(f.onViewChange).toHaveBeenCalledWith('git');
@@ -180,6 +203,8 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
       body: '## Summary',
       head,
       base: 'main',
+      repository: 'acme/widgets',
+      mergeBase: null,
       source: 'model',
     };
   });
@@ -188,10 +213,23 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
     state: 'succeeded',
     result: { kind: 'applied' },
   }));
+  const checkPullRequestPush = vi.fn(async () => ({ ok: true }));
+  const gitStatus = vi.fn(async () => ({
+    target: { kind: 'session', hostId: 'h', sessionId: 's1', copyGeneration: 1 },
+    head: { branch: head.branch, oid: 'e'.repeat(40) },
+    indexHash: 'b'.repeat(64),
+  }));
   const openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null }));
   const f = await render(
-    { kind: 'none', branch: head.branch, base: 'main', action: 'push_and_open', previous: null },
-    { pullRequestDraft, gitChange, openPullRequest },
+    {
+      kind: 'none',
+      branch: head.branch,
+      base: 'main',
+      action: 'push_and_open',
+      previous: null,
+      ...seen,
+    },
+    { pullRequestDraft, gitChange, gitStatus, checkPullRequestPush, openPullRequest },
   );
   await act(async () => f.button('PullRequests.pushAndOpen')?.click());
   await settle();
@@ -199,9 +237,20 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
   expect(title?.value).toBe('Fix the login check');
   await act(async () => f.button('PullRequests.dialog.pushAndOpen')?.click());
   await settle();
+  expect(checkPullRequestPush).toHaveBeenCalledWith('s1', {
+    head,
+    base: 'main',
+    repository: 'acme/widgets',
+    mergeBase: null,
+  });
   expect(gitChange).toHaveBeenCalledWith(
     's1',
-    expect.objectContaining({ kind: 'push', remote: 'origin', branch: head.branch }),
+    expect.objectContaining({
+      kind: 'push',
+      remote: 'origin',
+      branch: head.branch,
+      expect: expect.objectContaining({ head: head.commit }),
+    }),
   );
   expect(openPullRequest).toHaveBeenCalledWith(
     's1',
@@ -226,6 +275,7 @@ it('stops the draft when the dialog closes before it arrives', async () => {
       base: 'main',
       action: 'open',
       previous: null,
+      ...seen,
     },
     { pullRequestDraft },
   );
@@ -263,7 +313,14 @@ it('after a lost push response, reads that push back by its ID instead of pushin
   }));
   const openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null }));
   const f = await render(
-    { kind: 'none', branch: head.branch, base: 'main', action: 'push_and_open', previous: null },
+    {
+      kind: 'none',
+      branch: head.branch,
+      base: 'main',
+      action: 'push_and_open',
+      previous: null,
+      ...seen,
+    },
     { pullRequestDraft, gitChange, gitOperation, openPullRequest },
   );
   gitOperation.mockRejectedValueOnce(
@@ -363,11 +420,12 @@ async function openWithCaptures(
     body: PROOF_BODY,
     head: prHead,
     base: 'main',
+    mergeBase: 'b'.repeat(40),
     source: 'model',
     ...(images ? { proofImages: images } : {}),
   }));
   const f = await render(
-    { kind: 'none', branch: prHead.branch, base: 'main', action: 'open', previous: null },
+    { kind: 'none', branch: prHead.branch, base: 'main', action: 'open', previous: null, ...seen },
     {
       pullRequestDraft,
       openPullRequest,
@@ -435,6 +493,8 @@ it('shows each capture pair with its destination and uploads them by default wit
     title: 'Fix',
     body: PROOF_BODY,
     head: prHead,
+    base: 'main',
+    mergeBase: 'b'.repeat(40),
     proofImages: {
       consentFingerprint: FINGERPRINT,
       pairCaptureIds: [
@@ -561,7 +621,7 @@ it.each([
   },
 );
 
-it('after an upload whose pull request is unconfirmed, says where the captures went and reads GitHub again', async () => {
+it('after an upload whose pull request is unconfirmed, reads the branch from GitHub and says where the captures went when no PR is there', async () => {
   const openPullRequest = vi.fn(async () => {
     throw Object.assign(new Error('Captures were uploaded. PR creation is unconfirmed.'), {
       code: 'REQUEST_OUTCOME_UNKNOWN',
@@ -571,10 +631,468 @@ it('after an upload whose pull request is unconfirmed, says where the captures w
   const f = await openWithCaptures(proofImages(), openPullRequest);
   const reads = f.pullRequest.mock.calls.length;
   await f.submit();
+  expect(f.pullRequest.mock.calls.slice(reads)).toContainEqual(['s1', true]);
   expect(f.alert()).toBe(
-    'PullRequests.dialog.captures.errors.pr_outcome_unknown_after_upload(acme/widgets,corral-proof-assets)',
+    'PullRequests.dialog.captures.errors.pr_not_found_after_upload(acme/widgets,corral-proof-assets)',
+  );
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+  f.pullRequest.mockResolvedValue({
+    ...open,
+    pr: { ...open.pr, headSha: prHead.commit },
+  } as PullRequestView);
+  await f.submit();
+  const ids = openPullRequest.mock.calls.map(
+    (call) => ((call as unknown[])[1] as { operationId: string }).operationId,
+  );
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
+  expect(document.querySelector('[role="dialog"]')?.hasAttribute('data-closed')).toBe(true);
+});
+
+it('marks the PR head observed while the copy is at it, and stale with both commits once it moves on', async () => {
+  const at = await render(open);
+  const observed = at.row()?.querySelector<HTMLElement>('[data-provenance="observed"]');
+  expect(observed?.textContent).toContain('ccccccc');
+  expect(at.row()?.querySelector('[data-provenance="stale"]')).toBeNull();
+
+  const moved = await render({ ...open, head: 'd'.repeat(40) });
+  const stale = moved.row()?.querySelector<HTMLElement>('[data-provenance="stale"]');
+  expect(stale?.textContent).toContain('ccccccc');
+  expect(stale?.textContent).toContain('ddddddd');
+  expect(stale?.textContent).toContain('2026-12-07T09:30:00.000Z');
+  expect(moved.row()?.querySelector('[data-provenance="observed"]')).toBeNull();
+
+  const unread = await render({ ...open, pr: { ...open.pr, headSha: null } } as PullRequestView);
+  expect(unread.row()?.querySelector('[data-provenance]')).toBeNull();
+});
+
+const inheritedDraft = (commits: number | null) =>
+  vi.fn(async () => ({
+    title: 'Try the cookie fix',
+    body: '',
+    head: prHead,
+    base: 'main',
+    source: 'commits',
+    inheritedFromParent: {
+      commits,
+      parentSessionId: 'parent',
+      parentTitle: 'Rework sign-in',
+      forkCommit: 'e'.repeat(40),
+      baseTree: 'f'.repeat(40),
+    },
+  }));
+
+it.each([2, 0, null])(
+  'keeps the Brief and PR comparisons apart in a sub-session dialog with %s inherited commits',
+  async (commits) => {
+    const f = await render(
+      {
+        kind: 'none',
+        branch: prHead.branch,
+        base: 'main',
+        action: 'open',
+        previous: null,
+        ...seen,
+      },
+      { pullRequestDraft: inheritedDraft(commits) },
+    );
+    await act(async () => f.button('PullRequests.open')?.click());
+    await settle();
+    const comparison = document.querySelector<HTMLElement>('[data-pull-request-comparison]');
+    expect(comparison?.textContent).toContain(
+      'PullRequests.dialog.compare.sessionRange(eeeeeee,fffffff)',
+    );
+    expect(comparison?.querySelector('[data-pull-request-range]')?.textContent).toBe(
+      'main←corral/fix-abc123· aaaaaaa',
+    );
+    const inherited = document.querySelector('[data-pull-request-inherited]');
+    if (commits)
+      expect(inherited?.textContent).toBe('PullRequests.dialog.inherited(2,Rework sign-in)');
+    else if (commits === null)
+      expect(inherited?.textContent).toBe(
+        'PullRequests.dialog.inheritedUnknown(Rework sign-in,origin/main)',
+      );
+    else expect(inherited).toBeNull();
+  },
+);
+
+const wake = (
+  extra: Partial<PullRequestWakeEvent> & Pick<PullRequestWakeEvent, 'outcome' | 'reason'>,
+): PullRequestWakeEvent => ({
+  at: '2026-12-07T09:40:00.000Z',
+  number: 12,
+  headSha: PR_HEAD,
+  nextHeadSha: null,
+  changes: [],
+  checks: [],
+  ...extra,
+});
+
+it('offers the wake log only when it has records, and lists them newest first', async () => {
+  const quiet = await render(open);
+  expect(
+    [...(quiet.row()?.querySelectorAll('button') ?? [])].some((node) =>
+      node.textContent?.startsWith('PullRequests.wakes.button'),
+    ),
+  ).toBe(false);
+
+  const f = await render({
+    ...open,
+    wakes: [
+      wake({ outcome: 'discarded', reason: 'newer_push', nextHeadSha: 'd'.repeat(40) }),
+      wake({
+        at: '2026-12-07T09:35:00.000Z',
+        outcome: 'woke',
+        reason: 'new_change',
+        changes: ['checks_failed'],
+        checks: ['test'],
+      }),
+    ],
+  });
+  await act(async () => f.button('PullRequests.wakes.button(2)')?.click());
+  await settle();
+  const events = [...document.querySelectorAll<HTMLElement>('[data-wake-event]')];
+  expect(events.map((node) => node.dataset.wakeEvent)).toEqual([
+    'discarded:newer_push',
+    'woke:new_change',
+  ]);
+  expect(events[0]?.textContent).toContain('ccccccc');
+  expect(events[0]?.textContent).toContain('ddddddd');
+  expect(events[0]?.textContent).toContain('2026-12-07T09:40:00.000Z');
+  expect(events[1]?.textContent).toContain('test');
+});
+
+const layer = (number: number | null, branch: string, extra: Record<string, unknown> = {}) => ({
+  branch,
+  pr:
+    number === null
+      ? null
+      : {
+          number,
+          url: `https://github.com/acme/widgets/pull/${number}`,
+          isDraft: false,
+          headSha: `${number}`.padStart(40, 'a'),
+        },
+  current: false,
+  commits: null,
+  session: null,
+  ...extra,
+});
+const lineage = (stack: Record<string, unknown>) => ({
+  stack: {
+    status: 'linear',
+    root: 'main',
+    openBelow: false,
+    openAbove: false,
+    position: null,
+    total: null,
+    observedAt: '2026-12-07T09:30:00.000Z',
+    ...stack,
+  },
+  parent: null,
+});
+
+it('shows the stack the PR sits in with its place, the PR below it and the parent session', async () => {
+  const f = await render({
+    ...open,
+    lineage: lineage({
+      position: 2,
+      total: 3,
+      layers: [
+        layer(41, 'corral/parent', {
+          session: {
+            sessionId: 'parent',
+            title: 'Rework sign-in',
+            decision: { decision: 'approved', stale: true },
+          },
+        }),
+        layer(12, 'corral/fix-abc123', { current: true }),
+        layer(43, 'corral/next'),
+      ],
+    }),
+  } as PullRequestView);
+  const rail = f.row()?.querySelector<HTMLElement>('[data-pull-request-lineage="linear"]');
+  expect(rail?.querySelector('[data-lineage-position]')?.textContent).toBe(
+    '2/3PullRequests.lineage.position(2,3)',
+  );
+  expect(
+    [...(rail?.querySelectorAll('li') ?? [])].map((item) => item.firstChild?.textContent),
+  ).toEqual(['main', '←', '←', '←']);
+  const below = rail?.querySelector<HTMLAnchorElement>('a[data-lineage-layer="41"]');
+  expect(below?.getAttribute('href')).toBe('https://github.com/acme/widgets/pull/41');
+  expect(below?.target).toBe('_blank');
+  expect(rail?.querySelector('[aria-current="true"]')?.textContent).toBe('#12');
+  expect(rail?.textContent).toContain('Rework sign-in');
+  expect(rail?.querySelector('[data-lineage-decision]')?.textContent).toBe(
+    'PullRequests.lineage.decision.approved · PullRequests.lineage.stale',
+  );
+});
+
+it('says why a stack has no place instead of a position, and marks the unknown end', async () => {
+  const f = await render({
+    ...open,
+    lineage: lineage({
+      status: 'broken',
+      root: 'corral/gone',
+      openBelow: true,
+      layers: [layer(12, 'corral/fix-abc123', { current: true })],
+    }),
+  } as PullRequestView);
+  const rail = f.row()?.querySelector<HTMLElement>('[data-pull-request-lineage="broken"]');
+  expect(rail?.querySelector('[data-lineage-position]')).toBeNull();
+  const status = rail?.querySelector<HTMLButtonElement>('button[data-lineage-status="broken"]');
+  expect(status?.textContent).toBe('PullRequests.lineage.status.broken');
+  expect(document.getElementById(status?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+    'PullRequests.lineage.reason.broken(corral/gone)',
+  );
+  await act(async () => status?.click());
+  await settle();
+  expect(document.querySelector('[data-lineage-reason]')?.textContent).toBe(
+    'PullRequests.lineage.reason.broken(corral/gone)',
+  );
+  expect(rail?.querySelector('li')?.textContent).toBe('?PullRequests.lineage.unknown←');
+  expect((await render(open)).row()?.querySelector('[data-pull-request-lineage]')).toBeNull();
+});
+
+it('names no base below a branch that two open PRs share as head', async () => {
+  const f = await render({
+    ...open,
+    lineage: lineage({
+      status: 'forked',
+      root: null,
+      openBelow: true,
+      openAbove: true,
+      layers: [{ ...layer(12, 'corral/fix-abc123', { current: true }), pr: null }],
+    }),
+  } as PullRequestView);
+  const rail = f.row()?.querySelector<HTMLElement>('[data-pull-request-lineage="forked"]');
+  expect([...(rail?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
+    '?PullRequests.lineage.unknown',
+    '←corral/fix-abc123',
+    '←?PullRequests.lineage.unknown',
+  ]);
+});
+
+it('re-drafts against the parent branch picked as the base, and opens the PR into it', async () => {
+  const PARENT = 'corral/parent';
+  const pullRequestDraft = vi.fn(async (_s: string, request: { base?: string }) => {
+    const base = request.base ?? 'main';
+    return {
+      title: 'Try the cookie fix',
+      body: '',
+      head: prHead,
+      base,
+      repository: 'acme/widgets',
+      mergeBase: (base === 'main' ? '1' : '2').repeat(40),
+      source: 'commits',
+      inheritedFromParent: {
+        commits: base === 'main' ? 2 : 0,
+        parentSessionId: 'parent',
+        parentTitle: 'Rework sign-in',
+        forkCommit: 'e'.repeat(40),
+        baseTree: 'f'.repeat(40),
+      },
+    };
+  });
+  const openPullRequest = vi.fn(async () => ({ pr: open.kind === 'open' ? open.pr : null }));
+  const f = await render(
+    {
+      kind: 'none',
+      branch: prHead.branch,
+      base: 'main',
+      action: 'open',
+      previous: null,
+      baseOptions: [
+        { branch: 'main', parent: null },
+        { branch: PARENT, parent: { sessionId: 'parent', title: 'Rework sign-in' } },
+      ],
+      ...seen,
+    },
+    { pullRequestDraft, openPullRequest },
+  );
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  const comparison = () =>
+    document.querySelector<HTMLElement>('[data-pull-request-comparison]')?.textContent;
+  const range = () => document.querySelector<HTMLElement>('[data-pull-request-range]');
+  expect(comparison()).toContain('PullRequests.dialog.inherited(2,Rework sign-in)');
+  expect(range()?.querySelector('#pull-request-base')?.textContent).toContain('main');
+  expect(range()?.textContent).toContain('←corral/fix-abc123· aaaaaaa');
+  const option = await pick(PARENT);
+  expect(option?.textContent).toBe(`${PARENT}PullRequests.dialog.baseParent(Rework sign-in)`);
+  expect(pullRequestDraft.mock.calls.map((call) => call[1].base)).toEqual([undefined, PARENT]);
+  expect(range()?.querySelector('#pull-request-base')?.textContent).toContain(PARENT);
+  expect(document.querySelector('[data-pull-request-inherited]')).toBeNull();
+  await act(async () => f.button('PullRequests.dialog.open')?.click());
+  await settle();
+  expect(openPullRequest).toHaveBeenCalledWith(
+    's1',
+    expect.objectContaining({
+      base: PARENT,
+      repository: 'acme/widgets',
+      mergeBase: '2'.repeat(40),
+      head: prHead,
+    }),
+  );
+});
+
+const pick = async (branch: string) => {
+  await act(async () => document.querySelector<HTMLElement>('#pull-request-base')?.click());
+  await settle();
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) =>
+    node.textContent?.startsWith(branch),
+  );
+  await act(async () => option?.click());
+  await settle();
+  return option;
+};
+
+it('opens only with the draft of the latest base choice, even after switching away and back', async () => {
+  const PARENT = 'corral/parent';
+  const waiting: (() => void)[] = [];
+  let calls = 0;
+  const pullRequestDraft = vi.fn((_s: string, request: { base?: string }) => {
+    const draft = {
+      title: 'Try the cookie fix',
+      body: '',
+      head: prHead,
+      base: request.base ?? 'main',
+      repository: 'acme/widgets',
+      mergeBase: '1'.repeat(40),
+      source: 'commits',
+    };
+    calls += 1;
+    return calls === 1
+      ? Promise.resolve(draft)
+      : new Promise((resolve) => waiting.push(() => resolve(draft)));
+  });
+  const f = await render(
+    {
+      kind: 'none',
+      branch: prHead.branch,
+      base: 'main',
+      action: 'open',
+      previous: null,
+      baseOptions: [
+        { branch: 'main', parent: null },
+        { branch: PARENT, parent: { sessionId: 'parent', title: 'Rework sign-in' } },
+      ],
+      ...seen,
+    },
+    { pullRequestDraft },
+  );
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+  await pick(PARENT);
+  await pick('main');
+  expect(pullRequestDraft.mock.calls.map((call) => call[1].base)).toEqual([
+    undefined,
+    PARENT,
+    undefined,
+  ]);
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  await act(async () => waiting[0]?.());
+  await settle();
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  await act(async () => waiting[1]?.());
+  await settle();
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+});
+
+it('pushes nothing when origin points at another repository than the draft', async () => {
+  const pullRequestDraft = vi.fn(async () => ({
+    title: 'Fix',
+    body: '',
+    head: prHead,
+    base: 'main',
+    repository: 'acme/widgets',
+    mergeBase: null,
+    source: 'commits',
+  }));
+  const checkPullRequestPush = vi.fn(async () => {
+    throw Object.assign(new Error('this copy pushes to another repository now'), {
+      code: 'REVISION_CONFLICT',
+      reason: 'repository_changed',
+    });
+  });
+  const gitChange = vi.fn();
+  const openPullRequest = vi.fn();
+  const f = await render(
+    {
+      kind: 'none',
+      branch: prHead.branch,
+      base: 'main',
+      action: 'push_and_open',
+      previous: null,
+      ...seen,
+    },
+    { pullRequestDraft, checkPullRequestPush, gitChange, openPullRequest },
+  );
+  await act(async () => f.button('PullRequests.pushAndOpen')?.click());
+  await settle();
+  await act(async () => f.button('PullRequests.dialog.pushAndOpen')?.click());
+  await settle();
+  expect(checkPullRequestPush).toHaveBeenCalledTimes(1);
+  expect(gitChange).not.toHaveBeenCalled();
+  expect(openPullRequest).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'PullRequests.dialog.repositoryChanged',
+  );
+});
+
+it('does not take an open PR at another head as the outcome of a lost open', async () => {
+  const pullRequestDraft = vi.fn(async () => ({
+    title: 'Fix',
+    body: '',
+    head: prHead,
+    base: 'main',
+    mergeBase: null,
+    source: 'commits',
+  }));
+  const openPullRequest = vi.fn(async () => {
+    throw new TypeError('Failed to fetch');
+  });
+  const f = await render(
+    { kind: 'none', branch: prHead.branch, base: 'main', action: 'open', previous: null, ...seen },
+    { pullRequestDraft, openPullRequest },
+  );
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  f.pullRequest.mockResolvedValue(open);
+  await act(async () => f.button('PullRequests.dialog.open')?.click());
+  await settle();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('PullRequests.dialog.moved');
+  expect(document.querySelector('[role="dialog"]')?.hasAttribute('data-closed')).toBe(false);
+});
+
+it('does not take an open PR into another base as the outcome of a lost open', async () => {
+  const pullRequestDraft = vi.fn(async () => ({
+    title: 'Fix',
+    body: '',
+    head: prHead,
+    base: 'main',
+    mergeBase: null,
+    source: 'commits',
+  }));
+  const openPullRequest = vi.fn(async () => {
+    throw new TypeError('Failed to fetch');
+  });
+  const f = await render(
+    { kind: 'none', branch: prHead.branch, base: 'main', action: 'open', previous: null, ...seen },
+    { pullRequestDraft, openPullRequest },
+  );
+  await act(async () => f.button('PullRequests.open')?.click());
+  await settle();
+  f.pullRequest.mockResolvedValue({
+    ...open,
+    pr: { ...open.pr, baseRefName: 'release' },
+  } as PullRequestView);
+  await act(async () => f.button('PullRequests.dialog.open')?.click());
+  await settle();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'PullRequests.dialog.otherBase',
   );
   expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
-  expect(f.pullRequest.mock.calls.length).toBeGreaterThan(reads);
-  expect(f.pullRequest.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(document.querySelector('[role="dialog"]')?.hasAttribute('data-closed')).toBe(false);
 });

@@ -17,6 +17,7 @@ import { SettingsFormDialog } from './SettingsRow.tsx';
 import { SettingsScroll } from './SettingsScroll.tsx';
 import { SharedConfigSettings } from './SharedConfigSettings.tsx';
 import { ThemeEditor, type ThemeEditorTarget } from './ThemeEditor.tsx';
+import { WorktreeReclaimSettings } from './WorktreeReclaimSettings.tsx';
 
 export { SettingsFormDialog };
 
@@ -194,6 +195,7 @@ export function SettingsPage({
           project ? (
             <>
               <WorkFolderSection key={`folder:${project}`} projectId={project} />
+              <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
               <SharedConfigSettings key={`shared:${project}`} projectId={project} />
               <PullRequestImagesSettings key={`pr-images:${project}`} projectId={project} />
               <WorkspaceToolSettings key={`tools:${project}`} projectId={project} />

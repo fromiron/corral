@@ -92,6 +92,7 @@ import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { ExecutionEvidence } from '../../workbench/ExecutionEvidence.tsx';
 import { ExportReplayButton } from '../../workbench/ExportReplayButton.tsx';
+import { ProviderHandoff } from '../../workbench/ProviderHandoff.tsx';
 import { useRunHeadCarriesControls } from '../../workbench/panel/runHeadControls.ts';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { RunDetailSearch } from '../../workbench/panels/routes.ts';
@@ -102,6 +103,7 @@ import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { RunResultVersions } from '../../workbench/RunResultVersions.tsx';
 import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards.tsx';
 import { RunTimeChart } from '../../workbench/RunTimeChart.tsx';
+import { RuntimeRecovery } from '../../workbench/RuntimeRecovery.tsx';
 import { RunViews } from '../../workbench/RunViews.tsx';
 import { runFlowChecks } from '../../workbench/runFlowChecks.ts';
 import { useRespondInConversation } from '../../workbench/session/PendingTray.tsx';
@@ -283,6 +285,7 @@ function RunWorkspace({
 }) {
   const t = useTranslations('RunPage');
   const m = useTranslations('RunMonitor');
+  const recovery = useTranslations('RuntimeRecovery');
   const lr = useTranslations('LoopRounds');
   const tp = useTranslations('Presence');
   const harness = useTranslations('Harness');
@@ -297,10 +300,12 @@ function RunWorkspace({
   const respondElsewhere = embedded && (sessionId || conversation) ? conversationResponds : null;
   const { previewUrl, workspaces, harnesses } = useServices();
   const projection = useStore(session, (s) => s.projection);
+  const streamError = useStore(session, (s) => s.streamError);
   const events = useStore(session, (s) => s.events);
   const past = useRunPast(session, search.atSeq);
   const shown = past ? past.snapshot.projection : projection;
   const shownEvents = past ? past.snapshot.events : events;
+  const replayRecord = past?.snapshot.events.at(-1);
   // The work flow's tree and decisions show the same inspected Loop rounds.
   const rounds = useRoundInspection(shown, execution ?? null);
   const hasRounds = useMemo(
@@ -702,6 +707,14 @@ function RunWorkspace({
         }}
         onOpenArtifact={(id) => openArtifact(id)}
       />
+      {projection && !TERMINAL_RUN_STATUSES.has(projection.status) && streamError ? (
+        <div role="status" className="flex flex-wrap items-center gap-2 px-4 py-1 text-caption">
+          <p>{recovery('reconnectHint')}</p>
+          <Button variant="tertiary" onClick={() => void session.getState().open(runId)}>
+            {recovery('reconnect')}
+          </Button>
+        </div>
+      ) : null}
       {projection?.forkedFrom ? (
         <RunForkOrigin
           runId={projection.runId}
@@ -739,6 +752,36 @@ function RunWorkspace({
             hidden={steeringOpen && !documentOpen}
             className="min-h-0 flex-1"
           >
+            {projection?.providerHandoff ? (
+              <div className="px-4 py-3">
+                <ProviderHandoff key={runId} runId={runId} record={projection.providerHandoff} />
+              </div>
+            ) : null}
+            {projection?.status === 'interrupted' &&
+            projection.mode === 'live' &&
+            workspaces &&
+            !past ? (
+              <div className="px-4 py-2 text-caption">
+                <RuntimeRecovery
+                  runId={runId}
+                  sessionId={sessionId}
+                  onReviewEffects={() => {
+                    setView('events');
+                    setSearch({
+                      view: undefined,
+                      execution: undefined,
+                      artifact: undefined,
+                      result: undefined,
+                    });
+                  }}
+                  uncertainEffects={Object.values(projection.effects).some(
+                    (effect) =>
+                      effect.outcome === 'unknown' ||
+                      (effect.dispatched && effect.status !== 'settled'),
+                  )}
+                />
+              </div>
+            ) : null}
             <RunDisplayProvider snapshot={past?.snapshot ?? null}>
               <RunViews
                 {...(past ? {} : { runId })}
@@ -937,6 +980,7 @@ function RunWorkspace({
                         events={shownEvents}
                         projection={shown}
                         definition={definition}
+                        {...(replayRecord ? { replayAt: Date.parse(replayRecord.recordedAt) } : {})}
                         selected={execution}
                         onSelect={chooseExecution}
                       />

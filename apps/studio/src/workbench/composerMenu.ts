@@ -1,4 +1,4 @@
-import type { RunReference } from '@corral/contracts';
+import type { ContextPinRequest, RunReference } from '@corral/contracts';
 
 // what the composer's `/` and `@` menus read from the text, and what they put back.
 // The text keeps a readable token for each reference; the structured reference travels with
@@ -20,13 +20,23 @@ export interface MentionItem {
 
 export type MentionSource = 'files' | 'results' | 'roles';
 
+export interface PinItem {
+  id: string;
+  kind: 'thread' | 'pull_request';
+  label: string;
+  detail?: string;
+  token: string;
+  request: ContextPinRequest;
+}
+
 export interface MentionSearch {
   items: MentionItem[];
   unread: MentionSource[];
+  pins?: PinItem[];
 }
 
 export interface Trigger {
-  kind: 'slash' | 'mention';
+  kind: 'slash' | 'mention' | 'pull_request';
   query: string;
   start: number;
   end: number;
@@ -42,17 +52,64 @@ export function triggerAt(text: string, caret: number): Trigger | null {
     const start = mention.index + (mention[1]?.length ?? 0);
     return { kind: 'mention', query: (mention[2] ?? '').replace(/^"/, ''), start, end: caret };
   }
+  const pullRequest = /(^|\s)#([1-9]\d{0,8})$/.exec(before);
+  if (pullRequest) {
+    const start = pullRequest.index + (pullRequest[1]?.length ?? 0);
+    return { kind: 'pull_request', query: pullRequest[2] ?? '', start, end: caret };
+  }
   return null;
 }
 
+export function threadPin(session: { sessionId: string; title: string }): PinItem {
+  return {
+    id: `thread:${session.sessionId}`,
+    kind: 'thread',
+    label: session.title,
+    token: `@${quoted(session.title)}`,
+    request: { kind: 'thread', sessionId: session.sessionId },
+  };
+}
+
+export function pullRequestPin(number: number, label: string): PinItem {
+  return {
+    id: `pull_request:${number}`,
+    kind: 'pull_request',
+    label,
+    token: `#${number}`,
+    request: { kind: 'pull_request', number },
+  };
+}
+
 export function valueCommand<
-  C extends { slash?: string | undefined; takesValue?: boolean; disabled?: boolean },
+  C extends {
+    slash?: string | undefined;
+    takesValue?: boolean;
+    multiline?: boolean;
+    disabled?: boolean;
+  },
 >(text: string, commands: readonly C[]): { command: C; value: string | undefined } | null {
+  const block = /^\/(\S+)(?:\s+([\s\S]+))?$/.exec(text.trim());
+  const whole = block
+    ? commands.find((c) => c.takesValue && c.multiline && c.slash === block[1])
+    : undefined;
+  if (whole) return { command: whole, value: block?.[2]?.trim() || undefined };
   const match = /^\/(\S+)(?:[ \t]+(.+))?$/.exec(text.trim());
   const command = match
     ? commands.find((c) => c.takesValue && !c.disabled && c.slash === match[1])
     : undefined;
   return command ? { command, value: match?.[2]?.trim() || undefined } : null;
+}
+
+export function withoutMentions(text: string, picked: readonly MentionItem[]) {
+  const named = picked.filter(
+    (item, index) =>
+      picked.findIndex((other) => other.id === item.id) === index &&
+      pickedReferences(text, [item]).length > 0,
+  );
+  return {
+    rest: named.reduce((left, item) => removeMention(left, item, picked), text).trim(),
+    tokens: named.map(mentionToken),
+  };
 }
 
 /** Replaces the trigger with `token` and a following space; returns the new caret too. */
@@ -108,6 +165,95 @@ export function selectMention(item: MentionItem, picked: readonly MentionItem[])
 
 const mentionPattern = (token: string) =>
   new RegExp(`(^|\\s)${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'g');
+
+export interface PinSpan {
+  id: number;
+  token: string;
+  start: number;
+}
+
+export function isWholePinAt(text: string, start: number, token: string): boolean {
+  if (start < 0 || start + token.length > text.length) return false;
+  if (text.slice(start, start + token.length) !== token) return false;
+  const before = start === 0 ? '' : (text[start - 1] ?? '');
+  const after = start + token.length === text.length ? '' : (text[start + token.length] ?? '');
+  return (!before || /\s/.test(before)) && (!after || /\s/.test(after));
+}
+
+export function removePinAt(
+  text: string,
+  start: number,
+  token: string,
+): { text: string; caret: number } {
+  if (!isWholePinAt(text, start, token)) return { text, caret: Math.max(0, start) };
+  const end = start + token.length;
+  const before = start > 0 ? text[start - 1] : '';
+  const after = end < text.length ? text[end] : '';
+  if (before === ' ' && after === ' ')
+    return { text: `${text.slice(0, start - 1)}${text.slice(end)}`, caret: start - 1 };
+  if (start === 0 && after === ' ') return { text: text.slice(end + 1), caret: 0 };
+  return { text: `${text.slice(0, start)}${text.slice(end)}`, caret: start };
+}
+
+export function shiftPinSpans(
+  prev: string,
+  next: string,
+  spans: readonly PinSpan[],
+  caretAfter: number | null,
+): PinSpan[] {
+  if (prev === next || spans.length === 0) return [...spans];
+  const minLen = Math.min(prev.length, next.length);
+  let maxPrefix = 0;
+  while (maxPrefix < minLen && prev[maxPrefix] === next[maxPrefix]) maxPrefix += 1;
+  let maxSuffix = 0;
+  while (
+    maxSuffix < minLen &&
+    prev[prev.length - 1 - maxSuffix] === next[next.length - 1 - maxSuffix]
+  )
+    maxSuffix += 1;
+  const delta = next.length - prev.length;
+  let editStart: number;
+  let editEndPrev: number;
+  if (maxPrefix + maxSuffix <= minLen) {
+    editStart = maxPrefix;
+    editEndPrev = prev.length - maxSuffix;
+  } else {
+    const minStart = minLen - maxSuffix;
+    const target = caretAfter === null ? maxPrefix : delta >= 0 ? caretAfter - delta : caretAfter;
+    editStart = Math.max(minStart, Math.min(maxPrefix, target));
+    editEndPrev = delta >= 0 ? editStart : editStart - delta;
+  }
+  return spans.map((span) => {
+    if (span.start < 0) return span;
+    const spanEnd = span.start + span.token.length;
+    let nextStart: number;
+    if (editEndPrev <= span.start) {
+      nextStart = span.start + delta;
+    } else if (editStart >= spanEnd) {
+      nextStart = span.start;
+    } else {
+      return { ...span, start: -1 };
+    }
+    return isWholePinAt(next, nextStart, span.token)
+      ? { ...span, start: nextStart }
+      : { ...span, start: -1 };
+  });
+}
+
+export const countPins = (text: string, token: string) =>
+  [...text.matchAll(mentionPattern(token))].length;
+
+export const hasPin = (text: string, token: string, ordinal = 0) =>
+  countPins(text, token) > ordinal;
+
+export function removePin(text: string, token: string, ordinal = 0) {
+  let seen = -1;
+  return text.replace(mentionPattern(token), (match, before: string, at: number) => {
+    seen += 1;
+    if (seen !== ordinal) return match;
+    return before === ' ' && text[at + match.length] === ' ' ? '' : before;
+  });
+}
 
 /** Remove this exact reference, leaving longer paths and line ranges intact. */
 export function removeMention(

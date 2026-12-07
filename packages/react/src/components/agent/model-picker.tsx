@@ -437,6 +437,18 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
       onValueChange,
     );
     const [open, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
+    const selectedEffort = reasoning?.effort?.value;
+    const revealEffort = useCallback(
+      (strip: HTMLDivElement | null) => {
+        if (!strip || !open || !selectedEffort || strip.scrollWidth <= strip.clientWidth) return;
+        const tab = strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+        if (!tab) return;
+        const start = tab.offsetLeft - 2;
+        const end = tab.offsetLeft + tab.offsetWidth + 2 - strip.clientWidth;
+        strip.scrollLeft = Math.max(end, Math.min(strip.scrollLeft, start));
+      },
+      [open, selectedEffort],
+    );
     const [thinking, setThinking] = useControllable(
       thinkingProp,
       defaultThinking,
@@ -1108,6 +1120,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                                     {reasoning.effort.label}
                                   </span>
                                   <Tabs
+                                    ref={revealEffort}
                                     value={reasoning.effort.value}
                                     onValueChange={(next) => {
                                       const option = reasoning.effort?.options.find(

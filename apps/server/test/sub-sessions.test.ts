@@ -20,9 +20,12 @@ import {
   teamTemplate,
   waitForProjection,
 } from '@corral/core';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { SqliteCorralRepository } from '@corral/storage-sqlite';
+import { collaborationCorral, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
+import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 // docs/specs/features/sub-sessions.md over HTTP: opening from a Paddock, the start state, the
 // command's idempotency and the parent-merge read.
@@ -40,7 +43,10 @@ const git = (cwd: string, ...args: string[]) =>
   }).trim();
 const short = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 6);
 
-async function setup(agents: ConstructorParameters<typeof ScriptedAgentAdapter>[0] = { turns: 1 }) {
+async function setup(
+  agents: ConstructorParameters<typeof ScriptedAgentAdapter>[0] = { turns: 1 },
+  live = false,
+) {
   const root = mkdtempSync(join(tmpdir(), 'corral-sub-session-http-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', original]);
@@ -49,11 +55,14 @@ async function setup(agents: ConstructorParameters<typeof ScriptedAgentAdapter>[
   git(original, 'add', '.');
   git(original, 'commit', '-qm', 'first');
   const token = 'sub-sessions-http-fixture-0123456789abcdef';
+  const fake = live ? fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} }) : null;
+  if (fake) fake.live.agents = () => new ScriptedAgentAdapter(agents);
   const server = await startCorralServer({
     workspace: join(root, 'workspace'),
     worktreeRoot: join(root, 'copies'),
     bootstrapToken: token,
     agents: new ScriptedAgentAdapter(agents),
+    ...(fake ? { live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES } } : {}),
     port: 0,
   });
   cleanups.push(async () => {
@@ -81,19 +90,253 @@ async function setup(agents: ConstructorParameters<typeof ScriptedAgentAdapter>[
   const created = await repository.createSession({ projectId: 'default', title: 'Login work' });
   assert(created.ok);
   const parent = created.session.sessionId;
-  const open = (sessionId: string, body: { commandId: string; title: string }) =>
-    call(`${server.url}/api/v1/sessions/${sessionId}/sub-sessions`, {
+  const post = (path: string, body: unknown) =>
+    call(`${server.url}/api/v1${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
+  const open = (sessionId: string, body: unknown) =>
+    post(`/sessions/${sessionId}/sub-sessions`, body);
   const parentMerge = (sessionId: string) =>
     call(`${server.url}/api/v1/sessions/${sessionId}/parent-merge`);
   // The copies root holds one folder per binding; the fixture binds exactly one.
   const copy = (sessionId: string) =>
     join(root, 'copies', readdirSync(join(root, 'copies'))[0] ?? '', sessionId);
-  return { root, original, server, repository, workspaces, parent, open, parentMerge, copy, call };
+  return {
+    root,
+    original,
+    server,
+    repository,
+    workspaces,
+    parent,
+    open,
+    parentMerge,
+    copy,
+    call,
+    post,
+  };
 }
+
+it('only links a delegated attempt owned by the parent and reads its exact origin back', async () => {
+  const s = await setup();
+  await s.workspaces.createWorktree(s.parent);
+  const transport = new InProcessTransport(s.server.coordinator);
+  const { runId } = s.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'delegated_run',
+    sessionId: s.parent,
+    mode: 'mock',
+    definition: collaborationCorral(),
+  });
+  assert(runId);
+  const projection = await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+  const execution = Object.values(projection.executions).find(
+    (e) => e.parentExecutionId && e.nodeId === 'helper',
+  );
+  assert(execution);
+  const delegationOrigin = {
+    sourceRunId: runId,
+    sourceExecutionId: execution.executionId,
+    sourceTaskId: execution.taskId,
+    sourceAttemptNo: execution.attemptNo,
+  };
+  const input = { commandId: 'open_delegation', title: 'Delegated work', delegationOrigin };
+  const stale = await s.open(s.parent, {
+    ...input,
+    delegationOrigin: { ...delegationOrigin, sourceAttemptNo: 2 },
+  });
+  expect(stale.status).toBe(409);
+  const opened = await s.open(s.parent, input);
+  expect(opened.status).toBe(201);
+  const { sessionId } = await opened.json();
+  expect(await s.repository.getSession(sessionId)).toMatchObject({
+    parentSessionId: s.parent,
+    delegationOrigin,
+    entries: [],
+  });
+  expect(await (await s.open(s.parent, input)).json()).toEqual({ sessionId });
+  expect(await (await s.open(s.parent, { ...input, commandId: 'other_open' })).json()).toEqual({
+    sessionId,
+  });
+});
+
+it('starts two different model runs with one exact prompt, independent copies and stable receipt IDs', async () => {
+  const s = await setup();
+  await s.workspaces.createWorktree(s.parent);
+  await s.workspaces.configure('default', {
+    setupCommand: 'echo ready > ready.txt',
+    setupRevision: 0,
+  });
+  writeFileSync(join(s.copy(s.parent), 'uncommitted.txt'), 'parent snapshot\n');
+  const path = `/sessions/${s.parent}/compare-launch`;
+  const input = {
+    commandId: 'compare_prompt',
+    prompt: 'Compare the login behavior.\nUse the reports.',
+    modelProfiles: ['model-a', 'model-b'],
+    mode: 'mock',
+    permissionMode: 'ask',
+  };
+  const opened = await s.post(path, input);
+  expect(opened.status).toBe(201);
+  const { sides } = await opened.json();
+  expect(sides).toHaveLength(2);
+  expect(sides[0].runId).not.toBe(sides[1].runId);
+  expect(sides[0].sessionId).not.toBe(sides[1].sessionId);
+  for (const [index, { sessionId, runId }] of sides.entries()) {
+    const snapshot = s.server.coordinator.getRunSnapshot(runId);
+    expect(snapshot?.definition.input.brief).toBe(input.prompt);
+    expect(snapshot?.permissionMode).toBe('ask');
+    expect(new Set(snapshot?.definition.roles.map((role) => role.modelProfile))).toEqual(
+      new Set([input.modelProfiles[index]]),
+    );
+    const session = await s.repository.getSession(sessionId);
+    expect(session).toMatchObject({
+      parentSessionId: s.parent,
+      comparisonOrigin: { commandId: input.commandId, modelProfile: input.modelProfiles[index] },
+    });
+    expect(session?.entries[0]).toMatchObject({ runId, text: input.prompt });
+    expect(readFileSync(join(s.copy(sessionId), 'uncommitted.txt'), 'utf8')).toBe(
+      'parent snapshot\n',
+    );
+    expect(readFileSync(join(s.copy(sessionId), 'ready.txt'), 'utf8')).toBe('ready\n');
+  }
+  expect((await (await s.post(path, input)).json()).sides).toEqual(sides);
+  expect((await s.post(path, { ...input, prompt: 'Different request' })).status).toBe(409);
+});
+
+it('branches from committed files without a parent Paddock and refuses both starts if setup fails', async () => {
+  const s = await setup();
+  writeFileSync(join(s.original, 'a.txt'), 'the original folder has uncommitted changes\n');
+  await s.workspaces.configure('default', { setupCommand: 'exit 7', setupRevision: 0 });
+  const response = await s.post(`/sessions/${s.parent}/compare-launch`, {
+    commandId: 'compare_setup_refused',
+    prompt: 'Read committed files.',
+    modelProfiles: ['model-a', 'model-b'],
+    mode: 'mock',
+  });
+  expect(response.status).toBe(201);
+  const { sides } = await response.json();
+  expect(sides).toHaveLength(2);
+  for (const side of sides) {
+    expect(side).toMatchObject({ runId: null, error: { code: 'CAPABILITY_DENIED' } });
+    expect(readFileSync(join(s.copy(side.sessionId), 'a.txt'), 'utf8')).toBe('a.txt\n');
+    expect((await s.repository.getSession(side.sessionId))?.parentSessionId).toBe(s.parent);
+  }
+  expect(s.server.coordinator.listRuns()).toEqual([]);
+  expect(await s.workspaces.worktree(s.parent)).toBeNull();
+});
+
+it('refuses an unavailable comparison model before either session or setup is created', async () => {
+  const s = await setup(undefined, true);
+  const setupMarker = join(s.root, 'setup-ran');
+  await s.workspaces.configure('default', {
+    setupCommand: `touch '${setupMarker}'`,
+    setupRevision: 0,
+  });
+  const response = await s.post(`/sessions/${s.parent}/compare-launch`, {
+    commandId: 'compare_unavailable',
+    prompt: 'Use two connected models.',
+    modelProfiles: ['model-a', 'unknown-profile'],
+    mode: 'live',
+  });
+  expect(response.ok).toBe(false);
+  expect(await response.json()).toMatchObject({
+    error: { message: expect.stringContaining('unknown-profile') },
+  });
+  expect((await s.repository.listSessions('default')).map((row) => row.sessionId)).toEqual([
+    s.parent,
+  ]);
+  expect(existsSync(setupMarker)).toBe(false);
+  expect(s.server.coordinator.listRuns()).toEqual([]);
+});
+
+it('checks an outstanding comparison model against its sibling Run after both bindings change', async () => {
+  const s = await setup(undefined, true);
+  const prepare = vi.spyOn(WorkspaceService.prototype, 'prepareComparisonCopy');
+  prepare.mockRejectedValueOnce(new ToolRefusal('CAPABILITY_DENIED', 'setup can be retried'));
+  try {
+    const path = `/sessions/${s.parent}/compare-launch`;
+    const body = {
+      commandId: 'compare_model_rebound',
+      prompt: 'Use the two distinct models.',
+      modelProfiles: ['model-a', 'model-b'],
+      mode: 'live',
+    };
+    const first = (await (await s.post(path, body)).json()).sides;
+    expect(first).toHaveLength(2);
+    expect(first.filter((side: { runId: string | null }) => side.runId)).toHaveLength(1);
+    const configure = async (modelProfiles: typeof FAKE_PROFILES) => {
+      const url = `${s.server.url}/api/v1/model-config`;
+      const { revision } = await (await s.call(url)).json();
+      const updated = await s.call(url, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ revision, modelProfiles, modelProviders: [] }),
+      });
+      expect(updated.status).toBe(200);
+    };
+    const [firstProfile, secondProfile] = FAKE_PROFILES;
+    assert(firstProfile && secondProfile);
+    await configure([
+      { ...firstProfile, model: secondProfile.model },
+      { ...secondProfile, model: firstProfile.model },
+    ]);
+    prepare.mockClear();
+    const refused = (await (await s.post(path, body)).json()).sides;
+    for (const [index, side] of first.entries()) {
+      expect(refused[index]).toMatchObject(
+        side.runId ? { runId: side.runId } : { runId: null, error: { code: 'SCHEMA_INVALID' } },
+      );
+    }
+    expect(prepare).not.toHaveBeenCalled();
+    expect(s.server.coordinator.listRuns()).toHaveLength(1);
+    await configure(FAKE_PROFILES);
+    const retried = (await (await s.post(path, body)).json()).sides;
+    expect(retried.every((side: { runId: string | null }) => side.runId)).toBe(true);
+    expect(s.server.coordinator.listRuns()).toHaveLength(2);
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
+it('reports the started Run if its session entry fails and reconciles the same entry on retry', async () => {
+  const s = await setup();
+  const append = vi.spyOn(SqliteCorralRepository.prototype, 'addSessionEntry');
+  append.mockRejectedValueOnce(new Error('entry write unavailable'));
+  try {
+    const path = `/sessions/${s.parent}/compare-launch`;
+    const body = {
+      commandId: 'compare_entry_write',
+      prompt: 'Keep both Run IDs.',
+      modelProfiles: ['model-a', 'model-b'],
+      mode: 'mock',
+    };
+    const first = (await (await s.post(path, body)).json()).sides;
+    const failedEntry = first.find((side: { entryError?: unknown }) => side.entryError);
+    expect(failedEntry).toMatchObject({
+      runId: expect.stringMatching(/^run_/),
+      entryError: { code: 'STORAGE_UNAVAILABLE' },
+    });
+    expect((await s.repository.getSession(failedEntry.sessionId))?.entries).toEqual([]);
+    const second = (await (await s.post(path, body)).json()).sides;
+    const third = (await (await s.post(path, body)).json()).sides;
+    expect(second.map((side: { runId: string }) => side.runId)).toEqual(
+      first.map((side: { runId: string }) => side.runId),
+    );
+    expect(third).toEqual(second);
+    expect(s.server.coordinator.listRuns()).toHaveLength(2);
+    expect(
+      second.find((side: { sessionId: string }) => side.sessionId === failedEntry.sessionId)
+        ?.entryError,
+    ).toBeUndefined();
+    expect((await s.repository.getSession(failedEntry.sessionId))?.entries).toEqual([
+      expect.objectContaining({ runId: failedEntry.runId, text: body.prompt }),
+    ]);
+  } finally {
+    append.mockRestore();
+  }
+});
 
 it('starts from the parent HEAD and its uncommitted files, leaving the parent as it was', async () => {
   const s = await setup();

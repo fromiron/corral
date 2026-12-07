@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, type Harness, test } from './harness.ts';
 
-/** A meeting whose records hold 40 long minutes points, open on a screen of the given size. */
+/** A meeting whose minutes hold 40 long points, open on its whiteboard at the given size. */
 async function openLongRecords(
   page: Page,
   corral: Harness,
@@ -93,51 +93,57 @@ async function openLongRecords(
   });
   await page.setViewportSize(size);
   await page.goto(`${corral.server.url}/sessions/${id}`);
-  await page.getByRole('button', { name: 'Minutes, decisions and handoff', exact: true }).click();
+  await viewSwitch(page, 'Whiteboard').click();
 }
 
-// Records widen only beside the conversation on a wide screen (workbench.md, 회의 화면).
-test('expanded meeting records stay scrollable with the composer reachable', async ({
+const viewSwitch = (page: Page, name: 'Conversation' | 'Whiteboard') =>
+  page.locator('[data-meeting-views]').getByRole('button', { name, exact: true });
+const lastPoint = 'Discussion point 40: a longer explanation that needs space to read.';
+
+// The whiteboard takes the conversation's place; on a wide screen the conversation can stand
+// beside it (meeting-whiteboard-plan.md, 화이트보드).
+test('the whiteboard scrolls to its last card, and the conversation beside it keeps the composer reachable', async ({
   page,
   corral,
 }) => {
   await openLongRecords(page, corral, { width: 1280, height: 720 });
-  await page.getByRole('button', { name: 'Expand records', exact: true }).click();
+  const board = page.locator('[data-meeting-whiteboard]');
+  await expect(board).toBeVisible();
   await expect(page.getByTestId('chat-timeline')).toBeHidden();
+  const last = board.getByText(lastPoint, { exact: true });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  await page.getByRole('button', { name: 'Conversation alongside', exact: true }).click();
   const composer = page.getByTestId('chat-composer');
+  await expect(page.getByTestId('chat-timeline')).toBeVisible();
   await expect(composer).toBeInViewport({ ratio: 0.9 });
-  await expect(page.getByRole('button', { name: 'Compact records', exact: true })).toBeInViewport();
-  const last = page.getByText(
-    'Discussion point 40: a longer explanation that needs space to read.',
-    { exact: true },
-  );
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
   await expect(composer).toBeInViewport({ ratio: 0.9 });
-  await page.screenshot({ path: test.info().outputPath('meeting-records-expanded.png') });
-  await page.getByRole('button', { name: 'Compact records', exact: true }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
+  await page.screenshot({ path: test.info().outputPath('meeting-whiteboard-beside.png') });
+  await viewSwitch(page, 'Conversation').click();
+  await expect(board).toBeHidden();
   await expect(page.getByTestId('chat-timeline')).toBeVisible();
   expect(corral.errors).toEqual([]);
 });
 
-// Below 1024px the records are a drawer over the conversation with no side to widen into.
-test('meeting records open as a drawer on a narrow screen and leave the send button reachable', async ({
+// On a narrow screen the whiteboard is the same view of the page, not a drawer over it.
+test('the whiteboard is a view on a narrow screen and leaves the send button reachable on return', async ({
   page,
   corral,
 }) => {
   await openLongRecords(page, corral, { width: 390, height: 844 });
-  const drawer = page.getByRole('dialog', { name: 'Minutes, decisions and handoff', exact: true });
-  await expect(drawer).toBeVisible();
-  await expect(drawer.getByRole('button', { name: 'Expand records', exact: true })).toHaveCount(0);
-  const last = drawer.getByText(
-    'Discussion point 40: a longer explanation that needs space to read.',
-    { exact: true },
-  );
+  const board = page.locator('[data-meeting-whiteboard]');
+  await expect(board).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const last = board.getByText(lastPoint, { exact: true });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
-  await expect(drawer.getByRole('button', { name: 'Close records', exact: true })).toBeInViewport();
-  await drawer.getByRole('button', { name: 'Close records', exact: true }).click();
-  await expect(drawer).toHaveCount(0);
+  await expect(viewSwitch(page, 'Conversation')).toBeInViewport();
+  await viewSwitch(page, 'Conversation').click();
+  await expect(board).toBeHidden();
   await expect(page.getByTestId('chat-timeline')).toBeVisible();
   await page
     .getByTestId('chat-composer')
@@ -149,6 +155,6 @@ test('meeting records open as a drawer on a narrow screen and leave the send but
   await expect(page.getByTestId('chat-composer')).toBeInViewport({ ratio: 1 });
   await expect(send).toBeInViewport({ ratio: 1 });
   await send.click({ trial: true });
-  await page.screenshot({ path: test.info().outputPath('meeting-records-compact.png') });
+  await page.screenshot({ path: test.info().outputPath('meeting-whiteboard-narrow.png') });
   expect(corral.errors).toEqual([]);
 });

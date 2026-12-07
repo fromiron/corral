@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
+import { PreviewControlEpoch } from './preview-control.ts';
 export const PreviewFileArgs = z.strictObject({ path: ResourcePath });
 export const PreviewAppArgs = z.strictObject({
   operationId: Identifier,
@@ -10,6 +11,8 @@ export const PreviewAppArgs = z.strictObject({
 export const PreviewActionArgs = z
   .strictObject({
     leaseId: Identifier,
+    expectedEpoch: PreviewControlEpoch.optional(),
+    snapshotRef: Identifier.optional(),
     tool: z.enum([
       'browser_navigate',
       'browser_snapshot',

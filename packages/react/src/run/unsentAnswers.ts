@@ -12,7 +12,14 @@ export interface CarriedAnswer {
 /** The conversation whose request box takes what a question card leaves unsent; none outside one. */
 export const AnswerDraftTarget = createContext<string | null>(null);
 
-type Kept = Map<string, { sessionId: string | null; texts: Record<string, string> }>;
+type Kept = Map<
+  string,
+  {
+    sessionId: string | null;
+    texts: Record<string, string>;
+    answers?: Record<string, UserAnswers[number]>;
+  }
+>;
 const keptBy = new WeakMap<StoreApi<unknown>, Kept>();
 const listeners = new Set<(answer: CarriedAnswer) => void>();
 
@@ -30,12 +37,17 @@ export function keepUnsentAnswer(
   requestId: string,
   sessionId: string | null,
   texts: Record<string, string>,
+  answers?: Record<string, UserAnswers[number]>,
 ) {
-  keptOf(store).set(requestId, { sessionId, texts });
+  keptOf(store).set(requestId, { sessionId, texts, ...(answers ? { answers } : {}) });
 }
 
 export function unsentAnswer(store: StoreApi<unknown>, requestId: string) {
   return keptBy.get(store)?.get(requestId)?.texts ?? {};
+}
+
+export function unsentQuestionAnswers(store: StoreApi<unknown>, requestId: string) {
+  return keptBy.get(store)?.get(requestId)?.answers;
 }
 
 export function settleUnsentAnswer(
@@ -66,3 +78,5 @@ export function onUnsentAnswer(listener: (answer: CarriedAnswer) => void) {
     listeners.delete(listener);
   };
 }
+
+import type { UserAnswers } from '@corral/contracts';

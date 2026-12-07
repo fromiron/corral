@@ -84,13 +84,24 @@ export function PendingTray({
 }) {
   const t = useTranslations('Sessions');
   const trun = useTranslations('Run');
-  const { runFor, retainRun } = useServices();
+  const { runFor, retainRun, hasUnconfirmedRunCommands } = useServices();
   const tray = useTrayStore();
   // The session's own runs that may still wait. A run read as another session's is answered there.
   const key = runs
     .filter((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status))
     .map((run) => run.runId)
     .join(',');
+  const terminalRecoveryKey = hasUnconfirmedRunCommands
+    ? runs
+        .filter(
+          (run) =>
+            run.sessionId === sessionId &&
+            TERMINAL_RUN_STATUSES.has(run.status) &&
+            hasUnconfirmedRunCommands(run.runId),
+        )
+        .map((run) => run.runId)
+        .join(',')
+    : '';
   const stores = useMemo(
     () => (key ? key.split(',').map((runId) => [runId, runFor(runId)] as const) : []),
     [key, runFor],
@@ -102,10 +113,15 @@ export function PendingTray({
       void store.getState().open(runId);
       return release;
     });
+    for (const runId of terminalRecoveryKey ? terminalRecoveryKey.split(',') : []) {
+      const release = retainRun(runId);
+      releases.push(release);
+      void runFor(runId).getState().open(runId).finally(release);
+    }
     return () => {
       for (const release of releases) release();
     };
-  }, [stores, retainRun]);
+  }, [stores, retainRun, runFor, terminalRecoveryKey]);
   const subscribe = useCallback(
     (notify: () => void) => {
       const off = stores.map(([, store]) => store.subscribe(notify));
@@ -195,12 +211,19 @@ export function PendingTray({
   // A request to respond for this conversation (a link, the run record's Respond): into view and
   // focused once it shows and the conversation's view is in front; used once, then cleared.
   const reveal = useStore(tray, (state) => state.reveal);
+  const hasRevealTarget = reveal?.runId
+    ? entries.some((entry) => entry.runId === reveal.runId && entry.count > 0)
+    : total > 0;
   useEffect(() => {
-    if (!reveal || reveal.sessionId !== sessionId || !total) return;
+    if (!reveal || reveal.sessionId !== sessionId || !hasRevealTarget) return;
     let frame = 0;
     let tries = 0;
     const attempt = () => {
-      const element = root.current;
+      const element = reveal.runId
+        ? [...(root.current?.querySelectorAll<HTMLElement>('[data-run-response]') ?? [])].find(
+            (area) => area.dataset.runResponse === reveal.runId,
+          )
+        : root.current;
       if (!element || performance.now() - reveal.at > REVEAL_WINDOW_MS) return;
       if (typeof element.checkVisibility === 'function' && !element.checkVisibility()) {
         if (tries++ < 20) frame = requestAnimationFrame(attempt);
@@ -212,7 +235,7 @@ export function PendingTray({
     };
     attempt();
     return () => cancelAnimationFrame(frame);
-  }, [reveal, total, tray, sessionId]);
+  }, [reveal, hasRevealTarget, tray, sessionId]);
 
   if (!shown) return null;
   return (

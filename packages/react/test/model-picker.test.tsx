@@ -1,5 +1,5 @@
 import type { AutoModelChoice } from '@corral/contracts';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import messages from '../src/messages/en.json' with { type: 'json' };
 const profiles: ProfileInfo[] = [
   {
     profileId: 'model-a',
+    provider: 'openai',
     label: 'Provider A · Model A',
     available: true,
     reasoningCapabilities: { providerDefault: true, levels: ['low', 'medium', 'high', 'xhigh'] },
@@ -59,7 +60,7 @@ describe('composer model picker', () => {
     expect(within(dialog).getByRole('tablist', { name: 'Effort' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('radiogroup')).toBeNull();
     await user.click(within(dialog).getByRole('combobox', { name: 'Reasoning effort' }));
-    for (const name of ['Provider default', 'Extra high', 'Chosen per request'])
+    for (const name of ['Provider default', 'Extra high'])
       expect(await screen.findByRole('option', { name })).toBeInTheDocument();
     expect(within(dialog).queryByText('Speed')).toBeNull();
     expect(within(dialog).queryByText('Quality')).toBeNull();
@@ -112,8 +113,8 @@ describe('composer model picker', () => {
     const providerDefault = await screen.findByRole('option', { name: 'Provider default' });
     expect(providerDefault).toHaveAttribute('aria-selected', 'true');
     expect(providerDefault).toHaveAttribute('aria-disabled', 'true');
-    for (const name of ['Provider default', 'Chosen per request'])
-      fireEvent.click(screen.getByRole('option', { name }));
+    expect(screen.queryByRole('option', { name: 'Chosen per request' })).toBeNull();
+    fireEvent.click(providerDefault);
     expect(onChange).not.toHaveBeenCalled();
     await user.click(screen.getByRole('option', { name: 'Low' }));
     expect(onChange).toHaveBeenCalledWith({
@@ -122,20 +123,18 @@ describe('composer model picker', () => {
     });
   });
 
-  it('changes reasoning without changing the model and leaves unset as absent', async () => {
+  it('offers one OpenAI default and the supported levels for the selected model', async () => {
     const user = userEvent.setup();
     const { onChange } = show();
     const policy = screen.getByRole('combobox', { name: 'Reasoning effort' });
     await user.click(policy);
-    await user.click(await screen.findByRole('option', { name: 'Chosen per request' }));
+    expect(screen.queryByRole('option', { name: 'Not specified' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Chosen per request' })).toBeNull();
+    await user.click(await screen.findByRole('option', { name: 'Provider default' }));
     expect(onChange).toHaveBeenLastCalledWith({
       modelProfile: 'model-a',
-      reasoning: { mode: 'route' },
+      reasoning: { mode: 'provider_default' },
     });
-    await waitFor(() => expect(policy).toHaveAttribute('aria-expanded', 'false'));
-    await user.click(policy);
-    await user.click(await screen.findByRole('option', { name: 'Keep existing behavior (unset)' }));
-    expect(onChange).toHaveBeenLastCalledWith({ modelProfile: 'model-a' });
   });
 
   it('omits reasoning controls for a context that does not use them', () => {

@@ -2,7 +2,7 @@
 
 영문 [models.md](models.md)가 정본이다. 두 문서가 다르면 영문을 따른다.
 
-로컬 서버의 **Models** 화면 **연결** 탭에서 모델 공급자에 연결한다. 빌드된 화면은 `pnpm serve` 또는 `pnpm corral dev`로 열고, 화면을 고치면서 쓰려면 `pnpm dev --live`로 연다. `pnpm dev --live`는 Studio를 빌드하지 않으며, 터미널에 나온 `http://localhost:5173/#bootstrap=…`로 연다. **연결 추가**는 Pi가 지원하는 모든 공급자를 보여 준다. 연결된 공급자의 모델은 프로필을 만들지 않아도 모델 선택기에 나온다([명세](../specs/features/model-connections.md)). 자격 증명은 작업 공간 밖 사용자 설정 디렉터리(`$XDG_CONFIG_HOME/corral` 또는 `~/.config/corral`, Windows `%APPDATA%\corral`)의 `credentials.json`(0600)에만 저장한다. Corral 정의·SQLite·이벤트·export·화면에는 나오지 않는다.
+로컬 서버의 **Models** 화면 **연결** 탭에서 모델 공급자에 연결한다. 빌드된 화면은 `pnpm serve` 또는 `pnpm corral dev`로 열고, 화면을 고치면서 쓰려면 `pnpm dev --live`로 연다. `pnpm dev --live`는 Studio를 빌드하지 않으며, 터미널에 나온 `http://localhost:5173/#bootstrap=…`로 연다. **공급자 추가**는 Pi가 지원하는 모든 공급자, OpenAI 호환 주소, 외부 ACP 에이전트를 보여 준다. 연결된 공급자의 모델은 프로필을 만들지 않아도 모델 선택기에 나온다([명세](../specs/features/model-connections.md)). 자격 증명은 작업 공간 밖 사용자 설정 디렉터리(`$XDG_CONFIG_HOME/corral` 또는 `~/.config/corral`, Windows `%APPDATA%\corral`)의 `credentials.json`(0600)에만 저장한다. Corral 정의·SQLite·이벤트·export·화면에는 나오지 않는다.
 
 ## 연결 방법
 
@@ -122,7 +122,7 @@ Models → 모델 편집에서 엔드포인트와 프로필을 추가한다. 이
 
 ## Ultra (제거됨)
 
-복수 모델 Ultra와 후보 비교·경쟁은 제거됐다. 입력창·`/ultra`·HTTP·CLI(`--ultra`, `--ultra-models`, `--ultra-verifier`)·회의 인계 어디에서도 시작할 수 없다. 이전 Ultra Run은 더 이상 열리지 않는다. 세션에는 Ultra가 제거되어 열 수 없다는 안내가 표시되고, 끝나지 않은 Run은 다른 Run처럼 재시작 때 중단된다. Ultra로 저장된 회의 인계는 시작할 수 없다. 모델 프로필의 최고 추론 단계 메타데이터와 요청별 추론 적용은 Ultra와 별개로 유지한다.
+복수 모델 Ultra와 후보 비교·경쟁은 제거됐다. 입력창·`/ultra`·HTTP·CLI(`--ultra`, `--ultra-models`, `--ultra-verifier`)·회의 인계 어디에서도 시작할 수 없다. 이전 Ultra Run은 더 이상 열리지 않는다. 세션에는 Ultra가 제거되어 열 수 없다는 안내가 표시되고, 끝나지 않은 Run은 다른 Run처럼 재시작 때 중단된다. Ultra로 저장된 회의 인계는 시작할 수 없다. 모델 프로필은 지원하는 추론 수준을 표시한다.
 
 ## 사용량 한도 없음
 

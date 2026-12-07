@@ -12,7 +12,9 @@ import { ArrowRight, ChevronDown, FileDiff } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ComponentProps, type ReactNode, useId, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
+import { ProviderHandoff } from '../ProviderHandoff.tsx';
 import type { SessionSearch } from '../panels/routes.ts';
+import { AttachedReferences } from './AttachedReferences.tsx';
 import { formatCount } from './numbers.ts';
 import { RunStatusAnnouncement } from './RunStatusAnnouncement.tsx';
 import { actionCopy } from './selectors.ts';
@@ -134,7 +136,13 @@ function CompactRequest({
 }
 
 /** ContextInspector: what the presented run's last request held. */
-export function ContextDetail({ model }: { model: ChatWidgetModel }) {
+export function ContextDetail({
+  model,
+  onNavigate,
+}: {
+  model: ChatWidgetModel;
+  onNavigate?: () => void;
+}) {
   const t = useTranslations('Widgets');
   const tc = useTranslations('Widgets.category');
   const { context } = model;
@@ -176,6 +184,14 @@ export function ContextDetail({ model }: { model: ChatWidgetModel }) {
           </p>
         ) : null}
       </div>
+      {model.runId && model.providerHandoff ? (
+        <ProviderHandoff
+          key={model.runId}
+          runId={model.runId}
+          record={model.providerHandoff}
+          onNavigate={onNavigate}
+        />
+      ) : null}
       {/* Before a measured request the heading and its badge already say so; no line repeats it. */}
       {context.tokens != null ? (
         <div className="flex items-center justify-between gap-4">
@@ -242,6 +258,7 @@ export function ContextDetail({ model }: { model: ChatWidgetModel }) {
           </li>
         ) : null}
       </ul>
+      {model.attached?.length ? <AttachedReferences items={model.attached} /> : null}
       {model.simulated ||
       context.awaitingRefresh ||
       measurementNote ||
@@ -414,10 +431,10 @@ export function ChangesChip({ model }: { model: ChatWidgetModel }) {
       className={`${chipClass} shrink-0`}
       title={t(model.changesLabel === 'provisional' ? 'changesProvisional' : 'changesFixed')}
     >
-      <FileDiff size={14} className="shrink-0" />
+      <FileDiff size={14} className="shrink-0 @max-sm/composer-surface:hidden" />
       <span className="whitespace-nowrap">{text}</span>
       {model.changeLines ? (
-        <span className="whitespace-nowrap text-micro @max-lg/composer-surface:hidden">
+        <span className="whitespace-nowrap text-micro @max-xl/composer-surface:hidden">
           {t('changesLines', { count: model.changeLines })}
         </span>
       ) : null}

@@ -138,3 +138,58 @@ it('keeps a page’s own name at the narrowest tier', async () => {
   expect(name?.textContent).toBe('Needs you');
   expect(name?.getAttribute('aria-current')).toBe('page');
 });
+
+const parent = {
+  ...session,
+  sessionId: 'parent',
+  title: 'Rework the sign-in flow',
+} as WorkSession;
+const child = {
+  ...session,
+  sessionId: 'child',
+  title: 'Try the cookie fix',
+  parentSessionId: 'parent',
+} as WorkSession;
+
+it.each(TOPBAR_TIERS.map((tier, index) => [tier, index] as const))(
+  'opens the parent of a sub-session with no commits from the path at the %s tier',
+  async (_tier, index) => {
+    fixture.tier = index;
+    const opened: string[] = [];
+    const container = await render({
+      pathname: '/sessions/child',
+      projectId: 'alpha',
+      sessionId: 'child',
+      parentSessionId: 'parent',
+      sessions: [parent, child],
+      pageTitle: child.title,
+      onOpenSession: (sessionId) => opened.push(sessionId),
+    });
+    const crumbs = [...container.querySelectorAll('nav [data-crumb]')].map((item) =>
+      item.getAttribute('data-crumb'),
+    );
+    expect(crumbs).toEqual(['project', 'parent', 'current']);
+    const crumb = container.querySelector<HTMLElement>('nav [data-crumb="parent"]');
+    expect(crumb?.getAttribute('aria-label')).toBe(
+      'Open parent conversation: Rework the sign-in flow',
+    );
+    if (topbarLayout(index).project === 'name')
+      expect(crumb?.textContent).toBe('Rework the sign-in flow');
+    else expect(crumb?.querySelector('svg')).not.toBeNull();
+    await act(async () => crumb?.click());
+    expect(opened).toEqual(['parent']);
+  },
+);
+
+it('leaves the parent out of the path when the parent is not listed', async () => {
+  const container = await render({
+    pathname: '/sessions/child',
+    projectId: 'alpha',
+    sessionId: 'child',
+    parentSessionId: 'archived-parent',
+    sessions: [child],
+    pageTitle: child.title,
+  });
+  expect(container.querySelector('nav [data-crumb="parent"]')).toBeNull();
+  expect(container.querySelector('nav [data-crumb="current"]')).not.toBeNull();
+});

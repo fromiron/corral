@@ -9,6 +9,7 @@ import { InputMessage } from './ui/input-message.tsx';
 const profiles: ProfileInfo[] = [
   {
     profileId: 'first',
+    provider: 'openai',
     label: 'Provider A · Model A',
     modelId: 'model-a',
     available: true,
@@ -105,6 +106,25 @@ export const AllEfforts: Story = {
       reasoning: { mode: 'fixed', level: 'max' },
     });
     await waitForPopup(canvasElement);
+    const assertVisibleMaximum = async () => {
+      const maximum = page.getByRole('tab', { name: 'Maximum', selected: true });
+      await waitFor(() => {
+        const { left, right } = maximum.getBoundingClientRect();
+        const strip = page.getByRole('tablist', { name: 'Effort' }).parentElement;
+        if (!strip) throw new Error('Missing effort tab strip');
+        const bounds = strip.getBoundingClientRect();
+        expect(left).toBeGreaterThanOrEqual(bounds.left);
+        expect(right).toBeLessThanOrEqual(bounds.right);
+      });
+    };
+    await assertVisibleMaximum();
+    await userEvent.keyboard('{Escape}');
+    const trigger = within(canvasElement).getByRole('button', { name: /^Model:/ });
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await userEvent.keyboard('{Enter}');
+    await waitForPopup(canvasElement);
+    await expect(page.getByRole('combobox', { name: 'Search models' })).toHaveFocus();
+    await assertVisibleMaximum();
   },
 };
 
@@ -145,9 +165,7 @@ export const KeyboardAndContainment: Story = {
     });
     const policy = within(dialog).getByRole('combobox', { name: 'Reasoning effort' });
     await userEvent.click(policy);
-    await expect(
-      await page.findByRole('option', { name: 'Keep existing behavior (unset)' }),
-    ).toBeVisible();
+    await expect(await page.findByRole('option', { name: 'Not specified' })).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(policy).toHaveAttribute('aria-expanded', 'false'));
     await expect(dialog).toBeVisible();

@@ -20,6 +20,7 @@ import {
 } from '@corral/server';
 import { expect, it } from 'vitest';
 import { candidateHash, ROOT } from '../../tools/release/candidate.ts';
+import { MeetingProfileError, requireMeetingProfiles } from './fixtures/meeting-profiles.ts';
 
 // Explicit opt-in only: existing model sign-ins, an isolated repository, 36 requests / 10 minutes.
 // CORRAL_MEETING_LIVE=1 pnpm test:live meeting-room.live.test.ts
@@ -57,7 +58,6 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
     let server: CorralServer | undefined;
     let phase = 'setup';
     let calls = 0;
-    let routeCalls = 0;
     let passed = false;
     const setPhase = (next: string) => {
       phase = next;
@@ -140,22 +140,7 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
       const stream = live.models.streamSimple.bind(live.models);
       live.models.streamSimple = (...args) => {
         admit();
-        routeCalls += 1;
         return stream(...args);
-      };
-      const agents = live.agents;
-      live.agents = (...args) => {
-        const real = agents(...args);
-        return {
-          start: (input, host) =>
-            real.start(input, {
-              ...host,
-              prepareModelRequest: (...request) => {
-                admit();
-                return host.prepareModelRequest(...request);
-              },
-            }),
-        };
       };
       server = await startCorralServer({
         workspace,
@@ -206,15 +191,19 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
       };
       setPhase('connected profiles');
       const available = await api<ModelProfileView[]>('GET', '/model-profiles');
+      const byId = requireMeetingProfiles(available, {
+        CORRAL_MEETING_PROFILES: [profiles.architect, profiles.builder],
+        CORRAL_MEETING_SECRETARY: [profiles.secretary],
+        CORRAL_MEETING_WORKER: [profiles.work],
+      });
       observations.profiles = Object.entries(profiles).map(([role, profileId]) => {
-        const profile = available.find((item) => item.profileId === profileId);
-        expect(profile?.available).toBe(true);
+        const profile = byId.get(profileId)!;
         return {
           role,
           profileId,
-          modelId: profile?.modelId,
-          provider: profile?.provider,
-          method: profile?.method,
+          modelId: profile.modelId,
+          provider: profile.provider,
+          method: profile.method,
         };
       });
       await api('PUT', '/projects/default/workspace', { path: repository });
@@ -463,7 +452,8 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
       setPhase('candidate identity');
       expect(candidateHash()).toBe(candidate);
       passed = true;
-    } catch {
+    } catch (error) {
+      if (error instanceof MeetingProfileError) throw error;
       // Raw provider errors and assertion values can expose inputs or local paths.
       throw new Error(
         `Meeting live regression failed at ${phase}; inspect test-results/live/meeting-room.json.`,
@@ -513,10 +503,9 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
             completedAt: new Date().toISOString(),
             passed,
             phase,
-            logicalRequests: calls,
-            routeRequests: routeCalls,
+            providerDispatches: calls,
             limits: {
-              logicalRequests: REQUEST_CAP,
+              providerDispatches: REQUEST_CAP,
               timeoutMs: DEADLINE_MS,
               providerOutputTokenCapGuaranteed: false,
             },

@@ -1,4 +1,69 @@
 {
+  "CliImport": {
+    "title": "Import CLI conversations",
+    "description": "Find Claude Code and Codex conversations recorded in this project folder.",
+    "linkProject": "Link a project folder before looking for CLI conversations.",
+    "scan": "Scan CLI conversations",
+    "scanning": "Scanning CLI conversations…",
+    "scanFailed": "Could not scan CLI conversations. Try again.",
+    "import": "Import",
+    "importNamed": "Import {name}",
+    "importing": "Importing conversation…",
+    "importFailed": "Could not import this conversation. Scan again to refresh the list.",
+    "found": "{count, plural, one {# conversation found} other {# conversations found}}",
+    "empty": "No conversations found in this project.",
+    "limited": "The scan reached its limit. These are partial results.",
+    "history": "Imported conversation",
+    "provenance": "Imported · not observed by Corral",
+    "unobserved": "Not observed by Corral",
+    "source": { "claude_code": "Claude Code", "codex": "Codex" },
+    "importedAt": "Imported {time}",
+    "truncated": "{count, plural, one {# earlier message omitted} other {# earlier messages omitted}}",
+    "showMessages": "{count, plural, one {Read # message} other {Read # messages}}",
+    "reading": "Reading imported messages…",
+    "readFailed": "Could not load the imported conversation.",
+    "retry": "Retry",
+    "role": { "user": "User", "assistant": "Assistant" }
+  },
+  "ProviderHandoff": {
+    "title": "Provider Handoff",
+    "route": "{source} → {target}",
+    "builtAt": "Prepared {time}",
+    "turnCounts": "{included, number} turns included · {omitted, number} omitted",
+    "messageCounts": "{included, number} messages included · {omitted, number} omitted",
+    "openRun": "Open source run",
+    "openImport": "Open imported conversation",
+    "range": "Omitted range {first, number}–{last, number}",
+    "retainedRange": "Imported messages {first, number}–{last, number} omitted from handoff",
+    "preview": "Read carried text",
+    "empty": "The packet contains no excerpts.",
+    "loading": "Loading the handoff…",
+    "failed": "Could not load the handoff text.",
+    "retry": "Retry"
+  },
+  "ProviderQuota": {
+    "check": "Check remaining quota",
+    "checking": "Checking quota…",
+    "observedAt": "Observed at {time}",
+    "checkedAt": "Checked at {time}",
+    "source": {
+      "response_headers": "Model response headers",
+      "provider_endpoint": "Provider query"
+    },
+    "unsupported": "No quota headers observed yet. Send a request, then check again.",
+    "notReported": "Remaining quota was not reported.",
+    "failed": "Quota check failed",
+    "failedNext": "Check the connection and try again.",
+    "remaining": "{remaining, number} remaining",
+    "limit": "Limit {limit, number}",
+    "resetAt": "Resets {time}",
+    "window": {
+      "requests": "Requests",
+      "tokens": "Tokens",
+      "inputTokens": "Input tokens",
+      "outputTokens": "Output tokens"
+    }
+  },
   "RunSetupSummary": {
     "heading": "Will apply",
     "savedRevision": "Saved version {revision, number}",
@@ -348,7 +413,12 @@
     "runBy": "Run by",
     "runByReviewOnly": "Review roles only",
     "runByUnavailable": "Unavailable: {cause}",
-    "externalLimits": "{agent} runs this role. The role's model, Harness and tools are not used."
+    "externalLimits": "An external agent runs this role.",
+    "agentModel": "Agent model",
+    "agentReasoning": "Agent reasoning",
+    "agentDefault": "Agent default",
+    "agentValueUnavailable": "{value} (not reported)",
+    "runByExternalHint": "{access} · {area}"
   },
   "InteractiveCanvas": {
     "banner": "Generated interactive preview (not verification evidence)",
@@ -1520,6 +1590,9 @@
     "cancelRequested": "Cancellation requested",
     "cancelConfirmed": "Cancellation confirmed",
     "observationLate": "A late {what} was ignored",
+    "previewControlTaken": "A person took control of the preview",
+    "previewControlReturned": "Preview control returned to the agent",
+    "previewControlEnded": "Human control ended when the preview closed",
     "outputFinalized": "Final output ready",
     "adviceAdmitted": "<isolate>{advisor}</isolate> advised <isolate>{node}</isolate> ({severity, select, nit {Note} concern {Concern} blocker {Blocker} other {{severity}}}), {delivery, select, next_request {for its next request} interrupt {interrupting its response} preserve {kept on record} other {{delivery}}}",
     "adviceSuppressed": "Advice from <isolate>{advisor}</isolate> dropped ({severity, select, nit {Note} concern {Concern} blocker {Blocker} other {{severity}}}): {reason, select, noise {nothing to act on} duplicate {already given} over_budget {too many in one review} target_terminal {the target had finished} other {{reason}}}",
@@ -2068,6 +2141,21 @@
     }
   },
   "Compare": {
+    "launch": "Compare two models",
+    "launchDescription": "Send the same draft to two models in separate sub-sessions.",
+    "firstModel": "First model",
+    "secondModel": "Second model",
+    "launchStart": "Start both runs",
+    "launchStarting": "Starting runs…",
+    "launchStarted": "{model} started.",
+    "launchEntryError": "{model} started. The session entry could not be saved.",
+    "launchRetryEntries": "Retry saving entries",
+    "launchRecoveryUnavailable": "The comparison ID could not be saved. Check browser storage and try again.",
+    "launchRefused": "{model} could not start. {message}",
+    "launchTextOnly": "Remove the draft’s attachments and references to compare its text.",
+    "launchPromptLimit": "Use a draft with up to 20,000 characters.",
+    "launchUnconfirmed": "The start could not be confirmed. Retry to check the same request.",
+    "launchOpen": "Open comparison",
     "heading": "Compare runs",
     "figures": "Run figures",
     "seconds": "{value, number} s",
@@ -2428,7 +2516,8 @@
       "ready": "No run yet",
       "completed": "Completed",
       "cancelled": "Cancelled",
-      "empty": "Empty conversation"
+      "empty": "Empty conversation",
+      "settled": "Settled"
     },
     "restoreNamed": "Restore conversation: {title}",
     "listSessionUnavailable": "This conversation is no longer available.",
@@ -2772,6 +2861,15 @@
       "expandUp": "Expand lines above",
       "expandDown": "Expand lines below",
       "expandBoth": "Expand unmodified lines"
+    },
+    "search": {
+      "title": "Search changed files",
+      "placeholder": "Search changes",
+      "searching": "Searching…",
+      "failed": "Search failed: {message}",
+      "summary": "{matches, plural, one {# match} other {# matches}} · {searched}/{total} files",
+      "truncated": "Results were cut off",
+      "open": "Open {path}, {side} line {line}"
     }
   },
   "Workbench": {
@@ -2816,6 +2914,17 @@
     "runCount": "{count} runs",
     "ready": "Ready to start",
     "sessionActions": "Actions for {title}",
+    "openInEditor": {
+      "open": "Open in {editor}",
+      "choose": "Choose a local editor",
+      "reveal": "Reveal in file manager",
+      "untrusted_project": "Trust this project and try again.",
+      "worktree_missing": "The worktree is unavailable. Check the worktree setup.",
+      "generation_mismatch": "The worktree changed. Refresh this conversation.",
+      "editor_unavailable": "This editor is unavailable. Choose another editor.",
+      "preference_save_failed": "Corral could not save the editor preference. Try again.",
+      "launch_failed": "Corral could not open the worktree. Try again."
+    },
     "rename": "Rename conversation",
     "sessionTitle": "Conversation title",
     "save": "Save",
@@ -2953,7 +3062,6 @@
       "reasoning": "Reasoning",
       "effort": "Effort",
       "policyDefault": "Default",
-      "policyRoute": "Per request",
       "demo": "Simulation",
       "demoEmpty": "The demo runs without a live model.",
       "search": "Search models",
@@ -2977,7 +3085,9 @@
       "folder": "Folders",
       "result": "Results",
       "run": "Runs",
-      "role": "Roles"
+      "role": "Roles",
+      "thread": "Conversations",
+      "pull_request": "Pull requests"
     },
     "fromRun": "from run-{number}",
     "placeholder": "Ask anything… / for commands, @ to reference",
@@ -3159,6 +3269,44 @@
       "unknown": "{model}: the context window is not known",
       "noModel": "Choose a model first.",
       "invalid": "Write a size like 200000, 200k or 1m, or off to clear it."
+    },
+    "paste": {
+      "inlineAction": "Paste the next text inline",
+      "inline": "The next paste will go directly into the message.",
+      "tooLarge": "This paste exceeds the 64 KiB text attachment limit.",
+      "full": "All five text attachment slots are in use. Remove an attachment or paste inline.",
+      "busy": "Wait for the current attachment or send to finish, then paste again.",
+      "invalid": "This paste contains characters that cannot be saved as a text attachment."
+    },
+    "pullRequestPin": "Pull request #{number}",
+    "pinDetail": {
+      "thread": "Pinned snapshot",
+      "pull_request": "Read once from GitHub"
+    },
+    "pin": {
+      "full": "All five text attachment slots are in use. Remove an attachment to pin this.",
+      "denied": "This cannot be pinned. Pin another conversation in this project, or a pull request of a GitHub repository with gh signed in.",
+      "missing": "The conversation or pull request was not found.",
+      "failed": "Could not pin this. Try again."
+    },
+    "stash": {
+      "open": "Stashed prompts: {count}",
+      "title": "Stashed prompts",
+      "save": "Stash current text",
+      "restore": "Restore",
+      "restoreOne": "Restore “{text}”",
+      "delete": "Delete",
+      "deleteOne": "Delete “{text}”",
+      "command": "Stash prompt",
+      "empty": "There is no text to stash.",
+      "full": "The stash holds 20 prompts. Restore or delete one first.",
+      "tooLarge": "This text is over the 32 KiB stash limit.",
+      "unavailable": "This browser could not keep the stash.",
+      "keptAttachments": "Stashed the text. Attachments and images stay in the input."
+    },
+    "aside": {
+      "command": "Ask aside",
+      "unavailable": "An aside needs a server connection."
     }
   },
   "Commands": {
@@ -3305,6 +3453,13 @@
     "confirmYes": "Confirm",
     "confirmNo": "Decline",
     "sendAnswer": "Send answer",
+    "answerCheckReceipt": "Check answer receipt",
+    "answerAttachFiles": "Attach files",
+    "answerAttachmentReading": "Reading files…",
+    "answerAttachmentLimit": "Attach up to 3 images and 5 text files across this set of answers.",
+    "answerAttachmentFailed": "A file could not be read. Choose a PNG, JPEG, WebP or GIF under the image limit, or a UTF-8 text file up to 64 KiB.",
+    "answerImageUnsupported": "This model cannot receive images. Attach a text file instead.",
+    "answerRemoveAttachment": "Remove {name}",
     "questionStep": "Question {current}/{total}",
     "previousQuestion": "Previous",
     "nextQuestion": "Next",
@@ -3540,7 +3695,7 @@
   "Reasoning": {
     "label": "Reasoning effort",
     "inherit": "Use saved role setting",
-    "legacy": "Keep existing behavior (unset)",
+    "legacy": "Not specified",
     "provider_default": "Provider default",
     "unsupported": "unsupported",
     "unsupportedHint": "This model does not support this level. Choose another model or effort level.",
@@ -3952,7 +4107,8 @@
     "prepareExecution": "Prepare a run",
     "closeResult": "Close result",
     "personalDefaults": "Personal default Harness",
-    "switchSession": "Switch conversation"
+    "switchSession": "Switch conversation",
+    "openParent": "Open parent conversation: {title}"
   },
   "WorkPlan": {
     "heading": "Work plan",
@@ -4158,7 +4314,7 @@
     "unavailable": "Runtime recovery is unavailable.",
     "tree": "Files: {tree}",
     "noFiles": "no worktree",
-    "continue": "Continue in a new Run",
+    "continue": "Start a new Run from checkpoint",
     "blockers": {
       "termination_unverified": "Previous worker termination is unverified.",
       "source_not_stopped": "The source Run is still active or already succeeded.",
@@ -4176,7 +4332,12 @@
       "checkpoint_corrupt": "Checkpoint integrity could not be verified.",
       "content_released": "The Run's kept text was released when it ended, so it cannot continue from this checkpoint. Send a new request instead.",
       "already_resumed": "This Run already has a continuation."
-    }
+    },
+    "manualVerification": "Manual verification required",
+    "checkEffects": "Review Run events",
+    "checkFiles": "Review file operations",
+    "reconnect": "Reconnect",
+    "reconnectHint": "The connection to this Run was interrupted."
   },
   "Diagnostics": {
     "title": "Diagnostics",
@@ -4222,7 +4383,10 @@
     },
     "copy": "Copy diagnostics",
     "copied": "Diagnostics copied",
-    "copyFailed": "Diagnostics could not be copied."
+    "copyFailed": "Diagnostics could not be copied.",
+    "startDraft": "Start investigation draft",
+    "investigationTitle": "Investigate diagnostics",
+    "draftFailed": "Could not open an investigation draft. Try again."
   },
   "Preferences": {
     "density": "Interface density",
@@ -4532,7 +4696,15 @@
     "actionCompletedWithFailures": "The run completed, but some tool steps failed. Review those steps before relying on the result.",
     "actionOpenFailure": "Review failed steps",
     "planMore": "{count, plural, one {# more} other {# more}}",
-    "questionTitle": "{count, plural, =1 {Question: {title}} other {Question: {title} · # waiting}}"
+    "questionTitle": "{count, plural, =1 {Question: {title}} other {Question: {title} · # waiting}}",
+    "attached": {
+      "title": "Attached references",
+      "plain": "Text attachment",
+      "injected": "Injected · {time}",
+      "not_found": "Offered · not found",
+      "not_foundHint": "The request was recorded, but this attachment's body was not in it.",
+      "unconfirmed": "Offered · no record"
+    }
   },
   "ModelImport": {
     "source": "Source",
@@ -4596,7 +4768,15 @@
       "browser_launch": "Check that Chrome or Chromium can start headless with its sandbox enabled.",
       "page_open": "Check local loopback access and retry the browser test page.",
       "shutdown_check": "Browser shutdown could not be confirmed. Check for remaining preview processes and retry."
-    }
+    },
+    "running": "Running previews",
+    "ownerRun": "Run #{number}",
+    "ownerRunId": "Run {run}",
+    "ownerUser": "User-started",
+    "liveWorktree": "live worktree",
+    "runSnapshot": "Run snapshot",
+    "readFailed": "Could not read running previews.",
+    "retryList": "Retry"
   },
   "Packages": {
     "title": "Packages",
@@ -4935,6 +5115,13 @@
     "onlyWeb": "Only http and https addresses open here",
     "openSystem": "Open in system browser",
     "previewInside": "Previews open only inside Corral",
+    "takeControl": "Take control",
+    "returnControl": "Return control",
+    "takingControl": "Waiting for agent actions…",
+    "returningControl": "Returning control…",
+    "agentControls": "Agent in control",
+    "youControl": "You're in control",
+    "controlError": "Couldn't change preview control. Try again.",
     "copyAddress": "Copy address",
     "loading": "Loading",
     "failedTab": "Couldn't open",
@@ -5132,7 +5319,12 @@
       "files_changed": "the file has changed since",
       "config_changed": "the check's settings have changed since",
       "unknown": "not confirmed against the worktree"
-    }
+    },
+    "threadSource": "Conversation",
+    "pullRequestSource": "Pull request",
+    "threadTurns": "{count, plural, one {# turn} other {# turns}}",
+    "truncated": "Truncated",
+    "pinned": "Pinned snapshot"
   },
   "Git": {
     "title": "Git",
@@ -5272,7 +5464,13 @@
     "agentSummary": "Agent summary",
     "agentDetail": "Written by an agent, not observed",
     "unobserved": "Unobserved",
-    "unobservedDetail": "{agent} did this turn. Corral did not see its model requests, cost or per-call permits."
+    "unobservedDetail": "{agent} did this turn. Corral did not see its model requests, cost or per-call permits.",
+    "unobservedArea": "External agent unobserved area",
+    "agentReported": "Reported by agent · {version} · {time}",
+    "agentReportedAt": "Reported by agent · {time}",
+    "agentReportedDetail": "The agent listed this. No Corral run has confirmed it yet.",
+    "runConfirmed": "Confirmed on a Corral run · {time}",
+    "runConfirmedDetail": "The agent confirmed this setting when a Corral run asked for it."
   },
   "ProofBrief": {
     "tab": "Brief",
@@ -5737,8 +5935,8 @@
     "message": "Meeting message",
     "placeholder": "Write a message",
     "send": "Send",
-    "summarise": "Ask secretary for a plan",
-    "summaryRequest": "Please organise our conversation into meeting minutes and an implementation plan based on the conclusions we have reached. Keep unresolved questions separate from agreed work.",
+    "summarise": "Ask secretary to summarize",
+    "summaryRequest": "Please organise our conversation into meeting minutes and propose a conclusion from what we have reached: an implementation plan for development work, or the decision and its reasons for an everyday choice. Keep unresolved questions separate from what is agreed.",
     "queued": "Waiting message",
     "sendQueued": "Send now",
     "empty": "Bring up a topic",
@@ -5771,12 +5969,8 @@
     "evidencePreviewEmpty": "Empty result",
     "evidencePreviewUnavailable": "Preview unavailable",
     "evidenceTooLarge": "Over 64 KiB · cannot be attached",
-    "records": "Minutes, decisions and handoff",
     "answerNotKept": "This answer’s text was not kept.",
-    "viewMinutes": "Review minutes and plan",
-    "expandRecords": "Expand records",
-    "compactRecords": "Compact records",
-    "closeRecords": "Close records",
+    "viewMinutes": "Review in the whiteboard",
     "recipients": {
       "auto": "Auto",
       "label": "Recipients: {name}"
@@ -5830,15 +6024,22 @@
       "failed": "{count} failed",
       "waitingTurns": "Waiting to speak · {count} turns",
       "moreTurns": "then {count, plural, one {# more turn} other {# more turns}}"
-    }
+    },
+    "minutesCard": "Minutes and plan",
+    "views": {
+      "label": "Meeting view",
+      "chat": "Conversation",
+      "board": "Whiteboard"
+    },
+    "chatBeside": "Conversation alongside"
   },
   "MeetingsDecisions": {
-    "gate": "Decision gate",
-    "waiting": "A candidate the secretary drafts is adopted here",
+    "gate": "Final decision",
+    "waiting": "Ask the secretary to propose a decision for you to review and adopt.",
+    "startDiscussion": "Send an agenda item in the conversation to get started.",
     "version": "Decision v{number}",
     "proposed": "Proposed",
     "fullContent": "Full content",
-    "more": "{count} more",
     "criteriaLimit": "More completion criteria than an automatic run takes (6, each up to 200 characters). Choose them when handing off.",
     "unfiled": "{count, plural, one {# board ruling is} other {# board rulings are}} not in this version",
     "openDissent": "Open dissent: {count}",
@@ -5877,7 +6078,17 @@
       "failed": "Answer failed",
       "stopped": "Stopped",
       "interrupted": "Interrupted"
-    }
+    },
+    "soFar": "Decided so far",
+    "askSecretary": "Ask secretary to summarize",
+    "decideAsIs": "Decide as written",
+    "copyDecision": "Copy decision",
+    "copied": "Copied",
+    "reasons": "Why",
+    "notChosen": "Not chosen",
+    "excluded": "Excluded and rejected",
+    "showCard": "Show “{text}” in the decision trail",
+    "chosen": "Chosen"
   },
   "MeetingsHandoff": {
     "reload": "Reload handoffs",
@@ -5922,10 +6133,8 @@
       "decide": "To decide",
       "verify": "To check",
       "settled": "Settled",
-      "record": "Minutes"
+      "record": "Full minutes"
     },
-    "lanesLabel": "Board lanes",
-    "laneEmpty": "Nothing here",
     "selectionActions": "Selected cards",
     "selected": "{count} selected",
     "clearSelection": "Clear selection",
@@ -5964,21 +6173,65 @@
       "failed": "The last replies were not noted. They are read again with the next ones."
     },
     "pulse": {
-      "candidate": "Decision candidate",
-      "decision": "Decision v{number}"
+      "candidate": "Decision candidate"
     },
     "source": "Round {round} answer",
     "sourceBy": "{name} · Round {round} answer",
-    "blind": "Blind",
     "blindRound": "Blind round",
     "blindHint": "Everyone answers without seeing the others; the answers appear together.",
     "blindLocked": "A blind round goes to every participant",
     "blindProgress": "Blind round · {answered} of {total} answered",
     "blindStarted": "Blind round started",
     "blindRevealed": "Blind answers revealed",
-    "blindTo": "Blind round · everyone",
+    "blindTo": "To: everyone",
     "readFiles": "Read {count, plural, one {# file} other {# files}}",
-    "reading": "Reading {path}"
+    "reading": "Reading {path}",
+    "pinFromAnswer": "Select the words to pin in this answer first.",
+    "deck": {
+      "sealed": "Blind · revealed together once everyone answers",
+      "revealed": "Blind · {count, plural, one {# independent answer} other {# independent answers}}",
+      "sealedAnswer": "Sealed",
+      "layout": "Answer layout",
+      "columns": "Side by side",
+      "stack": "Stacked"
+    },
+    "decide": {
+      "later": "Later",
+      "resume": "Choose now",
+      "answer": "Answer in my own words",
+      "answerDraft": "On “{question}”: ",
+      "pin": "Pin as a core decision",
+      "unpin": "Unpin from core decisions",
+      "open": "Open in the whiteboard",
+      "change": "Change",
+      "decided": "Decided",
+      "none": "None chosen",
+      "passed": "Passed over",
+      "by": "From {names}"
+    },
+    "kinds": {
+      "agreement": "Agreed",
+      "dissent": "Dissent",
+      "unverified": "To check"
+    },
+    "contests": "Questions “{topic}”",
+    "anchors": {
+      "title": "Core decisions",
+      "choosing": "Choosing",
+      "review": "Review",
+      "collapse": "Collapse core decisions",
+      "expand": "Show core decisions",
+      "all": "See every link in the whiteboard",
+      "more": "View all {count} core decisions",
+      "counts": "Decided {decided} · Open {open}"
+    },
+    "strip": {
+      "label": "Decisions so far",
+      "decided": "Decided {count}",
+      "open": "Open {count}"
+    },
+    "trail": "Decision trail",
+    "trailEmpty": "Nothing noted yet"
   },
   "ModelUsage": {
     "heading": "Model request history",
@@ -6081,6 +6334,13 @@
     "failedCount": "{count} failed",
     "logToggle": "Work log · {state}",
     "delegatedBy": "delegated by {giver}",
+    "delegatedSession": "Sub-session",
+    "delegatedSessionNamed": "Open separate sub-session {title}",
+    "delegatedNeedsResponse": "Needs response",
+    "delegatedNeedsResponseNamed": "Needs response in sub-session {title}",
+    "openDelegatedSession": "Open a separate sub-session for this delegation",
+    "openDelegatedFailed": "Could not open the sub-session. Try again.",
+    "returnToDelegation": "Back to parent delegation",
     "delegationsMore": "{count} more",
     "changes": "{count, plural, one {# change} other {# changes}}",
     "results": "{count, plural, one {# result} other {# results}}",
@@ -6121,6 +6381,10 @@
     "iteration": "Iteration {number}",
     "attempt": "Attempt {number}",
     "lastObserved": "through last observation",
+    "humanPreviewControl": "Preview control",
+    "previewControlActive": "Control active",
+    "previewSnapshotReady": "Snapshot ready",
+    "previewSnapshotUnavailable": "No handoff snapshot",
     "model": "Model dispatch to finish",
     "tool": "Tool start to finish",
     "nonAgentNode": "This node has no separate agent execution. Its outcome appears in the graph and recorded results.",
@@ -6760,7 +7024,7 @@
   },
   "Connections": {
     "heading": "Connections",
-    "add": "Add connection",
+    "add": "Add provider",
     "more": "More connection actions",
     "catalog": "models.dev catalog",
     "refreshCatalog": "Refresh models.dev catalog",
@@ -6838,7 +7102,7 @@
   },
   "AddConnection": {
     "title": {
-      "find": "Add connection",
+      "find": "Add provider",
       "import": "Import settings",
       "address": "OpenAI-compatible address"
     },
@@ -7046,9 +7310,75 @@
     "ghSignedOut": "Run {command} in a terminal",
     "readFailed": "Couldn't read the pull request",
     "retry": "Retry",
+    "head": {
+      "observed": "Read from GitHub {time}",
+      "stale": "The PR head is {pr}; this copy's HEAD is {local}. Read from GitHub {time}"
+    },
+    "wakes": {
+      "button": "Wake log {count}",
+      "title": "Wake log",
+      "outcome": {
+        "woke": "Woke",
+        "skipped": "Skipped",
+        "discarded": "Discarded"
+      },
+      "reason": {
+        "new_change": "New failure or conflict",
+        "pending_wake": "A wake was already waiting",
+        "wake_limit": "Woke three times in a row",
+        "no_start": "No start choice to wake with",
+        "newer_push": "The head moved",
+        "pr_closed": "The PR is no longer open",
+        "branch_changed": "The copy left the branch",
+        "pr_replaced": "Another PR took its place",
+        "session_archived": "The session was archived",
+        "base_changed": "The PR's base changed"
+      },
+      "failed": "Failed: {checks}"
+    },
+    "lineage": {
+      "label": "Stack on GitHub",
+      "position": "PR {position} of {total} in this stack",
+      "status": {
+        "forked": "Not linear",
+        "cycle": "Cycle",
+        "broken": "Chain broken",
+        "truncated": "Partly read"
+      },
+      "reason": {
+        "forked": "More than one open pull request shares a branch here, so positions aren't counted.",
+        "cycle": "The base branches of these pull requests loop back on each other, so the stack has no bottom.",
+        "broken": "{root} has no open pull request and is not the default branch, so what it sits on is unknown.",
+        "truncated": "GitHub listed as many open pull requests as Corral reads, so the stack may go on beyond what is shown."
+      },
+      "unknown": "Unknown",
+      "pr": "{branch} · {commit} · <read>read {time}</read>",
+      "commits": "{count, plural, one {+# commit} other {+# commits}}",
+      "decision": {
+        "approved": "Approved",
+        "changes_requested": "Needs changes"
+      },
+      "stale": "Stale",
+      "openSession": "Open {title}"
+    },
+    "work": {
+      "openChanges": "Open Changes"
+    },
     "dialog": {
       "title": "Pull request",
-      "into": "{head} → {base}",
+      "base": "Base",
+      "baseDefault": "Default branch",
+      "baseParent": "Parent: {title}",
+      "otherBase": "This branch already has an open pull request into another base. Close this to see it.",
+      "baseMoved": "{base} moved since this draft compared against it. Close this and open it again.",
+      "baseUnavailable": "{base} can no longer be the base. Close this and open it again.",
+      "inherited": "{count, plural, one {Includes # commit} other {Includes # commits}} inherited from <parent>{title}</parent>",
+      "inheritedUnknown": "May include commits inherited from <parent>{title}</parent>. The <mono>{remoteBase}</mono> branch was not read, so they can't be counted.",
+      "compare": {
+        "session": "Session Brief",
+        "sessionRange": "<unit>fork point <mono>{fork}</mono></unit> <unit>· baseline tree <mono>{baseTree}</mono></unit> <unit>→ working tree</unit>",
+        "remote": "PR"
+      },
       "titleLabel": "Title",
       "bodyLabel": "Description",
       "drafting": "Writing a draft…",
@@ -7057,6 +7387,11 @@
       "pushAndOpen": "Push and open PR",
       "moved": "The branch moved since this opened. Close it and open again.",
       "checking": "Checking whether the pull request opened…",
+      "unconfirmed": "GitHub shows no pull request for this branch yet. Open it again: Corral looks for that pull request first.",
+      "unread": "GitHub couldn't be read, so Corral can't tell yet whether the pull request opened.",
+      "elsewhere": "The copy is no longer on {branch}, so Corral can't tell yet whether the pull request opened.",
+      "openedUnread": "The pull request opened, but Corral couldn't read it back from GitHub, so it isn't watching it yet.",
+      "readAgain": "Read again",
       "captures": {
         "upload": "Upload {count, plural, one {# capture pair} other {# capture pairs}}",
         "pairs": "Capture pairs",
@@ -7076,9 +7411,11 @@
           "body_too_large": "The description is longer than GitHub allows. Shorten it, then open the pull request.",
           "pr_create_failed_after_upload": "The captures were uploaded to {branch} in {repository}, but GitHub did not create the pull request. Open it again to use the same captures.",
           "pr_outcome_unknown_after_upload": "The captures were uploaded to {branch} in {repository}. Checking whether the pull request opened…",
+          "pr_not_found_after_upload": "The captures were uploaded to {branch} in {repository}, but GitHub shows no pull request for this branch yet. Open it again to use the same captures.",
           "upload_outcome_unknown": "Corral could not confirm whether the captures were uploaded to {branch} in {repository}, so the pull request was not opened. Check that branch, or try again."
         }
-      }
+      },
+      "repositoryChanged": "This copy now pushes to another repository. Close this and open it again."
     }
   },
   "PullRequestImages": {
@@ -7334,16 +7671,13 @@
     "saved": "Saved to {path} in the worktree. Not run."
   },
   "ExternalAgents": {
-    "heading": "External agents",
-    "add": "Add external agent",
-    "empty": "No external agents yet.",
     "custom": "Custom command",
     "command": "Command, one argument per line",
     "launchHint": "Corral runs this command on this computer with a read-only copy of the files, without your home folder.",
     "check": "Check",
     "checkAgain": "Check again",
+    "checkInstall": "Check install",
     "editCommand": "Edit command",
-    "summary": "{protocol} · {access}",
     "cause": {
       "notChecked": "Not checked yet",
       "notFound": "Not found on this computer",
@@ -7364,6 +7698,139 @@
     },
     "unobserved": "Corral does not see this agent's model requests, provider cost or per-call permits.",
     "usedBy": "Used by {roles}",
-    "uncertain": "The connection to {agent} dropped. Its last writes are not confirmed."
+    "uncertain": "The connection to {agent} dropped. Its last writes are not confirmed.",
+    "directory": "External agent · ACP",
+    "kind": "External agent",
+    "group": "External agents",
+    "register": "Add",
+    "observedLabel": {
+      "binary": "Install",
+      "auth": "Sign-in",
+      "catalog": "Models",
+      "runnable": "Run"
+    },
+    "observed": {
+      "binary": {
+        "unknown": "Install not checked",
+        "found": "Installed",
+        "missing": "Not installed"
+      },
+      "auth": {
+        "unknown": "Sign-in not observed",
+        "not_required": "No sign-in advertised",
+        "accepted": "Session accepted",
+        "required": "Sign-in required"
+      },
+      "catalog": {
+        "not_queried": "Models not asked",
+        "reported": "{count, plural, one {# model reported} other {# models reported}}",
+        "unsupported": "No model list",
+        "failed": "Model list failed"
+      },
+      "runnable": {
+        "unknown": "Run not checked",
+        "ready": "Ready to run",
+        "blocked": "Cannot run"
+      }
+    },
+    "discover": "Ask for models",
+    "discoverAgain": "Refresh models",
+    "discovering": "Asking the agent for its models…",
+    "failure": {
+      "not_found": "Not found on this computer. Install it or fix the command, then ask again.",
+      "isolation_unavailable": "Isolation is unavailable here, so Corral did not start the agent.",
+      "handshake_failed": "The agent did not answer as an ACP agent. Check it, then ask again.",
+      "unsupported_version": "The agent speaks another ACP version.",
+      "auth_required": "The agent asked for sign-in. Sign in with the agent, then ask again.",
+      "session_refused": "The agent refused to open a session. Ask again later.",
+      "connection_lost": "The connection to the agent dropped before it answered. Ask again."
+    },
+    "models": "Models",
+    "defaultModel": "Default",
+    "optionsUnread": "Options not read",
+    "optionsIncomplete": "Options may be incomplete",
+    "noModelList": "This agent reported no model list. It runs on its own default.",
+    "restoreFailed": "Could not set the agent back to {model}.",
+    "teardownUnconfirmed": "Corral could not confirm that the discovery process stopped.",
+    "confirmedShort": "Confirmed on a Corral run",
+    "checking": "Checking the agent…"
+  },
+  "SessionTriage": {
+    "settle": "Settle",
+    "unsettle": "Unsettle",
+    "failed": "Could not update the conversation’s settled state.",
+    "settledWithReason": "Settled · {reason}",
+    "resurfacedWithReason": "Active again · {reason} (settled · {settled})",
+    "reason": {
+      "manual": "your choice",
+      "pr_merged": "pull request merged",
+      "proof_approved": "Proof Brief approval recorded",
+      "parent_merged": "merged into the parent conversation"
+    },
+    "resurface": {
+      "manual": "unsettled by you",
+      "activity": "new conversation or Run activity",
+      "approval": "new approval activity",
+      "question": "new question",
+      "pr_attention": "pull request needs attention",
+      "failure": "new failure",
+      "uncertain_write": "a write needs verification",
+      "uncertain_terminal": "a terminal needs verification",
+      "attention": "new item in Needs you"
+    }
+  },
+  "WorktreeReclaim": {
+    "title": "Worktree reclaim candidates",
+    "preservesBranch": "Removing a worktree preserves its Git branch.",
+    "inspect": "Review candidates",
+    "loading": "Checking worktrees…",
+    "refresh": "Refresh candidates",
+    "failed": "Could not read worktree candidates. Try again.",
+    "empty": "This project has no worktrees.",
+    "branchUnavailable": "Branch unavailable",
+    "protected": "Protected",
+    "reclaimable": "Reclaimable",
+    "dirtyCount": {
+      "staged": "{count, number} staged",
+      "unstaged": "{count, number} unstaged",
+      "untracked": "{count, number} untracked",
+      "unmerged": "{count, number} unmerged"
+    },
+    "reason": {
+      "missing": "The worktree folder is missing.",
+      "read_failed": "The worktree status could not be read.",
+      "detached_head": "No retained Git ref was verified for the detached HEAD commit.",
+      "dirty": "Uncommitted files",
+      "active_writer": "An active writer holds the worktree.",
+      "active_reader": "An active reader holds the worktree.",
+      "uncertain_owner": "A worktree operation needs verification.",
+      "uncertain_write": "{count, plural, one {# unconfirmed write} other {# unconfirmed writes}}",
+      "active_run": "{count, plural, one {# unfinished Run} other {# unfinished Runs}}",
+      "retained_checkpoint": "{count, plural, one {# retained file checkpoint} other {# retained file checkpoints}}",
+      "draft_comment": "{count, plural, one {# unsent review comment} other {# unsent review comments}}"
+    }
+  },
+  "Aside": {
+    "title": "Aside",
+    "readOnly": "Read-only",
+    "unrecorded": "Not recorded in the conversation",
+    "close": "Close aside",
+    "question": "Question",
+    "placeholder": "Ask about this conversation",
+    "ask": "Ask",
+    "waiting": "Waiting for the answer…",
+    "stop": "Stop",
+    "stopFailed": "Could not stop the aside. Try again.",
+    "retry": "Ask again",
+    "failed": {
+      "refused": "The aside did not start. Check the model settings.",
+      "ended": "The aside ended without an answer.",
+      "unavailable": "Could not send the aside. Try again."
+    },
+    "basis": "From {turns, plural, one {# turn} other {# turns}} · through Run #{run}",
+    "basisNone": "No ended turns yet",
+    "again": "New question",
+    "cite": "Cite to composer",
+    "citeFull": "All five text attachment slots are in use. Remove an attachment to cite."
   }
 }

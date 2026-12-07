@@ -4,7 +4,9 @@ import {
   type Clock,
   type CorralDefinition,
   canonicalJson,
+  currentAutoModelChoice,
   Identifier,
+  legacyRoutedChoice,
   type MeetingDecisionContent,
   type MeetingHandoffOrigin,
   type MeetingHandoffReceipt,
@@ -23,7 +25,6 @@ import {
   planCriteriaLimit,
   planSessionCreate,
   planSessionEntry,
-  planSessionEntryUpdate,
   type SessionResult,
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
@@ -63,6 +64,14 @@ type Stored = {
   launch?: MeetingHandoffStartRequest;
   cancelRequested?: boolean;
 };
+
+function readHandoff(json: string): Stored {
+  const stored: Stored = JSON.parse(json);
+  for (const { execution } of [stored.start, stored.receipt]) {
+    if (execution.kind === 'auto') execution.choice = currentAutoModelChoice(execution.choice);
+  }
+  return stored;
+}
 
 const ULTRA_REMOVED = 'Ultra was removed; send the handoff again with auto or a Corral.';
 
@@ -123,17 +132,23 @@ export class MeetingHandoffService {
     if (!parsed.success) return Promise.reject(new MeetingHandoffError('Invalid handoff fields.'));
     const request = parsed.data;
     const key = `${sourceSessionId}:${request.commandId}`;
-    const hash = createHash('sha256')
-      .update(canonicalJson({ sourceSessionId, request }))
-      .digest('hex');
+    const digest = (value: unknown) =>
+      createHash('sha256')
+        .update(canonicalJson({ sourceSessionId, request: value }))
+        .digest('hex');
+    const hashes: [string, ...string[]] = [digest(request)];
+    if (request.execution.kind === 'auto') {
+      const choice = legacyRoutedChoice(request.execution.choice);
+      if (choice) hashes.push(digest({ ...request, execution: { ...request.execution, choice } }));
+    }
     const ongoing = this.pending.get(key);
     if (ongoing)
       return ongoing.then((receipt) => {
-        if (this.stored(sourceSessionId, request.commandId)?.hash !== hash)
+        if (!hashes.includes(this.stored(sourceSessionId, request.commandId)?.hash ?? ''))
           throw new MeetingHandoffError('This handoff command already has different content.', 409);
         return receipt;
       });
-    const work = this.sendOnce(sourceSessionId, request, hash);
+    const work = this.sendOnce(sourceSessionId, request, hashes);
     this.pending.set(key, work);
     const clear = () => {
       if (this.pending.get(key) === work) this.pending.delete(key);
@@ -142,11 +157,15 @@ export class MeetingHandoffService {
     return work;
   }
 
-  private async sendOnce(sourceSessionId: string, request: MeetingHandoffRequest, hash: string) {
+  private async sendOnce(
+    sourceSessionId: string,
+    request: MeetingHandoffRequest,
+    hashes: [string, ...string[]],
+  ) {
     let stored = this.stored(sourceSessionId, request.commandId);
-    if (stored && stored.hash !== hash)
+    if (stored && !hashes.includes(stored.hash))
       throw new MeetingHandoffError('This handoff command already has different content.', 409);
-    if (!stored) stored = await this.prepare(sourceSessionId, request, hash);
+    if (!stored) stored = await this.prepare(sourceSessionId, request, hashes);
     stored = this.reconcile(stored);
     if (stored.cancelRequested && stored.receipt.state !== 'cancelled')
       return this.cancel(sourceSessionId, request.commandId);
@@ -284,7 +303,7 @@ export class MeetingHandoffService {
   private async prepare(
     sourceSessionId: string,
     request: MeetingHandoffRequest,
-    hash: string,
+    hashes: [string, ...string[]],
   ): Promise<Stored> {
     const corral =
       request.execution.kind === 'corral'
@@ -294,7 +313,7 @@ export class MeetingHandoffService {
       .transaction(() => {
         const existing = this.stored(sourceSessionId, request.commandId);
         if (existing) {
-          if (existing.hash !== hash)
+          if (!hashes.includes(existing.hash))
             throw new MeetingHandoffError(
               'This handoff command already has different content.',
               409,
@@ -459,7 +478,7 @@ export class MeetingHandoffService {
         };
         const stored: Stored = {
           receipt,
-          hash,
+          hash: hashes[0],
           start: {
             ...permissions,
             commandId: startCommandId,
@@ -480,7 +499,13 @@ export class MeetingHandoffService {
         };
         this.db
           .prepare('INSERT INTO meeting_handoffs VALUES (?,?,?,?,?)')
-          .run(sourceSessionId, request.commandId, target.sessionId, hash, JSON.stringify(stored));
+          .run(
+            sourceSessionId,
+            request.commandId,
+            target.sessionId,
+            stored.hash,
+            JSON.stringify(stored),
+          );
         return stored;
       })
       .immediate();
@@ -497,7 +522,7 @@ export class MeetingHandoffService {
         'SELECT payload_json FROM meeting_handoffs WHERE source_session_id=? OR target_session_id=? ORDER BY rowid DESC',
       )
       .all(sessionId, sessionId) as { payload_json: string }[];
-    return rows.map((row) => this.view(this.reconcile(JSON.parse(row.payload_json) as Stored)));
+    return rows.map((row) => this.view(this.reconcile(readHandoff(row.payload_json))));
   }
 
   async cancel(sourceSessionId: string, commandId: string) {
@@ -547,7 +572,7 @@ export class MeetingHandoffService {
         'SELECT payload_json FROM meeting_handoffs WHERE source_session_id=? AND command_id=?',
       )
       .get(sourceSessionId, commandId) as { payload_json: string } | undefined;
-    return row ? (JSON.parse(row.payload_json) as Stored) : null;
+    return row ? readHandoff(row.payload_json) : null;
   }
 
   private save(stored: Stored) {
@@ -590,31 +615,25 @@ export class MeetingHandoffService {
 
   private updateEntry(stored: Stored) {
     const receipt = stored.receipt;
-    const session = this.repository.session(receipt.targetSessionId);
-    // The target session can already be gone; the surviving side still reads this handoff.
-    if (!session) return;
-    sessionOrThrow(
-      this.repository.saveSession(
-        planSessionEntryUpdate(
-          session,
-          receipt.targetSessionId,
-          receipt.entryId,
-          {
-            state:
-              receipt.state === 'cancelled'
-                ? 'dismissed'
-                : receipt.state === 'started'
-                  ? 'started'
-                  : receipt.state === 'refused'
-                    ? 'refused'
-                    : 'undelivered',
-            runId: receipt.runId,
-            detail: receipt.detail,
-          },
-          this.deps.clock.nowIso(),
-        ),
-      ),
-    );
+    const result = this.repository.updateSessionEntryNow(receipt.targetSessionId, receipt.entryId, {
+      state:
+        receipt.state === 'cancelled'
+          ? 'dismissed'
+          : receipt.state === 'started'
+            ? 'started'
+            : receipt.state === 'refused'
+              ? 'refused'
+              : 'undelivered',
+      runId: receipt.runId,
+      detail: receipt.detail,
+    });
+    if (
+      !result.ok &&
+      result.error === 'not_found' &&
+      !this.repository.session(receipt.targetSessionId)
+    )
+      return;
+    sessionOrThrow(result);
   }
 
   private view(stored: Stored): MeetingHandoffReceipt {

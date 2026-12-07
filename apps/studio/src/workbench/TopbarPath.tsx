@@ -13,7 +13,7 @@ import {
   PathCrumb,
   Tooltip,
 } from '@corral/react/components';
-import { ChevronDown, Folder } from '@corral/react/icons';
+import { ChevronDown, Folder, MessagesSquare } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 import { projectName } from '../projects.ts';
@@ -53,6 +53,7 @@ export function TopbarPath({
   sessions,
   runs,
   sessionId,
+  parentSessionId,
   onOpenSession,
   crumbs,
 }: {
@@ -66,6 +67,7 @@ export function TopbarPath({
   runs: readonly RunSummary[];
   /** The open session: the path then ends in its menu. */
   sessionId?: string | undefined;
+  parentSessionId?: string | null | undefined;
   onOpenSession: (sessionId: string) => void;
   /** Where a page portals further path segments. */
   crumbs: (node: HTMLElement | null) => void;
@@ -75,6 +77,9 @@ export function TopbarPath({
   const brief = useTranslations('ProofBrief');
   const outside = outsidePage(pathname);
   const known = project ?? projects.find((item) => item.projectId === projectId);
+  const parent = parentSessionId
+    ? sessions.find((item) => item.sessionId === parentSessionId)
+    : undefined;
   return (
     <nav
       aria-label={n('location')}
@@ -99,6 +104,14 @@ export function TopbarPath({
               /
             </span>
           ) : null}
+          {sessionId && projectId && parent ? (
+            <>
+              <ParentCrumb parent={parent} onOpen={onOpenSession} />
+              <span aria-hidden="true" className="text-muted-foreground">
+                /
+              </span>
+            </>
+          ) : null}
           {sessionId && projectId ? (
             <SessionMenu
               sessions={sessions}
@@ -122,6 +135,44 @@ export function TopbarPath({
       ) : null}
       <span ref={crumbs} className="contents" />
     </nav>
+  );
+}
+
+function ParentCrumb({
+  parent,
+  onOpen,
+}: {
+  parent: WorkSession;
+  onOpen: (sessionId: string) => void;
+}) {
+  const n = useTranslations('Navigation');
+  const label = n('openParent', { title: parent.title });
+  return useTopbarLayout().project === 'icon' ? (
+    <Tooltip content={parent.title}>
+      <Button
+        variant="ghost"
+        size="icon-compact"
+        aria-label={label}
+        data-crumb="parent"
+        className="shrink-0"
+        onClick={() => onOpen(parent.sessionId)}
+      >
+        <MessagesSquare />
+      </Button>
+    </Tooltip>
+  ) : (
+    <Button
+      variant="ghost"
+      size="compact"
+      aria-label={label}
+      data-crumb="parent"
+      className="min-w-0 max-w-52 shrink-4 px-2"
+      onClick={() => onOpen(parent.sessionId)}
+    >
+      <span data-crumb-label="" className="truncate">
+        {parent.title}
+      </span>
+    </Button>
   );
 }
 

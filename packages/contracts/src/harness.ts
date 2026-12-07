@@ -334,6 +334,12 @@ export const ProviderPayloadRecord = z.strictObject({
 });
 export type ProviderPayloadRecord = z.infer<typeof ProviderPayloadRecord>;
 
+export const SentAttachments = z.strictObject({
+  modelCallId: Identifier,
+  attachments: z.array(z.strictObject({ sha256: ContentHash, bytes: z.int().min(0) })).max(64),
+});
+export type SentAttachments = z.infer<typeof SentAttachments>;
+
 export const HarnessProfile = z.strictObject({
   permissionPolicy: ToolPermissionPolicy.optional(),
   name: z.string().trim().min(1).max(100),

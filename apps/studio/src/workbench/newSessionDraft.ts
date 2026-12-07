@@ -50,6 +50,7 @@ export function latestEmptySession<T extends WorkSession>(sessions: readonly T[]
       !session.criteria?.length &&
       session.corralId === null &&
       !session.archivedAt &&
+      !session.triage?.settled &&
       !session.meeting &&
       !session.parentSessionId,
   );

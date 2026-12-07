@@ -1,6 +1,7 @@
 import type { FileSideView } from '@corral/client';
 import {
   canonicalJson,
+  TERMINAL_RUN_STATUSES,
   type TextAttachment,
   type TextAttachmentProvenance,
   type WorkspaceTarget,
@@ -38,9 +39,10 @@ async function hunkApplies(
 }
 const sameTarget = (left: WorkspaceTarget, right: WorkspaceTarget) =>
   canonicalJson(left) === canonicalJson(right);
+type PinnedSource = Extract<TextAttachmentProvenance, { kind: 'thread' | 'pull_request' }>;
 const ownsSource = (
   services: StudioServices,
-  source: Exclude<TextAttachmentProvenance, { kind: 'reply' | 'page' }>,
+  source: Exclude<TextAttachmentProvenance, { kind: 'reply' | 'page' | 'thread' | 'pull_request' }>,
 ) =>
   services.mode === 'server' &&
   services.workspaceId === ('target' in source ? source.target.hostId : source.hostId);
@@ -84,12 +86,57 @@ async function readCode(
   };
 }
 
+async function readThread(
+  services: StudioServices,
+  source: Extract<PinnedSource, { kind: 'thread' }>,
+): Promise<SourceRead> {
+  try {
+    const [session, runs] = await Promise.all([
+      services.repository.getSession(source.sessionId),
+      services.transport.listRuns(),
+    ]);
+    if (!session || session.projectId !== source.projectId) return unavailable();
+    const latest =
+      runs
+        .filter(
+          (run) => run.sessionId === source.sessionId && TERMINAL_RUN_STATUSES.has(run.status),
+        )
+        .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+        .at(-1)?.runId ?? null;
+    return {
+      state:
+        session.revision === source.revision && latest === source.throughRunId
+          ? 'current'
+          : 'stale',
+    };
+  } catch {
+    return unavailable();
+  }
+}
+
+async function repin(
+  services: StudioServices,
+  source: PinnedSource,
+  sessionId: string | undefined,
+): Promise<TextAttachment | null> {
+  if (!sessionId || services.mode !== 'server' || !services.workspaces) return null;
+  const { attachment } = await services.workspaces.pinContext(
+    sessionId,
+    source.kind === 'thread'
+      ? { kind: 'thread', sessionId: source.sessionId }
+      : { kind: 'pull_request', number: source.number },
+  );
+  return attachment;
+}
+
 /** Inspection only reads the original source and never edits the frozen attachment or its owners. */
 export async function readAttachmentSource(
   services: StudioServices,
   item: TextAttachment,
 ): Promise<SourceRead> {
   const source = item.provenance;
+  if (source?.kind === 'pull_request') return { state: 'pinned' };
+  if (source?.kind === 'thread') return readThread(services, source);
   // A reply quote and a page note name no workspace; they are never read back from one.
   if (!source || source.kind === 'reply' || source.kind === 'page' || !ownsSource(services, source))
     return unavailable();
@@ -212,8 +259,11 @@ export async function readAttachmentSource(
 export async function recaptureAttachmentSource(
   services: StudioServices,
   item: TextAttachment,
+  sessionId?: string,
 ): Promise<TextAttachment | null> {
   const source = item.provenance;
+  if (source?.kind === 'thread' || source?.kind === 'pull_request')
+    return repin(services, source, sessionId);
   // A reply quote and a page note name no workspace; they are never read back from one.
   if (!source || source.kind === 'reply' || source.kind === 'page' || !ownsSource(services, source))
     return null;

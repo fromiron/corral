@@ -666,6 +666,26 @@ describe('buildReviewInput: tool rows', () => {
       '[workspace]/x and [path]',
     );
   });
+
+  it.each(['"', "'"])('redacts a multiline credential through its closing %s quote', (quote) => {
+    const config = [
+      'PUBLIC_HOST="example.test"',
+      `DEPLOY_SECRET=${quote}synthetic first line`,
+      `synthetic middle with \\${quote} an escaped quote`,
+      `synthetic last line${quote}`,
+      'PUBLIC_MODE="review"',
+      'API_KEY="another synthetic value"',
+    ].join('\r\n');
+
+    expect(redactCredentialsAndPaths(config, [])).toBe(
+      [
+        'PUBLIC_HOST="example.test"',
+        '[credential redacted]',
+        'PUBLIC_MODE="review"',
+        '[credential redacted]',
+      ].join('\r\n'),
+    );
+  });
 });
 
 describe('buildReviewInput: limits', () => {

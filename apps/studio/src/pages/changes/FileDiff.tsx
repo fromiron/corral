@@ -35,6 +35,7 @@ import {
   type ReactNode,
   type RefObject,
   Suspense,
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -88,6 +89,7 @@ export function FileDiff({
   navigation,
   fill = false,
   pathMark,
+  jump,
 }: {
   path: string;
   pathMark?: ReactNode;
@@ -102,6 +104,7 @@ export function FileDiff({
   onComposing?: ((open: boolean) => void) | undefined;
   navigation?: RefObject<HunkNavigation | null> | undefined;
   fill?: boolean;
+  jump?: { line: number; side: 'base' | 'head'; at: number } | undefined;
 }) {
   const t = useTranslations('Files');
   const tr = useTranslations('Review');
@@ -111,6 +114,14 @@ export function FileDiff({
   const [error, setError] = useState<string | null>(null);
   const [pick, setPick] = useState<LinePick | null>(null);
   const viewer = useRef<DiffHandle | null>(null);
+  const jumpedAt = jump?.at;
+  const bringIntoView = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node && jumpedAt !== undefined)
+        node.scrollIntoView({ block: 'start', inline: 'nearest' });
+    },
+    [jumpedAt],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: `loadKey` names what `load` reads
   useEffect(() => {
     let live = true;
@@ -163,8 +174,17 @@ export function FileDiff({
   const before = sides ? sideText(sides.before) : null;
   const after = sides ? sideText(sides.after) : null;
   const source = sides?.after.kind === 'text' ? sides.after.text : (before ?? '');
+  const jumped = jump ? aroundLine(jump.side === 'base' ? before : after, jump.line) : null;
+  const raw = jumped ? `${jumped.before}${jumped.line}${jumped.after}` : source;
+  const showJump = useCallback(
+    (node: HTMLElement | null) => {
+      if (node && jumpedAt !== undefined)
+        node.scrollIntoView({ block: 'center', inline: 'nearest' });
+    },
+    [jumpedAt],
+  );
   const download = () => {
-    const url = URL.createObjectURL(new Blob([source], { type: 'text/plain;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob([raw], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = path.split('/').at(-1) ?? 'file.txt';
@@ -230,6 +250,7 @@ export function FileDiff({
   const note = fill ? 'm-0 px-3 py-2 text-caption' : 'm-0 text-caption';
   return (
     <div
+      ref={bringIntoView}
       className={cn('flex min-w-0 flex-col', fill ? 'min-h-0 flex-1' : 'gap-2')}
       data-testid="file-diff"
     >
@@ -326,7 +347,21 @@ export function FileDiff({
                   fill && 'min-h-0 flex-1',
                 )}
               >
-                {source}
+                {jumped ? (
+                  <>
+                    {jumped.before}
+                    <mark
+                      ref={showJump}
+                      data-testid="raw-jump-line"
+                      className="inline-block w-full rounded-sm bg-selected text-foreground"
+                    >
+                      {jumped.line}
+                    </mark>
+                    {jumped.after}
+                  </>
+                ) : (
+                  source
+                )}
               </pre>
             </div>
           ) : diff && diff !== 'stopped' ? (
@@ -339,7 +374,26 @@ export function FileDiff({
                 layout={layout}
                 comments={comments}
                 handle={viewer}
-                selection={picked?.open ? picked.range : null}
+                selection={
+                  picked?.open
+                    ? picked.range
+                    : jump
+                      ? {
+                          start: jump.line,
+                          end: jump.line,
+                          side: jump.side === 'base' ? 'deletions' : 'additions',
+                        }
+                      : null
+                }
+                reveal={
+                  jump
+                    ? {
+                        line: jump.line,
+                        side: jump.side === 'base' ? 'deletions' : 'additions',
+                        at: jump.at,
+                      }
+                    : undefined
+                }
                 className={
                   fill
                     ? 'max-h-[min(70dvh,40rem)] @min-[880px]/review:max-h-none @min-[880px]/review:min-h-0 @min-[880px]/review:flex-1'
@@ -369,6 +423,19 @@ export function FileDiff({
       )}
     </div>
   );
+}
+
+function aroundLine(text: string | null, line: number) {
+  if (text === null) return null;
+  const breaks = /\r\n|\n|\r/g;
+  let start = 0;
+  for (let at = 1; at < line; at++) {
+    const found = breaks.exec(text);
+    if (!found) return null;
+    start = found.index + found[0].length;
+  }
+  const end = breaks.exec(text)?.index ?? text.length;
+  return { before: text.slice(0, start), line: text.slice(start, end), after: text.slice(end) };
 }
 
 export function ProvenanceMark({

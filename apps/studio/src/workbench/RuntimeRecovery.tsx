@@ -1,12 +1,30 @@
 import type { RuntimeCheckpointView } from '@corral/contracts';
 import { Button, fontWeights } from '@corral/react/components';
-import { useNavigate, useRouter } from '@tanstack/react-router';
+import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
 
-export function RuntimeRecovery({ runId, sessionId }: { runId: string; sessionId: string | null }) {
+const manualChecks = new Set([
+  'termination_unverified',
+  'worker_not_stopped',
+  'unsettled_effects',
+  'files_changed_or_uncertain',
+  'newer_external_effect',
+]);
+
+export function RuntimeRecovery({
+  runId,
+  sessionId,
+  uncertainEffects = false,
+  onReviewEffects,
+}: {
+  runId: string;
+  sessionId: string | null;
+  uncertainEffects?: boolean;
+  onReviewEffects?: () => void;
+}) {
   const t = useTranslations('RuntimeRecovery');
   const format = useFormatter();
   const { workspaces } = useServices();
@@ -30,10 +48,32 @@ export function RuntimeRecovery({ runId, sessionId }: { runId: string; sessionId
       current = false;
     };
   }, [runId, workspaces, t]);
+  const verifyFiles = items?.some((item) => item.blockers.includes('files_changed_or_uncertain'));
   return (
     <div data-testid="runtime-recovery" className="space-y-2 border-t border-border pt-2">
       <p style={{ fontVariationSettings: fontWeights.semibold }}>{t('title')}</p>
       <p className="text-muted-foreground">{t('scope')}</p>
+      {uncertainEffects ||
+      items?.some((item) => item.blockers.some((blocker) => manualChecks.has(blocker))) ? (
+        <p role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-warning">
+          <span>{t('manualVerification')}</span>
+          {sessionId && verifyFiles ? (
+            <Link
+              className="underline"
+              to="/sessions/$sessionId"
+              params={{ sessionId }}
+              search={{ panel: 'changes', review: true }}
+            >
+              {t('checkFiles')}
+            </Link>
+          ) : null}
+          {onReviewEffects ? (
+            <Button size="compact" variant="tertiary" onClick={onReviewEffects}>
+              {t('checkEffects')}
+            </Button>
+          ) : null}
+        </p>
+      ) : null}
       {items?.length === 0 ? <p>{t('empty')}</p> : null}
       {items?.map((item) => (
         <div key={item.checkpointId} className="space-y-1">

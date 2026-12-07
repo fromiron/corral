@@ -120,13 +120,21 @@ afterEach(() => {
   for (const unmount of roots.splice(0)) act(unmount);
 });
 
-function show(selected?: string, ended = false, status?: 'running' | 'awaiting_user' | 'paused') {
+function show(
+  selected?: string,
+  ended = false,
+  status?: 'running' | 'awaiting_user' | 'paused',
+  extra: RunEvent[] = [],
+  replayAt?: number,
+) {
   const { events, projection: observed, definition } = fixture();
+  events.push(...extra);
+  const withObservations = extra.reduce(applyEvent, observed);
   const projection = ended
-    ? { ...observed, status: 'succeeded' as const }
+    ? { ...withObservations, status: 'succeeded' as const }
     : status
-      ? { ...observed, status }
-      : observed;
+      ? { ...withObservations, status }
+      : withObservations;
   const onSelect = vi.fn();
   const container = document.createElement('div');
   document.body.append(container);
@@ -140,6 +148,7 @@ function show(selected?: string, ended = false, status?: 'running' | 'awaiting_u
           definition={definition}
           selected={selected}
           onSelect={onSelect}
+          {...(replayAt === undefined ? {} : { replayAt })}
         />
       </IntlProvider>,
     ),
@@ -150,6 +159,75 @@ function show(selected?: string, ended = false, status?: 'running' | 'awaiting_u
   });
   return { container, onSelect };
 }
+
+it('renders the observed human preview-control interval and its snapshot cue as a static span', () => {
+  const { container } = show(undefined, true, undefined, [
+    event(
+      9,
+      'preview.control_taken',
+      {
+        leaseId: 'preview_shared',
+        epoch: 1,
+        at: new Date(START + 9500).toISOString(),
+      },
+      9500,
+    ),
+    event(
+      10,
+      'preview.control_released',
+      {
+        leaseId: 'preview_shared',
+        epoch: 2,
+        at: new Date(START + 13500).toISOString(),
+        reason: 'returned',
+        snapshotRef: 'snapshot_returned',
+      },
+      13500,
+    ),
+  ]);
+  const interval = container.querySelector<HTMLElement>('[data-observed-interval]');
+  // The segment says its state; the lane names it once, by its name and a screen icon.
+  expect(interval?.textContent).toBe('Snapshot ready');
+  expect(interval?.getAttribute('aria-label')).toMatch(/^Preview control\. Snapshot ready\./);
+  const lane = interval?.closest('ul')?.getAttribute('aria-label') ?? '';
+  expect(lane).toContain('Preview control');
+  expect(interval?.style.animation).toBe('');
+  expect(interval?.style.transition).toBe('');
+  expect(interval?.closest('[data-slot="agent-lanes"]')).not.toBeNull();
+});
+
+it('freezes ongoing human control at the recorded replay cursor', () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(START + 120_000);
+    const taken = 9500;
+    const cursor = 13_500;
+    const { container } = show(
+      undefined,
+      false,
+      'running',
+      [
+        event(
+          9,
+          'preview.control_taken',
+          {
+            leaseId: 'preview_shared',
+            epoch: 1,
+            at: new Date(START + taken).toISOString(),
+          },
+          taken,
+        ),
+      ],
+      START + cursor,
+    );
+    const interval = container.querySelector('[data-observed-interval]');
+    expect(interval?.getAttribute('aria-label')).toMatch(/Control active.*0:04/);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(interval?.getAttribute('aria-label')).toMatch(/Control active.*0:04/);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it('draws one lane per agent node with each attempt as its own span', () => {
   const { container } = show();

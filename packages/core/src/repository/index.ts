@@ -1,12 +1,13 @@
 import {
   AutoModelChoice,
-  AutoReasoning,
   AutoRoute,
-  AutoRouteLevel,
   type Clock,
   CommandError,
+  type ComparisonOrigin,
   CorralDefinition,
   CorralDefinitionDraft,
+  currentAutoModelChoice,
+  type DelegationOrigin,
   HarnessBindingRef,
   Identifier,
   type ImageAttachment,
@@ -15,10 +16,13 @@ import {
   MeetingHandoffOrigin,
   MeetingState,
   PermissionMode,
+  RecordedAutoReasoning,
+  RecordedAutoRouteLevel,
   RunInput,
   type RunReference,
   RunReferences,
   SESSION_TITLE_MAX,
+  type SessionTriageView,
   StartFrom,
   type TextAttachment,
 } from '@corral/contracts';
@@ -81,6 +85,7 @@ export type SessionEntryDismissalReason =
   | 'edited'
   | 'another_run_ended'
   | 'newer_push'
+  | 'base_changed'
   | 'watch_ended';
 export interface SessionEntryDismissal {
   by: 'person' | 'corral';
@@ -91,6 +96,7 @@ const DISMISSALS: Record<SessionEntryDismissalReason, SessionEntryDismissal['by'
   edited: 'person',
   another_run_ended: 'corral',
   newer_push: 'corral',
+  base_changed: 'corral',
   watch_ended: 'corral',
 };
 export const validDismissal = (value: unknown): value is SessionEntryDismissal => {
@@ -179,8 +185,8 @@ export const SessionEntryAuto = AutoRoute.pick({
   .partial({ reason: true, modelProfile: true })
   .extend({
     permissionMode: PermissionMode.optional(),
-    reasoning: AutoRouteLevel.optional(),
-    requestedReasoning: AutoReasoning.optional(),
+    reasoning: RecordedAutoRouteLevel.optional(),
+    requestedReasoning: RecordedAutoReasoning.optional(),
     reasoningSource: z.enum(['model', 'local', 'fallback']).optional(),
   });
 export type SessionEntryAuto = z.infer<typeof SessionEntryAuto>;
@@ -216,6 +222,7 @@ export interface WorkSession {
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
+  triage?: SessionTriageView;
   /** Whether the server starts the first queued request when the session's run ends. */
   autoStart: boolean;
   /**
@@ -224,6 +231,9 @@ export interface WorkSession {
    */
   advisor?: SessionAdvisor | null;
   parentSessionId?: string | null;
+  delegationOrigin?: DelegationOrigin | null;
+  comparisonOrigin?: ComparisonOrigin | null;
+  imported?: import('@corral/contracts').CliImportOrigin;
   entries: SessionEntry[];
   /** present only for a meeting; changed only by the meeting service. */
   meeting?: MeetingState;
@@ -329,6 +339,13 @@ export type SaveResult =
       message: string;
     };
 
+export interface SessionTitle {
+  sessionId: string;
+  title: string;
+  archivedAt: string | null;
+  meeting: boolean;
+}
+
 export interface CorralRepository {
   list(): Promise<CorralSummary[]>;
   get(corralId: string): Promise<CorralRecord | null>;
@@ -348,6 +365,7 @@ export interface CorralRepository {
   moveCorral(corralId: string, projectId: string): Promise<SaveResult>;
   /** Pinned first, then most recently active. */
   listSessions(projectId: string): Promise<WorkSession[]>;
+  listSessionTitles(projectId: string): Promise<SessionTitle[]>;
   getSession(sessionId: string): Promise<WorkSession | null>;
   createSession(input: NewSession): Promise<SessionResult>;
   updateSession(sessionId: string, change: SessionChange): Promise<SessionResult>;
@@ -427,6 +445,22 @@ export function planSessionCreate(
   };
 }
 
+function currentEntryStart(start: SessionEntryStart): SessionEntryStart {
+  return { ...start, choice: currentAutoModelChoice(start.choice) };
+}
+
+export function restoreSessionChoices(session: WorkSession): WorkSession {
+  return {
+    ...session,
+    auto: session.auto ? currentAutoModelChoice(session.auto) : null,
+    entries: session.entries.map((entry) =>
+      entry.start && (entry.state === 'queued' || entry.state === 'undelivered')
+        ? { ...entry, start: currentEntryStart(entry.start) }
+        : entry,
+    ),
+  };
+}
+
 export function planSessionUpdate(
   current: WorkSession | null,
   sessionId: string,
@@ -449,7 +483,8 @@ export function planSessionUpdate(
     !SessionAdvisor.safeParse(change.advisor).success
   )
     return { ok: false, error: 'invalid', message: 'The advisor names one model profile.' };
-  if (change.auto && !AutoModelChoice.safeParse(change.auto).success)
+  const auto = change.auto ? AutoModelChoice.safeParse(change.auto) : null;
+  if (auto && !auto.success)
     return { ok: false, error: 'invalid', message: 'The auto model choice is not valid.' };
   if (
     change.meeting !== undefined &&
@@ -484,7 +519,7 @@ export function planSessionUpdate(
       ...(change.objective !== undefined ? { objective: change.objective.trim() } : {}),
       ...(criteria ? { criteria: criteria.data } : {}),
       ...(change.corralId !== undefined ? { corralId: change.corralId } : {}),
-      ...(change.auto !== undefined ? { auto: change.auto } : {}),
+      ...(change.auto !== undefined ? { auto: auto?.data ?? null } : {}),
       ...(change.pinned !== undefined ? { pinned: change.pinned } : {}),
       ...(change.autoStart !== undefined ? { autoStart: change.autoStart } : {}),
       ...(change.advisor !== undefined
@@ -644,7 +679,7 @@ export function planSessionEntry(
           taskScope: value.taskScope ?? null,
           verificationScope: value.verificationScope ?? null,
           meetingHandoff: value.meetingHandoff ?? null,
-          start: value.start ?? null,
+          start: value.start ? currentEntryStart(value.start) : null,
           carriedFrom: value.carriedFrom ?? null,
           afterSetup: value.afterSetup ?? null,
           resend: value.resend ?? null,
@@ -852,6 +887,13 @@ function changedEntry(
     ...(kept ? { dismissal: kept } : {}),
   };
 }
+
+export const sessionTitle = (session: WorkSession): SessionTitle => ({
+  sessionId: session.sessionId,
+  title: session.title,
+  archivedAt: session.archivedAt,
+  meeting: Boolean(session.meeting),
+});
 
 export function sortSessions(sessions: WorkSession[]): WorkSession[] {
   return [...sessions].sort(
@@ -1204,12 +1246,13 @@ export function createKeyValueCorralRepository(
     if (!Array.isArray(parsed)) throw new Error('The saved session list cannot be read.');
     // Sessions saved before auto mode have no choice yet.
     // Sessions saved before autoStart start their queue, as new ones do.
-    return (parsed as WorkSession[]).map((x) => ({
-      ...x,
-      auto: x.auto ?? null,
-      autoStart: x.autoStart ?? true,
-      advisor: x.advisor ?? null,
-    }));
+    return (parsed as WorkSession[]).map((x) =>
+      restoreSessionChoices({
+        ...x,
+        autoStart: x.autoStart ?? true,
+        advisor: x.advisor ?? null,
+      }),
+    );
   };
   const findSession = (sessionId: string) =>
     readSessions().find((x) => x.sessionId === sessionId) ?? null;
@@ -1378,6 +1421,12 @@ export function createKeyValueCorralRepository(
 
     async listSessions(projectId) {
       return sortSessions(readSessions().filter((x) => x.projectId === projectId));
+    },
+
+    async listSessionTitles(projectId) {
+      return sortSessions(readSessions().filter((x) => x.projectId === projectId)).map(
+        sessionTitle,
+      );
     },
 
     async getSession(sessionId) {

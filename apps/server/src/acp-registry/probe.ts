@@ -5,6 +5,7 @@ export type ProbeResult = {
   probeState: Exclude<ExternalAgent['probeState'], 'not_checked'>;
   detectedVersion?: string | null;
   accessLevel?: ExternalAgent['accessLevel'];
+  authMethods?: ExternalAgent['authMethods'];
 };
 export type AgentProber = (
   command: readonly string[],
@@ -23,5 +24,6 @@ export const probeAgent: AgentProber = async ([command, ...args], check) => {
     probeState: result.status,
     accessLevel: result.access,
     detectedVersion: result.detectedVersion ?? null,
+    authMethods: result.authMethods ?? null,
   };
 };

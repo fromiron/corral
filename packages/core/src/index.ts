@@ -16,6 +16,7 @@ export * from './attachments.ts';
 export * from './auto-team.ts';
 export * from './builtin-crew.ts';
 export { canonicalJson } from './canonical-json.ts';
+export * from './command-recovery.ts';
 export * from './compiler/index.ts';
 export { reviewedOutputBinding } from './compiler/required-output-review.ts';
 export * from './config.ts';
@@ -62,7 +63,12 @@ export {
   type MeetingServiceDeps,
   meetingAnswerDefinition,
 } from './meeting.ts';
-export { meetingBoardDraft, meetingNoteLine } from './meeting-board.ts';
+export {
+  meetingAnchored,
+  meetingBoardDraft,
+  meetingDecisionBrief,
+  meetingNoteLine,
+} from './meeting-board.ts';
 export { revisedMeetingCriteria } from './meeting-criteria.ts';
 export {
   activeMeetingDecision,

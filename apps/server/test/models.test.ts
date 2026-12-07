@@ -209,6 +209,7 @@ describe('model sign-in and profiles', () => {
         provider: 'openai',
         modelId: 'gpt-test-a',
         auth: 'oauth',
+        endpointIdentity: expect.stringMatching(/^[0-9a-f]{64}$/),
         maxOutputTokens: 500,
         cachePolicy: { retention: 'short', source: 'product' },
         imageInput: false,
@@ -1025,54 +1026,30 @@ describe('auto sessions', () => {
     expect(fake.seen.hostRequests).toHaveLength(1);
   });
 
-  it('the start model picks the reasoning level and every role runs it', async () => {
+  it('treats a legacy per-request effort as provider default and reuses the same start receipt', async () => {
     const fake = makeFake({ reasoningApi: true });
     const context = await start(fake);
     await signIn(context.json);
     const sessionId = await autoSession(context);
-    fake.answerWith('Live answer.', {
-      hostReply: '{"template":"single","reason":"Short.","reasoning":"high"}',
-    });
-    const started = await autoStart(context, {
+    fake.answerWith('Live answer.', { hostReply: '{"template":"single","reason":"Short."}' });
+    const request = {
       commandId: 'cmd_auto_route',
       sessionId,
       brief: 'Explain the change.',
       choice: { modelProfile: 'model-a', reasoning: { mode: 'route' } },
-    });
+    };
+    const started = await autoStart(context, request);
     expect(started.status).toBe(201);
-    expect(started.body.autoRoute).toMatchObject({
-      reasoning: { mode: 'route' },
-      reasoningChoice: { level: 'high', source: 'model' },
-    });
+    expect(started.body.autoRoute.reasoning).toEqual({ mode: 'provider_default' });
+    expect(started.body.autoRoute).not.toHaveProperty('reasoningChoice');
     const roles = context.server.coordinator.getRunSnapshot(started.body.runId)?.definition.roles;
-    expect(roles?.map((r) => r.reasoning)).toEqual([{ mode: 'fixed', level: 'high' }]);
-    const entry = await context.json(`/sessions/${sessionId}/entries`, {
-      method: 'POST',
-      body: JSON.stringify({
-        intent: 'next',
-        text: 'Explain the change.',
-        state: 'started',
-        runId: started.body.runId,
-        auto: { template: 'single', source: 'model', reasoning: 'high' },
-      }),
+    expect(roles?.map((r) => r.reasoning)).toEqual([{ mode: 'provider_default' }]);
+    const replay = await autoStart(context, {
+      ...request,
+      choice: { modelProfile: 'model-a', reasoning: { mode: 'provider_default' } },
     });
-    expect(entry.status).toBeLessThan(300);
-  });
-
-  it('a model with no reasoning levels cannot choose per request; no model is asked', async () => {
-    const fake = makeFake();
-    const context = await start(fake);
-    await signIn(context.json);
-    const sessionId = await autoSession(context);
-    const refused = await autoStart(context, {
-      commandId: 'cmd_auto_route_no',
-      sessionId,
-      brief: 'Explain the change.',
-      choice: { modelProfile: 'model-a', reasoning: { mode: 'route' } },
-    });
-    expect(refused.body.runId).toBeNull();
-    expect(refused.body.receipt.error.code).toBe('CAPABILITY_DENIED');
-    expect(fake.seen.hostRequests).toHaveLength(0);
+    expect(replay.body.runId).toBe(started.body.runId);
+    expect(fake.seen.hostRequests).toHaveLength(1);
   });
 
   it('an unusable answer falls back to single; no sign-in or a missing session asks no model', async () => {

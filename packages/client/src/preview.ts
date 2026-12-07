@@ -3,6 +3,8 @@ export interface WorkspacePreview {
   leaseId: string;
   sessionId: string;
   runId?: string;
+  owner?: { kind: 'run'; runId: string } | { kind: 'user' };
+  provenance?: 'live_worktree' | 'run_snapshot';
   kind: 'static' | 'service';
   operationId?: string;
   url: string;

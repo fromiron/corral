@@ -20,12 +20,34 @@ import { useServices } from '../../services.tsx';
 import { DefinitionProposals } from '../../workbench/HarnessActions.tsx';
 import { changedInstructions, parentRunOf } from '../../workbench/harnessProposal.ts';
 import { runIdentity } from '../../workbench/runIdentity.ts';
+import { type ProfileInfo, useModelProfiles } from '../../workbench/useModels.ts';
 
 type Compared = ComparedRun & { sessionId: string | null };
 type Read =
   | { state: 'loading' }
   | { state: 'ready'; runs: [Compared, Compared] }
   | { state: 'refused'; missing: string[]; failed: boolean };
+
+function modelsOf(run: Compared, profiles: ProfileInfo[] | null): string {
+  const names = Object.values(run.projection.modelProfiles ?? {}).map(
+    (model) =>
+      profiles?.find(
+        (profile) => profile.provider === model.provider && profile.modelId === model.modelId,
+      )?.modelName ??
+      model.modelId ??
+      model.profile,
+  );
+  return [...new Set(names)].sort().join(', ');
+}
+
+function withModels(runs: [Compared, Compared], profiles: ProfileInfo[] | null) {
+  const models = runs.map((run) => modelsOf(run, profiles));
+  if (!models[0] || !models[1] || models[0] === models[1]) return runs;
+  return runs.map((run, index) => ({
+    ...run,
+    name: [run.name, models[index]].filter(Boolean).join(' · '),
+  })) as [Compared, Compared];
+}
 
 function CompareProposals({ runs }: { runs: readonly [Compared, Compared] }) {
   const [first, second] = runs;
@@ -55,6 +77,7 @@ export function ComparePage() {
   const { a, b } = compareRoute.useSearch();
   const { transport, repository, workspaces } = useServices();
   const prices = useModelPrices();
+  const profiles = useModelProfiles();
   const [read, setRead] = useState<Read>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const incomplete = !a?.trim() || !b?.trim();
@@ -163,6 +186,7 @@ export function ComparePage() {
       ? (read.runs.find((item) => item.projection.runId === run.projection.runId)?.sessionId ??
         null)
       : null;
+  const shown = read.state === 'ready' ? withModels(read.runs, profiles) : null;
   const chooseRuns = (
     <Link to="/projects/$projectId" params={{ projectId }} hash="runs" className="underline">
       {t('chooseRuns')}
@@ -210,8 +234,8 @@ export function ComparePage() {
       ) : read.state === 'ready' ? (
         <>
           <RunComparison
-            a={read.runs[0]}
-            b={read.runs[1]}
+            a={shown?.[0] ?? read.runs[0]}
+            b={shown?.[1] ?? read.runs[1]}
             prices={prices}
             nameAs={(run, name) => (
               <Link

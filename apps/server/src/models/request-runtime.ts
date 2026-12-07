@@ -32,6 +32,13 @@ export function cancellationFromSignal(signal: AbortSignal): DecisionCancellatio
 export interface RequestRuntimeOptions {
   store: ModelAttemptStore;
   onUsage?(intent: ModelRequestIntent): void;
+  quotaRevision?(providerId: string): string | undefined;
+  onResponseHeaders?(
+    providerId: string,
+    headers: Headers,
+    observedAt: string,
+    revision?: string,
+  ): void;
   acquire(signal: DecisionCancellation): Promise<() => void>;
   adopt?(intent: ModelRequestIntent): {
     release(): void;
@@ -90,6 +97,7 @@ export class ModelRequestRuntime {
   ) {
     const out = createAssistantMessageEventStream();
     const now = () => (this.options.now?.() ?? new Date()).toISOString();
+    const quotaRevision = this.options.quotaRevision?.(model.provider);
     const signal = options.signal ?? new AbortController().signal;
     const normalizedContext = normalizeContext(context);
     const attempt: ModelAttempt = {
@@ -303,6 +311,12 @@ export class ModelRequestRuntime {
             fetch: async (input, init) => {
               const received = await (options.fetch ?? globalThis.fetch)(input, init);
               response = { status: received.status, headers: new Headers(received.headers) };
+              this.options.onResponseHeaders?.(
+                model.provider,
+                response.headers,
+                now(),
+                quotaRevision,
+              );
               return received;
             },
             onProviderStreamEvent: async (data, selected) => {

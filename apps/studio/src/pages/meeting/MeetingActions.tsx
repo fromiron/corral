@@ -6,11 +6,10 @@ import {
   MenuPopup,
   MenuSeparator,
   MenuTrigger,
-  Tooltip,
 } from '@corral/react/components';
-import { Ellipsis, PanelRight } from '@corral/react/icons';
+import { Ellipsis, MessagesSquare, Presentation } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
-import { type RefObject, useState } from 'react';
+import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useRegisterCommands } from '../../commandRegistry.ts';
 import { projectsChanged } from '../../projects.ts';
@@ -22,14 +21,12 @@ import { TopbarActions } from '../../workbench/TopbarSlot.tsx';
 
 export function MeetingActions({
   session,
-  recordsOpen,
-  recordsToggle,
-  onToggleRecords,
+  board,
+  onView,
 }: {
   session: WorkSession;
-  recordsOpen: boolean;
-  recordsToggle: RefObject<HTMLButtonElement | null>;
-  onToggleRecords(): void;
+  board: boolean;
+  onView(view: 'chat' | 'board'): void;
 }) {
   const { repository, sessionDeletion } = useServices();
   const router = useRouter();
@@ -120,18 +117,27 @@ export function MeetingActions({
           {error}
         </p>
       ) : null}
-      <Tooltip content={tm('records')}>
+      <fieldset data-meeting-views className="flex shrink-0 gap-0.5">
+        <legend className="sr-only">{tm('views.label')}</legend>
         <Button
-          ref={recordsToggle}
-          variant="ghost"
-          size="icon-compact"
-          aria-label={tm('records')}
-          aria-pressed={recordsOpen}
-          onClick={onToggleRecords}
+          variant={board ? 'ghost' : 'secondary'}
+          size="compact"
+          aria-pressed={!board}
+          onClick={() => onView('chat')}
         >
-          <PanelRight />
+          <MessagesSquare />
+          {tm('views.chat')}
         </Button>
-      </Tooltip>
+        <Button
+          variant={board ? 'secondary' : 'ghost'}
+          size="compact"
+          aria-pressed={board}
+          onClick={() => onView('board')}
+        >
+          <Presentation />
+          {tm('views.board')}
+        </Button>
+      </fieldset>
       <Menu>
         <MenuTrigger
           render={

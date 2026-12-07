@@ -349,6 +349,7 @@ function RoleModel({
   const id = useId();
   const session = useEditSession(editor);
   const update = editor.getState().updateNode;
+  const profile = profiles?.find((p) => p.profileId === role.modelProfile);
   return (
     <>
       <div className="flex flex-col gap-1">
@@ -377,9 +378,8 @@ function RoleModel({
       </div>
       <ReasoningSelect
         value={role.reasoning}
-        capabilities={
-          profiles?.find((p) => p.profileId === role.modelProfile)?.reasoningCapabilities
-        }
+        provider={profile?.provider}
+        capabilities={profile?.reasoningCapabilities}
         onChange={(reasoning) => update(nodeId, { reasoning })}
       />
     </>

@@ -34,7 +34,7 @@ describe('session run mode', () => {
 
 describe('the auto model choice', () => {
   it('a saved choice wins; otherwise the first connected model', () => {
-    const saved = { modelProfile: 'model-a', reasoning: { mode: 'route' as const } };
+    const saved = { modelProfile: 'model-a', reasoning: { mode: 'provider_default' as const } };
     expect(autoChoiceFor(saved, profiles)).toEqual(saved);
     expect(autoChoiceFor(null, profiles)).toEqual({ modelProfile: 'model-b' });
     expect(autoChoiceFor(null, [profiles[0] as ProfileInfo])).toEqual({ modelProfile: 'model-a' });
@@ -61,10 +61,9 @@ describe('the auto model choice', () => {
   });
 });
 
-describe('per-request reasoning', () => {
-  it('the reasoning chip round-trips route, modes and levels', () => {
+describe('work reasoning', () => {
+  it('the reasoning chip round-trips the default and fixed levels', () => {
     for (const policy of [
-      { mode: 'route' as const },
       { mode: 'provider_default' as const },
       { mode: 'fixed' as const, level: 'low' as const },
     ])
@@ -73,9 +72,12 @@ describe('per-request reasoning', () => {
     expect(reasoningFrom('')).toBeUndefined();
   });
 
-  it('choosing per request is a different command from a fixed level', () => {
+  it('provider default is a different command from a fixed level', () => {
     expect(
-      autoCommandSeed('Hi', [], { modelProfile: 'model-a', reasoning: { mode: 'route' } }),
+      autoCommandSeed('Hi', [], {
+        modelProfile: 'model-a',
+        reasoning: { mode: 'provider_default' },
+      }),
     ).not.toBe(
       autoCommandSeed('Hi', [], {
         modelProfile: 'model-a',

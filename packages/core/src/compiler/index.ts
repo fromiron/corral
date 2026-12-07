@@ -1413,7 +1413,7 @@ function checkModelProfiles(c: Context, options: CompileOptions) {
           nodeId: node.id,
         });
   for (const role of c.definition.roles) {
-    if (known.has(role.modelProfile)) continue;
+    if (known.has(role.modelProfile) || role.externalAgentId) continue;
     const user = c.definition.nodes.find((n) => n.type === 'agent' && n.roleId === role.id);
     c.error(
       'UNKNOWN_MODEL_PROFILE',

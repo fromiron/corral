@@ -27,7 +27,9 @@ import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
 import { useChatDensityRow } from '../ChatView.tsx';
 import { forgetDeletedTree } from '../fileTreeState.ts';
+import { OpenInEditorControl } from '../OpenInEditorControl.tsx';
 import { deviceStorage, forgetPanelMemory } from '../panel/memory.ts';
+import type { CopyIdentity } from '../panel/tabs.ts';
 import { PANE_CATALOG, type SessionPanel } from '../panels/registry.ts';
 import { RenameSessionDialog } from '../RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../SessionDeletionDialog.tsx';
@@ -69,9 +71,11 @@ export function SessionActions({
   dockToggle,
   onEditTeam,
   canOpenSubSession = false,
+  activeCopy = null,
 }: {
   session: WorkSession;
   canOpenSubSession?: boolean;
+  activeCopy?: CopyIdentity | null;
   corrals: CorralSummary[];
   team: CorralSummary | null;
   /** Opens the saved team as a dock tab; false when it could not, so the route opens it. */
@@ -99,6 +103,7 @@ export function SessionActions({
   const t = useTranslations('Sessions');
   const tw = useTranslations('Workbench');
   const td = useTranslations('Desktop');
+  const tTriage = useTranslations('SessionTriage');
   const chatDensityRow = useChatDensityRow();
   const { repository, sessionDeletion } = useServices();
   const router = useRouter();
@@ -174,7 +179,26 @@ export function SessionActions({
   };
   const tcmd = useTranslations('Commands');
   const tdock = useTranslations('Docking');
-  const { workspaces, browser } = useServices();
+  const { workspaces, browser, mode } = useServices();
+  const [settling, setSettling] = useState(false);
+  const toggleSettled = async () => {
+    if (!workspaces || settling) return;
+    setSettling(true);
+    try {
+      await workspaces.settleSession(session.sessionId, {
+        settled: !session.triage?.settled,
+        expectedRevision: session.revision,
+      });
+      setError(null);
+      projectsChanged();
+      await router.invalidate();
+    } catch {
+      setError(tTriage('failed'));
+      await router.invalidate();
+    } finally {
+      setSettling(false);
+    }
+  };
   const [openingSub, setOpeningSub] = useState(false);
   const unfinishedSub = useRef<{ commandId: string; title: string } | null>(null);
   const openSubSession = async () => {
@@ -337,6 +361,7 @@ export function SessionActions({
   return (
     // The selected team is read from the composer's chip and this menu's team line, not the bar.
     <TopbarActions>
+      <OpenInEditorControl sessionId={session.sessionId} copy={activeCopy} />
       {error ? (
         <p role="alert" className="max-w-64 truncate text-caption text-danger" title={error}>
           {error}
@@ -481,6 +506,11 @@ export function SessionActions({
           <MenuItem onClick={() => void update({ pinned: !session.pinned })}>
             {session.pinned ? t('unpin') : t('pin')}
           </MenuItem>
+          {mode === 'server' && workspaces?.settleSession && !session.archivedAt ? (
+            <MenuItem disabled={settling} onClick={() => void toggleSettled()}>
+              {tTriage(session.triage?.settled ? 'unsettle' : 'settle')}
+            </MenuItem>
+          ) : null}
           <MenuItem onClick={() => void update({ archived: !session.archivedAt })}>
             {session.archivedAt ? t('restore') : t('archive')}
           </MenuItem>

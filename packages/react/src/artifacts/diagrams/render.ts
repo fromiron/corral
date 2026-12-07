@@ -84,6 +84,7 @@ export function diagramConfig(raw: Colors, fontFamily: string): DiagramRenderCon
     },
     themeCSS: [
       '.node rect { rx: 8px; ry: 8px; }',
+      '.flowchart-link { stroke-width: 1px; shape-rendering: crispEdges; }',
       `${shapes('added')} { stroke: ${colors.success}; stroke-width: 2px; }`,
       `${shapes('changed')} { stroke: ${colors.emphasis}; stroke-width: 2px; }`,
       `${shapes('removed')} { stroke: ${colors.destructive}; stroke-width: 1.5px; stroke-dasharray: 4 3; }`,

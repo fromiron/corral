@@ -1,23 +1,22 @@
 import {
   type AgentRole,
   AUTO_REASON_MAX,
-  AUTO_ROUTE_LEVELS,
   AUTO_TEMPLATE_VERSION,
   type AutoModelChoice,
   type AutoRoute,
-  type AutoRouteLevel,
   AutoTemplate,
   type CommandError,
   type ConversationSource,
   type CorralDefinition,
+  currentAutoModelChoice,
   DEFAULT_ADVISOR_REVIEW,
   FILE_TOOLS,
   type HarnessBindingRef,
   isWorkAgent,
+  legacyRoutedChoice,
   type ModelProfileSnapshot,
   type PatternSlot,
   type PermissionMode,
-  type ReasoningLevel,
   type RunInput,
   type RunReference,
   type StartFrom,
@@ -37,6 +36,8 @@ import {
 } from './advisor/tools.ts';
 import { canonicalJson } from './canonical-json.ts';
 import type { StartRunResult } from './coordinator.ts';
+import { sha256Hex } from './definition-hash.ts';
+import { piModelProfiles } from './model-profiles.ts';
 import type { CorralRecord } from './repository/index.ts';
 import { rolePrompt } from './role-prompt.ts';
 import { basePatternFromGoal, draftFromPlan, type TeamWording } from './team-draft.ts';
@@ -131,8 +132,6 @@ export interface AutoDefinitionInput {
    * prompt; `fileTools` alone stays the historical working-copy switch.
    */
   workspace?: SessionFiles;
-  /** With `route` reasoning: the level the start model picked; medium when absent. */
-  routeLevel?: AutoRouteLevel;
 }
 
 /** Auto and conversation use the same shapes, but keep each duty in a single role prompt. */
@@ -166,12 +165,7 @@ export function autoDefinition(input: AutoDefinitionInput): CorralDefinition {
     finalApproval: false,
   };
   const definition = singlePromptAutoDraft(plan, input.id);
-  // Roles always get a reasoning policy: `route` becomes the level picked for this request.
-  const asked = input.choice.reasoning;
-  const reasoning =
-    asked?.mode === 'route'
-      ? { mode: 'fixed' as const, level: input.routeLevel ?? ('medium' as const) }
-      : asked;
+  const reasoning = input.choice.reasoning;
   const mode = input.workspace?.mode ?? (input.fileTools ? 'copy' : 'none');
   const reads = mode === 'copy' || mode === 'direct';
   const roles = definition.roles.map((role) => {
@@ -566,29 +560,16 @@ export function corralRoster(corral: CorralDefinition): ConversationRoster {
 export const AUTO_ROUTE_MAX_RESPONSE_BYTES = 4096;
 export const AUTO_ROUTE_TIMEOUT_MS = 30_000;
 
-/** The choice request's instructions; with levels, the model also picks the reasoning. */
-export function autoRouterPrompt(levels?: readonly AutoRouteLevel[]): string {
-  const shape = levels
-    ? '{"template": "<id>", "reasoning": "<level>", "reason": "<one short sentence>"}'
-    : '{"template": "<id>", "reason": "<one short sentence>"}';
-  return [
-    `You choose how a request to a team of AI agents is handled. Answer with one JSON object and nothing else: ${shape}.`,
-    'Templates:',
-    '- single: one agent answers or does the work directly. Questions, explanations, small edits and short tasks.',
-    '- write_review: a planner outlines, a writer drafts, a reviewer checks and asks for revisions. Documents or changes that need a careful check.',
-    '- research_write_review: a researcher collects facts and sources, then a writer drafts and a reviewer checks. Comparisons, investigations and anything that needs sources.',
-    'Prefer single unless the request clearly needs a review or research.',
-    ...(levels
-      ? [
-          `Reasoning is how hard every agent thinks, one of: ${levels.join(', ')}. Use low for simple questions and quick edits, medium for ordinary work, high only for hard analysis, design or tricky code.`,
-        ]
-      : []),
-    "Write the reason in the request's language as a short phrase a person can scan at a glance.",
-    `Return compact JSON, at most ${AUTO_ROUTE_MAX_RESPONSE_BYTES} UTF-8 bytes.`,
-  ].join('\n');
-}
-
-export const AUTO_ROUTER_PROMPT = autoRouterPrompt();
+export const AUTO_ROUTER_PROMPT = [
+  'You choose how a request to a team of AI agents is handled. Answer with one JSON object and nothing else: {"template": "<id>", "reason": "<one short sentence>"}.',
+  'Templates:',
+  '- single: one agent answers or does the work directly. Questions, explanations, small edits and short tasks.',
+  '- write_review: a planner outlines, a writer drafts, a reviewer checks and asks for revisions. Documents or changes that need a careful check.',
+  '- research_write_review: a researcher collects facts and sources, then a writer drafts and a reviewer checks. Comparisons, investigations and anything that needs sources.',
+  'Prefer single unless the request clearly needs a review or research.',
+  "Write the reason in the request's language as a short phrase a person can scan at a glance.",
+  `Return compact JSON, at most ${AUTO_ROUTE_MAX_RESPONSE_BYTES} UTF-8 bytes.`,
+].join('\n');
 
 const RouteAnswerText = z.strictObject({
   template: AutoTemplate,
@@ -596,14 +577,7 @@ const RouteAnswerText = z.strictObject({
   reasoning: z.unknown().optional(),
 });
 
-/**
- * The start model's answer: one JSON object naming an allowed template, or null. With
- * `levels`, `reasoning` is the picked level when it is one of them, otherwise null.
- */
-export function parseAutoRoute(
-  text: string,
-  levels?: readonly AutoRouteLevel[],
-): { template: AutoTemplate; reason: string; reasoning?: AutoRouteLevel | null } | null {
+export function parseAutoRoute(text: string): { template: AutoTemplate; reason: string } | null {
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
@@ -615,10 +589,8 @@ export function parseAutoRoute(
   }
   const parsed = RouteAnswerText.safeParse(value);
   if (!parsed.success) return null;
-  const { template, reason, reasoning } = parsed.data;
-  if (!levels) return { template, reason };
-  const level = levels.find((l) => l === reasoning) ?? null;
-  return { template, reason, reasoning: level };
+  const { template, reason } = parsed.data;
+  return { template, reason };
 }
 
 /** The choice without a model (the demo, simulated runs): the local suggestion. */
@@ -656,6 +628,16 @@ export interface AutoStart {
   references?: RunReference[];
 }
 
+export function matchesAutoRequestHash(
+  stored: string | undefined,
+  hash: string,
+  request?: AutoStart,
+): boolean {
+  if (stored === hash) return true;
+  const choice = request && legacyRoutedChoice(request.choice);
+  return !!stored && !!choice && stored === sha256Hex(canonicalJson({ ...request, choice }));
+}
+
 export type AutoStartResult = StartRunResult & { autoRoute: AutoRoute | null };
 
 /** The part of an AbortSignal the starter reads; core has no DOM or Node types. */
@@ -669,6 +651,7 @@ const cancelled = () => new Error('the auto request was cancelled before a run s
 export interface AutoStartContext<S extends AutoSignal = AutoSignal> {
   fileTools: boolean;
   signal?: S;
+  preparedModels?: Record<string, ModelProfileSnapshot>;
   /**
    * the stored session's completion criteria, read when the request was admitted. They stand in
    * for the team's or auto default; criteria the request carries itself (a meeting handoff's
@@ -726,11 +709,6 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
   ): HarnessBindingRef | null | undefined | Promise<HarnessBindingRef | null | undefined>;
   /** A refusal before any choice is asked for (busy, model not connected); null to go on. */
   precheck?(request: AutoStart): StartRunResult | null;
-  /** The reasoning levels the model supports; null or absent when unknown (simulated). */
-  levels?(
-    choice: AutoModelChoice,
-    mode: 'mock' | 'live',
-  ): readonly ReasoningLevel[] | null | undefined;
   /**
    * The start model. Null (or no function) means the local rule chooses and no model is
    * called, as for simulated runs.
@@ -743,8 +721,6 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
     choice: AutoModelChoice;
     mode: 'mock' | 'live';
     signal: S | undefined;
-    /** With `route` reasoning: the levels the model may pick from. */
-    levels?: readonly AutoRouteLevel[];
   }): Promise<RouteAnswer> | null;
 }
 
@@ -774,14 +750,6 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
     signal: S | undefined,
     models?: Record<string, ModelProfileSnapshot>,
   ) => {
-    // `route`: the model picks one of low, medium and high that this model supports.
-    const routing = request.choice.reasoning?.mode === 'route';
-    const supported = routing ? deps.levels?.(request.choice, request.mode) : null;
-    const levels = routing
-      ? AUTO_ROUTE_LEVELS.filter((level) => !supported || supported.includes(level))
-      : undefined;
-    const medium = (source: 'local' | 'fallback') =>
-      routing ? { reasoningChoice: { level: 'medium' as const, source } } : {};
     const asked = deps.route?.({
       commandId: request.commandId,
       ...(request.sessionId ? { sessionId: request.sessionId } : {}),
@@ -790,35 +758,24 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       choice: request.choice,
       mode: request.mode,
       signal,
-      ...(levels ? { levels } : {}),
     });
     if (!asked)
       return {
         ...localAutoRoute(request.brief),
         source: 'local' as const,
         usage: null,
-        ...medium('local'),
       };
     const answer = await asked;
     if (signal?.aborted) throw cancelled();
     const usage = answer.usage ?? null;
-    const picked = answer.ok ? parseAutoRoute(answer.text, levels) : null;
-    if (picked) {
-      const { reasoning: level, ...rest } = picked;
-      return {
-        ...rest,
-        source: 'model' as const,
-        usage,
-        ...(level ? { reasoningChoice: { level, source: 'model' as const } } : medium('fallback')),
-      };
-    }
+    const picked = answer.ok ? parseAutoRoute(answer.text) : null;
+    if (picked) return { ...picked, source: 'model' as const, usage };
     return {
       template: 'single' as const,
       reason: '',
       source: 'fallback' as const,
       fallback: answer.ok ? ('invalid_answer' as const) : answer.reason,
       usage,
-      ...medium('fallback'),
     };
   };
 
@@ -877,7 +834,9 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
     }
     const refused = deps.precheck?.(request);
     if (refused) return { ...refused, autoRoute: null };
-    const prepared = deps.prepareModels?.(request);
+    const prepared = context.preparedModels
+      ? { ok: true as const, models: context.preparedModels }
+      : deps.prepareModels?.(request);
     if (prepared && !prepared.ok)
       return {
         runId: null,
@@ -940,7 +899,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
         : conversation;
       if (sourceTeam) definition.sourceTeam = sourceTeam;
       // A saved team's roles may use other models; each must be prepared before the start.
-      const profiles = [...new Set(definition.roles.map((role) => role.modelProfile))];
+      const profiles = piModelProfiles(definition);
       let teamModels = models;
       if (models && profiles.some((profile) => !models[profile])) {
         const again = deps.prepareModels?.(request, profiles);
@@ -1015,7 +974,6 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       ...(request.harness ? { harness: request.harness } : {}),
       fileTools: context.fileTools,
       ...(request.harness ? { commandTools: true } : {}),
-      ...(autoRoute.reasoningChoice ? { routeLevel: autoRoute.reasoningChoice.level } : {}),
     });
     const definition = outrider ? withRouteAdvisor(template, outrider) : template;
     const result = await deps.startRun(
@@ -1038,12 +996,14 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
   };
 
   return {
-    start(request: AutoStart, context: AutoStartContext<S>): Promise<AutoStartResult> {
-      const requestHash = bytesToHex(sha256(utf8ToBytes(canonicalJson(request))));
+    start(input: AutoStart, context: AutoStartContext<S>): Promise<AutoStartResult> {
+      const request = { ...input, choice: currentAutoModelChoice(input.choice) };
+      const requestHash = sha256Hex(canonicalJson(request));
       const previous = deps.previousStart?.(request.commandId, requestHash, request);
       if (previous)
         return Promise.resolve(
-          previous.autoRoute?.requestHash && previous.autoRoute.requestHash !== requestHash
+          previous.autoRoute?.requestHash &&
+            !matchesAutoRequestHash(previous.autoRoute.requestHash, requestHash, request)
             ? conflict(request, previous.runId ?? 'none')
             : previous,
         );

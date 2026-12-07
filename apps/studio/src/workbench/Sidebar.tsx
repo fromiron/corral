@@ -131,20 +131,42 @@ export function useCorralSidebar() {
     void version;
     let seen: NotificationTarget[] | null = null;
     let runKey: string | null = null;
+    let attentionKey: string | null = null;
+    let triageKey: string | null = null;
     const watcher = watchRunList(transport, async (result, currentRead, force) => {
       try {
         if ('error' in result) throw result.error;
         const latestRuns = result.runs;
-        const [items, terminalItems] = await Promise.all([
+        const [items, terminalItems, triage] = await Promise.all([
           workspaces?.inbox(current).catch(() => null) ?? Promise.resolve(null),
           terminals?.attention().catch(() => null) ?? Promise.resolve([]),
+          workspaces?.sessionTriage?.().catch(() => null) ?? Promise.resolve(null),
         ]);
         const nextRunKey = latestRuns
           .map((run) => `${run.runId}:${run.status}`)
           .sort()
           .join(',');
-        // Full session entries are needed only after a run changes or an explicit wake-up.
-        if (force || nextRunKey !== runKey) {
+        const nextAttentionKey = items
+          ? JSON.stringify(
+              items.map((item) => [
+                item.sessionId,
+                item.kind,
+                item.runId,
+                item.terminalId,
+                item.executionId,
+                item.kind === 'pull_request' ? item.detail : null,
+              ]),
+            )
+          : attentionKey;
+        const nextTriageKey = triage
+          ? JSON.stringify(triage.map(({ sessionId, revision }) => [sessionId, revision]))
+          : triageKey;
+        if (
+          force ||
+          nextRunKey !== runKey ||
+          nextAttentionKey !== attentionKey ||
+          nextTriageKey !== triageKey
+        ) {
           const [ps, teams] = await Promise.all([repository.listProjects(), repository.list()]);
           const activeProjects = ps.filter((project) => !project.archivedAt);
           const lists = await Promise.all(
@@ -156,6 +178,8 @@ export function useCorralSidebar() {
           setCorrals(teams);
           setSessions(latestSessions);
           runKey = nextRunKey;
+          attentionKey = nextAttentionKey;
+          triageKey = nextTriageKey;
         }
         if (!currentRead()) return;
         if (terminalItems) setTerminalAttention(terminalItems);
@@ -309,6 +333,7 @@ export const Sidebar = memo(function Sidebar({
     )[] = [];
     const groups = new Map<string, WorkSession[]>();
     for (const session of model.sessions) {
+      if (session.triage?.settled) continue;
       const group = groups.get(session.projectId) ?? [];
       group.push(session);
       groups.set(session.projectId, group);

@@ -37,9 +37,9 @@ function profilesNamed(label: string): ProfileInfo[] {
 
 const target: SendTarget = {
   badge: null,
-  row: 'idle',
-  keys: { send: 'new', interrupt: 'new', queue: 'new' },
-  meaning: 'Send',
+  row: 'noTarget',
+  keys: { send: 'queue', interrupt: 'queue', queue: 'queue' },
+  meaning: 'Next request',
   menu: null,
   sendDisabled: true,
   send: () => {},

@@ -214,6 +214,85 @@
 .chat-turn {
   margin-bottom: 16px;
 }
+/* The meeting: the conversation with the core decisions beside it, or the whiteboard. The core
+   decisions take a rail right of the conversation when the stage can hold both; narrower, or
+   with the rail folded, the decision line over the conversation stands in for it. */
+[data-meeting-stage] {
+  container: meeting / inline-size;
+}
+.meeting-rail,
+.meeting-rail-expand {
+  display: none;
+}
+@container meeting (min-width: 62rem) {
+  [data-meeting-stage][data-rail="open"] .meeting-rail {
+    display: flex;
+  }
+  [data-meeting-stage][data-rail="open"] .meeting-strip {
+    display: none;
+  }
+  .meeting-rail-expand {
+    display: inline-flex;
+  }
+}
+/* A blind round's answers stand as one deck. Side by side it may be wider than the conversation
+   column, centred on it; under the widths below, or stacked by choice, it stays in the column. */
+.blind-deck {
+  --deck-width: 100%;
+  width: var(--deck-width);
+  margin-inline: calc((100% - var(--deck-width)) / 2);
+}
+.blind-deck-answers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.blind-deck-answers > * + * {
+  border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+}
+.blind-deck-layout {
+  display: none;
+}
+@container chat-view (min-width: 40rem) {
+  .blind-deck[data-columns="2"] .blind-deck-layout {
+    display: flex;
+  }
+  .blind-deck[data-columns="2"][data-layout="columns"] {
+    --deck-width: max(100%, min(100cqw - 3rem, 64rem));
+  }
+  .blind-deck[data-columns="2"][data-layout="columns"] .blind-deck-answers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .blind-deck[data-columns="2"][data-layout="columns"] .blind-deck-answers > * {
+    border-top: 0;
+  }
+  .blind-deck[data-columns="2"][data-layout="columns"] .blind-deck-answers > :nth-child(2n) {
+    border-left: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  }
+  .blind-deck[data-columns="2"][data-layout="columns"] .blind-deck-answers > :nth-child(n + 3) {
+    border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  }
+}
+@container chat-view (min-width: 56rem) {
+  .blind-deck[data-columns="3"] .blind-deck-layout {
+    display: flex;
+  }
+  .blind-deck[data-columns="3"][data-layout="columns"] {
+    --deck-width: max(100%, min(100cqw - 3rem, 78rem));
+  }
+  .blind-deck[data-columns="3"][data-layout="columns"] .blind-deck-answers {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .blind-deck[data-columns="3"][data-layout="columns"] .blind-deck-answers > * {
+    border-top: 0;
+    border-left: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  }
+  .blind-deck[data-columns="3"][data-layout="columns"] .blind-deck-answers > :nth-child(3n + 1) {
+    border-left: 0;
+  }
+  .blind-deck[data-columns="3"][data-layout="columns"] .blind-deck-answers > :nth-child(n + 4) {
+    border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  }
+}
 @media (max-width: 1023px) {
   .app-shell[data-sidebar-open="true"] .app-sidebar-trigger {
     display: inline-flex;

@@ -20,6 +20,7 @@ import {
   useNow,
   usePresenceWord,
 } from '@corral/react/components';
+import { Monitor } from '@corral/react/icons';
 import { useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { RunTaskTimeline } from './RunTaskTimeline.tsx';
@@ -47,6 +48,7 @@ interface TimeChartProps {
   definition: CorralDefinition;
   selected: string | undefined;
   onSelect: (executionId: string) => void;
+  replayAt?: number;
 }
 
 /** The run's observed time, by agent (swimlanes of executions) or by task (actual intervals). */
@@ -84,17 +86,26 @@ export function RunTimeChart(props: TimeChartProps) {
  * observed delegations linked. While the run is live the open spans grow to the present; once it
  * ended the window stops at the last record.
  */
-function AgentTimeline({ events, projection, definition, selected, onSelect }: TimeChartProps) {
+function AgentTimeline({
+  events,
+  projection,
+  definition,
+  selected,
+  onSelect,
+  replayAt,
+}: TimeChartProps) {
   const t = useTranslations('RunMonitor');
   const lanesText = useTranslations('RunMonitor.lanes');
   const status = usePresenceWord();
   const nameOf = useAgentName(definition);
   const format = useFormatter();
   const live = projection ? !TERMINAL_RUN_STATUSES.has(projection.status) : false;
+  const previewControls = projection?.previewControlIntervals;
+  const activePreview = live && previewControls?.some((interval) => !interval.endedAt);
   // Waiting for the person or paused, the run records nothing new: its axis stops at the last
   // record instead of stretching with the clock and squeezing what was recorded.
   const held = projection?.status === 'awaiting_user' || projection?.status === 'paused';
-  const clock = useNow(1000, live && !held);
+  const clock = useNow(1000, replayAt === undefined && live && (!held || activePreview === true));
   const rows = useMemo(() => executionIntervals(events), [events]);
   const tools = useMemo(() => executionToolEntries(events), [events]);
   const { created, authors } = useMemo(() => {
@@ -132,8 +143,15 @@ function AgentTimeline({ events, projection, definition, selected, onSelect }: T
   );
   const board = useMemo(() => {
     if (!rows.length) return null;
-    const start = Math.min(...rows.map((row) => Date.parse(row.startedAt)));
-    const end = Math.max(...rows.map((row) => Date.parse(row.endedAt)));
+    const start = Math.min(
+      ...rows.map((row) => Date.parse(row.startedAt)),
+      ...(previewControls ?? []).map((interval) => Date.parse(interval.startedAt)),
+    );
+    const latest = Date.parse(events.at(-1)?.recordedAt ?? '');
+    const end = Math.max(
+      ...rows.map((row) => Date.parse(row.endedAt)),
+      ...(previewControls?.length && Number.isFinite(latest) ? [latest] : []),
+    );
     const order = [
       ...definition.nodes.map((node) => node.id),
       ...rows.map((row) => row.nodeId),
@@ -184,6 +202,33 @@ function AgentTimeline({ events, projection, definition, selected, onSelect }: T
       };
     });
     const known = new Set(rows.map((row) => row.executionId));
+    if (previewControls?.length) {
+      const label = t('humanPreviewControl');
+      agents.push({
+        id: 'preview-control-observations',
+        name: label,
+        logo: Monitor,
+        observation: true,
+        tasks: previewControls.map((interval) => ({
+          id: `preview-${interval.leaseId}-${interval.takenEpoch}`,
+          label,
+          status: interval.endedAt || !live ? 'done' : 'running',
+          startedAt: Date.parse(interval.startedAt),
+          ...(interval.endedAt || !live || replayAt !== undefined
+            ? { endedAt: interval.endedAt ? Date.parse(interval.endedAt) : (replayAt ?? end) }
+            : {}),
+          observation: {
+            detail: t(
+              interval.snapshotRef
+                ? 'previewSnapshotReady'
+                : interval.endedAt || !live
+                  ? 'previewSnapshotUnavailable'
+                  : 'previewControlActive',
+            ),
+          },
+        })),
+      });
+    }
     const byId = new Map(rows.map((row) => [row.executionId, row]));
     const handoffs: LaneHandoff[] = rows.flatMap((row) => {
       const parent = projection?.executions[row.executionId]?.parentExecutionId;
@@ -215,7 +260,21 @@ function AgentTimeline({ events, projection, definition, selected, onSelect }: T
       });
     }
     return { start, end, agents, handoffs };
-  }, [rows, tools, created, authors, events, projection, definition, live, t, status, nameOf]);
+  }, [
+    rows,
+    tools,
+    created,
+    authors,
+    events,
+    projection,
+    previewControls,
+    definition,
+    live,
+    replayAt,
+    t,
+    status,
+    nameOf,
+  ]);
 
   if (!board) return <p className="p-3 text-body text-muted-foreground">{t('noIntervals')}</p>;
   const calls = rows.find((row) => row.executionId === selected)?.calls ?? [];
@@ -229,11 +288,14 @@ function AgentTimeline({ events, projection, definition, selected, onSelect }: T
   const milliseconds = (value: number) =>
     t('milliseconds', { value: format.number(value, { maximumFractionDigits: 0 }) });
   const lastRecord = Date.parse(events.at(-1)?.recordedAt ?? '');
-  const now = !live
-    ? board.end
-    : held
-      ? Math.max(board.end, Number.isFinite(lastRecord) ? lastRecord : board.end)
-      : Math.max(clock, board.end);
+  const now =
+    replayAt ??
+    (!live
+      ? board.end
+      : held && !activePreview
+        ? Math.max(board.end, Number.isFinite(lastRecord) ? lastRecord : board.end)
+        : Math.max(clock, board.end));
+  const endAt = replayAt ?? (live ? undefined : board.end);
   return (
     <section aria-label={t('time')} className="flex h-full flex-col gap-3 overflow-auto p-3">
       <AgentLanes
@@ -241,7 +303,7 @@ function AgentTimeline({ events, projection, definition, selected, onSelect }: T
         handoffs={board.handoffs}
         startAt={board.start}
         now={now}
-        {...(live ? {} : { endAt: board.end })}
+        {...(endAt === undefined ? {} : { endAt })}
         // The tab names the lanes and the run header carries the state and the elapsed time.
         className="[&>header]:hidden"
         selectedTaskId={selected ?? null}

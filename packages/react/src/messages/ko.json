@@ -1,4 +1,66 @@
 {
+  "CliImport": {
+    "title": "CLI 대화 가져오기",
+    "description": "이 프로젝트 폴더에 기록된 Claude Code와 Codex 대화를 찾습니다.",
+    "linkProject": "CLI 대화를 찾으려면 프로젝트 폴더를 연결하세요.",
+    "scan": "CLI 대화 검색",
+    "scanning": "CLI 대화를 검색하고 있습니다.",
+    "scanFailed": "CLI 대화를 검색하지 못했습니다. 다시 시도하세요.",
+    "import": "가져오기",
+    "importNamed": "{name} 가져오기",
+    "importing": "대화를 가져오고 있습니다.",
+    "importFailed": "이 대화를 가져오지 못했습니다. 다시 검색하세요.",
+    "found": "대화 {count, number}개를 찾았습니다.",
+    "empty": "이 프로젝트에서 대화를 찾지 못했습니다.",
+    "limited": "검색 한도에 도달해 일부 결과만 표시합니다.",
+    "history": "가져온 대화",
+    "provenance": "가져옴 · Corral 미관측",
+    "unobserved": "Corral 미관측",
+    "source": { "claude_code": "Claude Code", "codex": "Codex" },
+    "importedAt": "{time}에 가져옴",
+    "truncated": "이전 메시지 {count, number}개를 생략했습니다.",
+    "showMessages": "메시지 {count, number}개 읽기",
+    "reading": "가져온 메시지를 읽고 있습니다.",
+    "readFailed": "가져온 대화를 읽지 못했습니다.",
+    "retry": "다시 시도",
+    "role": { "user": "사용자", "assistant": "어시스턴트" }
+  },
+  "ProviderHandoff": {
+    "title": "공급자 인계",
+    "route": "{source} → {target}",
+    "builtAt": "{time}에 준비함",
+    "turnCounts": "대화 차례 {included, number}개 포함 · {omitted, number}개 생략",
+    "messageCounts": "메시지 {included, number}개 포함 · {omitted, number}개 생략",
+    "openRun": "원본 실행 열기",
+    "openImport": "가져온 대화 열기",
+    "range": "생략 범위 {first, number}–{last, number}",
+    "retainedRange": "가져온 메시지 {first, number}–{last, number}번을 인계에서 생략했습니다.",
+    "preview": "인계 본문 읽기",
+    "empty": "인계에 포함된 대화가 없습니다.",
+    "loading": "인계 본문을 읽고 있습니다.",
+    "failed": "인계 본문을 읽지 못했습니다.",
+    "retry": "다시 시도"
+  },
+  "ProviderQuota": {
+    "check": "남은 한도 확인",
+    "checking": "한도를 확인하고 있습니다.",
+    "observedAt": "{time}에 관측함",
+    "checkedAt": "{time}에 확인함",
+    "source": { "response_headers": "모델 응답 헤더", "provider_endpoint": "공급자 조회" },
+    "unsupported": "아직 한도 헤더가 관측되지 않았습니다. 요청을 보낸 뒤 다시 확인하세요.",
+    "notReported": "남은 한도가 보고되지 않았습니다.",
+    "failed": "한도 확인 실패",
+    "failedNext": "연결 상태를 확인한 뒤 다시 시도하세요.",
+    "remaining": "{remaining, number} 남음",
+    "limit": "전체 한도 {limit, number}",
+    "resetAt": "{time}에 초기화",
+    "window": {
+      "requests": "요청",
+      "tokens": "토큰",
+      "inputTokens": "입력 토큰",
+      "outputTokens": "출력 토큰"
+    }
+  },
   "RunSetupSummary": {
     "heading": "적용 예정",
     "savedRevision": "저장된 버전 {revision, number}",
@@ -348,7 +410,12 @@
     "runBy": "실행 주체",
     "runByReviewOnly": "검토 역할만",
     "runByUnavailable": "사용 불가: {cause}",
-    "externalLimits": "이 역할은 {agent}이(가) 실행합니다. 역할의 모델·하네스·도구는 쓰지 않습니다."
+    "externalLimits": "이 역할은 외부 에이전트가 실행합니다.",
+    "agentModel": "에이전트 모델",
+    "agentReasoning": "에이전트 추론",
+    "agentDefault": "에이전트 기본값",
+    "agentValueUnavailable": "{value} (보고되지 않음)",
+    "runByExternalHint": "{access} · {area}"
   },
   "InteractiveCanvas": {
     "banner": "모델 생성 인터랙티브 미리보기 (실행 증빙 아님)",
@@ -1520,6 +1587,9 @@
     "cancelRequested": "취소 요청",
     "cancelConfirmed": "취소 확정",
     "observationLate": "늦게 온 {what}을(를) 무시함",
+    "previewControlTaken": "사람이 미리보기 제어권을 가져옴",
+    "previewControlReturned": "미리보기 제어권을 에이전트에 돌려줌",
+    "previewControlEnded": "미리보기가 닫히며 사람의 제어가 끝남",
     "outputFinalized": "최종 출력 준비됨",
     "adviceAdmitted": "<isolate>{advisor}</isolate>의 조언({severity, select, nit {참고} concern {우려} blocker {중단 권고} other {{severity}}}) → <isolate>{node}</isolate> · {delivery, select, next_request {다음 요청으로 전달} interrupt {끼어들어 전달} preserve {기록에만 보존} other {{delivery}}}",
     "adviceSuppressed": "<isolate>{advisor}</isolate>의 조언을 버림({severity, select, nit {참고} concern {우려} blocker {중단 권고} other {{severity}}}): {reason, select, noise {빈말} duplicate {이미 낸 조언} over_budget {한 검토의 조언 수 초과} target_terminal {대상이 이미 끝남} other {{reason}}}",
@@ -2068,6 +2138,21 @@
     }
   },
   "Compare": {
+    "launch": "두 모델 비교",
+    "launchDescription": "같은 초안을 별도 서브세션의 두 모델에 보냅니다.",
+    "firstModel": "첫 번째 모델",
+    "secondModel": "두 번째 모델",
+    "launchStart": "두 실행 시작",
+    "launchStarting": "실행을 시작하고 있습니다",
+    "launchStarted": "{model} 실행을 시작했습니다.",
+    "launchEntryError": "{model} 실행을 시작했습니다. 세션 기록을 저장하지 못했습니다.",
+    "launchRetryEntries": "기록 저장 재시도",
+    "launchRecoveryUnavailable": "비교 요청 ID를 저장하지 못했습니다. 브라우저 저장 공간을 확인한 뒤 다시 시도하세요.",
+    "launchRefused": "{model} 실행을 시작할 수 없습니다. {message}",
+    "launchTextOnly": "글을 비교하려면 초안의 첨부와 참조를 제거하세요.",
+    "launchPromptLimit": "20,000자 이하의 초안을 사용하세요.",
+    "launchUnconfirmed": "시작을 확인할 수 없습니다. 다시 눌러 같은 요청을 확인하세요.",
+    "launchOpen": "비교 열기",
     "heading": "실행 비교",
     "figures": "실행 수치",
     "seconds": "{value, number}초",
@@ -2428,7 +2513,8 @@
       "ready": "실행 전",
       "completed": "완료",
       "cancelled": "취소됨",
-      "empty": "빈 대화"
+      "empty": "빈 대화",
+      "settled": "정리됨"
     },
     "restoreNamed": "대화 되살리기: {title}",
     "listSessionUnavailable": "이 대화를 더 이상 찾을 수 없습니다.",
@@ -2772,6 +2858,15 @@
       "expandUp": "위쪽 줄 펼치기",
       "expandDown": "아래쪽 줄 펼치기",
       "expandBoth": "변경 없는 줄 펼치기"
+    },
+    "search": {
+      "title": "바뀐 파일 내용 검색",
+      "placeholder": "바뀐 내용 검색",
+      "searching": "검색 중…",
+      "failed": "검색하지 못했습니다: {message}",
+      "summary": "일치 {matches}개 · 파일 {searched}/{total}",
+      "truncated": "결과가 잘렸습니다",
+      "open": "{path}의 {side} {line}번째 줄 열기"
     }
   },
   "Workbench": {
@@ -2816,6 +2911,17 @@
     "runCount": "실행 {count}개",
     "ready": "시작할 준비가 되었습니다",
     "sessionActions": "{title} 메뉴",
+    "openInEditor": {
+      "open": "{editor}에서 열기",
+      "choose": "로컬 에디터 선택",
+      "reveal": "파일 관리자에서 열기",
+      "untrusted_project": "이 프로젝트를 신뢰한 뒤 다시 시도하세요.",
+      "worktree_missing": "워크트리를 열 수 없습니다. 워크트리 설정을 확인하세요.",
+      "generation_mismatch": "워크트리가 바뀌었습니다. 대화를 새로고침하세요.",
+      "editor_unavailable": "이 에디터를 사용할 수 없습니다. 다른 에디터를 선택하세요.",
+      "preference_save_failed": "기본 에디터를 저장하지 못했습니다. 다시 시도하세요.",
+      "launch_failed": "Corral이 워크트리를 열지 못했습니다. 다시 시도하세요."
+    },
     "rename": "대화 이름 바꾸기",
     "sessionTitle": "대화 이름",
     "save": "저장",
@@ -2953,7 +3059,6 @@
       "reasoning": "추론",
       "effort": "노력 수준",
       "policyDefault": "기본",
-      "policyRoute": "요청별",
       "demo": "시뮬레이션",
       "demoEmpty": "데모에서는 실제 모델을 호출하지 않습니다.",
       "search": "모델 찾기",
@@ -2977,7 +3082,9 @@
       "folder": "폴더",
       "result": "결과",
       "run": "실행",
-      "role": "역할"
+      "role": "역할",
+      "thread": "대화",
+      "pull_request": "풀 리퀘스트"
     },
     "fromRun": "run-{number}의 결과",
     "placeholder": "메시지를 입력하세요… / 명령, @ 참조",
@@ -3159,6 +3266,44 @@
       "unknown": "{model}: 컨텍스트 창을 알 수 없습니다",
       "noModel": "먼저 모델을 고르세요.",
       "invalid": "200000, 200k, 1m처럼 적거나, 지우려면 off를 적으세요."
+    },
+    "paste": {
+      "inlineAction": "다음 글을 입력란에 직접 붙여넣기",
+      "inline": "다음에 붙여 넣는 글은 입력란에 들어갑니다.",
+      "tooLarge": "붙여 넣으려는 글이 텍스트 첨부 한도인 64 KiB를 넘습니다.",
+      "full": "텍스트 첨부가 5개 있습니다. 첨부를 지우거나 입력란에 직접 붙여 넣으세요.",
+      "busy": "첨부 또는 전송이 끝난 뒤 다시 붙여 넣으세요.",
+      "invalid": "붙여 넣으려는 글에 텍스트 파일로 저장할 수 없는 문자가 있습니다."
+    },
+    "pullRequestPin": "풀 리퀘스트 #{number}",
+    "pinDetail": {
+      "thread": "고정한 스냅샷",
+      "pull_request": "GitHub에서 한 번 읽음"
+    },
+    "pin": {
+      "full": "텍스트 첨부가 5개 있습니다. 첨부를 지운 뒤 고정하세요.",
+      "denied": "고정할 수 없습니다. 이 프로젝트의 다른 대화나, gh로 로그인한 GitHub 저장소의 PR만 고정합니다.",
+      "missing": "대화나 PR을 찾지 못했습니다.",
+      "failed": "고정하지 못했습니다. 다시 시도하세요."
+    },
+    "stash": {
+      "open": "보관한 글 {count}개",
+      "title": "보관함",
+      "save": "지금 글 보관",
+      "restore": "꺼내기",
+      "restoreOne": "“{text}” 꺼내기",
+      "delete": "삭제",
+      "deleteOne": "“{text}” 삭제",
+      "command": "글 보관",
+      "empty": "보관할 글이 없습니다.",
+      "full": "보관함에 글이 20개 있습니다. 하나를 꺼내거나 지운 뒤 보관하세요.",
+      "tooLarge": "보관할 글이 32 KiB를 넘습니다.",
+      "unavailable": "이 브라우저에 보관함을 저장하지 못했습니다.",
+      "keptAttachments": "글을 보관했습니다. 첨부와 이미지는 입력창에 남아 있습니다."
+    },
+    "aside": {
+      "command": "곁질문",
+      "unavailable": "곁질문은 서버에 연결했을 때 쓸 수 있습니다."
     }
   },
   "Commands": {
@@ -3305,6 +3450,13 @@
     "confirmYes": "확인",
     "confirmNo": "거절",
     "sendAnswer": "답변 전송",
+    "answerCheckReceipt": "답변 접수 확인",
+    "answerAttachFiles": "파일 첨부",
+    "answerAttachmentReading": "파일을 읽고 있습니다",
+    "answerAttachmentLimit": "답변 전체에 이미지 3개와 텍스트 파일 5개까지 첨부하세요.",
+    "answerAttachmentFailed": "파일을 읽을 수 없습니다. 한도 안의 PNG, JPEG, WebP, GIF 또는 64 KiB 이하 UTF-8 텍스트 파일을 선택하세요.",
+    "answerImageUnsupported": "이 모델은 이미지를 받을 수 없습니다. 텍스트 파일을 첨부하세요.",
+    "answerRemoveAttachment": "{name} 제거",
     "questionStep": "질문 {current}/{total}",
     "previousQuestion": "이전",
     "nextQuestion": "다음",
@@ -3540,7 +3692,7 @@
   "Reasoning": {
     "label": "추론 노력",
     "inherit": "저장된 역할 설정 사용",
-    "legacy": "기존 동작 유지 (설정 없음)",
+    "legacy": "미설정",
     "provider_default": "공급자 기본값",
     "unsupported": "미지원",
     "unsupportedHint": "현재 모델은 이 단계를 지원하지 않습니다. 다른 모델이나 추론 단계를 선택하세요.",
@@ -3952,7 +4104,8 @@
     "prepareExecution": "실행 준비",
     "closeResult": "결과 닫기",
     "personalDefaults": "개인 기본 하네스",
-    "switchSession": "대화 바꾸기"
+    "switchSession": "대화 바꾸기",
+    "openParent": "부모 대화 열기: {title}"
   },
   "WorkPlan": {
     "heading": "작업 계획",
@@ -4158,7 +4311,7 @@
     "unavailable": "실행을 복구할 수 없습니다.",
     "tree": "파일: {tree}",
     "noFiles": "워크트리 없음",
-    "continue": "새 실행에서 이어가기",
+    "continue": "체크포인트에서 새 실행 시작",
     "blockers": {
       "termination_unverified": "이전 워커의 종료를 확인하지 못했습니다.",
       "source_not_stopped": "원본 실행이 진행 중이거나 이미 성공했습니다.",
@@ -4176,7 +4329,12 @@
       "checkpoint_corrupt": "체크포인트 무결성을 확인하지 못했습니다.",
       "content_released": "실행이 끝나며 보관하던 본문을 해제해 이 체크포인트에서 이어갈 수 없습니다. 대신 새 요청을 보내세요.",
       "already_resumed": "이 실행은 이미 다른 실행에서 이어가고 있습니다."
-    }
+    },
+    "manualVerification": "수동 확인 필요",
+    "checkEffects": "실행 이벤트 확인",
+    "checkFiles": "파일 작업 확인",
+    "reconnect": "재접속",
+    "reconnectHint": "이 실행과의 연결이 끊겼습니다."
   },
   "Diagnostics": {
     "title": "진단",
@@ -4222,7 +4380,10 @@
     },
     "copy": "진단 정보 복사",
     "copied": "진단 정보를 복사했습니다",
-    "copyFailed": "진단 정보를 복사하지 못했습니다."
+    "copyFailed": "진단 정보를 복사하지 못했습니다.",
+    "startDraft": "조사 대화 초안 열기",
+    "investigationTitle": "진단 조사",
+    "draftFailed": "조사 대화 초안을 열지 못했습니다. 다시 시도하세요."
   },
   "Preferences": {
     "density": "인터페이스 밀도",
@@ -4532,7 +4693,15 @@
     "actionCompletedWithFailures": "실행은 완료됐지만 일부 도구 단계가 실패했습니다. 결과를 사용하기 전에 해당 단계를 확인하세요.",
     "actionOpenFailure": "실패한 단계 확인",
     "planMore": "{count}개 더",
-    "questionTitle": "{count, plural, =1 {질문: {title}} other {질문: {title} · 대기 #개}}"
+    "questionTitle": "{count, plural, =1 {질문: {title}} other {질문: {title} · 대기 #개}}",
+    "attached": {
+      "title": "첨부한 참조",
+      "plain": "텍스트 첨부",
+      "injected": "실림 · {time}",
+      "not_found": "제안함 · 찾지 못함",
+      "not_foundHint": "요청은 기록됐지만 이 첨부의 본문은 요청에 없었습니다.",
+      "unconfirmed": "제안함 · 기록 없음"
+    }
   },
   "ModelImport": {
     "source": "가져올 도구",
@@ -4596,7 +4765,15 @@
       "browser_launch": "Chrome 또는 Chromium이 샌드박스를 켠 상태에서 헤드리스 모드로 시작되는지 확인하세요.",
       "page_open": "로컬 루프백 주소에 접속할 수 있는지 확인한 뒤 브라우저 테스트 페이지를 다시 여세요.",
       "shutdown_check": "브라우저 종료를 확인할 수 없습니다. 실행 중인 미리보기 프로세스가 남아 있는지 확인한 뒤 다시 시도하세요."
-    }
+    },
+    "running": "실행 중 미리보기",
+    "ownerRun": "실행 #{number}",
+    "ownerRunId": "실행 {run}",
+    "ownerUser": "사용자가 시작했습니다",
+    "liveWorktree": "실행 중 워크트리",
+    "runSnapshot": "실행 스냅샷",
+    "readFailed": "실행 중 미리보기를 읽지 못했습니다.",
+    "retryList": "다시 시도"
   },
   "Packages": {
     "title": "패키지",
@@ -4935,6 +5112,13 @@
     "onlyWeb": "http나 https 주소만 열 수 있습니다",
     "openSystem": "시스템 브라우저에서 열기",
     "previewInside": "미리보기는 Corral 안에서만 열립니다",
+    "takeControl": "제어 가져오기",
+    "returnControl": "제어 돌려주기",
+    "takingControl": "에이전트 작업을 기다립니다",
+    "returningControl": "제어를 돌려주는 중입니다",
+    "agentControls": "에이전트가 제어 중",
+    "youControl": "직접 제어 중",
+    "controlError": "미리보기 제어권을 바꾸지 못했습니다. 다시 시도하세요.",
     "copyAddress": "주소 복사",
     "loading": "불러오는 중",
     "failedTab": "열지 못함",
@@ -5132,7 +5316,12 @@
       "files_changed": "현재 파일은 이후 변경됨",
       "config_changed": "검사 설정이 이후 바뀜",
       "unknown": "현재 워크트리와 대조하지 못함"
-    }
+    },
+    "threadSource": "대화",
+    "pullRequestSource": "풀 리퀘스트",
+    "threadTurns": "차례 {count}개",
+    "truncated": "잘림",
+    "pinned": "고정한 스냅샷"
   },
   "Git": {
     "title": "Git",
@@ -5272,7 +5461,13 @@
     "agentSummary": "에이전트 요약",
     "agentDetail": "관측이 아니라 에이전트가 쓴 내용입니다",
     "unobserved": "관측하지 못함",
-    "unobservedDetail": "이 차례는 {agent}이(가) 했습니다. Corral은 그 모델 요청, 비용, 호출별 허가를 보지 못했습니다."
+    "unobservedDetail": "이 차례는 {agent}이(가) 했습니다. Corral은 그 모델 요청, 비용, 호출별 허가를 보지 못했습니다.",
+    "unobservedArea": "외부 에이전트 미관측 영역",
+    "agentReported": "에이전트 보고 · {version} · {time}",
+    "agentReportedAt": "에이전트 보고 · {time}",
+    "agentReportedDetail": "에이전트가 알려 준 목록입니다. 아직 Corral 실행에서 확인하지 않았습니다.",
+    "runConfirmed": "Corral 실행에서 확인 · {time}",
+    "runConfirmedDetail": "Corral 실행이 요청했을 때 에이전트가 이 설정을 확인했습니다."
   },
   "ProofBrief": {
     "tab": "브리프",
@@ -5737,8 +5932,8 @@
     "message": "회의 메시지",
     "placeholder": "메시지를 입력하세요",
     "send": "보내기",
-    "summarise": "비서에게 플랜 정리 요청",
-    "summaryRequest": "지금까지 대화하며 도출한 결론을 바탕으로 회의록과 구현 플랜을 정리해 주세요. 아직 결정하지 않은 질문은 합의한 작업과 구분해 주세요.",
+    "summarise": "비서에게 정리 요청",
+    "summaryRequest": "지금까지의 대화를 회의록으로 정리하고 결론을 제안해 주세요. 개발 일이면 구현 플랜으로, 일상의 결정이면 결론과 이유로 정리해 주세요. 아직 정하지 않은 질문은 합의한 것과 구분해 주세요.",
     "queued": "대기 중인 메시지",
     "sendQueued": "지금 보내기",
     "empty": "안건을 꺼내 보세요",
@@ -5771,12 +5966,8 @@
     "evidencePreviewEmpty": "빈 결과",
     "evidencePreviewUnavailable": "미리보기를 읽지 못했습니다",
     "evidenceTooLarge": "64 KiB 초과 · 첨부할 수 없음",
-    "records": "회의록 · 결정 · 작업 인계",
     "answerNotKept": "이 답변의 본문은 보관되지 않았습니다.",
-    "viewMinutes": "회의록과 플랜 검토",
-    "expandRecords": "기록 넓게 보기",
-    "compactRecords": "기록 좁게 보기",
-    "closeRecords": "기록 닫기",
+    "viewMinutes": "화이트보드에서 검토",
     "recipients": {
       "auto": "자동",
       "label": "받는 사람: {name}"
@@ -5830,15 +6021,22 @@
       "failed": "실패 {count}개",
       "waitingTurns": "발언 대기 · {count}번",
       "moreTurns": "이어서 {count}번 더"
-    }
+    },
+    "minutesCard": "회의록과 플랜",
+    "views": {
+      "label": "회의 보기",
+      "chat": "대화",
+      "board": "화이트보드"
+    },
+    "chatBeside": "대화 함께 보기"
   },
   "MeetingsDecisions": {
-    "gate": "결정 관문",
-    "waiting": "비서가 결정 후보를 내면 여기에서 채택합니다",
+    "gate": "최종 결정",
+    "waiting": "비서에게 정리를 요청한 뒤 결정 후보를 검토하고 채택하세요.",
+    "startDiscussion": "대화에서 안건을 보내세요.",
     "version": "결정 v{number}",
     "proposed": "제안됨",
     "fullContent": "전체 내용",
-    "more": "외 {count}개",
     "criteriaLimit": "완료 기준이 자동 실행 한도(6개, 각 200자)를 넘습니다. 넘길 때 기준을 고르세요.",
     "unfiled": "보드에서 처분한 카드 {count}개가 이 버전에 없습니다",
     "openDissent": "남은 이견 {count}개",
@@ -5877,7 +6075,17 @@
       "failed": "응답 실패",
       "stopped": "중지됨",
       "interrupted": "중단됨"
-    }
+    },
+    "soFar": "지금까지 정한 것",
+    "askSecretary": "비서에게 정리 요청",
+    "decideAsIs": "이대로 결정",
+    "copyDecision": "결정 복사",
+    "copied": "복사됨",
+    "reasons": "이유",
+    "notChosen": "고르지 않은 것",
+    "excluded": "제외·기각한 대안",
+    "showCard": "결정 흐름에서 “{text}” 보기",
+    "chosen": "고른 것"
   },
   "MeetingsHandoff": {
     "reload": "작업 인계 다시 불러오기",
@@ -5922,10 +6130,8 @@
       "decide": "결정할 것",
       "verify": "확인할 것",
       "settled": "정리됨",
-      "record": "회의록"
+      "record": "회의록 원문"
     },
-    "lanesLabel": "보드 레인",
-    "laneEmpty": "비어 있습니다",
     "selectionActions": "선택한 카드",
     "selected": "{count}개 선택됨",
     "clearSelection": "선택 해제",
@@ -5964,21 +6170,65 @@
       "failed": "마지막 답을 정리하지 못했습니다. 다음 답과 함께 다시 읽습니다."
     },
     "pulse": {
-      "candidate": "결정 후보",
-      "decision": "결정 v{number}"
+      "candidate": "결정 후보"
     },
     "source": "{round}라운드 답변",
     "sourceBy": "{name} · {round}라운드 답변",
-    "blind": "블라인드",
     "blindRound": "블라인드 라운드",
     "blindHint": "서로의 답을 보지 않고 모두 답하며, 답은 한꺼번에 공개됩니다.",
     "blindLocked": "블라인드 라운드는 모든 참가자에게 갑니다",
     "blindProgress": "블라인드 라운드 · {total}명 중 {answered}명 답함",
     "blindStarted": "블라인드 라운드 시작",
     "blindRevealed": "블라인드 답변 공개",
-    "blindTo": "블라인드 라운드 · 모두에게",
+    "blindTo": "받는 사람: 모두",
     "readFiles": "파일 {count}개 읽음",
-    "reading": "{path} 읽는 중"
+    "reading": "{path} 읽는 중",
+    "pinFromAnswer": "먼저 이 답변에서 고정할 부분을 선택하세요.",
+    "deck": {
+      "sealed": "블라인드 · 모두 답하면 함께 공개",
+      "revealed": "블라인드 · 독립 답변 {count}개",
+      "sealedAnswer": "봉인됨",
+      "layout": "답변 배치",
+      "columns": "나란히",
+      "stack": "세로"
+    },
+    "decide": {
+      "later": "나중에",
+      "resume": "지금 고르기",
+      "answer": "직접 답하기",
+      "answerDraft": "“{question}”에 대해: ",
+      "pin": "핵심 결정으로 고정",
+      "unpin": "핵심 결정에서 해제",
+      "open": "화이트보드에서 보기",
+      "change": "변경",
+      "decided": "결정함",
+      "none": "고르지 않음",
+      "passed": "제외함",
+      "by": "{names}의 안"
+    },
+    "kinds": {
+      "agreement": "합의",
+      "dissent": "이견",
+      "unverified": "확인할 것"
+    },
+    "contests": "“{topic}” 재검토",
+    "anchors": {
+      "title": "핵심 결정",
+      "choosing": "고르는 중",
+      "review": "재검토",
+      "collapse": "핵심 결정 접기",
+      "expand": "핵심 결정 펼치기",
+      "all": "화이트보드에서 전체 연결 보기",
+      "more": "핵심 결정 {count}개 모두 보기",
+      "counts": "결정 {decided} · 미정 {open}"
+    },
+    "strip": {
+      "label": "지금까지의 결정",
+      "decided": "결정 {count}",
+      "open": "미정 {count}"
+    },
+    "trail": "결정 흐름",
+    "trailEmpty": "아직 적힌 것이 없습니다"
   },
   "ModelUsage": {
     "heading": "모델 요청 이력",
@@ -6081,6 +6331,13 @@
     "failedCount": "실패 {count}",
     "logToggle": "작업 기록 · {state}",
     "delegatedBy": "맡긴 쪽 {giver}",
+    "delegatedSession": "서브세션",
+    "delegatedSessionNamed": "별도 서브세션 {title} 열기",
+    "delegatedNeedsResponse": "응답 필요",
+    "delegatedNeedsResponseNamed": "응답 필요 · 서브세션 {title}",
+    "openDelegatedSession": "이 위임의 별도 서브세션 열기",
+    "openDelegatedFailed": "서브세션을 열 수 없습니다. 다시 시도하세요.",
+    "returnToDelegation": "부모 위임으로 돌아가기",
     "delegationsMore": "외 {count}개",
     "changes": "변경 {count}",
     "results": "결과 {count}",
@@ -6121,6 +6378,10 @@
     "iteration": "반복 {number}회",
     "attempt": "시도 {number}",
     "lastObserved": "마지막 관측까지",
+    "humanPreviewControl": "미리보기 제어",
+    "previewControlActive": "제어 중",
+    "previewSnapshotReady": "스냅샷 준비됨",
+    "previewSnapshotUnavailable": "인계 스냅샷 없음",
     "model": "모델 전송~종료",
     "tool": "도구 시작~종료",
     "nonAgentNode": "이 노드는 별도의 에이전트 실행 단위를 만들지 않습니다. 처리 결과는 그래프와 기록된 결과에서 확인할 수 있습니다.",
@@ -6760,7 +7021,7 @@
   },
   "Connections": {
     "heading": "연결",
-    "add": "연결 추가",
+    "add": "공급자 추가",
     "more": "연결 메뉴 더 보기",
     "catalog": "models.dev 카탈로그",
     "refreshCatalog": "models.dev 카탈로그 새로 고침",
@@ -6838,7 +7099,7 @@
   },
   "AddConnection": {
     "title": {
-      "find": "연결 추가",
+      "find": "공급자 추가",
       "import": "설정 가져오기",
       "address": "OpenAI 호환 주소"
     },
@@ -7046,9 +7307,75 @@
     "ghSignedOut": "터미널에서 {command}을 실행하세요",
     "readFailed": "PR을 읽지 못했습니다",
     "retry": "다시 시도",
+    "head": {
+      "observed": "GitHub에서 {time}에 읽었습니다",
+      "stale": "PR 커밋은 {pr}, 사본 HEAD는 {local}입니다. GitHub에서 {time}에 읽었습니다"
+    },
+    "wakes": {
+      "button": "깨우기 기록 {count}",
+      "title": "깨우기 기록",
+      "outcome": {
+        "woke": "깨움",
+        "skipped": "건너뜀",
+        "discarded": "지움"
+      },
+      "reason": {
+        "new_change": "새 실패나 충돌",
+        "pending_wake": "시작하지 않은 깨우기가 이미 있음",
+        "wake_limit": "연속 세 번 깨움",
+        "no_start": "깨울 시작 선택이 없음",
+        "newer_push": "새 커밋이 올라옴",
+        "pr_closed": "PR이 열려 있지 않음",
+        "branch_changed": "사본이 브랜치를 떠남",
+        "pr_replaced": "다른 PR로 바뀜",
+        "session_archived": "세션을 보관함",
+        "base_changed": "PR의 병합 대상이 바뀜"
+      },
+      "failed": "실패: {checks}"
+    },
+    "lineage": {
+      "label": "GitHub의 스택",
+      "position": "이 스택의 PR {total}개 가운데 {position}번째",
+      "status": {
+        "forked": "갈라짐",
+        "cycle": "순환",
+        "broken": "끊김",
+        "truncated": "일부만 읽음"
+      },
+      "reason": {
+        "forked": "열린 PR이 둘 이상 한 브랜치에 걸려 있어 위치를 세지 않습니다.",
+        "cycle": "PR의 병합 대상이 서로를 가리켜 스택의 바닥을 알 수 없습니다.",
+        "broken": "{root}에는 열린 PR이 없고 기본 브랜치도 아니라 그 아래를 알 수 없습니다.",
+        "truncated": "GitHub가 Corral이 읽는 만큼의 열린 PR을 보여 스택이 더 이어질 수 있습니다."
+      },
+      "unknown": "알 수 없음",
+      "pr": "{branch} · {commit} · <read>{time}에 읽음</read>",
+      "commits": "+{count} 커밋",
+      "decision": {
+        "approved": "승인",
+        "changes_requested": "수정 필요"
+      },
+      "stale": "낡음",
+      "openSession": "{title} 열기"
+    },
+    "work": {
+      "openChanges": "변경 탭 열기"
+    },
     "dialog": {
       "title": "풀 리퀘스트",
-      "into": "{head} → {base}",
+      "base": "병합 대상",
+      "baseDefault": "기본 브랜치",
+      "baseParent": "부모: {title}",
+      "otherBase": "이 브랜치에는 다른 병합 대상으로 열린 PR이 이미 있습니다. 닫으면 그 PR이 보입니다.",
+      "baseMoved": "이 초안이 견준 뒤 {base} 브랜치가 바뀌었습니다. 닫고 다시 여세요.",
+      "baseUnavailable": "{base} 브랜치는 이제 병합 대상으로 고를 수 없습니다. 닫고 다시 여세요.",
+      "inherited": "부모 <parent>{title}</parent>에서 상속된 커밋 {count}개 포함",
+      "inheritedUnknown": "부모 <parent>{title}</parent>에서 상속된 커밋이 들어 있을 수 있습니다. <mono>{remoteBase}</mono> 브랜치를 읽지 못해 수를 셀 수 없습니다.",
+      "compare": {
+        "session": "세션 브리프",
+        "sessionRange": "<unit>갈라진 지점 <mono>{fork}</mono></unit> <unit>· 기준 트리 <mono>{baseTree}</mono></unit> <unit>→ 작업 트리</unit>",
+        "remote": "PR"
+      },
       "titleLabel": "제목",
       "bodyLabel": "설명",
       "drafting": "초안 쓰는 중…",
@@ -7057,6 +7384,11 @@
       "pushAndOpen": "올리고 PR 열기",
       "moved": "이 창을 연 뒤 브랜치가 바뀌었습니다. 닫고 다시 여세요.",
       "checking": "PR이 열렸는지 확인하는 중…",
+      "unconfirmed": "GitHub에 이 브랜치의 PR이 아직 보이지 않습니다. 다시 열면 Corral이 그 PR부터 찾습니다.",
+      "unread": "GitHub를 읽지 못해 PR이 열렸는지 아직 알 수 없습니다.",
+      "elsewhere": "사본이 더 이상 {branch} 브랜치에 있지 않아 PR이 열렸는지 아직 알 수 없습니다.",
+      "openedUnread": "PR은 열렸지만 GitHub에서 다시 읽지 못해 아직 감시하지 않습니다.",
+      "readAgain": "다시 읽기",
       "captures": {
         "upload": "캡처 쌍 {count}개 올리기",
         "pairs": "캡처 쌍",
@@ -7076,9 +7408,11 @@
           "body_too_large": "설명이 GitHub에서 받는 길이보다 깁니다. 줄인 뒤 PR을 여세요.",
           "pr_create_failed_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸지만 GitHub가 PR을 만들지 못했습니다. 다시 열면 올린 캡처를 그대로 씁니다.",
           "pr_outcome_unknown_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸습니다. PR이 열렸는지 확인하는 중…",
+          "pr_not_found_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸지만 GitHub에 이 브랜치의 PR이 아직 보이지 않습니다. 다시 열면 올린 캡처를 그대로 씁니다.",
           "upload_outcome_unknown": "캡처가 {repository} 저장소의 {branch} 브랜치에 올라갔는지 Corral이 확인하지 못해 PR을 열지 않았습니다. 그 브랜치를 확인하거나 다시 시도하세요."
         }
-      }
+      },
+      "repositoryChanged": "이 사본이 이제 다른 저장소로 올립니다. 닫고 다시 여세요."
     }
   },
   "PullRequestImages": {
@@ -7334,22 +7668,19 @@
     "saved": "워크트리의 {path}에 저장했습니다. 실행하지 않았습니다."
   },
   "ExternalAgents": {
-    "heading": "외부 에이전트",
-    "add": "외부 에이전트 추가",
-    "empty": "연결한 외부 에이전트가 없습니다.",
     "custom": "직접 넣는 명령",
     "command": "명령 (한 줄에 인자 하나)",
     "launchHint": "Corral이 이 컴퓨터에서 이 명령을 실행합니다. 파일의 읽기 전용 사본만 주고 홈 폴더는 주지 않습니다.",
     "check": "확인",
     "checkAgain": "다시 확인",
+    "checkInstall": "설치 다시 확인",
     "editCommand": "명령 고치기",
-    "summary": "{protocol} · {access}",
     "cause": {
-      "notChecked": "아직 확인 안 함",
-      "notFound": "이 컴퓨터에서 찾지 못함",
-      "handshake": "ACP 에이전트로 응답하지 않음",
-      "version": "지원하지 않는 ACP 버전",
-      "isolation": "이 시스템에서 격리 실행 불가"
+      "notChecked": "아직 확인하지 않았습니다",
+      "notFound": "이 컴퓨터에서 찾지 못했습니다",
+      "handshake": "ACP 에이전트로 응답하지 않았습니다",
+      "version": "지원하지 않는 ACP 버전입니다",
+      "isolation": "이 시스템에서는 격리 실행을 할 수 없습니다"
     },
     "access": {
       "read": "읽기 전용 검토",
@@ -7364,6 +7695,139 @@
     },
     "unobserved": "Corral은 이 에이전트의 모델 요청, 공급자 비용, 호출별 허가를 보지 못합니다.",
     "usedBy": "사용하는 역할: {roles}",
-    "uncertain": "{agent}과(와)의 연결이 끊겼습니다. 마지막 쓰기는 확인되지 않았습니다."
+    "uncertain": "{agent}과(와)의 연결이 끊겼습니다. 마지막 쓰기는 확인되지 않았습니다.",
+    "directory": "외부 에이전트 · ACP",
+    "kind": "외부 에이전트",
+    "group": "외부 에이전트",
+    "register": "추가",
+    "observedLabel": {
+      "binary": "설치",
+      "auth": "로그인",
+      "catalog": "모델 목록",
+      "runnable": "실행"
+    },
+    "observed": {
+      "binary": {
+        "unknown": "설치 미확인",
+        "found": "설치됨",
+        "missing": "설치 안 됨"
+      },
+      "auth": {
+        "unknown": "로그인 미관측",
+        "not_required": "로그인 요구 없음",
+        "accepted": "세션 수락됨",
+        "required": "로그인 필요"
+      },
+      "catalog": {
+        "not_queried": "모델 목록 미조회",
+        "reported": "모델 {count}개 보고됨",
+        "unsupported": "모델 목록 없음",
+        "failed": "모델 목록 실패"
+      },
+      "runnable": {
+        "unknown": "실행 미확인",
+        "ready": "실행 가능",
+        "blocked": "실행 불가"
+      }
+    },
+    "discover": "모델 목록 요청",
+    "discoverAgain": "모델 다시 요청",
+    "discovering": "에이전트에 모델 목록을 묻고 있습니다…",
+    "failure": {
+      "not_found": "이 컴퓨터에서 찾지 못했습니다. 설치하거나 명령을 고친 뒤 다시 요청하세요.",
+      "isolation_unavailable": "이 시스템에서는 격리 실행을 할 수 없어 에이전트를 시작하지 않았습니다.",
+      "handshake_failed": "에이전트가 ACP 에이전트로 응답하지 않았습니다. 확인한 뒤 다시 요청하세요.",
+      "unsupported_version": "에이전트가 다른 ACP 버전을 씁니다.",
+      "auth_required": "에이전트가 로그인을 요구했습니다. 에이전트에 로그인한 뒤 다시 요청하세요.",
+      "session_refused": "에이전트가 세션을 열지 않았습니다. 나중에 다시 요청하세요.",
+      "connection_lost": "에이전트가 답하기 전에 연결이 끊겼습니다. 다시 요청하세요."
+    },
+    "models": "모델",
+    "defaultModel": "기본값",
+    "optionsUnread": "선택지를 읽지 못했습니다",
+    "optionsIncomplete": "선택지가 다 오지 않았을 수 있습니다",
+    "noModelList": "이 에이전트는 모델 목록을 보고하지 않았습니다. 자체 기본값으로 실행합니다.",
+    "restoreFailed": "에이전트를 {model}(으)로 되돌리지 못했습니다.",
+    "teardownUnconfirmed": "Corral이 탐색 프로세스의 종료를 확인하지 못했습니다.",
+    "confirmedShort": "Corral 실행에서 확인",
+    "checking": "에이전트를 확인하고 있습니다…"
+  },
+  "SessionTriage": {
+    "settle": "정리",
+    "unsettle": "정리 해제",
+    "failed": "대화의 정리 상태를 바꾸지 못했습니다.",
+    "settledWithReason": "정리됨 · {reason}",
+    "resurfacedWithReason": "다시 활성화됨 · {reason} (정리 근거 · {settled})",
+    "reason": {
+      "manual": "직접 정리",
+      "pr_merged": "풀 리퀘스트 병합",
+      "proof_approved": "브리프 승인 기록",
+      "parent_merged": "부모 대화에 병합"
+    },
+    "resurface": {
+      "manual": "직접 정리 해제",
+      "activity": "새 대화 또는 실행 활동",
+      "approval": "새 승인 활동",
+      "question": "새 질문",
+      "pr_attention": "풀 리퀘스트 확인 필요",
+      "failure": "새 실패",
+      "uncertain_write": "쓰기 결과 확인 필요",
+      "uncertain_terminal": "터미널 종료 확인 필요",
+      "attention": "새 확인 필요 항목"
+    }
+  },
+  "WorktreeReclaim": {
+    "title": "워크트리 회수 후보",
+    "preservesBranch": "워크트리를 제거해도 Git 브랜치는 남습니다.",
+    "inspect": "후보 확인",
+    "loading": "워크트리를 확인하고 있습니다…",
+    "refresh": "후보 새로 고침",
+    "failed": "워크트리 회수 후보를 읽지 못했습니다. 다시 시도하세요.",
+    "empty": "프로젝트에 워크트리가 없습니다.",
+    "branchUnavailable": "브랜치 정보 없음",
+    "protected": "보호됨",
+    "reclaimable": "회수 가능",
+    "dirtyCount": {
+      "staged": "스테이징됨 {count, number}개",
+      "unstaged": "스테이징되지 않은 변경 {count, number}개",
+      "untracked": "추적되지 않는 파일 {count, number}개",
+      "unmerged": "충돌 {count, number}개"
+    },
+    "reason": {
+      "missing": "워크트리 폴더가 없습니다.",
+      "read_failed": "워크트리 상태를 읽지 못했습니다.",
+      "detached_head": "분리된 HEAD의 커밋을 보존하는 Git 참조를 확인하지 못했습니다.",
+      "dirty": "커밋하지 않은 파일",
+      "active_writer": "진행 중인 쓰기 작업이 워크트리를 사용합니다.",
+      "active_reader": "진행 중인 읽기 작업이 워크트리를 사용합니다.",
+      "uncertain_owner": "워크트리 작업의 종료를 확인해야 합니다.",
+      "uncertain_write": "확인되지 않은 쓰기 {count}건",
+      "active_run": "끝나지 않은 실행 {count}개",
+      "retained_checkpoint": "보존된 파일 체크포인트 {count}개",
+      "draft_comment": "보내지 않은 검토 의견 {count}개"
+    }
+  },
+  "Aside": {
+    "title": "곁질문",
+    "readOnly": "읽기 전용",
+    "unrecorded": "대화에 기록되지 않습니다",
+    "close": "곁질문 닫기",
+    "question": "질문",
+    "placeholder": "이 대화에 대해 물어보세요",
+    "ask": "묻기",
+    "waiting": "답을 기다리는 중…",
+    "stop": "중지",
+    "stopFailed": "곁질문을 멈추지 못했습니다. 다시 시도하세요.",
+    "retry": "다시 묻기",
+    "failed": {
+      "refused": "곁질문을 시작하지 못했습니다. 모델 설정을 확인하세요.",
+      "ended": "곁질문이 답 없이 끝났습니다.",
+      "unavailable": "곁질문을 보내지 못했습니다. 다시 시도하세요."
+    },
+    "basis": "차례 {turns}개 · 실행 #{run}까지",
+    "basisNone": "끝난 차례 없음",
+    "again": "새 질문",
+    "cite": "입력창에 인용",
+    "citeFull": "텍스트 첨부가 5개 있습니다. 첨부를 지운 뒤 인용하세요."
   }
 }

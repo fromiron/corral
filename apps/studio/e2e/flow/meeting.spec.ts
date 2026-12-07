@@ -158,7 +158,9 @@ test.describe('a meeting in the conversation frame', () => {
     await expect(composer.locator('[data-slot="composer-shell"]')).toBeVisible();
     const recipients = composer.locator('[data-slot="recipient-chips"]');
     await expect(recipients).toHaveAccessibleName('Recipients: Auto');
-    await expect(composer.locator('[data-slot="composer-key"]')).toHaveCount(1);
+    const send = composer.getByRole('button', { name: 'Send', exact: true });
+    await expect(send).toBeVisible();
+    await expect(composer.locator('[data-slot="composer-keys"]')).toHaveCount(0);
     const timeline = page.getByTestId('chat-timeline');
     // The row offers the meeting's pick, each participant and the secretary: no chip posts a
     // message nobody is to answer.
@@ -171,6 +173,7 @@ test.describe('a meeting in the conversation frame', () => {
 
     // A message for whoever the meeting picks: the pick answers as it streams, and only the pick.
     await box.fill('Which day should we launch?');
+    await expect(send).toBeEnabled();
     await waitForStill(page);
     let done = await watch(page, 'meeting-auto');
     await box.press('Enter');

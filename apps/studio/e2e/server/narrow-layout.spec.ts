@@ -71,8 +71,88 @@ async function fixture(page: Page, corral: Harness) {
   const copy = join(`${corral.workspace}-worktrees`, binding.bindingId, sessionId);
   writeFileSync(join(copy, 'README.md'), text.replace('Line 1:', 'Changed line 1:'));
   writeFileSync(join(copy, 'other.txt'), 'after\n');
-  return { sessionId, original, text };
+  return { sessionId, original, text, copy };
 }
+
+test.describe('visual review guide', () => {
+  test.use({ live: true, codexLogin: true });
+
+  test('generates from the Brief and fits the Korean read-only reader at 390px', async ({
+    page,
+    corral,
+  }, testInfo) => {
+    const { sessionId, copy, text } = await fixture(page, corral);
+    const compared = text.replace('Line 1:', 'Changed line 1:');
+    const readme = join(copy, 'README.md');
+    const longPath = `review-${'very-long-file-name-'.repeat(6)}notes.txt`;
+    writeFileSync(join(copy, longPath), 'Uncovered in the guide\n');
+    corral.fake?.replyText(
+      JSON.stringify({
+        stops: [
+          {
+            title: 'Read the layout marker',
+            rationale: 'Read the marker beside the changed line.',
+            filePath: 'README.md',
+            startLine: 35,
+            endLine: 36,
+          },
+        ],
+        diagram: {
+          kind: 'diagram_diff',
+          title: 'Layout changes',
+          nodes: [{ nodeId: 'readme', label: 'Layout marker', change: 'changed' }],
+          edges: [],
+          fileBindings: [{ nodeId: 'readme', path: 'README.md', line: 35 }],
+        },
+      }),
+    );
+    await page.goto(`${corral.server.url}/sessions/${sessionId}?panel=changes`);
+    const generate = page.getByRole('button', { name: 'Generate review guide', exact: true });
+    await expect(generate).toBeVisible();
+    expect(corral.fake?.seen.hostRequests).toHaveLength(0);
+    await generate.press('Enter');
+    const guide = page.getByTestId('brief-review-guide');
+    await expect(guide.getByText('1 of 3 changed files covered', { exact: true })).toBeVisible();
+    await expect(guide.getByRole('img', { name: /Layout changes/ })).toBeVisible();
+    writeFileSync(readme, `Worktree-only line\n${compared}`);
+    await guide.getByRole('button', { name: 'README.md:35–36', exact: true }).click();
+    const excerpt = page.getByRole('dialog', { name: 'README.md:35–36', exact: true });
+    await expect(excerpt.getByText('Line 35: layout marker 35', { exact: true })).toBeInViewport();
+    await expect(excerpt.getByText('Worktree-only line', { exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(excerpt).toBeHidden();
+    await expect(guide.getByRole('button', { name: 'README.md:35–36', exact: true })).toBeFocused();
+    writeFileSync(readme, compared);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
+    await page.goto(`${corral.server.url}/review/${sessionId}`);
+    await expect(guide.getByText('변경 파일 3개 중 1개 다룸', { exact: true })).toBeVisible();
+    await expect(guide.getByRole('img', { name: /Layout changes/ })).toBeVisible();
+    await expect(guide.locator('[data-provenance="agent_summary"]:visible')).toHaveCount(1);
+    await expect(guide.getByRole('button', { name: /리뷰 가이드 만들기|다시 만들기/ })).toHaveCount(
+      0,
+    );
+    writeFileSync(readme, `Reader worktree-only line\n${compared}`);
+    await guide.getByRole('button', { name: 'README.md:35', exact: true }).click();
+    const pinned = page.getByRole('dialog', { name: 'README.md:35', exact: true });
+    await expect(pinned.getByText('Line 35: layout marker 35', { exact: true })).toBeInViewport();
+    await expect(pinned.getByText('Reader worktree-only line', { exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(pinned).toBeHidden();
+    await guide.getByText('미포함 파일', { exact: true }).press('Enter');
+    const uncovered = guide.getByRole('link', { name: longPath, exact: true });
+    await expect(uncovered).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    expect(await uncovered.evaluate((link) => link.scrollWidth)).toBeLessThanOrEqual(390);
+    await guide.screenshot({ path: testInfo.outputPath('review-guide-390.png') });
+    await uncovered.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`[?&]file=${longPath}`));
+    await expect(page.getByTestId('file-diff')).toContainText('Uncovered in the guide');
+    expect(corral.fake?.seen.hostRequests).toHaveLength(1);
+    expect(corral.errors).toEqual([]);
+  });
+});
 
 for (const width of [390, 636, 967])
   test(`navigation drawer at ${width}px stays in the viewport and closes from its shortcut`, async ({

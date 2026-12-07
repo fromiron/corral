@@ -155,6 +155,108 @@ it('does not hide a missing body that remains readable', () => {
   }
 });
 
+it('keeps a side question out of the transcript it reads (features/transparent-context.md 곁질문)', () => {
+  const { db, search } = transcriptFixture();
+  try {
+    const projection = emptyProjection('run_aside');
+    projection.status = 'succeeded';
+    db.prepare(
+      `INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{"aside":true}','succeeded',1,?,'y','session')`,
+    ).run(JSON.stringify(projection));
+    db.prepare('INSERT INTO artifact_texts VALUES (?,?,?)').run(
+      'run_aside',
+      'aside_answer',
+      'asidebodytoken',
+    );
+    const event = {
+      type: 'artifact.version_created',
+      runSeq: 1,
+      payload: { artifactVersionId: 'aside_answer' },
+    };
+    db.prepare('INSERT INTO run_events VALUES (?,?,?,?,?)').run(
+      'run_aside',
+      1,
+      'event_aside',
+      event.type,
+      JSON.stringify(event),
+    );
+    new SqliteRunStore(db).putConversationTurn('run_aside', {
+      runId: 'run_aside',
+      request: 'asidequestiontoken',
+      answer: 'asideanswertoken',
+      artifactVersionId: 'aside_answer',
+      status: 'succeeded',
+    });
+    for (const query of ['asidequestiontoken', 'asideanswertoken', 'asidebodytoken'])
+      expect(search.search({ query, includeTranscript: true }).hits).toEqual([]);
+    expect(
+      search.search({ query: 'ordinaryanswertoken', includeTranscript: true }).hits,
+    ).toHaveLength(1);
+  } finally {
+    db.close();
+  }
+});
+
+it('numbers runs without the asides and never returns an aside row indexed earlier', () => {
+  const { db, search } = transcriptFixture();
+  try {
+    const projection = emptyProjection('run_aside');
+    projection.status = 'succeeded';
+    db.prepare(
+      `INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{"aside":true}','succeeded',0,?,'w','session')`,
+    ).run(JSON.stringify(projection));
+    db.prepare(
+      'INSERT INTO session_search_v1(id,session_id,run_id,entry_id,artifact_id,sequence,kind,normalized,source_text,source_hash) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    ).run(
+      'conversation:run_aside',
+      'session',
+      'run_aside',
+      null,
+      null,
+      null,
+      'response',
+      'earlierasidetoken',
+      'earlierasidetoken',
+      'f'.repeat(64),
+    );
+    expect(search.search({ query: 'earlierasidetoken', includeTranscript: true }).hits).toEqual([]);
+    expect(
+      search.search({ query: 'ordinaryanswertoken', includeTranscript: true }).hits[0]?.runNumber,
+    ).toBe(1);
+  } finally {
+    db.close();
+  }
+});
+
+it('keeps pre-existing ordinary runs whose team id starts with aside_ visible and numbered', () => {
+  const { db, search } = transcriptFixture();
+  try {
+    const projection = emptyProjection('run_planner');
+    projection.status = 'succeeded';
+    db.prepare(
+      "INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_planner','aside_planner','hash','{}','succeeded',0,?,'w','session')",
+    ).run(JSON.stringify(projection));
+    new SqliteRunStore(db).putConversationTurn('run_planner', {
+      runId: 'run_planner',
+      request: 'plannerquestiontoken',
+      answer: 'planneranswertoken',
+      artifactVersionId: null,
+      status: 'succeeded',
+    });
+    expect(
+      new SqliteRunStore(db).listRuns().find((run) => run.runId === 'run_planner')?.aside,
+    ).toBeUndefined();
+    expect(
+      search.search({ query: 'planneranswertoken', includeTranscript: true }).hits,
+    ).toMatchObject([{ runId: 'run_planner', runNumber: 1 }]);
+    expect(
+      search.search({ query: 'ordinaryanswertoken', includeTranscript: true }).hits[0]?.runNumber,
+    ).toBe(2);
+  } finally {
+    db.close();
+  }
+});
+
 it('finds an advisor’s advice as model text, never as the person’s message', () => {
   const { db, search } = transcriptFixture();
   try {

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
+  createDesktopPreviewChannel,
   createLiveModels,
   defaultLocalIntelligence,
   loadFff,
@@ -19,11 +20,15 @@ let cleanupHold;
 const send = (message) => {
   if (process.connected) process.send?.(message, () => {});
 };
+const desktopPreviewBrowser = createDesktopPreviewChannel(send);
+process.on('message', desktopPreviewBrowser.receive);
+process.once('disconnect', desktopPreviewBrowser.disconnect);
 const retainFailedCleanup = (error) => {
   cleanupFailed ||= error?.code === 'RESOURCE_CLEANUP_FAILED';
   if (cleanupFailed && !cleanupHold) cleanupHold = setInterval(() => {}, 1000);
 };
 const options = {
+  desktopPreviewBrowser,
   workspace,
   staticDir,
   worktreeRoot,
@@ -142,6 +147,26 @@ process.on('message', (message) => {
       .catch(() => {
         send({ type: 'preview-target', id: message.id, error: true });
       });
+  }
+  if (message?.type === 'preview-control') {
+    void server?.desktopPreviewControl(message.fields).then(
+      (result) => send({ id: message.id, result }),
+      () => send({ id: message.id, error: true }),
+    );
+  }
+  if (message?.type === 'editor-target') {
+    void Promise.resolve()
+      .then(() =>
+        stopping
+          ? null
+          : server?.desktopEditorTarget(
+              message.sessionId,
+              message.expectedGeneration,
+              message.expectedBindingId,
+            ),
+      )
+      .then((target) => send({ type: 'editor-target', id: message.id, target, error: !target }))
+      .catch(() => send({ type: 'editor-target', id: message.id, error: true }));
   }
   if (message?.type === 'status') {
     const runs =

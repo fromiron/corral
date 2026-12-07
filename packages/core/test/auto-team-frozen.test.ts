@@ -8,7 +8,6 @@ import {
   type AutoDefinitionInput,
   autoDefinition,
   autoRoster,
-  autoRouterPrompt,
   canonicalJson,
   conversationDefinition,
   localAutoRoute,
@@ -26,8 +25,6 @@ describe('auto mode is frozen while drafts widen', () => {
     expect([...AUTO_TEMPLATES]).toEqual(frozen.autoTemplates);
     expect(AUTO_TEMPLATE_VERSION).toBe(frozen.autoTemplateVersion);
     expect(AUTO_ROUTER_PROMPT).toBe(frozen.routerPrompt);
-    expect(autoRouterPrompt(['low', 'medium', 'high'])).toBe(frozen.routerPromptWithLevels);
-    expect(autoRouterPrompt(['low', 'medium'])).toBe(frozen.routerPromptWithTwoLevels);
     expect(AUTO_ROUTER_PROMPT).not.toMatch(
       /implement_review|bug_fix|parallel_review|tech_decision/,
     );
@@ -55,7 +52,6 @@ describe('auto mode is frozen while drafts widen', () => {
     const choices: AutoModelChoice[] = [
       { modelProfile: 'model-a' },
       { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'high' } },
-      { modelProfile: 'model-a', reasoning: { mode: 'route' } },
     ];
     const extras: Partial<AutoDefinitionInput>[] = [
       {},
@@ -66,7 +62,6 @@ describe('auto mode is frozen while drafts widen', () => {
         verificationScope: 'release',
         criteria: ['Keep the public API.', 'Say how it was checked.'],
       },
-      { routeLevel: 'low' },
     ];
     const recorded = frozen.definitions as Record<string, string>;
     let checked = 0;

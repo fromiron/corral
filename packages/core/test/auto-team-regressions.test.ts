@@ -265,14 +265,13 @@ describe('auto run regressions', () => {
     expect(s.calls()).toBe(1);
   });
 
-  it('falls back only the reasoning when its value has the wrong type or size', () => {
+  it('takes only the template and reason from an older chooser answer', () => {
     for (const reasoning of [null, 42, true, 'a'.repeat(21), {}, []]) {
       expect(
         parseAutoRoute(
           JSON.stringify({ template: 'write_review', reason: 'Review it.', reasoning }),
-          ['low', 'medium', 'high'],
         ),
-      ).toEqual({ template: 'write_review', reason: 'Review it.', reasoning: null });
+      ).toEqual({ template: 'write_review', reason: 'Review it.' });
     }
   });
 

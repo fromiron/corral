@@ -10,9 +10,11 @@ import {
   File,
   FileText,
   Folder,
+  GitPullRequest,
   History,
   Keyboard,
   type LucideIcon,
+  MessagesSquare,
   Pencil,
   Pin,
   PinOff,
@@ -21,6 +23,7 @@ import {
   Trash2,
 } from '@corral/react/icons';
 import {
+  type ClipboardEventHandler,
   type KeyboardEvent,
   type RefObject,
   useEffect,
@@ -40,6 +43,8 @@ import {
   type MenuPlacement,
   mentionToken,
   menuPlacement,
+  type PinItem,
+  pullRequestPin,
   replaceTrigger,
   type Trigger,
   triggerAt,
@@ -47,12 +52,14 @@ import {
 } from './composerMenu.ts';
 import { type Preferences, sendKeyRole } from './preferences.ts';
 
-const ICON: Record<MentionKind, LucideIcon> = {
+const ICON: Record<MentionKind | PinItem['kind'], LucideIcon> = {
   file: File,
   folder: Folder,
   result: FileText,
   run: History,
   role: Bot,
+  thread: MessagesSquare,
+  pull_request: GitPullRequest,
 };
 
 const NAMED_COMMAND_ICON: Readonly<Record<string, LucideIcon>> = {
@@ -71,7 +78,8 @@ const commandIcon = (command: AppCommand): LucideIcon =>
 
 type Row =
   | { kind: 'command'; id: string; command: AppCommand }
-  | { kind: 'mention'; id: string; item: MentionItem };
+  | { kind: 'mention'; id: string; item: MentionItem }
+  | { kind: 'pin'; id: string; item: PinItem };
 interface RetryRow {
   kind: 'retry';
   id: 'retry';
@@ -83,11 +91,13 @@ export function ComposerInput({
   value,
   onChange,
   onKeyDown,
+  onPaste,
   sendKey,
   onSend,
   commands,
   searchMentions,
   onMention,
+  onPin,
   inputRef,
   placeholder,
   label,
@@ -98,6 +108,7 @@ export function ComposerInput({
   onChange: (value: string) => void;
   /** Keys the menu and the send keys do not take (history). */
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onPaste?: ClipboardEventHandler<HTMLTextAreaElement>;
   /** The send key the person chose (Settings › General). */
   sendKey: Preferences['sendKey'];
   /** One of the three send keys was pressed (features/composer-flow.md "전송"). */
@@ -105,6 +116,7 @@ export function ComposerInput({
   commands: AppCommand[];
   searchMentions: (query: string) => Promise<MentionSearch>;
   onMention: (item: MentionItem) => MentionItem;
+  onPin?: ((item: PinItem, start: number) => void) | undefined;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   placeholder: string;
   label: string;
@@ -127,8 +139,9 @@ export function ComposerInput({
   const [attempt, setAttempt] = useState(0);
   // An IME composition owns every key until it ends, whether or not a key says so itself.
   const composing = useRef(false);
-  const trigger: Trigger | null =
+  const found: Trigger | null =
     !menus || !focused || dismissed === value ? null : triggerAt(value, caret);
+  const trigger = found?.kind === 'pull_request' && !onPin ? null : found;
   const query = trigger?.query ?? null;
   const kind = trigger?.kind ?? null;
 
@@ -169,14 +182,29 @@ export function ComposerInput({
           .slice(0, 12)
           .map((command) => ({ kind: 'command', id: command.id, command }))
       : kind === 'mention' && mentions
-        ? [...mentions.items.map((item): Row => ({ kind: 'mention', id: item.id, item }))]
-        : [];
+        ? [
+            ...mentions.items.map((item): Row => ({ kind: 'mention', id: item.id, item })),
+            ...(onPin ? (mentions.pins ?? []) : []).map(
+              (item): Row => ({ kind: 'pin', id: item.id, item }),
+            ),
+          ]
+        : kind === 'pull_request'
+          ? [
+              (() => {
+                const item = pullRequestPin(
+                  Number(query),
+                  t('pullRequestPin', { number: Number(query) }),
+                );
+                return { kind: 'pin', id: item.id, item } as Row;
+              })(),
+            ]
+          : [];
   const retry: RetryRow | null =
     kind === 'mention' && mentions?.unread.length
       ? { kind: 'retry', id: 'retry', unread: mentions.unread }
       : null;
   const count = rows.length + (retry ? 1 : 0);
-  const open = kind !== null && (kind === 'slash' || mentions !== null);
+  const open = kind !== null && (kind === 'slash' || kind === 'pull_request' || mentions !== null);
   const typedCommand = menus ? valueCommand(value, commands) : null;
   const selected = Math.min(index, Math.max(0, count - 1));
   const anchor = useRef<HTMLDivElement>(null);
@@ -245,6 +273,11 @@ export function ComposerInput({
       void row.command.run();
       return;
     }
+    if (row.kind === 'pin') {
+      put(replaceTrigger(value, trigger, row.item.token));
+      onPin?.(row.item, trigger.start);
+      return;
+    }
     const item = onMention(row.item);
     put(replaceTrigger(value, trigger, mentionToken(item)));
   };
@@ -296,7 +329,9 @@ export function ComposerInput({
                         ? row.command.disabled
                           ? row.command.hint
                           : row.command.title
-                        : row.item.detail;
+                        : row.kind === 'pin'
+                          ? t(`pinDetail.${row.item.kind}`)
+                          : row.item.detail;
                     return (
                       <div
                         key={row.id}
@@ -385,6 +420,7 @@ export function ComposerInput({
         rows={1}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
+        onPaste={onPaste}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onChange={(e) => {
           setCaret(e.target.selectionStart);

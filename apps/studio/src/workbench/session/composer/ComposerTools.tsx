@@ -14,7 +14,7 @@ import {
   TermTooltip,
   Tooltip,
 } from '@corral/react/components';
-import { AtSign, FolderOpen, Plus, Users } from '@corral/react/icons';
+import { Archive, AtSign, FolderOpen, Plus, Users } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
@@ -71,7 +71,10 @@ export function AttachMenu({
   textDisabled,
   onAttachImages,
   onAttachText,
+  onPasteInline,
   onAttachMaterials,
+  onStash,
+  stashDisabled = true,
 }: {
   onAddReference: () => void;
   serverMode: boolean;
@@ -79,7 +82,10 @@ export function AttachMenu({
   textDisabled: boolean;
   onAttachImages: () => void;
   onAttachText: () => void;
+  onPasteInline?: () => void;
   onAttachMaterials: () => void;
+  onStash?: () => void;
+  stashDisabled?: boolean;
 }) {
   const tc = useTranslations('Composer');
   const materialMessages = useTranslations('Materials');
@@ -113,10 +119,21 @@ export function AttachMenu({
         <MenuItem disabled={textDisabled} onClick={onAttachText}>
           {tc('attachText')}
         </MenuItem>
+        {onPasteInline ? (
+          <MenuItem onClick={onPasteInline}>{tc('paste.inlineAction')}</MenuItem>
+        ) : null}
         {serverMode ? (
           <MenuItem disabled={textDisabled} onClick={onAttachMaterials}>
             {materialMessages('attachPlaceholder')}
           </MenuItem>
+        ) : null}
+        {onStash ? (
+          <>
+            <MenuSeparator />
+            <MenuItem icon={Archive} disabled={stashDisabled} onClick={onStash}>
+              {tc('stash.save')}
+            </MenuItem>
+          </>
         ) : null}
       </MenuPopup>
     </Menu>

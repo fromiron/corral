@@ -35,10 +35,15 @@ export function createDemoWorkspaces(
     throw new Error('Development tasks require the local server.');
   };
   return {
+    worktreeCandidates: async () => [],
+    settleSession: noGit,
+    sessionTriage: async () => [],
     exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
     registerInteractiveCanvas: noTasks,
     releaseInteractiveCanvas: async () => undefined,
     proofBrief: noGit,
+    generateReviewGuide: noGit,
+    reviewGuideFile: noGit,
     captureProofBrief: async () => ({
       kind: 'visual_compare',
       pairs: [],
@@ -60,14 +65,26 @@ export function createDemoWorkspaces(
     stopSetup: noTasks,
     setup: noTasks,
     pullRequest: noGit,
+    pullRequestPassive: async () => ({ kind: 'hidden', reason: 'no_paddock' }) as const,
     pullRequestDraft: noGit,
     openPullRequest: noGit,
+    checkPullRequestPush: noGit,
     openSubSession: noGit,
+    compareLaunch: noGit,
     parentMerge: noGit,
     commandReport: noCheckpoints,
     commandOutput: noCheckpoints,
     stopCommand: noCheckpoints,
     previews: async () => [],
+    watchPreviews: (_sessionId, { changed }) => {
+      let active = true;
+      queueMicrotask(() => {
+        if (active) changed();
+      });
+      return () => {
+        active = false;
+      };
+    },
     startPreview: async () => {
       throw new Error('File previews require the local server.');
     },
@@ -116,6 +133,9 @@ export function createDemoWorkspaces(
     listFiles: (scope, path) => as(call('listFiles', scope, path)),
     searchFiles: (scope, query, limit) => as(call('searchFiles', scope, query, limit)),
     searchContents: noDocuments,
+    searchComparison: noGit,
+    pinContext: noGit,
+    sessionTitles: noGit,
     readFile: (scope, path) => as(call('readFile', scope, path)),
     gitStatus: noGit,
     gitDiff: noGit,

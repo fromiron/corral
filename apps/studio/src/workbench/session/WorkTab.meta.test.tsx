@@ -7,6 +7,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { AdviceArrival, type AdviceArrivalValue } from '../adviceArrival.ts';
+import { readDelegationReturn, rememberDelegationReturn } from '../delegationReturn.ts';
 import type { RunRecord, SteerRecord } from './entryMeta.ts';
 import type { WatchedExpiry } from './runRecords.ts';
 import { WorkTab } from './WorkTab.tsx';
@@ -65,7 +66,16 @@ vi.mock('./SessionEntries.tsx', async () => {
       // The run a person came to read advice in, as each row hears it.
       const arrival = useContext(AdviceArrival);
       return props.runOnly && !props.entry.runId ? null : (
-        <p data-arrival={arrival?.runId ?? ''}>{props.entry.text}</p>
+        <div>
+          <p data-arrival={arrival?.runId ?? ''}>{props.entry.text}</p>
+          {props.entry.entryId === 'origin' ? (
+            <div data-chat-part="delegation:task_origin">
+              <button data-delegation-focus type="button">
+                Open child
+              </button>
+            </div>
+          ) : null}
+        </div>
       );
     },
     RunCard: () => null,
@@ -146,31 +156,124 @@ async function show(
     root.unmount();
     container.remove();
   });
-  await act(async () =>
-    root.render(
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <AdviceArrival.Provider value={arrival}>
-          <WorkTab
-            session={session(entries)}
-            team={null}
-            corrals={[]}
-            runs={[]}
-            active={null}
-            liveRunId={null}
-            conversationInoperable={false}
-            onChange={onChange}
-            sessionReads={reads}
-            runsListed={runsListed}
-            reference={null}
-            onReferenceUsed={() => {}}
-            onPanel={() => {}}
-          />
-        </AdviceArrival.Provider>
-      </IntlProvider>,
-    ),
-  );
-  return { container, onChange };
+  const redraw = () =>
+    act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <AdviceArrival.Provider value={arrival}>
+            <WorkTab
+              session={session(entries)}
+              team={null}
+              corrals={[]}
+              runs={[]}
+              active={null}
+              liveRunId={null}
+              conversationInoperable={false}
+              onChange={onChange}
+              sessionReads={reads}
+              runsListed={runsListed}
+              reference={null}
+              onReferenceUsed={() => {}}
+              onPanel={() => {}}
+            />
+          </AdviceArrival.Provider>
+        </IntlProvider>,
+      ),
+    );
+  await redraw();
+  return { container, onChange, redraw };
 }
+
+it.each(['captured', 'link'] as const)(
+  'uses later message links after placing a %s delegation return',
+  async (kind) => {
+    if (kind === 'captured')
+      rememberDelegationReturn('session_meta', {
+        runId: 'run_origin',
+        taskId: 'task_origin',
+        offset: 0,
+        message: undefined,
+      });
+    else fixture.search = { delegationRun: 'run_origin', delegationTask: 'task_origin' };
+    const { container, redraw } = await show([
+      entry('origin', { intent: 'next', runId: 'run_origin' }),
+      entry('explicit', { intent: 'next', runId: 'run_other' }),
+    ]);
+    expect(document.activeElement).toBe(container.querySelector('[data-delegation-focus]'));
+    fixture.search = { ...fixture.search, message: 'explicit' };
+    await redraw();
+    expect(document.activeElement).toBe(container.querySelector('[data-chat-item="explicit"]'));
+  },
+);
+
+it('places a captured delegation over the parent history message once', async () => {
+  fixture.search = { message: 'm1' };
+  rememberDelegationReturn('session_meta', {
+    runId: 'run_origin',
+    taskId: 'task_origin',
+    offset: 0,
+    message: 'm1',
+  });
+  const { container, redraw } = await show([
+    entry('m1', { intent: 'next', runId: 'run_one' }),
+    entry('origin', { intent: 'next', runId: 'run_origin' }),
+    entry('m2', { intent: 'next', runId: 'run_other' }),
+  ]);
+  expect(document.activeElement).toBe(container.querySelector('[data-delegation-focus]'));
+  await redraw();
+  expect(document.activeElement).toBe(container.querySelector('[data-delegation-focus]'));
+  for (const message of ['m2', 'm1']) {
+    fixture.search = { message };
+    await redraw();
+    expect(document.activeElement).toBe(container.querySelector(`[data-chat-item="${message}"]`));
+  }
+});
+
+it('focuses a different parent message and discards the saved delegation return', async () => {
+  fixture.search = { message: 'm2' };
+  const departure = { runId: 'run_origin', taskId: 'task_origin', offset: 0, message: 'm1' };
+  rememberDelegationReturn('session_meta', departure);
+  const { container, redraw } = await show([
+    entry('m1', { intent: 'next', runId: 'run_one' }),
+    entry('origin', { intent: 'next', runId: 'run_origin' }),
+    entry('m2', { intent: 'next', runId: 'run_other' }),
+  ]);
+  expect(document.activeElement).toBe(container.querySelector('[data-chat-item="m2"]'));
+  expect(readDelegationReturn('session_meta')).toBeUndefined();
+  fixture.search = { message: 'm1' };
+  await redraw();
+  expect(document.activeElement).toBe(container.querySelector('[data-chat-item="m1"]'));
+});
+
+it('keeps a search-selected parent message pending until its row mounts and receives focus', async () => {
+  sessionStorage.clear();
+  fixture.search = { message: 'm2' };
+  const departure = { runId: 'run_origin', taskId: 'task_origin', offset: 0, message: 'm1' };
+  rememberDelegationReturn('session_meta', departure);
+  const between = Array.from({ length: 30 }, (_, index) =>
+    entry(`between-${index}`, { intent: 'next', runId: null }),
+  );
+  const { container } = await show([
+    entry('m1', { intent: 'next', runId: 'run_one' }),
+    entry('origin', { intent: 'next', runId: 'run_origin' }),
+    ...between,
+    entry('m2', { intent: 'next', runId: 'run_two' }),
+  ]);
+  const row = () => container.querySelector('[data-chat-item="m2"]');
+  expect(row()).toBeNull();
+  expect(readDelegationReturn('session_meta')).toEqual(departure);
+  expect(document.activeElement).not.toBe(container.querySelector('[data-delegation-focus]'));
+
+  const timeline = container.querySelector<HTMLElement>('[data-testid="chat-timeline"]');
+  if (!timeline) throw new Error('Conversation fixture missing');
+  await act(async () => {
+    timeline.scrollTop = (between.length + 2) * 260;
+    timeline.dispatchEvent(new Event('scroll'));
+  });
+  expect(row()).not.toBeNull();
+  expect(document.activeElement).toBe(row());
+  expect(readDelegationReturn('session_meta')).toBeUndefined();
+});
 
 it('each instruction gets its own directive, by the command it was sent as', async () => {
   record('run_one', [

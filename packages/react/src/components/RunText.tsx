@@ -162,6 +162,10 @@ export function describeEvent(
       return of('cancelConfirmed');
     case 'observation.late':
       return of('observationLate', { what: str(p.originalEventType) });
+    case 'preview.control_taken':
+      return of('previewControlTaken');
+    case 'preview.control_released':
+      return of(p.reason === 'revoked' ? 'previewControlEnded' : 'previewControlReturned');
     case 'output.finalized':
       return of('outputFinalized');
     // A relation from the advisor to its target; delivery says how it goes, not that it was

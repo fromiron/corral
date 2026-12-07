@@ -1,4 +1,5 @@
-import type { MeetingAnswerReference, MeetingView } from '@corral/contracts';
+import type { MeetingAnswerReference, MeetingBoardState, MeetingView } from '@corral/contracts';
+import { meetingAnchored } from '@corral/core';
 import {
   AgentAvatar,
   AgentIdentity,
@@ -26,20 +27,16 @@ import {
   SectionLabel,
   SizeScope,
   Switch,
-  TabItem,
-  TabPanel,
-  Tabs,
-  TabsList,
   Tooltip,
-  tabStripItem,
-  tabStripList,
 } from '@corral/react/components';
 import { Check, ChevronDown, Ellipsis, Pin, Undo2 } from '@corral/react/icons';
-import { type ReactNode, useId, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useId, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { MeetingDiagnostics } from '../../../workbench/MeetingDiagnostics.tsx';
 import { reveal } from '../../../workbench/reviewNavigation.ts';
 import { RecipientChips } from '../../../workbench/session/composer/RecipientChips.tsx';
+import { useContainerStep } from '../../../workbench/useContainerAtLeast.ts';
+import { chooseAlternative, reopenCards } from './boardActions.ts';
 import {
   ADOPT_FIELDS,
   type AdoptField,
@@ -47,8 +44,8 @@ import {
   type BoardCard,
   type BoardEntry,
   boardLanes,
+  contestedName,
   defaultField,
-  firstLane,
   LANES,
   type Lane,
   type LaneId,
@@ -56,7 +53,7 @@ import {
   letter,
   pinSource,
 } from './boardModel.ts';
-import { applyBoardDisposition, clearBoardDisposition } from './decisionDraft.ts';
+import { applyBoardDisposition } from './decisionDraft.ts';
 import { useBoardCommand } from './useBoardCommand.ts';
 
 type Challenge = { cardId: string; anchor: HTMLElement };
@@ -67,26 +64,48 @@ export interface BoardFocus {
   lane: LaneId | null;
   emphasis?: boolean;
 }
+export interface TrailLink {
+  cardId: string | null;
+  from: 'trail' | 'final';
+}
+export interface FinalLink {
+  hot: string | null;
+  onHot(cardId: string | null): void;
+  onShowCard(cardId: string): void;
+}
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 const NO_ANSWER = new Set(['not_started', 'refused', 'failed', 'stopped', 'interrupted']);
+const SHOWN_THEN_BESIDE = [1, 896];
+
+const NO_BOARD: MeetingBoardState = {
+  cards: [],
+  alternativeGroups: [],
+  challenges: [],
+  cardDispositions: [],
+  commands: [],
+};
 
 export function MeetingBoard({
   view,
   mode,
-  arrangement,
   focus,
   seen,
   onChanged,
   onShowAnswer,
+  final,
+  actions,
+  headingRef,
 }: {
   view: MeetingView;
   mode: 'mock' | 'live';
-  arrangement: 'tabs' | 'lanes';
   focus: BoardFocus | null;
   seen: number;
   onChanged: () => Promise<void>;
   onShowAnswer: (ref: MeetingAnswerReference) => void;
+  final?: ((link: FinalLink) => ReactNode) | undefined;
+  actions?: ReactNode;
+  headingRef?: RefObject<HTMLHeadingElement | null> | undefined;
 }) {
   const t = useTranslations('MeetingBoard');
   const fieldName = useTranslations('MeetingsDecisions');
@@ -96,19 +115,22 @@ export function MeetingBoard({
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [challengers, setChallengers] = useState<readonly string[]>([]);
   const [contextCard, setContextCard] = useState<string | null>(null);
-  const [tab, setTab] = useState<Lane | null>(null);
   const [recordOpen, setRecordOpen] = useState<boolean | null>(null);
+  const [link, setLink] = useState<TrailLink>({ cardId: null, from: 'trail' });
   const [handled, setHandled] = useState<string | null>(null);
   const focused = useRef<string | null>(null);
+  const frame = useRef<HTMLElement>(null);
+  const width = useContainerStep(frame, SHOWN_THEN_BESIDE);
+  const [beside, setBeside] = useState(false);
+  if (width > 0 && beside !== width > 1) setBeside(width > 1);
   const headingId = useId();
   const textId = useId();
-  const board = view.board;
+  const board = view.board ?? NO_BOARD;
   const layout = boardLanes(view);
   if (focus && focus.key !== handled) {
     setHandled(focus.key);
     const lane = (focus.card ? laneOfCard(layout, focus.card) : null) ?? focus.lane;
     if (lane === 'record') setRecordOpen(true);
-    else if (lane) setTab(lane);
   }
   const notes = view.liveNotes;
   const nonresponses = view.rounds.flatMap((round) =>
@@ -122,7 +144,7 @@ export function MeetingBoard({
     layout.record.count > 0 ||
     Boolean(unreadMinutes) ||
     (nonresponses.length > 0 && layout.total > 0);
-  if (!board || (!layout.total && !hasRecord && !notes?.available)) return null;
+  if (!layout.total && !hasRecord && !notes?.available && !final) return null;
 
   const cardOf = (id: string) => board.cards.find((card) => card.cardId === id);
   const selection = checked.filter((id) => cardOf(id));
@@ -168,28 +190,32 @@ export function MeetingBoard({
     for (const card of cards)
       applyBoardDisposition(view.sessionId, card, field ?? 'rejectedAlternatives');
   };
-  const undo = async (ids: readonly string[]) => {
-    const cardIds = ids.filter((id) => layout.dispositions.has(id));
-    if (!cardIds.length) return;
-    if (!(await command.send({ kind: 'clear_card_disposition', cardIds }))) return;
-    for (const id of cardIds) clearBoardDisposition(view.sessionId, id);
-  };
-  const choose = async (entry: AlternativeEntry, chosen: BoardCard) => {
-    const field = 'scope';
-    const picked = await command.send({
-      kind: 'choose_alternative',
-      groupId: entry.groupId,
-      cardId: chosen.cardId,
-      field,
+  const undo = (ids: readonly string[]) =>
+    reopenCards(
+      command,
+      view.sessionId,
+      ids.filter((id) => layout.dispositions.has(id)),
+    );
+  const choose = (entry: AlternativeEntry, chosen: BoardCard) =>
+    chooseAlternative(command, view.sessionId, entry.groupId, entry.cards, chosen);
+  const anchored = (targetId: string) => meetingAnchored(board, targetId);
+  const anchor = (targetId: string) =>
+    command.send({ kind: 'set_anchor', targetId, anchored: !anchored(targetId) });
+  const showCard = (cardId: string) => {
+    if (laneOfCard(layout, cardId) === 'record') setRecordOpen(true);
+    requestAnimationFrame(() => {
+      const node = cardElement(cardId);
+      reveal(node);
+      node?.focus({ preventScroll: true });
     });
-    if (!picked) return;
-    for (const card of entry.cards)
-      applyBoardDisposition(
-        view.sessionId,
-        card,
-        card.cardId === chosen.cardId ? field : 'rejectedAlternatives',
-      );
   };
+  const touch = (cardId: string) => ({
+    'data-board-hot': (link.from === 'final' && link.cardId === cardId) || undefined,
+    onPointerEnter: () => setLink({ cardId, from: 'trail' }),
+    onPointerLeave: () => setLink({ cardId: null, from: 'trail' }),
+    onFocus: () => setLink({ cardId, from: 'trail' }),
+    onBlur: () => setLink({ cardId: null, from: 'trail' }),
+  });
   const askChallenge = (ids: readonly string[], anchor: HTMLElement | null) => {
     const [cardId] = ids;
     if (!cardId || !anchor) return;
@@ -228,7 +254,7 @@ export function MeetingBoard({
       </MenuItem>
     ));
 
-  const menuItems = (ids: readonly string[], anchor: () => HTMLElement | null) => {
+  const menuItems = (ids: readonly string[], target: () => HTMLElement | null) => {
     const can = allowed(ids);
     return (
       <>
@@ -242,7 +268,12 @@ export function MeetingBoard({
             {t('group')}
           </MenuItem>
         ) : null}
-        <MenuItem disabled={!can.challenge} onClick={() => askChallenge(ids, anchor())}>
+        {ids.length === 1 && ids[0] && !grouped.has(ids[0]) ? (
+          <MenuItem disabled={!idle} onClick={() => void anchor(ids[0] ?? '')}>
+            {t(anchored(ids[0]) ? 'decide.unpin' : 'decide.pin')}
+          </MenuItem>
+        ) : null}
+        <MenuItem disabled={!can.challenge} onClick={() => askChallenge(ids, target())}>
           {t('challenge')}
         </MenuItem>
         <MenuSub>
@@ -287,14 +318,9 @@ export function MeetingBoard({
           </Badge>
         ) : null}
         {several ? (
-          <span className="ms-1.5 flex shrink-0 -space-x-1">
+          <span data-board-supporters className="ms-1.5 flex shrink-0 gap-0.5">
             {[...new Set(refs.map((ref) => ref.participantId))].map((id) => (
-              <AgentAvatar
-                key={id}
-                name={nameOf(id)}
-                size={16}
-                className="ring-2 ring-background"
-              />
+              <AgentAvatar key={id} name={nameOf(id)} size={18} />
             ))}
           </span>
         ) : null}
@@ -442,11 +468,26 @@ export function MeetingBoard({
 
   const cardContent = (card: BoardCard, place: CardPlace) => {
     const challenges = board.challenges.filter((c) => c.cardId === card.cardId);
+    const contested = layout.dispositions.has(card.cardId) ? null : contestedName(view, card);
+    const core = !place.group && anchored(card.cardId);
     return (
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 py-2 pe-2">
         <div id={`${textId}${card.cardId}`} className="min-w-0 pe-7 wrap-anywhere">
-          {card.title ? <h4 style={semibold}>{card.title}</h4> : null}
-          <p>{card.text}</p>
+          {contested ? (
+            <p data-board-contests className="text-caption text-warning">
+              {t('contests', { topic: contested })}
+            </p>
+          ) : null}
+          {card.title ? (
+            <h4 style={semibold}>
+              {core ? <CoreMark label={t('anchors.title')} /> : null}
+              {card.title}
+            </h4>
+          ) : null}
+          <p>
+            {core && !card.title ? <CoreMark label={t('anchors.title')} /> : null}
+            {card.text}
+          </p>
         </div>
         {attribution(card, Boolean(place.unnamed))}
         <div className="flex min-w-0 flex-wrap items-center gap-1">{ruling(card, place)}</div>
@@ -479,7 +520,7 @@ export function MeetingBoard({
     if (focus.card ? focus.card !== card : focus.lane !== lane || card !== null) return;
     focused.current = focus.key;
     reveal(node);
-    if (card) node.focus({ preventScroll: true });
+    if (card || lane === 'record') node.focus({ preventScroll: true });
   };
   const linked = (cardId: string) => Boolean(focus?.emphasis) && focus?.card === cardId;
 
@@ -492,8 +533,13 @@ export function MeetingBoard({
         tabIndex={-1}
         data-board-card={card.cardId}
         data-board-linked={linked(card.cardId) || undefined}
+        {...touch(card.cardId)}
         selected={selected}
-        className={cn('pb-0', linked(card.cardId) && 'border-emphasis', focusRing)}
+        className={cn(
+          'pb-0 data-board-hot:border-emphasis',
+          linked(card.cardId) && 'border-emphasis',
+          focusRing,
+        )}
       >
         {freshMark(card.cardId)}
         <div className="flex min-w-0 ps-3.5">
@@ -532,6 +578,25 @@ export function MeetingBoard({
           ) : null}
         </div>
         <div className="flex shrink-0 pt-1">
+          <Tooltip content={t(anchored(entry.groupId) ? 'decide.unpin' : 'decide.pin')}>
+            <Button
+              variant="ghost"
+              size="icon"
+              data-board-anchor
+              aria-label={t(anchored(entry.groupId) ? 'decide.unpin' : 'decide.pin')}
+              aria-pressed={anchored(entry.groupId)}
+              disabled={!idle}
+              onClick={() => void anchor(entry.groupId)}
+            >
+              <Pin
+                className={
+                  anchored(entry.groupId)
+                    ? 'fill-muted-foreground/30 text-muted-foreground'
+                    : undefined
+                }
+              />
+            </Button>
+          </Tooltip>
           <Menu>
             <MenuTrigger
               render={
@@ -565,8 +630,9 @@ export function MeetingBoard({
           tabIndex={-1}
           data-board-card={card.cardId}
           data-board-linked={linked(card.cardId) || undefined}
+          {...touch(card.cardId)}
           className={cn(
-            'relative flex min-w-0 items-start gap-1 border-t border-border/60 ps-3.5',
+            'relative flex min-w-0 items-start gap-1 border-t border-border/60 ps-3.5 data-board-hot:bg-active',
             linked(card.cardId) && 'bg-active',
             focusRing,
           )}
@@ -595,252 +661,247 @@ export function MeetingBoard({
     </CardGroup>
   );
 
-  const laneSection = (lane: Lane, headed: boolean) => {
+  const laneSection = (lane: Lane) => {
     const entries = layout.lanes[lane];
-    return (
+    return entries.length ? (
       <section
+        key={lane}
         ref={bring(null, lane)}
         data-board-lane={lane}
         aria-label={t(`lanes.${lane}`)}
         className="flex min-w-0 flex-col gap-2"
       >
-        {headed ? <SectionLabel count={entries.length}>{t(`lanes.${lane}`)}</SectionLabel> : null}
-        {entries.length ? (
-          cards(entries.map((entry) => renderEntry(entry, lane)))
-        ) : (
-          <p className="px-1 text-caption text-muted-foreground">{t('laneEmpty')}</p>
-        )}
+        <SectionLabel count={entries.length}>{t(`lanes.${lane}`)}</SectionLabel>
+        {cards(entries.map((entry) => renderEntry(entry, lane)))}
       </section>
-    );
+    ) : null;
   };
 
-  const tabLabel = (lane: Lane) => {
-    const count = layout.lanes[lane].length;
-    return count ? `${t(`lanes.${lane}`)} ${count}` : t(`lanes.${lane}`);
-  };
   const can = allowed(selection);
   const lastReading = notes?.readings.at(-1);
-  const wide = arrangement === 'lanes';
   const laneCount = LANES.reduce((sum, lane) => sum + layout.lanes[lane].length, 0);
+
+  const finalDecision = final ? (
+    <div
+      key="final"
+      data-board-final
+      className="order-1 flex min-w-0 flex-col gap-4 @4xl:order-2 @4xl:min-h-0 @4xl:overflow-y-auto @4xl:overscroll-contain @4xl:pe-2"
+    >
+      {final({
+        hot: link.from === 'trail' ? link.cardId : null,
+        onHot: (cardId) => setLink({ cardId, from: 'final' }),
+        onShowCard: showCard,
+      })}
+    </div>
+  ) : null;
 
   return (
     <section
+      ref={frame}
       aria-labelledby={headingId}
-      data-meeting-board={arrangement}
-      className="@container flex min-w-0 flex-col gap-4 text-body"
+      data-meeting-board
+      className="@container flex h-full min-h-0 min-w-0 flex-col text-body"
     >
-      <h3 id={headingId} className="sr-only">
-        {t('title')}
-      </h3>
-      {selection.length ? (
-        <div
-          data-board-toolbar
-          role="toolbar"
-          aria-label={t('selectionActions')}
-          className="sticky top-0 z-30 flex flex-wrap items-center gap-1 fill-group p-1.5"
-        >
-          <span role="status" className="px-2 text-caption text-muted-foreground tabular-nums">
-            {t('selected', { count: selection.length })}
-          </span>
-          {can.pin ? (
-            <Button variant="ghost" disabled={!idle} onClick={() => void pin(selection)}>
-              {t('pin')}
-            </Button>
-          ) : null}
-          <Button
-            variant="ghost"
-            disabled={!idle || !can.group}
-            onClick={() => void group(selection)}
+      <header className="flex min-h-12 min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 sm:px-6">
+        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="sr-only">
+          {t('title')}
+        </h2>
+        {notes?.available ? (
+          <div
+            data-board-live-notes
+            className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
           >
-            {t('group')}
-          </Button>
-          <Button
-            variant="ghost"
-            disabled={!can.challenge}
-            onClick={() => askChallenge(selection, cardElement(selection[0] ?? ''))}
-          >
-            {t('challenge')}
-          </Button>
-          <Menu>
-            <MenuTrigger render={<Button variant="ghost" disabled={!can.decide} />}>
-              {t('adoptAs')}
-            </MenuTrigger>
-            <MenuPopup>{fieldItems(selection)}</MenuPopup>
-          </Menu>
-          <Button
-            variant="ghost"
-            disabled={!can.decide}
-            onClick={() => void decide(selection, null)}
-          >
-            {t('reject')}
-          </Button>
-          <Button variant="ghost" className="ms-auto" onClick={() => setChecked([])}>
-            {t('clearSelection')}
-          </Button>
-        </div>
-      ) : null}
-      {command.error ? (
-        <p role="alert" className="text-danger wrap-anywhere">
-          {command.error}
-        </p>
-      ) : null}
-      <SizeScope size="compact">
-        <ContextMenu>
-          <ContextMenuTrigger
-            className="flex min-w-0 flex-col gap-4"
-            onContextMenu={(event) => {
-              const id = (event.target as Element)
-                .closest('[data-board-card]')
-                ?.getAttribute('data-board-card');
-              if (id) setContextCard(id);
-              else event.preventBaseUIHandler();
-            }}
-          >
-            {!laneCount ? null : wide ? (
-              <div className="grid min-w-0 grid-cols-1 items-start gap-4 @xl:grid-cols-2 @3xl:grid-cols-3">
-                {laneSection('decide', true)}
-                {laneSection('verify', true)}
-                <div className="min-w-0 @xl:col-span-2 @3xl:col-span-1">
-                  {laneSection('settled', true)}
-                </div>
-              </div>
-            ) : (
-              <Tabs
-                value={tab ?? firstLane(layout)}
-                onValueChange={(value) => setTab(value as Lane)}
-                className="@container flex min-w-0 flex-col gap-3"
-              >
-                <TabsList aria-label={t('lanesLabel')} className={tabStripList}>
-                  {LANES.map((lane) => (
-                    <TabItem
-                      key={lane}
-                      value={lane}
-                      label={tabLabel(lane)}
-                      className={tabStripItem}
-                    />
-                  ))}
-                </TabsList>
-                {LANES.map((lane) => (
-                  <TabPanel key={lane} value={lane}>
-                    {laneSection(lane, false)}
-                  </TabPanel>
-                ))}
-              </Tabs>
-            )}
-            {hasRecord ? (
-              <details
-                data-board-record
-                open={recordOpen ?? laneCount === 0}
-                onToggle={(event) => setRecordOpen(event.currentTarget.open)}
-                className="min-w-0"
-              >
-                <summary ref={bring(null, 'record')}>
-                  {layout.record.count
-                    ? `${t('lanes.record')} ${layout.record.count}`
-                    : t('lanes.record')}
-                  {lastMinutes ? (
-                    <time
-                      dateTime={lastMinutes.createdAt}
-                      className="ms-2 text-caption text-muted-foreground"
-                    >
-                      {format.dateTime(new Date(lastMinutes.createdAt), {
-                        dateStyle: 'short',
-                        timeStyle: 'medium',
-                      })}
-                    </time>
-                  ) : null}
-                </summary>
-                <div
-                  className={cn(
-                    'mt-2 grid min-w-0 grid-cols-1 items-start gap-4',
-                    wide && '@xl:grid-cols-2 @3xl:grid-cols-3',
-                  )}
-                >
-                  {layout.record.issues.length ? (
-                    <section data-board-group="issue" className="flex min-w-0 flex-col gap-2">
-                      <SectionLabel count={layout.record.issues.length}>
-                        {t('record.issues')}
-                      </SectionLabel>
-                      {cards(
-                        layout.record.issues.map((card) => renderCard(card, { lane: 'record' })),
-                      )}
-                    </section>
-                  ) : null}
-                  {layout.record.speakers.map((speaker) => (
-                    <section
-                      key={speaker.participantId ?? ''}
-                      data-board-speaker={speaker.participantId ?? ''}
-                      className="flex min-w-0 flex-col gap-2"
-                    >
-                      {speaker.participantId ? (
-                        <AgentIdentity name={nameOf(speaker.participantId)} avatarSize={20} />
-                      ) : (
-                        <SectionLabel>{t('record.unattributed')}</SectionLabel>
-                      )}
-                      {cards(
-                        speaker.cards.map((card) =>
-                          renderCard(card, { lane: 'record', unnamed: true }),
-                        ),
-                      )}
-                    </section>
-                  ))}
-                  {nonresponses.length ? (
-                    <section data-board-nonresponse className="flex min-w-0 flex-col gap-1">
-                      <SectionLabel>{t('record.nonresponse')}</SectionLabel>
-                      <ul className="list-outside list-disc pl-5">
-                        {nonresponses.map((answer) => (
-                          <li
-                            key={`${answer.roundId}:${answer.participantId}`}
-                            className="wrap-anywhere"
-                          >
-                            {nameOf(answer.participantId)} · {fieldName(`answer.${answer.status}`)}
-                            {answer.detail ? <MeetingDiagnostics text={answer.detail} /> : null}
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  ) : null}
-                  {unreadMinutes ? (
-                    <div role="note" className="text-danger wrap-anywhere">
-                      {t('record.invalidMinutes')}
-                      <MeetingDiagnostics text={unreadMinutes} />
-                    </div>
-                  ) : null}
-                </div>
-              </details>
+            <Switch
+              label={t('liveNotes.label')}
+              checked={!notes.paused}
+              disabled={!idle}
+              onToggle={() => void command.send({ kind: 'set_live_notes', paused: !notes.paused })}
+            />
+            {notes.readingRoundId ? (
+              <span role="status" className="shimmer-text text-caption">
+                {t('liveNotes.reading')}
+              </span>
+            ) : lastReading?.error && !notes.paused ? (
+              <span role="status" className="text-caption text-muted-foreground">
+                {t('liveNotes.failed')}
+              </span>
             ) : null}
-          </ContextMenuTrigger>
-          <ContextMenuPopup>
-            {contextCard && cardOf(contextCard)
-              ? menuItems(grouped.has(contextCard) ? [contextCard] : targetsOf(contextCard), () =>
-                  cardElement(contextCard),
-                )
-              : null}
-          </ContextMenuPopup>
-        </ContextMenu>
-      </SizeScope>
-      {notes?.available ? (
-        <div
-          data-board-live-notes
-          className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1"
+          </div>
+        ) : null}
+        {actions ? <div className="ms-auto flex shrink-0 items-center gap-1">{actions}</div> : null}
+      </header>
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-x-8 gap-y-6 overflow-y-auto overscroll-contain px-4 pb-6 sm:px-6 @4xl:grid-cols-[minmax(0,1fr)_minmax(20rem,28rem)] @4xl:content-stretch @4xl:overflow-hidden">
+        {beside ? null : finalDecision}
+        <section
+          key="trail"
+          data-board-trail
+          aria-label={t('trail')}
+          className="order-2 flex min-w-0 flex-col gap-4 @4xl:order-1 @4xl:min-h-0 @4xl:overflow-y-auto @4xl:overscroll-contain @4xl:pe-2"
         >
-          <Switch
-            label={t('liveNotes.label')}
-            checked={!notes.paused}
-            disabled={!idle}
-            onToggle={() => void command.send({ kind: 'set_live_notes', paused: !notes.paused })}
-          />
-          {notes.readingRoundId ? (
-            <span role="status" className="shimmer-text text-caption">
-              {t('liveNotes.reading')}
-            </span>
-          ) : lastReading?.error && !notes.paused ? (
-            <span role="status" className="text-caption text-muted-foreground">
-              {t('liveNotes.failed')}
-            </span>
+          {selection.length ? (
+            <div
+              data-board-toolbar
+              role="toolbar"
+              aria-label={t('selectionActions')}
+              className="sticky top-0 z-30 flex flex-wrap items-center gap-1 fill-group p-1.5"
+            >
+              <span role="status" className="px-2 text-caption text-muted-foreground tabular-nums">
+                {t('selected', { count: selection.length })}
+              </span>
+              {can.pin ? (
+                <Button variant="ghost" disabled={!idle} onClick={() => void pin(selection)}>
+                  {t('pin')}
+                </Button>
+              ) : null}
+              <Button
+                variant="ghost"
+                disabled={!idle || !can.group}
+                onClick={() => void group(selection)}
+              >
+                {t('group')}
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={!can.challenge}
+                onClick={() => askChallenge(selection, cardElement(selection[0] ?? ''))}
+              >
+                {t('challenge')}
+              </Button>
+              <Menu>
+                <MenuTrigger render={<Button variant="ghost" disabled={!can.decide} />}>
+                  {t('adoptAs')}
+                </MenuTrigger>
+                <MenuPopup>{fieldItems(selection)}</MenuPopup>
+              </Menu>
+              <Button
+                variant="ghost"
+                disabled={!can.decide}
+                onClick={() => void decide(selection, null)}
+              >
+                {t('reject')}
+              </Button>
+              <Button variant="ghost" className="ms-auto" onClick={() => setChecked([])}>
+                {t('clearSelection')}
+              </Button>
+            </div>
           ) : null}
-        </div>
-      ) : null}
+          {command.error ? (
+            <p role="alert" className="text-danger wrap-anywhere">
+              {command.error}
+            </p>
+          ) : null}
+          <SizeScope size="compact">
+            <ContextMenu>
+              <ContextMenuTrigger
+                className="flex min-w-0 flex-col gap-5"
+                onContextMenu={(event) => {
+                  const id = (event.target as Element)
+                    .closest('[data-board-card]')
+                    ?.getAttribute('data-board-card');
+                  if (id) setContextCard(id);
+                  else event.preventBaseUIHandler();
+                }}
+              >
+                {LANES.map(laneSection)}
+                {laneCount === 0 && !hasRecord ? (
+                  <p data-board-empty className="text-muted-foreground">
+                    {t('trailEmpty')}
+                  </p>
+                ) : null}
+                {hasRecord ? (
+                  <details
+                    data-board-record
+                    open={recordOpen ?? laneCount === 0}
+                    onToggle={(event) => setRecordOpen(event.currentTarget.open)}
+                    className="min-w-0"
+                  >
+                    <summary ref={bring(null, 'record')}>
+                      {layout.record.count
+                        ? `${t('lanes.record')} ${layout.record.count}`
+                        : t('lanes.record')}
+                      {lastMinutes ? (
+                        <time
+                          dateTime={lastMinutes.createdAt}
+                          className="ms-2 text-caption text-muted-foreground"
+                        >
+                          {format.dateTime(new Date(lastMinutes.createdAt), {
+                            dateStyle: 'short',
+                            timeStyle: 'medium',
+                          })}
+                        </time>
+                      ) : null}
+                    </summary>
+                    <div className="mt-2 grid min-w-0 grid-cols-1 items-start gap-4">
+                      {layout.record.issues.length ? (
+                        <section data-board-group="issue" className="flex min-w-0 flex-col gap-2">
+                          <SectionLabel count={layout.record.issues.length}>
+                            {t('record.issues')}
+                          </SectionLabel>
+                          {cards(
+                            layout.record.issues.map((card) =>
+                              renderCard(card, { lane: 'record' }),
+                            ),
+                          )}
+                        </section>
+                      ) : null}
+                      {layout.record.speakers.map((speaker) => (
+                        <section
+                          key={speaker.participantId ?? ''}
+                          data-board-speaker={speaker.participantId ?? ''}
+                          className="flex min-w-0 flex-col gap-2"
+                        >
+                          {speaker.participantId ? (
+                            <AgentIdentity name={nameOf(speaker.participantId)} avatarSize={20} />
+                          ) : (
+                            <SectionLabel>{t('record.unattributed')}</SectionLabel>
+                          )}
+                          {cards(
+                            speaker.cards.map((card) =>
+                              renderCard(card, { lane: 'record', unnamed: true }),
+                            ),
+                          )}
+                        </section>
+                      ))}
+                      {nonresponses.length ? (
+                        <section data-board-nonresponse className="flex min-w-0 flex-col gap-1">
+                          <SectionLabel>{t('record.nonresponse')}</SectionLabel>
+                          <ul className="list-outside list-disc pl-5">
+                            {nonresponses.map((answer) => (
+                              <li
+                                key={`${answer.roundId}:${answer.participantId}`}
+                                className="wrap-anywhere"
+                              >
+                                {nameOf(answer.participantId)} ·{' '}
+                                {fieldName(`answer.${answer.status}`)}
+                                {answer.detail ? <MeetingDiagnostics text={answer.detail} /> : null}
+                              </li>
+                            ))}
+                          </ul>
+                        </section>
+                      ) : null}
+                      {unreadMinutes ? (
+                        <div role="note" className="text-danger wrap-anywhere">
+                          {t('record.invalidMinutes')}
+                          <MeetingDiagnostics text={unreadMinutes} />
+                        </div>
+                      ) : null}
+                    </div>
+                  </details>
+                ) : null}
+              </ContextMenuTrigger>
+              <ContextMenuPopup>
+                {contextCard && cardOf(contextCard)
+                  ? menuItems(
+                      grouped.has(contextCard) ? [contextCard] : targetsOf(contextCard),
+                      () => cardElement(contextCard),
+                    )
+                  : null}
+              </ContextMenuPopup>
+            </ContextMenu>
+          </SizeScope>
+        </section>
+        {beside ? finalDecision : null}
+      </div>
       <Popover
         open={challenge !== null}
         onOpenChange={(open) => {
@@ -874,5 +935,14 @@ export function MeetingBoard({
         </PopoverPopup>
       </Popover>
     </section>
+  );
+}
+
+function CoreMark({ label }: { label: string }) {
+  return (
+    <span data-board-core className="me-1 inline-flex align-[-0.125em] text-muted-foreground">
+      <Pin aria-hidden="true" className="size-3.5 fill-muted-foreground/30" />
+      <span className="sr-only">{label}</span>
+    </span>
   );
 }

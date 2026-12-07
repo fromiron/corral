@@ -81,12 +81,16 @@ export function MeetingHandoff({
   onChange,
   lead = false,
   beside,
+  startOpen = false,
+  onClose,
 }: {
   session: WorkSession;
   decision: NonNullable<MeetingView['decisions']>[number];
   onChange(): Promise<void>;
   lead?: boolean;
   beside?: ReactNode;
+  startOpen?: boolean;
+  onClose?: (() => void) | undefined;
 }) {
   const t = useTranslations('MeetingsHandoff');
   const tc = useTranslations('Composer');
@@ -97,7 +101,7 @@ export function MeetingHandoff({
   const key = pendingKey(session.sessionId, decision.versionId);
   const [pending, setPending] = useState(() => loadPending(key));
   const [permissionMode, setPermissionMode] = useState(pending?.permissionMode);
-  const [open, setOpen] = useState(!!pending);
+  const [open, setOpen] = useState(!!pending || startOpen);
   const [targets, setTargets] = useState<WorkSession[]>([]);
   const format = useFormatter();
   const lastActive = (iso: string) =>
@@ -144,7 +148,7 @@ export function MeetingHandoff({
   // reopened from a saved command takes no focus.
   const form = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const bringForm = useRef(false);
+  const bringForm = useRef(startOpen && !pending);
   useEffect(() => {
     if (!open || !bringForm.current) return;
     bringForm.current = false;
@@ -364,8 +368,10 @@ export function MeetingHandoff({
           onClick={() => {
             bringForm.current = !open;
             setOpen(!open);
+            if (!open) return;
             // Closing returns focus here from the form it removes.
-            if (open) toggle.current?.focus();
+            toggle.current?.focus();
+            onClose?.();
           }}
           aria-expanded={open}
         >

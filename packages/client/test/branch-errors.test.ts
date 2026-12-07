@@ -52,6 +52,9 @@ it('keeps the structured reason of a refused pull request on the error', async (
       title: 'Fix',
       body: '',
       head: { branch: 'feature', commit: 'a'.repeat(40) },
+      base: 'main',
+      repository: 'acme/widgets',
+      mergeBase: null,
     }),
   ).rejects.toMatchObject({ status: 409, code: 'REVISION_CONFLICT', reason: 'consent_changed' });
 });

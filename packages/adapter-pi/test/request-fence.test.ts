@@ -117,3 +117,34 @@ it('uses fetch init header/body overrides when checking a Request', async () => 
   ).resolves.toHaveProperty('status', 200);
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it('runs what follows a send only after the request went out', async () => {
+  const order: string[] = [];
+  const fetcher = vi.fn<typeof fetch>(async () => {
+    order.push('fetch');
+    return new Response('{}');
+  });
+  const fence = providerRequestFence(model, fetcher);
+  assert(fence);
+  fence.approve(payload, async () => {
+    order.push('sent');
+  });
+  await fence.fetch(url, init());
+  expect(order).toEqual(['fetch', 'sent']);
+
+  const controller = new AbortController();
+  const stopped = providerRequestFence(model, fetcher, controller.signal);
+  assert(stopped);
+  const notSent = vi.fn(async () => {});
+  stopped.approve(payload, notSent);
+  controller.abort();
+  await expect(stopped.fetch(url, init())).rejects.toThrow('cancelled');
+
+  const failing = providerRequestFence(model, async () => {
+    throw new Error('network down');
+  });
+  assert(failing);
+  failing.approve(payload, notSent);
+  await expect(failing.fetch(url, init())).rejects.toThrow('network down');
+  expect(notSent).not.toHaveBeenCalled();
+});

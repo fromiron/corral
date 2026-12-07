@@ -250,6 +250,16 @@
     "status": "payload_schema_to_implement"
   },
   {
+    "type": "preview.control_taken",
+    "requiredContent": "leaseId,epoch,at",
+    "status": "implemented"
+  },
+  {
+    "type": "preview.control_released",
+    "requiredContent": "leaseId,epoch,at,reason,snapshotRef",
+    "status": "implemented"
+  },
+  {
     "type": "output.finalized",
     "requiredContent": "artifactVersionIds,approvalId",
     "status": "payload_schema_to_implement"
@@ -283,6 +293,11 @@
     "type": "model.payload_recorded",
     "requiredContent": "modelCallId,payloadHash,payloadBytes (final provider JSON, no headers or bodies)",
     "status": "payload_schema_to_implement"
+  },
+  {
+    "type": "model.attachments_sent",
+    "requiredContent": "modelCallId,attachments[sha256,bytes] (text attachments found in a recorded payload that passed the dispatch gate)",
+    "status": "implemented"
   },
   {
     "type": "extension.ui_requested",

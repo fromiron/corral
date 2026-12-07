@@ -80,6 +80,8 @@ export function SettingsPatchPanel({
         ? { maxIterations: node.maxIterations }
         : { prompt: role?.prompt, modelProfile: role?.modelProfile, reasoning: role?.reasoning },
     );
+  const reasoningProfile =
+    projection.modelProfiles[reasoningModel.trim() || String(nodeSettings.modelProfile ?? '')];
   const limits = projection.limits ?? definition.limits;
   const current =
     kind === 'run_limits'
@@ -243,6 +245,8 @@ export function SettingsPatchPanel({
                   <>
                     <ReasoningSelect
                       value={reasoning}
+                      provider={reasoningProfile?.provider}
+                      capabilities={reasoningProfile?.reasoning}
                       onChange={(value) => {
                         setReasoning(value);
                         setProposed(value?.mode === 'fixed' ? value.level : (value?.mode ?? ''));
