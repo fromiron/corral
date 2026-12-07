@@ -2,12 +2,14 @@ import type { PullRequestView } from '@corral/contracts';
 import {
   Button,
   chipClass,
+  cn,
   Popover,
   PopoverPopup,
   PopoverTrigger,
+  Tooltip,
   useProvenanceLabels,
 } from '@corral/react/components';
-import { ExternalLink, GitBranch, History } from '@corral/react/icons';
+import { CircleAlert, ExternalLink, GitBranch, GitPullRequest, History } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -16,7 +18,9 @@ import { PullRequestFacts, PullRequestHeadMark } from '../PullRequestRow.tsx';
 import { useReading } from '../reading.ts';
 import { readWorkspaceAgain, useWorkspaceVersion } from '../workspaceEvents.ts';
 
-export type WorkView = PullRequestView & { branch: string };
+export type WorkView = (PullRequestView & { branch: string }) | { kind: 'unavailable' };
+
+const TAIL = 7;
 
 export function useWorkView(sessionId: string, shown: boolean, version: string): WorkView | null {
   const { workspaces } = useServices();
@@ -26,15 +30,55 @@ export function useWorkView(sessionId: string, shown: boolean, version: string):
     reader ? reader.pullRequestPassive(sessionId) : Promise.resolve(null),
   );
   const view = 'value' in read ? read.value : null;
-  return view?.branch ? (view as WorkView) : null;
+  if (!view?.branch) return null;
+  return read.state === 'failed' ? { kind: 'unavailable' } : (view as WorkView);
 }
 
-export function WorkEntry({ sessionId, view }: { sessionId: string; view: WorkView }) {
+function BranchName({ branch }: { branch: string }) {
+  const cut = Math.max(0, branch.length - TAIL);
+  return (
+    <span className="flex min-w-0 max-w-56 font-mono">
+      <span className="min-w-0 truncate">{branch.slice(0, cut)}</span>
+      <span data-branch-tail="" className="shrink-0 whitespace-nowrap">
+        {branch.slice(cut)}
+      </span>
+    </span>
+  );
+}
+
+export function WorkEntry({
+  sessionId,
+  view,
+  leading = false,
+}: {
+  sessionId: string;
+  view: WorkView;
+  leading?: boolean;
+}) {
   const t = useTranslations('PullRequests');
   const labels = useProvenanceLabels();
   const dialog = usePullRequestDialog(sessionId, readWorkspaceAgain);
+  const trigger = cn(chipClass, leading && 'relative -left-2.5');
+  if (view.kind === 'unavailable')
+    return (
+      <Popover>
+        <PopoverTrigger data-work-entry="" data-unavailable="" className={cn(trigger, 'shrink-0')}>
+          <GitBranch size={14} aria-hidden className="shrink-0" />
+          <CircleAlert size={14} aria-hidden className="shrink-0 text-warning" />
+          <span className="sr-only">{t('readFailed')}</span>
+        </PopoverTrigger>
+        <PopoverPopup align="start" side="top" width="sm">
+          <div className="flex flex-col items-start gap-2 text-caption text-muted-foreground">
+            <p className="m-0">{t('readFailed')}</p>
+            <Button variant="tertiary" onClick={readWorkspaceAgain}>
+              {t('retry')}
+            </Button>
+          </div>
+        </PopoverPopup>
+      </Popover>
+    );
   const pr = view.kind === 'open' ? view.pr : null;
-  const stale = view.kind === 'open' && view.head !== view.pr.headSha;
+  const stale = view.kind === 'open' && !!view.pr.headSha && view.head !== view.pr.headSha;
   const summary = pr ?? (view.kind === 'none' ? view.previous : null);
   const reason =
     view.kind === 'gh_missing'
@@ -51,24 +95,28 @@ export function WorkEntry({ sessionId, view }: { sessionId: string; view: WorkVi
   return (
     <>
       <Popover>
-        <PopoverTrigger
-          data-work-entry=""
-          data-stale={stale ? '' : undefined}
-          className={`${chipClass} shrink-0`}
-        >
-          <GitBranch size={14} aria-hidden className="shrink-0" />
-          <span className="min-w-0 max-w-40 truncate font-mono @max-lg/composer-surface:sr-only">
-            {view.branch}
-          </span>
-          {pr ? <span className="whitespace-nowrap tabular-nums">#{pr.number}</span> : null}
-          {stale ? (
-            <>
-              <History size={14} aria-hidden className="shrink-0 text-warning" />
-              <span className="sr-only">{labels.stale}</span>
-            </>
-          ) : null}
-        </PopoverTrigger>
-        <PopoverPopup align="end" side="top" width="md">
+        <Tooltip content={view.branch}>
+          <PopoverTrigger
+            data-work-entry=""
+            data-stale={stale ? '' : undefined}
+            className={trigger}
+          >
+            <GitBranch size={14} aria-hidden className="shrink-0" />
+            <BranchName branch={view.branch} />
+            {pr ? (
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums">
+                <GitPullRequest size={14} aria-hidden className="shrink-0" />#{pr.number}
+              </span>
+            ) : null}
+            {stale ? (
+              <>
+                <History size={14} aria-hidden className="shrink-0 text-warning" />
+                <span className="sr-only">{labels.stale}</span>
+              </>
+            ) : null}
+          </PopoverTrigger>
+        </Tooltip>
+        <PopoverPopup align="start" side="top" width="md">
           <div className="flex flex-col gap-3 text-caption text-muted-foreground">
             {summary ? (
               <div className="flex flex-col gap-1.5">
@@ -83,7 +131,7 @@ export function WorkEntry({ sessionId, view }: { sessionId: string; view: WorkVi
                 </a>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <PullRequestFacts summary={summary} />
-                  {view.kind === 'open' ? <PullRequestHeadMark view={view} /> : null}
+                  {view.kind === 'open' ? <PullRequestHeadMark view={view} commitsShown /> : null}
                 </div>
               </div>
             ) : null}

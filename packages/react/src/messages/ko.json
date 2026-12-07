@@ -7120,6 +7120,8 @@
         "no_start": "깨울 시작 선택이 없음",
         "newer_push": "새 커밋이 올라옴",
         "pr_closed": "PR이 열려 있지 않음",
+        "branch_changed": "사본이 브랜치를 떠남",
+        "pr_replaced": "다른 PR로 바뀜",
         "session_archived": "세션을 보관함"
       },
       "failed": "실패: {checks}"
@@ -7130,12 +7132,13 @@
     "dialog": {
       "title": "풀 리퀘스트",
       "into": "{head} → {base}",
-      "inherited": "부모 {parent}에서 상속된 커밋 {count}개 포함",
+      "inherited": "부모 <parent>{title}</parent>에서 상속된 커밋 {count}개 포함",
+      "inheritedUnknown": "부모 <parent>{title}</parent>에서 상속된 커밋이 들어 있을 수 있습니다. <mono>{remoteBase}</mono> 브랜치를 읽지 못해 수를 셀 수 없습니다.",
       "compare": {
         "session": "세션 Brief",
-        "sessionRange": "갈라진 지점 {fork} → 작업 트리",
+        "sessionRange": "갈라진 지점 <mono>{fork}</mono> · 기준 트리 <mono>{baseTree}</mono> → 작업 트리",
         "remote": "PR",
-        "remoteRange": "{base} → {head} · {commit}"
+        "remoteRange": "<mono>{base}</mono> → <mono>{head}</mono> · <mono>{commit}</mono>"
       },
       "titleLabel": "제목",
       "bodyLabel": "설명",
@@ -7145,6 +7148,7 @@
       "pushAndOpen": "올리고 PR 열기",
       "moved": "이 창을 연 뒤 브랜치가 바뀌었습니다. 닫고 다시 여세요.",
       "checking": "PR이 열렸는지 확인하는 중…",
+      "unconfirmed": "GitHub에 이 브랜치의 PR이 아직 보이지 않습니다. 다시 열면 Corral이 그 PR부터 찾습니다.",
       "captures": {
         "upload": "캡처 쌍 {count}개 올리기",
         "pairs": "캡처 쌍",
@@ -7164,6 +7168,7 @@
           "body_too_large": "설명이 GitHub에서 받는 길이보다 깁니다. 줄인 뒤 PR을 여세요.",
           "pr_create_failed_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸지만 GitHub가 PR을 만들지 못했습니다. 다시 열면 올린 캡처를 그대로 씁니다.",
           "pr_outcome_unknown_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸습니다. PR이 열렸는지 확인하는 중…",
+          "pr_not_found_after_upload": "캡처는 {repository} 저장소의 {branch} 브랜치에 올렸지만 GitHub에 이 브랜치의 PR이 아직 보이지 않습니다. 다시 열면 올린 캡처를 그대로 씁니다.",
           "upload_outcome_unknown": "캡처가 {repository} 저장소의 {branch} 브랜치에 올라갔는지 Corral이 확인하지 못해 PR을 열지 않았습니다. 그 브랜치를 확인하거나 다시 시도하세요."
         }
       }

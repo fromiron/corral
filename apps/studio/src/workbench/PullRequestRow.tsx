@@ -1,6 +1,7 @@
 import type { PullRequestSummary, PullRequestView, PullRequestWakeEvent } from '@corral/contracts';
 import {
   Button,
+  fontWeights,
   Popover,
   PopoverPopup,
   PopoverTrigger,
@@ -11,7 +12,7 @@ import {
 } from '@corral/react/components';
 import { ExternalLink, GitPullRequest } from '@corral/react/icons';
 import { useState } from 'react';
-import { useFormatter, useTranslations } from 'use-intl';
+import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import {
   newId,
@@ -22,6 +23,7 @@ import {
 } from './PullRequestDialog.tsx';
 
 const READ_TIME = { dateStyle: 'short', timeStyle: 'short' } as const;
+const TODAY_TIME = { timeStyle: 'short' } as const;
 
 export function PullRequestFacts({ summary }: { summary: PullRequestSummary }) {
   const t = useTranslations('PullRequests');
@@ -51,19 +53,26 @@ export function PullRequestFacts({ summary }: { summary: PullRequestSummary }) {
 
 export function PullRequestHeadMark({
   view,
+  commitsShown = false,
 }: {
   view: Extract<PullRequestView, { kind: 'open' }>;
+  commitsShown?: boolean;
 }) {
   const t = useTranslations('PullRequests');
   const format = useFormatter();
   const labels = useProvenanceLabels();
+  const headSha = view.pr.headSha;
+  if (!headSha) return null;
   const time = format.dateTime(new Date(view.observedAt), READ_TIME);
-  if (view.head !== view.pr.headSha)
+  if (view.head !== headSha)
     return (
       <Provenance
-        provenance={{ kind: 'stale', recordedTree: view.pr.headSha, currentTree: view.head }}
+        provenance={{ kind: 'stale', recordedTree: headSha, currentTree: view.head }}
         labels={{
           ...labels,
+          ...(commitsShown
+            ? { stale: `${labels.stale} · ${shortTree(headSha)} → ${shortTree(view.head)}` }
+            : {}),
           staleDetail: (pr, local) => t('head.stale', { pr, local, time }),
         }}
       />
@@ -72,7 +81,7 @@ export function PullRequestHeadMark({
   return (
     <Tooltip content={read}>
       <span className="inline-flex">
-        <Provenance provenance={{ kind: 'observed', tree: view.pr.headSha }} labels={labels} />
+        <Provenance provenance={{ kind: 'observed', tree: headSha }} labels={labels} />
         <span className="sr-only">{read}</span>
       </span>
     </Tooltip>
@@ -80,9 +89,13 @@ export function PullRequestHeadMark({
 }
 
 function PullRequestWakeLog({ wakes }: { wakes: readonly PullRequestWakeEvent[] }) {
+  return wakes.length ? <WakeLogPopover wakes={wakes} /> : null;
+}
+
+function WakeLogPopover({ wakes }: { wakes: readonly PullRequestWakeEvent[] }) {
   const t = useTranslations('PullRequests');
   const format = useFormatter();
-  if (!wakes.length) return null;
+  const today = useNow().toDateString();
   return (
     <Popover>
       <PopoverTrigger render={<Button variant="ghost" />}>
@@ -97,14 +110,22 @@ function PullRequestWakeLog({ wakes }: { wakes: readonly PullRequestWakeEvent[] 
             <li
               key={`${wake.at}:${wake.outcome}:${wake.reason}:${wake.headSha}`}
               data-wake-event={`${wake.outcome}:${wake.reason}`}
-              className="flex flex-col gap-0.5 px-3 py-2 text-caption text-muted-foreground"
+              className="flex flex-col gap-y-1.5 px-3 py-2 text-caption text-muted-foreground"
             >
               <span className="flex items-baseline justify-between gap-3">
                 <span className="text-foreground">
-                  {t(`wakes.outcome.${wake.outcome}`)} · {t(`wakes.reason.${wake.reason}`)}
+                  <span style={{ fontVariationSettings: fontWeights.semibold }}>
+                    {t(`wakes.outcome.${wake.outcome}`)}
+                  </span>
+                  {wake.reason === 'new_change' && wake.changes.length
+                    ? null
+                    : ` · ${t(`wakes.reason.${wake.reason}`)}`}
                 </span>
                 <time dateTime={wake.at} className="shrink-0 tabular-nums">
-                  {format.dateTime(new Date(wake.at), READ_TIME)}
+                  {format.dateTime(
+                    new Date(wake.at),
+                    new Date(wake.at).toDateString() === today ? TODAY_TIME : READ_TIME,
+                  )}
                 </time>
               </span>
               <span className="font-mono">
@@ -192,42 +213,43 @@ export function PullRequestRow({
         </>
       ) : null}
       {view.kind === 'open' ? <PullRequestHeadMark view={view} /> : null}
-      {view.kind === 'open' && view.push ? (
-        <Button variant="tertiary" disabled={pushing} onClick={() => void push()}>
-          {t('push')}
-        </Button>
-      ) : null}
-      {view.kind === 'none' && view.action === 'sync' ? (
-        <Button variant="tertiary" onClick={onSync}>
-          {t('sync')}
-        </Button>
-      ) : null}
-      {view.kind === 'none' && (view.action === 'push_and_open' || view.action === 'open') ? (
-        <Button
-          variant="tertiary"
-          onClick={() =>
-            dialog.begin(view.action as Opening, { branch: view.branch, base: view.base })
-          }
-        >
-          {t(view.action === 'push_and_open' ? 'pushAndOpen' : 'open')}
-        </Button>
-      ) : null}
-      {summary || wakes.length ? (
-        <span className="ml-auto inline-flex items-center gap-3">
-          <PullRequestWakeLog wakes={wakes} />
-          {summary ? (
-            <a
-              href={summary.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 hover:text-foreground"
-            >
-              {t('viewOnGitHub')}
-              <ExternalLink size={12} aria-hidden />
-            </a>
-          ) : null}
-        </span>
-      ) : null}
+      <span
+        data-pull-request-actions=""
+        className="ml-auto inline-flex items-center gap-3 empty:hidden"
+      >
+        {view.kind === 'open' && view.push ? (
+          <Button variant="tertiary" disabled={pushing} onClick={() => void push()}>
+            {t('push')}
+          </Button>
+        ) : null}
+        {view.kind === 'none' && view.action === 'sync' ? (
+          <Button variant="tertiary" onClick={onSync}>
+            {t('sync')}
+          </Button>
+        ) : null}
+        {view.kind === 'none' && (view.action === 'push_and_open' || view.action === 'open') ? (
+          <Button
+            variant="tertiary"
+            onClick={() =>
+              dialog.begin(view.action as Opening, { branch: view.branch, base: view.base })
+            }
+          >
+            {t(view.action === 'push_and_open' ? 'pushAndOpen' : 'open')}
+          </Button>
+        ) : null}
+        <PullRequestWakeLog wakes={wakes} />
+        {summary ? (
+          <a
+            href={summary.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 hover:text-foreground"
+          >
+            {t('viewOnGitHub')}
+            <ExternalLink size={12} aria-hidden />
+          </a>
+        ) : null}
+      </span>
       {dialog.element}
     </div>
   );

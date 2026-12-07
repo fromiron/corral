@@ -233,3 +233,86 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   });
   expect(JSON.stringify(exported.proofBrief)).not.toContain('Cite sources.');
 });
+
+it('drafts a sub-session PR from where its copy forked from the parent, and forgets the parent once the copy is made again', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-pr-fork-'));
+  const original = join(root, 'original');
+  execFileSync('git', ['init', '-q', '-b', 'main', original]);
+  writeFileSync(join(original, 'a.txt'), 'one\n');
+  git(original, 'add', '.');
+  git(original, 'commit', '-qm', 'first');
+  git(original, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  const gh = async (args: string[]): Promise<GhResult> =>
+    args[1] === 'list' ? { code: 0, stdout: '[]' } : { code: 1, stdout: '' };
+  const token = 'pull-request-fork-fixture-0123456789abcdef';
+  const server = await startCorralServer({
+    workspace: join(root, 'workspace'),
+    worktreeRoot: join(root, 'copies'),
+    bootstrapToken: token,
+    agents: new ScriptedAgentAdapter({ turns: 1 }),
+    port: 0,
+    gh,
+  });
+  cleanups.push(async () => {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const login = await fetch(`${server.url}/api/v1/session`, {
+    method: 'POST',
+    headers: { origin: server.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+  const call: typeof fetch = (url, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('origin', server.url);
+    headers.set('cookie', cookie);
+    headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
+    return fetch(url, { ...init, headers });
+  };
+  const options = { baseUrl: server.url, fetch: call };
+  const repository = new RestCorralRepository(options);
+  const workspaces = new WorkspacesApi(options);
+  await workspaces.bind('default', original);
+  await workspaces.configure('default', { trusted: true });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login rework' });
+  assert(made.ok);
+  const parentId = made.session.sessionId;
+  await workspaces.createWorktree(parentId);
+  const copyOf = (sessionId: string) =>
+    join(root, 'copies', readdirSync(join(root, 'copies'))[0] ?? '', sessionId);
+  const parentCopy = copyOf(parentId);
+  writeFileSync(join(parentCopy, 'p.txt'), 'parent\n');
+  git(parentCopy, 'add', 'p.txt');
+  git(parentCopy, 'commit', '-qm', 'Parent change');
+  const forkCommit = git(parentCopy, 'rev-parse', 'HEAD');
+  writeFileSync(join(parentCopy, 'draft.txt'), 'not committed\n');
+  const { sessionId } = await workspaces.openSubSession(parentId, {
+    commandId: 'sub_fork_1',
+    title: 'Login rework child',
+  });
+  const childCopy = copyOf(sessionId);
+  writeFileSync(join(childCopy, 'c.txt'), 'child\n');
+  git(childCopy, 'add', 'c.txt');
+  git(childCopy, 'commit', '-qm', 'Child change');
+  const brief = await workspaces.proofBrief(sessionId);
+  const draft = await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_fork' });
+  expect(draft.inheritedFromParent).toEqual({
+    commits: 1,
+    parentSessionId: parentId,
+    parentTitle: 'Login rework',
+    forkCommit,
+    baseTree: brief.baseTree,
+  });
+  expect(brief.baseTree).not.toBe(git(parentCopy, 'rev-parse', `${forkCommit}^{tree}`));
+  await workspaces.removeWorktree(sessionId);
+  await workspaces.createWorktree(sessionId);
+  writeFileSync(join(copyOf(sessionId), 'd.txt'), 'again\n');
+  git(copyOf(sessionId), 'add', 'd.txt');
+  git(copyOf(sessionId), 'commit', '-qm', 'Child again');
+  expect(
+    await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_again' }),
+  ).not.toHaveProperty('inheritedFromParent');
+});

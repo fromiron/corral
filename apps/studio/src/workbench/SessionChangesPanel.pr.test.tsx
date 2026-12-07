@@ -19,9 +19,15 @@ vi.mock('use-intl', () => {
     useTranslations: (namespace: string) =>
       Object.assign(say(namespace), {
         rich: (key: string, values: Record<string, unknown>) =>
-          say(namespace)(key, { sha: values.sha }),
+          say(namespace)(
+            key,
+            Object.fromEntries(
+              Object.entries(values).filter(([, value]) => typeof value !== 'function'),
+            ),
+          ),
       }),
     useFormatter: () => ({ dateTime: (date: Date) => date.toISOString() }),
+    useNow: () => new Date('2026-12-07T12:00:00.000Z'),
   };
 });
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -590,7 +596,7 @@ it.each([
   },
 );
 
-it('after an upload whose pull request is unconfirmed, says where the captures went and reads GitHub again', async () => {
+it('after an upload whose pull request is unconfirmed, reads the branch from GitHub and says where the captures went when no PR is there', async () => {
   const openPullRequest = vi.fn(async () => {
     throw Object.assign(new Error('Captures were uploaded. PR creation is unconfirmed.'), {
       code: 'REQUEST_OUTCOME_UNKNOWN',
@@ -600,12 +606,19 @@ it('after an upload whose pull request is unconfirmed, says where the captures w
   const f = await openWithCaptures(proofImages(), openPullRequest);
   const reads = f.pullRequest.mock.calls.length;
   await f.submit();
+  expect(f.pullRequest.mock.calls.slice(reads)).toContainEqual(['s1', true]);
   expect(f.alert()).toBe(
-    'PullRequests.dialog.captures.errors.pr_outcome_unknown_after_upload(acme/widgets,corral-proof-assets)',
+    'PullRequests.dialog.captures.errors.pr_not_found_after_upload(acme/widgets,corral-proof-assets)',
   );
-  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
-  expect(f.pullRequest.mock.calls.length).toBeGreaterThan(reads);
-  expect(f.pullRequest.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
+  f.pullRequest.mockResolvedValue(open);
+  await f.submit();
+  const ids = openPullRequest.mock.calls.map(
+    (call) => ((call as unknown[])[1] as { operationId: string }).operationId,
+  );
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
+  expect(document.querySelector('[role="dialog"]')?.hasAttribute('data-closed')).toBe(true);
 });
 
 it('marks the PR head observed while the copy is at it, and stale with both commits once it moves on', async () => {
@@ -620,9 +633,12 @@ it('marks the PR head observed while the copy is at it, and stale with both comm
   expect(stale?.textContent).toContain('ddddddd');
   expect(stale?.textContent).toContain('2026-12-07T09:30:00.000Z');
   expect(moved.row()?.querySelector('[data-provenance="observed"]')).toBeNull();
+
+  const unread = await render({ ...open, pr: { ...open.pr, headSha: null } } as PullRequestView);
+  expect(unread.row()?.querySelector('[data-provenance]')).toBeNull();
 });
 
-const inheritedDraft = (commits: number) =>
+const inheritedDraft = (commits: number | null) =>
   vi.fn(async () => ({
     title: 'Try the cookie fix',
     body: '',
@@ -634,11 +650,12 @@ const inheritedDraft = (commits: number) =>
       parentSessionId: 'parent',
       parentTitle: 'Rework sign-in',
       forkCommit: 'e'.repeat(40),
+      baseTree: 'f'.repeat(40),
     },
   }));
 
-it.each([2, 0])(
-  'keeps the Brief and PR comparisons apart in a sub-session dialog with %i inherited commits',
+it.each([2, 0, null])(
+  'keeps the Brief and PR comparisons apart in a sub-session dialog with %s inherited commits',
   async (commits) => {
     const f = await render(
       {
@@ -654,7 +671,9 @@ it.each([2, 0])(
     await act(async () => f.button('PullRequests.open')?.click());
     await settle();
     const comparison = document.querySelector<HTMLElement>('[data-pull-request-comparison]');
-    expect(comparison?.textContent).toContain('PullRequests.dialog.compare.sessionRange(eeeeeee)');
+    expect(comparison?.textContent).toContain(
+      'PullRequests.dialog.compare.sessionRange(eeeeeee,fffffff)',
+    );
     expect(comparison?.textContent).toContain(
       'PullRequests.dialog.compare.remoteRange(main,corral/fix-abc123,aaaaaaa)',
     );
@@ -662,6 +681,10 @@ it.each([2, 0])(
     const inherited = document.querySelector('[data-pull-request-inherited]');
     if (commits)
       expect(inherited?.textContent).toBe('PullRequests.dialog.inherited(2,Rework sign-in)');
+    else if (commits === null)
+      expect(inherited?.textContent).toBe(
+        'PullRequests.dialog.inheritedUnknown(Rework sign-in,origin/main)',
+      );
     else expect(inherited).toBeNull();
   },
 );

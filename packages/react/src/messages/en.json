@@ -7120,6 +7120,8 @@
         "no_start": "No start choice to wake with",
         "newer_push": "The head moved",
         "pr_closed": "The PR is no longer open",
+        "branch_changed": "The copy left the branch",
+        "pr_replaced": "Another PR took its place",
         "session_archived": "The session was archived"
       },
       "failed": "Failed: {checks}"
@@ -7130,12 +7132,13 @@
     "dialog": {
       "title": "Pull request",
       "into": "{head} → {base}",
-      "inherited": "{count, plural, one {Includes # commit} other {Includes # commits}} inherited from {parent}",
+      "inherited": "{count, plural, one {Includes # commit} other {Includes # commits}} inherited from <parent>{title}</parent>",
+      "inheritedUnknown": "May include commits inherited from <parent>{title}</parent>. The <mono>{remoteBase}</mono> branch was not read, so they can't be counted.",
       "compare": {
         "session": "Session Brief",
-        "sessionRange": "fork point {fork} → working tree",
+        "sessionRange": "fork point <mono>{fork}</mono> · baseline tree <mono>{baseTree}</mono> → working tree",
         "remote": "PR",
-        "remoteRange": "{base} → {head} · {commit}"
+        "remoteRange": "<mono>{base}</mono> → <mono>{head}</mono> · <mono>{commit}</mono>"
       },
       "titleLabel": "Title",
       "bodyLabel": "Description",
@@ -7145,6 +7148,7 @@
       "pushAndOpen": "Push and open PR",
       "moved": "The branch moved since this opened. Close it and open again.",
       "checking": "Checking whether the pull request opened…",
+      "unconfirmed": "GitHub shows no pull request for this branch yet. Open it again: Corral looks for that pull request first.",
       "captures": {
         "upload": "Upload {count, plural, one {# capture pair} other {# capture pairs}}",
         "pairs": "Capture pairs",
@@ -7164,6 +7168,7 @@
           "body_too_large": "The description is longer than GitHub allows. Shorten it, then open the pull request.",
           "pr_create_failed_after_upload": "The captures were uploaded to {branch} in {repository}, but GitHub did not create the pull request. Open it again to use the same captures.",
           "pr_outcome_unknown_after_upload": "The captures were uploaded to {branch} in {repository}. Checking whether the pull request opened…",
+          "pr_not_found_after_upload": "The captures were uploaded to {branch} in {repository}, but GitHub shows no pull request for this branch yet. Open it again to use the same captures.",
           "upload_outcome_unknown": "Corral could not confirm whether the captures were uploaded to {branch} in {repository}, so the pull request was not opened. Check that branch, or try again."
         }
       }

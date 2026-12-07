@@ -7,6 +7,7 @@ import {
   type PullRequestWatchState,
   pullRequestWakeEntry,
   pullRequestWakeText,
+  redactCredentialsAndPaths,
   type WatchedCheck,
 } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
@@ -14,6 +15,9 @@ import type { Db } from '@corral/storage-sqlite';
 export const PULL_REQUEST_SWEEP_MS = 2 * 60_000;
 const WAKE_LOG_KEPT = 50;
 const WAKE_LOG_CHECKS = 10;
+const WAKE_LOG_CHECK_CHARS = 120;
+
+type EndReason = 'pr_closed' | 'branch_changed' | 'pr_replaced' | 'session_archived';
 
 type WakeRecord = Pick<PullRequestWakeEvent, 'outcome' | 'reason' | 'headSha'> & {
   nextHeadSha?: string;
@@ -83,7 +87,7 @@ export interface PullRequestWatcherDeps {
     sessionId: string,
     entryId: string,
     reason: 'newer_push' | 'watch_ended',
-  ): Promise<void>;
+  ): Promise<boolean>;
   read(sessionId: string): Promise<void>;
   queued(sessionId: string): void;
 }
@@ -115,24 +119,52 @@ export class PullRequestWatcher {
   private readonly deps: PullRequestWatcherDeps;
   private cancelSweep: (() => void) | null = null;
   private closed = false;
+  private readonly turns = new Map<string, Promise<void>>();
 
   constructor(deps: PullRequestWatcherDeps) {
     this.deps = deps;
   }
 
-  async observe(
+  observe(
     sessionId: string,
     context: { branch: string; base: string },
     prs: readonly WatchedPr[],
     source: 'screen' | 'server',
   ): Promise<void> {
-    const row = this.row(sessionId);
+    return this.inTurn(sessionId, () => this.transition(sessionId, context, prs, source));
+  }
+
+  leave(sessionId: string): Promise<void> {
+    return this.inTurn(sessionId, async () => {
+      const row = this.row(sessionId);
+      if (row && !row.ended_at) await this.end(row, 'branch_changed');
+    });
+  }
+
+  private inTurn(sessionId: string, work: () => Promise<void>): Promise<void> {
+    const turn = (this.turns.get(sessionId) ?? Promise.resolve()).then(work);
+    const settled = turn.catch(() => {});
+    this.turns.set(sessionId, settled);
+    void settled.then(() => {
+      if (this.turns.get(sessionId) === settled) this.turns.delete(sessionId);
+    });
+    return turn;
+  }
+
+  private async transition(
+    sessionId: string,
+    context: { branch: string; base: string },
+    prs: readonly WatchedPr[],
+    source: 'screen' | 'server',
+  ) {
+    const found = this.row(sessionId);
+    const row = found && !found.ended_at ? found : null;
     const open = prs.find((pr) => pr.state === 'OPEN');
-    if (!open) {
-      if (row && !row.ended_at && row.branch === context.branch) await this.end(row, 'pr_closed');
-      return;
-    }
-    if (!row || row.ended_at || row.branch !== context.branch || row.number !== open.number) {
+    if (row && row.branch !== context.branch) await this.end(row, 'branch_changed');
+    else if (row && open && row.number !== open.number) await this.end(row, 'pr_replaced');
+    else if (row && !open) await this.end(row, 'pr_closed');
+    if (!open) return;
+    if (!row || row.branch !== context.branch || row.number !== open.number) {
       this.start(sessionId, context, open);
       return;
     }
@@ -251,8 +283,8 @@ export class PullRequestWatcher {
   private record(row: Row, number: number, event: WakeRecord) {
     const checks = (event.changes ?? [])
       .flatMap((change) => (change.kind === 'checks_failed' ? change.failed : []))
-      .map((check) => check.name)
-      .slice(0, WAKE_LOG_CHECKS);
+      .slice(0, WAKE_LOG_CHECKS)
+      .map((check) => redactCredentialsAndPaths(check.name, []).slice(0, WAKE_LOG_CHECK_CHARS));
     this.deps.db
       .prepare(
         `INSERT INTO pull_request_wake_events (session_id, number, at, outcome, reason, head_sha,
@@ -279,19 +311,21 @@ export class PullRequestWatcher {
       .run(row.session_id, row.session_id, WAKE_LOG_KEPT);
   }
 
-  private async end(row: Row, reason: 'pr_closed' | 'session_archived') {
+  private async end(row: Row, reason: EndReason) {
     await this.dropPending(row, reason);
     this.deps.db
       .prepare('UPDATE pull_request_watches SET ended_at=?, needs=NULL WHERE session_id=?')
       .run(this.deps.now(), row.session_id);
   }
 
-  private async dropPending(row: Row, reason: 'pr_closed' | 'session_archived') {
+  private async dropPending(row: Row, reason: EndReason) {
     if (!row.pending_entry) return;
     const session = await this.deps.getSession(row.session_id);
     const entry = session?.entries.find((item) => item.entryId === row.pending_entry);
-    if (entry?.state === 'queued') {
-      await this.deps.dismissEntry(row.session_id, entry.entryId, 'watch_ended');
+    if (
+      entry?.state === 'queued' &&
+      (await this.deps.dismissEntry(row.session_id, entry.entryId, 'watch_ended'))
+    ) {
       this.record(row, row.number, {
         outcome: 'discarded',
         reason,
@@ -315,14 +349,14 @@ export class PullRequestWatcher {
       : null;
     if (pending && pending.state !== 'queued') pending = null;
     if (pending && pending.pullRequest?.headSha !== pr.headRefOid) {
-      await this.deps.dismissEntry(row.session_id, pending.entryId, 'newer_push');
-      this.record(row, pr.number, {
-        outcome: 'discarded',
-        reason: 'newer_push',
-        headSha: pending.pullRequest?.headSha ?? row.head_sha,
-        nextHeadSha: pr.headRefOid,
-        entryId: pending.entryId,
-      });
+      if (await this.deps.dismissEntry(row.session_id, pending.entryId, 'newer_push'))
+        this.record(row, pr.number, {
+          outcome: 'discarded',
+          reason: 'newer_push',
+          headSha: pending.pullRequest?.headSha ?? row.head_sha,
+          nextHeadSha: pr.headRefOid,
+          entryId: pending.entryId,
+        });
       pending = null;
     }
     const state: PullRequestWatchState = {

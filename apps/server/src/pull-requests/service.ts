@@ -67,9 +67,13 @@ export interface PullRequestDeps {
   ): Promise<void> | void;
   now(): string;
   wakeLog?(sessionId: string, number: number): PullRequestWakeEvent[];
-  parentOf?(
-    sessionId: string,
-  ): Promise<{ parentSessionId: string; parentTitle: string; forkCommit: string } | null>;
+  parentOf?(sessionId: string): Promise<{
+    parentSessionId: string;
+    parentTitle: string;
+    forkCommit: string;
+    baseTree: string;
+  } | null>;
+  left?(sessionId: string): Promise<void> | void;
 }
 
 export type PullRequestRead = 'screen' | 'server' | 'passive';
@@ -188,7 +192,13 @@ export class PullRequestService {
     source: PullRequestRead = 'screen',
   ): Promise<PullRequestView> {
     const local = await this.local(sessionId);
-    if ('kind' in local) return local;
+    if ('kind' in local) {
+      const away =
+        local.kind === 'hidden' &&
+        (local.reason === 'detached' || local.reason === 'default_branch');
+      if (away && source !== 'passive') await this.deps.left?.(sessionId);
+      return local;
+    }
     const branch = local.branch;
     const ahead = local.baseRef ? await count(local.worktree, `${local.baseRef}..HEAD`) : 1;
     let kept = readRemote ? undefined : this.remote.get(sessionId);
@@ -340,12 +350,13 @@ export class PullRequestService {
     local: Local,
   ): Promise<Pick<PullRequestDraft, 'inheritedFromParent'>> {
     const parent = await this.deps.parentOf?.(sessionId);
-    if (!parent || !local.baseRef || !SHA.test(parent.forkCommit)) return {};
+    if (!parent || !SHA.test(parent.forkCommit) || !SHA.test(parent.baseTree)) return {};
     if (!(await isAncestor(local.worktree, parent.forkCommit, local.head))) return {};
-    const commits = await count(local.worktree, `${local.baseRef}..${parent.forkCommit}`).catch(
-      () => null,
-    );
-    return commits === null ? {} : { inheritedFromParent: { ...parent, commits } };
+    const remoteBase = `refs/remotes/origin/${local.base}`;
+    const commits = (await exists(local.worktree, remoteBase))
+      ? await count(local.worktree, `${remoteBase}..${parent.forkCommit}`).catch(() => null)
+      : null;
+    return { inheritedFromParent: { ...parent, commits } };
   }
 
   async open(sessionId: string, request: OpenPullRequest): Promise<OpenResult> {
@@ -569,7 +580,7 @@ export class PullRequestService {
         checks: null,
         review: null,
         conflicting: false,
-        headSha: local.head,
+        headSha: null,
       },
     });
   }

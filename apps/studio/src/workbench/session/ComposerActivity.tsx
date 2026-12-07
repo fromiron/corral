@@ -183,7 +183,13 @@ export function ComposerActivity({
         {counted && (changes || work) ? <MetaDot /> : null}
         {changes && model ? <ChangesChip model={model} /> : null}
         {changes && work ? <MetaDot /> : null}
-        {work ? <WorkEntry sessionId={sessionId} view={work} /> : null}
+        {work ? (
+          <WorkEntry
+            sessionId={sessionId}
+            view={work}
+            leading={line.kind === 'none' && !lastRun && !counted && !changes}
+          />
+        ) : null}
       </>
     ) : null;
 

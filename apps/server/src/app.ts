@@ -1612,21 +1612,24 @@ async function createCorralServer(
       pullRequestWatch?.observe(sessionId, context, prs, source),
     now: () => clock.nowIso(),
     wakeLog: (sessionId, number) => pullRequestWatch?.wakeLog(sessionId, number) ?? [],
+    left: (sessionId) => pullRequestWatch?.leave(sessionId),
     parentOf: async (sessionId) => {
       const session = await corrals.getSession(sessionId);
       const parent = session?.parentSessionId
         ? await corrals.getSession(session.parentSessionId)
         : null;
+      if (!parent || !files.subSessionReady(sessionId)) return null;
       const copy = db
         .prepare(
-          'SELECT base_commit FROM session_worktrees WHERE session_id=? AND removed_at IS NULL',
+          'SELECT base_commit, base_tree FROM session_worktrees WHERE session_id=? AND removed_at IS NULL',
         )
-        .get(sessionId) as { base_commit: string } | undefined;
-      return parent && copy
+        .get(sessionId) as { base_commit: string; base_tree: string } | undefined;
+      return copy
         ? {
             parentSessionId: parent.sessionId,
             parentTitle: parent.title,
             forkCommit: copy.base_commit,
+            baseTree: copy.base_tree,
           }
         : null;
     },
@@ -2375,12 +2378,13 @@ async function createCorralServer(
     timers: options.timers ?? systemTimers,
     getSession: (sessionId) => corrals.getSession(sessionId),
     addEntry: (sessionId, entry) => corrals.addSessionEntry(sessionId, entry),
-    dismissEntry: async (sessionId, entryId, reason) => {
-      await corrals.updateSessionEntry(sessionId, entryId, {
-        state: 'dismissed',
-        dismissal: { by: 'corral', reason },
-      });
-    },
+    dismissEntry: async (sessionId, entryId, reason) =>
+      (
+        await corrals.updateSessionEntry(sessionId, entryId, {
+          state: 'dismissed',
+          dismissal: { by: 'corral', reason },
+        })
+      ).ok,
     read: async (sessionId) => {
       await pullRequests.view(sessionId, true, 'server');
     },

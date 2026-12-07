@@ -60,7 +60,7 @@ export function createDemoWorkspaces(
     stopSetup: noTasks,
     setup: noTasks,
     pullRequest: noGit,
-    pullRequestPassive: noGit,
+    pullRequestPassive: async () => ({ kind: 'hidden', reason: 'no_paddock' }) as const,
     pullRequestDraft: noGit,
     openPullRequest: noGit,
     openSubSession: noGit,

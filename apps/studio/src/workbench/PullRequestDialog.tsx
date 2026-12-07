@@ -7,12 +7,13 @@ import {
   DialogHeader,
   DialogPanel,
   DialogTitle,
+  fontWeights,
   InputField,
   InputGroup,
   shortTree,
   Textarea,
 } from '@corral/react/components';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { PullRequestCaptures, uploadable } from './PullRequestCaptures.tsx';
@@ -88,25 +89,48 @@ export async function pushBranch(
     );
 }
 
+const mono = (chunks: ReactNode) => <span className="font-mono">{chunks}</span>;
+const parent = (chunks: ReactNode) => (
+  <span className="text-foreground" style={{ fontVariationSettings: fontWeights.semibold }}>
+    {chunks}
+  </span>
+);
+
 function Comparisons({ draft }: { draft: PullRequestDraft }) {
   const t = useTranslations('PullRequests.dialog');
   const inherited = draft.inheritedFromParent;
   if (!inherited) return null;
   return (
-    <div data-pull-request-comparison="" className="flex flex-col gap-1.5 text-caption">
-      {inherited.commits > 0 ? (
-        <p data-pull-request-inherited="" className="m-0 text-warning">
-          {t('inherited', { count: inherited.commits, parent: inherited.parentTitle })}
+    <div data-pull-request-comparison="" className="flex flex-col gap-2">
+      {inherited.commits !== 0 ? (
+        <p data-pull-request-inherited="" className="m-0 text-body text-warning">
+          {inherited.commits === null
+            ? t.rich('inheritedUnknown', {
+                parent,
+                mono,
+                title: inherited.parentTitle,
+                remoteBase: `origin/${draft.base}`,
+              })
+            : t.rich('inherited', {
+                parent,
+                count: inherited.commits,
+                title: inherited.parentTitle,
+              })}
         </p>
       ) : null}
-      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-muted-foreground">
+      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-caption text-muted-foreground">
         <dt>{t('compare.session')}</dt>
-        <dd className="m-0 min-w-0 font-mono [overflow-wrap:anywhere]">
-          {t('compare.sessionRange', { fork: shortTree(inherited.forkCommit) })}
+        <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">
+          {t.rich('compare.sessionRange', {
+            mono,
+            fork: shortTree(inherited.forkCommit),
+            baseTree: shortTree(inherited.baseTree),
+          })}
         </dd>
         <dt>{t('compare.remote')}</dt>
-        <dd className="m-0 min-w-0 font-mono [overflow-wrap:anywhere]">
-          {t('compare.remoteRange', {
+        <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">
+          {t.rich('compare.remoteRange', {
+            mono,
             base: draft.base,
             head: draft.head.branch,
             commit: shortTree(draft.head.commit),
@@ -197,6 +221,14 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
       setDialog((value) =>
         value?.controller === current.controller ? { ...value, phase, error } : value,
       );
+    const done = () => {
+      setDialog((value) => (value?.controller === current.controller ? null : value));
+      onChanged();
+    };
+    const opened = async () => {
+      const read = await (async () => workspaces.pullRequest(sessionId, true))().catch(() => null);
+      return read?.kind === 'open' && read.branch === draft.head.branch;
+    };
     try {
       if (current.action === 'push_and_open') {
         step('pushing');
@@ -210,8 +242,8 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
         head: draft.head,
         ...(consent ? { proofImages: consent } : {}),
       });
-      setDialog(null);
-      onChanged();
+      await opened();
+      done();
     } catch (failure) {
       if (failure instanceof PushFailed)
         setDialog((value) =>
@@ -220,17 +252,28 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
             : value,
         );
       const { code, reason } = failure as { code?: string; reason?: string };
-      if (reason === 'pr_outcome_unknown_after_upload') {
-        step('checking', t('dialog.captures.errors.pr_outcome_unknown_after_upload', where));
-        onChanged();
-        return;
-      }
+      const uploaded = reason === 'pr_outcome_unknown_after_upload';
       if (reason && CAPTURE_ERRORS.has(reason)) {
         step('ready', t(`dialog.captures.errors.${reason}`, where));
         return;
       }
-      if (code === 'REQUEST_OUTCOME_UNKNOWN') {
-        step('checking', t('dialog.checking'));
+      if (uploaded || code === 'REQUEST_OUTCOME_UNKNOWN') {
+        step(
+          'checking',
+          uploaded
+            ? t('dialog.captures.errors.pr_outcome_unknown_after_upload', where)
+            : t('dialog.checking'),
+        );
+        if (await opened()) {
+          done();
+          return;
+        }
+        step(
+          'ready',
+          uploaded
+            ? t('dialog.captures.errors.pr_not_found_after_upload', where)
+            : t('dialog.unconfirmed'),
+        );
         onChanged();
         return;
       }

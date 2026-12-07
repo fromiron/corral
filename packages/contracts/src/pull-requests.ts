@@ -18,7 +18,7 @@ export const PullRequestSummary = z.strictObject({
     .nullable(),
   review: z.enum(['approved', 'changes_requested', 'review_required']).nullable(),
   conflicting: z.boolean(),
-  headSha: CommitSha,
+  headSha: CommitSha.nullable(),
 });
 export type PullRequestSummary = z.infer<typeof PullRequestSummary>;
 
@@ -39,12 +39,14 @@ export const PullRequestWakeEvent = z.strictObject({
     'no_start',
     'newer_push',
     'pr_closed',
+    'branch_changed',
+    'pr_replaced',
     'session_archived',
   ]),
   headSha: CommitSha,
   nextHeadSha: CommitSha.nullable(),
   changes: z.array(z.enum(['checks_failed', 'conflicting'])),
-  checks: z.array(z.string()).max(10),
+  checks: z.array(z.string().max(120)).max(10),
 });
 export type PullRequestWakeEvent = z.infer<typeof PullRequestWakeEvent>;
 
@@ -162,10 +164,11 @@ export const PullRequestDraft = z.strictObject({
   source: z.enum(['model', 'commits']),
   inheritedFromParent: z
     .strictObject({
-      commits: z.int().nonnegative(),
+      commits: z.int().nonnegative().nullable(),
       parentSessionId: Identifier,
       parentTitle: z.string(),
       forkCommit: CommitSha,
+      baseTree: CommitSha,
     })
     .optional(),
 });

@@ -33,7 +33,9 @@ const failing = (...names: string[]) =>
     detailsUrl: `https://ci/${name}`,
   }));
 
-async function setup(options: { started?: boolean; failSave?: () => boolean } = {}) {
+async function setup(
+  options: { started?: boolean; failSave?: () => boolean; startedFirst?: boolean } = {},
+) {
   const db = openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
@@ -51,7 +53,8 @@ async function setup(options: { started?: boolean; failSave?: () => boolean } = 
     } as NewSessionEntry);
     if (!first.ok) throw new Error(first.message);
   }
-  let current = pr();
+  let listed = [pr()];
+  let branch = 'corral/login-fix';
   const timers: (() => void)[] = [];
   const queued = vi.fn();
   const watcher: PullRequestWatcher = new PullRequestWatcher({
@@ -73,13 +76,15 @@ async function setup(options: { started?: boolean; failSave?: () => boolean } = 
         ? Promise.resolve({ ok: false, error: 'storage_unavailable', message: 'disk' })
         : repository.addSessionEntry(id, entry),
     dismissEntry: async (id, entryId, reason) => {
-      await repository.updateSessionEntry(id, entryId, {
+      if (options.startedFirst)
+        await repository.updateSessionEntry(id, entryId, { state: 'started' });
+      const dismissed = await repository.updateSessionEntry(id, entryId, {
         state: 'dismissed',
         dismissal: { by: 'corral', reason },
       });
+      return dismissed.ok;
     },
-    read: (id) =>
-      watcher.observe(id, { branch: 'corral/login-fix', base: 'main' }, [current], 'server'),
+    read: (id) => watcher.observe(id, { branch, base: 'main' }, listed, 'server'),
     queued,
   });
   const sweep = async () => {
@@ -103,8 +108,16 @@ async function setup(options: { started?: boolean; failSave?: () => boolean } = 
     sweep,
     wakes,
     set: (next: WatchedPr) => {
-      current = next;
+      listed = [next];
     },
+    move: (to: string, prs: WatchedPr[] = []) => {
+      branch = to;
+      listed = prs;
+    },
+    watch: () =>
+      db
+        .prepare('SELECT number, branch, ended_at FROM pull_request_watches WHERE session_id=?')
+        .get(sessionId) as { number: number; branch: string; ended_at: string | null },
     screen: (next: WatchedPr) =>
       watcher.observe(sessionId, { branch: 'corral/login-fix', base: 'main' }, [next], 'screen'),
   };
@@ -321,4 +334,95 @@ it('ends the watch, and drops its unstarted wake, once the session is archived',
     outcome: 'discarded',
     reason: 'session_archived',
   });
+});
+
+const queuedWake = async (f: Awaited<ReturnType<typeof setup>>) => {
+  await f.watcher.onRunEnded(f.sessionId);
+  f.set(pr({ statusCheckRollup: failing('test') }));
+  await f.sweep();
+  expect((await f.wakes()).map((wake) => wake.state)).toEqual(['queued']);
+};
+const settled = async (f: Awaited<ReturnType<typeof setup>>) =>
+  (await f.wakes()).map((wake) => [wake.state, wake.dismissal?.reason]);
+const log = (f: Awaited<ReturnType<typeof setup>>, number: number) =>
+  f.watcher.wakeLog(f.sessionId, number).map((event) => [event.outcome, event.reason]);
+
+it('ends the watch and drops its waiting wake when the copy moves to a branch without a PR', async () => {
+  const f = await setup();
+  await queuedWake(f);
+  f.move('corral/other');
+  await f.watcher.onRunEnded(f.sessionId);
+  expect(await settled(f)).toEqual([['dismissed', 'watch_ended']]);
+  expect(log(f, 12)[0]).toEqual(['discarded', 'branch_changed']);
+  expect(f.watch().ended_at).not.toBeNull();
+});
+
+it('drops the old PR’s waiting wake before it watches the PR of the branch it moved to', async () => {
+  const f = await setup();
+  await queuedWake(f);
+  f.move('corral/other', [pr({ number: 13, url: 'https://github.com/acme/widgets/pull/13' })]);
+  await f.watcher.onRunEnded(f.sessionId);
+  expect(await settled(f)).toEqual([['dismissed', 'watch_ended']]);
+  expect(log(f, 12)[0]).toEqual(['discarded', 'branch_changed']);
+  expect(log(f, 13)).toEqual([]);
+  expect(f.watch()).toMatchObject({ number: 13, branch: 'corral/other', ended_at: null });
+});
+
+it('drops the waiting wake when another PR replaces it on the same branch', async () => {
+  const f = await setup();
+  await queuedWake(f);
+  f.move('corral/login-fix', [
+    pr({ state: 'CLOSED', statusCheckRollup: failing('test') }),
+    pr({ number: 13, url: 'https://github.com/acme/widgets/pull/13' }),
+  ]);
+  await f.watcher.onRunEnded(f.sessionId);
+  expect(await settled(f)).toEqual([['dismissed', 'watch_ended']]);
+  expect(log(f, 12)[0]).toEqual(['discarded', 'pr_replaced']);
+  expect(f.watch()).toMatchObject({ number: 13, ended_at: null });
+});
+
+it('ends the watch when the copy leaves its branch for a detached HEAD or the default branch', async () => {
+  const f = await setup();
+  await queuedWake(f);
+  await f.watcher.leave(f.sessionId);
+  expect(await settled(f)).toEqual([['dismissed', 'watch_ended']]);
+  expect(log(f, 12)[0]).toEqual(['discarded', 'branch_changed']);
+  expect(f.watch().ended_at).not.toBeNull();
+  await f.watcher.leave(f.sessionId);
+  expect(log(f, 12)).toHaveLength(2);
+});
+
+it('wakes once when two reads see the same new failure at the same time', async () => {
+  const f = await setup();
+  await f.watcher.onRunEnded(f.sessionId);
+  f.set(pr({ statusCheckRollup: failing('test') }));
+  await Promise.all([f.watcher.onRunEnded(f.sessionId), f.watcher.onRunEnded(f.sessionId)]);
+  expect(await f.wakes()).toHaveLength(1);
+  expect(log(f, 12)).toEqual([['woke', 'new_change']]);
+});
+
+it('records no discard when the queue started the wake before it could be dropped', async () => {
+  const f = await setup({ startedFirst: true });
+  await queuedWake(f);
+  f.set(pr({ headRefOid: HEAD_B }));
+  await f.sweep();
+  expect(await settled(f)).toEqual([['started', undefined]]);
+  expect(log(f, 12)).toEqual([['woke', 'new_change']]);
+});
+
+it('keeps check names in the wake log without credentials, paths or unbounded length', async () => {
+  const f = await setup();
+  await f.watcher.onRunEnded(f.sessionId);
+  f.set(
+    pr({
+      statusCheckRollup: failing(
+        'deploy token=ghp_abcdef123456',
+        'lint /home/dev/acme/cfg.yml',
+        'x'.repeat(300),
+      ),
+    }),
+  );
+  await f.sweep();
+  const [event] = f.watcher.wakeLog(f.sessionId, 12);
+  expect(event?.checks).toEqual(['deploy [credential redacted]', 'lint [path]', 'x'.repeat(120)]);
 });
