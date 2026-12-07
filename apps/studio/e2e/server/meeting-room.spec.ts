@@ -578,13 +578,25 @@ test.describe('default simulation', () => {
     await expect
       .poll(async () => (await meeting(page, id)).minutes?.[0]?.document?.candidates.length)
       .toBe(1);
+    const desktop = page.viewportSize() ?? { width: 1280, height: 800 };
+    await page.setViewportSize({ width: 320, height: 800 });
     await page
       .getByRole('button', { name: 'Review in the whiteboard', exact: true })
       .first()
       .click();
     await page.getByRole('button', { name: 'Review and adopt', exact: true }).click();
-    await page.getByRole('button', { name: 'Adopt decision', exact: true }).click();
+    await page.getByRole('button', { name: 'Adopt decision', exact: true }).press('Enter');
     await expect.poll(async () => (await meeting(page, id)).decisions?.length).toBe(1);
+    const heading = whiteboard(page).getByRole('heading', {
+      name: 'Try the meeting handoff in simulation',
+      exact: true,
+    });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    await expect(whiteboard(page).getByText('Decision v1', { exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+    await page.setViewportSize(desktop);
     await page.getByRole('button', { name: 'Hand off to work', exact: true }).click();
     await page
       .getByRole('textbox', { name: 'New conversation name', exact: true })

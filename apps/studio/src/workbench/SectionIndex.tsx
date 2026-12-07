@@ -1,5 +1,6 @@
 import { Button } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
+import { prefersReducedMotion } from './reviewNavigation.ts';
 
 /**
  * Links to the parts of a long settings page, so what the page manages is visible at its top
@@ -17,7 +18,10 @@ export function SectionIndex({ sections }: { sections: { id: string; label: stri
           size="compact"
           onClick={() => {
             const target = document.getElementById(section.id);
-            target?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            target?.scrollIntoView({
+              block: 'start',
+              behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+            });
             target?.focus({ preventScroll: true });
           }}
         >
