@@ -125,6 +125,7 @@ async function start(
   live: LiveModels,
   config: Record<string, unknown> = { modelProfiles: FAKE_PROFILES },
   workspace = temp('workspace'),
+  extra: Partial<Parameters<typeof startCorralServer>[0]> = {},
 ) {
   await mkdir(join(workspace, '.corral'), { recursive: true });
   writeFileSync(
@@ -137,6 +138,7 @@ async function start(
     bootstrapToken: TOKEN,
     agents: new ScriptedAgentAdapter({ turns: 1 }),
     live,
+    ...extra,
   });
   servers.push(server);
   const login = await fetch(`${server.url}/api/v1/session`, {
@@ -1100,5 +1102,144 @@ describe('endpoint models over HTTP', () => {
       (view) => (view?.modelFetch as { kind?: string } | null)?.kind === 'connected',
     );
     expect(router).toMatchObject({ modelCount: 1 });
+  });
+
+  it('gives built-in models with different transports distinct endpoint identities', async () => {
+    const credentials = new InMemoryCredentialStore();
+    await credentials.modify('openrouter', async () => ({
+      type: 'api_key',
+      key: 'fixture-openrouter-key',
+    }));
+    const models = createModels({
+      credentials,
+      authContext: { env: async () => undefined, fileExists: async () => false },
+    });
+    const faux = createFauxCore({
+      provider: 'openrouter',
+      models: [
+        { id: 'anthropic/claude-fixture' },
+        { id: 'openai/gpt-fixture' },
+        { id: 'openai/gpt-sibling' },
+      ],
+    });
+    const [claude, gpt, sibling] = faux.models;
+    models.setProvider(
+      createProvider({
+        id: 'openrouter',
+        name: 'OpenRouter',
+        auth: { apiKey: envApiKeyAuth('OpenRouter key', []) },
+        models: [
+          { ...claude!, api: 'anthropic-messages', baseUrl: 'https://openrouter.ai/api' },
+          { ...gpt!, api: 'openai-completions', baseUrl: 'https://openrouter.ai/api/v1' },
+          { ...sibling!, api: 'openai-completions', baseUrl: 'https://openrouter.ai/api/v1' },
+        ],
+        api: { stream: faux.stream, streamSimple: faux.streamSimple },
+      }),
+    );
+    const registry = new ModelRegistry(models, [], {
+      credentials,
+      getDeviceId: () => 'test-device',
+    });
+    await registry.refreshStatus();
+    const a = registry.resolve(
+      connectionProfileId('openrouter', 'anthropic/claude-fixture'),
+      'live',
+    );
+    const b = registry.resolve(connectionProfileId('openrouter', 'openai/gpt-fixture'), 'live');
+    const c = registry.resolve(connectionProfileId('openrouter', 'openai/gpt-sibling'), 'live');
+    if (!a.ok || !b.ok || !c.ok) throw new Error('expected all openrouter models to resolve');
+    expect(a.snapshot.endpointIdentity).toMatch(/^[a-f0-9]{64}$/);
+    expect(b.snapshot.endpointIdentity).toMatch(/^[a-f0-9]{64}$/);
+    expect(a.snapshot.endpointIdentity).not.toBe(b.snapshot.endpointIdentity);
+    expect(b.snapshot.endpointIdentity).toBe(c.snapshot.endpointIdentity);
+  });
+
+  it('rejects an in-flight quota read when the borrowed Codex CLI account changes before completion', async () => {
+    const dir = temp('codex-quota');
+    const codexPath = join(dir, 'auth.json');
+    writeFileSync(
+      codexPath,
+      JSON.stringify({ tokens: { access_token: FAKE_CODEX_ACCESS, account_id: 'acct-first' } }),
+      { mode: 0o600 },
+    );
+    const credentials = new LayeredCredentialStore(
+      new FileCredentialStore(join(dir, 'own')),
+      codexPath,
+    );
+    const models = createModels({
+      credentials,
+      authContext: { env: async () => undefined, fileExists: async () => false },
+    });
+    const faux = createFauxCore({ provider: 'openai-codex', models: [{ id: 'gpt-x' }] });
+    models.setProvider(
+      createProvider({
+        id: 'openai-codex',
+        name: 'OpenAI Codex (legacy)',
+        auth: {
+          apiKey: envApiKeyAuth('OpenAI Codex API key', []),
+          oauth: {
+            name: 'OpenAI Codex (legacy)',
+            isSubscription: true,
+            async login() {
+              throw new Error('not in this test');
+            },
+            async refresh(credential) {
+              return credential;
+            },
+            async toAuth(credential) {
+              return { apiKey: credential.access };
+            },
+          },
+        },
+        models: faux.models,
+        api: { stream: faux.stream, streamSimple: faux.streamSimple },
+      }),
+    );
+    let entered!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let release!: () => void;
+    const done = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const context = await start(
+      {
+        models,
+        credentials,
+        getDeviceId: () => 'test-device',
+        configDir: join(dir, 'config'),
+        agents: () => new ScriptedAgentAdapter({ turns: 1 }),
+      },
+      { modelProfiles: [] },
+      temp('workspace'),
+      {
+        providerQuotaReader: {
+          'openai-codex': async () => {
+            entered();
+            await done;
+            return [
+              { label: 'Requests', remaining: 7, limit: 100, unit: 'requests', resetAt: null },
+            ];
+          },
+        },
+      },
+    );
+    const pending = context.json('/models/providers/openai-codex/quota', { method: 'POST' });
+    await reading;
+    writeFileSync(
+      codexPath,
+      JSON.stringify({ tokens: { access_token: FAKE_CODEX_ACCESS, account_id: 'acct-second' } }),
+      { mode: 0o600 },
+    );
+    release();
+    const response = await pending;
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      providerId: 'openai-codex',
+      source: 'provider_endpoint',
+      status: 'failed',
+      windows: [],
+    });
   });
 });

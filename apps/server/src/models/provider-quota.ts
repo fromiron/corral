@@ -61,15 +61,18 @@ export class ProviderQuota {
   private readonly now: () => string;
   private readonly readers: ProviderQuotaReaders;
   private readonly revisionOf?: (providerId: string) => string | undefined;
+  private readonly refreshRevision?: (providerId: string) => Promise<void>;
 
   constructor(
     now: () => string,
     readers: ProviderQuotaReaders = {},
     revisionOf?: (providerId: string) => string | undefined,
+    refreshRevision?: (providerId: string) => Promise<void>,
   ) {
     this.now = now;
     this.readers = readers;
     this.revisionOf = revisionOf;
+    this.refreshRevision = refreshRevision;
   }
 
   observe(providerId: string, headers: Headers, observedAt: string, revision?: string) {
@@ -89,6 +92,7 @@ export class ProviderQuota {
   }
 
   async read(providerId: string): Promise<ProviderQuotaSnapshot> {
+    await this.refreshRevision?.(providerId);
     const revision = this.revisionOf?.(providerId);
     const reader = Object.hasOwn(this.readers, providerId) ? this.readers[providerId] : undefined;
     if (!reader) {
@@ -110,6 +114,7 @@ export class ProviderQuota {
         unit: redactCredentialsAndPaths(window.unit, []),
       }));
       signal.throwIfAborted();
+      await this.refreshRevision?.(providerId);
       if (revision !== this.revisionOf?.(providerId)) throw new Error('connection changed');
       return {
         providerId,

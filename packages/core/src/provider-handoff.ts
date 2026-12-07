@@ -32,15 +32,21 @@ export function continuationTarget(
   models: Record<string, ModelProfileSnapshot>,
   mode: 'mock' | 'live',
   external?: ExternalContinuationTarget,
+  requireBrief = true,
 ): ProviderContinuationTarget | undefined {
-  const node = definition.nodes.find(
-    (node) =>
-      isWorkAgent(node) &&
-      node.invocation === 'scheduled' &&
-      node.inputBindings.some(
-        (binding) => binding.kind === 'run_input' && binding.name === 'brief',
-      ),
-  );
+  const node =
+    definition.nodes.find(
+      (node) =>
+        isWorkAgent(node) &&
+        node.invocation === 'scheduled' &&
+        node.inputBindings.some(
+          (binding) => binding.kind === 'run_input' && binding.name === 'brief',
+        ),
+    ) ??
+    (requireBrief
+      ? undefined
+      : (definition.nodes.find((node) => isWorkAgent(node) && node.invocation === 'scheduled') ??
+        definition.nodes.find((node) => isWorkAgent(node))));
   if (!node || !isWorkAgent(node)) return;
   const role = definition.roles.find((role) => role.id === node.roleId);
   if (!role) return;
@@ -69,6 +75,18 @@ export function continuationTarget(
     nodeId: node.id,
     ...(model.provider ? { providerId: model.provider } : {}),
   };
+}
+
+export function continuationModel(
+  definition: CorralDefinition,
+  models: Record<string, ModelProfileSnapshot>,
+  target: ProviderContinuationTarget,
+): ModelProfileSnapshot | undefined {
+  if (target.kind !== 'pi') return undefined;
+  const node = definition.nodes.find((item) => item.id === target.nodeId);
+  if (!node || !isWorkAgent(node)) return undefined;
+  const role = definition.roles.find((item) => item.id === node.roleId);
+  return role ? models[role.modelProfile] : undefined;
 }
 
 function safeLabel(label: string) {

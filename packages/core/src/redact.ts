@@ -30,7 +30,13 @@ export function redactCredentialsAndPaths(
     );
   if (additionalPathPattern) text = text.replace(additionalPathPattern, '[path]');
   return text
-    .replace(/\\\\[^\\\s/]+\\[^\\\s/]+(?:\\[^\s"']+)*/g, '[path]')
+    .replace(/"\\\\[^\\/\r\n"]+\\[^\\/\r\n"]+(?:\\[^\r\n"]*)?"/g, '"[path]"')
+    .replace(/'\\\\[^\\/\r\n']+\\[^\\/\r\n']+(?:\\[^\r\n']*)?'/g, "'[path]'")
+    .replace(/`\\\\[^\\/\r\n`]+\\[^\\/\r\n`]+(?:\\[^\r\n`]*)?`/g, '`[path]`')
+    .replace(
+      /\\\\[^\s\\/:<>"'|*?]+(?:\\[^\\\r\n/:<>"'|*?]+(?=\\(?!\\)))*\\(?:[^\s\\/:<>"'|*?.]+(?: [^\s\\/:<>"'|*?.]+){1,4}(?:\.[A-Za-z0-9]{1,10})+(?![A-Za-z0-9_])|[^\s\\/:<>"'|*?]+)\\?/g,
+      '[path]',
+    )
     .replace(/(?:[A-Za-z]:\\|(?<![:/\w\]])\/)(?:[^\s:<>"'|]+[\\/])*[^\s:<>"'|]*/g, '[path]');
 }
 

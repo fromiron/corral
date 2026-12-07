@@ -1,4 +1,4 @@
-import type { AgentStartInput } from '@corral/contracts';
+import { type AgentStartInput, isWorkAgent, type ModelProfileSnapshot } from '@corral/contracts';
 import {
   FakeClock,
   Gate,
@@ -6,8 +6,10 @@ import {
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
-import { utf8ToBytes } from '@noble/hashes/utils.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it } from 'vitest';
+import { canonicalJson } from '../src/canonical-json.ts';
 import {
   Coordinator,
   createTextAttachment,
@@ -19,6 +21,7 @@ import {
   waitForProjection,
 } from '../src/index.ts';
 import { buildProviderHandoff, continuationTarget } from '../src/provider-handoff.ts';
+import { redactPortableText } from '../src/redact.ts';
 
 // a session follow-up carries the session's earlier requests and answers as turns the
 // Coordinator copies from its own records, instead of "Start from this earlier version".
@@ -32,6 +35,8 @@ function setup(
     gate?: Gate;
     namespace?: string;
     providers?: true;
+    resolveModel?: (profile: string) => ModelProfileSnapshot;
+    checkpoint?: boolean;
     answer?: string;
   } = {},
   store = new InMemoryRunStore(),
@@ -42,12 +47,13 @@ function setup(
     clock: new FakeClock(),
     // A second Coordinator on the same store needs its own IDs.
     ids: new SequentialIdFactory(options.namespace),
-    ...(options.providers
+    ...(options.checkpoint ? { runtimeRecovery: { confirm: async () => {} } } : {}),
+    ...(options.providers || options.resolveModel
       ? {
           models: {
             resolve: (profile: string) => ({
               ok: true as const,
-              snapshot: {
+              snapshot: options.resolveModel?.(profile) ?? {
                 profile,
                 provider: profile,
                 modelId: `${profile}-model`,
@@ -71,10 +77,23 @@ function setup(
         if (turn === 1) starts.push(JSON.parse(JSON.stringify(input)) as AgentStartInput);
         if (input.inputs.some((i) => i.text === 'HOLD')) await options.gate?.wait();
       },
-      script: async (input) =>
-        input.inputs.some((i) => i.text === 'FAIL')
+      script: async (input, host) => {
+        if (options.checkpoint && host.checkpointContext) {
+          const context = {
+            messages: [{ role: 'user', content: input.runId, timestamp: 1 }],
+          };
+          await host.checkpointContext({
+            version: 1,
+            runtime: 'pi-core',
+            piVersion: '1.3.0',
+            context,
+            contextHash: bytesToHex(sha256(utf8ToBytes(canonicalJson(context)))),
+          });
+        }
+        return input.inputs.some((i) => i.text === 'FAIL')
           ? { outcome: 'failed', error: 'scripted' }
-          : null,
+          : null;
+      },
     }),
   });
   return { coordinator, transport: new InProcessTransport(coordinator), starts, store };
@@ -189,6 +208,178 @@ describe('session conversation continuity', () => {
     if (!rerun.runId) throw new Error(rerun.receipt.error?.message ?? 'The replay failed');
     await waitForProjection(s.transport, rerun.runId, (p) => ended(p.status));
     expect(handoffOf(startOf(s, rerun.runId)[0])).toBe(handoffOf(input));
+  });
+
+  it('creates checkpoints on the second ordinary turn after a provider handoff across restart', async () => {
+    const store = new InMemoryRunStore();
+    const firstBoot = setup({ providers: true, checkpoint: true, answer: 'Observed reply' }, store);
+    const a = await turn(firstBoot, 'cp_a', 'Start on A', { profile: 'first', mode: 'live' });
+    const b1 = await turn(firstBoot, 'cp_b1', 'Switch to B', {
+      profile: 'second',
+      mode: 'live',
+      conversation: { throughRunId: a.runId },
+    });
+    expect(b1.projection?.status).toBe('succeeded');
+    expect(Object.keys(b1.projection?.runtimeCheckpoints ?? {}).length).toBeGreaterThan(0);
+    const restarted = setup(
+      { providers: true, checkpoint: true, namespace: 'reopened', answer: 'Observed reply' },
+      store,
+    );
+    const b2 = await turn(restarted, 'cp_b2', 'Continue on B', {
+      profile: 'second',
+      mode: 'live',
+      conversation: { throughRunId: b1.runId },
+    });
+    expect(b2.projection?.status).toBe('succeeded');
+    expect(Object.keys(b2.projection?.runtimeCheckpoints ?? {}).length).toBeGreaterThan(0);
+    expect(handoffOf(startOf(restarted, b2.runId)[0])).toBe(
+      handoffOf(startOf(firstBoot, b1.runId)[0]),
+    );
+  });
+
+  it('keeps the provider boundary across an intervening run without a brief binding', async () => {
+    for (const interveningProfile of ['first', 'second'] as const) {
+      const s = setup({
+        providers: true,
+        namespace: `criteria_${interveningProfile}`,
+        answer: 'Observed /home/private/answer',
+      });
+      const first = await turn(s, 'brief_a', 'Authored on A', {
+        profile: 'first',
+        references: [createTextAttachment('secret.txt', 'text/plain', 'ATTACHMENT_SECRET')],
+      });
+      const criteriaOnly = linearCorral(['writer']);
+      for (const role of criteriaOnly.roles) role.modelProfile = interveningProfile;
+      for (const node of criteriaOnly.nodes)
+        if (isWorkAgent(node)) node.inputBindings = [{ kind: 'run_input', name: 'criteria' }];
+      criteriaOnly.input = { ...criteriaOnly.input, brief: 'Criteria only step' };
+      const middle = s.coordinator.startRun({
+        schemaVersion: '0.1',
+        commandId: 'criteria_mid',
+        definition: criteriaOnly,
+        mode: 'mock',
+        sessionId: SESSION,
+        conversation: { throughRunId: first.runId },
+      });
+      if (!middle.runId) throw new Error(middle.receipt.error?.message ?? 'middle failed');
+      await waitForProjection(s.transport, middle.runId, (p) => ended(p.status));
+      const next = await turn(s, 'brief_b', 'Now on B', {
+        profile: 'second',
+        conversation: { throughRunId: middle.runId },
+      });
+      expect(started(s, next.runId).providerHandoff).toBeDefined();
+      const [input] = startOf(s, next.runId);
+      expect(input?.conversation).toBeUndefined();
+      expect(handoffOf(input)).toContain('Authored on A');
+      expect(JSON.stringify(input)).not.toMatch(/ATTACHMENT_SECRET|\/home\/private\/answer/);
+    }
+  });
+
+  it('redacts quoted and unquoted UNC paths containing spaces without leaving trailing segments visible', async () => {
+    const quotedDouble = String.raw`"\\fixture-host\share\Quarterly Reports\team plan.txt"`;
+    const quotedSingle = String.raw`'\\fixture-host\share\Quarterly Reports\team plan.txt'`;
+    const quotedTick = '`\\\\fixture-host\\share\\Quarterly Reports\\team plan.txt`';
+    const unquoted = String.raw`See \\fixture-host\share\Quarterly Reports\team plan.txt please`;
+    const pair = String.raw`Compare \\host-a\share\one.txt and \\host-b\share\two.txt`;
+    const prose = String.raw`Review \\fixture-host\share\notes today`;
+    const proseFile = String.raw`Compare \\host-a\share\one.txt and see index.ts`;
+    expect(redactPortableText(quotedDouble)).toBe('"[path]"');
+    expect(redactPortableText(quotedSingle)).toBe("'[path]'");
+    expect(redactPortableText(quotedTick)).toBe('`[path]`');
+    expect(redactPortableText(unquoted)).toBe('See [path] please');
+    expect(redactPortableText(pair)).toBe('Compare [path] and [path]');
+    expect(redactPortableText(prose)).toBe('Review [path] today');
+    expect(redactPortableText(proseFile)).toBe('Compare [path] and see index.ts');
+    const s = setup({ providers: true, answer: 'Observed reply' });
+    const first = await turn(s, 'unc_a', `Inspect ${quotedDouble}`, { profile: 'first' });
+    const next = await turn(s, 'unc_b', 'Continue', {
+      profile: 'second',
+      conversation: { throughRunId: first.runId },
+    });
+    const text = handoffOf(startOf(s, next.runId)[0]);
+    expect(text).toContain('Inspect "[path]"');
+    expect(text).not.toMatch(/Quarterly|Reports|team plan|fixture-host/);
+  });
+
+  it('continues unchanged compatible endpoints and built-in models across upgrade without a spurious handoff', async () => {
+    const legacyHash = 'a'.repeat(64);
+    const changedHash = 'b'.repeat(64);
+    const identityA = '1'.repeat(64);
+    const identityB = '2'.repeat(64);
+    let upgraded = false;
+    let urlChanged = false;
+    const store = new InMemoryRunStore();
+    const s = setup(
+      {
+        resolveModel: (profile) =>
+          profile === 'router-alpha'
+            ? {
+                profile,
+                provider: 'router',
+                modelId: 'alpha',
+                auth: 'api_key',
+                endpointHash: urlChanged ? changedHash : legacyHash,
+                ...(upgraded ? { endpointIdentity: urlChanged ? identityB : identityA } : {}),
+              }
+            : {
+                profile,
+                provider: 'openai',
+                modelId: 'gpt-4o',
+                auth: 'api_key',
+                ...(upgraded ? { endpointIdentity: identityA } : {}),
+              },
+      },
+      store,
+    );
+    const firstEndpoint = await turn(s, 'upgrade_ep_1', 'Legacy endpoint turn', {
+      profile: 'router-alpha',
+    });
+    expect(s.store.getRun(firstEndpoint.runId)?.snapshot.continuationTarget?.key).toBe(
+      `router:${legacyHash}`,
+    );
+    upgraded = true;
+    const secondEndpoint = await turn(s, 'upgrade_ep_2', 'Upgraded endpoint turn', {
+      profile: 'router-alpha',
+      conversation: { throughRunId: firstEndpoint.runId },
+    });
+    expect(started(s, secondEndpoint.runId).providerHandoff).toBeUndefined();
+    expect(startOf(s, secondEndpoint.runId)[0]?.conversation?.turns.map((t) => t.runId)).toEqual([
+      firstEndpoint.runId,
+    ]);
+    urlChanged = true;
+    const thirdEndpoint = await turn(s, 'upgrade_ep_3', 'Reconfigured URL turn', {
+      profile: 'router-alpha',
+      conversation: { throughRunId: secondEndpoint.runId },
+    });
+    expect(started(s, thirdEndpoint.runId).providerHandoff).toBeDefined();
+
+    upgraded = false;
+    const builtinStore = new InMemoryRunStore();
+    const b = setup(
+      {
+        namespace: 'builtin_upgrade',
+        resolveModel: (profile) => ({
+          profile,
+          provider: 'openai',
+          modelId: 'gpt-4o',
+          auth: 'api_key',
+          ...(upgraded ? { endpointIdentity: identityA } : {}),
+        }),
+      },
+      builtinStore,
+    );
+    const firstBuiltin = await turn(b, 'upgrade_bi_1', 'Legacy builtin turn', {
+      profile: 'openai-gpt',
+    });
+    upgraded = true;
+    const secondBuiltin = await turn(b, 'upgrade_bi_2', 'Upgraded builtin turn', {
+      profile: 'openai-gpt',
+      conversation: { throughRunId: firstBuiltin.runId },
+    });
+    expect(started(b, secondBuiltin.runId).providerHandoff).toBeUndefined();
+    expect(startOf(b, secondBuiltin.runId)[0]?.conversation?.turns.map((t) => t.runId)).toEqual([
+      firstBuiltin.runId,
+    ]);
   });
 
   it('redacts standalone PATs and UNC paths in a sent handoff', async () => {

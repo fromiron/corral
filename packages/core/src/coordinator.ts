@@ -196,6 +196,7 @@ import {
 } from './projection.ts';
 import {
   buildProviderHandoff,
+  continuationModel,
   continuationTarget,
   type ExternalContinuationTarget,
   PROVIDER_HANDOFF,
@@ -2200,7 +2201,9 @@ export class Coordinator {
             this.externalContinuationTarget,
           )
         : undefined;
-    const source = through && this.continuationOf(through);
+    const targetState = target
+      ? { target, model: continuationModel(planned.definition, models, target) }
+      : undefined;
     const sessionId = request.sessionId;
     const handoffSource =
       branch?.preview.artifactVersionId === null && branch.source.snapshot.providerHandoff
@@ -2213,29 +2216,34 @@ export class Coordinator {
         message: 'the source provider handoff is unavailable',
       });
     let handoffPacket: ProviderHandoffPacket | undefined = replayHandoff ?? undefined;
-    if (sessionId && target && !request.startFrom && !recovery && !forkFrom && !branch) {
-      if (through && source && !sameContinuationTarget(source, target)) {
-        const { turns, omitted } = this.sessionTurns(sessionId, through.runId, true);
-        handoffPacket = buildProviderHandoff(
-          {
-            kind: source.kind,
-            sessionId,
-            runId: through.runId,
-            label: source.label,
-            turns,
-            providerId: source.providerId,
-            previouslyOmitted: omitted,
-          },
-          target,
-          this.clock.nowIso(),
-          this.policy.maxArtifactBytes,
-        );
-      } else if (!through && this.importedHistory) {
+    if (sessionId && targetState && !request.startFrom && !recovery && !forkFrom && !branch) {
+      if (through) {
+        const activeRuns = this.activeSessionRuns(sessionId, through.runId);
+        const mismatch = this.mismatchedContinuation(activeRuns, targetState);
+        if (mismatch) {
+          const { source } = mismatch;
+          const { turns, omitted } = this.sessionTurns(sessionId, through.runId, true);
+          handoffPacket = buildProviderHandoff(
+            {
+              kind: source.kind,
+              sessionId,
+              runId: through.runId,
+              label: source.label,
+              turns,
+              providerId: source.providerId,
+              previouslyOmitted: omitted,
+            },
+            targetState.target,
+            this.clock.nowIso(),
+            this.policy.maxArtifactBytes,
+          );
+        }
+      } else if (this.importedHistory) {
         const history = this.importedHistory(sessionId);
         if (history && !this.store.listRuns().some((run) => run.sessionId === sessionId))
           handoffPacket = buildProviderHandoff(
             { kind: 'imported', sessionId, history },
-            target,
+            targetState.target,
             this.clock.nowIso(),
             this.policy.maxArtifactBytes,
           );
@@ -2243,7 +2251,7 @@ export class Coordinator {
     }
     const conversation =
       through && sessionId && !handoffPacket
-        ? this.sessionConversation(sessionId, through.runId)
+        ? this.sessionConversation(sessionId, through.runId, targetState)
         : inheritedConversation;
     if (conversation && 'error' in conversation) return refuse(conversation.error);
     const images: ImageInput[] = [];
@@ -2797,7 +2805,13 @@ export class Coordinator {
             SESSION_CONVERSATION,
             canonicalJson(conversation.conversation),
           );
-        if (handoffPacket) this.store.putArtifactText(runId, PROVIDER_HANDOFF, handoffPacket.text);
+        const handoffBody =
+          handoffPacket?.text ??
+          (conversation?.provenance.handoff
+            ? this.continuedHandoff(conversation.provenance.handoff)?.text
+            : undefined);
+        if (handoffBody !== undefined)
+          this.store.putArtifactText(runId, PROVIDER_HANDOFF, handoffBody);
         if (recovery && snapshot.resumedFrom)
           this.store.putArtifactText(
             runId,
@@ -3081,9 +3095,72 @@ export class Coordinator {
       : null;
   }
 
-  private continuationOf(run: StoredRun) {
+  private continuationOf(run: StoredRun, requireBrief = true) {
     const { continuationTarget: frozen, definition, models, mode } = run.snapshot;
-    return frozen ?? continuationTarget(definition, models, mode, this.externalContinuationTarget);
+    return (
+      frozen ??
+      continuationTarget(definition, models, mode, this.externalContinuationTarget, requireBrief)
+    );
+  }
+
+  private continuationStateOf(run: StoredRun): ContinuationState | undefined {
+    const target = this.continuationOf(run, false);
+    if (!target) return undefined;
+    return {
+      target,
+      model: continuationModel(run.snapshot.definition, run.snapshot.models, target),
+    };
+  }
+
+  private endedSessionRuns(sessionId: string, throughRunId: string): StoredRun[] {
+    const read = (runId: string) => {
+      const stored = this.store.getRun(runId);
+      return stored
+        ? { ...stored, projection: this.live.get(runId)?.projection ?? stored.projection }
+        : null;
+    };
+    const order = this.store
+      .listRuns()
+      .filter((summary) => summary.sessionId === sessionId)
+      .map((summary) => summary.runId)
+      .reverse();
+    return order
+      .slice(0, order.indexOf(throughRunId) + 1)
+      .map(read)
+      .filter(
+        (run): run is StoredRun =>
+          !!run && !run.snapshot.meeting && TERMINAL_RUN_STATUSES.has(run.projection.status),
+      );
+  }
+
+  private activeSessionRuns(sessionId: string, throughRunId: string): StoredRun[] {
+    const runs = this.endedSessionRuns(sessionId, throughRunId);
+    const boundaryIndex = runs.findLastIndex((run) => Boolean(run.snapshot.providerHandoff));
+    return boundaryIndex >= 0 ? runs.slice(boundaryIndex) : runs;
+  }
+
+  private mismatchedContinuation(
+    activeRuns: readonly StoredRun[],
+    targetState: ContinuationState,
+  ): { source: { kind: 'pi' | 'external_acp'; label: string; providerId?: string } } | null {
+    let anchor = targetState;
+    let failed = false;
+    for (let index = activeRuns.length - 1; index >= 0; index--) {
+      const state = this.continuationStateOf(activeRuns[index]!);
+      if (!state || !sameContinuationState(state, anchor)) {
+        failed = true;
+        break;
+      }
+      anchor = state;
+    }
+    if (!failed) return null;
+    for (let index = activeRuns.length - 1; index >= 0; index--) {
+      const state = this.continuationStateOf(activeRuns[index]!);
+      if (state && !sameContinuationState(state, targetState)) return { source: state.target };
+    }
+    const latest = activeRuns.at(-1);
+    const fallback = latest ? this.continuationStateOf(latest) : undefined;
+    return { source: fallback?.target ?? { kind: 'pi', label: 'Previous run' } };
   }
 
   private conversationOf(
@@ -3134,40 +3211,32 @@ export class Coordinator {
     sessionId: string,
     throughRunId: string,
     portable = false,
+    expected?: ContinuationState,
   ): {
     turns: StoredConversationTurn[];
     omitted: number;
     handoff?: ContinuedConversation['handoff'];
   } {
-    const read = (runId: string) => {
-      const stored = this.store.getRun(runId);
-      return stored
-        ? { ...stored, projection: this.live.get(runId)?.projection ?? stored.projection }
-        : null;
-    };
-    const order = this.store
-      .listRuns()
-      .filter((summary) => summary.sessionId === sessionId)
-      .map((summary) => summary.runId)
-      .reverse();
-    const runs = order
-      .slice(0, order.indexOf(throughRunId) + 1)
-      .map(read)
-      .filter(
-        (run): run is StoredRun =>
-          !!run && !run.snapshot.meeting && TERMINAL_RUN_STATUSES.has(run.projection.status),
-      );
+    const runs = this.endedSessionRuns(sessionId, throughRunId);
     const latest = runs.at(-1);
-    const target = latest && this.continuationOf(latest);
-    const segmentStart = target
-      ? runs.findLastIndex((run) => {
-          const preceding = this.continuationOf(run);
-          return preceding && !sameContinuationTarget(preceding, target);
-        }) + 1
-      : 0;
+    let segmentStart = 0;
+    if (!portable) {
+      let anchor = expected ?? (latest ? this.continuationStateOf(latest) : undefined);
+      if (anchor) {
+        for (let index = runs.length - 1; index >= 0; index--) {
+          const preceding = this.continuationStateOf(runs[index]!);
+          if (!preceding || !sameContinuationState(preceding, anchor)) {
+            segmentStart = index + 1;
+            break;
+          }
+          anchor = preceding;
+        }
+      }
+    }
     const boundaryIndex = runs.findLastIndex((run) => Boolean(run.snapshot.providerHandoff));
+    const start = Math.max(segmentStart, boundaryIndex);
     const boundary = boundaryIndex >= segmentStart ? runs[boundaryIndex] : undefined;
-    const began = !boundary && !segmentStart ? runs[0]?.snapshot.conversation : undefined;
+    const began = !boundary && !start ? runs[0]?.snapshot.conversation : undefined;
     const inherited =
       began && this.store.getRun(began.throughRunId)?.sessionId !== sessionId
         ? this.recordedTurns(began, portable)
@@ -3179,8 +3248,7 @@ export class Coordinator {
           ? began?.handoff
           : undefined;
     const turns = inherited?.turns ?? [];
-    for (const run of runs.slice(Math.max(segmentStart, boundaryIndex)))
-      turns.push(this.sessionTurn(run, portable));
+    for (const run of runs.slice(start)) turns.push(this.sessionTurn(run, portable));
     return {
       turns,
       omitted: inherited && began ? began.omittedTurns + inherited.missing : 0,
@@ -3196,6 +3264,7 @@ export class Coordinator {
   private sessionConversation(
     sessionId: string | undefined,
     throughRunId: string,
+    expected?: ContinuationState,
   ):
     | { conversation: SessionConversation; provenance: ContinuedConversation }
     | { error: CommandError } {
@@ -3214,7 +3283,7 @@ export class Coordinator {
       return notFound(`session ${sessionId} has no run ${throughRunId}`);
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
-    const { turns, omitted, handoff } = this.sessionTurns(sessionId, throughRunId);
+    const { turns, omitted, handoff } = this.sessionTurns(sessionId, throughRunId, false, expected);
     const packet = handoff ? this.continuedHandoff(handoff) : null;
     if (handoff && (!packet || packet.metadata.byteCount > this.policy.maxArtifactBytes))
       return {
@@ -6748,6 +6817,8 @@ export class Coordinator {
       !spec.inputs
         ? (this.continuedHandoff(carriedHandoff)?.text ?? null)
         : null;
+    if (handoffText !== null && this.store.getArtifactText(run.runId, PROVIDER_HANDOFF) === null)
+      this.store.putArtifactText(run.runId, PROVIDER_HANDOFF, handoffText);
     const input: AgentStartInput = {
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
       ...(conversation ? { conversation } : {}),
@@ -12920,11 +12991,25 @@ function portableRequest(snapshot: RunSnapshot): string {
   );
 }
 
-function sameContinuationTarget(
-  a: NonNullable<RunSnapshot['continuationTarget']>,
-  b: NonNullable<RunSnapshot['continuationTarget']>,
-): boolean {
-  return a.kind === b.kind && a.key === b.key;
+type ContinuationState = {
+  target: NonNullable<RunSnapshot['continuationTarget']>;
+  model?: ModelProfileSnapshot;
+};
+
+function sameContinuationState(a: ContinuationState, b: ContinuationState): boolean {
+  if (a.target.kind !== b.target.kind) return false;
+  if (a.target.key === b.target.key) return true;
+  if (a.target.kind !== 'pi' || !a.model || !b.model) return false;
+  const aUsesIdentity = Boolean(
+    a.model.endpointIdentity && a.target.key.endsWith(`:${a.model.endpointIdentity}`),
+  );
+  const bUsesIdentity = Boolean(
+    b.model.endpointIdentity && b.target.key.endsWith(`:${b.model.endpointIdentity}`),
+  );
+  if (aUsesIdentity === bUsesIdentity || a.model.provider !== b.model.provider) return false;
+  if (a.model.endpointHash || b.model.endpointHash)
+    return Boolean(a.model.endpointHash && a.model.endpointHash === b.model.endpointHash);
+  return Boolean(a.model.modelId && a.model.modelId === b.model.modelId);
 }
 
 /** The text appended to a brief that starts from an earlier version. */

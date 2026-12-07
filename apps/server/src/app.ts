@@ -554,10 +554,14 @@ async function createCorralServer(
   const backendSessionId = ids.next('run').replace(/^run_/, 'backend_');
   let registry: ModelRegistry | null = null;
   const quotaRevision = (providerId: string) => registry?.quotaRevision(providerId);
+  const refreshQuotaRevision = async (providerId: string) => {
+    await registry?.refreshQuotaRevision(providerId);
+  };
   const providerQuota = new ProviderQuota(
     () => clock.nowIso(),
     options.providerQuotaReader,
     quotaRevision,
+    refreshQuotaRevision,
   );
   // models.dev metadata and fetched endpoint lists, both in the user's config directory.
   const modelCatalog = options.live
@@ -1308,7 +1312,6 @@ async function createCorralServer(
   app.post<ProviderParams>('/api/v1/models/providers/:providerId/quota', async (request, reply) => {
     const provider = Identifier.safeParse(request.params.providerId);
     if (!provider.success) return fail(reply, 'SCHEMA_INVALID', 'invalid provider identifier');
-    await registry?.refreshQuotaRevision(provider.data);
     return reply.header('Cache-Control', 'no-store').send(await providerQuota.read(provider.data));
   });
   const damagedCredentials = (reply: FastifyReply, error: unknown) => {
