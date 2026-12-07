@@ -6,6 +6,8 @@
 
 외부 에이전트의 물리 모델 요청 본문·공급자 비용·호출별 permit은 미관측이다. 요청 및 Proof Brief에서 “External agent unobserved area”로 구분한다. 보고된 턴 사용량만 원래 시도에 기록하고 미보고 값은 null이다. 취소는 session/cancel, 표준 입력 종료, 소유 프로세스 그룹 종료 확인을 거친다. Coordinator가 실행 결과를 확정한다.
 
+외부 에이전트로 실행 주체를 바꾸는 다음 Run은 [공급자 인계](provider-handoff-import.md#공급자-인계)의 글을 새 ACP 세션의 프롬프트로 받는다. 이전 외부 에이전트의 세션이나 미관측 상태는 가져오지 않는다.
+
 로컬 호스트는 `ServerOptions.acpReviewer`에 역할 ID, 실행 시점의 고정 Git tree에서 복사할 상대 경로 목록 snapshotPaths, Node 실행 파일과 `codexRuntime`을 연결한다. `acpEntry`는 `@agentclientprotocol/codex-acp@2.13.0/dist/index.js`, `codexBinary`는 호환되는 Codex 실행 파일이다. 호스트는 이 두 파일만 런타임 입력으로 추가한다. Linux의 bubblewrap 격리를 요구하며, 공급자 키를 명시한 실행만 공급자 네트워크를 사용한다. Pi 하네스가 필수인 역할에는 이 바인딩을 사용할 수 없다. 이 호스트 바인딩 검토는 역할 모델 프로필의 모델을 Codex 설정과 `session/set_config_option`의 `model`로 보낸다.
 
 ## 공급자 등록과 무모델 진단

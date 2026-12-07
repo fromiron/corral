@@ -67,6 +67,11 @@ export interface StudioServices {
   pathEngine?: () => Promise<PathEngineStatus>;
   workspaceId?: string;
   repository: CorralRepository;
+  cliImports?: Pick<
+    RestCorralRepository,
+    'scanCliSessions' | 'importCliSession' | 'importedHistory'
+  >;
+  providerHandoff?: HttpSseTransport['providerHandoff'];
   newCorralId(): string;
   agents: AgentLibrary;
   transport: RuntimeTransport;
@@ -196,6 +201,8 @@ export async function createStudioServices(): Promise<StudioServices> {
       },
       workspaceId,
       repository,
+      cliImports: repository,
+      providerHandoff: (runId) => transport.providerHandoff(runId),
       newCorralId,
       agents: new RestAgentLibrary(http),
       sessionDeletion: {

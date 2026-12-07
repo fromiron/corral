@@ -125,6 +125,14 @@ describe('Korean messages (UX-A5)', () => {
     expect([...koLeaves.keys()].sort()).toEqual([...enLeaves.keys()].sort());
   });
 
+  it('localizes handoff, import provenance, and quota availability', () => {
+    const t = createTranslator({ locale: 'ko', messages: ko });
+    expect(t('ProviderHandoff.title')).toBe('공급자 인계');
+    expect(t('CliImport.provenance')).toBe('가져옴 · Corral 미관측');
+    expect(t('CliImport.scan')).toBe('CLI 대화 검색');
+    expect(t('ProviderQuota.notReported')).toBe('남은 한도가 보고되지 않았습니다.');
+  });
+
   it('uses the same arguments as English in every message', () => {
     const mismatched = [...enLeaves].filter(
       ([key, message]) =>

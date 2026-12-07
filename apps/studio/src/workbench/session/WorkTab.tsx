@@ -17,6 +17,7 @@ import { ChatView, placeChatRow } from '../ChatView.tsx';
 import { DelegationConversation } from '../DelegationLines.tsx';
 import { forgetDelegationReturn, readDelegationReturn } from '../delegationReturn.ts';
 import type { FileReference } from '../FilePanel.tsx';
+import { IMPORTED_HISTORY_ROW, ImportedHistory } from '../ImportedHistory.tsx';
 import { MeetingHandoffLinks } from '../MeetingHandoff.tsx';
 import type { SeenMemory } from '../panel/memory.ts';
 import type { SessionPanel } from '../panels/registry.ts';
@@ -158,7 +159,7 @@ export function WorkTab({
   const td = useTranslations('Desktop');
   const size = useSize();
   // Nothing asked and nothing run: the conversation is the kit home composition.
-  const home = session.entries.length === 0 && loose.length === 0;
+  const home = !session.imported && session.entries.length === 0 && loose.length === 0;
   const [sent, setSent] = useState(0);
   const folder = useFolderAccess(
     session.sessionId,
@@ -297,6 +298,16 @@ export function WorkTab({
               </>
             }
             items={[
+              ...(session.imported
+                ? [
+                    {
+                      id: IMPORTED_HISTORY_ROW,
+                      content: (
+                        <ImportedHistory sessionId={session.sessionId} origin={session.imported} />
+                      ),
+                    },
+                  ]
+                : []),
               ...session.entries.filter(inConversation).map((entry) => ({
                 id: entry.entryId,
                 content: (

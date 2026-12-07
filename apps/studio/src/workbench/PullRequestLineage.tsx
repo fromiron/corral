@@ -122,7 +122,7 @@ function LineageReason({ status, reason }: { status: string; reason: string }) {
           delay={200}
           aria-describedby={described}
           data-lineage-status={status}
-          render={<button type="button" className={cn('shrink-0 rounded-md', focusRing)} />}
+          render={<button type="button" className={cn('shrink-0 rounded-sm', focusRing)} />}
         >
           <Badge className="border border-border" style={{ backgroundColor: 'transparent' }}>
             {t(`status.${status}`)}

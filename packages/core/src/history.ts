@@ -18,6 +18,8 @@ import {
   MeetingRunOrigin,
   ModelProfileSnapshot,
   PermissionMode,
+  ProviderContinuationTarget,
+  ProviderHandoffMetadata,
   PublicProofBriefView,
   ResumedFrom,
   RunEvent,
@@ -51,6 +53,9 @@ const Snapshot = z.strictObject({
   resumedFrom: ResumedFrom.optional(),
   branchedFrom: BranchedFrom.optional(),
   conversation: ContinuedConversation.optional(),
+  authoredRequest: z.string().optional(),
+  continuationTarget: ProviderContinuationTarget.optional(),
+  providerHandoff: ProviderHandoffMetadata.optional(),
   definition: CorralDefinition,
   definitionHash: z.string().regex(/^[0-9a-f]{64}$/),
   source: z
@@ -263,6 +268,8 @@ export function openRunArchive(input: unknown) {
       canonicalJson(snapshot.resumedFrom ?? null) ||
     canonicalJson(first.payload.conversation ?? null) !==
       canonicalJson(snapshot.conversation ?? null) ||
+    canonicalJson(first.payload.providerHandoff ?? null) !==
+      canonicalJson(snapshot.providerHandoff ?? null) ||
     (first.payload.criteriaVersionId !== undefined &&
       first.payload.criteriaVersionId !== snapshot.criteriaVersionId) ||
     canonicalJson(

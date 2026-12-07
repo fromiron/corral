@@ -75,11 +75,15 @@ it('preserves existing triage and worktree search data when adding durable prove
   const path = join(directory, 'workspace.db');
   let db = new Database(path);
   try {
-    for (const migration of MIGRATIONS.slice(0, 61)) {
+    const beforeProvenance = MIGRATIONS.findIndex(
+      (migration) => migration.name === '0064_session_triage_provenance',
+    );
+    expect(beforeProvenance).toBeGreaterThan(0);
+    for (const migration of MIGRATIONS.slice(0, beforeProvenance)) {
       db.exec(migration.sql);
       migration.data?.(db);
     }
-    db.pragma('user_version = 61');
+    db.pragma(`user_version = ${beforeProvenance}`);
     const date = '2026-11-25T00:00:00.000Z';
     const triage = JSON.stringify({ settled: true, reason: 'manual', settledAt: date });
     db.prepare(`INSERT INTO work_sessions

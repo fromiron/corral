@@ -42,10 +42,10 @@
 | **Wave 2A** | 스택 PR 계보 레일 & 자식 PR `base` 선택 | 선형 체인 기반 계보 레일(`unknown` 폴백 포함) + `pull-requests.md` 개정 · `OpenPullRequest` base 바인딩 · 복구·Brief·`consentFingerprint` 일괄 정렬 | 완료 (Astra · Fable 승인 · 통합 완료) |
 | **Wave 2B** | 위임 출처 추적 · 질문 파일 첨부 · 2모델 `/compare` | 위임 `sourceTask/run/attempt` 영속화 · 부모 복귀 앵커 · 자식 응답 포인터 · `UserAnswers` 첨부(비공개 저장·공개 export 차단·headless 호환) · 2모델 병렬 서브세션→`/compare` | Astra 승인 · 통합 완료 (통합 시각 검수 대기) |
 | **Wave 2C** | 증거 기반 정리(Settle) · 회수 후보 · 검색/입력 마감 | PR 머지·Brief 판정·부모 합치기 기반 파생 정리 + 이벤트 워터마크 복귀 · `removalPlan()` 읽기 전용 회수 후보 · `lastObservedBranch+copyGeneration` 검색 · 잔여 문자 한도 붙여넣기 자동 첨부(≤64 KiB) · 마스킹 진단→조사 초안 · 이벤트 기반 실행 중 미리보기(`live worktree`) · 재시작 복구 표시 | Astra 승인 · 통합 완료 (통합 시각 검수 대기) |
-| **Wave 2D** | 투명한 컨텍스트 확장 | revision/hash 고정 `@thread`/`#PR` 칩(`request-inputs`·`ContextInspector` 제안 vs 실주입 분리) · 읽기 전용 곁질문(`/runs/explain` + `reply-citation`) · 프롬프트 보관함 · 다중 파일 비교 검색 | 대기 |
+| **Wave 2D** | 투명한 컨텍스트 확장 | revision/hash 고정 `@thread`/`#PR` 칩(`request-inputs`·`ContextInspector` 제안 vs 실주입 분리) · 읽기 전용 곁질문(`/runs/explain` + `reply-citation`) · 프롬프트 보관함 · 다중 파일 비교 검색 | 진행 중 (Opus Round 2 수정·시각 반영 중) |
 | **Wave 3A** | 사람↔에이전트 브라우저 제어권 인계 | Electron 미리보기 탭과 모델 Playwright 도구의 단일 격리 타깃 통합 · `SessionControl` 소유/epoch/drain/fresh snapshot · `AgentLanes` 사람 제어 구간 시각화 | Astra 승인 · 통합 완료 (통합 시각 검수 대기) |
 | **Wave 3B** | 통합 공급자 추가 & opt-in ACP 카탈로그 발견 | `Connections` 단일 추가 대화상자 · 선택 시점 4상태(설치·인증·카탈로그·실행 가능) + `External agent unobserved area` 고지 · `probe.ts` 보존 + 별도 opt-in 카탈로그 발견(`Reported ≠ Applied`) | 완료 (Astra · Fable 승인 · 통합 완료) |
-| **Wave 3C** | 공급자 인계 · CLI 대화 가져오기 · 사전 한도 | `ContextInspector` 검사 가능 Pi↔ACP 인계 패킷 · 크기 제한 CLI 읽기 전용 가져오기(`Imported · not observed by Corral`) · 지원 출처 확인 시 관측 시각 포함 사전 한도 조회 | 대기 |
+| **Wave 3C** | 공급자 인계 · CLI 대화 가져오기 · 사전 한도 | [공급자 인계와 읽기 전용 가져오기](../specs/features/provider-handoff-import.md) · [공급자가 보고한 한도 조회](../specs/features/model-connections.md#공급자가-보고한-한도) | Astra 승인 · 통합 완료 (통합 시각 검수 대기) |
 
 ---
 

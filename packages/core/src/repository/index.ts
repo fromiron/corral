@@ -232,6 +232,7 @@ export interface WorkSession {
   parentSessionId?: string | null;
   delegationOrigin?: DelegationOrigin | null;
   comparisonOrigin?: ComparisonOrigin | null;
+  imported?: import('@corral/contracts').CliImportOrigin;
   entries: SessionEntry[];
   /** present only for a meeting; changed only by the meeting service. */
   meeting?: MeetingState;

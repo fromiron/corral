@@ -36,6 +36,7 @@ export * from './preview-tools.ts';
 export * from './profile-context.ts';
 export * from './project-tools.ts';
 export * from './proof-brief.ts';
+export * from './provider-portability.ts';
 export * from './pull-requests.ts';
 export * from './reasoning.ts';
 export * from './receipt.ts';

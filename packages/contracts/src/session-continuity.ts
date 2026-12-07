@@ -165,6 +165,7 @@ export const ContinuedConversation = z.strictObject({
   turns: z.array(z.strictObject({ runId: Identifier, artifactVersionId: Identifier.nullable() })),
   omittedTurns: z.int().min(0),
   contextHash: ContentHash,
+  handoff: z.strictObject({ runId: Identifier, textHash: ContentHash }).optional(),
 });
 export type ContinuedConversation = z.infer<typeof ContinuedConversation>;
 export interface MessageBranchPreview {

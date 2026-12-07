@@ -11,6 +11,7 @@ import {
   AutoModelChoice,
   CanvasRegistration,
   CaptureCheckpoint,
+  CliImportSelection,
   type Clock,
   CommandError,
   CompareLaunchRequest,
@@ -134,6 +135,7 @@ import {
   type ExternalAgentCatalogProvider,
   type ExternalWriteCheck,
 } from './acp-registry/service.ts';
+import { CliSessionImport, type CliSessionImportOptions } from './cli-session-import.ts';
 import { clientErrorHandler } from './client-errors.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
@@ -170,6 +172,7 @@ import {
   registerEndpoints,
   userConfigDir,
 } from './models/index.ts';
+import { ProviderQuota, type ProviderQuotaReaders } from './models/provider-quota.ts';
 import type { TeamOperationResult } from './models/registry.ts';
 import type { DesktopPreviewBrowser } from './preview/desktop-channel.ts';
 import { registerPreviewRoutes } from './preview/routes.ts';
@@ -230,6 +233,8 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral', 'worktrees');
 }
 export interface ServerOptions {
+  cliSessionImport?: CliSessionImportOptions;
+  providerQuotaReader?: ProviderQuotaReaders;
   desktopPreviewBrowser?: DesktopPreviewBrowser;
   externalAgentProber?: AgentProber;
   externalAgentWriteCheck?: ExternalWriteCheck;
@@ -539,6 +544,7 @@ async function createCorralServer(
   const workerLeaseDirectory = join(workspace.root, '.corral', 'sdk-workers');
   await recoverSdkWorkers(workerLeaseDirectory);
   const clock = options.clock ?? systemClock;
+  const cliImport = new CliSessionImport(options.cliSessionImport);
   const ids = options.ids ?? new RandomIdFactory();
   const db = openWorkspaceDatabase(workspace.dbPath);
   const images = new ImageStore(db, clock);
@@ -555,6 +561,16 @@ async function createCorralServer(
   });
   const backendSessionId = ids.next('run').replace(/^run_/, 'backend_');
   let registry: ModelRegistry | null = null;
+  const quotaRevision = (providerId: string) => registry?.quotaRevision(providerId);
+  const refreshQuotaRevision = async (providerId: string) => {
+    await registry?.refreshQuotaRevision(providerId);
+  };
+  const providerQuota = new ProviderQuota(
+    () => clock.nowIso(),
+    options.providerQuotaReader,
+    quotaRevision,
+    refreshQuotaRevision,
+  );
   // models.dev metadata and fetched endpoint lists, both in the user's config directory.
   const modelCatalog = options.live
     ? new ModelCatalogService(
@@ -762,6 +778,20 @@ async function createCorralServer(
     ids,
     timers: options.timers ?? systemTimers,
     admitExternalRoles: external.admit,
+    externalContinuationTarget: (role, mode) => {
+      if (role.externalAgentId) {
+        try {
+          const agent = externalAgents.get(role.externalAgentId);
+          return { id: agent.agentId, label: agent.name };
+        } catch {
+          return null;
+        }
+      }
+      return mode === 'live' && options.acpReviewer?.roleId === role.id
+        ? { id: 'host-codex-acp', label: 'Codex ACP' }
+        : null;
+    },
+    importedHistory: (sessionId) => corrals.importedHistory(sessionId),
     agents: routeByMode(
       options.agents,
       registry && options.live
@@ -787,6 +817,9 @@ async function createCorralServer(
   });
   registry?.configureRequests({
     store: modelAttempts,
+    quotaRevision,
+    onResponseHeaders: (providerId, headers, at, revision) =>
+      providerQuota.observe(providerId, headers, at, revision),
     onUsage: (intent) => coordinator.recordAutoRouteUsage(intent),
     acquire: (signal) => coordinator.acquireAuxiliaryModelSlot(signal),
     adopt: (intent) => coordinator.adoptModelSlot(intent),
@@ -1284,6 +1317,11 @@ async function createCorralServer(
   app.get('/api/v1/model-profiles', async () => registry?.profilesView() ?? []);
   app.get('/api/v1/model-auth', async () => registry?.authView() ?? []);
   type ProviderParams = { Params: { providerId: string } };
+  app.post<ProviderParams>('/api/v1/models/providers/:providerId/quota', async (request, reply) => {
+    const provider = Identifier.safeParse(request.params.providerId);
+    if (!provider.success) return fail(reply, 'SCHEMA_INVALID', 'invalid provider identifier');
+    return reply.header('Cache-Control', 'no-store').send(await providerQuota.read(provider.data));
+  });
   const damagedCredentials = (reply: FastifyReply, error: unknown) => {
     const damage = credentialsDamage(error);
     if (!damage) throw error;
@@ -3779,6 +3817,60 @@ async function createCorralServer(
     if (!body) return reply;
     return sessionReply(reply, await corrals.createSession(body), true);
   });
+  const cliProjectFolder = db.prepare(
+    'SELECT root_path FROM workspace_bindings WHERE project_id = ?',
+  );
+  const importRoot = (projectId: string) =>
+    (cliProjectFolder.get(projectId) as { root_path: string } | undefined)?.root_path;
+  app.post<ProjectParams>(
+    '/api/v1/projects/:projectId/cli-sessions/scan',
+    async (request, reply) => {
+      const { projectId } = request.params;
+      const root = importRoot(projectId);
+      if (!root)
+        return fail(reply, 'TARGET_NOT_FOUND', 'link a project folder to find CLI sessions');
+      return reply.header('Cache-Control', 'no-store').send(await cliImport.scan(projectId, root));
+    },
+  );
+  app.post<ProjectParams>(
+    '/api/v1/projects/:projectId/cli-sessions/import',
+    async (request, reply) => {
+      const body = parse(CliImportSelection, request, reply);
+      if (!body) return reply;
+      const { projectId } = request.params;
+      const missing = () =>
+        fail(reply, 'TARGET_NOT_FOUND', 'no matching CLI session in this project; scan again');
+      const selected = cliImport.selection(projectId, body.candidateId);
+      const root = importRoot(projectId);
+      if (!selected || !root) return missing();
+      const existing = corrals.importedSession(selected.view.source, selected.nativeSessionId);
+      if (existing) return existing.projectId === projectId ? existing : missing();
+      const transcript = await cliImport.load(selected, root);
+      if (!transcript || root !== importRoot(projectId)) return missing();
+      const result = corrals.createImportedSession({
+        projectId,
+        nativeSessionId: transcript.nativeSessionId,
+        title: transcript.title,
+        history: {
+          origin: {
+            source: selected.view.source,
+            observedAt: transcript.observedAt,
+            importedAt: now(),
+            messageCount: transcript.messages.length,
+            omittedMessageCount: transcript.omittedMessageCount,
+          },
+          messages: transcript.messages,
+        },
+      });
+      return result.ok ? result.session : sessionReply(reply, result, false);
+    },
+  );
+  app.get<SessionParams>('/api/v1/sessions/:sessionId/imported-history', async (request, reply) => {
+    const history = corrals.importedHistory(request.params.sessionId);
+    return history
+      ? reply.header('Cache-Control', 'no-store').send(history)
+      : fail(reply, 'TARGET_NOT_FOUND', 'this session has no imported history');
+  });
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId',
     async (request, reply) => {
@@ -4472,6 +4564,12 @@ async function createCorralServer(
       .header('Cache-Control', 'no-store')
       .header('Content-Disposition', 'attachment; filename="corral-run.json"')
       .send(exportRunArchive(store, request.params.runId));
+  });
+  app.get<RunParams>('/api/v1/runs/:runId/provider-handoff', async (request, reply) => {
+    const packet = coordinator.getProviderHandoff(request.params.runId);
+    return packet
+      ? reply.header('Cache-Control', 'no-store').send(packet)
+      : fail(reply, 'TARGET_NOT_FOUND', 'this run has no available provider handoff');
   });
   app.post<RunParams>('/api/v1/runs/:runId/export', async (request, reply) => {
     const body = parse(

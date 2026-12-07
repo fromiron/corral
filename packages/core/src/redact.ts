@@ -23,13 +23,26 @@ export function redactCredentialsAndPaths(
   text = text
     .replace(/(bearer\s+)[\w.+/=-]+/gi, '$1[redacted]')
     .replace(/\b(?:sk-|rt-|eyJ)[\w.-]{8,}/g, '[redacted]')
+    .replace(/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g, '[redacted]')
     .replace(
       /(?:["']|\b)[\w-]*(?:token|secret|password|api[_-]?key)[\w-]*["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gis,
       (value) => (preserveLines ? value.replace(/[^\r\n]+/g, credentialMask) : credentialMask),
     );
   if (additionalPathPattern) text = text.replace(additionalPathPattern, '[path]');
-  return text.replace(
-    /(?:[A-Za-z]:\\|(?<![:/\w\]])\/)(?:[^\s:<>"'|]+[\\/])*[^\s:<>"'|]*/g,
-    '[path]',
-  );
+  return text
+    .replace(/"\\\\[^\\/\r\n"]+\\[^\\/\r\n"]+(?:\\[^\r\n"]*)?"/g, '"[path]"')
+    .replace(/'\\\\[^\\/\r\n']+\\[^\\/\r\n']+(?:\\[^\r\n']*)?'/g, "'[path]'")
+    .replace(/`\\\\[^\\/\r\n`]+\\[^\\/\r\n`]+(?:\\[^\r\n`]*)?`/g, '`[path]`')
+    .replace(
+      /\\\\[^\s\\/:<>"'|*?]+(?:\\[^\\\r\n/:<>"'|*?]+(?=\\(?!\\)))*\\(?:(?:(?!(?:[^\s\\/:<>"'|*?]*\.(?=[A-Za-z0-9]{1,10}(?![A-Za-z0-9]))\d{0,9}[A-Za-z][A-Za-z0-9]{0,9}|[^\s\\/:<>"'|*?]*[^\s\\/:<>"'|*?\d.]\.\d{3,10})[.!?]?(?:$|[\s"'<>|,;)\]}]))[^\s\\/:<>"'|*?]+ )+[^\s\\/:<>"'|*?]+(?:\.[A-Za-z0-9]{1,10})+(?![A-Za-z0-9_])|[^\s\\/:<>"'|*?]*[^\s\\/:<>"'|*?.,;!?)\]}]|[^\s\\/:<>"'|*?]+)\\?/g,
+      '[path]',
+    )
+    .replace(/(?:[A-Za-z]:\\|(?<![:/\w\]])\/)(?:[^\s:<>"'|]+[\\/])*[^\s:<>"'|]*/g, '[path]');
+}
+
+export function redactPortableText(text: string): string {
+  return redactCredentialsAndPaths(text, [], {
+    preserveLines: true,
+    additionalPathPattern: /\bfile:\/\/[^\s<>"']+/gi,
+  });
 }

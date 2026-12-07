@@ -73,6 +73,22 @@ it('does not count a waiting run whose session the sidebar does not list', () =>
   expect(needsYouCount([session('other')], runs, [])).toBe(0);
 });
 
+it('lists a session that contains only an imported transcript as ready', () => {
+  const date = '2026-12-07T00:00:00.000Z';
+  const imported: WorkSession = {
+    ...session('imported'),
+    imported: {
+      source: 'codex',
+      messageCount: 2,
+      omittedMessageCount: 0,
+      observedAt: date,
+      importedAt: date,
+    },
+  };
+  expect(sessionListState(imported, [])).toBe('ready');
+  expect(sessionListState(session('empty'), [])).toBe('empty');
+});
+
 // The project's Sessions tab groups sessions by state (docs/specs/workbench.md#세션-목록의-상태와-처리할-항목).
 describe('sessionGroups', () => {
   const listed = (
