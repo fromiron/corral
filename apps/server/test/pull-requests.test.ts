@@ -1646,3 +1646,116 @@ it('runs checkPush without calling gh when origin/HEAD is missing and returns br
   ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'branch_moved' });
   expect(f.calls.slice(callsBefore)).toEqual([]);
 });
+
+it('rejects checkPush for a withdrawn parent base after restart even when origin/HEAD is missing', async () => {
+  const f = fixture({
+    originHead: false,
+    ancestorsOf: async () => [{ sessionId: 'p1', title: 'Parent', decision: null }],
+  });
+  const parentCopy = join(temp(), 'parent');
+  git(f.root, 'worktree', 'add', '-q', '-b', 'corral/parent-abc', parentCopy, 'main');
+  f.copies.set('p1', parentCopy);
+  writeFileSync(join(parentCopy, 'p.txt'), 'parent\n');
+  git(parentCopy, 'add', 'p.txt');
+  git(parentCopy, 'commit', '-q', '-m', 'parent work');
+  const parentHead = git(parentCopy, 'rev-parse', 'HEAD');
+  git(f.root, 'update-ref', 'refs/remotes/origin/corral/parent-abc', parentHead);
+  git(f.copy, 'reset', '--hard', '-q', parentHead);
+  const head = f.commit('b.txt', 'child work');
+  const draft = await f.service.draft('s1', {
+    signal: new AbortController().signal,
+    operationId: 'op_withdrawn_parent',
+    base: 'corral/parent-abc',
+  });
+  expect(draft.base).toBe('corral/parent-abc');
+  git(f.root, 'update-ref', '-d', 'refs/remotes/origin/corral/parent-abc');
+  expect(
+    await f.service.checkPush('s1', {
+      head: { branch: BRANCH, commit: head },
+      base: draft.base,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    }),
+  ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'base_unavailable' });
+  f.restart();
+  const callsBefore = f.calls.length;
+  expect(
+    await f.service.checkPush('s1', {
+      head: { branch: BRANCH, commit: head },
+      base: draft.base,
+      repository: draft.repository,
+      mergeBase: draft.mergeBase,
+    }),
+  ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT', reason: 'base_unavailable' });
+  expect(f.calls.slice(callsBefore)).toEqual([]);
+});
+
+it('returns read_failed instead of hiding a watched PR when direct lookup fails transiently at 0 commits ahead', async () => {
+  const db = openDatabase(':memory:');
+  const repository = new SqliteCorralRepository(db, {
+    clock: new FakeClock(),
+    newCorralId: () => 'corral_x',
+  });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
+  if (!made.ok) throw new Error(made.message);
+  const sessionId = made.session.sessionId;
+  const watching: { current: PullRequestWatcher | null } = { current: null };
+  const f = fixture({
+    sessionId,
+    observe: (id, context, open, source) => watching.current?.observe(id, context, open, source),
+    watched: (id) => watching.current?.watched(id) ?? null,
+  });
+  const head = f.commit('b.txt', 'one');
+  const watcher = new PullRequestWatcher({
+    db,
+    now: () => OBSERVED_AT,
+    timers: { after: () => () => {}, turn: async () => {} },
+    getSession: (id) => repository.getSession(id),
+    addEntry: (id, entry) => repository.addSessionEntry(id, entry),
+    dismissEntry: async () => false,
+    read: async (id) => {
+      await f.service.view(id, true, 'server');
+    },
+    branch: (id) => f.service.branch(id),
+    queued: () => {},
+  });
+  watching.current = watcher;
+  const pr21 = { ...pr('OPEN', 21, { headRefOid: head }), headRefName: BRANCH };
+  const crowded = [
+    { ...pr('OPEN', 9, { headRefOid: head, baseRefName: 'release' }), headRefName: BRANCH },
+    ...Array.from({ length: 19 }, (_, idx) => ({
+      ...pr('OPEN', 100 + idx, { headRefOid: head }),
+      headRefName: BRANCH,
+      headRepositoryOwner: { login: `fork-${idx}` },
+      headRepository: { name: 'widgets' },
+    })),
+  ];
+  let failDirect = false;
+  f.setGh((args) => {
+    if (args[0] === 'pr' && args[1] === 'view' && args[2] === '21')
+      return failDirect
+        ? { code: 1, stdout: '', stderr: 'HTTP 503' }
+        : { code: 0, stdout: JSON.stringify(pr21) };
+    if (args[0] === 'pr' && args[1] === 'list') {
+      if (args.includes('--base')) return { code: 0, stdout: JSON.stringify([pr21]) };
+      return { code: 0, stdout: JSON.stringify(crowded) };
+    }
+    return { code: 1, stdout: '' };
+  });
+  expect(
+    await f.service.open(sessionId, opening(f, head, { operationId: 'op_open_503_21' })),
+  ).toMatchObject({ ok: true, pr: { number: 21 } });
+  await f.service.view(sessionId, true);
+  git(f.root, 'update-ref', 'refs/remotes/origin/main', head);
+  failDirect = true;
+  f.restart();
+  expect(await f.service.view(sessionId, true)).toEqual({
+    kind: 'read_failed',
+    branch: BRANCH,
+  });
+  expect(
+    db
+      .prepare('SELECT number, ended_at FROM pull_request_watches WHERE session_id=?')
+      .get(sessionId),
+  ).toEqual({ number: 21, ended_at: null });
+});

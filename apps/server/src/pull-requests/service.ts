@@ -296,10 +296,7 @@ export class PullRequestService {
         ];
         for (const number of missing) {
           const direct = await this.viewNumber(local, number);
-          if (typeof direct !== 'string' && 'kind' in direct)
-            return ahead > 0
-              ? { ...direct, branch }
-              : { kind: 'hidden', reason: 'nothing_to_open', branch };
+          if (typeof direct !== 'string' && 'kind' in direct) return { ...direct, branch };
           if (direct !== 'missing') prs = [direct, ...prs];
         }
       }
@@ -734,11 +731,31 @@ export class PullRequestService {
     if (branch !== request.head.branch || head !== request.head.commit) return MOVED_BRANCH;
     const localDefault = await this.localDefaultBranch(copy.root);
     if (localDefault === branch || request.base === branch) return MOVED_BRANCH;
-    const base = localDefault ?? request.base;
-    const baseRef = (await exists(copy.worktree, `refs/remotes/origin/${base}`))
-      ? `refs/remotes/origin/${base}`
-      : (await exists(copy.worktree, `refs/heads/${base}`))
-        ? `refs/heads/${base}`
+    if (!localDefault) {
+      const remoteRef = `refs/remotes/origin/${request.base}`;
+      const hasRemote = await exists(copy.worktree, remoteRef);
+      const found: Local = {
+        worktree: copy.worktree,
+        root: copy.root,
+        repo,
+        branch,
+        head,
+        base: request.base,
+        baseRef: hasRemote ? remoteRef : null,
+      };
+      const inStack = Boolean(
+        this.keptStack(sessionId, found)?.prs.some((pr) => pr.headRefName === request.base),
+      );
+      if (!hasRemote && !inStack)
+        return conflict('base_unavailable', `${request.base} is not offered as the base`);
+      if ((await this.pinned(sessionId, found)).mergeBase !== request.mergeBase)
+        return movedBase(request.base);
+      return { ok: true };
+    }
+    const baseRef = (await exists(copy.worktree, `refs/remotes/origin/${localDefault}`))
+      ? `refs/remotes/origin/${localDefault}`
+      : (await exists(copy.worktree, `refs/heads/${localDefault}`))
+        ? `refs/heads/${localDefault}`
         : null;
     const found: Local = {
       worktree: copy.worktree,
@@ -746,7 +763,7 @@ export class PullRequestService {
       repo,
       branch,
       head,
-      base,
+      base: localDefault,
       baseRef,
     };
     const local = await this.compared(sessionId, found, request);
