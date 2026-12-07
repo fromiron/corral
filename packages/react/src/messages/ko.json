@@ -7494,6 +7494,7 @@
     "reason": {
       "missing": "워크트리 폴더가 없습니다.",
       "read_failed": "워크트리 상태를 읽지 못했습니다.",
+      "detached_head": "분리된 HEAD의 커밋을 보존하는 Git 참조를 확인하지 못했습니다.",
       "dirty": "커밋하지 않은 파일 · 스테이징 {staged}개, 미스테이징 {unstaged}개, 미추적 {untracked}개, 충돌 {unmerged}개",
       "active_writer": "진행 중인 쓰기 작업이 워크트리를 사용합니다.",
       "active_reader": "진행 중인 읽기 작업이 워크트리를 사용합니다.",

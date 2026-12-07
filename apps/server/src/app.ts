@@ -518,7 +518,6 @@ async function createCorralServer(
   const clock = options.clock ?? systemClock;
   const ids = options.ids ?? new RandomIdFactory();
   const db = openWorkspaceDatabase(workspace.dbPath);
-  const sessionTriage = new SessionTriage(db, clock);
   const images = new ImageStore(db, clock);
   resources.defer(() => {
     db.close();
@@ -1614,6 +1613,21 @@ async function createCorralServer(
   const pullRequestData = join(workspace.root, '.corral', 'pull-requests');
   mkdirSync(pullRequestData, { recursive: true, mode: 0o700 });
   let pullRequestWatch: PullRequestWatcher | null = null;
+  const sessionInbox = (sessions: WorkSession[]) => {
+    const listed = sessions.filter((session) => !session.archivedAt);
+    const advised = review.runsWithAdvice();
+    return [
+      ...review.inbox(listed, coordinator.listRuns(), (runId) => {
+        const projection = advised.has(runId) ? coordinator.findSnapshot(runId)?.projection : null;
+        return projection ? unreadAdvice(projection) : [];
+      }),
+      ...(pullRequestWatch?.inboxItems(listed) ?? []),
+    ];
+  };
+  const sessionTriage = new SessionTriage(db, clock, (id) => {
+    const session = corrals.session(id);
+    return session !== null && sessionInbox([session]).length > 0;
+  });
   const gh = options.gh ?? ghRunner({ cwd: pullRequestData });
   const prImages = new PullRequestImages({
     db,
@@ -1649,22 +1663,14 @@ async function createCorralServer(
       return file.size;
     },
     observe: async (sessionId, context, prs, source) => {
-      await pullRequestWatch?.observe(sessionId, context, prs, source);
-      const latest = prs
-        .filter((pr) => Number.isFinite(Date.parse(pr.updatedAt)))
-        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
-      if (latest?.state === 'MERGED' && !prs.some((pr) => pr.state === 'OPEN'))
+      const merged = await pullRequestWatch?.observe(sessionId, context, prs, source);
+      if (merged)
         sessionTriage.observe(
           sessionId,
           'pr_merged',
-          latest.url,
-          new Date(latest.updatedAt).toISOString(),
-        );
-      const open = prs.find((pr) => pr.state === 'OPEN');
-      if (open && Number.isFinite(Date.parse(open.updatedAt)))
-        sessionTriage.observePullRequestAttention(
-          sessionId,
-          new Date(open.updatedAt).toISOString(),
+          merged.source,
+          merged.at,
+          context.copyGeneration,
         );
       sessionTriage.refresh(sessionId);
     },
@@ -2737,9 +2743,15 @@ async function createCorralServer(
   });
   registerGitAdvancedRoutes(app, files, gitFail);
   const observeParentMerge = async (id: string, parentId: string) => {
-    const { mergedHead, ...view } = await files.parentMerge(id, parentId);
-    if (mergedHead) {
-      sessionTriage.observe(id, 'parent_merged', `${parentId}:${mergedHead}`, clock.nowIso());
+    const { merged, ...view } = await files.parentMerge(id, parentId);
+    if (merged) {
+      sessionTriage.observe(
+        id,
+        'parent_merged',
+        `${parentId}:${merged.head}`,
+        clock.nowIso(),
+        merged.generation,
+      );
       sessionTriage.refresh(id);
     }
     return view;
@@ -3591,20 +3603,9 @@ async function createCorralServer(
     },
   );
   app.get('/api/v1/terminals/attention', async () => review.terminalAttention());
-  app.get<ProjectParams>('/api/v1/projects/:projectId/inbox', async (request) => {
-    const sessions = await corrals.listSessions(request.params.projectId);
-    // Approvals and questions come from each run's status; advice needs the projection, so only
-    // runs that recorded advice are read.
-    const advised = review.runsWithAdvice();
-    const listed = sessions.filter((x) => !x.archivedAt);
-    return [
-      ...review.inbox(listed, coordinator.listRuns(), (runId) => {
-        const projection = advised.has(runId) ? coordinator.findSnapshot(runId)?.projection : null;
-        return projection ? unreadAdvice(projection) : [];
-      }),
-      ...(pullRequestWatch?.inboxItems(listed) ?? []),
-    ];
-  });
+  app.get<ProjectParams>('/api/v1/projects/:projectId/inbox', async (request) =>
+    sessionInbox(await corrals.listSessions(request.params.projectId)),
+  );
   // The person opened an execution row (features/inbox.md, `advice`).
   app.post<{ Params: { runId: string; executionId: string } }>(
     '/api/v1/runs/:runId/executions/:executionId/opened',
@@ -3627,6 +3628,9 @@ async function createCorralServer(
     if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
     return reply.header('cache-control', 'private, no-store').send(sessionTriage.list(projectId));
   });
+  app.get('/api/v1/sessions/triage', async (_request, reply) =>
+    reply.header('cache-control', 'private, no-store').send(sessionTriage.list()),
+  );
   app.get<ProjectParams>(
     '/api/v1/projects/:projectId/worktree-candidates',
     async (request, reply) => {

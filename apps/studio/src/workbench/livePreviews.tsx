@@ -1,13 +1,16 @@
-import type { WorkspacePreview } from '@corral/client';
+import type { WorkspacePreview, WorkspacesApi } from '@corral/client';
 import { Button, cn, SectionLabel } from '@corral/react/components';
 import { Globe } from '@corral/react/icons';
 import { createContext, useContext } from 'react';
 import { useTranslations } from 'use-intl';
 
-export interface LivePreviews {
-  sessionId: string;
+export interface PreviewList {
   state: 'loading' | 'ready' | 'failed';
   leases: WorkspacePreview[];
+}
+
+export interface LivePreviews extends PreviewList {
+  sessionId: string;
   runIds: readonly string[];
   open: (leaseId: string) => void;
   retry: () => void;
@@ -16,11 +19,48 @@ export interface LivePreviews {
 export const LivePreviewsContext = createContext<LivePreviews | null>(null);
 export const useLivePreviews = () => useContext(LivePreviewsContext);
 
+export function watchLivePreviews(
+  workspaces: Pick<WorkspacesApi, 'previews'> & Partial<Pick<WorkspacesApi, 'watchPreviews'>>,
+  sessionId: string,
+  receive: (result: PreviewList) => void,
+) {
+  let live = true;
+  let generation = 0;
+  const failed = () => {
+    generation += 1;
+    if (live) receive({ state: 'failed', leases: [] });
+  };
+  const changed = () => {
+    const current = ++generation;
+    void workspaces.previews(sessionId).then(
+      (items) => {
+        if (live && current === generation)
+          receive({ state: 'ready', leases: items.filter((lease) => lease.state === 'ready') });
+      },
+      () => {
+        if (current === generation) failed();
+      },
+    );
+  };
+  const close = workspaces.watchPreviews?.(sessionId, { changed, error: failed });
+  if (!close) changed();
+  return () => {
+    live = false;
+    close?.();
+  };
+}
+
+export const previewPath = (lease: WorkspacePreview) =>
+  lease.kind === 'service' ? lease.path.split(/[?#]/, 1)[0] || '/' : lease.path;
+
+export const previewOwnerRunId = (lease: WorkspacePreview) =>
+  lease.owner?.kind === 'run' ? lease.owner.runId : lease.owner ? null : lease.runId;
+
 export function usePreviewSource() {
   const t = useTranslations('Preview');
   const list = useLivePreviews();
   return (lease: WorkspacePreview) => {
-    const run = lease.owner?.kind === 'run' ? lease.owner.runId : lease.owner ? null : lease.runId;
+    const run = previewOwnerRunId(lease);
     const number = run ? (list?.runIds.indexOf(run) ?? -1) + 1 : 0;
     const owner = number
       ? t('ownerRun', { number })
@@ -56,25 +96,30 @@ export function LivePreviewRows({ className }: { className?: string }) {
         </div>
       ) : (
         <ul className="flex min-w-0 flex-col">
-          {list.leases.map((lease) => (
-            <li key={lease.leaseId}>
-              <Button
-                variant="ghost"
-                className="h-auto w-full justify-start gap-2 py-1.5"
-                onClick={() => list.open(lease.leaseId)}
-              >
-                <Globe aria-hidden="true" />
-                <span className="flex min-w-0 flex-col items-start text-left">
-                  <span className="max-w-full truncate" title={lease.path}>
-                    {lease.path}
+          {list.leases.map((lease) => {
+            const path = previewPath(lease);
+            const provenance = source(lease);
+            return (
+              <li key={lease.leaseId}>
+                <Button
+                  variant="ghost"
+                  className="h-auto w-full justify-start gap-2 py-1.5"
+                  aria-label={`${path} · ${provenance}`}
+                  onClick={() => list.open(lease.leaseId)}
+                >
+                  <Globe aria-hidden="true" />
+                  <span className="flex min-w-0 flex-col items-start text-left">
+                    <span className="max-w-full truncate" title={path}>
+                      {path}
+                    </span>
+                    <span className="whitespace-normal text-caption text-muted-foreground">
+                      {provenance}
+                    </span>
                   </span>
-                  <span className="whitespace-normal text-caption text-muted-foreground">
-                    {source(lease)}
-                  </span>
-                </span>
-              </Button>
-            </li>
-          ))}
+                </Button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

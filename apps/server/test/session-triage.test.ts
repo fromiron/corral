@@ -90,3 +90,55 @@ it('settles from recorded approval once and resurfaces for new Needs you evidenc
     db.close();
   }
 });
+
+it('resurfaces a queued request refused after settle in the same clock tick, once per transition', async () => {
+  const { db, repo, session, triage } = await fixture();
+  const id = session.sessionId;
+  try {
+    const queued = await repo.addSessionEntry(id, {
+      state: 'queued',
+      intent: 'queue',
+      text: 'Next request',
+    });
+    if (!queued.ok) throw new Error(queued.message);
+    const entry = queued.session.entries[0];
+    if (!entry) throw new Error('missing queued entry');
+    expect(triage.set(id, true, queued.session.revision)).toMatchObject({ ok: true });
+    const refuse = () =>
+      repo.updateSessionEntry(id, entry.entryId, {
+        state: 'refused',
+        detail: 'No model connection',
+      });
+    expect(await refuse()).toMatchObject({ ok: true });
+    triage.refresh(id);
+    expect(triage.read(id)).toMatchObject({ settled: false, resurfaced: { reason: 'failure' } });
+    const active = await repo.getSession(id);
+    expect(triage.set(id, true, active?.revision ?? -1)).toMatchObject({ ok: true });
+    expect(await refuse()).toMatchObject({ ok: true });
+    triage.refresh(id);
+    expect(triage.read(id)).toMatchObject({ settled: true });
+  } finally {
+    db.close();
+  }
+});
+
+it('records an explicit manual Settle with its own reason even after Proof Brief approval', async () => {
+  const { db, clock, repo, session, triage } = await fixture();
+  const id = session.sessionId;
+  try {
+    db.prepare("UPDATE runs SET status='succeeded' WHERE id='run'").run();
+    db.prepare(`INSERT INTO review_decisions
+      (id,session_id,from_tree,to_tree,decision,note,created_at)
+      VALUES ('approval',?,'from','to','approved','',?)`).run(id, clock.nowIso());
+    expect(triage.set(id, true, session.revision)).toMatchObject({
+      ok: true,
+      triage: { reason: 'manual' },
+    });
+    const settled = await repo.getSession(id);
+    expect(triage.set(id, false, settled?.revision ?? -1)).toMatchObject({ ok: true });
+    triage.refresh(id);
+    expect(triage.read(id)).toMatchObject({ settled: false, reason: 'manual' });
+  } finally {
+    db.close();
+  }
+});

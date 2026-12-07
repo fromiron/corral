@@ -73,7 +73,15 @@ export function createDemoWorkspaces(
     commandOutput: noCheckpoints,
     stopCommand: noCheckpoints,
     previews: async () => [],
-    watchPreviews: () => () => {},
+    watchPreviews: (_sessionId, { changed }) => {
+      let active = true;
+      queueMicrotask(() => {
+        if (active) changed();
+      });
+      return () => {
+        active = false;
+      };
+    },
     startPreview: async () => {
       throw new Error('File previews require the local server.');
     },

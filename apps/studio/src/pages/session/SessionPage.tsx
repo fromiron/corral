@@ -1,4 +1,3 @@
-import type { WorkspacePreview } from '@corral/client';
 import type { TextAttachment, TextRange } from '@corral/contracts';
 import { TERMINAL_RUN_STATUSES, type TextAttachmentProvenance } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
@@ -71,7 +70,12 @@ import {
 } from '../../workbench/FilePanel.tsx';
 import { forgetTreeState } from '../../workbench/fileTreeState.ts';
 import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
-import { type LivePreviews, LivePreviewsContext } from '../../workbench/livePreviews.tsx';
+import {
+  type LivePreviews,
+  LivePreviewsContext,
+  type PreviewList,
+  watchLivePreviews,
+} from '../../workbench/livePreviews.tsx';
 import { ProblemsPanel } from '../../workbench/ProblemsPanel.tsx';
 import { watchFirstDelegation } from '../../workbench/panel/firstDelegation.ts';
 import { deviceStorage, selfOpenDeclined } from '../../workbench/panel/memory.ts';
@@ -189,47 +193,17 @@ function namesSelected(
 function useSessionPreviews(sessionId: string) {
   const { workspaces, mode } = useServices();
   const [attempt, setAttempt] = useState(0);
-  const [read, setRead] = useState<{
-    sessionId: string;
-    attempt: number;
-    state: 'ready' | 'failed';
-    leases: WorkspacePreview[];
-  } | null>(null);
+  const [read, setRead] = useState<(PreviewList & { sessionId: string; attempt: number }) | null>(
+    null,
+  );
   useEffect(() => {
-    if (!workspaces?.watchPreviews || mode !== 'server') return;
-    let live = true;
-    let generation = 0;
-    const failed = () => {
-      generation += 1;
-      if (live) setRead({ sessionId, attempt, state: 'failed', leases: [] });
-    };
-    const close = workspaces.watchPreviews(sessionId, {
-      changed: () => {
-        const current = ++generation;
-        void workspaces.previews(sessionId).then(
-          (items) => {
-            if (live && current === generation)
-              setRead({
-                sessionId,
-                attempt,
-                state: 'ready',
-                leases: items.filter((lease) => lease.state === 'ready'),
-              });
-          },
-          () => {
-            if (current === generation) failed();
-          },
-        );
-      },
-      error: failed,
-    });
-    return () => {
-      live = false;
-      close();
-    };
+    if (!workspaces?.previews || mode !== 'server') return;
+    return watchLivePreviews(workspaces, sessionId, (result) =>
+      setRead({ ...result, sessionId, attempt }),
+    );
   }, [workspaces, mode, sessionId, attempt]);
   const retry = () => setAttempt((value) => value + 1);
-  if (mode !== 'server' || !workspaces?.watchPreviews) return null;
+  if (mode !== 'server' || !workspaces?.previews) return null;
   const current = read?.sessionId === sessionId && read.attempt === attempt ? read : null;
   return {
     sessionId,

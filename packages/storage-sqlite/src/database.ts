@@ -954,6 +954,23 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       ) STRICT;
     `,
   },
+  {
+    name: '0062_session_triage_provenance',
+    sql: `
+      ALTER TABLE work_sessions ADD COLUMN triage_activity_watermark INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE session_worktrees ADD COLUMN created_branch TEXT;
+      ALTER TABLE session_triage_observations ADD COLUMN copy_generation INTEGER;
+      ALTER TABLE pull_request_watches ADD COLUMN copy_generation INTEGER;
+      ALTER TABLE pull_request_watches ADD COLUMN repository TEXT;
+      ALTER TABLE pull_request_watches ADD COLUMN associated_head_sha TEXT;
+      CREATE TABLE session_triage_activity (
+        session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+        sequence INTEGER NOT NULL,
+        recorded_at TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK (reason IN ('failure', 'pr_attention'))
+      ) STRICT;
+    `,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

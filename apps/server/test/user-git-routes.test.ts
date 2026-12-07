@@ -7,9 +7,10 @@ import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import type { GitDiff, GitDiffRequest, GitStatus, UserGitTarget } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { FakeClock, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
+import type { GhResult } from '../src/pull-requests/gh.ts';
 
 vi.setConfig({ testTimeout: 30_000 });
 const cleanups: (() => Promise<void>)[] = [];
@@ -35,7 +36,10 @@ const diffQuery = (input: GitDiffRequest) =>
     indexHash: input.indexHash,
   });
 
-async function fixture() {
+async function fixture(serverOptions?: {
+  clock?: FakeClock;
+  gh?: (args: string[]) => Promise<GhResult>;
+}) {
   const root = mkdtempSync(join(tmpdir(), 'corral-user-git-http-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', original]);
@@ -50,6 +54,7 @@ async function fixture() {
     bootstrapToken: token,
     agents: new ScriptedAgentAdapter({ turns: 1 }),
     port: 0,
+    ...serverOptions,
   });
   cleanups.push(async () => {
     await server.close();
@@ -109,10 +114,178 @@ async function fixture() {
     status,
     diff,
     workspaces,
+    repository,
     call,
     server,
   };
 }
+
+it('keeps a Proof Brief approved session active while a failed check is in Needs you', async () => {
+  const clock = new FakeClock();
+  const s = await fixture({ clock });
+  const [copy] = s.copies;
+  assert(copy);
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    db.prepare(`INSERT INTO verifications
+      (id,session_id,command_id,command_json,tree,timed_out,output_tail,state,started_at,ended_at)
+      VALUES ('check',?,'check','{"name":"Lint"}','tree',0,'','failed',?,?)`).run(
+      copy.sessionId,
+      clock.nowIso(),
+      clock.nowIso(),
+    );
+    clock.advance(1000);
+    db.prepare(`INSERT INTO review_decisions
+      (id,session_id,from_tree,to_tree,decision,note,created_at)
+      VALUES ('approval',?,'from','to','approved','',?)`).run(copy.sessionId, clock.nowIso());
+    expect(await s.workspaces.inbox('default')).toContainEqual(
+      expect.objectContaining({ sessionId: copy.sessionId, kind: 'check_failed' }),
+    );
+    expect((await s.repository.getSession(copy.sessionId))?.triage).toBeUndefined();
+    db.prepare("UPDATE verifications SET state='passed' WHERE id='check'").run();
+    expect((await s.repository.getSession(copy.sessionId))?.triage).toMatchObject({
+      settled: true,
+      reason: 'proof_approved',
+    });
+  } finally {
+    db.close();
+  }
+});
+
+it('protects a detached commit until it is reachable from a retained ref', async () => {
+  const s = await fixture();
+  const [copy] = s.copies;
+  assert(copy);
+  git(copy.path, 'switch', '-q', '--detach');
+  git(copy.path, 'commit', '--allow-empty', '-qm', 'Only the detached HEAD retains this commit');
+  const candidate = async () =>
+    (await s.workspaces.worktreeCandidates('default')).find(
+      (item) => item.sessionId === copy.sessionId,
+    );
+  expect(await candidate()).toMatchObject({
+    branch: null,
+    status: 'protected',
+    reasons: [{ kind: 'detached_head' }],
+  });
+  git(copy.path, 'branch', 'keep-detached');
+  expect(await candidate()).toMatchObject({ branch: null, status: 'reclaimable', reasons: [] });
+});
+
+it('updates branch search at confirmed application switch readback', async () => {
+  const s = await fixture();
+  const [copy] = s.copies;
+  assert(copy);
+  const before = await s.status(copy.prefix);
+  assert(before.target.kind === 'session' && before.head.branch);
+  git(copy.path, 'branch', 'fixture/app-switch-search');
+  const { kind: _kind, ...target } = before.target;
+  expect(
+    await s.workspaces.gitChange(copy.sessionId, {
+      operationId: 'switch_search',
+      kind: 'switch',
+      branch: 'fixture/app-switch-search',
+      target,
+      expect: { head: before.head.oid, indexHash: before.indexHash },
+    }),
+  ).toMatchObject({ state: 'succeeded' });
+  expect(
+    (await s.workspaces.searchSessions({ query: 'fixture/app-switch-search' })).hits,
+  ).toContainEqual(
+    expect.objectContaining({ sessionId: copy.sessionId, branch: 'fixture/app-switch-search' }),
+  );
+  expect((await s.workspaces.searchSessions({ query: before.head.branch })).hits).toEqual([]);
+});
+
+it('does not settle a fresh child switched to a historical parent branch', async () => {
+  const s = await fixture();
+  const [parent] = s.copies;
+  assert(parent);
+  git(parent.path, 'commit', '--allow-empty', '-qm', 'Parent work before the fork');
+  const { sessionId } = await s.workspaces.openSubSession(parent.sessionId, {
+    commandId: 'create_unchanged_child',
+    title: 'Fresh child',
+  });
+  const child = join(s.root, 'copies', s.binding.bindingId, sessionId);
+  git(child, 'switch', '-qc', 'fixture/historical', 'HEAD~1');
+  await s.status(parent.prefix);
+  expect((await s.repository.getSession(sessionId))?.triage).toBeUndefined();
+});
+
+it('uses watched copy and head identity and actual merge time for PR settle evidence', async () => {
+  const clock = new FakeClock();
+  let remote: unknown[] = [];
+  const s = await fixture({
+    clock,
+    gh: async (args) =>
+      args[1] === 'list' ? { code: 0, stdout: JSON.stringify(remote) } : { code: 1, stdout: '' },
+  });
+  const [copy] = s.copies;
+  assert(copy);
+  git(s.original, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(s.original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(s.original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  git(copy.path, 'commit', '--allow-empty', '-qm', 'Session head');
+  const head = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+  const pr = (number: number, state: string, mergedAt: string | null, headRefOid = head) => ({
+    number,
+    state,
+    mergedAt,
+    headRefOid,
+    title: 'Fixture PR',
+    isDraft: false,
+    baseRefName: 'main',
+    url: `https://github.com/acme/widgets/pull/${number}`,
+    updatedAt: clock.nowIso(),
+  });
+  const readPr = () => s.workspaces.pullRequest(copy.sessionId, true);
+  const triage = async () => (await s.repository.getSession(copy.sessionId))?.triage;
+  clock.advance(1000);
+  remote = [pr(10, 'MERGED', '2025-01-01T00:00:00Z')];
+  await readPr();
+  expect(await triage()).toBeUndefined();
+
+  remote = [pr(11, 'OPEN', null)];
+  await readPr();
+  clock.advance(1000);
+  remote = [pr(11, 'MERGED', clock.nowIso(), 'f'.repeat(40))];
+  await readPr();
+  expect(await triage()).toBeUndefined();
+
+  remote = [pr(12, 'OPEN', null)];
+  await readPr();
+  clock.advance(1000);
+  const mergedAt = clock.nowIso();
+  clock.advance(1000);
+  await s.repository.addSessionEntry(copy.sessionId, {
+    state: 'refused',
+    intent: 'next',
+    text: 'New request after the merge',
+  });
+  clock.advance(1000);
+  remote = [pr(12, 'MERGED', mergedAt)];
+  await readPr();
+  expect(await triage()).toBeUndefined();
+
+  remote = [pr(13, 'OPEN', null)];
+  await readPr();
+  const branch = git(copy.path, 'branch', '--show-current').toString().trim();
+  await s.workspaces.removeWorktree(copy.sessionId, copy.generation);
+  expect((await s.workspaces.createWorktree(copy.sessionId)).copyGeneration).toBeGreaterThan(
+    copy.generation,
+  );
+  git(copy.path, 'switch', '-q', branch);
+  clock.advance(1000);
+  remote = [pr(13, 'MERGED', clock.nowIso())];
+  await readPr();
+  expect(await triage()).toBeUndefined();
+
+  remote = [pr(14, 'OPEN', null)];
+  await readPr();
+  clock.advance(1000);
+  remote = [pr(14, 'MERGED', clock.nowIso())];
+  await readPr();
+  expect(await triage()).toMatchObject({ settled: true, reason: 'pr_merged' });
+});
 
 it('searches the branch observed after a terminal switch and the PR stored by the watcher', async () => {
   const s = await fixture();

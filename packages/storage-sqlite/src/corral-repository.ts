@@ -34,6 +34,7 @@ import {
   type WorkSession,
 } from '@corral/core';
 import type { Db } from './database.ts';
+import { recordSessionTriageActivity } from './session-triage-activity.ts';
 
 // Saved Corrals in SQLite. Every definition revision is kept, so a run can
 // start from the exact revision the user saw, and later edits never reach it.
@@ -249,14 +250,23 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
   }
 
   async addSessionEntry(sessionId: string, entry: NewSessionEntry): Promise<SessionResult> {
-    return this.db.transaction(() =>
-      this.saveSession(
-        planSessionEntry(this.session(sessionId), sessionId, entry, {
-          now: this.clock.nowIso(),
+    return this.db.transaction(() => {
+      const now = this.clock.nowIso();
+      const current = this.session(sessionId);
+      const saved = this.saveSession(
+        planSessionEntry(current, sessionId, entry, {
+          now,
           entryId: this.newId('entry'),
         }),
-      ),
-    )();
+      );
+      if (
+        saved.ok &&
+        saved.session !== current &&
+        (entry.state === 'refused' || entry.state === 'undelivered')
+      )
+        recordSessionTriageActivity(this.db, sessionId, 'failure', now);
+      return saved;
+    })();
   }
 
   async updateSessionEntry(
@@ -264,17 +274,28 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     entryId: string,
     change: SessionEntryChange,
   ): Promise<SessionResult> {
-    return this.db.transaction(() =>
-      this.saveSession(
-        planSessionEntryUpdate(
-          this.session(sessionId),
-          sessionId,
-          entryId,
-          change,
-          this.clock.nowIso(),
-        ),
-      ),
-    )();
+    return this.updateSessionEntryNow(sessionId, entryId, change);
+  }
+
+  updateSessionEntryNow(
+    sessionId: string,
+    entryId: string,
+    change: SessionEntryChange,
+  ): SessionResult {
+    return this.db.transaction(() => {
+      const current = this.session(sessionId);
+      const now = this.clock.nowIso();
+      const saved = this.saveSession(
+        planSessionEntryUpdate(current, sessionId, entryId, change, now),
+      );
+      if (
+        saved.ok &&
+        (change.state === 'refused' || change.state === 'undelivered') &&
+        current?.entries.find((entry) => entry.entryId === entryId)?.state !== change.state
+      )
+        recordSessionTriageActivity(this.db, sessionId, 'failure', now);
+      return saved;
+    })();
   }
 
   private newId(prefix: string) {

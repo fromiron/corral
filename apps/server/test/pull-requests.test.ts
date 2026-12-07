@@ -102,7 +102,9 @@ function fixture(
   );
   const service = new PullRequestService({
     copyOf: (sessionId) =>
-      sessionId === (options.sessionId ?? 's1') ? { worktree: copy, root } : null,
+      sessionId === (options.sessionId ?? 's1')
+        ? { worktree: copy, root, copyGeneration: 1 }
+        : null,
     ...(options.observe ? { observe: options.observe } : {}),
     ...(options.evidence ? { evidence: options.evidence } : {}),
     gh: async (args) => {
@@ -598,7 +600,9 @@ it('ends the watch of an archived session through a server read', async () => {
   const watching: { current: PullRequestWatcher | null } = { current: null };
   const f = fixture({
     sessionId,
-    observe: (id, context, prs, source) => watching.current?.observe(id, context, prs, source),
+    observe: async (id, context, prs, source) => {
+      await watching.current?.observe(id, context, prs, source);
+    },
   });
   f.setPrs([pr('OPEN', 12, { headRefOid: f.commit('b.txt', 'one') })]);
   const watcher = new PullRequestWatcher({

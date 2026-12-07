@@ -95,12 +95,18 @@ it('reindexes original sources after reopening a database with the old derived c
     db.exec(`
       DROP TABLE session_search_v1;
       DROP TABLE session_search_state_v1;
+      DROP TABLE session_triage_activity;
       DROP TABLE session_triage_observations;
       DROP INDEX run_events_by_recorded_at;
       ALTER TABLE session_worktrees DROP COLUMN last_observed_branch;
+      ALTER TABLE session_worktrees DROP COLUMN created_branch;
       ALTER TABLE work_sessions DROP COLUMN triage_json;
       ALTER TABLE work_sessions DROP COLUMN triage_watermark;
       ALTER TABLE work_sessions DROP COLUMN triage_evidence_at;
+      ALTER TABLE work_sessions DROP COLUMN triage_activity_watermark;
+      ALTER TABLE pull_request_watches DROP COLUMN copy_generation;
+      ALTER TABLE pull_request_watches DROP COLUMN repository;
+      ALTER TABLE pull_request_watches DROP COLUMN associated_head_sha;
     `);
     const legacy = MIGRATIONS.find((migration) => migration.name === '0018_private_session_search');
     if (!legacy) throw new Error('Missing legacy search schema');

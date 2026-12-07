@@ -113,7 +113,7 @@ export interface UserTaskView {
   updatedAt: string;
 }
 export type WorktreeProtection =
-  | { kind: 'missing' | 'read_failed' }
+  | { kind: 'missing' | 'read_failed' | 'detached_head' }
   | { kind: 'dirty'; staged: number; unstaged: number; untracked: number; unmerged: number }
   | {
       kind: 'active_writer' | 'active_reader' | 'uncertain_owner';

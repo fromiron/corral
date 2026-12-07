@@ -8,7 +8,7 @@ import {
   pullRequestWakeText,
   type WatchedCheck,
 } from '@corral/core';
-import type { Db } from '@corral/storage-sqlite';
+import { type Db, recordSessionTriageActivity } from '@corral/storage-sqlite';
 
 export const PULL_REQUEST_SWEEP_MS = 2 * 60_000;
 
@@ -17,6 +17,7 @@ export interface WatchedPr {
   url: string;
   state: string;
   headRefOid: string;
+  mergedAt?: string | null;
   statusCheckRollup?: {
     __typename?: string;
     name?: string;
@@ -35,6 +36,14 @@ export interface WatchedPr {
 
 export type PullRequestNeed = 'review' | 'remarks' | 'wakes_stopped' | 'no_start';
 
+export interface PullRequestWatchContext {
+  branch: string;
+  base: string;
+  repo: string;
+  head: string;
+  copyGeneration: number;
+}
+
 interface Row {
   session_id: string;
   branch: string;
@@ -51,6 +60,9 @@ interface Row {
   pending_entry: string | null;
   needs: string | null;
   ended_at: string | null;
+  copy_generation: number | null;
+  repository: string | null;
+  associated_head_sha: string | null;
 }
 
 export interface PullRequestWatcherDeps {
@@ -90,6 +102,15 @@ const reviewOf = (pr: WatchedPr) =>
   pr.reviewDecision === 'APPROVED' || pr.reviewDecision === 'CHANGES_REQUESTED'
     ? pr.reviewDecision
     : null;
+const sameCopy = (row: Row, context: PullRequestWatchContext) =>
+  row.branch === context.branch &&
+  row.copy_generation === context.copyGeneration &&
+  row.repository === context.repo;
+const watchState = (row: Row): PullRequestWatchState => ({
+  headSha: row.head_sha,
+  failedChecks: JSON.parse(row.failed_checks_json) as string[],
+  conflicting: row.conflicting === 1,
+});
 
 export class PullRequestWatcher {
   private readonly deps: PullRequestWatcherDeps;
@@ -102,31 +123,51 @@ export class PullRequestWatcher {
 
   async observe(
     sessionId: string,
-    context: { branch: string; base: string },
+    context: PullRequestWatchContext,
     prs: readonly WatchedPr[],
     source: 'screen' | 'server',
-  ): Promise<void> {
+  ) {
     const row = this.row(sessionId);
     const open = prs.find((pr) => pr.state === 'OPEN');
     if (!open) {
+      const watched =
+        row && sameCopy(row, context) ? prs.find((pr) => pr.number === row.number) : null;
+      if (watched && watched.url !== row?.url)
+        this.deps.db
+          .prepare('UPDATE pull_request_watches SET url=? WHERE session_id=?')
+          .run(watched.url, sessionId);
       if (row && !row.ended_at && row.branch === context.branch) await this.end(row);
+      const mergedAt = watched?.mergedAt ? Date.parse(watched.mergedAt) : NaN;
+      if (
+        watched?.state === 'MERGED' &&
+        watched.headRefOid === context.head &&
+        row?.associated_head_sha === context.head &&
+        Number.isFinite(mergedAt)
+      )
+        return {
+          source: `${context.repo}#${watched.number}:${context.head}`,
+          at: new Date(mergedAt).toISOString(),
+        };
       return;
     }
-    if (!row || row.ended_at || row.branch !== context.branch || row.number !== open.number) {
+    if (!row || row.ended_at || !sameCopy(row, context) || row.number !== open.number) {
+      if (row && !row.ended_at) await this.dropPending(row);
       this.start(sessionId, context, open);
       return;
     }
+    const associatedHead =
+      open.headRefOid === context.head ? context.head : row.associated_head_sha;
     if (source === 'screen') {
       this.deps.db
         .prepare(
-          `UPDATE pull_request_watches SET remarks_seen=?, remarks_now=?, review=?,
+          `UPDATE pull_request_watches SET url=?, associated_head_sha=?, remarks_seen=?, remarks_now=?, review=?,
              needs=CASE WHEN needs IN ('review','remarks') THEN NULL ELSE needs END
            WHERE session_id=?`,
         )
-        .run(remarksOf(open), remarksOf(open), reviewOf(open), sessionId);
+        .run(open.url, associatedHead, remarksOf(open), remarksOf(open), reviewOf(open), sessionId);
       return;
     }
-    await this.evaluate(row, open);
+    await this.evaluate(row, context, open);
   }
 
   onRunEnded(sessionId: string): Promise<void> {
@@ -179,7 +220,7 @@ export class PullRequestWatcher {
     );
   }
 
-  private start(sessionId: string, context: { branch: string; base: string }, pr: WatchedPr) {
+  private start(sessionId: string, context: PullRequestWatchContext, pr: WatchedPr) {
     const baseline = evaluatePullRequestWatch(null, {
       headSha: pr.headRefOid,
       checks: watchedChecks(pr),
@@ -189,8 +230,8 @@ export class PullRequestWatcher {
       .prepare(
         `INSERT OR REPLACE INTO pull_request_watches (session_id, branch, number, url, base,
            head_sha, failed_checks_json, conflicting, wakes, review, remarks_seen, remarks_now,
-           pending_entry, needs, started_at, ended_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, NULL, ?, NULL)`,
+           pending_entry, needs, started_at, ended_at, copy_generation, repository, associated_head_sha)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?, ?)`,
       )
       .run(
         sessionId,
@@ -205,6 +246,9 @@ export class PullRequestWatcher {
         remarksOf(pr),
         remarksOf(pr),
         this.deps.now(),
+        context.copyGeneration,
+        context.repo,
+        pr.headRefOid === context.head ? context.head : null,
       );
     this.arm();
   }
@@ -227,7 +271,7 @@ export class PullRequestWatcher {
       .run(row.session_id);
   }
 
-  private async evaluate(row: Row, pr: WatchedPr) {
+  private async evaluate(row: Row, context: PullRequestWatchContext, pr: WatchedPr) {
     const session = await this.deps.getSession(row.session_id);
     if (!session || session.archivedAt) {
       await this.end(row);
@@ -241,16 +285,12 @@ export class PullRequestWatcher {
       await this.deps.dismissEntry(row.session_id, pending.entryId, 'newer_push');
       pending = null;
     }
-    const state: PullRequestWatchState = {
-      headSha: row.head_sha,
-      failedChecks: JSON.parse(row.failed_checks_json) as string[],
-      conflicting: row.conflicting === 1,
-    };
-    const report = evaluatePullRequestWatch(state, {
+    const observation = {
       headSha: pr.headRefOid,
       checks: watchedChecks(pr),
       mergeable: pr.mergeable ?? 'UNKNOWN',
-    });
+    };
+    const report = evaluatePullRequestWatch(watchState(row), observation);
     let wakes = row.wakes;
     let pendingEntry = pending?.entryId ?? null;
     let needs = row.needs;
@@ -280,24 +320,45 @@ export class PullRequestWatcher {
       }
     }
     const review = reviewOf(pr);
+    const remarks = remarksOf(pr);
     if (review !== row.review && review !== null && needs === null) needs = 'review';
-    if (remarksOf(pr) > row.remarks_seen && needs === null) needs = 'remarks';
-    this.deps.db
-      .prepare(
-        `UPDATE pull_request_watches SET head_sha=?, failed_checks_json=?, conflicting=?,
-           wakes=?, review=?, remarks_now=?, pending_entry=?, needs=? WHERE session_id=?`,
+    if (remarks > row.remarks_seen && needs === null) needs = 'remarks';
+    this.deps.db.transaction(() => {
+      const current = this.row(row.session_id);
+      if (
+        !current ||
+        current.ended_at ||
+        current.number !== pr.number ||
+        !sameCopy(current, context)
       )
-      .run(
-        report.next.headSha,
-        JSON.stringify(report.next.failedChecks),
-        report.next.conflicting ? 1 : 0,
-        wakes,
-        review,
-        remarksOf(pr),
-        pendingEntry,
-        needs,
-        row.session_id,
-      );
+        return;
+      const newAttention =
+        needs !== null &&
+        (needs !== current.needs ||
+          (review !== null && review !== current.review) ||
+          remarks > current.remarks_now ||
+          evaluatePullRequestWatch(watchState(current), observation).changes.length > 0);
+      this.deps.db
+        .prepare(
+          `UPDATE pull_request_watches SET url=?, associated_head_sha=?, head_sha=?, failed_checks_json=?, conflicting=?,
+           wakes=?, review=?, remarks_now=?, pending_entry=?, needs=? WHERE session_id=?`,
+        )
+        .run(
+          pr.url,
+          pr.headRefOid === context.head ? context.head : current.associated_head_sha,
+          report.next.headSha,
+          JSON.stringify(report.next.failedChecks),
+          report.next.conflicting ? 1 : 0,
+          wakes,
+          review,
+          remarks,
+          pendingEntry,
+          needs,
+          row.session_id,
+        );
+      if (newAttention || (pendingEntry && pendingEntry !== current.pending_entry))
+        recordSessionTriageActivity(this.deps.db, row.session_id, 'pr_attention', this.deps.now());
+    })();
   }
 
   private arm() {

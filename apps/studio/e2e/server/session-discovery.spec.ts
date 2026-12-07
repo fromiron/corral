@@ -54,7 +54,7 @@ test('settles a conversation with an attached paste and opens an editable invest
     if (!response.ok) throw new Error(`Fixture entry failed: ${response.status}`);
   }, sessionId);
   await expect(
-    page.getByText('Active again · new conversation or Run activity (settled · your choice)', {
+    page.getByText('Active again · new failure (settled · your choice)', {
       exact: true,
     }),
   ).toBeVisible({ timeout: 12_000 });
@@ -86,6 +86,67 @@ test('archived sessions run only after explicit sending and stay archived', asyn
   expect((await response.json()).archivedAt).toBeTruthy();
   await expect(sidebarSession).toHaveCount(0);
   await expect(page.getByText('Sending a message keeps this conversation archived.')).toBeVisible();
+});
+
+test.describe('sidebar triage outside a project', () => {
+  let first: ReturnType<typeof Promise.withResolvers<void>>;
+  let second: ReturnType<typeof Promise.withResolvers<void>>;
+  let reached: ReturnType<typeof Promise.withResolvers<void>>;
+  let reachedSecond: ReturnType<typeof Promise.withResolvers<void>>;
+  test.use({
+    agentReply: {
+      reply: () => 'Scripted reply',
+      beforeReply: (turn) => {
+        if (turn === 1) {
+          reached.resolve();
+          return first.promise;
+        }
+        reachedSecond.resolve();
+        return second.promise;
+      },
+    },
+  });
+  test.beforeEach(() => {
+    first = Promise.withResolvers<void>();
+    second = Promise.withResolvers<void>();
+    reached = Promise.withResolvers<void>();
+    reachedSecond = Promise.withResolvers<void>();
+  });
+
+  test('resurfaces in Needs you when a running Run records new activity', async ({
+    page,
+    corral,
+  }) => {
+    try {
+      await corral.open('/');
+      await newConversation(page);
+      const sessionPath = new URL(page.url()).pathname;
+      const sidebar = page.getByTestId('app-sidebar');
+      const row = sidebar.locator(`a[href="${sessionPath}"]`);
+      await requestBox(page).fill('Keep this Run active');
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await reached.promise;
+      const [run] = corral.server.coordinator.listRuns();
+      expect(run?.status).toBe('running');
+      await page
+        .getByRole('banner')
+        .getByRole('button', { name: /Actions for/ })
+        .click();
+      await page.getByRole('menuitem', { name: 'Settle', exact: true }).click();
+      await expect(page.getByText('Settled · your choice', { exact: true })).toBeVisible();
+      await sidebar.locator('a[href="/inbox"]').click();
+      await expect(page).toHaveURL(/\/inbox$/);
+      await expect(row).toHaveCount(0);
+
+      first.resolve();
+      await reachedSecond.promise;
+      expect(corral.server.coordinator.listRuns().map(({ status }) => status)).toEqual(['running']);
+      await expect(row).toBeVisible({ timeout: 10_000 });
+    } finally {
+      first.resolve();
+      second.resolve();
+    }
+  });
 });
 
 test('search scopes lead to explicit private search and group matching entries by session', async ({

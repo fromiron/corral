@@ -3053,8 +3053,12 @@ export class WorkspacesApi {
   ): Promise<import('@corral/contracts').SessionTriageView> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/triage`, 'PATCH', change);
   }
-  sessionTriage(projectId: string): Promise<import('@corral/contracts').ProjectSessionTriage[]> {
-    return this.send(`/projects/${encodeURIComponent(projectId)}/session-triage`);
+  sessionTriage(projectId?: string): Promise<import('@corral/contracts').ProjectSessionTriage[]> {
+    return this.send(
+      projectId === undefined
+        ? '/sessions/triage'
+        : `/projects/${encodeURIComponent(projectId)}/session-triage`,
+    );
   }
   changes(sessionId: string, scope: ChangeScopeQuery, group?: 'run'): Promise<ChangeSetView> {
     const query =

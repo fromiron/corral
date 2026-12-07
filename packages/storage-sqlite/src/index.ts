@@ -20,3 +20,4 @@ export {
   type SessionDeletionPreview,
   type SessionDeletionResult,
 } from './session-deletion.ts';
+export { recordSessionTriageActivity } from './session-triage-activity.ts';

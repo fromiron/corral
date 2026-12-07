@@ -83,7 +83,11 @@ setTimeout(() => server.listen(${port}, '127.0.0.1'), 500);
       const started = last(context.messages, 'run_command');
       expect(started.state).toBe('running');
       operationId = String(started.operationId);
-      return tool('preview_app', { operationId, port });
+      return tool('preview_app', {
+        operationId,
+        port,
+        entryPath: '/app?token=sample-query#sample-fragment',
+      });
     },
     (context) => {
       const preview = last(context.messages, 'preview_app');
@@ -150,6 +154,25 @@ setTimeout(() => server.listen(${port}, '127.0.0.1'), 500);
     await expect(previews).toContainText('Local app');
     await expect(previews).toContainText('Run #1 · live worktree');
     await expect(previews.getByRole('link', { name: 'View run', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Open in panel', exact: true }).click();
+    const running = page.getByRole('menuitem', { name: 'Running previews', exact: true });
+    await running.hover();
+    const runningList = page.getByRole('menu', { name: 'Running previews', exact: true });
+    const previewRow = runningList.getByRole('menuitem', {
+      name: '/app · Run #1 · live worktree',
+      exact: true,
+    });
+    await expect(previewRow).toBeVisible();
+    await expect(previewRow.getByText('/app', { exact: true }).first()).toHaveAttribute(
+      'title',
+      '/app',
+    );
+    await expect(previewRow).not.toContainText(/sample-query|sample-fragment/);
+    await expect(
+      previewRow.locator('[title*="sample-query"], [title*="sample-fragment"]'),
+    ).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     const commands = page.getByTestId('worktree-command-panel');
     await expect(commands).toContainText('node preview-app.cjs');
     const prefix = `${corral.server.url}/api/v1/sessions/${sessionId}`;

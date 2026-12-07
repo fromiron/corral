@@ -1996,11 +1996,11 @@ it('shares preview lifecycle reads between the panel and Overview and distinguis
     {
       leaseId: 'local_preview',
       sessionId: world.sessionId,
-      kind: 'static',
+      kind: 'service',
       owner: { kind: 'user' },
       provenance: 'live_worktree',
       state: 'ready',
-      path: 'fixture.html',
+      path: '/fixture.html?token=private-query#private-fragment',
       url: 'http://127.0.0.2:4100/fixture.html',
       origin: 'http://127.0.0.2:4100',
       createdAt: '2026-11-10T00:00:00.000Z',
@@ -2011,9 +2011,13 @@ it('shares preview lifecycle reads between the panel and Overview and distinguis
   expect(side()?.textContent).toContain('fixture.html');
   expect(side()?.textContent).toContain(messages.Preview.ownerUser);
   expect(side()?.textContent).toContain(messages.Preview.liveWorktree);
+  expect(side()?.querySelector('[title="/fixture.html"]')).not.toBeNull();
+  expect(side()?.innerHTML).not.toMatch(/private-query|private-fragment/);
   await press(document.querySelector<HTMLElement>('[data-testid="session-summary-trigger"]'));
   const overview = () => document.querySelector('[data-testid="session-summary-popup"]');
   expect(overview()?.textContent).toContain('fixture.html');
+  expect(overview()?.querySelector('[title="/fixture.html"]')).not.toBeNull();
+  expect(overview()?.innerHTML).not.toMatch(/private-query|private-fragment/);
   expect(read).toHaveBeenCalledTimes(2);
 
   readFailed = true;

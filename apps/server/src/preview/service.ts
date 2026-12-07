@@ -369,7 +369,7 @@ export class PreviewService {
       leaseId: `preview_${randomUUID().replaceAll('-', '')}`,
       sessionId,
       runId,
-      owner: owner ? { kind: 'run', runId: owner.runId } : { kind: 'user' },
+      owner: runId ? { kind: 'run', runId } : { kind: 'user' },
       provenance: 'live_worktree',
       operationId: input.operationId,
       kind: 'service',

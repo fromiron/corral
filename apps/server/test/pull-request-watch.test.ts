@@ -3,6 +3,8 @@ import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { PullRequestWatcher, type WatchedPr } from '../src/pull-requests/watch.ts';
+import { SessionSearch } from '../src/session-search.ts';
+import { SessionTriage } from '../src/session-triage.ts';
 
 // docs/specs/features/pull-requests.md 감시·깨우기·확인 필요, with a real store and fake timers.
 
@@ -52,6 +54,13 @@ async function setup(options: { started?: boolean; failSave?: () => boolean } = 
     if (!first.ok) throw new Error(first.message);
   }
   let current = pr();
+  const context = {
+    branch: 'corral/login-fix',
+    base: 'main',
+    repo: 'acme/widgets',
+    head: HEAD_A,
+    copyGeneration: 1,
+  };
   const timers: (() => void)[] = [];
   const queued = vi.fn();
   const watcher: PullRequestWatcher = new PullRequestWatcher({
@@ -78,8 +87,9 @@ async function setup(options: { started?: boolean; failSave?: () => boolean } = 
         dismissal: { by: 'corral', reason },
       });
     },
-    read: (id) =>
-      watcher.observe(id, { branch: 'corral/login-fix', base: 'main' }, [current], 'server'),
+    read: async (id) => {
+      await watcher.observe(id, context, [current], 'server');
+    },
     queued,
   });
   const sweep = async () => {
@@ -105,8 +115,7 @@ async function setup(options: { started?: boolean; failSave?: () => boolean } = 
     set: (next: WatchedPr) => {
       current = next;
     },
-    screen: (next: WatchedPr) =>
-      watcher.observe(sessionId, { branch: 'corral/login-fix', base: 'main' }, [next], 'screen'),
+    screen: (next: WatchedPr) => watcher.observe(sessionId, context, [next], 'screen'),
   };
 }
 
@@ -114,6 +123,70 @@ it('arms no sweep while nothing is watched', async () => {
   const f = await setup();
   f.watcher.resume();
   expect(f.timers).toHaveLength(0);
+});
+
+it('resurfaces for a locally observed PR need and ignores a replay of that need', async () => {
+  const f = await setup({ started: false });
+  try {
+    const clock = new FakeClock('2026-11-25T00:00:00.000Z');
+    const triage = new SessionTriage(f.db, clock);
+    const initial = await f.repository.getSession(f.sessionId);
+    await f.watcher.onRunEnded(f.sessionId);
+    expect(triage.set(f.sessionId, true, initial?.revision ?? -1)).toMatchObject({ ok: true });
+    f.set(pr({ mergeable: 'CONFLICTING' }));
+    await f.watcher.onRunEnded(f.sessionId);
+    triage.refresh(f.sessionId);
+    expect(triage.read(f.sessionId)).toMatchObject({
+      settled: false,
+      resurfaced: { reason: 'pr_attention' },
+    });
+    const active = await f.repository.getSession(f.sessionId);
+    expect(triage.set(f.sessionId, true, active?.revision ?? -1)).toMatchObject({ ok: true });
+    await f.watcher.onRunEnded(f.sessionId);
+    triage.refresh(f.sessionId);
+    expect(triage.read(f.sessionId)).toMatchObject({ settled: true });
+
+    f.set(pr({ mergeable: 'CONFLICTING', statusCheckRollup: failing('lint') }));
+    await f.watcher.onRunEnded(f.sessionId);
+    triage.refresh(f.sessionId);
+    expect(triage.read(f.sessionId)).toMatchObject({
+      settled: false,
+      resurfaced: { reason: 'pr_attention' },
+    });
+  } finally {
+    f.watcher.close();
+    f.db.close();
+  }
+});
+
+it('updates searchable PR URLs on fresh screen and background reads', async () => {
+  const f = await setup();
+  try {
+    const search = new SessionSearch(f.db);
+    const hits = (query: string) => search.search({ query, includeTranscript: false }).hits;
+    const original = pr().url;
+    const transferred = 'https://github.com/acme/new-widgets/pull/12';
+    const renamed = 'https://github.com/acme/renamed-widgets/pull/12';
+    await f.watcher.onRunEnded(f.sessionId);
+    expect(hits(original)).toMatchObject([{ sessionId: f.sessionId }]);
+
+    await f.screen(pr({ url: transferred }));
+    expect(hits(transferred)).toMatchObject([{ sessionId: f.sessionId }]);
+    expect(hits(original)).toEqual([]);
+
+    f.set(pr({ url: renamed }));
+    await f.watcher.onRunEnded(f.sessionId);
+    expect(hits(renamed)).toMatchObject([{ sessionId: f.sessionId }]);
+    expect(hits(transferred)).toEqual([]);
+
+    f.set(pr({ state: 'CLOSED', url: original }));
+    await f.watcher.onRunEnded(f.sessionId);
+    expect(hits(original)).toMatchObject([{ sessionId: f.sessionId }]);
+    expect(hits(renamed)).toEqual([]);
+  } finally {
+    f.watcher.close();
+    f.db.close();
+  }
 });
 
 it('takes a failure already there as a baseline, then wakes once for a new one', async () => {

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -9,7 +10,7 @@ import {
   PullRequestImagesBranch,
   type PullRequestImagesConfig,
 } from '@corral/contracts';
-import { openDatabase } from '@corral/storage-sqlite';
+import { type Db, MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type GhResult, type GhRunner, ghRunner } from '../src/pull-requests/gh.ts';
 import { PullRequestImages } from '../src/pull-requests/images.ts';
@@ -114,10 +115,20 @@ it('replays migration 0059 on a 0058 database and cascades config without changi
   const dir = mkdtempSync(join(tmpdir(), 'pr-images-db'));
   close.push(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'db');
-  const old = openDatabase(path);
-  old.exec(
-    'DROP TABLE IF EXISTS project_pr_images; DROP TABLE IF EXISTS pull_request_upload_receipts; PRAGMA user_version=58',
-  );
+  const Database = createRequire(import.meta.resolve('@corral/storage-sqlite'))(
+    'better-sqlite3',
+  ) as new (
+    path: string,
+  ) => Db;
+  const old = new Database(path);
+  close.push(() => {
+    if (old.open) old.close();
+  });
+  for (const migration of MIGRATIONS.slice(0, 58)) {
+    old.exec(migration.sql);
+    migration.data?.(old);
+  }
+  old.pragma('user_version=58');
   old
     .prepare("INSERT INTO project_tool_revisions VALUES ('default',1,?)")
     .run(JSON.stringify({ checks: [] }));
@@ -125,11 +136,11 @@ it('replays migration 0059 on a 0058 database and cascades config without changi
     .prepare("INSERT INTO project_tool_trust VALUES ('default','check','build',?,?)")
     .run(sha('existing'), new Date(0).toISOString());
   old.close();
-  const db = openDatabase(path);
-  db.pragma('user_version=58');
-  db.close();
   const reopened = openDatabase(path);
   close.push(() => reopened.close());
+  const replay = MIGRATIONS.find((migration) => migration.name === '0059_pull_request_images');
+  if (!replay) throw new Error('Missing pull request images migration');
+  reopened.exec(replay.sql);
   const images = new PullRequestImages({
     db: reopened,
     gh: github().gh,
@@ -313,7 +324,7 @@ async function sessionFixture() {
       project: async () => ({ trusted: g.state.trusted, originRepository: 'acme/widgets' }),
     });
     const service = new PullRequestService({
-      copyOf: () => ({ worktree: root, root }),
+      copyOf: () => ({ worktree: root, root, copyGeneration: 1 }),
       dataDir: root,
       gh,
       draft: async () => null,

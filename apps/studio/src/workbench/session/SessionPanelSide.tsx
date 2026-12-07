@@ -39,7 +39,12 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useBrowserPages } from '../browser/browserTabs.tsx';
 import { usePageHoldSwitch } from '../browser/usePageStill.ts';
-import { LivePreviewRows, useLivePreviews, usePreviewSource } from '../livePreviews.tsx';
+import {
+  LivePreviewRows,
+  previewPath,
+  useLivePreviews,
+  usePreviewSource,
+} from '../livePreviews.tsx';
 import { PresenceMark } from '../PresenceMark.tsx';
 import { documentTabNames } from '../panel/documentNames.ts';
 import { maximizeAvailable, type OpenTab, type PanelState, treeColumn } from '../panel/model.ts';
@@ -558,21 +563,26 @@ export function SessionPanelSide({
                     <MenuSub>
                       <MenuSubTrigger icon={Globe}>{tPreview('running')}</MenuSubTrigger>
                       <MenuSubPopup aria-label={tPreview('running')} className={HISTORY_LIST}>
-                        {previews.leases.map((lease) => (
-                          <MenuItem
-                            key={lease.leaseId}
-                            onClick={() => previews.open(lease.leaseId)}
-                          >
-                            <span className="flex min-w-0 flex-col">
-                              <span className="truncate" title={lease.path}>
-                                {lease.path}
+                        {previews.leases.map((lease) => {
+                          const path = previewPath(lease);
+                          const provenance = previewSource(lease);
+                          return (
+                            <MenuItem
+                              key={lease.leaseId}
+                              label={`${path} · ${provenance}`}
+                              onClick={() => previews.open(lease.leaseId)}
+                            >
+                              <span className="flex min-w-0 flex-col">
+                                <span className="truncate" title={path}>
+                                  {path}
+                                </span>
+                                <span className="whitespace-normal text-caption text-muted-foreground">
+                                  {provenance}
+                                </span>
                               </span>
-                              <span className="whitespace-normal text-caption text-muted-foreground">
-                                {previewSource(lease)}
-                              </span>
-                            </span>
-                          </MenuItem>
-                        ))}
+                            </MenuItem>
+                          );
+                        })}
                       </MenuSubPopup>
                     </MenuSub>
                   ) : null}

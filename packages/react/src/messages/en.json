@@ -7494,6 +7494,7 @@
     "reason": {
       "missing": "The worktree folder is missing.",
       "read_failed": "The worktree status could not be read.",
+      "detached_head": "No retained Git ref was verified for the detached HEAD commit.",
       "dirty": "Uncommitted files · {staged} staged, {unstaged} unstaged, {untracked} untracked, {unmerged} unmerged",
       "active_writer": "An active writer holds the worktree.",
       "active_reader": "An active reader holds the worktree.",

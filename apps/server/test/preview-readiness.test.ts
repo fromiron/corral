@@ -80,6 +80,7 @@ it.skipIf(!['win32', 'linux'].includes(process.platform))(
       await writeFile(join(root, 'compiled.flag'), '');
       const lease = await starting;
       expect(lease.state).toBe('ready');
+      expect(lease.owner).toEqual({ kind: 'run', runId: 'run_1' });
       expect(JSON.parse(await readFile(join(root, 'unavailable.json'), 'utf8'))).toBeGreaterThan(0);
       const target = await service.desktopTarget('session_1', lease.leaseId);
       if (!target) throw new Error('owned target missing');

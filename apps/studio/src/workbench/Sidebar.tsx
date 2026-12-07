@@ -132,13 +132,15 @@ export function useCorralSidebar() {
     let seen: NotificationTarget[] | null = null;
     let runKey: string | null = null;
     let attentionKey: string | null = null;
+    let triageKey: string | null = null;
     const watcher = watchRunList(transport, async (result, currentRead, force) => {
       try {
         if ('error' in result) throw result.error;
         const latestRuns = result.runs;
-        const [items, terminalItems] = await Promise.all([
+        const [items, terminalItems, triage] = await Promise.all([
           workspaces?.inbox(current).catch(() => null) ?? Promise.resolve(null),
           terminals?.attention().catch(() => null) ?? Promise.resolve([]),
+          workspaces?.sessionTriage?.().catch(() => null) ?? Promise.resolve(null),
         ]);
         const nextRunKey = latestRuns
           .map((run) => `${run.runId}:${run.status}`)
@@ -156,8 +158,15 @@ export function useCorralSidebar() {
               ]),
             )
           : attentionKey;
-        // Full session entries are needed only after a run changes or an explicit wake-up.
-        if (force || nextRunKey !== runKey || nextAttentionKey !== attentionKey) {
+        const nextTriageKey = triage
+          ? JSON.stringify(triage.map(({ sessionId, revision }) => [sessionId, revision]))
+          : triageKey;
+        if (
+          force ||
+          nextRunKey !== runKey ||
+          nextAttentionKey !== attentionKey ||
+          nextTriageKey !== triageKey
+        ) {
           const [ps, teams] = await Promise.all([repository.listProjects(), repository.list()]);
           const activeProjects = ps.filter((project) => !project.archivedAt);
           const lists = await Promise.all(
@@ -170,6 +179,7 @@ export function useCorralSidebar() {
           setSessions(latestSessions);
           runKey = nextRunKey;
           attentionKey = nextAttentionKey;
+          triageKey = nextTriageKey;
         }
         if (!currentRead()) return;
         if (terminalItems) setTerminalAttention(terminalItems);
