@@ -30,6 +30,9 @@ vi.mock('../../../workbench/navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/projects/project/tools' }) }),
 }));
 vi.mock('../../FilesViews.tsx', () => ({ useBinding: () => ({ binding: null, failed: null }) }));
+vi.mock('../../../workbench/PierreCode.tsx', () => ({
+  SourceCode: ({ text }: { text: string }) => <pre>{text}</pre>,
+}));
 vi.mock('../DecisionPanel.tsx', () => ({
   DecisionPanel: ({ from, to }: { from: string; to: string }) => (
     <p data-testid="decision">{`${from}..${to}`}</p>
@@ -364,6 +367,38 @@ it('generates on demand and labels the ordered guide as an agent summary with ex
     'The file from the compared Head could not be verified.',
   );
   expect(button('Generate review guide')).toBeUndefined();
+});
+
+it('reopens the same guide anchor after a transient file read failure', async () => {
+  const anchor = {
+    guideId: reviewGuide.guideId,
+    headTree: HEAD,
+    path: 'src/parser.ts',
+    line: 12,
+    endLine: 15,
+  };
+  const reviewGuideFile = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('Temporary file read failure'))
+    .mockResolvedValue({ ...anchor, baseTree: BASE, text: 'Pinned parser source' });
+  services({ proofBrief: vi.fn(async () => briefView({ reviewGuide })), reviewGuideFile });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  const link = [...container.querySelectorAll('button')].find(
+    (button) => textOf(button) === 'src/parser.ts:12–15',
+  );
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await click(link);
+  expect(textOf(dialog()?.querySelector('[role="alert"]'))).toContain(
+    'The file from the compared Head could not be verified.',
+  );
+  await click(dialog()?.querySelector('button'));
+  expect(reviewGuideFile).toHaveBeenCalledOnce();
+  await click(link);
+  expect(reviewGuideFile).toHaveBeenNthCalledWith(2, 'session', anchor);
+  await vi.waitFor(() =>
+    expect(textOf(dialog()?.querySelector('pre'))).toBe('Pinned parser source'),
+  );
+  expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
 });
 
 it('offers regeneration for a retargeted guide and leaves its old lines inactive', async () => {

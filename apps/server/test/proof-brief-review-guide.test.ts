@@ -256,6 +256,39 @@ it('masks quoted credentials in provider input and SQLite and replaces model nod
   });
 });
 
+it('masks all lines of a quoted env secret in the provider prompt and persisted guide', async () => {
+  const secretLines = [
+    'synthetic multiline first',
+    'synthetic multiline middle',
+    'synthetic multiline last',
+  ] as const;
+  const env = [
+    'PUBLIC_HOST="example.test"',
+    `DEPLOY_SECRET="${secretLines[0]}`,
+    `${secretLines[1]} with \\"escaped quotes\\"`,
+    `${secretLines[2]}"`,
+    'PUBLIC_MODE="review"',
+  ].join('\n');
+  const model = vi
+    .fn<CallModel>()
+    .mockResolvedValue(JSON.stringify({ stops: [{ ...stop, filePath: '.env', rationale: env }] }));
+  const { workspaces, sessionId, copy, stored } = await fixture(model);
+  await writeFile(join(copy, '.env'), env);
+  const guide = await workspaces.generateReviewGuide(sessionId);
+  const prompt = JSON.parse(model.mock.calls[0]?.[0].content ?? '{}').patch;
+  const persisted = stored();
+  for (const line of secretLines) {
+    expect(prompt).not.toContain(line);
+    expect(persisted).not.toContain(line);
+  }
+  expect(prompt).toContain('[credential redacted]');
+  expect(prompt).toContain('PUBLIC_MODE="review"');
+  expect(guide.stops[0]?.rationale).toBe(
+    'PUBLIC_HOST="example.test"\n[credential redacted]\nPUBLIC_MODE="review"',
+  );
+  expect(persisted).toContain('PUBLIC_MODE');
+});
+
 it('refuses generation for archived sessions and preserves the last guide when archival wins', async () => {
   const dispatched = new Gate();
   const release = new Gate();

@@ -73,12 +73,14 @@ function fileLabel(path: string, line?: number, endLine = line) {
 function GuideFileDialog({
   sessionId,
   anchor,
+  attempt,
   open,
   onClose,
   returnFocus,
 }: {
   sessionId: string;
   anchor: ReviewGuideFileRequest;
+  attempt: number;
   open: boolean;
   onClose: () => void;
   returnFocus: RefObject<HTMLElement | null>;
@@ -86,7 +88,8 @@ function GuideFileDialog({
   const t = useGuideTranslations();
   const tf = useTranslations('Files');
   const { workspaces } = useServices();
-  const read = useReading(sessionId, canonicalJson(anchor), () =>
+  const readKey = canonicalJson([anchor, attempt]);
+  const read = useReading(sessionId, readKey, () =>
     workspaces ? workspaces.reviewGuideFile(sessionId, anchor) : Promise.reject(new Error()),
   );
   const file = read.state === 'ready' ? read.value : null;
@@ -112,7 +115,7 @@ function GuideFileDialog({
         {file ? (
           <Suspense fallback={loading}>
             <SourceCode
-              key={canonicalJson(anchor)}
+              key={readKey}
               path={file.path}
               text={file.text}
               revealRange={
@@ -150,7 +153,11 @@ export function ReviewGuideSection({
   const returnFocus = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ReturnType<typeof generationFailure> | null>(null);
-  const [file, setFile] = useState<{ open: boolean; anchor: ReviewGuideFileRequest } | null>(null);
+  const [file, setFile] = useState<{
+    open: boolean;
+    anchor: ReviewGuideFileRequest;
+    attempt: number;
+  } | null>(null);
   const stale = guide?.status === 'stale';
   const generate = async () => {
     if (!onGenerate || busy) return;
@@ -169,15 +176,16 @@ export function ReviewGuideSection({
     if (guide?.status !== 'current') return;
     returnFocus.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : heading.current;
-    setFile({
+    setFile((previous) => ({
       open: true,
+      attempt: (previous?.attempt ?? 0) + 1,
       anchor: {
         guideId: guide.guideId,
         headTree: guide.comparison.headTree,
         path,
         ...(line !== undefined ? { line, endLine } : {}),
       },
-    });
+    }));
   };
   const coverage = guide?.coverage;
   return (
@@ -324,6 +332,7 @@ export function ReviewGuideSection({
         <GuideFileDialog
           sessionId={sessionId}
           anchor={file.anchor}
+          attempt={file.attempt}
           open={file.open}
           onClose={() => setFile({ ...file, open: false })}
           returnFocus={returnFocus}
