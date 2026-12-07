@@ -37,6 +37,7 @@ export class DesktopPreviews {
     const target = structuredClone(
       validatePreviewTarget(await this.resolveTarget(sessionId, leaseId)),
     );
+    if (target.shared) throw new Error('Open the managed preview in its browser tab');
     if (generation !== this.generation || epoch !== (this.epochs.get(key) ?? 0))
       throw new Error('Preview was closed');
     const opened = this.windows.get(key);

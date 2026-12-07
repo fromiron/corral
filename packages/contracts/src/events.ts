@@ -18,6 +18,7 @@ import { Identifier, SchemaVersion } from './ids.ts';
 import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
 import { MeetingReadPath, MeetingRunOrigin } from './meeting.ts';
 import { MeetingHandoffOrigin } from './meeting-handoff.ts';
+import { PreviewControlReleased, PreviewControlTaken } from './preview-control.ts';
 import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
@@ -1007,6 +1008,8 @@ export const RunEvent = z.discriminatedUnion('type', [
   CancelRequested,
   CancelConfirmed,
   ObservationLate,
+  event('preview.control_taken', PreviewControlTaken),
+  event('preview.control_released', PreviewControlReleased),
   OutputFinalized,
   WorkflowBranchSelected,
   WorkflowJoined,

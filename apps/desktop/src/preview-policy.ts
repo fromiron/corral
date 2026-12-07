@@ -4,6 +4,7 @@ export interface DesktopPreviewTarget {
   webSocketOrigins?: string[];
   headers: Record<string, string>;
   pathPrefix?: string;
+  shared?: true;
 }
 
 export function validatePreviewTarget(value: unknown): DesktopPreviewTarget {

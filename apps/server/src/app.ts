@@ -159,6 +159,7 @@ import {
   userConfigDir,
 } from './models/index.ts';
 import type { TeamOperationResult } from './models/registry.ts';
+import type { DesktopPreviewBrowser } from './preview/desktop-channel.ts';
 import { registerPreviewRoutes } from './preview/routes.ts';
 import { PreviewService } from './preview/service.ts';
 import { PreviewToolsBroker } from './preview/tools.ts';
@@ -216,6 +217,7 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral', 'worktrees');
 }
 export interface ServerOptions {
+  desktopPreviewBrowser?: DesktopPreviewBrowser;
   externalAgentProber?: AgentProber;
   externalAgentWriteCheck?: ExternalWriteCheck;
   workspace: string;
@@ -315,6 +317,7 @@ export interface CorralServer {
     sessionId: string,
     leaseId: string,
   ): ReturnType<PreviewService['desktopTarget']>;
+  desktopPreviewControl(message: unknown): ReturnType<PreviewToolsBroker['desktopControl']>;
   desktopEditorTarget(
     sessionId: string,
     expectedGeneration: number,
@@ -616,6 +619,9 @@ async function createCorralServer(
   await files.recoverRetiredLanguageProcesses();
 
   const previews: PreviewService = new PreviewService({
+    ...(options.desktopPreviewBrowser ? { desktopBrowser: options.desktopPreviewBrowser } : {}),
+    now,
+    observeControl: (runId, observation) => coordinator.observePreviewControl(runId, observation),
     readSnapshot: (_sessionId, runId, path) => files.readPreviewSnapshot(runId, path),
     attestConnection: (sessionId, operationId, port, peerPort) =>
       files.attestCommandConnection(sessionId, operationId, port, peerPort),
@@ -4368,6 +4374,7 @@ async function createCorralServer(
     coordinator,
     desktopCanvasTarget: (id) => canvases.get(id)?.url ?? null,
     desktopPreviewTarget: (sessionId, leaseId) => previews.desktopTarget(sessionId, leaseId),
+    desktopPreviewControl: (message) => previewTools.desktopControl(message),
     desktopEditorTarget: (sessionId, expectedGeneration, expectedBindingId) =>
       files.desktopEditorTarget(sessionId, expectedGeneration, expectedBindingId),
     desktopStorageVersion: () => Number(db.pragma('user_version', { simple: true })),

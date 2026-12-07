@@ -1,6 +1,14 @@
+import {
+  Identifier,
+  PreviewControlError,
+  PreviewControlRequest,
+  PreviewControlState,
+  PreviewControlViewer,
+} from '@corral/contracts';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { PreviewService } from './service.ts';
+import { BrowserControlInterrupted } from './session-control.ts';
 import type { PreviewToolsBroker } from './tools.ts';
 
 /** Uses the app's existing session/CSRF hooks. Rendering uses a different listener. */
@@ -10,6 +18,38 @@ export function registerPreviewRoutes(
   tools?: PreviewToolsBroker,
 ) {
   const params = z.object({ sessionId: z.string().min(1).max(200) });
+  const controlParams = z.strictObject({ sessionId: Identifier, leaseId: Identifier });
+  if (tools)
+    for (const action of ['status', 'take', 'release'] as const) {
+      app.route({
+        method: action === 'status' ? 'GET' : 'POST',
+        url: `/api/v1/sessions/:sessionId/previews/:leaseId/control/${action}`,
+        async handler(request, reply) {
+          const target = controlParams.safeParse(request.params);
+          const input =
+            action === 'status'
+              ? PreviewControlViewer.safeParse(request.query)
+              : PreviewControlRequest.safeParse(request.body);
+          if (!target.success || !input.success)
+            return reply.code(400).send({ code: 'SCHEMA_INVALID' });
+          try {
+            const state = await tools.control(
+              target.data.sessionId,
+              target.data.leaseId,
+              action,
+              input.data,
+            );
+            if (!state) return reply.code(404).send({ code: 'NOT_FOUND' });
+            return reply.header('cache-control', 'no-store').send(PreviewControlState.parse(state));
+          } catch (error) {
+            if (!(error instanceof BrowserControlInterrupted)) throw error;
+            return reply
+              .code(error.reason === 'closed' ? 410 : error.reason === 'viewerMismatch' ? 403 : 409)
+              .send(PreviewControlError.parse({ code: error.name, reason: error.reason }));
+          }
+        },
+      });
+    }
   if (tools)
     app.get('/api/v1/sessions/:sessionId/preview-evidence/:evidenceId', async (request, reply) => {
       const parsed = params

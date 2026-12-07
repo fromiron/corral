@@ -250,6 +250,16 @@
     "status": "payload_schema_to_implement"
   },
   {
+    "type": "preview.control_taken",
+    "requiredContent": "leaseId,epoch,at",
+    "status": "implemented"
+  },
+  {
+    "type": "preview.control_released",
+    "requiredContent": "leaseId,epoch,at,reason,snapshotRef",
+    "status": "implemented"
+  },
+  {
     "type": "output.finalized",
     "requiredContent": "artifactVersionIds,approvalId",
     "status": "payload_schema_to_implement"

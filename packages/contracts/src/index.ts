@@ -30,6 +30,7 @@ export * from './package-management.ts';
 export * from './page-annotation.ts';
 export * from './plan-options.ts';
 export type * from './ports.ts';
+export * from './preview-control.ts';
 export * from './preview-observation.ts';
 export * from './preview-tools.ts';
 export * from './profile-context.ts';

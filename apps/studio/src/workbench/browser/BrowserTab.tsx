@@ -91,6 +91,12 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
     page?.page === 'none' ? '' : (page?.url ?? (tab.at ? `${tab.at.origin}${tab.at.path}` : ''));
   const hasPage = Boolean(page && page.page !== 'none');
   const live = page?.page === 'live';
+  const control = page?.control;
+  const [controlPending, setControlPending] = useState<'take' | 'release' | null>(null);
+  const [controlError, setControlError] = useState(false);
+  const canInteract = !control || (control.phase === 'human' && controlPending !== 'release');
+  const controlBusy =
+    controlPending !== null || control?.phase === 'taking' || control?.phase === 'releasing';
   // After 돌아가기 empties the tab, the field keeps the failed address, all of it chosen.
   const chooseAll = useRef(false);
   const [viewWidth, setViewWidth] = useState<ViewWidth>('full');
@@ -152,7 +158,15 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
     const tabId = tab.browserId;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Tab') {
-        if (!live || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (
+          !live ||
+          !canInteract ||
+          event.shiftKey ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey
+        )
+          return;
         // The DOM handles Tab between the head and its action rows. Only the last button
         // before the native page needs to pass focus across the view boundary.
         const actions = element.querySelectorAll<HTMLButtonElement>(
@@ -164,6 +178,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         }
         return;
       }
+      if (!canInteract) return;
       // The annotation mode's shortcut is heard only here, in its tab (browser-annotate.md 켜고
       // 끄기); a page's press comes back from the desktop with its tab.
       if (shortcutFor(event)?.id === 'browser.annotate') {
@@ -182,12 +197,22 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
     };
     element.addEventListener('keydown', onKeyDown);
     return () => element.removeEventListener('keydown', onKeyDown);
-  }, [bridge, tab.browserId, live]);
+  }, [bridge, tab.browserId, live, canInteract]);
 
   if (!tabs) return null;
   const tabId = tab.browserId;
   const act = (run: (id: string) => Promise<unknown>) => () => void run(tabId).catch(() => {});
   const { bridge: b } = tabs;
+  const changeControl = () => {
+    if (!control || controlBusy || !b.previewControl) return;
+    const action = control.phase === 'human' ? 'release' : 'take';
+    setControlError(false);
+    setControlPending(action);
+    void b
+      .previewControl(tabId, action, control.epoch)
+      .catch(() => setControlError(true))
+      .finally(() => setControlPending(null));
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (preview || draft === null) return;
@@ -239,7 +264,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             size="icon"
             variant="ghost"
             aria-label={t('back')}
-            disabled={!hasPage || !page?.canGoBack}
+            disabled={!canInteract || !hasPage || !page?.canGoBack}
             onClick={act((id) => b.back(id))}
           >
             <ArrowLeft />
@@ -250,7 +275,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             size="icon"
             variant="ghost"
             aria-label={t('forward')}
-            disabled={!hasPage || !page?.canGoForward}
+            disabled={!canInteract || !hasPage || !page?.canGoForward}
             onClick={act((id) => b.forward(id))}
           >
             <ArrowRight />
@@ -262,6 +287,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
               size="icon"
               variant="ghost"
               aria-label={t('stop')}
+              disabled={!canInteract}
               onClick={act((id) => b.stop(id))}
             >
               <X />
@@ -273,7 +299,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
               size="icon"
               variant="ghost"
               aria-label={t('reload')}
-              disabled={!hasPage}
+              disabled={!hasPage || !canInteract}
               onClick={act((id) => b.reload(id))}
             >
               <RefreshCw />
@@ -299,6 +325,24 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             autoComplete="off"
           />
         </form>
+        {control && control.phase !== 'closed' && b.previewControl ? (
+          <Button
+            size="compact"
+            variant="secondary"
+            aria-disabled={controlBusy || undefined}
+            onClick={changeControl}
+          >
+            {t(
+              control.phase === 'releasing' || controlPending === 'release'
+                ? 'returningControl'
+                : control.phase === 'taking' || controlPending === 'take'
+                  ? 'takingControl'
+                  : control.phase === 'human'
+                    ? 'returnControl'
+                    : 'takeControl',
+            )}
+          </Button>
+        ) : null}
         {annotate ? (
           <Tooltip content={t('annotate')} shortcut={shortcutLabel('browser.annotate')}>
             <Button
@@ -307,7 +351,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
               aria-label={t('annotate')}
               aria-pressed={annotating}
               data-pressed={annotating ? '' : undefined}
-              disabled={!live && !annotating}
+              disabled={!canInteract || (!live && !annotating)}
               onClick={() => annotate.toggle(tabId, 'button')}
             >
               <SquarePen />
@@ -377,6 +421,11 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
           />
         ) : null}
       </div>
+      {controlError && control?.phase !== 'closed' ? (
+        <p role="status" className="px-3 py-1 text-caption text-destructive">
+          {t('controlError')}
+        </p>
+      ) : null}
       {unsupported ? (
         <p role="alert" className="px-3 py-1 text-caption text-danger">
           {t('onlyWeb')}
@@ -389,6 +438,18 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
       <p role="status" className="sr-only">
         {announce(page, t)}
       </p>
+      {control && control.phase !== 'closed' ? (
+        <p role="status" className="sr-only">
+          {t(
+            {
+              agent: 'agentControls',
+              taking: 'takingControl',
+              human: 'youControl',
+              releasing: 'returningControl',
+            }[control.phase],
+          )}
+        </p>
+      ) : null}
       <div
         ref={area}
         data-slot="browser-page"
@@ -426,7 +487,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         ) : null}
         <PagePlace
           page={page}
-          onRetry={act((id) => b.reload(id))}
+          onRetry={canInteract ? act((id) => b.reload(id)) : null}
           onReopen={act((id) => b.reopen(id))}
           onBack={preview && !page?.canGoBack ? null : goBack}
           onProceed={(challengeId) =>
@@ -522,7 +583,7 @@ function PagePlace({
   onSystem,
 }: {
   page: BrowserTabState | undefined;
-  onRetry: () => void;
+  onRetry: (() => void) | null;
   onReopen: () => void;
   /** Null where there is no way back (a preview tab with no page before). */
   onBack: (() => void) | null;
@@ -568,9 +629,11 @@ function PagePlace({
     line = failureText(page.failure, t);
     actions = (
       <>
-        <Button variant="tertiary" onClick={onRetry}>
-          {t('tryAgain')}
-        </Button>
+        {onRetry ? (
+          <Button variant="tertiary" onClick={onRetry}>
+            {t('tryAgain')}
+          </Button>
+        ) : null}
         {system}
       </>
     );

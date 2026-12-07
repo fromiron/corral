@@ -14,6 +14,7 @@ export { loadFff } from './files/path-engine.ts';
 export { createLiveModels } from './live-models.ts';
 export { defaultLocalIntelligence } from './local-ai.ts';
 export * from './models/index.ts';
+export { createDesktopPreviewChannel } from './preview/desktop-channel.ts';
 export { RandomIdFactory, systemClock, systemTimers } from './runtime.ts';
 export {
   argumentFailure,

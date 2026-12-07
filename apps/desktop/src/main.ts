@@ -27,6 +27,7 @@ import {
   screen,
   shell,
   Tray,
+  View,
   WebContentsView,
 } from 'electron';
 import { OVERLAY_SCHEME } from './annotate-overlay.ts';
@@ -47,6 +48,7 @@ import {
 } from './lifecycle.ts';
 import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.ts';
 import { DesktopPreviews } from './preview.ts';
+import { forwardPreviewBrowser } from './preview-browser-ipc.ts';
 import { withoutPageAddresses } from './quiet-warnings.ts';
 import {
   type DesktopCommand,
@@ -242,7 +244,10 @@ async function cancelTrayRun(run: DesktopRun) {
   }
 }
 
-async function sidecarRequest(message: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function sidecarRequest(
+  message: Record<string, unknown>,
+  timeoutMs = 3000,
+): Promise<Record<string, unknown>> {
   const sidecar = child;
   if (!sidecar?.connected) throw new Error('Server unavailable');
   const id = crypto.randomUUID();
@@ -257,7 +262,7 @@ async function sidecarRequest(message: Record<string, unknown>): Promise<Record<
       if (value && typeof value === 'object' && 'id' in value && value.id === id)
         finish(value as Record<string, unknown>);
     };
-    const timer = setTimeout(() => finish(null), 3000);
+    const timer = setTimeout(() => finish(null), timeoutMs);
     sidecar.on('message', receive);
     sidecar.send({ ...message, id }, (error) => {
       if (error) finish(null);
@@ -507,6 +512,13 @@ async function startServer() {
     }, SERVER_START_LIMIT_MS);
     sidecar.on('message', (value: unknown) => {
       if (own !== generation) return;
+      if (
+        browserTabs &&
+        forwardPreviewBrowser(browserTabs, value, (message) => {
+          if (sidecar.connected) sidecar.send(message, () => {});
+        })
+      )
+        return;
       const message = value as {
         type?: string;
         cleanupFailed?: boolean;
@@ -552,6 +564,7 @@ async function startServer() {
     });
     sidecar.once('exit', () => {
       clearTimeout(timer);
+      if (own === generation) browserTabs?.closeAll();
       if (child === sidecar) child = null;
       desktopRuns = [];
       refreshTray();
@@ -665,6 +678,7 @@ function createBrowserTabs() {
         : new WebContentsView({
             webPreferences: { ...init.webPreferences, session: init.session },
           }),
+    createInputShield: () => new View(),
     send: (event) => {
       // Only the app's own page hears about its tabs' pages.
       if (!window || window.isDestroyed() || !origin) return;
@@ -681,6 +695,10 @@ function createBrowserTabs() {
     showItemInFolder: (path) => shell.showItemInFolder(path),
     resolveLease: async (sessionId, leaseId) =>
       (await sidecarRequest({ type: 'preview-target', sessionId, leaseId })).target,
+    previewControl: async (...fields) => {
+      const { result } = await sidecarRequest({ type: 'preview-control', fields }, 45_000);
+      return result as Awaited<ReturnType<CorralServer['desktopPreviewControl']>>;
+    },
     files: {
       read: (name) => {
         try {

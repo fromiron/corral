@@ -63,6 +63,7 @@ import {
   matchesRoleMcpSelection,
   type OutputNode,
   type ParentQuestionMessage,
+  PreviewControlObservation,
   type PreviewServiceRegistration,
   type PreviewToolName,
   ProtectedContext,
@@ -180,6 +181,7 @@ import {
 } from './partial-output.ts';
 import {
   type ApprovalView,
+  acceptsPreviewControl,
   applyEvent,
   type DirectiveView,
   emptyProjection,
@@ -453,7 +455,7 @@ export interface CoordinatorDeps {
       },
       cancellation: ToolCancellation,
       authorizeTarget?: (leaseId: string) => void,
-    ): Promise<Record<string, unknown>>;
+    ): Promise<Record<string, unknown> & { recordedResult?: Record<string, unknown> }>;
   };
   imageGeneration?: {
     read(runId: string, artifactVersionId: string): ImageInput | null;
@@ -5132,6 +5134,16 @@ export class Coordinator {
 
   getRunSnapshot(runId: string): RunSnapshot | null {
     return this.store.getRun(runId)?.snapshot ?? null;
+  }
+
+  observePreviewControl(runId: string, input: PreviewControlObservation): boolean {
+    const run = this.live.get(runId);
+    if (!run || TERMINAL_RUN_STATUSES.has(run.projection.status)) return false;
+    const observation = PreviewControlObservation.parse(input);
+    if (!acceptsPreviewControl(run.projection.previewControlIntervals ?? [], observation))
+      return false;
+    this.commit(run, [observation]);
+    return true;
   }
 
   getArtifactText(runId: string, artifactVersionId: string): string | null {
@@ -12213,11 +12225,12 @@ export class Coordinator {
           snapshot: input.harness?.snapshotHash ?? null,
         });
       let result: Record<string, unknown>;
+      let recordedResult: Record<string, unknown> | undefined;
       if (['preview_file', 'preview_app', 'preview_action'].includes(proposal.name)) {
         if (!this.previewTools)
           throw new ToolRefusal('CAPABILITY_DENIED', 'workspace preview unavailable');
         this.previewRuns.add(run);
-        result = await this.previewTools.execute(
+        const { recordedResult: recorded, ...response } = await this.previewTools.execute(
           {
             runId: input.runId,
             executionId,
@@ -12239,6 +12252,8 @@ export class Coordinator {
               }
             : undefined,
         );
+        recordedResult = recorded;
+        result = response;
       } else if (proposal.name === 'run_command') {
         const files = this.files;
         const harness = input.harness;
@@ -12504,7 +12519,8 @@ export class Coordinator {
         };
       }
       const resultRef = `result_${tool.toolCallId}`;
-      const text = JSON.stringify(result);
+      const evidence = recordedResult ?? result;
+      const text = JSON.stringify(evidence);
       const readPath =
         run.snapshot.meeting && proposal.name === 'read_file'
           ? MeetingReadPath.safeParse(result.path)
@@ -12544,13 +12560,13 @@ export class Coordinator {
                   'exitCode',
                   'files',
                 ]
-                  .filter((key) => result[key] !== undefined)
-                  .map((key) => [key, result[key]]),
+                  .filter((key) => evidence[key] !== undefined)
+                  .map((key) => [key, evidence[key]]),
               ),
               output:
-                typeof result.output === 'object' && result.output !== null
-                  ? (result.output as { text?: unknown }).text
-                  : (result.output ?? null),
+                typeof evidence.output === 'object' && evidence.output !== null
+                  ? (evidence.output as { text?: unknown }).text
+                  : (evidence.output ?? null),
             }),
             undefined,
             readPath?.success ? readPath.data : undefined,
@@ -12584,7 +12600,9 @@ export class Coordinator {
         toolCallId: tool.toolCallId,
         result: {
           ...result,
-          ...(text.length > 8192 && input.role.allowedCollaborationTools.includes('read_artifact')
+          ...(!recordedResult &&
+          text.length > 8192 &&
+          input.role.allowedCollaborationTools.includes('read_artifact')
             ? { contextSource: { toolCallId: tool.toolCallId } }
             : {}),
         },
