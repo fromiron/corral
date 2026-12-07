@@ -92,9 +92,16 @@ it('offers an agent only where Corral can hold what it does', () => {
   });
 });
 
-type Role = Pick<AgentRole, 'externalAgentId' | 'externalAgentConfig' | 'outputContract'>;
+type Role = Pick<
+  AgentRole,
+  'externalAgentId' | 'externalAgentConfig' | 'outputContract' | 'allowedWorkTools'
+>;
 
-async function mount(role: Role, onConfigChange = vi.fn()) {
+async function mount(
+  partial: Omit<Role, 'allowedWorkTools'> & Partial<Pick<Role, 'allowedWorkTools'>>,
+  onConfigChange = vi.fn(),
+) {
+  const role: Role = { allowedWorkTools: ['read_file'], ...partial };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -141,7 +148,7 @@ it('marks a role run by an external agent and ties its limits to the field', asy
   expect(container.textContent).toContain(messages.Provenance.unobservedArea);
   const trigger = container.querySelector<HTMLElement>('[data-slot="select-trigger"]');
   const note = document.getElementById(trigger?.getAttribute('aria-describedby') ?? '');
-  expect(note?.textContent).toBe(messages.Inspector.externalLimits.replace('{agent}', 'Codex ACP'));
+  expect(note?.textContent).toBe(messages.Inspector.externalLimits);
 });
 
 it('names the unobserved area on the agent choice before it is picked', async () => {
@@ -157,10 +164,10 @@ it('names the unobserved area on the agent choice before it is picked', async ()
   );
 });
 
-it('sets a reported model and reasoning on a review role and says which a run confirmed', async () => {
+it('sets a reported model and reasoning on a review role and marks only what a run confirmed', async () => {
   agents.list = [agent({})];
   const onConfigChange = vi.fn();
-  await mount(
+  const container = await mount(
     {
       externalAgentId: 'agent_codex',
       externalAgentConfig: { model: { configId: 'model', value: 'gpt-6' } },
@@ -168,11 +175,12 @@ it('sets a reported model and reasoning on a review role and says which a run co
     },
     onConfigChange,
   );
+  expect(container.querySelectorAll('[data-provenance="agent_reported"]')).toHaveLength(1);
   const models = await openOptions(messages.Inspector.agentModel);
   expect(models.map((option) => option.textContent)).toEqual([
     messages.Inspector.agentDefault,
-    `GPT-6${messages.ExternalAgents.reportedShort}`,
-    `GPT-6 Mini${messages.ExternalAgents.reportedShort}`,
+    'GPT-6',
+    'GPT-6 Mini',
   ]);
   await act(async () => models[2]?.click());
   expect(onConfigChange).toHaveBeenLastCalledWith({
@@ -182,7 +190,7 @@ it('sets a reported model and reasoning on a review role and says which a run co
   const levels = await openOptions(messages.Inspector.agentReasoning);
   expect(levels.map((option) => option.textContent)).toEqual([
     messages.Inspector.agentDefault,
-    `Medium${messages.ExternalAgents.reportedShort}`,
+    'Medium',
     `High${messages.ExternalAgents.confirmedShort}`,
   ]);
   await act(async () => levels[2]?.click());
@@ -200,5 +208,15 @@ it('offers no agent model setting on a role that writes', async () => {
     }),
   ];
   await mount({ externalAgentId: 'agent_codex', outputContract: 'draft' });
+  expect(combobox(messages.Inspector.agentModel)).toBeNull();
+});
+
+it('treats a review role that can write files as a writer, as the server does', async () => {
+  agents.list = [agent({})];
+  await mount({
+    externalAgentId: 'agent_codex',
+    outputContract: 'review',
+    allowedWorkTools: ['read_file', 'write_file'],
+  });
   expect(combobox(messages.Inspector.agentModel)).toBeNull();
 });

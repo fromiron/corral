@@ -313,6 +313,12 @@ describe('compileDefinition: rejected definitions name the location', () => {
     );
   });
 
+  it('leaves the model profile of a role an external agent runs unchecked', () => {
+    const doc = team();
+    for (const role of doc.roles) if (role.modelProfile !== 'model-a') role.externalAgentId = 'agy';
+    expect(compileDefinition(doc, { knownModelProfiles: ['model-a'] }).ok).toBe(true);
+  });
+
   it('refuses imports it does not understand instead of ignoring them', () => {
     const unknownField = team();
     unknownField.nodes[0].retries = 3;

@@ -12,7 +12,7 @@ type Message = Record<string, unknown>;
 export interface CatalogPeer {
   readonly cwd: string;
   request(method: string, params: object): Promise<Message>;
-  barrier(): Promise<void>;
+  barrier(): Promise<boolean>;
   close(): Promise<TerminationMode>;
 }
 export type CatalogConnect = (
@@ -30,24 +30,47 @@ export type CatalogDiscovery =
       options: AcpConfigOption[];
       warnings: CatalogWarning[];
     }
-  | { status: 'failed'; reason: CatalogFailure; agentVersion: string | null };
+  | {
+      status: 'failed';
+      reason: CatalogFailure;
+      agentVersion: string | null;
+      warnings: CatalogWarning[];
+    };
 
 const MODELS = 200;
 const OPTIONS = 16;
 const CHOICES = 64;
+const UPDATES = 64;
+const QUIET_MS = 100;
+const SETTLE_MS = 2_000;
 
 const sandboxed: CatalogConnect = ({ binary, args }, onNotification) => {
+  let heard = 0;
   const peer = connect(
     binary,
     args,
     async (msg) => peer.send({ id: msg.id, error: { code: -32601, message: 'Catalog only' } }),
     undefined,
-    onNotification,
+    (msg) => {
+      heard = performance.now();
+      onNotification(msg);
+    },
   );
   return {
     cwd: '/tmp/home',
     request: (method, params) => peer.request(method, params, 10_000),
-    barrier: () => new Promise((resolve) => setImmediate(() => setImmediate(resolve))),
+    barrier: () =>
+      new Promise<boolean>((resolve) => {
+        const start = performance.now();
+        const wait = () => {
+          const now = performance.now();
+          const quiet = now - Math.max(start, heard);
+          if (quiet >= QUIET_MS) resolve(true);
+          else if (now - start >= SETTLE_MS) resolve(false);
+          else setTimeout(wait, QUIET_MS - quiet);
+        };
+        setTimeout(wait, QUIET_MS);
+      }),
     close: peer.close,
   };
 };
@@ -57,12 +80,16 @@ const text = (value: unknown, max = 200) =>
     ? value
     : null;
 
+const isModel = (option: Pick<AcpConfigOption, 'id' | 'category'>) =>
+  option.id === 'model' || option.category === 'model';
+
 function readOptions(value: unknown): AcpConfigOption[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((raw) => {
     const option = record(raw);
     const id = text(option?.id, 100);
     if (!option || !id || option.type !== 'select' || !Array.isArray(option.options)) return [];
+    const category = text(option.category, 100);
     const choices = option.options
       .flatMap((entry) => {
         const group = record(entry);
@@ -73,27 +100,28 @@ function readOptions(value: unknown): AcpConfigOption[] {
         const value = text(choice?.value);
         return value ? [{ value, name: text(choice?.name) ?? value }] : [];
       });
-    if (choices.length > CHOICES) return [];
+    const selector = isModel({ id, category });
+    if (!selector && choices.length > CHOICES) return [];
     return [
       {
         id,
         name: text(option.name) ?? id,
-        category: text(option.category, 100),
+        category,
         currentValue: text(option.currentValue),
-        choices,
+        choices: selector ? choices.slice(0, MODELS) : choices,
       },
     ];
   });
 }
 
-const isModel = (option: AcpConfigOption) => option.id === 'model' || option.category === 'model';
 const others = (options: AcpConfigOption[]) => options.filter((o) => !isModel(o)).slice(0, OPTIONS);
 
+const refused = (error: unknown) => error instanceof Error && 'code' in error;
 const failureOf = (error: unknown): CatalogFailure => {
-  const code = record(error)?.code;
-  if (typeof code !== 'number') return 'handshake_failed';
-  return code === -32000 ? 'auth_required' : 'session_refused';
+  if (!refused(error)) return 'connection_lost';
+  return (error as { code?: unknown }).code === -32000 ? 'auth_required' : 'session_refused';
 };
+class ConnectionLost extends Error {}
 
 export async function discoverAcpCatalog(
   config: AcpAgent,
@@ -101,11 +129,12 @@ export async function discoverAcpCatalog(
 ): Promise<CatalogDiscovery> {
   const agent = registerAcpAgent(config);
   const binary = await executable(agent.command);
-  if (!binary) return { status: 'failed', reason: 'not_found', agentVersion: null };
+  if (!binary) return { status: 'failed', reason: 'not_found', agentVersion: null, warnings: [] };
   if (!options.connect && !isolationAvailable())
-    return { status: 'failed', reason: 'isolation_unavailable', agentVersion: null };
+    return { status: 'failed', reason: 'isolation_unavailable', agentVersion: null, warnings: [] };
   let sessionId = '';
   const updates: unknown[] = [];
+  let overflow = false;
   const peer = (options.connect ?? sandboxed)({ binary, args: agent.args ?? [] }, (msg) => {
     const params = record(msg.params);
     const update = record(params?.update);
@@ -113,21 +142,42 @@ export async function discoverAcpCatalog(
       msg.method === 'session/update' &&
       params?.sessionId === sessionId &&
       update?.sessionUpdate === 'config_option_update'
-    )
-      updates.push(update.configOptions);
+    ) {
+      if (updates.length < UPDATES) updates.push(update.configOptions);
+      else overflow = true;
+    }
   });
   let agentVersion: string | null = null;
-  const failed = (reason: CatalogFailure) => ({ status: 'failed' as const, reason, agentVersion });
+  const failed = (reason: CatalogFailure): CatalogDiscovery => ({
+    status: 'failed',
+    reason,
+    agentVersion,
+    warnings: [],
+  });
+  const settled = async () => {
+    const quiet = await peer.barrier();
+    const seen = updates.splice(0);
+    const complete = quiet && !overflow;
+    overflow = false;
+    return { seen, complete };
+  };
   const select = async (configId: string, value: string) => {
-    const from = updates.length;
-    const reply = await peer.request('session/set_config_option', { sessionId, configId, value });
-    await peer.barrier();
-    return (
-      [reply.configOptions, ...updates.slice(from)]
-        .map(readOptions)
-        .filter((state) => state.find(isModel)?.currentValue === value)
-        .at(-1) ?? null
-    );
+    updates.length = 0;
+    overflow = false;
+    let reply: Message;
+    try {
+      reply = await peer.request('session/set_config_option', { sessionId, configId, value });
+    } catch (error) {
+      if (refused(error)) return { state: null, complete: true };
+      throw new ConnectionLost();
+    }
+    const replied = readOptions(reply.configOptions);
+    if (replied.find(isModel)?.currentValue !== value) return { state: null, complete: true };
+    const { seen, complete } = await settled();
+    const later = seen
+      .map(readOptions)
+      .filter((state) => state.find(isModel)?.currentValue === value);
+    return { state: later.at(-1) ?? replied, complete };
   };
   const discover = async (): Promise<CatalogDiscovery> => {
     let init: Message;
@@ -154,8 +204,8 @@ export async function discoverAcpCatalog(
     if (typeof session.sessionId !== 'string' || !session.sessionId)
       return failed('session_refused');
     sessionId = session.sessionId;
-    await peer.barrier();
-    const initial = readOptions(updates.at(-1) ?? session.configOptions);
+    const opened = await settled();
+    const initial = readOptions(opened.seen.at(-1) ?? session.configOptions);
     const modelOption = initial.find(isModel);
     const current = modelOption?.currentValue ?? null;
     if (!modelOption || !current)
@@ -166,20 +216,28 @@ export async function discoverAcpCatalog(
         defaultModelId: null,
         models: [],
         options: others(initial),
-        warnings: [],
+        warnings: opened.complete ? [] : [{ code: 'options_incomplete', modelId: null }],
       };
     const warnings: CatalogWarning[] = [];
     const models: ExternalAgentCatalogModel[] = [];
-    for (const choice of modelOption.choices.slice(0, MODELS)) {
+    let switched = false;
+    for (const choice of modelOption.choices) {
       if (choice.value === current) {
         models.push({ modelId: choice.value, name: choice.name, options: others(initial) });
+        if (!opened.complete) warnings.push({ code: 'options_incomplete', modelId: current });
         continue;
       }
-      const seen = await select(modelOption.id, choice.value).catch(() => null);
-      if (!seen) warnings.push({ code: 'option_probe_failed', modelId: choice.value });
-      models.push({ modelId: choice.value, name: choice.name, options: seen && others(seen) });
+      switched = true;
+      const seen = await select(modelOption.id, choice.value);
+      if (!seen.state) warnings.push({ code: 'option_probe_failed', modelId: choice.value });
+      else if (!seen.complete) warnings.push({ code: 'options_incomplete', modelId: choice.value });
+      models.push({
+        modelId: choice.value,
+        name: choice.name,
+        options: seen.state && others(seen.state),
+      });
     }
-    if (models.length > 1 && !(await select(modelOption.id, current).catch(() => null)))
+    if (switched && !(await select(modelOption.id, current)).state)
       warnings.push({ code: 'restore_failed', modelId: current });
     return {
       status: 'reported',
@@ -191,8 +249,10 @@ export async function discoverAcpCatalog(
       warnings,
     };
   };
-  const result = await discover().catch(() => failed('handshake_failed'));
-  if ((await peer.close()) === 'unconfirmed' && result.status !== 'failed')
+  const result = await discover().catch((error) =>
+    failed(error instanceof ConnectionLost ? 'connection_lost' : 'handshake_failed'),
+  );
+  if ((await peer.close()) === 'unconfirmed')
     result.warnings.push({ code: 'teardown_unconfirmed', modelId: null });
   return result;
 }

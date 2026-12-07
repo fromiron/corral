@@ -279,4 +279,23 @@ describe('model profiles per run mode', () => {
     });
     expect(agent.input).toBeNull();
   });
+
+  it('admits an external-agent role whose profile cannot run live, but not a Pi role sharing it', async () => {
+    const start = (external: boolean[], commandId: string) => {
+      const definition = linearCorral(external.map((_, index) => `role${index}`));
+      definition.roles.forEach((role, index) => {
+        role.modelProfile = 'model-b';
+        if (external[index]) role.externalAgentId = 'agy';
+      });
+      return setup(new ManualAgent(), {
+        models: resolver,
+        admitExternalRoles: () => ({ writer: false }),
+      }).startRun({ schemaVersion: '0.1', commandId, definition, mode: 'live' });
+    };
+    expect((await start([true], 'cmd_external')).runId).not.toBeNull();
+    expect((await start([true, false], 'cmd_shared')).receipt.error).toEqual({
+      code: 'CAPABILITY_DENIED',
+      message: 'model-b: sign in for model-b',
+    });
+  });
 });

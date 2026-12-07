@@ -348,7 +348,7 @@
     "runBy": "Run by",
     "runByReviewOnly": "Review roles only",
     "runByUnavailable": "Unavailable: {cause}",
-    "externalLimits": "{agent} runs this role. The role's model, Harness and tools are not used.",
+    "externalLimits": "An external agent runs this role.",
     "agentModel": "Agent model",
     "agentReasoning": "Agent reasoning",
     "agentDefault": "Agent default",
@@ -7415,6 +7415,7 @@
     "launchHint": "Corral runs this command on this computer with a read-only copy of the files, without your home folder.",
     "check": "Check",
     "checkAgain": "Check again",
+    "checkInstall": "Check install",
     "editCommand": "Edit command",
     "cause": {
       "notChecked": "Not checked yet",
@@ -7438,6 +7439,8 @@
     "usedBy": "Used by {roles}",
     "uncertain": "The connection to {agent} dropped. Its last writes are not confirmed.",
     "directory": "External agent · ACP",
+    "kind": "External agent",
+    "group": "External agents",
     "register": "Add",
     "observedLabel": {
       "binary": "Install",
@@ -7470,7 +7473,7 @@
       }
     },
     "discover": "Ask for models",
-    "discoverAgain": "Ask again",
+    "discoverAgain": "Refresh models",
     "discovering": "Asking the agent for its models…",
     "failure": {
       "not_found": "Not found on this computer. Install it or fix the command, then ask again.",
@@ -7478,15 +7481,16 @@
       "handshake_failed": "The agent did not answer as an ACP agent. Check it, then ask again.",
       "unsupported_version": "The agent speaks another ACP version.",
       "auth_required": "The agent asked for sign-in. Sign in with the agent, then ask again.",
-      "session_refused": "The agent refused to open a session. Ask again later."
+      "session_refused": "The agent refused to open a session. Ask again later.",
+      "connection_lost": "The connection to the agent dropped before it answered. Ask again."
     },
-    "models": "Models the agent reported",
+    "models": "Models",
     "defaultModel": "Default",
     "optionsUnread": "Options not read",
+    "optionsIncomplete": "Options may be incomplete",
     "noModelList": "This agent reported no model list. It runs on its own default.",
     "restoreFailed": "Could not set the agent back to {model}.",
     "teardownUnconfirmed": "Corral could not confirm that the discovery process stopped.",
-    "reportedShort": "Reported by agent",
     "confirmedShort": "Confirmed on a Corral run",
     "checking": "Checking the agent…"
   }

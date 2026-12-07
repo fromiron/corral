@@ -44,11 +44,31 @@ export type ExternalAgent = z.infer<typeof ExternalAgent>;
 
 export const AcpConfigSetting = z.strictObject({ configId: acpId, value: acpText });
 export type AcpConfigSetting = z.infer<typeof AcpConfigSetting>;
-export const ExternalAgentConfig = z.strictObject({
-  model: AcpConfigSetting,
-  reasoning: AcpConfigSetting.optional(),
-});
+export const ExternalAgentConfig = z
+  .strictObject({
+    model: AcpConfigSetting,
+    reasoning: AcpConfigSetting.optional(),
+  })
+  .refine((config) => config.reasoning?.configId !== config.model.configId, {
+    message: 'model and reasoning must set different ACP options',
+  });
 export type ExternalAgentConfig = z.infer<typeof ExternalAgentConfig>;
+
+const EXTERNAL_WRITE_TOOLS = [
+  'write_file',
+  'delete_file',
+  'move_file',
+  'run_command',
+  'write',
+  'edit',
+  'edit_hashline',
+];
+export const requiresExternalWriter = (role: {
+  outputContract?: string | undefined;
+  allowedWorkTools: readonly string[];
+}) =>
+  (role.outputContract !== undefined && role.outputContract !== 'review') ||
+  role.allowedWorkTools.some((tool) => EXTERNAL_WRITE_TOOLS.includes(tool));
 
 export const AcpConfigOption = z.strictObject({
   id: acpId,
@@ -65,7 +85,12 @@ export const ExternalAgentCatalogModel = z.strictObject({
 });
 export type ExternalAgentCatalogModel = z.infer<typeof ExternalAgentCatalogModel>;
 export const CatalogWarning = z.strictObject({
-  code: z.enum(['option_probe_failed', 'restore_failed', 'teardown_unconfirmed']),
+  code: z.enum([
+    'option_probe_failed',
+    'options_incomplete',
+    'restore_failed',
+    'teardown_unconfirmed',
+  ]),
   modelId: acpText.nullable(),
 });
 export type CatalogWarning = z.infer<typeof CatalogWarning>;
@@ -76,8 +101,15 @@ export const CatalogFailure = z.enum([
   'unsupported_version',
   'auth_required',
   'session_refused',
+  'connection_lost',
 ]);
 export type CatalogFailure = z.infer<typeof CatalogFailure>;
+export const CatalogAttemptFailure = z.strictObject({
+  reason: CatalogFailure,
+  at: z.iso.datetime(),
+  warnings: z.array(CatalogWarning).max(2),
+});
+export type CatalogAttemptFailure = z.infer<typeof CatalogAttemptFailure>;
 export const ConfirmedSetting = z.strictObject({
   modelId: acpText.nullable(),
   configId: acpId,
@@ -94,7 +126,7 @@ export const ExternalAgentCatalog = z.strictObject({
   models: z.array(ExternalAgentCatalogModel).max(200),
   options: z.array(AcpConfigOption).max(16),
   probeWarnings: z.array(CatalogWarning).max(202),
-  failure: z.strictObject({ reason: CatalogFailure, at: z.iso.datetime() }).nullable(),
+  failure: CatalogAttemptFailure.nullable(),
   confirmed: z.array(ConfirmedSetting).max(400),
 });
 export type ExternalAgentCatalog = z.infer<typeof ExternalAgentCatalog>;

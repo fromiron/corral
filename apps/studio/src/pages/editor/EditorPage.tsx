@@ -933,9 +933,12 @@ function Editor({
                         const {
                           externalAgentId: _previous,
                           externalAgentConfig: _config,
+                          harness,
                           ...rest
                         } = other;
-                        return externalAgentId ? { ...rest, externalAgentId } : rest;
+                        return externalAgentId
+                          ? { ...rest, externalAgentId }
+                          : { ...rest, ...(harness && { harness }) };
                       })
                     }
                     onConfigChange={(externalAgentConfig) =>
@@ -945,7 +948,9 @@ function Editor({
                       })
                     }
                   />
-                  <HarnessRoleSettings role={role} nodeId={nodeId} projectId={projectId} />
+                  {role.externalAgentId ? null : (
+                    <HarnessRoleSettings role={role} nodeId={nodeId} projectId={projectId} />
+                  )}
                 </Fragment>
               )}
             />

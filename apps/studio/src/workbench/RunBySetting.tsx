@@ -1,8 +1,9 @@
-import type {
-  AgentRole,
-  ExternalAgent,
-  ExternalAgentCatalog,
-  ExternalAgentConfig,
+import {
+  type AgentRole,
+  type ExternalAgent,
+  type ExternalAgentCatalog,
+  type ExternalAgentConfig,
+  requiresExternalWriter,
 } from '@corral/contracts';
 import { fontWeights, Provenance, Select } from '@corral/react/components';
 import { useId } from 'react';
@@ -36,7 +37,10 @@ export function RunBySetting({
   onChange,
   onConfigChange,
 }: {
-  role: Pick<AgentRole, 'externalAgentId' | 'externalAgentConfig' | 'outputContract'>;
+  role: Pick<
+    AgentRole,
+    'externalAgentId' | 'externalAgentConfig' | 'outputContract' | 'allowedWorkTools'
+  >;
   onChange: (externalAgentId: string | undefined) => void;
   onConfigChange: (config: ExternalAgentConfig | undefined) => void;
 }) {
@@ -49,7 +53,7 @@ export function RunBySetting({
   const read = useExternalAgents();
   const agents = read.value?.agents ?? [];
   if (!automation || (!agents.length && !role.externalAgentId)) return null;
-  const review = role.outputContract === 'review';
+  const review = !requiresExternalWriter(role);
   const selected = agents.find((agent) => agent.agentId === role.externalAgentId);
   const missing = role.externalAgentId && !selected ? role.externalAgentId : null;
   const options = [
@@ -100,7 +104,7 @@ export function RunBySetting({
       />
       {runner ? (
         <p id={noteId} className="text-caption text-muted-foreground">
-          {t('externalLimits', { agent: runner })}
+          {t('externalLimits')}
         </p>
       ) : null}
       {selected && review ? (
@@ -126,6 +130,7 @@ function AgentModelSettings({
   const t = useTranslations('Inspector');
   const te = useTranslations('ExternalAgents');
   const modelId = useId();
+  const sourceId = useId();
   const reasoningId = useId();
   if (!catalog.models.length && !config) return null;
   const model = catalog.models.find((item) => item.modelId === config?.model.value);
@@ -133,8 +138,8 @@ function AgentModelSettings({
     catalog.confirmed.some(
       (seen) => seen.modelId === modelOf && seen.configId === configId && seen.value === value,
     )
-      ? te('confirmedShort')
-      : te('reportedShort');
+      ? { hint: te('confirmedShort') }
+      : {};
   const reasoning = model?.options?.find(isReasoning);
   const unlisted = (value: string) => ({
     value,
@@ -143,23 +148,33 @@ function AgentModelSettings({
   });
   return (
     <>
-      <label
-        htmlFor={modelId}
-        className="mt-2"
-        style={{ fontVariationSettings: fontWeights.semibold }}
-      >
-        {t('agentModel')}
-      </label>
+      <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <label htmlFor={modelId} style={{ fontVariationSettings: fontWeights.semibold }}>
+          {t('agentModel')}
+        </label>
+        {catalog.observedAt ? (
+          <span id={sourceId}>
+            <Provenance
+              provenance={{
+                kind: 'agent_reported',
+                version: catalog.agentVersion,
+                at: catalog.observedAt,
+              }}
+            />
+          </span>
+        ) : null}
+      </span>
       <Select
         id={modelId}
         label={t('agentModel')}
+        {...(catalog.observedAt ? { describedBy: sourceId } : {})}
         value={config?.model.value ?? AGENT_DEFAULT}
         options={[
           { value: AGENT_DEFAULT, label: t('agentDefault') },
           ...catalog.models.map((item, index) => ({
             value: item.modelId,
             label: item.name,
-            hint: source(item.modelId, catalog.modelConfigId, item.modelId),
+            ...source(item.modelId, catalog.modelConfigId, item.modelId),
             separatorBefore: index === 0,
           })),
           ...(config && !model ? [unlisted(config.model.value)] : []),
@@ -195,7 +210,7 @@ function AgentModelSettings({
               ...(reasoning?.choices ?? []).map((choice, index) => ({
                 value: choice.value,
                 label: choice.name,
-                hint: source(config.model.value, reasoning?.id ?? null, choice.value),
+                ...source(config.model.value, reasoning?.id ?? null, choice.value),
                 separatorBefore: index === 0,
               })),
               ...(config.reasoning &&

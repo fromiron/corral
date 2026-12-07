@@ -6,7 +6,7 @@
 
 외부 에이전트의 물리 모델 요청 본문·공급자 비용·호출별 permit은 미관측이다. 요청 및 Proof Brief에서 “External agent unobserved area”로 구분한다. 보고된 턴 사용량만 원래 시도에 기록하고 미보고 값은 null이다. 취소는 session/cancel, 표준 입력 종료, 소유 프로세스 그룹 종료 확인을 거친다. Coordinator가 실행 결과를 확정한다.
 
-로컬 호스트는 `ServerOptions.acpReviewer`에 역할 ID, 실행 시점의 고정 Git tree에서 복사할 상대 경로 목록 snapshotPaths, Node 실행 파일과 `codexRuntime`을 연결한다. `acpEntry`는 `@agentclientprotocol/codex-acp@2.13.0/dist/index.js`, `codexBinary`는 호환되는 Codex 실행 파일이다. 호스트는 이 두 파일만 런타임 입력으로 추가한다. Linux의 bubblewrap 격리를 요구하며, 공급자 키를 명시한 실행만 공급자 네트워크를 사용한다. Pi 하네스가 필수인 역할에는 이 바인딩을 사용할 수 없다.
+로컬 호스트는 `ServerOptions.acpReviewer`에 역할 ID, 실행 시점의 고정 Git tree에서 복사할 상대 경로 목록 snapshotPaths, Node 실행 파일과 `codexRuntime`을 연결한다. `acpEntry`는 `@agentclientprotocol/codex-acp@2.13.0/dist/index.js`, `codexBinary`는 호환되는 Codex 실행 파일이다. 호스트는 이 두 파일만 런타임 입력으로 추가한다. Linux의 bubblewrap 격리를 요구하며, 공급자 키를 명시한 실행만 공급자 네트워크를 사용한다. Pi 하네스가 필수인 역할에는 이 바인딩을 사용할 수 없다. 이 호스트 바인딩 검토는 역할 모델 프로필의 모델을 Codex 설정과 `session/set_config_option`의 `model`로 보낸다.
 
 ## 공급자 등록과 무모델 진단
 
@@ -21,12 +21,12 @@
 `discoverAcpCatalog`는 사람이 시작할 때만 실행하는, 진단과 다른 작업이다. 버리는 세션 하나를 열어 에이전트가 보고하는 모델과 설정 선택지를 읽는다. 인증(`authenticate`), 프롬프트, 파일 쓰기, 쓰기 검증 기록의 발급·변경은 하지 않는다.
 
 1. 실행 파일과 격리를 진단과 같이 확인하고 `initialize`로 ACP v1과 `agentInfo.version`을 읽는다.
-2. `session/new`를 보낸다. 오류 코드 `-32000`(auth_required)으로 거절하면 `auth_required`, 다른 거절은 `session_refused`로 끝낸다.
-3. 응답의 `configOptions`에서 `id`가 `model`이거나 `category`가 `model`인 select 선택지가 모델 목록이다(묶음은 펼친다). 없으면 `unsupported`이고, 그 세션의 다른 선택지만 기본값으로 기록한다.
-4. 처음 선택된 모델의 다른 선택지(추론 수준 등)는 `session/new` 응답에서 읽는다. 다른 모델마다 `session/set_config_option`으로 그 모델을 고르고, 응답과 이벤트 장벽까지 받은 그 세션의 `config_option_update` 알림을 합쳐 그 모델이 선택된 동안의 선택지를 기록한다. 장벽은 그 요청 전에 받은 알림과 응답 뒤 늦게 도착한 알림을 모두 처리한 뒤에 넘어간다. 요청이 거절되거나 응답의 현재 모델이 고른 모델이 아니면 그 모델의 선택지는 비워 두고 `option_probe_failed` 경고를 남긴다. 경고는 버리지 않는다.
-5. 처음 모델로 되돌린다. 되돌리지 못하면 `restore_failed` 경고를 남긴다. 그 뒤 표준 입력을 닫고 프로세스 그룹 종료를 확인하며, 확인하지 못하면 `teardown_unconfirmed` 경고를 남긴다.
+2. `session/new`를 보낸다. 오류 코드 `-32000`(auth_required)으로 거절하면 `auth_required`, 다른 거절은 `session_refused`로 끝낸다. 에이전트가 오류로 답한 것이 아니라 연결이 끊기거나 프로세스가 끝나 응답을 받지 못하면, 어느 단계에서든 `connection_lost`로 끝낸다.
+3. 응답의 `configOptions`에서 `id`가 `model`이거나 `category`가 `model`인 select 선택지가 모델 목록이다(묶음은 펼친다). 없으면 `unsupported`이고, 그 세션의 다른 선택지만 기본값으로 기록한다. 모델 선택지는 값 200개까지, 다른 선택지는 값이 64개 이하인 것만 읽는다.
+4. 처음 선택된 모델의 다른 선택지(추론 수준 등)는 `session/new` 응답과, 장벽까지 받은 그 세션의 `config_option_update` 알림 중 마지막 것에서 읽는다. 다른 모델마다 `session/set_config_option`으로 그 모델을 고른다. 그 응답의 현재 모델이 고른 모델이어야 그 모델을 확인한 것으로 보며, 그 뒤 장벽까지 받은 알림 중 같은 모델을 가리키는 마지막 알림이 있으면 그 알림의 선택지를, 없으면 응답의 선택지를 기록한다. 장벽은 그 세션의 알림이 100ms 동안 오지 않으면 넘어간다. 2초 안에 조용해지지 않거나 한 번에 받은 알림이 64개를 넘으면 순서를 확정하지 못한 것이므로, 기록은 하되 그 모델에 `options_incomplete` 경고를 남긴다. 요청이 거절되거나 응답의 현재 모델이 고른 모델이 아니면 그 모델의 선택지는 비워 두고 `option_probe_failed` 경고를 남긴다. 경고는 버리지 않는다.
+5. 다른 모델을 한 번이라도 고르려 했으면(목록에 다른 모델이 하나뿐이어도) 처음 모델로 되돌린다. 되돌리지 못하면 `restore_failed` 경고를 남긴다. 그 뒤 표준 입력을 닫고 프로세스 그룹 종료를 확인하며, 확인하지 못하면 `teardown_unconfirmed` 경고를 남긴다. 실패로 끝난 탐색도 이 종료 경고를 결과에 싣는다.
 
-모델 200개, 모델당 선택지 16개, 선택지당 값 64개를 넘는 항목과 200자를 넘는 문자열은 버린다. 요청 하나가 10초 안에 응답하지 않으면 `handshake_failed`로 끝낸다.
+모델당 선택지 16개를 넘는 항목과 200자를 넘는 문자열은 버린다. 요청 하나가 10초 안에 응답하지 않으면 `handshake_failed`로 끝낸다.
 
 기본 전송은 진단과 같은 격리(네트워크 없음, 빈 HOME, 읽기 전용 실행 파일)다. 로그인이나 네트워크가 필요한 에이전트는 이 격리에서 `auth_required`나 다른 실패로 끝난다. 소유자가 `ServerOptions.externalAgentCatalogProvider`로 등록 명령에 전송을 연결한 경우에만 그 전송으로 탐색한다. 이 바인딩은 탐색에만 쓰이고 검토·쓰기 실행의 격리를 바꾸지 않는다. 바인딩이 없는 명령은 기본 격리로 탐색하며, 실패해도 Pi나 다른 공급자로 대체하지 않는다.
 
@@ -40,9 +40,9 @@
 
 ## 서버 등록과 실행
 
-`/api/v1/external-agents`에서 GET은 등록 목록과 프리셋을 읽고 POST는 에이전트를 등록한다. `/:agentId`에서 PATCH와 DELETE로 수정·삭제하고 POST `/:agentId/check`로 무모델 진단을 실행한다. 쓰기 검증은 호스트의 ServerOptions.externalAgentWriteCheck가 명령과 버전에 대해 제공한다. 공개 API에서 이를 발급하거나 직접 설정할 수 없다. POST `/:agentId/discover-catalog`로 모델 목록 탐색을 실행한다. 같은 에이전트의 탐색은 한 번에 하나이며, 진행 중에 다시 요청하면 같은 결과를 기다린다. 탐색은 등록(진단 상태, 접근 수준, 감지한 버전, 쓰기 검증 기록)을 바꾸지 않는다. 탐색 도중 그 에이전트의 명령이 바뀌거나 등록이 지워지면 결과를 버린다.
+`/api/v1/external-agents`에서 GET은 등록 목록과 프리셋을 읽고 POST는 에이전트를 등록한다. `/:agentId`에서 PATCH와 DELETE로 수정·삭제하고 POST `/:agentId/check`로 무모델 진단을 실행한다. 쓰기 검증은 호스트의 ServerOptions.externalAgentWriteCheck가 명령과 버전에 대해 제공한다. 공개 API에서 이를 발급하거나 직접 설정할 수 없다. POST `/:agentId/discover-catalog`로 모델 목록 탐색을 실행한다. 같은 캐시 키의 탐색은 한 번에 하나이며, 진행 중에 다시 요청하면 그 탐색 결과를 함께 기다린다. 결과를 받은 요청마다 자기 등록을 다시 읽어 명령이 그대로인지 확인하고, 자기 등록으로 응답을 만든다. 탐색은 등록(진단 상태, 접근 수준, 감지한 버전, 쓰기 검증 기록)을 바꾸지 않는다. 탐색 도중 그 에이전트의 명령이 바뀌거나 등록이 지워지면 그 요청은 충돌로 끝나고, 결과는 탐색한 명령의 캐시 키에만 남는다.
 
-탐색 결과는 사용자 설정 디렉터리의 `external-agent-catalog-v1.json`(작업공간 밖)에 등록 명령별로 둔다. 캐시에는 명령, 관측 시각, 에이전트 버전, 모델 ID·이름, 선택지 ID·이름·분류·값, 경고, 마지막 실패의 범주와 시각, Corral 실행에서 확인한 설정과 그 시각만 있다. 키, token, 응답 원문은 없다. 실패는 이전에 보고된 목록을 지우지 않는다. 서버 시작 때는 캐시를 읽기만 하고 외부 프로세스를 실행하지 않는다.
+탐색 결과는 사용자 설정 디렉터리의 `external-agent-catalog-v1.json`(작업공간 밖)에 캐시 키별로 둔다. 캐시 키는 작업공간 루트, 해석한 실행 파일 경로, 인자, 공급자 바인딩 ID를 묶은 SHA-256 digest이므로, 다른 작업공간이나 PATH에서 같은 이름으로 해석한 다른 실행 파일, 다른 전송의 결과가 섞이지 않는다. 명령과 인자 원문은 파일에 없다. 쓰기는 잠금 파일로 순서를 맞추고 파일의 현재 내용에 그 항목만 합친다. 캐시에는 관측 시각, 에이전트 버전, 모델 ID·이름, 선택지 ID·이름·분류·값, 경고, 마지막 실패의 범주·시각·경고, Corral 실행에서 확인한 설정과 그 시각만 있다. 키, token, 응답 원문은 없다. 실패는 이전에 보고된 목록을 지우지 않는다. 서버 시작 때는 캐시를 읽기만 하고 외부 프로세스를 실행하지 않는다.
 
 목록과 진단·탐색 응답은 에이전트마다 서로 다른 네 관측(`observed`)을 싣는다. 넷은 서로를 대신하지 않는다. 탐색이 성공해도 진단 상태는 그대로이고, 진단이 `ready`여도 로그인과 모델 목록은 관측하지 않은 것으로 남는다.
 
@@ -51,9 +51,9 @@
 - `catalog`: `not_queried`·`reported`·`unsupported`·`failed`, 보고된 모델·선택지와 그 `observedAt`·`agentVersion`, `probeWarnings`, 마지막 실패, Corral 실행에서 확인한 설정. `failed`여도 이전에 보고된 목록과 그 관측 시각을 함께 싣는다.
 - `runnable`: 진단 전은 `unknown`, 진단이 `ready`면 `ready`, 그 밖에는 `blocked`.
 
-AgentRole.externalAgentId가 있으면 접수 시 실제 역할의 등록, ready 상태, live 모드와 권한을 검사하고 실행 시 재확인한다. 쓰기에는 신뢰한 Paddock과 검증된 중개 쓰기 권한이 필요하며 Pi 하네스를 함께 사용할 수 없다. 등록이나 접수 바인딩이 없거나 검사가 실패하면 실행을 거절한다. Pi로 대체하지 않는다.
+AgentRole.externalAgentId가 있으면 접수 시 실제 역할의 등록, ready 상태, live 모드와 권한을 검사하고 실행 시 재확인한다. 쓰기에는 신뢰한 Paddock과 검증된 중개 쓰기 권한이 필요하며 Pi 하네스를 함께 사용할 수 없다. 등록이나 접수 바인딩이 없거나 검사가 실패하면 실행을 거절한다. Pi로 대체하지 않는다. 외부 에이전트가 실행하는 역할의 모델 프로필은 Pi 실행에 쓰이지 않으므로, 그 프로필을 지금 쓸 수 없거나 설정에 없어도 접수와 편집기의 검사가 막지 않는다. 같은 프로필을 외부 에이전트가 없는 역할도 쓰면 지금처럼 거절한다.
 
-`AgentRole.externalAgentConfig`는 외부 에이전트가 실행하는 검토 역할의 ACP 세션 설정이다: `model`(`{ configId, value }`)과 선택인 `reasoning`(같은 형식). 읽기 전용 검토는 `session/set_mode` 뒤에 model, reasoning 순서로 `session/set_config_option`을 보내고, 응답의 `configOptions`에서 그 `configId`의 현재 값이 보낸 값일 때만 적용으로 본다. 적용을 확인하지 못하면 프롬프트를 보내지 않고 그 검토를 실패로 끝낸다. 확인한 설정은 캐시에 그 시각과 함께 Corral 실행에서 확인한 것으로 기록한다. 보고된 목록에 없는 값을 고른 역할도 접수하며, 에이전트가 거절하거나 확인하지 않으면 실행에서 실패한다. 설정이 있는 역할의 턴 사용량도 보고된 값만 기록하고 미관측 영역은 그대로다. 설정이 없는 역할의 동작은 바뀌지 않는다. 중개 쓰기 세션은 이 설정을 보내지 않으므로, 설정이 있는 쓰기 역할과 외부 에이전트가 없는 역할의 설정은 접수에서 `CAPABILITY_DENIED`로 거절한다.
+`AgentRole.externalAgentConfig`는 외부 에이전트가 실행하는 검토 역할의 ACP 세션 설정이다: `model`(`{ configId, value }`)과 선택인 `reasoning`(같은 형식). 두 `configId`는 같을 수 없고, 같으면 계약과 접수에서 거절한다. 등록된 외부 에이전트에는 역할의 모델 프로필 모델을 보내지 않으며 이 설정이 있을 때만 모델과 추론을 보낸다. 읽기 전용 검토는 `session/set_mode` 뒤에 model, reasoning 순서로 `session/set_config_option`을 보낸다. model의 `configId`는 `session/new`가 알린 모델 선택지(위 탐색 3의 기준)여야 하고, reasoning의 `configId`는 그때 알려진 `thought_level` 분류의 다른 선택지여야 한다. 아니면 보내지 않고 검토를 실패로 끝낸다. 응답의 `configOptions`에서 그 `configId`의 현재 값이 보낸 값일 때만 적용으로 보며, reasoning 응답이 모델 선택지를 실으면 그 값이 여전히 고른 모델이어야 한다. 적용을 확인하지 못하면 프롬프트를 보내지 않고 그 검토를 실패로 끝낸다. 확인한 설정은 캐시에 그 시각과 함께 Corral 실행에서 확인한 것으로 기록한다. 보고된 목록에 없는 값을 고른 역할도 접수하며, 에이전트가 거절하거나 확인하지 않으면 실행에서 실패한다. 설정이 있는 역할의 턴 사용량도 보고된 값만 기록하고 미관측 영역은 그대로다. 설정이 없는 역할의 동작은 바뀌지 않는다. 중개 쓰기 세션은 이 설정을 보내지 않으므로, 설정이 있는 쓰기 역할과 외부 에이전트가 없는 역할의 설정은 접수에서 `CAPABILITY_DENIED`로 거절한다.
 
 등록 에이전트는 기본적으로 네트워크 없는 sandbox에서 실행한다. 격리된 빈 HOME과 읽기 전용으로 바인딩한 실행 파일을 사용하며 --share-net을 전달하지 않는다. 공급자 네트워크나 전용 런타임은 소유자가 ServerOptions에서 별도로 연결한 공급자 바인딩에서만 사용한다. 읽기 전용 전체 tree는 일반 파일 최대 4,096개, 합계 32 MiB, 파일당 8 MiB로 제한하며 초과하면 개수·바이트와 한도를 알린다.
 

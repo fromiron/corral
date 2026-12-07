@@ -1,4 +1,13 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CatalogDiscovery } from '@corral/adapter-acp';
@@ -20,7 +29,7 @@ test('registration cannot grant writes, missing binary is observed and migration
     const input = { preset: 'custom', name: 'Test', command: ['corral-no-such-acp-binary'] };
     expect(() => registry.register({ ...input, command: ['bad\0arg'] })).toThrow();
     expect(() => registry.register({ ...input, accessLevel: 'brokered_write' })).toThrow();
-    const agent = registry.register(input);
+    const agent = await registry.register(input);
     expect(agent.writeCheckPassed).toBeNull();
     expect((await registry.check(agent.agentId)).probeState).toBe('not_found');
     db.pragma('user_version=57');
@@ -46,7 +55,7 @@ test('registry admission checks the current registration and audited write versi
       () => new Date(0).toISOString(),
       async () => ({ probeState: 'ready', detectedVersion: '1.2.3' }),
     );
-    const agent = registry.register({ preset: 'custom', command: ['fixture'] });
+    const agent = await registry.register({ preset: 'custom', command: ['fixture'] });
     const role = { externalAgentId: agent.agentId, allowedWorkTools: ['read_file'] } as const;
     expect(() => registry.admit(role, true)).toThrow(/not ready/i);
     await registry.check(agent.agentId);
@@ -73,11 +82,12 @@ const reported: CatalogDiscovery = {
   options: [],
   warnings: [{ code: 'option_probe_failed', modelId: 'gemini-flash' }],
 };
-function catalogFixture() {
+function catalogFixture(workspace = '/work/one') {
   const root = mkdtempSync(join(tmpdir(), 'acp-catalog-'));
   const file = join(root, 'config', 'external-agent-catalog-v1.json');
   const db = openDatabase(':memory:');
   let clock = 0;
+  let ids = 0;
   const probe = vi.fn(async () => ({
     probeState: 'ready' as const,
     accessLevel: 'brokered_write' as const,
@@ -87,13 +97,14 @@ function catalogFixture() {
   const discover = vi.fn<CatalogDiscoverer>();
   const registry = new AgentRegistry(
     db,
-    () => 'agent_agy',
+    () => `agent_${ids++}`,
     () => new Date(clock++ * 60_000).toISOString(),
     probe,
     () => ({ version: '1.4.2', checkedAt: '2026-12-01T00:00:00Z' }),
-    { cache: new ExternalAgentCatalogCache(file), discover },
+    { cache: new ExternalAgentCatalogCache(file), discover, workspace },
   );
   return {
+    root,
     file,
     db,
     probe,
@@ -112,7 +123,7 @@ function catalogFixture() {
 test('a check stays a check and a failed discovery leaves the check and write trust as they were', async () => {
   const f = catalogFixture();
   try {
-    const agent = f.registry.register({ preset: 'agy-acp' });
+    const agent = await f.registry.register({ preset: 'agy-acp' });
     expect(agent.observed).toMatchObject({
       binary: 'unknown',
       auth: 'unknown',
@@ -134,6 +145,7 @@ test('a check stays a check and a failed discovery leaves the check and write tr
       status: 'failed',
       reason: 'auth_required',
       agentVersion: '1.4.2',
+      warnings: [],
     });
     const refused = await f.registry.discoverCatalog(agent.agentId);
     expect(f.row()).toBe(before);
@@ -161,6 +173,7 @@ test('a check stays a check and a failed discovery leaves the check and write tr
       status: 'failed',
       reason: 'session_refused',
       agentVersion: null,
+      warnings: [],
     });
     const kept = await f.registry.discoverCatalog(agent.agentId);
     expect(kept.observed.catalog).toMatchObject({
@@ -178,9 +191,13 @@ test('a check stays a check and a failed discovery leaves the check and write tr
       () => new Date(0).toISOString(),
       f.probe,
       undefined,
-      { cache: new ExternalAgentCatalogCache(f.file), discover: f.discover },
+      {
+        cache: new ExternalAgentCatalogCache(f.file),
+        discover: f.discover,
+        workspace: '/work/one',
+      },
     );
-    expect(reopened.list().agents[0]?.observed.catalog.models).toHaveLength(2);
+    expect((await reopened.list()).agents[0]?.observed.catalog.models).toHaveLength(2);
     expect(readFileSync(f.file, 'utf8')).not.toMatch(/key|token|secret|prompt/i);
     expect(statSync(f.file).mode & 0o777).toBe(0o600);
   } finally {
@@ -188,10 +205,10 @@ test('a check stays a check and a failed discovery leaves the check and write tr
   }
 });
 
-test('one discovery runs per agent and a result for a replaced command is dropped', async () => {
+test('one discovery runs per command and a caller whose command changed gets a conflict', async () => {
   const f = catalogFixture();
   try {
-    const agent = f.registry.register({ preset: 'custom', command: ['agy', 'acp'] });
+    const agent = await f.registry.register({ preset: 'custom', command: ['agy', 'acp'] });
     let finish!: (result: CatalogDiscovery) => void;
     f.discover.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -200,23 +217,131 @@ test('one discovery runs per agent and a result for a replaced command is droppe
     );
     const first = f.registry.discoverCatalog(agent.agentId);
     const second = f.registry.discoverCatalog(agent.agentId);
-    expect(f.discover).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(f.discover).toHaveBeenCalledOnce());
     f.registry.update(agent.agentId, { command: ['agy', 'acp', '--beta'] });
     finish(reported);
     await expect(first).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
     await expect(second).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
     expect(f.registry.get(agent.agentId)).toMatchObject({ command: ['agy', 'acp', '--beta'] });
-    expect(f.registry.list().agents[0]?.observed.catalog.state).toBe('not_queried');
-    expect(existsSync(f.file)).toBe(false);
+    expect((await f.registry.list()).agents[0]?.observed.catalog.state).toBe('not_queried');
   } finally {
     f.close();
+  }
+});
+
+test('agents sharing a command share one discovery but each caller gets its own registration', async () => {
+  const f = catalogFixture();
+  try {
+    const a = await f.registry.register({ preset: 'custom', name: 'A', command: ['agy', 'acp'] });
+    const b = await f.registry.register({ preset: 'custom', name: 'B', command: ['agy', 'acp'] });
+    let finish!: (result: CatalogDiscovery) => void;
+    f.discover.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const first = f.registry.discoverCatalog(a.agentId);
+    const second = f.registry.discoverCatalog(b.agentId);
+    await vi.waitFor(() => expect(f.discover).toHaveBeenCalledOnce());
+    finish(reported);
+    expect((await first).agentId).toBe(a.agentId);
+    expect((await second).agentId).toBe(b.agentId);
+    expect((await second).observed.catalog.state).toBe('reported');
+    expect(f.discover).toHaveBeenCalledOnce();
+  } finally {
+    f.close();
+  }
+});
+
+test('a row stored before sign-in methods were recorded can still be checked and edited', async () => {
+  const f = catalogFixture();
+  try {
+    const agent = await f.registry.register({ preset: 'custom', command: ['agy', 'acp'] });
+    const { authMethods: _dropped, ...legacy } = JSON.parse(f.row());
+    f.db
+      .prepare('UPDATE external_agents SET agent_json=? WHERE agent_id=?')
+      .run(JSON.stringify(legacy), agent.agentId);
+    expect((await f.registry.check(agent.agentId)).probeState).toBe('ready');
+    f.db
+      .prepare('UPDATE external_agents SET agent_json=? WHERE agent_id=?')
+      .run(JSON.stringify(legacy), agent.agentId);
+    expect(
+      (await f.registry.update(agent.agentId, { command: ['agy', 'acp', '-v'] })).command,
+    ).toEqual(['agy', 'acp', '-v']);
+  } finally {
+    f.close();
+  }
+});
+
+test('the cache file keeps no command text and separates workspaces and resolved executables', async () => {
+  const f = catalogFixture('/work/one');
+  const bins = ['one', 'two'].map((name) => {
+    const dir = join(f.root, name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'agy-fixture'), '#!/bin/sh\n');
+    chmodSync(join(dir, 'agy-fixture'), 0o755);
+    return dir;
+  });
+  vi.stubEnv('PATH', bins[0]);
+  try {
+    const agent = await f.registry.register({
+      preset: 'custom',
+      command: ['agy-fixture', 'acp', '--token=sk-fixture-secret'],
+    });
+    f.discover.mockResolvedValue(reported);
+    await f.registry.discoverCatalog(agent.agentId);
+    const text = readFileSync(f.file, 'utf8');
+    expect(text).not.toMatch(/agy-fixture|--token|sk-fixture-secret|\/work\/one/);
+    expect(Object.keys(JSON.parse(text).agents)).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+    const state = async (registry: AgentRegistry) =>
+      (await registry.list()).agents[0]?.observed.catalog.state;
+    expect(await state(f.registry)).toBe('reported');
+    vi.stubEnv('PATH', bins[1]);
+    expect(await state(f.registry)).toBe('not_queried');
+    vi.stubEnv('PATH', bins[0]);
+    const other = new AgentRegistry(
+      f.db,
+      () => 'unused',
+      () => new Date(0).toISOString(),
+      f.probe,
+      undefined,
+      {
+        cache: new ExternalAgentCatalogCache(f.file),
+        discover: f.discover,
+        workspace: '/work/two',
+      },
+    );
+    expect(await state(other)).toBe('not_queried');
+  } finally {
+    vi.unstubAllEnvs();
+    f.close();
+  }
+});
+
+test('cache writes merge with what another process wrote and break a stale lock', () => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-cache-lock-'));
+  const file = join(root, 'external-agent-catalog-v1.json');
+  try {
+    const first = new ExternalAgentCatalogCache(file);
+    const second = new ExternalAgentCatalogCache(file);
+    first.record('a'.repeat(64), reported, '2026-12-01T00:00:00.000Z');
+    writeFileSync(`${file}.lock`, '');
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(`${file}.lock`, old, old);
+    second.record('b'.repeat(64), reported, '2026-12-01T00:01:00.000Z');
+    expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')).agents).sort()).toEqual([
+      'a'.repeat(64),
+      'b'.repeat(64),
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
 test('admission refuses agent settings on a writer role or a role without an agent', async () => {
   const f = catalogFixture();
   try {
-    const agent = f.registry.register({ preset: 'agy-acp' });
+    const agent = await f.registry.register({ preset: 'agy-acp' });
     await f.registry.check(agent.agentId);
     const externalAgentConfig = { model: { configId: 'model', value: 'gemini-pro' } };
     const review = {
@@ -231,6 +356,18 @@ test('admission refuses agent settings on a writer role or a role without an age
     );
     const { externalAgentId: _agent, ...unbound } = review;
     expect(() => f.registry.admit(unbound, true)).toThrow(/external agent/i);
+    expect(() =>
+      f.registry.admit(
+        {
+          ...review,
+          externalAgentConfig: {
+            ...externalAgentConfig,
+            reasoning: { configId: 'model', value: 'x' },
+          },
+        },
+        true,
+      ),
+    ).toThrow(/different options/i);
   } finally {
     f.close();
   }

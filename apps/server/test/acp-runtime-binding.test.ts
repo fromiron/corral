@@ -279,8 +279,9 @@ it('refuses an external writer at HTTP intake if the Paddock directory was lost'
   expect(f.server.coordinator.listRuns()).toHaveLength(0);
 });
 
-it('runs a registered reviewer on isolated pinned bytes and includes external usage in the Proof Brief', async () => {
+it('runs a registered reviewer on isolated pinned bytes without the role profile model and includes external usage in the Proof Brief', async () => {
   const script = `
+    process.stdin.on('data', (chunk) => { if (String(chunk).includes('session/set_config_option')) process.exit(5); });
     if (process.cwd() === '/snapshot') {
       if (existsSync(process.argv[1]) || existsSync(process.argv[2]) || existsSync('.corral') || readFileSync('target.txt','utf8') !== 'pinned') process.exit(9);
       try { accessSync('target.txt', constants.W_OK); process.exit(8); } catch {}
@@ -433,6 +434,7 @@ it.each([
     );
     const cache = readFileSync(join(f.configDir, 'external-agent-catalog-v1.json'), 'utf8');
     expect(cache).not.toContain(agent.agentId);
+    expect(cache).not.toMatch(/--input-type|createInterface/);
   },
 );
 

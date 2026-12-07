@@ -64,16 +64,22 @@ export interface ConnectionRowAction {
   run: () => void;
 }
 
+export interface ConnectionLinePart {
+  text: string;
+  failed?: boolean;
+}
+
 export interface Connection {
   id: string;
   /** Visible name (`OpenAI`). */
   name: string;
   /** Brand mark or icon component. Omitted, the name's initials. */
   logo?: AgentMark;
-  tag?: ReactNode;
+  section?: { id: string; label: string; mark?: ReactNode };
   status: ConnectionStatus;
   /** The one line under the name: how it is connected, or what it needs. */
   line: string;
+  parts?: readonly ConnectionLinePart[];
   /** The one thing to do about a row that needs the person. */
   action?: ConnectionRowAction | null;
   /** What the row shows once expanded. */
@@ -118,6 +124,8 @@ const STATUS_COLOR: Record<ConnectionStatus, string> = {
   connecting: 'var(--muted-foreground)',
   error: 'var(--destructive)',
 };
+
+const LIFTED_MUTED = 'color-mix(in srgb, var(--muted-foreground) 70%, var(--foreground))';
 
 function StatusGlyph({ status, size }: { status: ConnectionStatus; size: number }) {
   const icons = useIcons();
@@ -195,7 +203,7 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
   useRegisterFluidHoverItem(hover.registerItem, index, headRef);
 
   const compact = size.variant === 'compact';
-  const ids = { name: `${id}-name`, tag: `${id}-tag`, line: `${id}-line`, fold: `${id}-fold` };
+  const ids = { name: `${id}-name`, line: `${id}-line`, fold: `${id}-fold` };
   const action = connection.action ?? null;
 
   // The action button goes away (or disables while connecting) once pressed; hand focus back
@@ -218,7 +226,8 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
     onMouseLeave: () => hover.handlers.onMouseEnter(),
   };
   const inset = compact ? 'pr-2.5 pl-[40px]' : 'pr-3 pl-[44px]';
-  const muted = connection.status === 'connected';
+  const wraps = connection.parts !== undefined;
+  const muted = connection.status === 'connected' || wraps;
   const [opened, setOpened] = useState(open);
   if (open && !opened) setOpened(true);
 
@@ -242,7 +251,7 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
           data-connection-row=""
           aria-expanded={open}
           aria-controls={ids.fold}
-          aria-labelledby={`${ids.name}${connection.tag ? ` ${ids.tag}` : ''} ${ids.line}`}
+          aria-labelledby={`${ids.name} ${ids.line}`}
           onClick={onToggleOpen}
           className={cn('absolute inset-0 cursor-pointer', shape.bg, focusRingInset)}
         />
@@ -250,40 +259,58 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
           <ConnectionMark name={connection.name} logo={connection.logo} size={compact ? 18 : 20} />
         </span>
         <span className="pointer-events-none grid min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-2">
-            <span
-              id={ids.name}
-              className={cn(size.type.body, 'truncate text-foreground')}
-              style={{ fontVariationSettings: fontWeights.semibold }}
-            >
-              {connection.name}
-            </span>
-            {connection.tag ? (
-              <span id={ids.tag} className="pointer-events-auto relative z-10 shrink-0">
-                {connection.tag}
-              </span>
-            ) : null}
+          <span
+            id={ids.name}
+            className={cn(size.type.body, 'truncate text-foreground')}
+            style={{ fontVariationSettings: fontWeights.semibold }}
+          >
+            {connection.name}
           </span>{' '}
           <span
             className={cn(
               size.type.caption,
               'flex min-w-0 items-center gap-1.5 whitespace-nowrap text-muted-foreground',
+              wraps && '@max-[520px]:whitespace-normal',
             )}
+            style={open || hover.activeIndex === index ? { color: LIFTED_MUTED } : undefined}
           >
             <Roll id={`${connection.status}:${connection.line}`} className="min-w-0">
-              <span className="flex min-w-0 items-center gap-1.5">
+              <span
+                className={cn(
+                  'flex min-w-0 items-center gap-1.5',
+                  wraps && '@max-[520px]:items-start',
+                )}
+              >
                 <span
-                  className="inline-flex shrink-0"
+                  className={cn('inline-flex shrink-0', wraps && '@max-[520px]:pt-0.5')}
                   style={{ color: STATUS_COLOR[connection.status] }}
                 >
                   <StatusGlyph status={connection.status} size={compact ? 12 : 13} />
                 </span>
                 <span
                   id={ids.line}
-                  className={cn('truncate', connection.status === 'connecting' && 'shimmer-text')}
+                  className={cn(
+                    'truncate',
+                    wraps && '@max-[520px]:whitespace-normal',
+                    connection.status === 'connecting' && 'shimmer-text',
+                  )}
                   style={muted ? undefined : { color: STATUS_COLOR[connection.status] }}
                 >
-                  {connection.line}
+                  {connection.parts
+                    ? connection.parts.map((part, at) => (
+                        <span key={part.text}>
+                          {at ? ' · ' : ''}
+                          <span
+                            className="whitespace-nowrap"
+                            style={
+                              part.failed ? { color: STATUS_COLOR[connection.status] } : undefined
+                            }
+                          >
+                            {part.text}
+                          </span>
+                        </span>
+                      ))
+                    : connection.line}
                 </span>
               </span>
             </Roll>
@@ -480,30 +507,48 @@ const ConnectionsBody = forwardRef<HTMLDivElement, Omit<ConnectionsProps, 'size'
         >
           <FluidHoverHighlight hover={hover} className={shape.bg} />
           <AnimatePresence initial={false} mode="popLayout">
-            {connections.map((connection, i) => (
-              <motion.article
-                key={connection.id}
-                layout="position"
-                aria-label={connection.name}
-                data-connection={connection.id}
-                className={cn(i > 0 && 'border-t border-border')}
-                initial={{ opacity: 0, y: -6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.98, transition: spring.moderate.exit }}
-                transition={{ ...spring.slow, layout: spring.moderate }}
-              >
-                <ConnectionRow
-                  connection={connection}
-                  index={i}
-                  open={expanded === connection.id}
-                  hover={hover}
-                  registerButton={registerButton}
-                  onToggleOpen={() =>
-                    setExpanded(expanded === connection.id ? null : connection.id)
-                  }
-                />
-              </motion.article>
-            ))}
+            {connections.map((connection, i) => {
+              const section = connection.section;
+              const opens = section && section.id !== connections[i - 1]?.section?.id;
+              return (
+                <motion.article
+                  key={connection.id}
+                  layout="position"
+                  aria-label={connection.name}
+                  data-connection={connection.id}
+                  className={cn(i > 0 && 'border-t border-border')}
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.98, transition: spring.moderate.exit }}
+                  transition={{ ...spring.slow, layout: spring.moderate }}
+                >
+                  {opens ? (
+                    <div
+                      data-connection-section={section.id}
+                      className={cn(
+                        size.type.caption,
+                        'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-3 pb-1 text-muted-foreground',
+                      )}
+                    >
+                      <span style={{ fontVariationSettings: fontWeights.semibold }}>
+                        {section.label}
+                      </span>
+                      {section.mark}
+                    </div>
+                  ) : null}
+                  <ConnectionRow
+                    connection={connection}
+                    index={i}
+                    open={expanded === connection.id}
+                    hover={hover}
+                    registerButton={registerButton}
+                    onToggleOpen={() =>
+                      setExpanded(expanded === connection.id ? null : connection.id)
+                    }
+                  />
+                </motion.article>
+              );
+            })}
           </AnimatePresence>
           {connections.length === 0 && (
             <p className={cn(size.type.body, 'm-0 px-3 pt-1 pb-3 text-muted-foreground')}>

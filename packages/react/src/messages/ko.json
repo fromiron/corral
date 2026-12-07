@@ -348,7 +348,7 @@
     "runBy": "실행 주체",
     "runByReviewOnly": "검토 역할만",
     "runByUnavailable": "사용 불가: {cause}",
-    "externalLimits": "이 역할은 {agent}이(가) 실행합니다. 역할의 모델·하네스·도구는 쓰지 않습니다.",
+    "externalLimits": "이 역할은 외부 에이전트가 실행합니다.",
     "agentModel": "에이전트 모델",
     "agentReasoning": "에이전트 추론",
     "agentDefault": "에이전트 기본값",
@@ -7415,13 +7415,14 @@
     "launchHint": "Corral이 이 컴퓨터에서 이 명령을 실행합니다. 파일의 읽기 전용 사본만 주고 홈 폴더는 주지 않습니다.",
     "check": "확인",
     "checkAgain": "다시 확인",
+    "checkInstall": "설치 다시 확인",
     "editCommand": "명령 고치기",
     "cause": {
-      "notChecked": "아직 확인 안 함",
-      "notFound": "이 컴퓨터에서 찾지 못함",
-      "handshake": "ACP 에이전트로 응답하지 않음",
-      "version": "지원하지 않는 ACP 버전",
-      "isolation": "이 시스템에서 격리 실행 불가"
+      "notChecked": "아직 확인하지 않았습니다",
+      "notFound": "이 컴퓨터에서 찾지 못했습니다",
+      "handshake": "ACP 에이전트로 응답하지 않았습니다",
+      "version": "지원하지 않는 ACP 버전입니다",
+      "isolation": "이 시스템에서는 격리 실행을 할 수 없습니다"
     },
     "access": {
       "read": "읽기 전용 검토",
@@ -7438,6 +7439,8 @@
     "usedBy": "사용하는 역할: {roles}",
     "uncertain": "{agent}과(와)의 연결이 끊겼습니다. 마지막 쓰기는 확인되지 않았습니다.",
     "directory": "외부 에이전트 · ACP",
+    "kind": "외부 에이전트",
+    "group": "외부 에이전트",
     "register": "추가",
     "observedLabel": {
       "binary": "설치",
@@ -7470,7 +7473,7 @@
       }
     },
     "discover": "모델 목록 요청",
-    "discoverAgain": "다시 요청",
+    "discoverAgain": "모델 다시 요청",
     "discovering": "에이전트에 모델 목록을 묻고 있습니다…",
     "failure": {
       "not_found": "이 컴퓨터에서 찾지 못했습니다. 설치하거나 명령을 고친 뒤 다시 요청하세요.",
@@ -7478,15 +7481,16 @@
       "handshake_failed": "에이전트가 ACP 에이전트로 응답하지 않았습니다. 확인한 뒤 다시 요청하세요.",
       "unsupported_version": "에이전트가 다른 ACP 버전을 씁니다.",
       "auth_required": "에이전트가 로그인을 요구했습니다. 에이전트에 로그인한 뒤 다시 요청하세요.",
-      "session_refused": "에이전트가 세션을 열지 않았습니다. 나중에 다시 요청하세요."
+      "session_refused": "에이전트가 세션을 열지 않았습니다. 나중에 다시 요청하세요.",
+      "connection_lost": "에이전트가 답하기 전에 연결이 끊겼습니다. 다시 요청하세요."
     },
-    "models": "에이전트가 보고한 모델",
+    "models": "모델",
     "defaultModel": "기본값",
-    "optionsUnread": "선택지를 읽지 못함",
+    "optionsUnread": "선택지를 읽지 못했습니다",
+    "optionsIncomplete": "선택지가 다 오지 않았을 수 있습니다",
     "noModelList": "이 에이전트는 모델 목록을 보고하지 않았습니다. 자체 기본값으로 실행합니다.",
     "restoreFailed": "에이전트를 {model}(으)로 되돌리지 못했습니다.",
     "teardownUnconfirmed": "Corral이 탐색 프로세스의 종료를 확인하지 못했습니다.",
-    "reportedShort": "에이전트 보고",
     "confirmedShort": "Corral 실행에서 확인",
     "checking": "에이전트를 확인하고 있습니다…"
   }

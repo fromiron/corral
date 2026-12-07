@@ -1,11 +1,19 @@
-import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 import type { CatalogDiscovery } from '@corral/adapter-acp';
 import {
   AcpConfigOption,
-  AgentCommand,
-  CatalogFailure,
+  CatalogAttemptFailure,
   CatalogWarning,
   ConfirmedSetting,
   type ExternalAgent,
@@ -26,15 +34,48 @@ const Reported = z.strictObject({
   probeWarnings: z.array(CatalogWarning).max(202),
 });
 const Entry = z.strictObject({
-  command: AgentCommand,
   reported: Reported.nullable(),
-  failure: z.strictObject({ reason: CatalogFailure, at: z.iso.datetime() }).nullable(),
+  failure: CatalogAttemptFailure.nullable(),
   confirmed: z.array(ConfirmedSetting).max(400),
 });
 type Entry = z.infer<typeof Entry>;
-const CacheFile = z.strictObject({ version: z.literal(1), agents: z.record(z.string(), Entry) });
+const CacheFile = z.strictObject({
+  version: z.literal(1),
+  agents: z.record(z.string().regex(/^[0-9a-f]{64}$/), Entry),
+});
 
-const keyOf = (command: readonly string[]) => JSON.stringify(command);
+export const catalogKey = (scope: {
+  workspace: string;
+  executable: string;
+  args: readonly string[];
+  binding: string;
+}) =>
+  createHash('sha256')
+    .update(JSON.stringify([scope.workspace, scope.executable, scope.args, scope.binding]))
+    .digest('hex');
+
+const LOCK_STALE_MS = 10_000;
+const pause = new Int32Array(new SharedArrayBuffer(4));
+function withLock<T>(file: string, work: () => T): T {
+  const lock = `${file}.lock`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      closeSync(openSync(lock, 'wx', 0o600));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const age = Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+      if (age > LOCK_STALE_MS) rmSync(lock, { force: true });
+      else if (attempt > 400) throw new Error('external agent catalog is locked');
+      else Atomics.wait(pause, 0, 0, 5);
+    }
+  }
+  try {
+    return work();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
 
 export class ExternalAgentCatalogCache {
   private readonly file: string | null;
@@ -56,31 +97,37 @@ export class ExternalAgentCatalogCache {
     }
   }
 
-  read(command: readonly string[]): Entry | null {
-    return this.entries[keyOf(command)] ?? null;
+  read(key: string): Entry | null {
+    return this.entries[key] ?? null;
   }
 
-  private change(command: readonly string[], edit: (entry: Entry) => Entry) {
-    const all = this.load();
-    const key = keyOf(command);
-    const entry = Entry.parse(
-      edit(all[key] ?? { command: [...command], reported: null, failure: null, confirmed: [] }),
-    );
-    this.entries = { ...all, [key]: entry };
-    if (!this.file) return;
-    ensurePrivateDirectory(dirname(this.file));
-    const temporary = `${this.file}.${randomUUID()}.tmp`;
-    writeFileSync(temporary, JSON.stringify({ version: 1, agents: this.entries }), {
-      mode: 0o600,
-      flag: 'wx',
+  private change(key: string, edit: (entry: Entry) => Entry) {
+    const apply = () => {
+      const all = this.load();
+      const entry = Entry.parse(edit(all[key] ?? { reported: null, failure: null, confirmed: [] }));
+      this.entries = { ...all, [key]: entry };
+    };
+    const file = this.file;
+    if (!file) return apply();
+    ensurePrivateDirectory(dirname(file));
+    withLock(file, () => {
+      apply();
+      const temporary = `${file}.${randomUUID()}.tmp`;
+      writeFileSync(temporary, JSON.stringify({ version: 1, agents: this.entries }), {
+        mode: 0o600,
+        flag: 'wx',
+      });
+      renameSync(temporary, file);
     });
-    renameSync(temporary, this.file);
   }
 
-  record(command: readonly string[], result: CatalogDiscovery, at: string) {
-    this.change(command, (entry) =>
+  record(key: string, result: CatalogDiscovery, at: string) {
+    this.change(key, (entry) =>
       result.status === 'failed'
-        ? { ...entry, failure: { reason: result.reason, at } }
+        ? {
+            ...entry,
+            failure: { reason: result.reason, at, warnings: result.warnings.slice(0, 2) },
+          }
         : {
             ...entry,
             failure: null,
@@ -98,8 +145,8 @@ export class ExternalAgentCatalogCache {
     );
   }
 
-  confirm(command: readonly string[], setting: ConfirmedSetting) {
-    this.change(command, (entry) => ({
+  confirm(key: string, setting: ConfirmedSetting) {
+    this.change(key, (entry) => ({
       ...entry,
       confirmed: [
         ...entry.confirmed.filter(

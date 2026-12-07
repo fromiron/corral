@@ -29,6 +29,10 @@ const state = (model: string, extra: object[]) => [
 
 function fakeAgent(
   behave: (method: string, params: Message, late: (msg: Message) => void) => Message | Error,
+  {
+    quiet = true,
+    teardown = 'normal' as const,
+  }: { quiet?: boolean; teardown?: 'normal' | 'unconfirmed' } = {},
 ) {
   const calls: { method: string; params: Message }[] = [];
   let closed = 0;
@@ -46,10 +50,11 @@ function fakeAgent(
         const due = held;
         held = [];
         for (const msg of due) onNotification(msg);
+        return quiet;
       },
       async close() {
         closed++;
-        return 'normal';
+        return teardown;
       },
     };
   };
@@ -140,7 +145,8 @@ it('records an unconfirmed switch and a failed restore instead of trusting the r
     if (method === 'initialize') return init;
     if (method === 'session/new')
       return { sessionId: 'probe-session', configOptions: state('gemini-pro', []) };
-    if (params.value === 'gemini-pro') return new Error('ACP request refused');
+    if (params.value === 'gemini-pro')
+      return Object.assign(new Error('ACP request refused'), { code: -32602 });
     return { configOptions: state('gemini-pro', []) };
   });
   const result = await discoverAcpCatalog(agent, { connect: fake.connect });
@@ -175,19 +181,128 @@ it('reports an agent without a model option as unsupported and keeps its own opt
 it.each([
   [Object.assign(new Error('refused'), { code: -32000 }), 'auth_required'],
   [Object.assign(new Error('refused'), { code: -32603 }), 'session_refused'],
-  [new Error('ACP connection failed'), 'handshake_failed'],
+  [new Error('ACP connection failed'), 'connection_lost'],
 ])('ends a refused session as %s without authenticating or prompting', async (error, reason) => {
   const fake = fakeAgent((method) => (method === 'initialize' ? init : error));
   expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toEqual({
     status: 'failed',
     reason,
     agentVersion: '1.4.2',
+    warnings: [],
   });
   expect(fake.calls.map((call) => call.method)).toEqual(['initialize', 'session/new']);
   expect(fake.closedCount()).toBe(1);
 });
 
-it('discovers over the isolated stdio transport without authenticating or prompting', async () => {
+it('fails as a lost connection when the transport drops mid-probe instead of blaming the model', async () => {
+  const fake = fakeAgent((method, params) => {
+    if (method === 'initialize') return init;
+    if (method === 'session/new')
+      return { sessionId: 'probe-session', configOptions: state('gemini-pro', []) };
+    if (params.value === 'gemini-flash') return new Error('ACP connection failed');
+    return { configOptions: state(String(params.value), []) };
+  });
+  expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toEqual({
+    status: 'failed',
+    reason: 'connection_lost',
+    agentVersion: '1.4.2',
+    warnings: [],
+  });
+});
+
+it('keeps an unconfirmed shutdown warning on a failed discovery', async () => {
+  const fake = fakeAgent(
+    (method) =>
+      method === 'initialize' ? init : Object.assign(new Error('refused'), { code: -32000 }),
+    { teardown: 'unconfirmed' },
+  );
+  expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toEqual({
+    status: 'failed',
+    reason: 'auth_required',
+    agentVersion: '1.4.2',
+    warnings: [{ code: 'teardown_unconfirmed', modelId: null }],
+  });
+});
+
+it('restores the first model after switching to the only listed model', async () => {
+  const pair = (model: string) => [
+    {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      currentValue: model,
+      options: [{ value: 'gemini-flash', name: 'Gemini Flash' }],
+    },
+  ];
+  const fake = fakeAgent((method, params) => {
+    if (method === 'initialize') return init;
+    if (method === 'session/new')
+      return { sessionId: 'probe-session', configOptions: pair('gemini-pro') };
+    if (params.value === 'gemini-flash')
+      return Object.assign(new Error('ACP request refused'), { code: -32602 });
+    return { configOptions: pair(String(params.value)) };
+  });
+  expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toMatchObject({
+    status: 'reported',
+    warnings: [{ code: 'option_probe_failed', modelId: 'gemini-flash' }],
+  });
+  expect(fake.calls.map((call) => call.params.value ?? null)).toEqual([
+    null,
+    null,
+    'gemini-flash',
+    'gemini-pro',
+  ]);
+});
+
+it('reads a 65-model catalog instead of calling it unsupported', async () => {
+  const many = Array.from({ length: 65 }, (_, index) => ({
+    value: `m${index}`,
+    name: `M${index}`,
+  }));
+  const catalog = (model: string) => [
+    {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      currentValue: model,
+      options: many,
+    },
+  ];
+  const fake = fakeAgent((method, params) =>
+    method === 'initialize'
+      ? init
+      : method === 'session/new'
+        ? { sessionId: 'probe-session', configOptions: catalog('m0') }
+        : { configOptions: catalog(String(params.value)) },
+  );
+  const result = await discoverAcpCatalog(agent, { connect: fake.connect });
+  expect(result).toMatchObject({ status: 'reported', defaultModelId: 'm0', warnings: [] });
+  expect(result.status === 'reported' && result.models.length).toBe(65);
+});
+
+it('marks options as incomplete when updates do not settle before the barrier gives up', async () => {
+  const fake = fakeAgent(
+    (method, params) =>
+      method === 'initialize'
+        ? init
+        : method === 'session/new'
+          ? { sessionId: 'probe-session', configOptions: state('gemini-pro', []) }
+          : { configOptions: state(String(params.value), []) },
+    { quiet: false },
+  );
+  expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toMatchObject({
+    status: 'reported',
+    warnings: [
+      { code: 'options_incomplete', modelId: 'gemini-pro' },
+      { code: 'options_incomplete', modelId: 'gemini-flash' },
+      { code: 'options_incomplete', modelId: 'claude-sonnet' },
+    ],
+  });
+});
+
+it('discovers over the isolated stdio transport and waits for an update sent 40 ms after the reply', async () => {
   const worker = readFileSync(new URL('./catalog-worker.mjs', import.meta.url), 'utf8');
   const result = await discoverAcpCatalog({
     id: 'stdio',

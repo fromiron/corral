@@ -133,7 +133,7 @@ export function createDemoAutomation({
           catalog: {
             ...agent.observed.catalog,
             state: 'failed',
-            failure: { reason: 'not_found', at: now() },
+            failure: { reason: 'not_found', at: now(), warnings: [] },
           },
         },
       });

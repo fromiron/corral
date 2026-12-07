@@ -607,7 +607,8 @@ const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
               `relative z-10 flex ${sizeClasses.control} shrink-0 items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.itemPx} ${sizeClasses.text} cursor-pointer outline-none select-none`,
               'transition-[color] duration-80',
               isActive || isChecked ? 'text-foreground' : 'text-muted-foreground',
-              disabled && 'opacity-50 pointer-events-none',
+              disabled &&
+                'pointer-events-none [&:not(:has([data-select-label]))]:opacity-50 [&_[data-select-label]]:opacity-50',
               className,
             )}
             {...props}
@@ -789,7 +790,7 @@ function OptionsSelect<T extends string>({
     >
       {option.hint ? (
         <span className="flex min-w-0 flex-col gap-1 whitespace-normal">
-          <span>{option.label}</span>
+          <span data-select-label="">{option.label}</span>
           <span className="text-caption text-muted-foreground">{option.hint}</span>
         </span>
       ) : (

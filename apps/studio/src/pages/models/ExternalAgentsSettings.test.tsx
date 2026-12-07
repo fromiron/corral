@@ -103,7 +103,11 @@ const reported: ExternalAgentCatalog = {
     },
     { modelId: 'gemini-3-flash', name: 'Gemini 3 Flash', options: null },
   ],
-  failure: { reason: 'auth_required', at: '2026-12-06T10:00:00Z' },
+  failure: {
+    reason: 'auth_required',
+    at: '2026-12-06T10:00:00Z',
+    warnings: [{ code: 'teardown_unconfirmed', modelId: null }],
+  },
   confirmed: [
     {
       modelId: 'gemini-3-pro',
@@ -143,10 +147,13 @@ const show = async () => {
 };
 const row = (name: string) =>
   all('article[data-connection]').find((el) => el.getAttribute('aria-label')?.startsWith(name));
-const statusColor = (connection: Element | undefined) =>
-  all('span[id]', connection ?? document.body)
-    .filter((el) => el.textContent?.includes(' · '))
-    .at(-1)?.style.color;
+const coloredWords = (connection: Element | undefined) => [
+  ...new Set(
+    all('span', all('span[id$="-line"]', connection ?? undefined).at(-1))
+      .filter((el) => el.style.color)
+      .map((el) => `${el.textContent}=${el.style.color}`),
+  ),
+];
 const observedPairs = (scope: Element | null | undefined) =>
   all('[data-observed]', scope ?? document.body).map(
     (el) => `${visibleText(el.querySelector('dt'))}: ${visibleText(el.querySelector('dd'))}`,
@@ -170,25 +177,30 @@ afterEach(async () => {
 });
 
 describe('External agents in the connection list', () => {
-  it('shows an agent by its four observed states, tagged as an unobserved area, never one green check', async () => {
+  it('shows an agent by its four observed states under one unobserved-area group, coloring only the failed one', async () => {
+    const codex = agent({ agentId: 'agent_codex', name: 'Codex ACP', preset: 'codex-acp' });
     let agents = [
       agent(
         { probeState: 'not_found', detectedVersion: null },
         { binary: 'missing', runnable: 'blocked' },
       ),
+      codex,
     ];
     const checkExternalAgent = vi.fn(async () => {
-      agents = [agent()];
+      agents = [agent(), codex];
       return agents[0] as ExternalAgentView;
     });
     fixture.automation = { externalAgents: async () => ({ agents, presets }), checkExternalAgent };
     await show();
     const line = row('Antigravity ACP');
-    expect(statusColor(line)).toBe('var(--destructive)');
+    expect(coloredWords(line)).toEqual(['Not installed=var(--destructive)']);
     expect(visibleText(line)).toContain(
       'Not installed · Sign-in not observed · Models not asked · Cannot run',
     );
-    expect(line?.textContent).toContain('External agent unobserved area');
+    const groups = all('[data-connection-section]');
+    expect(groups.map(visibleText)).toEqual(['External agents']);
+    expect(groups[0]?.textContent).toContain('External agent unobserved area');
+    expect(all('[data-provenance="unobserved"]')).toHaveLength(1);
     expect(all('button').filter((el) => visibleText(el) === 'Add provider')).toHaveLength(1);
     await click(control('Check again: Antigravity ACP'));
     await settle();
@@ -197,11 +209,11 @@ describe('External agents in the connection list', () => {
     expect(visibleText(ready)).toContain(
       'Installed · Sign-in not observed · Models not asked · Ready to run',
     );
-    expect(statusColor(ready)).toBe('var(--warning)');
+    expect(coloredWords(ready)).toEqual([]);
     expect(control('Ask for models: Antigravity ACP')).toBeDefined();
   });
 
-  it('keeps the models an agent reported after a failed request, marks them reported, and asks again', async () => {
+  it('keeps the models an agent reported after a failed request, names their source once, and asks again', async () => {
     const discoverExternalAgentCatalog = vi.fn(async () => agent({}, { catalog: reported }));
     fixture.automation = {
       externalAgents: async () => ({
@@ -220,7 +232,10 @@ describe('External agents in the connection list', () => {
       'Installed · Sign-in required · Model list failed · Ready to run',
     );
     expect(details?.querySelector('[data-observed]')).toBeNull();
-    expect(details?.textContent).toMatch(/Reported by agent · 1\.4\.0 · /);
+    expect(all('[data-provenance="agent_reported"]', details ?? undefined)).toHaveLength(1);
+    expect(details?.textContent).toMatch(/Models\s*Reported by agent · 1\.4\.0 · /);
+    expect(details?.textContent).toContain(messages.ExternalAgents.teardownUnconfirmed);
+    expect(control('Check install', details ?? document.body)).toBeDefined();
     const pro = details?.querySelector('[data-model="gemini-3-pro"]');
     expect(pro?.textContent).toContain('Default');
     expect(pro?.textContent).toMatch(/Confirmed on a Corral run · /);
@@ -228,7 +243,7 @@ describe('External agents in the connection list', () => {
     const flash = details?.querySelector('[data-model="gemini-3-flash"]');
     expect(flash?.textContent).toContain('Options not read');
     expect(flash?.textContent).not.toContain('Confirmed on a Corral run');
-    await click(control('Ask again', details ?? document.body));
+    await click(control('Refresh models', details ?? document.body));
     expect(discoverExternalAgentCatalog).toHaveBeenCalledWith('agent_agy');
   });
 });
@@ -272,8 +287,8 @@ describe('Add provider', () => {
     await click(control('Add provider'));
     await faceSettles();
     expect(directoryRow('OpenAI-compatible address')).toBeDefined();
-    expect(visibleText(directoryRow('Codex ACP'))).toBe('Codex ACP External agent · ACP');
-    expect(directoryRow('Custom command')).toBeDefined();
+    expect(visibleText(directoryRow('Codex ACP'))).toBe('Codex ACP External agent');
+    expect(visibleText(directoryRow('Custom command'))).toBe('Custom command External agent · ACP');
     await click(directoryRow('Antigravity ACP'));
     await faceSettles();
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');

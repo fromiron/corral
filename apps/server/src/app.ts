@@ -124,6 +124,7 @@ import type { AgentProber } from './acp-registry/probe.ts';
 import { registerExternalAgents } from './acp-registry/routes.ts';
 import {
   AgentRegistry,
+  catalogBinding,
   catalogDiscoverer,
   type ExternalAgentCatalogProvider,
   type ExternalWriteCheck,
@@ -303,7 +304,7 @@ function routeByMode(
         return mock.start(input, host);
       }
       if (binding && input.role.id === binding.roleId)
-        return codexReviewer(binding).start(input, host);
+        return codexReviewer({ ...binding, profileModel: true }).start(input, host);
       if (!live) return Promise.reject(new Error('this server has no live model connection'));
       return live.start(input, host);
     },
@@ -617,6 +618,8 @@ async function createCorralServer(
         join(options.live?.configDir ?? userConfigDir(), 'external-agent-catalog-v1.json'),
       ),
       discover: catalogDiscoverer(options.externalAgentCatalogProvider),
+      workspace: workspace.root,
+      binding: catalogBinding(options.externalAgentCatalogProvider),
     },
   );
   const external = externalAgentBinder(

@@ -61,6 +61,13 @@ export const allObserved = ({ observed }: ExternalAgentView) =>
 const asksForModels = ({ observed }: ExternalAgentView) =>
   observed.catalog.state === 'not_queried' || observed.catalog.state === 'failed';
 
+const failedObservation = ({ observed }: ExternalAgentView) => ({
+  binary: observed.binary === 'missing',
+  auth: observed.auth === 'required',
+  catalog: observed.catalog.state === 'failed',
+  runnable: false,
+});
+
 function useObservedWords() {
   const t = useTranslations('ExternalAgents');
   return ({ observed }: ExternalAgentView) => ({
@@ -140,11 +147,16 @@ export function useExternalAgentConnections(): AgentConnections | null {
             : null;
     const label = next && t(next);
     const logo = agentMark(agent.preset);
+    const failed = failedObservation(agent);
     return {
       id: `acp:${agent.agentId}`,
       name: agent.name,
       ...(logo ? { logo } : {}),
-      tag: <Provenance provenance={{ kind: 'unobserved', area: true }} />,
+      section: {
+        id: 'external-agents',
+        label: t('group'),
+        mark: <Provenance provenance={{ kind: 'unobserved', area: true }} />,
+      },
       status: working
         ? 'connecting'
         : agent.observed.runnable === 'blocked'
@@ -153,6 +165,7 @@ export function useExternalAgentConnections(): AgentConnections | null {
             ? 'connected'
             : 'needs-auth',
       line: OBSERVED.map((key) => said[key]).join(' · '),
+      parts: OBSERVED.map((key) => ({ text: said[key], failed: failed[key] })),
       action: label
         ? {
             label,
@@ -225,6 +238,17 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
     catalog.confirmed.find(
       (seen) => seen.modelId === modelId && seen.configId === configId && seen.value === value,
     );
+  const incomplete = (modelId: string | null) =>
+    catalog.probeWarnings.some(
+      (warning) => warning.code === 'options_incomplete' && warning.modelId === modelId,
+    );
+  const notes = new Map(
+    [...catalog.probeWarnings, ...(catalog.failure?.warnings ?? [])]
+      .filter(
+        (warning) => warning.code === 'restore_failed' || warning.code === 'teardown_unconfirmed',
+      )
+      .map((warning) => [warning.code, warning]),
+  );
   return (
     <div className="grid gap-2" data-catalog={catalog.state}>
       {work === 'discover' ? (
@@ -242,6 +266,9 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
       ) : null}
       {catalog.state === 'unsupported' ? (
         <p className="m-0 text-caption text-muted-foreground">{t('noModelList')}</p>
+      ) : null}
+      {incomplete(null) ? (
+        <p className="m-0 text-caption text-warning">{t('optionsIncomplete')}</p>
       ) : null}
       {catalog.models.length && catalog.observedAt ? (
         <>
@@ -272,6 +299,9 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
                     ) : null}
                     {ran ? <Provenance provenance={{ kind: 'run_confirmed', at: ran.at }} /> : null}
                   </span>
+                  {incomplete(model.modelId) ? (
+                    <span className="text-caption text-warning">{t('optionsIncomplete')}</span>
+                  ) : null}
                   {model.options === null ? (
                     <span className="text-caption text-warning">{t('optionsUnread')}</span>
                   ) : (
@@ -303,15 +333,13 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
           </ul>
         </>
       ) : null}
-      {catalog.probeWarnings.map((warning) =>
-        warning.code === 'option_probe_failed' ? null : (
-          <p key={warning.code} className="m-0 text-caption text-warning">
-            {warning.code === 'restore_failed'
-              ? t('restoreFailed', { model: warning.modelId ?? '' })
-              : t('teardownUnconfirmed')}
-          </p>
-        ),
-      )}
+      {[...notes.values()].map((warning) => (
+        <p key={warning.code} className="m-0 text-caption text-warning">
+          {warning.code === 'restore_failed'
+            ? t('restoreFailed', { model: warning.modelId ?? '' })
+            : t('teardownUnconfirmed')}
+        </p>
+      ))}
     </div>
   );
 }
@@ -352,7 +380,11 @@ function AgentDetails({
           ? t('accessDetail.unproven', { version: agent.detectedVersion ?? '' })
           : t('accessDetail.read');
   return (
-    <div className="grid gap-3" aria-busy={busy || undefined} data-external-agent={agent.agentId}>
+    <div
+      className="grid gap-3 pt-1"
+      aria-busy={busy || undefined}
+      data-external-agent={agent.agentId}
+    >
       {runnable ? (
         <div className="flex flex-wrap items-center gap-2">
           <ExternalAccess level={shownAccess(agent)} />
@@ -360,14 +392,12 @@ function AgentDetails({
         </div>
       ) : null}
       <p className="m-0 text-caption text-muted-foreground">{t('unobserved')}</p>
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <code className="break-all text-caption">{agent.command.join(' ')}</code>
+      <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-caption">
+        <code className="break-all">{agent.command.join(' ')}</code>
         {agent.detectedVersion ? (
-          <span className="font-mono text-caption text-muted-foreground">
-            {agent.detectedVersion}
-          </span>
+          <span className="font-mono text-muted-foreground">{agent.detectedVersion}</span>
         ) : null}
-      </div>
+      </p>
       <AgentCatalog agent={agent} work={work} />
       {agent.diagnostics ? (
         <Accordion className="-mx-3 w-[calc(100%+1.5rem)]">
@@ -391,7 +421,7 @@ function AgentDetails({
           {agent.observed.catalog.state === 'not_queried' ? t('discover') : t('discoverAgain')}
         </Button>
         <Button variant="tertiary" size="compact" disabled={busy} onClick={onCheck}>
-          {t('checkAgain')}
+          {t('checkInstall')}
         </Button>
         {agent.preset === 'custom' ? (
           <Button variant="tertiary" size="compact" disabled={busy} onClick={onEdit}>

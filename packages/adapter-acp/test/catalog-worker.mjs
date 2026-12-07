@@ -47,15 +47,19 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id: msg.id, result: { configOptions: options(msg.params.value, []) } });
     const extra =
       msg.params.value === 'beta' ? [effort('max', ['max'])] : [effort('low', ['low', 'high'])];
-    send({
-      method: 'session/update',
-      params: {
-        sessionId: 's1',
-        update: {
-          sessionUpdate: 'config_option_update',
-          configOptions: options(msg.params.value, extra),
-        },
-      },
-    });
+    setTimeout(
+      () =>
+        send({
+          method: 'session/update',
+          params: {
+            sessionId: 's1',
+            update: {
+              sessionUpdate: 'config_option_update',
+              configOptions: options(msg.params.value, extra),
+            },
+          },
+        }),
+      40,
+    );
   } else process.exit(7);
 }

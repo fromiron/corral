@@ -2139,6 +2139,12 @@ export class Coordinator {
     // Every profile resolves now, so the run never meets an unusable model halfway.
     const models: Record<string, ModelProfileSnapshot> = {};
     const unusable: { code: CommandError['code']; message: string }[] = [];
+    const pinned = new Set(
+      runModelProfiles({
+        ...planned.definition,
+        roles: planned.definition.roles.filter((role) => !role.externalAgentId),
+      }),
+    );
     for (const profile of runModelProfiles(planned.definition)) {
       const frozen = (recovery?.source ?? branch?.source)?.snapshot.models[profile];
       const resolution: ModelResolution = preparedModels
@@ -2154,6 +2160,8 @@ export class Coordinator {
           : this.models.resolve(profile, request.mode);
       if (resolution.ok)
         models[profile] = JSON.parse(canonicalJson(resolution.snapshot)) as ModelProfileSnapshot;
+      else if (!pinned.has(profile))
+        models[profile] = { profile, provider: null, modelId: null, auth: 'mock' };
       else unusable.push({ code: resolution.code, message: `${profile}: ${resolution.reason}` });
     }
     const [firstUnusable] = unusable;

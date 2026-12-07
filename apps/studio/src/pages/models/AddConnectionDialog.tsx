@@ -288,7 +288,7 @@ export function AddConnectionDialog({
                 id: `${AGENT}${item.preset}`,
                 name: item.name,
                 ...(logo ? { logo } : {}),
-                description: te('directory'),
+                description: te('kind'),
                 keywords: `acp agent ${item.command.join(' ')}`,
                 ...(agents.agents.some(
                   (agent) => agent.preset === item.preset && allObserved(agent),

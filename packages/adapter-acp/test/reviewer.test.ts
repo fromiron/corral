@@ -73,7 +73,8 @@ it('settles cancellation after worker termination and keeps late usage on that t
   expect(usage.at(-1)).toMatchObject({ inputTokens: 2, outputTokens: null });
 });
 
-const settingsReview = (settings: { configId: string; value: string }[]) => {
+type Setting = { configId: string; value: string };
+const settingsReview = ([model, reasoning]: [Setting, Setting?]) => {
   const applied: { configId: string; value: string }[] = [];
   const usage: ReviewResult[] = [];
   return {
@@ -90,7 +91,7 @@ const settingsReview = (settings: { configId: string; value: string }[]) => {
         files: [],
         mode: 'read-only',
         prompt: 'settings',
-        settings,
+        agentConfig: { model, ...(reasoning && { reasoning }) },
         onApplied: (setting) => {
           applied.push(setting);
         },
@@ -121,3 +122,32 @@ it('does not prompt when the agent does not confirm the chosen setting', async (
   expect(review.applied).toEqual([{ configId: 'model', value: 'gemini-pro' }]);
   expect(review.usage).toEqual([]);
 });
+
+it.each([
+  [[{ configId: 'thinking', value: 'high' }], /model option not offered/, []],
+  [
+    [
+      { configId: 'model', value: 'gemini-pro' },
+      { configId: 'model', value: 'gemini-flash' },
+    ],
+    /reasoning option not offered/,
+    [{ configId: 'model', value: 'gemini-pro' }],
+  ],
+  [
+    [
+      { configId: 'model', value: 'gemini-pro' },
+      { configId: 'thinking', value: 'drift' },
+    ],
+    /model changed/,
+    [{ configId: 'model', value: 'gemini-pro' }],
+  ],
+] as [[Setting, Setting?], RegExp, Setting[]][])(
+  'does not prompt when %j names the wrong option or loses the chosen model',
+  async (settings, error, applied) => {
+    const review = settingsReview(settings);
+    const worker = await review.start();
+    await expect(worker.result).rejects.toThrow(error);
+    expect(review.applied).toEqual(applied);
+    expect(review.usage).toEqual([]);
+  },
+);
