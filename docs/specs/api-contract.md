@@ -223,6 +223,15 @@ SSE는 영속 이벤트(`event: domain`, `id: runSeq`) 외에 모델 출력 조�
 
 SSE event는 `id: runSeq`, `event: domain`을 가진다. SnapshotSeq 이하 event는 재적용하지 않는다. Last-Event-ID와 after가 충돌하면 서버 계약으로 하나를 선택하고 오류/우선순위를 문서화한다. 첫 구현은 Last-Event-ID가 유효하면 우선한다. 범위 밖 cursor·다른 Run cursor는 400이다.
 
+### 대화 정리·검색과 작업공간 조회
+
+- `PATCH /sessions/:id/triage`는 `{settled, expectedRevision}`으로 목록 표시 상태를 바꾼다. 세션 조회는 있으면 정리 근거·시간과 최근 활성 복귀 근거·시간을 반환한다. [세션 목록과 검색](workbench.md#세션-목록과-검색)이 정리와 복귀를 정한다.
+- `GET /projects/:id/session-triage`는 보관하지 않은 대화의 정리 및 활성 복귀 이력을 대화 ID·revision·활동 시각과 함께 조회한다. 프로젝트 대화 탭은 기존 확인 필요 갱신 주기에 이 조회를 읽는다.
+- `GET /sessions/triage`는 활성 프로젝트 전체에서 같은 정보를 조회한다. 사이드바는 기존 실행 목록 갱신 주기에 이 조회를 읽는다.
+- `POST /sessions/search`의 세션 결과는 일치한 브랜치 또는 PR 번호를 표시할 메타데이터를 반환한다. copy generation과 마지막 Git 브랜치 관측, 연결된 PR의 번호와 URL 변경을 색인에 반영한다.
+- `GET /projects/:id/worktree-candidates`는 프로젝트 Worktree의 대화 ID·이름, 마지막으로 관측한 브랜치, copy generation, 회수 가능 여부와 보호 이유를 읽는다. [사본 삭제 요약](#1-명령과-조회)을 사용하며 워크트리 제거는 Git 브랜치를 보존한다.
+- 인증된 `GET /sessions/:id/previews/events`는 연결될 때와 관리형 미리보기의 준비·종료 때 세션 범위의 `workspace.preview` 변경을 알린다. 목록과 lease 소유권은 인증된 미리보기 조회에서 읽는다. [세션 패널](features/session-panel.md#사용자-관측-동작)을 따른다.
+
 ### 등록 구성과 결과 확인
 
 기존 `ProjectToolConfig`에 optional `deployments`를 추가한다. 한 설정 폼이 저장할 때 다른 도구 family를 지우지 않으며 기존 config revision 검사를 유지한다. 배포 명령의 환경 설정은 호스트 변수의 **이름 참조**이며 값을 클라이언트에 돌려주거나 별도 credential 저장소에 복사하지 않는다.

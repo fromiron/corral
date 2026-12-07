@@ -75,6 +75,7 @@ export function ComposerCard({
   text,
   onText,
   onKeyDown,
+  onPaste,
   sendKey,
   sendLabel,
   target,
@@ -99,6 +100,7 @@ export function ComposerCard({
   onText: (value: string) => void;
   /** Keys the menu and the send keys do not take. */
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onPaste?: import('react').ClipboardEventHandler<HTMLTextAreaElement>;
   sendKey: Preferences['sendKey'];
   sendLabel: string;
   target: SendTarget;
@@ -189,6 +191,7 @@ export function ComposerCard({
           value={text}
           onChange={onText}
           onKeyDown={onKeyDown ?? (() => {})}
+          onPaste={onPaste}
           sendKey={sendKey}
           onSend={target.send}
           menus={menus !== null}

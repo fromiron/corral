@@ -976,6 +976,69 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
   ON work_sessions(parent_session_id, delegation_origin_json) WHERE delegation_origin_json IS NOT NULL`);
     },
   },
+  {
+    name: '0063_session_triage_and_branch_search',
+    sql: `CREATE INDEX IF NOT EXISTS run_events_by_recorded_at
+      ON run_events (run_id, json_extract(event_json, '$.recordedAt'));
+    CREATE TABLE IF NOT EXISTS session_triage_observations (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('pr_merged', 'parent_merged', 'pr_attention')),
+      source TEXT NOT NULL,
+      observed_at TEXT NOT NULL,
+      PRIMARY KEY (session_id, kind)
+    ) STRICT;`,
+    data: (db) => {
+      const columnsOf = (table: string) =>
+        new Set(
+          (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+            (column) => column.name,
+          ),
+        );
+      if (!columnsOf('session_worktrees').has('last_observed_branch'))
+        db.exec('ALTER TABLE session_worktrees ADD COLUMN last_observed_branch TEXT');
+      const sessionColumns = columnsOf('work_sessions');
+      if (!sessionColumns.has('triage_json'))
+        db.exec(
+          'ALTER TABLE work_sessions ADD COLUMN triage_json TEXT CHECK (triage_json IS NULL OR json_valid(triage_json))',
+        );
+      if (!sessionColumns.has('triage_watermark'))
+        db.exec('ALTER TABLE work_sessions ADD COLUMN triage_watermark TEXT');
+      if (!sessionColumns.has('triage_evidence_at'))
+        db.exec('ALTER TABLE work_sessions ADD COLUMN triage_evidence_at TEXT');
+    },
+  },
+  {
+    name: '0064_session_triage_provenance',
+    sql: `CREATE TABLE IF NOT EXISTS session_triage_activity (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL,
+      recorded_at TEXT NOT NULL,
+      reason TEXT NOT NULL CHECK (reason IN ('failure', 'pr_attention'))
+    ) STRICT;`,
+    data: (db) => {
+      const columnsOf = (table: string) =>
+        new Set(
+          (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+            (column) => column.name,
+          ),
+        );
+      if (!columnsOf('work_sessions').has('triage_activity_watermark'))
+        db.exec(
+          'ALTER TABLE work_sessions ADD COLUMN triage_activity_watermark INTEGER NOT NULL DEFAULT 0',
+        );
+      if (!columnsOf('session_worktrees').has('created_branch'))
+        db.exec('ALTER TABLE session_worktrees ADD COLUMN created_branch TEXT');
+      if (!columnsOf('session_triage_observations').has('copy_generation'))
+        db.exec('ALTER TABLE session_triage_observations ADD COLUMN copy_generation INTEGER');
+      const watchColumns = columnsOf('pull_request_watches');
+      if (!watchColumns.has('copy_generation'))
+        db.exec('ALTER TABLE pull_request_watches ADD COLUMN copy_generation INTEGER');
+      if (!watchColumns.has('repository'))
+        db.exec('ALTER TABLE pull_request_watches ADD COLUMN repository TEXT');
+      if (!watchColumns.has('associated_head_sha'))
+        db.exec('ALTER TABLE pull_request_watches ADD COLUMN associated_head_sha TEXT');
+    },
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

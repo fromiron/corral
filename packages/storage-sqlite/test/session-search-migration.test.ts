@@ -26,6 +26,10 @@ it('rebuilds only the derived search cache while retaining sessions and original
         auto_start: 1,
         advisor_json: null,
         parent_session_id: null,
+        triage_json: null,
+        triage_watermark: null,
+        triage_evidence_at: null,
+        triage_activity_watermark: 0,
       })),
     );
     expect(db.prepare('SELECT * FROM session_search_v1').all()).toEqual([]);

@@ -39,6 +39,12 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useBrowserPages } from '../browser/browserTabs.tsx';
 import { usePageHoldSwitch } from '../browser/usePageStill.ts';
+import {
+  LivePreviewRows,
+  previewPath,
+  useLivePreviews,
+  usePreviewSource,
+} from '../livePreviews.tsx';
 import { PresenceMark } from '../PresenceMark.tsx';
 import { documentTabNames } from '../panel/documentNames.ts';
 import { maximizeAvailable, type OpenTab, type PanelState, treeColumn } from '../panel/model.ts';
@@ -364,6 +370,9 @@ export function SessionPanelSide({
   const t = useTranslations('SessionPanel');
   const tp = useTranslations('Presence');
   const td = useTranslations('Documents');
+  const tPreview = useTranslations('Preview');
+  const previews = useLivePreviews();
+  const previewSource = usePreviewSource();
   const name = usePanelTabName(ctx.runIds, ctx.terminalIds, teamNames);
   const documentNames = documentTabNames(state.tabs);
   const plusLabel = usePlusLabel();
@@ -433,6 +442,7 @@ export function SessionPanelSide({
               );
             })}
           </ul>
+          <LivePreviewRows />
         </div>
       </div>
     );
@@ -543,6 +553,39 @@ export function SessionPanelSide({
                       </MenuItem>
                     );
                   })}
+                  {previews?.state === 'failed' ? (
+                    <MenuItem icon={Globe} onClick={previews.retry}>
+                      <span className="whitespace-normal">
+                        {tPreview('readFailed')} {tPreview('retryList')}
+                      </span>
+                    </MenuItem>
+                  ) : previews?.leases.length ? (
+                    <MenuSub>
+                      <MenuSubTrigger icon={Globe}>{tPreview('running')}</MenuSubTrigger>
+                      <MenuSubPopup aria-label={tPreview('running')} className={HISTORY_LIST}>
+                        {previews.leases.map((lease) => {
+                          const path = previewPath(lease);
+                          const provenance = previewSource(lease);
+                          return (
+                            <MenuItem
+                              key={lease.leaseId}
+                              label={`${path} · ${provenance}`}
+                              onClick={() => previews.open(lease.leaseId)}
+                            >
+                              <span className="flex min-w-0 flex-col">
+                                <span className="truncate" title={path}>
+                                  {path}
+                                </span>
+                                <span className="whitespace-normal text-caption text-muted-foreground">
+                                  {provenance}
+                                </span>
+                              </span>
+                            </MenuItem>
+                          );
+                        })}
+                      </MenuSubPopup>
+                    </MenuSub>
+                  ) : null}
                 </MenuPopup>
               </Menu>
             ) : null

@@ -2451,7 +2451,8 @@
       "ready": "실행 전",
       "completed": "완료",
       "cancelled": "취소됨",
-      "empty": "빈 대화"
+      "empty": "빈 대화",
+      "settled": "정리됨"
     },
     "restoreNamed": "대화 되살리기: {title}",
     "listSessionUnavailable": "이 대화를 더 이상 찾을 수 없습니다.",
@@ -3193,6 +3194,14 @@
       "unknown": "{model}: 컨텍스트 창을 알 수 없습니다",
       "noModel": "먼저 모델을 고르세요.",
       "invalid": "200000, 200k, 1m처럼 적거나, 지우려면 off를 적으세요."
+    },
+    "paste": {
+      "inlineAction": "다음 글을 입력란에 직접 붙여넣기",
+      "inline": "다음에 붙여 넣는 글은 입력란에 들어갑니다.",
+      "tooLarge": "붙여 넣으려는 글이 텍스트 첨부 한도인 64 KiB를 넘습니다.",
+      "full": "텍스트 첨부가 5개 있습니다. 첨부를 지우거나 입력란에 직접 붙여 넣으세요.",
+      "busy": "첨부 또는 전송이 끝난 뒤 다시 붙여 넣으세요.",
+      "invalid": "붙여 넣으려는 글에 텍스트 파일로 저장할 수 없는 문자가 있습니다."
     }
   },
   "Commands": {
@@ -4200,7 +4209,7 @@
     "unavailable": "실행을 복구할 수 없습니다.",
     "tree": "파일: {tree}",
     "noFiles": "워크트리 없음",
-    "continue": "새 실행에서 이어가기",
+    "continue": "체크포인트에서 새 Run 시작",
     "blockers": {
       "termination_unverified": "이전 워커의 종료를 확인하지 못했습니다.",
       "source_not_stopped": "원본 실행이 진행 중이거나 이미 성공했습니다.",
@@ -4218,7 +4227,12 @@
       "checkpoint_corrupt": "체크포인트 무결성을 확인하지 못했습니다.",
       "content_released": "실행이 끝나며 보관하던 본문을 해제해 이 체크포인트에서 이어갈 수 없습니다. 대신 새 요청을 보내세요.",
       "already_resumed": "이 실행은 이미 다른 실행에서 이어가고 있습니다."
-    }
+    },
+    "manualVerification": "수동 확인 필요",
+    "checkEffects": "실행 이벤트 확인",
+    "checkFiles": "파일 작업 확인",
+    "reconnect": "재접속",
+    "reconnectHint": "이 실행과의 연결이 끊겼습니다."
   },
   "Diagnostics": {
     "title": "진단",
@@ -4264,7 +4278,10 @@
     },
     "copy": "진단 정보 복사",
     "copied": "진단 정보를 복사했습니다",
-    "copyFailed": "진단 정보를 복사하지 못했습니다."
+    "copyFailed": "진단 정보를 복사하지 못했습니다.",
+    "startDraft": "조사 대화 초안 열기",
+    "investigationTitle": "진단 조사",
+    "draftFailed": "조사 대화 초안을 열지 못했습니다. 다시 시도하세요."
   },
   "Preferences": {
     "density": "인터페이스 밀도",
@@ -4638,7 +4655,15 @@
       "browser_launch": "Chrome 또는 Chromium이 샌드박스를 켠 상태에서 헤드리스 모드로 시작되는지 확인하세요.",
       "page_open": "로컬 루프백 주소에 접속할 수 있는지 확인한 뒤 브라우저 테스트 페이지를 다시 여세요.",
       "shutdown_check": "브라우저 종료를 확인할 수 없습니다. 실행 중인 미리보기 프로세스가 남아 있는지 확인한 뒤 다시 시도하세요."
-    }
+    },
+    "running": "실행 중 미리보기",
+    "ownerRun": "실행 #{number}",
+    "ownerRunId": "실행 {run}",
+    "ownerUser": "사용자가 시작했습니다",
+    "liveWorktree": "실행 중 워크트리",
+    "runSnapshot": "실행 스냅샷",
+    "readFailed": "실행 중 미리보기를 읽지 못했습니다.",
+    "retryList": "다시 시도"
   },
   "Packages": {
     "title": "패키지",
@@ -7579,5 +7604,54 @@
     "teardownUnconfirmed": "Corral이 탐색 프로세스의 종료를 확인하지 못했습니다.",
     "confirmedShort": "Corral 실행에서 확인",
     "checking": "에이전트를 확인하고 있습니다…"
+  },
+  "SessionTriage": {
+    "settle": "정리",
+    "unsettle": "정리 해제",
+    "failed": "대화의 정리 상태를 바꾸지 못했습니다.",
+    "settledWithReason": "정리됨 · {reason}",
+    "resurfacedWithReason": "다시 활성화됨 · {reason} (정리 근거 · {settled})",
+    "reason": {
+      "manual": "직접 정리",
+      "pr_merged": "풀 리퀘스트 병합",
+      "proof_approved": "Proof Brief 승인 기록",
+      "parent_merged": "부모 대화에 병합"
+    },
+    "resurface": {
+      "manual": "직접 정리 해제",
+      "activity": "새 대화 또는 Run 활동",
+      "approval": "새 승인 활동",
+      "question": "새 질문",
+      "pr_attention": "풀 리퀘스트 확인 필요",
+      "failure": "새 실패",
+      "uncertain_write": "쓰기 결과 확인 필요",
+      "uncertain_terminal": "터미널 종료 확인 필요",
+      "attention": "새 확인 필요 항목"
+    }
+  },
+  "WorktreeReclaim": {
+    "title": "워크트리 회수 후보",
+    "preservesBranch": "워크트리를 제거해도 Git 브랜치는 남습니다.",
+    "inspect": "후보 확인",
+    "loading": "워크트리를 확인하고 있습니다…",
+    "refresh": "후보 새로 고침",
+    "failed": "워크트리 회수 후보를 읽지 못했습니다. 다시 시도하세요.",
+    "empty": "프로젝트에 워크트리가 없습니다.",
+    "branchUnavailable": "브랜치 정보 없음",
+    "protected": "보호됨",
+    "reclaimable": "회수 가능",
+    "reason": {
+      "missing": "워크트리 폴더가 없습니다.",
+      "read_failed": "워크트리 상태를 읽지 못했습니다.",
+      "detached_head": "분리된 HEAD의 커밋을 보존하는 Git 참조를 확인하지 못했습니다.",
+      "dirty": "커밋하지 않은 파일 · 스테이징 {staged}개, 미스테이징 {unstaged}개, 미추적 {untracked}개, 충돌 {unmerged}개",
+      "active_writer": "진행 중인 쓰기 작업이 워크트리를 사용합니다.",
+      "active_reader": "진행 중인 읽기 작업이 워크트리를 사용합니다.",
+      "uncertain_owner": "워크트리 작업의 종료를 확인해야 합니다.",
+      "uncertain_write": "확인되지 않은 쓰기 {count}건",
+      "active_run": "끝나지 않은 Run {count}개",
+      "retained_checkpoint": "보존된 파일 체크포인트 {count}개",
+      "draft_comment": "보내지 않은 검토 의견 {count}개"
+    }
   }
 }

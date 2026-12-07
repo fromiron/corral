@@ -1,9 +1,15 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PullRequestWakeEvent } from '@corral/contracts';
 import type { NewSessionEntry, SessionResult, WorkSession } from '@corral/core';
-import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
+import { type Db, MIGRATIONS, openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { PullRequestWatcher, type WatchedPr } from '../src/pull-requests/watch.ts';
+import { SessionSearch } from '../src/session-search.ts';
+import { SessionTriage } from '../src/session-triage.ts';
 
 // docs/specs/features/pull-requests.md 감시·깨우기·확인 필요, with a real store and fake timers.
 
@@ -35,16 +41,25 @@ const failing = (...names: string[]) =>
   }));
 
 async function setup(
-  options: { started?: boolean; failSave?: () => boolean; startedFirst?: boolean } = {},
+  options: {
+    started?: boolean;
+    failSave?: () => boolean;
+    startedFirst?: boolean;
+    db?: Db;
+    sessionId?: string;
+  } = {},
 ) {
-  const db = openDatabase(':memory:');
+  const db = options.db ?? openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
     newCorralId: () => 'corral_x',
   });
-  const created = await repository.createSession({ projectId: 'default', title: 'Login fix' });
-  if (!created.ok) throw new Error(created.message);
-  const sessionId = created.session.sessionId;
+  let sessionId = options.sessionId;
+  if (!sessionId) {
+    const created = await repository.createSession({ projectId: 'default', title: 'Login fix' });
+    if (!created.ok) throw new Error(created.message);
+    sessionId = created.session.sessionId;
+  }
   if (options.started !== false) {
     const first = await repository.addSessionEntry(sessionId, {
       intent: 'next',
@@ -56,6 +71,13 @@ async function setup(
   }
   let listed = [pr()];
   let branch: string | null = 'corral/login-fix';
+  const contextOf = (on: string) => ({
+    branch: on,
+    base: 'main',
+    repo: 'acme/widgets',
+    head: HEAD_A,
+    copyGeneration: 1,
+  });
   const timers: (() => void)[] = [];
   const queued = vi.fn();
   const watcher: PullRequestWatcher = new PullRequestWatcher({
@@ -86,7 +108,7 @@ async function setup(
       return dismissed.ok;
     },
     read: async (id) => {
-      if (branch) await watcher.observe(id, { branch, base: 'main' }, listed, 'server');
+      if (branch) await watcher.observe(id, contextOf(branch), listed, 'server');
     },
     branch: async () => branch,
     queued,
@@ -123,7 +145,7 @@ async function setup(
         .prepare('SELECT number, branch, ended_at FROM pull_request_watches WHERE session_id=?')
         .get(sessionId) as { number: number; branch: string; ended_at: string | null },
     screen: (next: WatchedPr) =>
-      watcher.observe(sessionId, { branch: 'corral/login-fix', base: 'main' }, [next], 'screen'),
+      watcher.observe(sessionId, contextOf(branch ?? 'corral/login-fix'), [next], 'screen'),
   };
 }
 
@@ -131,6 +153,241 @@ it('arms no sweep while nothing is watched', async () => {
   const f = await setup();
   f.watcher.resume();
   expect(f.timers).toHaveLength(0);
+});
+
+it('keeps legacy wake limits, Inbox attention and the queued wake on the first background refresh after migration', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'corral-pr-watch-migration-'));
+  const path = join(directory, 'state.db');
+  const Database = createRequire(import.meta.resolve('@corral/storage-sqlite'))(
+    'better-sqlite3',
+  ) as new (
+    path: string,
+  ) => Db;
+  let db = new Database(path);
+  try {
+    const legacyVersion = MIGRATIONS.findIndex(
+      (migration) => migration.name === '0064_session_triage_provenance',
+    );
+    expect(legacyVersion).toBeGreaterThan(0);
+    for (const migration of MIGRATIONS.slice(0, legacyVersion)) {
+      db.exec(migration.sql);
+      migration.data?.(db);
+    }
+    db.pragma(`user_version=${legacyVersion}`);
+    const legacy = await setup({ db, started: false });
+    const saved = await legacy.repository.addSessionEntry(legacy.sessionId, {
+      intent: 'queue',
+      state: 'queued',
+      text: 'Inspect this PR check',
+      pullRequest: { number: 12, headSha: HEAD_A },
+    });
+    if (!saved.ok) throw new Error(saved.message);
+    const entry = saved.session.entries[0];
+    if (!entry) throw new Error('missing wake request');
+    db.prepare(`INSERT INTO pull_request_watches
+      (session_id, branch, number, url, base, head_sha, failed_checks_json, conflicting,
+        wakes, remarks_seen, remarks_now, pending_entry, needs, started_at)
+      VALUES (?, 'corral/login-fix', 12, ?, 'main', ?, '["test"]', 0, 3, 0, 0, ?, 'wakes_stopped', ?)`).run(
+      legacy.sessionId,
+      pr().url,
+      HEAD_A,
+      entry.entryId,
+      '2026-11-24T00:00:00.000Z',
+    );
+    legacy.watcher.close();
+    db.close();
+
+    db = openDatabase(path);
+    const watch = db.prepare(
+      'SELECT wakes,needs,pending_entry,started_at,copy_generation,repository,associated_head_sha FROM pull_request_watches WHERE session_id=?',
+    );
+    expect(watch.get(legacy.sessionId)).toMatchObject({
+      wakes: 3,
+      copy_generation: null,
+      repository: null,
+    });
+    const resumed = await setup({ db, sessionId: legacy.sessionId, started: false });
+    try {
+      resumed.set(pr({ statusCheckRollup: failing('test') }));
+      await resumed.watcher.onRunEnded(legacy.sessionId);
+      expect(watch.get(legacy.sessionId)).toEqual({
+        wakes: 3,
+        needs: 'wakes_stopped',
+        pending_entry: entry.entryId,
+        started_at: '2026-11-24T00:00:00.000Z',
+        copy_generation: 1,
+        repository: 'acme/widgets',
+        associated_head_sha: HEAD_A,
+      });
+      const session = await resumed.repository.getSession(legacy.sessionId);
+      if (!session) throw new Error('missing watched session');
+      expect(session.entries).toEqual([entry]);
+      expect(resumed.watcher.inboxItems([session])).toMatchObject([
+        { sessionId: session.sessionId, kind: 'pull_request', detail: '#12 wakes_stopped' },
+      ]);
+    } finally {
+      resumed.watcher.close();
+    }
+  } finally {
+    if (db.open) db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('does not carry a migrated watch across repositories when a fork reuses branch and PR number', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'corral-pr-watch-fork-migration-'));
+  const path = join(directory, 'state.db');
+  const Database = createRequire(import.meta.resolve('@corral/storage-sqlite'))(
+    'better-sqlite3',
+  ) as new (
+    path: string,
+  ) => Db;
+  let db = new Database(path);
+  try {
+    const legacyVersion = MIGRATIONS.findIndex(
+      (migration) => migration.name === '0064_session_triage_provenance',
+    );
+    expect(legacyVersion).toBeGreaterThan(0);
+    for (const migration of MIGRATIONS.slice(0, legacyVersion)) {
+      db.exec(migration.sql);
+      migration.data?.(db);
+    }
+    db.pragma(`user_version=${legacyVersion}`);
+    const legacy = await setup({ db, started: false });
+    const saved = await legacy.repository.addSessionEntry(legacy.sessionId, {
+      intent: 'queue',
+      state: 'queued',
+      text: 'Inspect this PR check',
+      pullRequest: { number: 12, headSha: HEAD_A },
+    });
+    if (!saved.ok) throw new Error(saved.message);
+    const entry = saved.session.entries[0];
+    if (!entry) throw new Error('missing wake request');
+    db.prepare(`INSERT INTO pull_request_watches
+      (session_id, branch, number, url, base, head_sha, failed_checks_json, conflicting,
+        wakes, remarks_seen, remarks_now, pending_entry, needs, started_at)
+      VALUES (?, 'corral/login-fix', 12, ?, 'main', ?, '["test"]', 0, 3, 0, 0, ?, 'wakes_stopped', ?)`).run(
+      legacy.sessionId,
+      'https://github.com/acme/widgets/pull/12',
+      HEAD_A,
+      entry.entryId,
+      '2026-11-24T00:00:00.000Z',
+    );
+    legacy.watcher.close();
+    db.close();
+
+    db = openDatabase(path);
+    const resumed = await setup({ db, sessionId: legacy.sessionId, started: false });
+    try {
+      await resumed.watcher.observe(
+        legacy.sessionId,
+        {
+          branch: 'corral/login-fix',
+          base: 'main',
+          repo: 'other-team/widgets',
+          head: HEAD_A,
+          copyGeneration: 1,
+        },
+        [
+          pr({
+            url: 'https://github.com/other-team/widgets/pull/12',
+            statusCheckRollup: failing('test'),
+          }),
+        ],
+        'server',
+      );
+      expect(
+        db
+          .prepare(
+            'SELECT wakes,needs,pending_entry,repository,url FROM pull_request_watches WHERE session_id=?',
+          )
+          .get(legacy.sessionId),
+      ).toEqual({
+        wakes: 0,
+        needs: null,
+        pending_entry: null,
+        repository: 'other-team/widgets',
+        url: 'https://github.com/other-team/widgets/pull/12',
+      });
+      const session = await resumed.repository.getSession(legacy.sessionId);
+      if (!session) throw new Error('missing watched session');
+      expect(session.entries[0]).toMatchObject({
+        entryId: entry.entryId,
+        state: 'dismissed',
+        dismissal: { by: 'corral', reason: 'watch_ended' },
+      });
+      expect(resumed.watcher.inboxItems([session])).toEqual([]);
+    } finally {
+      resumed.watcher.close();
+    }
+  } finally {
+    if (db.open) db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('resurfaces for a locally observed PR need and ignores a replay of that need', async () => {
+  const f = await setup({ started: false });
+  try {
+    const clock = new FakeClock('2026-11-25T00:00:00.000Z');
+    const triage = new SessionTriage(f.db, clock);
+    const initial = await f.repository.getSession(f.sessionId);
+    await f.watcher.onRunEnded(f.sessionId);
+    expect(triage.set(f.sessionId, true, initial?.revision ?? -1)).toMatchObject({ ok: true });
+    f.set(pr({ mergeable: 'CONFLICTING' }));
+    await f.watcher.onRunEnded(f.sessionId);
+    triage.refresh(f.sessionId);
+    expect(triage.read(f.sessionId)).toMatchObject({
+      settled: false,
+      resurfaced: { reason: 'pr_attention' },
+    });
+    const active = await f.repository.getSession(f.sessionId);
+    expect(triage.set(f.sessionId, true, active?.revision ?? -1)).toMatchObject({ ok: true });
+    await f.watcher.onRunEnded(f.sessionId);
+    triage.refresh(f.sessionId);
+    expect(triage.read(f.sessionId)).toMatchObject({ settled: true });
+
+    f.set(pr({ mergeable: 'CONFLICTING', statusCheckRollup: failing('lint') }));
+    await f.watcher.onRunEnded(f.sessionId);
+    triage.refresh(f.sessionId);
+    expect(triage.read(f.sessionId)).toMatchObject({
+      settled: false,
+      resurfaced: { reason: 'pr_attention' },
+    });
+  } finally {
+    f.watcher.close();
+    f.db.close();
+  }
+});
+
+it('updates searchable PR URLs on fresh screen and background reads', async () => {
+  const f = await setup();
+  try {
+    const search = new SessionSearch(f.db);
+    const hits = (query: string) => search.search({ query, includeTranscript: false }).hits;
+    const original = pr().url;
+    const transferred = 'https://github.com/acme/new-widgets/pull/12';
+    const renamed = 'https://github.com/acme/renamed-widgets/pull/12';
+    await f.watcher.onRunEnded(f.sessionId);
+    expect(hits(original)).toMatchObject([{ sessionId: f.sessionId }]);
+
+    await f.screen(pr({ url: transferred }));
+    expect(hits(transferred)).toMatchObject([{ sessionId: f.sessionId }]);
+    expect(hits(original)).toEqual([]);
+
+    f.set(pr({ url: renamed }));
+    await f.watcher.onRunEnded(f.sessionId);
+    expect(hits(renamed)).toMatchObject([{ sessionId: f.sessionId }]);
+    expect(hits(transferred)).toEqual([]);
+
+    f.set(pr({ state: 'CLOSED', url: original }));
+    await f.watcher.onRunEnded(f.sessionId);
+    expect(hits(original)).toMatchObject([{ sessionId: f.sessionId }]);
+    expect(hits(renamed)).toEqual([]);
+  } finally {
+    f.watcher.close();
+    f.db.close();
+  }
 });
 
 it('takes a failure already there as a baseline, then wakes once for a new one', async () => {
@@ -418,7 +675,13 @@ it('drops a GitHub answer that comes after the copy left the branch it was asked
   await f.watcher.onRunEnded(f.sessionId);
   await f.watcher.observe(
     f.sessionId,
-    { branch: 'corral/login-fix', base: 'main' },
+    {
+      branch: 'corral/login-fix',
+      base: 'main',
+      repo: 'acme/widgets',
+      head: HEAD_A,
+      copyGeneration: 1,
+    },
     [pr()],
     'server',
   );

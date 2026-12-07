@@ -1,8 +1,10 @@
 import type { LocalAiView } from '@corral/client';
+import { DEFAULT_PROJECT_ID } from '@corral/core';
 import { Badge, Button } from '@corral/react/components';
-import { Link } from '@tanstack/react-router';
+import { Link, useRouter } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import {
   type DiagnosticCause,
@@ -15,6 +17,7 @@ import {
 } from '../../workbench/diagnostics.ts';
 import { useModelSettings } from '../../workbench/modelSettings.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { writeDraft } from '../../workbench/sessionDraft.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 import { useBinding } from '../FilesViews.tsx';
 import { SettingsLayout } from './SettingsPage.tsx';
@@ -50,10 +53,12 @@ export function DiagnosticsSettingsPage() {
     live,
     models,
     workspaces,
+    repository,
     serverVersion,
     pathEngine: readPathEngine,
   } = useServices();
   const navigation = useSettingsNavigation();
+  const router = useRouter();
   const projectId = navigation.projectId;
   const serverModels = mode === 'server' ? models : null;
   const modelSettings = useModelSettings(serverModels && live ? serverModels : null);
@@ -66,6 +71,7 @@ export function DiagnosticsSettingsPage() {
   );
   const [check, setCheck] = useState(0);
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [draft, setDraft] = useState<'idle' | 'creating' | 'failed'>('idle');
   useEffect(() => {
     void check;
     if (!readPathEngine) return;
@@ -184,6 +190,26 @@ export function DiagnosticsSettingsPage() {
       setCopy('failed');
     }
   };
+  const startDraft = async () => {
+    const origin = router.state.location.href;
+    const text = diagnosticsSummary(report);
+    setDraft('creating');
+    try {
+      const result = await repository.createSession({
+        projectId: projectId ?? DEFAULT_PROJECT_ID,
+        title: t('investigationTitle'),
+      });
+      if (!result.ok) throw new Error(result.message);
+      const { sessionId } = result.session;
+      writeDraft(sessionId, text);
+      projectsChanged();
+      if (router.state.location.href === origin)
+        await router.navigate({ to: '/sessions/$sessionId', params: { sessionId } });
+      setDraft('idle');
+    } catch {
+      setDraft('failed');
+    }
+  };
 
   return (
     <SettingsLayout active="diagnostics">
@@ -234,8 +260,21 @@ export function DiagnosticsSettingsPage() {
           <Button variant="secondary" onClick={() => void copySummary()}>
             {t('copy')}
           </Button>
+          <Button
+            variant="secondary"
+            disabled={draft === 'creating'}
+            onClick={() => void startDraft()}
+          >
+            {t('startDraft')}
+          </Button>
           <p role="status" className="text-caption text-muted-foreground">
-            {copy === 'copied' ? t('copied') : copy === 'failed' ? t('copyFailed') : ''}
+            {draft === 'failed'
+              ? t('draftFailed')
+              : copy === 'copied'
+                ? t('copied')
+                : copy === 'failed'
+                  ? t('copyFailed')
+                  : ''}
           </p>
         </div>
       </main>

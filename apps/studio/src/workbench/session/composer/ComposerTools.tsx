@@ -71,6 +71,7 @@ export function AttachMenu({
   textDisabled,
   onAttachImages,
   onAttachText,
+  onPasteInline,
   onAttachMaterials,
 }: {
   onAddReference: () => void;
@@ -79,6 +80,7 @@ export function AttachMenu({
   textDisabled: boolean;
   onAttachImages: () => void;
   onAttachText: () => void;
+  onPasteInline?: () => void;
   onAttachMaterials: () => void;
 }) {
   const tc = useTranslations('Composer');
@@ -113,6 +115,9 @@ export function AttachMenu({
         <MenuItem disabled={textDisabled} onClick={onAttachText}>
           {tc('attachText')}
         </MenuItem>
+        {onPasteInline ? (
+          <MenuItem onClick={onPasteInline}>{tc('paste.inlineAction')}</MenuItem>
+        ) : null}
         {serverMode ? (
           <MenuItem disabled={textDisabled} onClick={onAttachMaterials}>
             {materialMessages('attachPlaceholder')}

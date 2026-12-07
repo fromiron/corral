@@ -13,6 +13,32 @@ export const SessionSearchRequest = z.strictObject({
   offset: z.int().min(0).max(10000).default(0),
 });
 export type SessionSearchRequest = z.input<typeof SessionSearchRequest>;
+
+export type SessionSettleReason = 'manual' | 'pr_merged' | 'proof_approved' | 'parent_merged';
+export type SessionResurfaceReason =
+  | 'manual'
+  | 'activity'
+  | 'approval'
+  | 'question'
+  | 'pr_attention'
+  | 'failure'
+  | 'uncertain_write'
+  | 'uncertain_terminal'
+  | 'attention';
+
+export interface SessionTriageView {
+  settled: boolean;
+  reason?: SessionSettleReason;
+  settledAt?: string;
+  resurfaced?: { reason: SessionResurfaceReason; at: string };
+}
+
+export interface ProjectSessionTriage {
+  sessionId: string;
+  revision: number;
+  updatedAt: string;
+  triage: SessionTriageView;
+}
 export interface SessionSearchSource {
   kind: 'session' | 'entry' | 'artifact' | 'response' | 'interaction';
   runId: string | null;
@@ -31,6 +57,9 @@ export interface SessionSearchHit extends SessionSearchSource {
   /** Exact targets folded into this one run/body match. */
   sources?: SessionSearchSource[];
   archived: boolean;
+  branch?: string;
+  pullRequest?: { number: number; url: string };
+  triage?: SessionTriageView;
 }
 export interface SessionSearchResult {
   indexVersion: 1;

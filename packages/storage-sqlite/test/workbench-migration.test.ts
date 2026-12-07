@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { expect, it } from 'vitest';
-import { MIGRATIONS, openDatabase } from '../src/index.ts';
+import { MIGRATIONS, openDatabase, recordSessionTriageActivity } from '../src/index.ts';
 
 it('upgrades legacy copy ownership without losing uncertain reservations or its rollback backup', () => {
   const directory = mkdtempSync(join(tmpdir(), 'corral-workbench-migration-'));
@@ -66,6 +66,76 @@ it('upgrades legacy copy ownership without losing uncertain reservations or its 
     if (legacy.open) legacy.close();
     upgraded?.close();
     restored?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('preserves existing triage and worktree search data when adding durable provenance', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'corral-triage-migration-'));
+  const path = join(directory, 'workspace.db');
+  let db = new Database(path);
+  try {
+    for (const migration of MIGRATIONS.slice(0, 61)) {
+      db.exec(migration.sql);
+      migration.data?.(db);
+    }
+    db.pragma('user_version = 61');
+    const date = '2026-11-25T00:00:00.000Z';
+    const triage = JSON.stringify({ settled: true, reason: 'manual', settledAt: date });
+    db.prepare(`INSERT INTO work_sessions
+      (id, project_id, title, objective, pinned, revision, created_at, updated_at,
+        entries_json, triage_json, triage_watermark, triage_evidence_at)
+      VALUES ('session', 'default', 'Legacy', '', 0, 1, ?, ?, '[]', ?, ?, ?)`).run(
+      date,
+      date,
+      triage,
+      date,
+      date,
+    );
+    db.exec(`INSERT INTO workspace_bindings
+        (id, project_id, root_path, is_git, trusted, verify_json, created_at, updated_at)
+        VALUES ('binding', 'default', '/example/root', 1, 1, '[]', 'x', 'x');
+      INSERT INTO session_worktrees
+        (session_id, binding_id, worktree_path, base_commit, base_tree, created_at, copy_generation, last_observed_branch)
+        VALUES ('session', 'binding', '/example/copy', 'commit', 'base', 'x', 2, 'branch-from-terminal');
+      INSERT INTO session_triage_observations (session_id, kind, source, observed_at)
+        VALUES ('session', 'parent_merged', 'previous-parent', '2026-11-25T00:00:00.000Z');`);
+    db.close();
+    db = openDatabase(path);
+    expect(
+      db
+        .prepare(
+          'SELECT triage_json,triage_watermark,triage_evidence_at,triage_activity_watermark FROM work_sessions',
+        )
+        .get(),
+    ).toEqual({
+      triage_json: triage,
+      triage_watermark: date,
+      triage_evidence_at: date,
+      triage_activity_watermark: 0,
+    });
+    expect(
+      db.prepare('SELECT last_observed_branch,created_branch FROM session_worktrees').get(),
+    ).toEqual({
+      last_observed_branch: 'branch-from-terminal',
+      created_branch: null,
+    });
+    expect(db.prepare('SELECT copy_generation FROM session_triage_observations').get()).toEqual({
+      copy_generation: null,
+    });
+    recordSessionTriageActivity(db, 'session', 'failure', date);
+    db.close();
+    db = openDatabase(path);
+    recordSessionTriageActivity(db, 'session', 'pr_attention', date);
+    expect(
+      db.prepare('SELECT sequence,recorded_at,reason FROM session_triage_activity').get(),
+    ).toEqual({
+      sequence: 2,
+      recorded_at: date,
+      reason: 'pr_attention',
+    });
+  } finally {
+    if (db.open) db.close();
     rmSync(directory, { recursive: true, force: true });
   }
 });

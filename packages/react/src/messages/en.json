@@ -2451,7 +2451,8 @@
       "ready": "No run yet",
       "completed": "Completed",
       "cancelled": "Cancelled",
-      "empty": "Empty conversation"
+      "empty": "Empty conversation",
+      "settled": "Settled"
     },
     "restoreNamed": "Restore conversation: {title}",
     "listSessionUnavailable": "This conversation is no longer available.",
@@ -3193,6 +3194,14 @@
       "unknown": "{model}: the context window is not known",
       "noModel": "Choose a model first.",
       "invalid": "Write a size like 200000, 200k or 1m, or off to clear it."
+    },
+    "paste": {
+      "inlineAction": "Paste the next text inline",
+      "inline": "The next paste will go directly into the message.",
+      "tooLarge": "This paste exceeds the 64 KiB text attachment limit.",
+      "full": "All five text attachment slots are in use. Remove an attachment or paste inline.",
+      "busy": "Wait for the current attachment or send to finish, then paste again.",
+      "invalid": "This paste contains characters that cannot be saved as a text attachment."
     }
   },
   "Commands": {
@@ -4200,7 +4209,7 @@
     "unavailable": "Runtime recovery is unavailable.",
     "tree": "Files: {tree}",
     "noFiles": "no worktree",
-    "continue": "Continue in a new Run",
+    "continue": "Start a new Run from checkpoint",
     "blockers": {
       "termination_unverified": "Previous worker termination is unverified.",
       "source_not_stopped": "The source Run is still active or already succeeded.",
@@ -4218,7 +4227,12 @@
       "checkpoint_corrupt": "Checkpoint integrity could not be verified.",
       "content_released": "The Run's kept text was released when it ended, so it cannot continue from this checkpoint. Send a new request instead.",
       "already_resumed": "This Run already has a continuation."
-    }
+    },
+    "manualVerification": "Manual verification required",
+    "checkEffects": "Review Run events",
+    "checkFiles": "Review file operations",
+    "reconnect": "Reconnect",
+    "reconnectHint": "The connection to this Run was interrupted."
   },
   "Diagnostics": {
     "title": "Diagnostics",
@@ -4264,7 +4278,10 @@
     },
     "copy": "Copy diagnostics",
     "copied": "Diagnostics copied",
-    "copyFailed": "Diagnostics could not be copied."
+    "copyFailed": "Diagnostics could not be copied.",
+    "startDraft": "Start investigation draft",
+    "investigationTitle": "Investigate diagnostics",
+    "draftFailed": "Could not open an investigation draft. Try again."
   },
   "Preferences": {
     "density": "Interface density",
@@ -4638,7 +4655,15 @@
       "browser_launch": "Check that Chrome or Chromium can start headless with its sandbox enabled.",
       "page_open": "Check local loopback access and retry the browser test page.",
       "shutdown_check": "Browser shutdown could not be confirmed. Check for remaining preview processes and retry."
-    }
+    },
+    "running": "Running previews",
+    "ownerRun": "Run #{number}",
+    "ownerRunId": "Run {run}",
+    "ownerUser": "User-started",
+    "liveWorktree": "live worktree",
+    "runSnapshot": "Run snapshot",
+    "readFailed": "Could not read running previews.",
+    "retryList": "Retry"
   },
   "Packages": {
     "title": "Packages",
@@ -7579,5 +7604,54 @@
     "teardownUnconfirmed": "Corral could not confirm that the discovery process stopped.",
     "confirmedShort": "Confirmed on a Corral run",
     "checking": "Checking the agent…"
+  },
+  "SessionTriage": {
+    "settle": "Settle",
+    "unsettle": "Unsettle",
+    "failed": "Could not update the conversation’s settled state.",
+    "settledWithReason": "Settled · {reason}",
+    "resurfacedWithReason": "Active again · {reason} (settled · {settled})",
+    "reason": {
+      "manual": "your choice",
+      "pr_merged": "pull request merged",
+      "proof_approved": "Proof Brief approval recorded",
+      "parent_merged": "merged into the parent conversation"
+    },
+    "resurface": {
+      "manual": "unsettled by you",
+      "activity": "new conversation or Run activity",
+      "approval": "new approval activity",
+      "question": "new question",
+      "pr_attention": "pull request needs attention",
+      "failure": "new failure",
+      "uncertain_write": "a write needs verification",
+      "uncertain_terminal": "a terminal needs verification",
+      "attention": "new item in Needs you"
+    }
+  },
+  "WorktreeReclaim": {
+    "title": "Worktree reclaim candidates",
+    "preservesBranch": "Removing a worktree preserves its Git branch.",
+    "inspect": "Review candidates",
+    "loading": "Checking worktrees…",
+    "refresh": "Refresh candidates",
+    "failed": "Could not read worktree candidates. Try again.",
+    "empty": "This project has no worktrees.",
+    "branchUnavailable": "Branch unavailable",
+    "protected": "Protected",
+    "reclaimable": "Reclaimable",
+    "reason": {
+      "missing": "The worktree folder is missing.",
+      "read_failed": "The worktree status could not be read.",
+      "detached_head": "No retained Git ref was verified for the detached HEAD commit.",
+      "dirty": "Uncommitted files · {staged} staged, {unstaged} unstaged, {untracked} untracked, {unmerged} unmerged",
+      "active_writer": "An active writer holds the worktree.",
+      "active_reader": "An active reader holds the worktree.",
+      "uncertain_owner": "A worktree operation needs verification.",
+      "uncertain_write": "{count, plural, one {# unconfirmed write} other {# unconfirmed writes}}",
+      "active_run": "{count, plural, one {# unfinished Run} other {# unfinished Runs}}",
+      "retained_checkpoint": "{count, plural, one {# retained file checkpoint} other {# retained file checkpoints}}",
+      "draft_comment": "{count, plural, one {# unsent review comment} other {# unsent review comments}}"
+    }
   }
 }

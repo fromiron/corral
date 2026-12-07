@@ -204,6 +204,7 @@ import {
 import { prepareBranchSession } from './session-branches.ts';
 import { createSessionQueue } from './session-queue.ts';
 import { SessionSearch } from './session-search.ts';
+import { SessionTriage } from './session-triage.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
 import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
 import { openComparison, openSubSession, recordBranchRequest } from './sub-sessions.ts';
@@ -642,6 +643,7 @@ async function createCorralServer(
     ...(options.desktopPreviewBrowser ? { desktopBrowser: options.desktopPreviewBrowser } : {}),
     now,
     observeControl: (runId, observation) => coordinator.observePreviewControl(runId, observation),
+    operationCompletion: (id) => files.previewProcessCompletion(id),
     readSnapshot: (_sessionId, runId, path) => files.readPreviewSnapshot(runId, path),
     attestConnection: (sessionId, operationId, port, peerPort) =>
       files.attestCommandConnection(sessionId, operationId, port, peerPort),
@@ -1558,7 +1560,11 @@ async function createCorralServer(
     live: options.live,
     catalog: modelCatalog,
   });
-  registerPreviewRoutes(app, previews, previewTools);
+  registerPreviewRoutes(app, previews, {
+    tools: previewTools,
+    streams,
+    sessionExists: (id) => Boolean(corrals.session(id)),
+  });
   registerProjectRoutes(app, { root: workspace.root, repository: corrals });
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/processes',
@@ -1635,6 +1641,30 @@ async function createCorralServer(
   const pullRequestData = join(workspace.root, '.corral', 'pull-requests');
   mkdirSync(pullRequestData, { recursive: true, mode: 0o700 });
   let pullRequestWatch: PullRequestWatcher | null = null;
+  const sessionInbox = (sessions: WorkSession[]) => {
+    const listed = sessions.filter((session) => !session.archivedAt);
+    const advised = review.runsWithAdvice();
+    return [
+      ...review.inbox(listed, coordinator.listRuns(), (runId) => {
+        const projection = advised.has(runId) ? coordinator.findSnapshot(runId)?.projection : null;
+        return projection ? unreadAdvice(projection) : [];
+      }),
+      ...(pullRequestWatch?.inboxItems(listed) ?? []),
+    ];
+  };
+  const sessionTriage = new SessionTriage(
+    db,
+    clock,
+    (id) => {
+      const session = corrals.session(id);
+      return session !== null && sessionInbox([session]).length > 0;
+    },
+    async (id, target) => {
+      if (target.reason === 'pr_merged') return files.verifyMergeEvidence(id, target);
+      const parent = corrals.session(id)?.parentSessionId;
+      return parent ? files.verifyMergeEvidence(id, target, parent) : 'stale';
+    },
+  );
   const gh = options.gh ?? ghRunner({ cwd: pullRequestData });
   const prImages = new PullRequestImages({
     db,
@@ -1669,8 +1699,19 @@ async function createCorralServer(
       if (!file?.isFile()) throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
       return file.size;
     },
-    observe: (sessionId, context, prs, source) =>
-      pullRequestWatch?.observe(sessionId, context, prs, source),
+    observe: async (sessionId, context, prs, source) => {
+      sessionTriage.observeHead(sessionId, context.head, context.copyGeneration);
+      const merged = await pullRequestWatch?.observe(sessionId, context, prs, source);
+      if (merged)
+        sessionTriage.observe(
+          sessionId,
+          'pr_merged',
+          merged.source,
+          merged.at,
+          context.copyGeneration,
+        );
+      await sessionTriage.refresh(sessionId);
+    },
     now: () => clock.nowIso(),
     wakeLog: (sessionId, number) => pullRequestWatch?.wakeLog(sessionId, number) ?? [],
     left: (sessionId, branch) => pullRequestWatch?.leave(sessionId, branch),
@@ -2783,6 +2824,23 @@ async function createCorralServer(
     head: z.string().max(64),
   });
   registerGitAdvancedRoutes(app, files, gitFail);
+  const observeParentMerge = async (id: string, parentId: string) => {
+    const { merged, childHead, ...view } = await files.parentMerge(id, parentId);
+    if (childHead) sessionTriage.observeHead(id, childHead.head, childHead.generation);
+    if (merged) {
+      sessionTriage.observe(
+        id,
+        'parent_merged',
+        `${parentId}:${merged.head}`,
+        clock.nowIso(),
+        merged.generation,
+      );
+      await sessionTriage.refresh(id);
+    } else if (view.commits !== null && view.commits > 0) {
+      sessionTriage.clearParentMerge(id, parentId);
+    }
+    return view;
+  };
   // DW-05: the browser chooses a registered scope, never an absolute filesystem root.
   for (const [kind, base] of [
     ['project', '/api/v1/projects/:id/workspace'],
@@ -2792,7 +2850,20 @@ async function createCorralServer(
       if (!z.strictObject({}).safeParse(request.query).success)
         return fail(reply, 'SCHEMA_INVALID', 'Git status takes no query parameters');
       try {
-        return await files.gitStatus({ kind, id: request.params.id });
+        const { id } = request.params;
+        const status = await files.gitStatus({ kind, id });
+        if (status.target.kind === 'session') {
+          sessionTriage.observeHead(id, status.head.oid, status.target.copyGeneration);
+          const relations = db
+            .prepare(`
+            SELECT id, parent_session_id FROM work_sessions
+            WHERE parent_session_id=? OR (id=? AND parent_session_id IS NOT NULL)
+          `)
+            .all(id, id) as { id: string; parent_session_id: string }[];
+          for (const child of relations)
+            await observeParentMerge(child.id, child.parent_session_id).catch(() => {});
+        }
+        return status;
       } catch (error) {
         return gitFail(reply, error);
       }
@@ -3618,20 +3689,9 @@ async function createCorralServer(
     },
   );
   app.get('/api/v1/terminals/attention', async () => review.terminalAttention());
-  app.get<ProjectParams>('/api/v1/projects/:projectId/inbox', async (request) => {
-    const sessions = await corrals.listSessions(request.params.projectId);
-    // Approvals and questions come from each run's status; advice needs the projection, so only
-    // runs that recorded advice are read.
-    const advised = review.runsWithAdvice();
-    const listed = sessions.filter((x) => !x.archivedAt);
-    return [
-      ...review.inbox(listed, coordinator.listRuns(), (runId) => {
-        const projection = advised.has(runId) ? coordinator.findSnapshot(runId)?.projection : null;
-        return projection ? unreadAdvice(projection) : [];
-      }),
-      ...(pullRequestWatch?.inboxItems(listed) ?? []),
-    ];
-  });
+  app.get<ProjectParams>('/api/v1/projects/:projectId/inbox', async (request) =>
+    sessionInbox(await corrals.listSessions(request.params.projectId)),
+  );
   // The person opened an execution row (features/inbox.md, `advice`).
   app.post<{ Params: { runId: string; executionId: string } }>(
     '/api/v1/runs/:runId/executions/:executionId/opened',
@@ -3648,6 +3708,26 @@ async function createCorralServer(
     async (request, reply) =>
       review.sessionEvidence(request.params.projectId) ??
       fail(reply, 'TARGET_NOT_FOUND', 'no such project'),
+  );
+  app.get<ProjectParams>('/api/v1/projects/:projectId/session-triage', async (request, reply) => {
+    const { projectId } = request.params;
+    if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+    return reply
+      .header('cache-control', 'private, no-store')
+      .send(await sessionTriage.list(projectId));
+  });
+  app.get('/api/v1/sessions/triage', async (_request, reply) =>
+    reply.header('cache-control', 'private, no-store').send(await sessionTriage.list()),
+  );
+  app.get<ProjectParams>(
+    '/api/v1/projects/:projectId/worktree-candidates',
+    async (request, reply) => {
+      const { projectId } = request.params;
+      if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+      return reply
+        .header('cache-control', 'private, no-store')
+        .send(await files.worktreeCandidates(projectId));
+    },
   );
 
   // ── Work sessions ───────────────────────────────────────────────────
@@ -3666,6 +3746,7 @@ async function createCorralServer(
   app.get<{ Querystring: { projectId?: string } }>('/api/v1/sessions', async (request, reply) => {
     const projectId = request.query.projectId;
     if (!projectId) return fail(reply, 'SCHEMA_INVALID', 'projectId is required');
+    await sessionTriage.refreshList(projectId);
     return corrals.listSessions(projectId);
   });
   app.post('/api/v1/sessions', async (request, reply) => {
@@ -3676,6 +3757,7 @@ async function createCorralServer(
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId',
     async (request, reply) => {
+      await sessionTriage.refresh(request.params.sessionId);
       const session = await corrals.getSession(request.params.sessionId);
       return session ?? fail(reply, 'TARGET_NOT_FOUND', 'no such session');
     },
@@ -3691,6 +3773,18 @@ async function createCorralServer(
       return sessionReply(reply, saved, false);
     },
   );
+  app.patch<SessionParams>('/api/v1/sessions/:sessionId/triage', async (request, reply) => {
+    const body = parse(
+      z.strictObject({ settled: z.boolean(), expectedRevision: z.int().positive() }),
+      request,
+      reply,
+    );
+    if (!body) return reply;
+    const result = sessionTriage.set(request.params.sessionId, body.settled, body.expectedRevision);
+    return result.ok
+      ? result.triage
+      : fail(reply, result.error, 'Reload the conversation and retry.');
+  });
   app.post<SessionParams>('/api/v1/sessions/:sessionId/sub-sessions', async (request, reply) => {
     const body = parse(SubSessionRequest, request, reply);
     if (!body) return reply;
@@ -3860,7 +3954,7 @@ async function createCorralServer(
     if (!session.parentSessionId)
       return fail(reply, 'TARGET_NOT_FOUND', 'this session has no parent');
     try {
-      return await files.parentMerge(session.sessionId, session.parentSessionId);
+      return await observeParentMerge(session.sessionId, session.parentSessionId);
     } catch (error) {
       return workspaceFail(reply, error);
     }
@@ -4188,6 +4282,7 @@ async function createCorralServer(
   app.post('/api/v1/sessions/search', async (request, reply) => {
     const body = parse(SessionSearchRequest, request, reply);
     if (!body) return reply;
+    await sessionTriage.refreshList(body.projectId);
     return reply.header('cache-control', 'private, no-store').send(sessionSearch.search(body));
   });
   app.post('/api/v1/sessions/search/rebuild', async (_request, reply) => {

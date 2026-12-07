@@ -29,8 +29,11 @@ export function startItemsOver(
   );
 }
 
+export const requestTextLimit = (intent: SessionIntent) =>
+  intent === 'steer' ? STEER_TEXT_MAX : REQUEST_TEXT_MAX;
+
 export function requestTextCount(intent: SessionIntent, text: string) {
-  const max = intent === 'steer' ? STEER_TEXT_MAX : REQUEST_TEXT_MAX;
+  const max = requestTextLimit(intent);
   if (text.length < max * 0.9) return null;
   return { length: text.length, max, over: Math.max(0, text.length - max) };
 }

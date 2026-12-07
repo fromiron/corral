@@ -31,6 +31,7 @@ import {
   type PullRequestImages,
   prepareImages,
 } from './images.ts';
+import type { PullRequestWatchContext, WatchedPr } from './watch.ts';
 
 function checkBody(body: string) {
   if (Buffer.byteLength(body, 'utf8') > 65_536)
@@ -47,7 +48,7 @@ export interface PullRequestDraftInput {
 }
 
 export interface PullRequestDeps {
-  copyOf(sessionId: string): { worktree: string; root: string } | null;
+  copyOf(sessionId: string): { worktree: string; root: string; copyGeneration: number } | null;
   gh: GhRunner;
   draft(
     input: PullRequestDraftInput,
@@ -61,10 +62,10 @@ export interface PullRequestDeps {
   evidence?(sessionId: string): Promise<PullRequestEvidence> | PullRequestEvidence;
   observe?(
     sessionId: string,
-    context: { branch: string; base: string },
+    context: PullRequestWatchContext,
     prs: RawPr[],
     source: 'screen' | 'server',
-  ): Promise<void> | void;
+  ): Promise<unknown> | unknown;
   now(): string;
   wakeLog?(sessionId: string, number: number): PullRequestWakeEvent[];
   parentOf?(sessionId: string): Promise<{
@@ -84,29 +85,15 @@ export type OpenResult =
   | { ok: true; pr: PullRequestSummary }
   | { ok: false; code: ErrorCode; message: string; reason?: string };
 
-export interface RawPr {
-  number: number;
-  url: string;
-  state: string;
+export interface RawPr extends WatchedPr {
   isDraft: boolean;
   title: string;
-  headRefOid: string;
   baseRefName: string;
   updatedAt: string;
-  statusCheckRollup?: {
-    __typename?: string;
-    status?: string;
-    conclusion?: string;
-    state?: string;
-  }[];
-  reviewDecision?: string;
-  mergeable?: string;
-  comments?: unknown[];
-  reviews?: unknown[];
 }
 
 const FIELDS =
-  'number,url,state,isDraft,title,headRefOid,baseRefName,updatedAt,statusCheckRollup,reviewDecision,mergeable,comments,reviews';
+  'number,url,state,isDraft,title,headRefOid,baseRefName,updatedAt,mergedAt,statusCheckRollup,reviewDecision,mergeable,comments,reviews';
 const FAILED = new Set([
   'FAILURE',
   'TIMED_OUT',
@@ -168,19 +155,15 @@ const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const branchAt = (worktree: string) =>
   gitText(worktree, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '');
 
-interface Local {
+interface Local extends PullRequestWatchContext {
   worktree: string;
   root: string;
-  repo: string;
-  branch: string;
-  head: string;
-  base: string;
   baseRef: string | null;
 }
 
 export class PullRequestService {
   private readonly deps: PullRequestDeps;
-  private readonly remote = new Map<string, { branch: string; prs: RawPr[]; observedAt: string }>();
+  private readonly remote = new Map<string, { local: Local; prs: RawPr[]; observedAt: string }>();
   private readonly defaults = new Map<string, string>();
   private readonly opened = new Map<string, OpenResult>();
 
@@ -193,29 +176,45 @@ export class PullRequestService {
     readRemote: boolean,
     source: PullRequestRead = 'screen',
   ): Promise<PullRequestView> {
-    const local = await this.local(sessionId);
+    const before = await this.local(sessionId);
     const on =
-      'branch' in local
-        ? local.branch
-        : 'kind' in local && local.kind === 'hidden' && local.reason === 'detached'
+      'branch' in before
+        ? before.branch
+        : 'kind' in before && before.kind === 'hidden' && before.reason === 'detached'
           ? null
           : undefined;
     if (source !== 'passive' && on !== undefined) await this.deps.left?.(sessionId, on);
-    if ('kind' in local) return local;
-    const branch = local.branch;
-    const ahead = local.baseRef ? await count(local.worktree, `${local.baseRef}..HEAD`) : 1;
+    if ('kind' in before) return before;
+    let local = before;
+    const ahead = () =>
+      local.baseRef ? count(local.worktree, `${local.baseRef}..${local.head}`) : 1;
     let kept = readRemote ? undefined : this.remote.get(sessionId);
-    if (kept?.branch !== branch) {
+    if (
+      !(
+        kept?.local.branch === local.branch &&
+        kept.local.repo === local.repo &&
+        kept.local.copyGeneration === local.copyGeneration
+      )
+    ) {
       const listed = await this.list(local, 'all');
       if (!Array.isArray(listed))
-        return ahead > 0
-          ? { ...listed, branch }
-          : { kind: 'hidden', reason: 'nothing_to_open', branch };
-      kept = { branch, prs: listed, observedAt: this.deps.now() };
+        return (await ahead()) > 0
+          ? { ...listed, branch: local.branch }
+          : { kind: 'hidden', reason: 'nothing_to_open', branch: local.branch };
+      const current = await this.local(sessionId);
+      if ('kind' in current) return current;
+      if (
+        current.branch !== local.branch ||
+        current.repo !== local.repo ||
+        current.copyGeneration !== local.copyGeneration
+      )
+        return { kind: 'read_failed', branch: current.branch };
+      local = current;
+      kept = { local, prs: listed, observedAt: this.deps.now() };
       this.remote.set(sessionId, kept);
-      if (source !== 'passive')
-        await this.deps.observe?.(sessionId, { branch, base: local.base }, listed, source);
+      if (source !== 'passive') await this.deps.observe?.(sessionId, local, listed, source);
     }
+    const branch = local.branch;
     const { prs, observedAt } = kept;
     const observed = (number: number | undefined) => ({
       head: local.head,
@@ -238,7 +237,7 @@ export class PullRequestService {
     }
     const latest = [...prs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     const previous = latest ? summarize(latest) : null;
-    const action = ahead > 0 ? await this.action(local) : null;
+    const action = (await ahead()) > 0 ? await this.action(local) : null;
     if (!action && !previous) return { kind: 'hidden', reason: 'nothing_to_open', branch };
     return {
       kind: 'none',
@@ -409,8 +408,10 @@ export class PullRequestService {
     const existing = await this.list(local, 'open');
     if (!Array.isArray(existing)) return refused(existing);
     const already = existing.find((pr) => pr.state === 'OPEN');
-    if (already && local.branch === request.head.branch)
+    if (already && local.branch === request.head.branch) {
+      await this.deps.observe?.(sessionId, local, [already], 'screen');
       return settle({ ok: true, pr: summarize(already) });
+    }
     if (local.branch !== request.head.branch || local.head !== request.head.commit)
       return {
         ok: false,
@@ -565,7 +566,10 @@ export class PullRequestService {
     }
     const after = await this.list(local, 'open');
     const made = Array.isArray(after) ? after.find((pr) => pr.state === 'OPEN') : undefined;
-    if (made) return settle({ ok: true, pr: summarize(made) });
+    if (made) {
+      await this.deps.observe?.(sessionId, local, [made], 'screen');
+      return settle({ ok: true, pr: summarize(made) });
+    }
     const url = created.stdout.trim().split('\n').at(-1) ?? '';
     const number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
     if (!number)
@@ -651,7 +655,7 @@ export class PullRequestService {
       : (await exists(copy.worktree, `refs/heads/${base}`))
         ? `refs/heads/${base}`
         : null;
-    return { worktree: copy.worktree, root: copy.root, repo, branch, head, base, baseRef };
+    return { ...copy, repo, branch, head, base, baseRef };
   }
 
   private async defaultBranch(root: string, repo: string): Promise<string | Failure> {

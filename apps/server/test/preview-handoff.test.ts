@@ -219,7 +219,11 @@ it.runIf(electron)(
       directory: root,
     });
     const api = Fastify();
-    registerPreviewRoutes(api, previews, broker);
+    registerPreviewRoutes(api, previews, {
+      tools: broker,
+      streams: new Set(),
+      sessionExists: () => true,
+    });
     let viewerId = '';
     output.on('line', (line) => {
       const message = JSON.parse(line) as { type?: string; id: string; fields: unknown[] };

@@ -77,6 +77,7 @@ export class PreviewService {
     sessionId: string,
     operationId: string,
   ) => Promise<string | undefined>;
+  private readonly operationCompletion?: (operationId: string) => Promise<unknown> | undefined;
   private readonly readSnapshot?: (
     sessionId: string,
     runId: string,
@@ -90,6 +91,21 @@ export class PreviewService {
     | ((runId: string, observation: PreviewControlObservation) => void)
     | undefined;
   private readonly now: (() => string) | undefined;
+  private readonly changeListeners = new Map<string, Set<() => void>>();
+
+  onChange(sessionId: string, listener: () => void) {
+    const listeners = this.changeListeners.get(sessionId) ?? new Set<() => void>();
+    listeners.add(listener);
+    this.changeListeners.set(sessionId, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size) this.changeListeners.delete(sessionId);
+    };
+  }
+
+  private changed(sessionId: string) {
+    for (const listener of this.changeListeners.get(sessionId) ?? []) listener();
+  }
 
   onStop(listener: (leaseId: string) => Promise<void>) {
     this.stopListeners.add(listener);
@@ -100,6 +116,7 @@ export class PreviewService {
     resolveRoot: (sessionId: string, runId?: string) => Promise<string>;
     attestConnection?: SessionConnectionAttestation;
     operationRun?: (sessionId: string, operationId: string) => Promise<string | undefined>;
+    operationCompletion?: (operationId: string) => Promise<unknown> | undefined;
     readSnapshot?: (sessionId: string, runId: string, path: string) => Promise<Buffer | null>;
     desktopBrowser?: DesktopPreviewBrowser;
     observeControl?: (runId: string, observation: PreviewControlObservation) => void;
@@ -108,6 +125,7 @@ export class PreviewService {
     this.resolveRoot = options.resolveRoot;
     this.attest = options.attestConnection;
     this.operationRun = options.operationRun;
+    this.operationCompletion = options.operationCompletion;
     this.readSnapshot = options.readSnapshot;
     this.desktopBrowser = options.desktopBrowser;
     this.observeControl = options.observeControl;
@@ -141,7 +159,7 @@ export class PreviewService {
     try {
       return 'operationId' in input
         ? await this.startService(sessionId, input, owner)
-        : await this.startFile(sessionId, input);
+        : await this.startFile(sessionId, input, owner);
     } finally {
       const remaining = (this.pendingStarts.get(sessionId) ?? 1) - 1;
       if (remaining) this.pendingStarts.set(sessionId, remaining);
@@ -152,6 +170,7 @@ export class PreviewService {
   private async startFile(
     sessionId: string,
     input: Extract<StartPreviewInput, { path: string }>,
+    owner?: PreviewRunOwner,
   ): Promise<WorkspacePreview> {
     const path = safeAssetPath(input.path);
     if (!ENTRY.has(extname(path).toLowerCase())) throw new Error('file has no supported preview');
@@ -164,6 +183,9 @@ export class PreviewService {
       }
       return readAsset(root, path);
     };
+    const pinned = Boolean(
+      input.runId && (await this.readSnapshot?.(sessionId, input.runId, path)),
+    );
     await read(path);
     const key = randomBytes(32).toString('base64url');
     const secret = randomBytes(32).toString('base64url');
@@ -173,6 +195,8 @@ export class PreviewService {
       leaseId: `preview_${randomUUID().replaceAll('-', '')}`,
       sessionId,
       ...(input.runId ? { runId: input.runId } : {}),
+      owner: owner ? { kind: 'run', runId: owner.runId } : { kind: 'user' },
+      provenance: pinned ? 'run_snapshot' : 'live_worktree',
       kind: 'static',
       url: '',
       origin: '',
@@ -281,6 +305,7 @@ export class PreviewService {
       await this.stop(sessionId, view.leaseId);
       throw error;
     }
+    this.changed(sessionId);
     return { ...view };
   }
 
@@ -360,6 +385,8 @@ export class PreviewService {
       leaseId: `preview_${randomUUID().replaceAll('-', '')}`,
       sessionId,
       runId,
+      owner: runId ? { kind: 'run', runId } : { kind: 'user' },
+      provenance: 'live_worktree',
       operationId: input.operationId,
       kind: 'service',
       url: '',
@@ -472,6 +499,12 @@ export class PreviewService {
       await this.stop(sessionId, view.leaseId);
       throw error;
     }
+    const completion = this.operationCompletion?.(input.operationId);
+    if (completion) {
+      const end = () => this.stop(sessionId, view.leaseId).catch(() => {});
+      void completion.then(end, end);
+    }
+    this.changed(sessionId);
     return { ...view };
   }
 
@@ -534,6 +567,7 @@ export class PreviewService {
     if (lease.view.state === 'stopped') return;
     lease.view.state = 'stopped';
     lease.control?.close();
+    if (!lease.pending) this.changed(sessionId);
     const cleanup = Promise.allSettled([
       ...[...this.stopListeners].map((listener) => listener(leaseId)),
       ...(lease.control && this.desktopBrowser ? [this.desktopBrowser.close(leaseId)] : []),

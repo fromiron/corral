@@ -57,6 +57,7 @@ export function TerminalScreen({
   revealSource,
 }: TerminalScreenProps) {
   const t = useTranslations('Terminals');
+  const recovery = useTranslations('RuntimeRecovery');
   const hintId = useId();
   const [actionError, setActionError] = useState(false);
   const [capturing, setCapturing] = useState(false);
@@ -227,6 +228,7 @@ export function TerminalScreen({
                 role="alert"
                 className="space-y-1 text-danger"
               >
+                {current.state === 'uncertain' ? <p>{recovery('manualVerification')}</p> : null}
                 <p>{t(`diagnosticReason.${current.diagnostic.code}`)}</p>
                 <p>
                   {t(
@@ -240,7 +242,7 @@ export function TerminalScreen({
               </div>
             ) : current.state === 'uncertain' ? (
               <p role="alert" className="text-danger">
-                {t('uncertain')}
+                {recovery('manualVerification')} · {t('uncertain')}
               </p>
             ) : null}
             {entry.rateLimited ? (

@@ -163,8 +163,7 @@ export function RunStatusCards({
                 <code>{record.contextHash.slice(0, 12)}</code>
               </p>
             ) : null}
-            {['interrupted', 'failed', 'cancelled'].includes(projection.status) &&
-            projection.mode === 'live' ? (
+            {['failed', 'cancelled'].includes(projection.status) && projection.mode === 'live' ? (
               <RuntimeRecovery
                 key={`${projection.runId}:${projection.lastSeq}`}
                 runId={projection.runId}

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { WorkspacePreview } from '@corral/client';
 import { collaborationCorral } from '@corral/testkit';
 import { act, type ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -1924,6 +1925,112 @@ async function typeDraft(text: string) {
   await settle();
 }
 const draft = () => (composer()?.querySelector('textarea') as HTMLTextAreaElement | null)?.value;
+
+it('attaches a paste beyond the remaining budget and preserves the draft on refusal', async () => {
+  const world = await createShellWorld();
+  await open(world, `/sessions/${world.sessionId}`);
+  const input = composer()?.querySelector('textarea') as HTMLTextAreaElement;
+  const paste = async (text: string) => {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', {
+      value: { getData: (type: string) => (type === 'text/plain' ? text : '') },
+    });
+    await act(async () => input.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  await typeDraft('Keep this draft.');
+  expect(await paste('x'.repeat(21_000))).toBe(true);
+  expect(draft()).toBe('Keep this draft.');
+  expect(composer()?.textContent).toContain('pasted-text.txt');
+  expect(world.commands).toHaveLength(0);
+
+  expect(await paste('한'.repeat(22_000))).toBe(true);
+  expect(draft()).toBe('Keep this draft.');
+  expect(composer()?.textContent).toContain('64 KiB');
+  expect(composer()?.textContent?.match(/pasted-text\.txt/g)).toHaveLength(1);
+});
+
+it('opens the redacted diagnostic summary as an editable new conversation draft', async () => {
+  const world = await createShellWorld();
+  const mounted = await open(world, `/sessions/${world.sessionId}?settings=diagnostics`);
+  const start = () => buttons('Start investigation draft')[0];
+  await until(() => Boolean(start()));
+  await press(start());
+  await until(() => Boolean(draft()?.startsWith('Corral diagnostics')));
+  expect(mounted.router.state.location.pathname).not.toBe(`/sessions/${world.sessionId}`);
+  expect(draft()).toContain('Browser demo'.toLowerCase());
+  expect(draft()).not.toMatch(/demo:\/\/|\/home\/|token|secret/i);
+  await typeDraft('Review these diagnostics before sending.');
+  expect(draft()).toBe('Review these diagnostics before sending.');
+  expect(world.commands).toHaveLength(0);
+});
+
+it('shares preview lifecycle reads between the panel and Overview and distinguishes read failure', async () => {
+  const world = await createShellWorld({ server: true });
+  const workspaces = world.services.workspaces;
+  if (!workspaces) throw new Error('workspaces client missing');
+  let items: WorkspacePreview[] = [];
+  let readFailed = false;
+  let changed = () => {};
+  const read = vi.fn(async () => {
+    if (readFailed) throw new Error('preview list unavailable');
+    return items;
+  });
+  workspaces.previews = read;
+  workspaces.watchPreviews = (_session, handlers) => {
+    let active = true;
+    changed = handlers.changed;
+    queueMicrotask(() => {
+      if (active) handlers.changed();
+    });
+    return () => {
+      active = false;
+      changed = () => {};
+    };
+  };
+  await open(world, `/sessions/${world.sessionId}`);
+  await settle();
+  expect(read).toHaveBeenCalledTimes(1);
+
+  items = [
+    {
+      leaseId: 'local_preview',
+      sessionId: world.sessionId,
+      kind: 'service',
+      owner: { kind: 'user' },
+      provenance: 'live_worktree',
+      state: 'ready',
+      path: '/fixture.html?token=private-query#private-fragment',
+      url: 'http://127.0.0.2:4100/fixture.html',
+      origin: 'http://127.0.0.2:4100',
+      createdAt: '2026-11-10T00:00:00.000Z',
+    },
+  ];
+  await act(async () => changed());
+  await press(toggleButton());
+  expect(side()?.textContent).toContain('fixture.html');
+  expect(side()?.textContent).toContain(messages.Preview.ownerUser);
+  expect(side()?.textContent).toContain(messages.Preview.liveWorktree);
+  expect(side()?.querySelector('[title="/fixture.html"]')).not.toBeNull();
+  expect(side()?.innerHTML).not.toMatch(/private-query|private-fragment/);
+  await press(document.querySelector<HTMLElement>('[data-testid="session-summary-trigger"]'));
+  const overview = () => document.querySelector('[data-testid="session-summary-popup"]');
+  expect(overview()?.textContent).toContain('fixture.html');
+  expect(overview()?.querySelector('[title="/fixture.html"]')).not.toBeNull();
+  expect(overview()?.innerHTML).not.toMatch(/private-query|private-fragment/);
+  expect(read).toHaveBeenCalledTimes(2);
+
+  readFailed = true;
+  await act(async () => changed());
+  expect(overview()?.textContent).toContain(messages.Preview.readFailed);
+  expect(overview()?.textContent).not.toContain('fixture.html');
+  readFailed = false;
+  items = [];
+  await act(async () => changed());
+  expect(side()?.textContent).not.toContain('fixture.html');
+  expect(side()?.textContent).not.toContain(messages.Preview.readFailed);
+  expect(read).toHaveBeenCalledTimes(4);
+});
 
 it('대화 입력란에 쓰던 글이 있고 실행 #1 탭이 옆에 있다 → 넓히기, 옆으로, 패널 닫기 → 쓰던 글은 그대로다', async () => {
   const { world } = await quietRun();
