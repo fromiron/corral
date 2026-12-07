@@ -25,6 +25,7 @@ import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { useBinding } from '../FilesViews.tsx';
 import { WorkbenchLayout } from '../Workbench.tsx';
 import { CommentsPanel } from './CommentsPanel.tsx';
+import { type ComparisonJump, ComparisonSearch } from './ComparisonSearch.tsx';
 import { DecisionPanel } from './DecisionPanel.tsx';
 import { changeMark, FileDiff, FileList, foldedFile, ProvenanceMark } from './FileDiff.tsx';
 import { LspProposals } from './LspProposals.tsx';
@@ -222,6 +223,7 @@ export function ReviewContent({
   const first = groups?.[0]?.files[0] ?? listed.find((f) => !foldedFile(f)) ?? listed[0];
   const selected = search.file ?? first?.path ?? null;
   const choose = (file: string) => onSearch({ file });
+  const [jump, setJump] = useState<ComparisonJump | null>(null);
   const setScope = (value: string) => {
     const [kind, runId] = value.split(':');
     onSearch({
@@ -414,6 +416,18 @@ export function ReviewContent({
                 '@min-[880px]/review:border-r @min-[880px]/review:border-b-0',
               )}
             >
+              {mode === 'server' && workspaces && changes?.from && changes.to ? (
+                <ComparisonSearch
+                  sessionId={session.sessionId}
+                  from={changes.from}
+                  to={changes.to}
+                  active={jump}
+                  onJump={(next) => {
+                    choose(next.path);
+                    setJump(next);
+                  }}
+                />
+              ) : null}
               <FileList
                 changes={changes}
                 groups={groups}
@@ -451,6 +465,11 @@ export function ReviewContent({
                       changes.to as string,
                       selected,
                     )
+                  }
+                  jump={
+                    jump?.path === selected && jump.from === changes.from && jump.to === changes.to
+                      ? jump
+                      : undefined
                   }
                   mark={changeMark(reviewed, shownFile)}
                   pathMark={headMark}

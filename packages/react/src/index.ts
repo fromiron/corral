@@ -1,3 +1,4 @@
+export { BROWSER_IMAGE_TYPES, normalizeBrowserImage } from './answer-files.ts';
 export { type DiffLine, diffLines } from './artifacts/diff.ts';
 export { CriteriaBoard } from './components/CriteriaBoard.tsx';
 export { type ReadSkillBody, RequestCarried } from './components/RequestInputs.tsx';
@@ -104,7 +105,12 @@ export {
   projectionPresence,
   statusPresence,
 } from './run/projectionPresence.ts';
-export { createRunRecovery, type RecoveryStorage, type RunRecovery } from './run/recovery.ts';
+export {
+  createRunCommandRecovery,
+  createRunRecovery,
+  type RecoveryStorage,
+  type RunRecovery,
+} from './run/recovery.ts';
 export { type RequestInputs, requestInputs, requestUsage } from './run/request-inputs.ts';
 export {
   type ResultGroup,

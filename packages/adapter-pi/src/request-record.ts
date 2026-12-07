@@ -4,6 +4,7 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { getCurrentSystemMessage, getCurrentSystemPrompt } from '@earendil-works/pi-ai';
 import { type InspectOptions, inspectContext } from './context-usage.ts';
 import { measureContext } from './ported/dsh/context.ts';
+import type { AnswerAttachmentContent } from './tool-result-content.ts';
 import type { PromptSection } from './worker-tools.ts';
 
 const hash = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
@@ -117,28 +118,22 @@ export function withRequiredImages<T extends { messages: AgentMessage[] }>(
   };
 }
 
-/** Require image fields, not a matching base64 string hidden in ordinary text. */
-export function assertImagePayload(
-  payload: unknown,
-  images: readonly { data: string; mime: string }[] = [],
-): void {
-  const objects: Record<string, unknown>[] = [];
-  const visit = (value: unknown, depth = 0) => {
-    if (!value || typeof value !== 'object' || depth > 40) return;
-    if (!Array.isArray(value)) objects.push(value as Record<string, unknown>);
-    for (const child of Object.values(value))
-      if (typeof child === 'object') visit(child, depth + 1);
-  };
-  if (images.length) visit(payload);
+function assertImageBlocks(
+  blocks: readonly unknown[],
+  images: readonly { data: string; mime: string }[],
+) {
   for (const image of images) {
     const url = `data:${image.mime};base64,${image.data}`;
     if (
-      !objects.some((value) => {
-        if (value.type === 'image_url' || value.type === 'input_image')
-          return (
-            value.image_url === url || (value.image_url as { url?: unknown } | null)?.url === url
-          );
+      !blocks.some((block) => {
+        if (!block || typeof block !== 'object') return false;
+        const value = block as Record<string, unknown>;
+        if (value.type === 'image_url' || value.type === 'input_image') {
+          const imageUrl = value.image_url ?? value.imageUrl;
+          return imageUrl === url || (imageUrl as { url?: unknown } | null)?.url === url;
+        }
         if (value.type === 'image') {
+          if (value.data === image.data && value.mimeType === image.mime) return true;
           const source = value.source as {
             type?: string;
             data?: string;
@@ -155,11 +150,139 @@ export function assertImagePayload(
           mimeType?: string;
           mime_type?: string;
         } | null;
-        return inline?.data === image.data && (inline.mimeType ?? inline.mime_type) === image.mime;
+        if (inline?.data === image.data && (inline.mimeType ?? inline.mime_type) === image.mime)
+          return true;
+        const bedrock = value.image as {
+          format?: string;
+          source?: { bytes?: unknown };
+        } | null;
+        const bytes = bedrock?.source?.bytes;
+        return (
+          `image/${bedrock?.format}` === image.mime &&
+          bytes instanceof Uint8Array &&
+          Buffer.from(bytes).toString('base64') === image.data
+        );
       })
     )
       throw new Error('required image missing from provider image fields');
   }
+}
+
+/** Require image fields, not a matching base64 string hidden in ordinary text. */
+export function assertImagePayload(
+  payload: unknown,
+  images: readonly { data: string; mime: string }[] = [],
+): void {
+  const objects: Record<string, unknown>[] = [];
+  const visit = (value: unknown, depth = 0) => {
+    if (!value || typeof value !== 'object' || value instanceof Uint8Array || depth > 40) return;
+    if (!Array.isArray(value)) objects.push(value as Record<string, unknown>);
+    for (const child of Object.values(value))
+      if (typeof child === 'object') visit(child, depth + 1);
+  };
+  if (images.length) visit(payload);
+  assertImageBlocks(objects, images);
+}
+
+export function withRequiredAnswerAttachments<T extends { messages: AgentMessage[] }>(
+  context: T,
+  required: readonly AnswerAttachmentContent[],
+): T {
+  const missing = required.filter(
+    (source) =>
+      !context.messages.some((message) => {
+        if (message.role !== 'toolResult' && message.role !== 'user') return false;
+        if (typeof message.content === 'string')
+          return source.type === 'text' && message.content.includes(source.text);
+        return message.content.some((part) =>
+          source.type === 'text'
+            ? part.type === 'text' && part.text.includes(source.text)
+            : part.type === 'image' &&
+              part.data === source.data &&
+              part.mimeType === source.mimeType,
+        );
+      }),
+  );
+  if (!missing.length) return context;
+  return {
+    ...context,
+    messages: [
+      ...context.messages,
+      { role: 'user', timestamp: 0, content: structuredClone(missing) },
+    ],
+  };
+}
+
+function providerContent(payload: unknown, api: string): unknown[] {
+  const body = payload as {
+    messages?: unknown;
+    input?: unknown;
+    contents?: unknown;
+    request?: { contents?: unknown };
+    context?: { messages?: unknown };
+  } | null;
+  const contentOf = (part: unknown): unknown[] => {
+    if (Array.isArray(part)) return part.flatMap(contentOf);
+    if (!part || typeof part !== 'object') return [part];
+    const block = part as {
+      type?: string;
+      content?: unknown;
+      toolResult?: { content?: unknown };
+      functionResponse?: { response?: { output?: unknown }; parts?: unknown };
+    };
+    if (block.type === 'tool_result') return contentOf(block.content);
+    if (block.toolResult) return contentOf(block.toolResult.content);
+    if (block.functionResponse)
+      return [
+        ...contentOf(block.functionResponse.response?.output),
+        ...contentOf(block.functionResponse.parts),
+      ];
+    return [part];
+  };
+  const transcripts =
+    api === 'pi-messages'
+      ? [body?.context?.messages]
+      : [body?.messages, body?.input, body?.contents, body?.request?.contents];
+  return transcripts.flatMap((items) => {
+    if (!Array.isArray(items)) return [];
+    return items.flatMap((item) => {
+      if (
+        item?.role === 'user' ||
+        item?.role === 'tool' ||
+        (api === 'pi-messages' && item?.role === 'toolResult')
+      )
+        return contentOf(item.content ?? item.parts);
+      if (item?.type === 'function_call_output' || item?.type === 'custom_tool_call_output')
+        return contentOf(item.output);
+      return [];
+    });
+  });
+}
+
+export function assertAnswerAttachmentPayload(
+  payload: unknown,
+  required: readonly AnswerAttachmentContent[],
+  api: string,
+): void {
+  if (!required.length) return;
+  const blocks = providerContent(payload, api);
+  const texts = blocks.flatMap((block) => {
+    if (typeof block === 'string') return [block];
+    const part = block as { type?: string; text?: unknown } | null;
+    return (!part?.type || part.type === 'text' || part.type === 'input_text') &&
+      typeof part?.text === 'string'
+      ? [part.text]
+      : [];
+  });
+  for (const source of required)
+    if (source.type === 'text' && !texts.some((text) => text.includes(source.text)))
+      throw new Error('required question file missing from provider message content');
+  assertImageBlocks(
+    blocks,
+    required.flatMap((source) =>
+      source.type === 'image' ? [{ data: source.data, mime: source.mimeType }] : [],
+    ),
+  );
 }
 
 /** Replace the protected state section without retaining a stale copy in a new system turn. */

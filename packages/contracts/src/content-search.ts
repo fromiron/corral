@@ -32,3 +32,32 @@ export interface ContentSearchResult {
   skippedFiles: number;
   truncated: boolean;
 }
+
+const Tree = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+export const ComparisonSearch = z.strictObject({
+  from: Tree,
+  to: Tree,
+  query: ContentSearch.shape.query,
+  caseSensitive: z.boolean().default(false),
+});
+export type ComparisonSearch = z.infer<typeof ComparisonSearch>;
+export interface ComparisonSearchMatch {
+  path: string;
+  side: 'base' | 'head';
+  line: number;
+  column: number;
+  length: number;
+  preview: string;
+  highlight: { start: number; length: number } | null;
+}
+export interface ComparisonSearchResult {
+  from: string;
+  to: string;
+  query: string;
+  caseSensitive: boolean;
+  matches: ComparisonSearchMatch[];
+  searchedFiles: number;
+  totalFiles: number;
+  skippedFiles: number;
+  truncated: boolean;
+}

@@ -1,5 +1,5 @@
-import type { Receipt, RunCommand } from '@corral/contracts';
-import { emptyProjection } from '@corral/core';
+import { QuestionTextAttachment, type Receipt, type RunCommand } from '@corral/contracts';
+import { createTextAttachment, emptyProjection } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { createRunRecovery } from '../src/run/recovery.ts';
@@ -55,6 +55,65 @@ it('reopening recovers the authoritative receipt without resending a lost comman
   expect(restored.getState().unconfirmedCommands).toEqual({});
   expect(sendCommand).toHaveBeenCalledTimes(1);
   restored.getState().dispose();
+});
+
+it('reads a lost attachment answer receipt after reload using only a journal digest', async () => {
+  const disk = storage();
+  let committed: Receipt | null = null;
+  const sendCommand = vi.fn(async (command: RunCommand) => {
+    committed = receipt(command);
+    throw new Error('lost answer response');
+  });
+  const transport = {
+    sendCommand,
+    getReceipt: vi.fn(async () => committed),
+    getRunDefinition: async () => linearCorral(['writer']),
+    subscribe: () => () => {},
+  };
+  const first = createRunSession(
+    transport as never,
+    () => 'cmd_answer',
+    createRunRecovery(disk, 'host_one'),
+  );
+  first.setState({ runId: 'run_one' });
+  await expect(
+    first.getState().sendCommand({
+      type: 'answer_user',
+      expectedControlRevision: 2,
+      payload: {
+        requestId: 'question_one',
+        executionId: 'exec_one',
+        attemptNo: 1,
+        schemaHash: 'a'.repeat(64),
+        answers: [
+          {
+            questionId: 'source',
+            attachments: [
+              QuestionTextAttachment.parse(
+                createTextAttachment('notes.txt', 'text/plain', 'Private source text'),
+              ),
+            ],
+          },
+        ],
+      },
+    }),
+  ).rejects.toThrow('lost answer response');
+  expect(
+    JSON.parse(disk.getItem('corral:run-recovery:v1:host_one:run_one:commands') ?? '[]'),
+  ).toEqual([
+    { runId: 'run_one', commandId: 'cmd_answer', digest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+  ]);
+  first.getState().dispose();
+  const reopened = createRunSession(
+    transport as never,
+    undefined,
+    createRunRecovery(disk, 'host_one'),
+  );
+  await reopened.getState().open('run_one');
+  expect(reopened.getState().receipts.cmd_answer).toEqual(committed);
+  expect(reopened.getState().unconfirmedCommands).toEqual({});
+  expect(sendCommand).toHaveBeenCalledTimes(1);
+  reopened.getState().dispose();
 });
 
 it('an unreceived command waits for explicit retry with the same ID and excludes other hosts', async () => {

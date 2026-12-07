@@ -2286,6 +2286,71 @@ it('keeps the text and takes the focus to Connect a model when a send has no con
   expect(document.activeElement?.textContent).toBe(messages.Composer.models.connect);
 });
 
+it('retains the comparison draft and exposes both Runs while an entry still needs a retry', async () => {
+  fixture.profiles = ['model-a', 'model-b'].map((profileId) => ({
+    profileId,
+    label: profileId,
+    available: true,
+    reasoningCapabilities: null,
+    provider: 'openai',
+  }));
+  const compareLaunch = vi
+    .fn()
+    .mockResolvedValueOnce({
+      sides: [
+        { sessionId: 'child_a', runId: 'run_a', modelProfile: 'model-a' },
+        {
+          sessionId: 'child_b',
+          runId: null,
+          modelProfile: 'model-b',
+          error: { code: 'MODEL_UNAVAILABLE', message: 'Model is offline' },
+        },
+      ],
+    })
+    .mockResolvedValueOnce({
+      sides: [
+        { sessionId: 'child_a', runId: 'run_a', modelProfile: 'model-a' },
+        {
+          sessionId: 'child_b',
+          runId: 'run_b',
+          modelProfile: 'model-b',
+          entryError: { code: 'STORAGE_UNAVAILABLE', message: 'Entry write failed' },
+        },
+      ],
+    })
+    .mockResolvedValueOnce({
+      sides: [
+        { sessionId: 'child_a', runId: 'run_a', modelProfile: 'model-a' },
+        { sessionId: 'child_b', runId: 'run_b', modelProfile: 'model-b' },
+      ],
+    });
+  const { container, type } = await mount({
+    active: null,
+    executions: {},
+    workspaces: { compareLaunch, worktree: async () => null },
+  });
+  await type('Compare this outgoing prompt');
+  const button = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (item) => item.textContent === label || item.ariaLabel === label,
+    );
+  const open = button('Compare two models');
+  expect(open).toBeDefined();
+  await act(async () => open?.click());
+  await act(async () => button('Start both runs')?.click());
+  expect(document.body.textContent).toContain('Model is offline');
+  expect(container.querySelector('textarea')?.value).toBe('Compare this outgoing prompt');
+  await act(async () => button('Start both runs')?.click());
+  expect(compareLaunch.mock.calls[1]).toEqual(compareLaunch.mock.calls[0]);
+  expect(
+    [...document.querySelectorAll('a')].find((link) => link.textContent === 'Open comparison'),
+  ).toBeDefined();
+  expect(document.body.textContent).toContain('The session entry could not be saved.');
+  await act(async () => button('Retry saving entries')?.click());
+  expect(compareLaunch.mock.calls[2]).toEqual(compareLaunch.mock.calls[0]);
+  expect(button('Retry saving entries')).toBeUndefined();
+});
+
 describe('where the run works', () => {
   const repo: FolderState = { access: 'direct', git: true, setup: null };
   const placeChip = (container: HTMLElement) =>

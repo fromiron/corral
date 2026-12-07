@@ -10,6 +10,34 @@ const EXPLAIN_PROMPT = [
   'If the result does not answer the question, say so plainly and say what is missing.',
 ].join(' ');
 
+const ASIDE_PROMPT = [
+  'You answer a side question about this work session.',
+  'The earlier turns of the conversation come before the question. Answer from them only;',
+  'you cannot run tools, read files or change anything. If the turns do not answer the',
+  'question, say so plainly and say what is missing.',
+].join(' ');
+
+export const ASIDE_DEFINITION_PREFIX = 'aside_';
+export const isAsideRun = (run: { aside?: boolean }) => run.aside === true;
+
+export function asideDefinition(input: {
+  sessionId: string;
+  question: string;
+  modelProfile: string;
+}): CorralDefinition {
+  const explain = explainDefinition({ ...input, id: 'explain' });
+  return {
+    ...explain,
+    id: `${ASIDE_DEFINITION_PREFIX}${input.sessionId.replace(/^session_/, '')}`,
+    name: 'Side question',
+    input: {
+      brief: input.question,
+      criteria: ['Answer from the earlier turns only, and say what they do not cover.'],
+    },
+    roles: explain.roles.map((role) => ({ ...role, prompt: ASIDE_PROMPT })),
+  };
+}
+
 export function explainDefinition(input: {
   id: string;
   question: string;

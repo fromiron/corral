@@ -237,7 +237,7 @@ test.describe('active work and credentials', () => {
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
       await dialog.getByRole('link', { name: 'Models', exact: true }).click();
-      // A key is typed on the provider's API key face of Add connection, over Settings.
+      // A key is typed on the provider's API key face of Add provider, over Settings.
       const face = await addConnection(page, 'OpenAI');
       await face.getByRole('button', { name: 'API key', exact: true }).click();
       const key = face.getByLabel('API key', { exact: true });

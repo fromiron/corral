@@ -18,8 +18,9 @@ import {
 } from '@corral/server';
 import { expect, it } from 'vitest';
 import { candidateHash, ROOT } from '../../tools/release/candidate.ts';
+import { MeetingProfileError, requireMeetingProfiles } from './fixtures/meeting-profiles.ts';
 
-// Manual opt-in only; reuses existing sign-ins, with 28 logical requests / 10 minutes.
+// Manual opt-in only; reuses existing sign-ins, with 28 provider dispatches / 10 minutes.
 // CORRAL_MEETING_CHAT_LIVE=1 pnpm test:live meeting-chat.live.test.ts
 const INTERACTIONS_ONLY = process.env.CORRAL_MEETING_CHAT_INTERACTIONS_ONLY === '1';
 const REQUEST_CAP = INTERACTIONS_ONLY ? 10 : 28;
@@ -41,6 +42,7 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
     const deadline = new AbortController();
     const events = new Map<string, RunEvent[]>();
     const stops: (() => void)[] = [];
+    const restoredHistory = new Map<string, string>();
     const conversations: Record<string, MeetingView> = {};
     const observations: Record<string, unknown> = { conversations };
     let server: CorralServer | undefined;
@@ -108,14 +110,20 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
       live.agents = (...args) => {
         const real = agents(...args);
         return {
-          start: (input, host) =>
-            real.start(input, {
-              ...host,
-              prepareModelRequest: (...request) => {
-                admit();
-                return host.prepareModelRequest(...request);
-              },
-            }),
+          start(input, host) {
+            if (input.resumeContext) {
+              const messages = input.resumeContext.context.context.messages;
+              const text = messages.flatMap(({ content }) =>
+                Array.isArray(content)
+                  ? content.filter((block) => block.type === 'text').map((block) => block.text)
+                  : typeof content === 'string'
+                    ? [content]
+                    : [],
+              );
+              restoredHistory.set(input.runId, text.join('\n'));
+            }
+            return real.start(input, host);
+          },
         };
       };
       server = await startCorralServer({
@@ -158,19 +166,22 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
       };
       setPhase('connected profiles');
       const available = await api<ModelProfileView[]>('GET', '/model-profiles');
+      const byId = requireMeetingProfiles(available, {
+        CORRAL_MEETING_CHAT_PROFILES: profileIds,
+        CORRAL_MEETING_SECRETARY: [secretaryProfile],
+      });
       observations.profiles = [...new Set([...profileIds, secretaryProfile])].map((profileId) => {
-        const profile = available.find((item) => item.profileId === profileId);
-        expect(profile?.available).toBe(true);
+        const profile = byId.get(profileId)!;
         return {
           profileId,
-          modelId: profile?.modelId,
-          provider: profile?.provider,
-          method: profile?.method,
+          modelId: profile.modelId,
+          provider: profile.provider,
+          method: profile.method,
         };
       });
       const participants: MeetingParticipant[] = profileIds.map((profileId, index) => ({
         participantId: `model_${index + 1}`,
-        name: available.find((item) => item.profileId === profileId)!.modelId,
+        name: byId.get(profileId)!.modelId,
         prompt: '',
         modelProfile: profileId,
       }));
@@ -200,35 +211,84 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
           text,
           ...(mentions ? { mentions } : {}),
         });
+      const checkReplies = (view: MeetingView, round: MeetingView['rounds'][number]) => {
+        const previous = view.rounds.slice(0, view.rounds.indexOf(round));
+        for (const answer of round.answers) {
+          expect(answer.status).toBe('answered');
+          expect(answer.text?.trim().length).toBeGreaterThan(0);
+          const snapshot = running.coordinator.getRunSnapshot(answer.runId!)!;
+          const brief = snapshot.definition.input.brief;
+          const restored = restoredHistory.get(answer.runId!);
+          const source = snapshot.meeting?.contextSource;
+          expect(restored !== undefined).toBe(Boolean(source));
+          const heading = source
+            ? 'Messages posted since your last reply:'
+            : 'Conversation so far:';
+          expect(brief).toContain(heading);
+          if (source) {
+            const priorRound = previous.find((item) =>
+              item.answers.some((a) => a.runId === source.runId),
+            );
+            const prior = priorRound?.answers.find((a) => a.runId === source.runId);
+            expect(prior?.participantId).toBe(answer.participantId);
+            expect(prior?.status).toBe('answered');
+            expect(restored).toContain(prior?.text);
+            if (priorRound?.message)
+              expect(brief).not.toContain(`[roundId=${priorRound.roundId}] — Person:`);
+          }
+          for (const participant of view.config.participants) {
+            if (participant.participantId === answer.participantId || !participant.prompt) continue;
+            expect(snapshot.definition.roles[0]!.prompt).not.toContain(participant.prompt);
+            expect(brief.split(heading)[0]).not.toContain(participant.prompt);
+          }
+          if (round.message) expect(brief).toContain(round.message);
+          const history = [restored, brief].join('\n');
+          if (round.replyTo) {
+            const { roundId, participantId } = round.replyTo;
+            const parent = previous
+              .find((item) => item.roundId === roundId)
+              ?.answers.find((a) => a.participantId === participantId);
+            expect(parent?.status).toBe('answered');
+            expect(history).toContain(parent?.text);
+          }
+          for (const earlier of previous) {
+            if (earlier.message) expect(history).toContain(earlier.message);
+            for (const published of earlier.answers) expect(history).toContain(published.text);
+          }
+          for (const sibling of round.answers) {
+            const label = `[participantId=${sibling.participantId}]:`;
+            if (round.replyTo && sibling.order! < answer.order!) {
+              expect(brief).toContain(`${label} ${sibling.text}`);
+            } else {
+              const name =
+                view.config.participants.find((p) => p.participantId === sibling.participantId)
+                  ?.name ?? 'Secretary';
+              expect(brief).not.toContain(`[roundId=${round.roundId}] ${name} ${label}`);
+            }
+          }
+        }
+      };
       const finished = async (path: string, index: number, expectedIds: string[]) => {
         while (true) {
           deadline.signal.throwIfAborted();
           const view = await read(path);
           const message = view.rounds.filter((item) => item.message !== null)[index];
-          expect(
-            view.rounds
-              .flatMap((item) => item.answers)
-              .filter((answer) => answer.status === 'running').length,
-          ).toBeLessThanOrEqual(1);
+          const active = view.rounds.filter((item) =>
+            item.answers.some((a) => a.status === 'running'),
+          );
+          expect(active.length).toBeLessThanOrEqual(1);
+          for (const round of active) {
+            const runningAnswers = round.answers.filter((a) => a.status === 'running');
+            expect(runningAnswers.length).toBeLessThanOrEqual(
+              round.replyTo ? 1 : round.participantIds.length,
+            );
+          }
           if (message && view.rounds.every((item) => !item.active)) {
-            const replies = view.rounds
-              .slice(view.rounds.indexOf(message))
-              .flatMap((item) => item.answers)
-              .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+            const rounds = view.rounds.slice(view.rounds.indexOf(message));
+            const replies = rounds.flatMap((item) => item.answers);
             for (const id of expectedIds)
               expect(replies.some((answer) => answer.participantId === id)).toBe(true);
-            for (const [index, answer] of replies.entries()) {
-              const input = running.coordinator.getRunSnapshot(answer.runId!)!.definition.input
-                .brief;
-              for (const earlier of replies.slice(0, index)) expect(input).toContain(earlier.text);
-              for (const other of view.config.participants.filter(
-                (participant) =>
-                  participant.participantId !== answer.participantId && participant.prompt,
-              ))
-                expect(input.split('Conversation so far:')[0]).not.toContain(other.prompt);
-              expect(answer.status).toBe('answered');
-              expect(answer.text?.trim().length).toBeGreaterThan(0);
-            }
+            for (const round of rounds) checkReplies(view, round);
             return view;
           }
           await delay(500, undefined, { signal: deadline.signal });
@@ -243,14 +303,6 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
             expect(answer.text).not.toMatch(
               /(?:아키텍트|아키텍처|구현|검증)\s*(?:역할|관점|계획|단계)|(?:^|\n)\s*#{1,6}\s*(?:구현|검증|설계)/u,
             );
-            const brief = running.coordinator.getRunSnapshot(answer.runId!)!.definition.input.brief;
-            for (const previous of view.rounds.slice(0, view.rounds.indexOf(message))) {
-              if (previous.message && (previous.order ?? 0) < (answer.order ?? 0))
-                expect(brief).toContain(previous.message);
-              for (const priorAnswer of previous.answers)
-                if ((priorAnswer.order ?? 0) < (answer.order ?? 0))
-                  expect(brief).toContain(priorAnswer.text);
-            }
           }
         }
       };
@@ -403,7 +455,7 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
         observations.reopenStartedNoWork = true;
         expect(running.coordinator.listRuns().length).toBeGreaterThanOrEqual(17);
       }
-      observations.sequentialContextVerified = true;
+      observations.publishedContextVerified = true;
       for (const run of running.coordinator.listRuns()) {
         expect(run.status).toBe('succeeded');
         const log = events.get(run.runId) ?? [];
@@ -423,6 +475,7 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
       passed = true;
     } catch (error) {
       observations.failure = String(error);
+      if (error instanceof MeetingProfileError) throw error;
       // Actual answers stay in a private ignored report for semantic review, never stdout.
       throw new Error(
         `Meeting chat live regression failed at ${phase}; inspect test-results/live/${REPORT}.`,
@@ -460,9 +513,9 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
             completedAt: new Date().toISOString(),
             passed,
             phase,
-            logicalRequests: calls,
+            providerDispatches: calls,
             limits: {
-              logicalRequests: REQUEST_CAP,
+              providerDispatches: REQUEST_CAP,
               timeoutMs: DEADLINE_MS,
               providerOutputTokenCapGuaranteed: false,
             },

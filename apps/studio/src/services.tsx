@@ -36,7 +36,7 @@ import {
   type RuntimeTransport,
   type StartRunResult,
 } from '@corral/core';
-import { AdviceSeenProvider, type RunSessionStore } from '@corral/react';
+import { AdviceSeenProvider, createRunCommandRecovery, type RunSessionStore } from '@corral/react';
 import { createContext, type ReactNode, useContext } from 'react';
 import { createDemoAutomation } from './demo/automation-client.ts';
 import { createDemoWorkspaces, type WorkspacesClient } from './demo/workspaces-client.ts';
@@ -67,6 +67,11 @@ export interface StudioServices {
   pathEngine?: () => Promise<PathEngineStatus>;
   workspaceId?: string;
   repository: CorralRepository;
+  cliImports?: Pick<
+    RestCorralRepository,
+    'scanCliSessions' | 'importCliSession' | 'importedHistory'
+  >;
+  providerHandoff?: HttpSseTransport['providerHandoff'];
   newCorralId(): string;
   agents: AgentLibrary;
   transport: RuntimeTransport;
@@ -75,6 +80,7 @@ export interface StudioServices {
   runFor: (runId: string) => RunSessionStore;
   sessionFor: (sessionId: string) => RunSessionStore;
   retainRun: (runId: string) => () => void;
+  hasUnconfirmedRunCommands?: (runId: string) => boolean;
   /** The run's store while a view follows it, else null (runSessions.ts). */
   liveRun?: (runId: string) => RunSessionStore | null;
   /** Calls the listener after a run starts or stops being followed. */
@@ -170,11 +176,19 @@ export async function createStudioServices(): Promise<StudioServices> {
   if (health) {
     const token = takeBootstrapToken();
     if (token) await openSession(http, token);
-    const transport = new HttpSseTransport(http);
     const modesApi = new RunModesApi(http);
-    const choices = await modesApi.read().catch(() => ({ modes: {} }));
+    const choices = await modesApi.read().catch(() => null);
+    const workspaceId = health.workspaceId ?? choices?.workspaceId;
+    const commands = createRunCommandRecovery(
+      {
+        getItem: (key) => window.sessionStorage.getItem(key),
+        setItem: (key, value) => window.sessionStorage.setItem(key, value),
+      },
+      health.workspaceId ?? health.backendSessionId,
+    );
+    const transport = new HttpSseTransport(http, { commands });
     let modeWrite: Promise<void> = Promise.resolve();
-    const runs = createRunSessions(transport);
+    const runs = createRunSessions(transport, commands);
     const repository = showDefaultTitles(new RestCorralRepository(http));
     return {
       mode: 'server',
@@ -185,8 +199,10 @@ export async function createStudioServices(): Promise<StudioServices> {
         if (!current) throw new Error('SERVER_UNAVAILABLE');
         return current.pathEngine;
       },
-      workspaceId: 'workspaceId' in choices ? choices.workspaceId : undefined,
+      workspaceId,
       repository,
+      cliImports: repository,
+      providerHandoff: (runId) => transport.providerHandoff(runId),
       newCorralId,
       agents: new RestAgentLibrary(http),
       sessionDeletion: {
@@ -198,11 +214,12 @@ export async function createStudioServices(): Promise<StudioServices> {
       runFor: runs.runFor,
       sessionFor: runs.sessionFor,
       retainRun: runs.retainRun,
+      hasUnconfirmedRunCommands: runs.hasUnconfirmedRunCommands,
       liveRun: runs.liveRun,
       watchRuns: runs.watchRuns,
       disposeRuns: runs.dispose,
       editorSessions: new Map(),
-      runModes: choices.modes,
+      runModes: choices?.modes ?? {},
       saveRunMode: (key, mode) => {
         modeWrite = modeWrite.catch(() => {}).then(() => modesApi.set(key, mode));
         return modeWrite;

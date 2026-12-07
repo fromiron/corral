@@ -80,6 +80,17 @@ export function browserHandlers(
       tabs.navigate(token(tabId), project(projectId), text(address, 8192)),
     'browser-open-preview': (tabId, sessionId, leaseId) =>
       tabs.openPreview(token(tabId), lease(sessionId), lease(leaseId)),
+    'browser-preview-control-status': (tabId) => tabs.controlStatus(token(tabId)),
+    'browser-preview-control': (tabId, action, epoch) => {
+      if (
+        (action !== 'take' && action !== 'release') ||
+        typeof epoch !== 'number' ||
+        !Number.isSafeInteger(epoch) ||
+        epoch < 0
+      )
+        throw new Error('Invalid preview control request');
+      return tabs.changeControl(token(tabId), action, epoch);
+    },
     'browser-place': (tabId, box) => tabs.place(token(tabId), rect(box)),
     'browser-close': (tabId) => tabs.close(token(tabId)),
     'browser-unload': (tabId) => tabs.unload(token(tabId)),

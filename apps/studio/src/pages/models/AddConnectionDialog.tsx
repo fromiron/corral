@@ -23,7 +23,7 @@ import {
   Tabs,
   TabsList,
 } from '@corral/react/components';
-import { ArrowLeft, Download, ExternalLink, Globe } from '@corral/react/icons';
+import { ArrowLeft, Download, ExternalLink, Globe, Terminal } from '@corral/react/icons';
 import {
   type FormEvent,
   type ReactNode,
@@ -39,6 +39,14 @@ import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { ApiKeyInput } from './ApiKeyInput.tsx';
+import {
+  type AgentConnections,
+  AgentFoundFace,
+  type AgentPreset,
+  AgentRegisterFace,
+  agentMark,
+  allObserved,
+} from './ExternalAgentsSettings.tsx';
 import { ModelImportPanel } from './ModelImportPanel.tsx';
 import { endpointIdFor, modelReady, offeredToAdd } from './modelConnections.ts';
 
@@ -54,11 +62,14 @@ type Face =
   | { face: 'import' }
   | { face: 'connect'; providerId: string; method: Method | null }
   | { face: 'address'; providerId: string | null; editing: boolean }
-  | { face: 'found'; providerId: string };
+  | { face: 'found'; providerId: string }
+  | { face: 'agent'; preset: AgentPreset }
+  | { face: 'agentFound'; agentId: string };
 
 type Method = 'oauth' | 'apiKey';
 
 const ADDRESS = '__address';
+const AGENT = 'acp:';
 /** How often a face reads the lists again while it waits for them to settle. */
 const READ_EVERY = 1500;
 /** Reads after a sign-in left the list with no connection showing before it counts as ended. */
@@ -100,7 +111,7 @@ function addressUrl(text: string): URL | null {
 }
 
 /**
- * Add connection: one dialog whose faces are find → connect → found
+ * Add provider: one dialog whose faces are find → connect → found
  * (features/model-connections.md, 연결). A typed key, token or callback address is never shown
  * again once sent; leaving with typed input asks first.
  */
@@ -112,6 +123,7 @@ export function AddConnectionDialog({
   catalog,
   config,
   profiles,
+  agents,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -120,8 +132,10 @@ export function AddConnectionDialog({
   catalog: CatalogProvider[];
   config: ModelConfig | null;
   profiles: ModelProfileView[];
+  agents?: AgentConnections | null;
 }) {
   const t = useTranslations('AddConnection');
+  const te = useTranslations('ExternalAgents');
   const { models } = useServices();
   const refresh = useModelSettingsRefresh();
   const methodsOf = (providerId: string) =>
@@ -242,7 +256,11 @@ export function AddConnectionDialog({
           ? face.editing && endpoint
             ? endpoint.name
             : t('title.address')
-          : nameOf(face.providerId);
+          : face.face === 'agent'
+            ? (agents?.presets.find((item) => item.preset === face.preset)?.name ?? te('custom'))
+            : face.face === 'agentFound'
+              ? (agents?.agents.find((item) => item.agentId === face.agentId)?.name ?? te('custom'))
+              : nameOf(face.providerId);
 
   const back = (
     <Button variant="tertiary" onClick={() => go({ face: 'find' })}>
@@ -262,6 +280,32 @@ export function AddConnectionDialog({
         description: t('addressHint'),
         keywords: 'openai compatible endpoint url ollama lm studio vllm',
       },
+      ...(agents
+        ? [
+            ...agents.presets.map((item) => {
+              const logo = agentMark(item.preset);
+              return {
+                id: `${AGENT}${item.preset}`,
+                name: item.name,
+                ...(logo ? { logo } : {}),
+                description: te('kind'),
+                keywords: `acp agent ${item.command.join(' ')}`,
+                ...(agents.agents.some(
+                  (agent) => agent.preset === item.preset && allObserved(agent),
+                )
+                  ? { trailing: <ConnectedMark label={t('connected')} /> }
+                  : {}),
+              };
+            }),
+            {
+              id: `${AGENT}custom`,
+              name: te('custom'),
+              logo: Terminal,
+              description: te('directory'),
+              keywords: 'acp agent command',
+            },
+          ]
+        : []),
       ...catalog
         .filter(
           (entry) =>
@@ -298,7 +342,9 @@ export function AddConnectionDialog({
           go(
             entry.id === ADDRESS
               ? { face: 'address', providerId: null, editing: false }
-              : { face: 'connect', providerId: entry.id, method: methodFor(entry.id) },
+              : entry.id.startsWith(AGENT)
+                ? { face: 'agent', preset: entry.id.slice(AGENT.length) as AgentPreset }
+                : { face: 'connect', providerId: entry.id, method: methodFor(entry.id) },
           )
         }
         labels={{
@@ -417,6 +463,31 @@ export function AddConnectionDialog({
         back={face.editing ? null : back}
       />
     );
+  } else if (face.face === 'agent') {
+    body = agents ? (
+      <AgentRegisterFace
+        key={face.preset}
+        preset={face.preset}
+        presets={agents.presets}
+        onTyped={setTyped}
+        onRegister={async (input) => {
+          const agent = await agents.register(input);
+          go({ face: 'agentFound', agentId: agent.agentId });
+        }}
+        back={back}
+      />
+    ) : null;
+  } else if (face.face === 'agentFound') {
+    body = agents ? (
+      <AgentFoundFace
+        agent={agents.agents.find((item) => item.agentId === face.agentId)}
+        work={agents.busy.get(face.agentId)}
+        error={agents.errors[face.agentId] ?? null}
+        onDiscover={() => agents.discover(face.agentId)}
+        onDone={() => onOpenChange(false)}
+        doneLabel={t('done')}
+      />
+    ) : null;
   } else {
     body = (
       <FoundFace
@@ -436,7 +507,11 @@ export function AddConnectionDialog({
       face={
         face.face === 'connect' || face.face === 'found'
           ? `${face.face}:${face.providerId}`
-          : face.face
+          : face.face === 'agent'
+            ? `agent:${face.preset}`
+            : face.face === 'agentFound'
+              ? `agentFound:${face.agentId}`
+              : face.face
       }
       title={title}
       closeLabel={t('close')}

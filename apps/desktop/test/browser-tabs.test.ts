@@ -512,6 +512,109 @@ it('a preview page menu has the edit items only', async () => {
   expect(lastMenu(f).labels).toEqual([['복사', '모두 선택']]);
 });
 
+it('a shared preview edit menu expires when its viewer returns control', async () => {
+  const f = setup({ shared: true });
+  const leaseId = 'lease_1';
+  await f.tabs.openPreview('tab-p', 'session_1', leaseId);
+  const page = view(f, 0).webContents;
+  const update = (phase: 'human' | 'releasing', epoch: number) =>
+    f.tabs.applyPreviewControl({ leaseId, phase, epoch, snapshotRef: null }, f.viewer());
+  const editable = { isEditable: true, editFlags: { canPaste: true } };
+  await update('human', 1);
+  page.rightClick(editable);
+  const menu = lastMenu(f);
+  menu.pick('붙여넣기');
+  expect(page.paste).toHaveBeenCalledTimes(1);
+  await update('releasing', 2);
+  menu.pick('붙여넣기');
+  await update('human', 3);
+  menu.pick('붙여넣기');
+  expect(page.paste).toHaveBeenCalledTimes(1);
+  page.rightClick(editable);
+  lastMenu(f).pick('붙여넣기');
+  expect(page.paste).toHaveBeenCalledTimes(2);
+});
+
+it('the shared viewer and CDP attach while the initial document is still loading', async () => {
+  let finishLoad!: () => void;
+  const loading = new Promise<void>((resolve) => {
+    finishLoad = resolve;
+  });
+  const f = setup({
+    shared: true,
+    configurePage: (page) => page.loadURL.mockReturnValue(loading),
+  });
+  try {
+    const viewer = f.tabs.openPreview('tab-p', 'session_1', 'lease_1');
+    const agent = f.tabs.connectPreviewBrowser(
+      'session_1',
+      'lease_1',
+      f.lease,
+      'agent_1',
+      vi.fn(),
+      vi.fn(),
+    );
+    const ready = vi.fn();
+    void Promise.allSettled([viewer, agent]).then(ready);
+    await expect.poll(() => ready.mock.calls).toHaveLength(1);
+    expect(ready).toHaveBeenCalledWith([{ status: 'fulfilled' }, { status: 'fulfilled' }]);
+    expect(f.views).toHaveLength(1);
+  } finally {
+    finishLoad();
+    f.tabs.closeAll();
+  }
+});
+
+it.each(['detach', 'revoke'] as const)(
+  '%s rejects a pending CDP connection and prevents any late relay',
+  async (ending) => {
+    let markReady!: (response: object) => void;
+    const ready = new Promise<object>((resolve) => {
+      markReady = resolve;
+    });
+    const f = setup({
+      shared: true,
+      configurePage: (page) => page.debugger.sendCommand.mockReturnValueOnce(ready),
+    });
+    const leaseId = 'lease_1';
+    const connectionId = 'agent_1';
+    const send = vi.fn();
+    const opened = f.tabs.connectPreviewBrowser(
+      'session_1',
+      leaseId,
+      f.lease,
+      connectionId,
+      send,
+      vi.fn(),
+    );
+    const outcome = vi.fn();
+    void opened.then(
+      () => outcome('opened'),
+      () => outcome('cancelled'),
+    );
+    const debuggerPort = view(f, 0).webContents.debugger;
+    await expect.poll(() => debuggerPort.sendCommand.mock.calls.length).toBe(1);
+    if (ending === 'detach') f.tabs.detachPreviewBrowser(leaseId, connectionId);
+    else f.tabs.endPreviewBrowser(leaseId);
+    try {
+      await expect.poll(() => outcome.mock.calls).toEqual([['cancelled']]);
+    } finally {
+      markReady({});
+      await opened.catch(() => {});
+    }
+    f.tabs.previewBrowserCommand(leaseId, connectionId, { id: 1, method: 'Browser.getVersion' });
+    expect(send).not.toHaveBeenCalled();
+    expect(debuggerPort.listenerCount('message')).toBe(0);
+    if (ending === 'revoke') {
+      await expect(f.tabs.openPreview('tab-p', 'session_1', leaseId)).rejects.toThrow(
+        'target ended',
+      );
+      expect(f.views).toHaveLength(1);
+    }
+    f.tabs.closeAll();
+  },
+);
+
 it('fullscreen and screen sharing are refused without asking; the page stays in the tab', async () => {
   const f = setup();
   f.tabs.navigate('tab-a', 'project_a', 'https://video.example/');

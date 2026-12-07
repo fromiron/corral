@@ -1,8 +1,11 @@
 import type {
   CheckpointRestore,
   CheckpointRestorePlan,
+  ComparisonSearch,
+  ComparisonSearchResult,
   ContentSearch,
   ContentSearchResult,
+  ContextPinRequest,
   CreateProposal,
   CreateRegressionEval,
   DeploymentAction,
@@ -13,8 +16,8 @@ import type {
   DeploymentView,
   DocumentCommand,
   DocumentOperation,
-  ExternalAgent,
   ExternalAgentList,
+  ExternalAgentView,
   FileCheckpoint,
   FileDocument,
   FileEditApply,
@@ -59,6 +62,7 @@ import type {
   PullRequestDraftRequest,
   PullRequestImagesConfig,
   PullRequestImagesInspection,
+  PullRequestPushCheck,
   PullRequestSummary,
   PullRequestView,
   QueuedMeetingMessage,
@@ -89,13 +93,17 @@ import type {
   UserTaskView,
   WorkspaceTarget,
 } from '@corral/contracts';
-import { canonicalJson } from '@corral/core';
+import { commandRecoveryRecord, sameRecoveryCommand } from '@corral/core';
 import type { CommandRecovery, StartRecovery } from './recovery.ts';
 
 export type {
+  ComparisonSearch,
+  ComparisonSearchMatch,
+  ComparisonSearchResult,
   ContentSearch,
   ContentSearchMatch,
   ContentSearchResult,
+  ContextPinRequest,
   DeploymentAction,
   DeploymentInspect,
   DeploymentList,
@@ -206,6 +214,7 @@ import {
   type TeamAssistantRequest,
   type TeamAssistantResponse,
   TerminalStreamMessage,
+  type TextAttachment,
   type UpdateLibraryAgent,
   type VerificationReport,
 } from '@corral/contracts';
@@ -233,11 +242,14 @@ import type {
   SessionChange,
   SessionEntryChange,
   SessionResult,
+  SessionTitle,
   StartRunResult,
   StoredConversationTurn,
   TransportHandlers,
   WorkSession,
 } from '@corral/core';
+
+export type { SessionTitle };
 
 /** POST /api/v1/runs/auto. */
 export interface AutoRunStart {
@@ -558,6 +570,7 @@ export interface ServerHealth {
   schemaVersion: string;
   version: string;
   backendSessionId: string;
+  workspaceId?: string;
   /** Whether this server can run real models (signed in or not). */
   live: boolean;
   pathEngine: PathEngineStatus;
@@ -602,24 +615,29 @@ type RunDefinitionRecord = Pick<RunSnapshot, 'definition' | 'source'>;
 
 export class HttpSseTransport implements RuntimeTransport {
   private readonly http: Http;
-  private readonly recovery?: { commands: CommandRecovery; starts: StartRecovery };
+  private readonly recovery?: { commands: CommandRecovery; starts?: StartRecovery };
   private readonly pendingAutoIds = new Map<string, string>();
   private readonly runDefinitions = new Map<string, Promise<RunDefinitionRecord | null>>();
 
   constructor(
     options: HttpOptions,
-    recovery?: { commands: CommandRecovery; starts: StartRecovery },
+    recovery?: { commands: CommandRecovery; starts?: StartRecovery },
   ) {
     this.http = new Http(options);
     this.recovery = recovery;
+  }
+
+  get commandRecovery(): CommandRecovery | undefined {
+    return this.recovery?.commands;
   }
 
   private async recoverStart(
     path: string,
     request: { commandId: string },
   ): Promise<(StartRunResult & { autoRoute?: AutoRoute | null }) | null> {
-    if (!this.recovery) return null;
-    this.recovery.starts.pending(path, request);
+    const starts = this.recovery?.starts;
+    if (!starts) return null;
+    starts.pending(path, request);
     const response = await this.http.request(
       `/start-commands/${encodeURIComponent(request.commandId)}`,
     );
@@ -628,7 +646,7 @@ export class HttpSseTransport implements RuntimeTransport {
     const result = (await response.json()) as StartRunResult & { autoRoute?: AutoRoute | null };
     if (result.receipt?.commandId !== request.commandId)
       throw new Error('Start receipt identity mismatch.');
-    this.recovery.starts.confirmed(request.commandId);
+    starts.confirmed(request.commandId);
     return result;
   }
 
@@ -641,7 +659,7 @@ export class HttpSseTransport implements RuntimeTransport {
     }
     // Standalone Editor RunControls creates a new view/ID after reload. Recover the exact
     // unresolved saved-revision request before considering it a new Run.
-    request = this.recovery?.starts.prepare('/runs', request) ?? request;
+    request = this.recovery?.starts?.prepare('/runs', request) ?? request;
     const recovered = await this.recoverStart('/runs', request);
     if (recovered) return recovered;
     const response = await this.http.request('/runs', {
@@ -650,7 +668,7 @@ export class HttpSseTransport implements RuntimeTransport {
     });
     const body = (await response.json()) as Partial<StartRunResult> & { error?: ApiError };
     if (!body.receipt) throw await apiErrorFrom(response, body);
-    this.recovery?.starts.confirmed(request.commandId);
+    this.recovery?.starts?.confirmed(request.commandId);
     return {
       runId: body.runId ?? null,
       receipt: body.receipt,
@@ -660,19 +678,18 @@ export class HttpSseTransport implements RuntimeTransport {
 
   async sendCommand(command: RunCommand): Promise<Receipt> {
     if (this.recovery) {
+      const record = commandRecoveryRecord(command);
       const prior = this.recovery.commands
         .commands(command.runId)
-        .find(
-          (candidate) =>
-            canonicalJson({ ...candidate, commandId: '' }) ===
-            canonicalJson({ ...command, commandId: '' }),
-        );
-      if (prior) command = prior;
-      this.recovery.commands.pending(command);
-      const receipt = await this.getReceipt(command.runId, command.commandId);
-      if (receipt) {
-        this.recovery.commands.confirmed(command.runId, command.commandId);
-        return receipt;
+        .find((candidate) => sameRecoveryCommand(commandRecoveryRecord(candidate), record));
+      if (prior) command = { ...command, commandId: prior.commandId };
+      this.recovery.commands.pending({ ...record, commandId: command.commandId });
+      if (prior) {
+        const receipt = await this.getReceipt(command.runId, command.commandId);
+        if (receipt) {
+          this.recovery.commands.confirmed(command.runId, command.commandId);
+          return receipt;
+        }
       }
     }
     const response = await this.http.request(
@@ -709,8 +726,9 @@ export class HttpSseTransport implements RuntimeTransport {
     modelProfile: string;
     mode: 'mock' | 'live';
     startFrom?: { runId: string; artifactVersionId: string };
+    aside?: true;
   }): Promise<StartRunResult> {
-    request = this.recovery?.starts.prepare('/runs/explain', request) ?? request;
+    request = this.recovery?.starts?.prepare('/runs/explain', request) ?? request;
     const recovered = await this.recoverStart('/runs/explain', request);
     if (recovered) return recovered;
     const response = await this.http.request('/runs/explain', {
@@ -719,7 +737,7 @@ export class HttpSseTransport implements RuntimeTransport {
     });
     const body = (await response.json()) as Partial<StartRunResult> & { error?: ApiError };
     if (!body.receipt) throw await apiErrorFrom(response, body);
-    this.recovery?.starts.confirmed(request.commandId);
+    this.recovery?.starts?.confirmed(request.commandId);
     return { runId: body.runId ?? null, receipt: body.receipt };
   }
 
@@ -729,7 +747,7 @@ export class HttpSseTransport implements RuntimeTransport {
     signal?: AbortSignal,
   ): Promise<StartRunResult & { autoRoute: AutoRoute | null }> {
     const callerId = request.commandId;
-    request = this.recovery?.starts.prepare('/runs/auto', request) ?? request;
+    request = this.recovery?.starts?.prepare('/runs/auto', request) ?? request;
     if (callerId !== request.commandId) this.pendingAutoIds.set(callerId, request.commandId);
     try {
       const recovered = await this.recoverStart('/runs/auto', request);
@@ -744,7 +762,7 @@ export class HttpSseTransport implements RuntimeTransport {
         error?: ApiError;
       };
       if (!body.receipt) throw await apiErrorFrom(response, body);
-      this.recovery?.starts.confirmed(request.commandId);
+      this.recovery?.starts?.confirmed(request.commandId);
       return {
         runId: body.runId ?? null,
         receipt: body.receipt,
@@ -787,6 +805,10 @@ export class HttpSseTransport implements RuntimeTransport {
     if (turn.runId !== runId)
       throw new Error('The conversation turn does not match the requested run.');
     return turn;
+  }
+
+  providerHandoff(runId: string): Promise<import('@corral/contracts').ProviderHandoffPacket> {
+    return this.http.json(`/runs/${encodeURIComponent(runId)}/provider-handoff`);
   }
 
   listRuns(): Promise<RunSummary[]> {
@@ -1329,6 +1351,10 @@ export class RestCorralRepository implements CorralRepository {
     return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}`);
   }
 
+  listSessionTitles(projectId: string): Promise<SessionTitle[]> {
+    return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
+  }
+
   async getSession(sessionId: string): Promise<WorkSession | null> {
     const response = await this.http.request(`/sessions/${encodeURIComponent(sessionId)}`);
     if (response.status === 404) return null;
@@ -1338,6 +1364,23 @@ export class RestCorralRepository implements CorralRepository {
 
   createSession(input: NewSession): Promise<SessionResult> {
     return this.projectWrite('/sessions', 'POST', input) as Promise<SessionResult>;
+  }
+
+  scanCliSessions(projectId: string): Promise<import('@corral/contracts').CliImportScan> {
+    return this.http.json(`/projects/${encodeURIComponent(projectId)}/cli-sessions/scan`, {
+      method: 'POST',
+    });
+  }
+
+  importCliSession(projectId: string, candidateId: string): Promise<WorkSession> {
+    return this.http.json(`/projects/${encodeURIComponent(projectId)}/cli-sessions/import`, {
+      method: 'POST',
+      body: JSON.stringify({ candidateId }),
+    });
+  }
+
+  importedHistory(sessionId: string): Promise<import('@corral/contracts').ImportedCliHistory> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/imported-history`);
   }
 
   updateSession(sessionId: string, change: SessionChange): Promise<SessionResult> {
@@ -1471,6 +1514,7 @@ export interface EndpointModelsView {
 
 export interface ProviderAuthView {
   providerId: string;
+  quotaRevision?: string;
   name: string;
   signedIn: boolean;
   method: 'oauth' | 'api_key' | 'none' | null;
@@ -1651,6 +1695,12 @@ export class ModelsApi {
 
   auth(): Promise<ProviderAuthView[]> {
     return this.http.json('/model-auth');
+  }
+
+  providerQuota(providerId: string): Promise<import('@corral/contracts').ProviderQuotaSnapshot> {
+    return this.http.json(`/models/providers/${encodeURIComponent(providerId)}/quota`, {
+      method: 'POST',
+    });
   }
 
   startLogin(providerId: string): Promise<LoginView> {
@@ -2307,6 +2357,7 @@ export interface CopyRemovalPlan {
   bindingId: string;
   copyGeneration: number;
   missing: boolean;
+  branch?: string | null;
   /** Changes in the copy's own Git state; null when they could not be read. */
   git: { staged: number; unstaged: number; untracked: number; unmerged: number } | null;
   owners: {
@@ -2492,17 +2543,24 @@ export class ProjectAutomationApi {
   externalAgents(): Promise<ExternalAgentList> {
     return this.send(`/external-agents`);
   }
-  registerExternalAgent(input: RegisterExternalAgent): Promise<ExternalAgent> {
+  registerExternalAgent(input: RegisterExternalAgent): Promise<ExternalAgentView> {
     return this.send(`/external-agents`, 'POST', input);
   }
-  updateExternalAgent(agentId: string, command: string[]): Promise<ExternalAgent> {
+  updateExternalAgent(agentId: string, command: string[]): Promise<ExternalAgentView> {
     return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'PATCH', { command });
   }
   removeExternalAgent(agentId: string): Promise<{ removed: boolean }> {
     return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'DELETE');
   }
-  checkExternalAgent(agentId: string): Promise<ExternalAgent> {
+  checkExternalAgent(agentId: string): Promise<ExternalAgentView> {
     return this.send(`/external-agents/${encodeURIComponent(agentId)}/check`, 'POST', {});
+  }
+  discoverExternalAgentCatalog(agentId: string): Promise<ExternalAgentView> {
+    return this.send(
+      `/external-agents/${encodeURIComponent(agentId)}/discover-catalog`,
+      'POST',
+      {},
+    );
   }
   sharedScenarioLaunch(
     projectId: string,
@@ -2547,6 +2605,20 @@ export class WorkspacesApi {
   proofBrief(sessionId: string): Promise<import('@corral/contracts').ProofBriefView> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief`);
   }
+  generateReviewGuide(sessionId: string): Promise<import('@corral/contracts').ReviewGuideView> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/review-guide`, 'POST');
+  }
+  reviewGuideFile(
+    sessionId: string,
+    { line, endLine, ...anchor }: import('@corral/contracts').ReviewGuideFileRequest,
+  ): Promise<import('@corral/contracts').ReviewGuideFileView> {
+    const query = new URLSearchParams(anchor);
+    if (line !== undefined) query.set('line', String(line));
+    if (endLine !== undefined) query.set('endLine', String(endLine));
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/proof-brief/review-guide/file?${query}`,
+    );
+  }
   captureProofBrief(
     sessionId: string,
     scenarioId: string,
@@ -2589,6 +2661,33 @@ export class WorkspacesApi {
   }
   previews(sessionId: string): Promise<import('./preview.ts').WorkspacePreview[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/previews`);
+  }
+  watchPreviews(
+    sessionId: string,
+    handlers: { changed: () => void; error: () => void },
+  ): () => void {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const connect = async () => {
+      try {
+        const response = await this.http.request(
+          `/sessions/${encodeURIComponent(sessionId)}/previews/events`,
+          { signal, headers: { accept: 'text/event-stream' } },
+        );
+        if (!response.ok || !response.body) throw await apiError(response);
+        await readSse(
+          response.body,
+          (frame) => {
+            if (frame.event === 'workspace.preview') handlers.changed();
+          },
+          () => signal.aborted,
+        );
+      } finally {
+        if (!signal.aborted) handlers.error();
+      }
+    };
+    void connect().catch(() => {});
+    return () => controller.abort();
   }
   startPreview(
     sessionId: string,
@@ -2965,6 +3064,12 @@ export class WorkspacesApi {
   openSubSession(parentId: string, request: SubSessionRequest): Promise<{ sessionId: string }> {
     return this.send(`/sessions/${encodeURIComponent(parentId)}/sub-sessions`, 'POST', request);
   }
+  compareLaunch(
+    parentId: string,
+    request: import('@corral/contracts').CompareLaunchRequest,
+  ): Promise<import('@corral/contracts').CompareLaunchResult> {
+    return this.send(`/sessions/${encodeURIComponent(parentId)}/compare-launch`, 'POST', request);
+  }
   parentMerge(sessionId: string): Promise<ParentMerge> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/parent-merge`);
   }
@@ -2972,6 +3077,9 @@ export class WorkspacesApi {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/pull-request${remote ? '?remote=1' : ''}`,
     );
+  }
+  pullRequestPassive(sessionId: string): Promise<PullRequestView> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/pull-request?passive=1`);
   }
   async pullRequestDraft(
     sessionId: string,
@@ -2991,6 +3099,13 @@ export class WorkspacesApi {
   ): Promise<{ pr: PullRequestSummary }> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/pull-request`, 'POST', request);
   }
+  checkPullRequestPush(sessionId: string, request: PullRequestPushCheck): Promise<{ ok: true }> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/pull-request/push-check`,
+      'POST',
+      request,
+    );
+  }
   /** Removes the copy; with `generation`, only that copy, never one made again since. */
   removeWorktree(sessionId: string, generation?: number): Promise<null> {
     return this.send(
@@ -3001,6 +3116,22 @@ export class WorkspacesApi {
   /** What removing the copy would lose; reads only. */
   removalPlan(sessionId: string): Promise<CopyRemovalPlan> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree/removal`);
+  }
+  worktreeCandidates(projectId: string): Promise<import('@corral/contracts').WorktreeCandidate[]> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/worktree-candidates`);
+  }
+  settleSession(
+    sessionId: string,
+    change: { settled: boolean; expectedRevision: number },
+  ): Promise<import('@corral/contracts').SessionTriageView> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/triage`, 'PATCH', change);
+  }
+  sessionTriage(projectId?: string): Promise<import('@corral/contracts').ProjectSessionTriage[]> {
+    return this.send(
+      projectId === undefined
+        ? '/sessions/triage'
+        : `/projects/${encodeURIComponent(projectId)}/session-triage`,
+    );
   }
   changes(sessionId: string, scope: ChangeScopeQuery, group?: 'run'): Promise<ChangeSetView> {
     const query =
@@ -3106,6 +3237,23 @@ export class WorkspacesApi {
   ): Promise<{ path: string; before: FileSideView; after: FileSideView }> {
     const query = new URLSearchParams({ from, to, path }).toString();
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/changes/file?${query}`);
+  }
+  searchComparison(
+    sessionId: string,
+    input: ComparisonSearch,
+    signal?: AbortSignal,
+  ): Promise<ComparisonSearchResult> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/review/search`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  sessionTitles(projectId: string): Promise<SessionTitle[]> {
+    return this.send(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
+  }
+  pinContext(sessionId: string, input: ContextPinRequest): Promise<{ attachment: TextAttachment }> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/context-pin`, 'POST', input);
   }
   lspProposals(sessionId: string): Promise<LspProposalSummary[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/lsp-proposals`);

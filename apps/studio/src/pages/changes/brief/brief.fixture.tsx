@@ -3,6 +3,7 @@ import type {
   CriteriaMatrixBlock,
   ProofBriefView,
   ProofProvenance,
+  ReviewGuideView,
   VisualCapturePair,
   VisualCompareBlock,
 } from '@corral/contracts';
@@ -78,6 +79,34 @@ export const visualBlock = (block: Partial<VisualCompareBlock> = {}): VisualComp
   provenance: unavailable('not_run'),
   ...block,
 });
+
+export const reviewGuide: ReviewGuideView = {
+  guideId: 'guide_one',
+  comparison: {
+    bindingId: 'repository',
+    sessionId: 'session',
+    copyGeneration: 1,
+    baseRef: 'refs/corral/session/base',
+    baseTree: BASE,
+    headRef: 'refs/heads/session',
+    headSha: HEAD,
+    headTree: HEAD,
+    mergeBase: BASE,
+    criteriaHash: 'd'.repeat(64),
+  },
+  status: 'current',
+  provenance: { kind: 'agent_summary', recordedAt: at },
+  stops: [
+    {
+      title: 'Read the parser',
+      rationale: 'Follow the new token handling.',
+      filePath: 'src/parser.ts',
+      startLine: 12,
+      endLine: 15,
+    },
+  ],
+  coverage: { totalFiles: 5, coveredFiles: 2, uncoveredFiles: ['a.ts', 'b.ts', 'c.ts'] },
+};
 
 export const briefView = (brief: Partial<ProofBriefView> = {}): ProofBriefView => ({
   sessionId: 'session',
@@ -171,4 +200,4 @@ function RouterLink({
   );
 }
 
-export const routerMock = () => ({ Link: RouterLink });
+export const routerMock = () => ({ Link: RouterLink, useNavigate: () => async () => {} });

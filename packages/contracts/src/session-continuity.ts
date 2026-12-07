@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { RunLimits } from './definition.ts';
-import { ContentHash } from './harness.ts';
+import type { CommandError } from './errors.ts';
+import { ContentHash, PermissionMode } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { RunStatus } from './states.ts';
 
@@ -12,6 +13,32 @@ export const SessionSearchRequest = z.strictObject({
   offset: z.int().min(0).max(10000).default(0),
 });
 export type SessionSearchRequest = z.input<typeof SessionSearchRequest>;
+
+export type SessionSettleReason = 'manual' | 'pr_merged' | 'proof_approved' | 'parent_merged';
+export type SessionResurfaceReason =
+  | 'manual'
+  | 'activity'
+  | 'approval'
+  | 'question'
+  | 'pr_attention'
+  | 'failure'
+  | 'uncertain_write'
+  | 'uncertain_terminal'
+  | 'attention';
+
+export interface SessionTriageView {
+  settled: boolean;
+  reason?: SessionSettleReason;
+  settledAt?: string;
+  resurfaced?: { reason: SessionResurfaceReason; at: string };
+}
+
+export interface ProjectSessionTriage {
+  sessionId: string;
+  revision: number;
+  updatedAt: string;
+  triage: SessionTriageView;
+}
 export interface SessionSearchSource {
   kind: 'session' | 'entry' | 'artifact' | 'response' | 'interaction';
   runId: string | null;
@@ -30,6 +57,9 @@ export interface SessionSearchHit extends SessionSearchSource {
   /** Exact targets folded into this one run/body match. */
   sources?: SessionSearchSource[];
   archived: boolean;
+  branch?: string;
+  pullRequest?: { number: number; url: string };
+  triage?: SessionTriageView;
 }
 export interface SessionSearchResult {
   indexVersion: 1;
@@ -58,11 +88,45 @@ export const MessageBranchRequest = MessageBranchFields.extend({
   title: z.string().min(1).max(SESSION_TITLE_MAX).optional(),
 }).refine(validPoint, 'choose a result or the original request');
 export type MessageBranchRequest = z.infer<typeof MessageBranchRequest>;
+export const DelegationOrigin = z.strictObject({
+  sourceRunId: Identifier,
+  sourceExecutionId: Identifier,
+  sourceTaskId: Identifier,
+  sourceAttemptNo: z.int().positive(),
+});
+export type DelegationOrigin = z.infer<typeof DelegationOrigin>;
 export const SubSessionRequest = z.strictObject({
   commandId: Identifier,
   title: z.string().min(1).max(SESSION_TITLE_MAX),
+  delegationOrigin: DelegationOrigin.optional(),
 });
 export type SubSessionRequest = z.infer<typeof SubSessionRequest>;
+
+export const CompareLaunchRequest = z.strictObject({
+  commandId: Identifier,
+  prompt: z.string().trim().min(1).max(20_000),
+  modelProfiles: z
+    .tuple([Identifier, Identifier])
+    .refine(([a, b]) => a !== b, 'choose two different models'),
+  mode: z.enum(['mock', 'live']),
+  permissionMode: PermissionMode.optional(),
+});
+export type CompareLaunchRequest = z.infer<typeof CompareLaunchRequest>;
+
+export interface ComparisonOrigin {
+  commandId: string;
+  side: 0 | 1;
+  modelProfile: string;
+  promptHash: string;
+}
+
+export type CompareLaunchSide = { sessionId: string; modelProfile: string } & (
+  | { runId: string; error?: never; entryError?: CommandError }
+  | { runId: null; error: CommandError; entryError?: never }
+);
+export interface CompareLaunchResult {
+  sides: [CompareLaunchSide, CompareLaunchSide];
+}
 export const BranchedFrom = z.strictObject({
   runId: Identifier,
   artifactVersionId: Identifier.nullable(),
@@ -101,6 +165,7 @@ export const ContinuedConversation = z.strictObject({
   turns: z.array(z.strictObject({ runId: Identifier, artifactVersionId: Identifier.nullable() })),
   omittedTurns: z.int().min(0),
   contextHash: ContentHash,
+  handoff: z.strictObject({ runId: Identifier, textHash: ContentHash }).optional(),
 });
 export type ContinuedConversation = z.infer<typeof ContinuedConversation>;
 export interface MessageBranchPreview {

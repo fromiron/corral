@@ -37,6 +37,7 @@ import {
 } from './advisor/tools.ts';
 import { canonicalJson } from './canonical-json.ts';
 import type { StartRunResult } from './coordinator.ts';
+import { piModelProfiles } from './model-profiles.ts';
 import type { CorralRecord } from './repository/index.ts';
 import { rolePrompt } from './role-prompt.ts';
 import { basePatternFromGoal, draftFromPlan, type TeamWording } from './team-draft.ts';
@@ -669,6 +670,7 @@ const cancelled = () => new Error('the auto request was cancelled before a run s
 export interface AutoStartContext<S extends AutoSignal = AutoSignal> {
   fileTools: boolean;
   signal?: S;
+  preparedModels?: Record<string, ModelProfileSnapshot>;
   /**
    * the stored session's completion criteria, read when the request was admitted. They stand in
    * for the team's or auto default; criteria the request carries itself (a meeting handoff's
@@ -877,7 +879,9 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
     }
     const refused = deps.precheck?.(request);
     if (refused) return { ...refused, autoRoute: null };
-    const prepared = deps.prepareModels?.(request);
+    const prepared = context.preparedModels
+      ? { ok: true as const, models: context.preparedModels }
+      : deps.prepareModels?.(request);
     if (prepared && !prepared.ok)
       return {
         runId: null,
@@ -940,7 +944,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
         : conversation;
       if (sourceTeam) definition.sourceTeam = sourceTeam;
       // A saved team's roles may use other models; each must be prepared before the start.
-      const profiles = [...new Set(definition.roles.map((role) => role.modelProfile))];
+      const profiles = piModelProfiles(definition);
       let teamModels = models;
       if (models && profiles.some((profile) => !models[profile])) {
         const again = deps.prepareModels?.(request, profiles);

@@ -70,6 +70,12 @@ import {
 } from '../../workbench/FilePanel.tsx';
 import { forgetTreeState } from '../../workbench/fileTreeState.ts';
 import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
+import {
+  type LivePreviews,
+  LivePreviewsContext,
+  type PreviewList,
+  watchLivePreviews,
+} from '../../workbench/livePreviews.tsx';
 import { ProblemsPanel } from '../../workbench/ProblemsPanel.tsx';
 import { watchFirstDelegation } from '../../workbench/panel/firstDelegation.ts';
 import { deviceStorage, selfOpenDeclined } from '../../workbench/panel/memory.ts';
@@ -111,6 +117,7 @@ import { sessionRunViews } from '../../workbench/panelRun.ts';
 import { SessionPlanPanel } from '../../workbench/plan/SessionPlanPanel.tsx';
 import { QuickOpen, requestFileReveal } from '../../workbench/QuickOpen.tsx';
 import { SessionChangesPanel } from '../../workbench/SessionChangesPanel.tsx';
+import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
 import { ChangesTabShownContext } from '../../workbench/session/ComposerActivity.tsx';
 import { DocumentTab, documentViewId } from '../../workbench/session/DocumentTab.tsx';
 import { documentTabFor } from '../../workbench/session/documentTarget.ts';
@@ -183,34 +190,27 @@ function namesSelected(
   return target.run ? key === `run:${target.run}` : key.startsWith('run:');
 }
 
-/**
- * The conversation's ready preview leases from one listing after entering it, for the clean-up of
- * restored preview tabs (features/browser-tab.md 계약 "되살리기의 정리"); null until it answers,
- * and null when it could not be read, so the restored tabs stay. Only where the browser tab is.
- */
-function useReadyLeases(sessionId: string): readonly string[] | null {
-  const { workspaces, mode, browser } = useServices();
-  const [read, setRead] = useState<{ sessionId: string; ids: string[] } | null>(null);
+function useSessionPreviews(sessionId: string) {
+  const { workspaces, mode } = useServices();
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<(PreviewList & { sessionId: string; attempt: number }) | null>(
+    null,
+  );
   useEffect(() => {
-    if (!browser || !workspaces || mode !== 'server') return;
-    let live = true;
-    void workspaces.previews(sessionId).then(
-      (items) => {
-        if (live)
-          setRead({
-            sessionId,
-            ids: items.filter((item) => item.state === 'ready').map((item) => item.leaseId),
-          });
-      },
-      () => {},
+    if (!workspaces?.previews || mode !== 'server') return;
+    return watchLivePreviews(workspaces, sessionId, (result) =>
+      setRead({ ...result, sessionId, attempt }),
     );
-    return () => {
-      live = false;
-      // A later visit asks again: this one's answer is not its.
-      setRead(null);
-    };
-  }, [browser, workspaces, mode, sessionId]);
-  return read?.sessionId === sessionId ? read.ids : null;
+  }, [workspaces, mode, sessionId, attempt]);
+  const retry = () => setAttempt((value) => value + 1);
+  if (mode !== 'server' || !workspaces?.previews) return null;
+  const current = read?.sessionId === sessionId && read.attempt === attempt ? read : null;
+  return {
+    sessionId,
+    state: current?.state ?? 'loading',
+    leases: current?.leases ?? [],
+    retry,
+  } as const;
 }
 
 /**
@@ -364,7 +364,7 @@ function WorkSessionPage() {
   const [opened, setOpened] = useState<{ sessionId: string; key: TabKey; n: number } | null>(null);
   // The bottom dock's part, made further down: what an address the dock opens is handed to.
   const dockAreaRef = useRef<ReturnType<typeof useSessionDockArea> | null>(null);
-  const readyLeases = useReadyLeases(session.sessionId);
+  const previews = useSessionPreviews(session.sessionId);
   const frame = usePanelFrame({
     sessionId: session.sessionId,
     search,
@@ -378,13 +378,13 @@ function WorkSessionPage() {
     terminalIds: terminalList.answer.kind === 'answered' ? terminalList.answer.ids : null,
     corralIds: corrals.map((corral) => corral.corralId),
     browser: Boolean(services.browser),
-    leaseIds: readyLeases,
+    leaseIds: previews?.state === 'ready' ? previews.leases.map((lease) => lease.leaseId) : null,
     browserId: newBrowserId,
     onDockAddress: (target, focus) => dockAreaRef.current?.openAddressed(target, focus),
     // The tree shared by the 파일 tab and the tree column is one visit's.
     onEnter: forgetTreeState,
     onBringForward: (arrived) => {
-      if (arrived.respond) revealPendingTray(tray, session.sessionId);
+      if (arrived.respond) revealPendingTray(tray, session.sessionId, arrived.run);
       // The frame consumes `advice` from the address as it brings the conversation forward: the
       // arrival is taken from here, never from a later read of the address.
       const runId = arrived.advice;
@@ -1343,6 +1343,16 @@ function WorkSessionPage() {
     renderTerminal,
   });
   dockAreaRef.current = dockArea;
+  const livePreviews: LivePreviews | null = previews
+    ? {
+        ...previews,
+        runIds: sessionRunIds,
+        open: (lease) => {
+          if (previewTabs) previewTabs.open(lease);
+          else open({ panel: 'preview' });
+        },
+      }
+    : null;
 
   return (
     <OpenTerminalContext.Provider
@@ -1360,12 +1370,18 @@ function WorkSessionPage() {
         panelToggle={toggleAvailable(state, ctx) ? { pressed: onScreen, onToggle: toggle } : null}
         dockToggle={dockArea.toggle}
         canOpenSubSession={Boolean(copyNow.copy)}
+        activeCopy={copyNow.copy}
         onEditTeam={(corralId) => {
           open({ panel: 'graph', corral: corralId });
           return true;
         }}
       />
       <ArchivedSessionNotice key={session.sessionId} session={session} />
+      {session.triage?.reason && !session.archivedAt ? (
+        <p role="status" className="shrink-0 px-4 py-1.5 text-caption text-muted-foreground">
+          <SessionTriageStatus triage={session.triage} />
+        </p>
+      ) : null}
       {(() => {
         const asked = closing?.sessionId === session.sessionId ? closing : null;
         const entry = asked && documents ? documents.getState().documents[asked.buffer] : undefined;
@@ -1418,7 +1434,11 @@ function WorkSessionPage() {
           },
         }}
       >
-        <SessionContexts answerHost={answerHost} composerAnnotate={composerAnnotate}>
+        <SessionContexts
+          answerHost={answerHost}
+          composerAnnotate={composerAnnotate}
+          livePreviews={livePreviews}
+        >
           <BrowserAnnotateProvider value={annotate}>
             <BrowserAnnouncer annotate={annotate} />
             <p className="sr-only" role="status" aria-live="polite" data-self-opened="">
@@ -1433,6 +1453,7 @@ function WorkSessionPage() {
               presentationRunId={presentationRunId}
               live={Boolean(liveRunId)}
               runIds={sessionRunIds}
+              entries={session.entries}
             >
               <PendingTrayContext.Provider value={trayContext}>
                 <StopCommandContext.Provider value={routeStop}>
@@ -1489,6 +1510,7 @@ function WorkSessionPage() {
                               runs={runs}
                               active={active}
                               liveRunId={liveRunId}
+                              canOpenDelegation={Boolean(copyNow.copy)}
                               conversationInoperable={!operable}
                               onChange={refresh}
                               sessionReads={sessionReads}
@@ -1613,16 +1635,18 @@ function RunTab({
 function SessionContexts({
   answerHost,
   composerAnnotate,
+  livePreviews,
   children,
 }: {
   answerHost: AnswerHost;
   composerAnnotate: ComposerAnnotateRegistry;
+  livePreviews: LivePreviews | null;
   children: ReactNode;
 }) {
   return (
     <AnswerHostContext.Provider value={answerHost}>
       <ComposerAnnotateContext.Provider value={composerAnnotate}>
-        {children}
+        <LivePreviewsContext.Provider value={livePreviews}>{children}</LivePreviewsContext.Provider>
       </ComposerAnnotateContext.Provider>
     </AnswerHostContext.Provider>
   );

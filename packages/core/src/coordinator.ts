@@ -47,6 +47,7 @@ import {
   ImageGenerationProfile,
   type ImageGenerationResult,
   ImageInput,
+  type ImportedCliHistory,
   type InputBinding,
   isWorkAgent,
   LspQuery,
@@ -63,9 +64,11 @@ import {
   matchesRoleMcpSelection,
   type OutputNode,
   type ParentQuestionMessage,
+  PreviewControlObservation,
   type PreviewServiceRegistration,
   type PreviewToolName,
   ProtectedContext,
+  type ProviderHandoffPacket,
   ProviderPayloadRecord,
   type ReasoningLevel,
   type ReasoningPolicy,
@@ -93,6 +96,7 @@ import {
   RuntimeContext,
   type RuntimeFiles,
   type Scheduler,
+  SentAttachments,
   SessionConversation,
   type SetBreakpointsCommand,
   StartRunRequest,
@@ -150,7 +154,9 @@ import {
 } from './artifact-retention.ts';
 import {
   directiveWithAttachments,
+  type NormalizeAnswerImage,
   namedTextAttachment,
+  prepareUserAnswer,
   textAttachmentSource,
   validTextAttachments,
 } from './attachments.ts';
@@ -172,6 +178,7 @@ import { generatedImageInputs } from './generated-image-inputs.ts';
 import { SESSION_CONVERSATION } from './history.ts';
 import { LogicalDeadline, NO_PROGRESS_TURNS } from './limits.ts';
 import { revisedMeetingCriteria } from './meeting-criteria.ts';
+import { piModelProfiles, routerModelProfile, runModelProfiles } from './model-profiles.ts';
 import {
   PartialOutputWriter,
   partialOutputRefs,
@@ -180,6 +187,7 @@ import {
 } from './partial-output.ts';
 import {
   type ApprovalView,
+  acceptsPreviewControl,
   applyEvent,
   type DirectiveView,
   emptyProjection,
@@ -187,6 +195,14 @@ import {
   toolGrantKey,
   toolRunGrant,
 } from './projection.ts';
+import {
+  buildProviderHandoff,
+  continuationModel,
+  continuationTarget,
+  type ExternalContinuationTarget,
+  PROVIDER_HANDOFF,
+  providerHandoffHash,
+} from './provider-handoff.ts';
 import { fittedLevel, fixedReasoning, levelRank, reasoningError } from './reasoning.ts';
 import { recipeAttempts } from './review-recipe.ts';
 import { planRun, type RunPlan } from './run-plan.ts';
@@ -202,6 +218,7 @@ import {
   SequentialPlanRunner,
   type StepOutcome,
 } from './runner.ts';
+import { isAsideRun } from './session-runs.ts';
 import {
   InMemoryRunStore,
   type RunSnapshot,
@@ -434,6 +451,8 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 }
 
 export interface CoordinatorDeps {
+  externalContinuationTarget?: ExternalContinuationTarget;
+  importedHistory?(sessionId: string): ImportedCliHistory | null;
   admitExternalRoles?(
     roles: readonly AgentRole[],
     sessionId: string | undefined,
@@ -453,7 +472,7 @@ export interface CoordinatorDeps {
       },
       cancellation: ToolCancellation,
       authorizeTarget?: (leaseId: string) => void,
-    ): Promise<Record<string, unknown>>;
+    ): Promise<Record<string, unknown> & { recordedResult?: Record<string, unknown> }>;
   };
   imageGeneration?: {
     read(runId: string, artifactVersionId: string): ImageInput | null;
@@ -468,6 +487,7 @@ export interface CoordinatorDeps {
   };
   runtimeRecovery?: { confirm(): Promise<void> };
   images?: { read(sessionId: string, reference: ImageAttachment): ImageInput | null };
+  normalizeAnswerImage?: NormalizeAnswerImage;
   tools?: ExternalTools;
   files?: FileTools;
   /** The work folders a Run's paths may name; a review shows them as `[workspace]`. */
@@ -858,41 +878,6 @@ function adviceOutcome(receipt: Receipt, toolCallId: string): ToolOutcome {
   };
 }
 
-type RouterNode = Extract<CorralDefinition['nodes'][number], { mode: 'router' }>;
-
-/**
- * The model a router's chooser uses: its own profile, else that of the Agent whose output it
- * reads first, else the definition's first role's.
- */
-export function routerModelProfile(definition: CorralDefinition, router: RouterNode): string {
-  if (router.modelProfile) return router.modelProfile;
-  const source = router.inputBindings.find((b) => b.kind === 'task_output')?.sourceNodeId;
-  const agent = definition.nodes.find((n) => n.id === source);
-  const role =
-    agent?.type === 'agent' ? definition.roles.find((r) => r.id === agent.roleId) : undefined;
-  return (role ?? definition.roles[0])?.modelProfile ?? '';
-}
-
-/**
- * Every model profile a run pins at start: its roles', its routers' choosers' and its Loops'
- * upper models.
- */
-export function runModelProfiles(definition: CorralDefinition): string[] {
-  return [
-    ...new Set([
-      ...definition.roles.map((r) => r.modelProfile),
-      ...definition.nodes.flatMap((n) =>
-        n.type === 'decision' && n.mode === 'router' ? [routerModelProfile(definition, n)] : [],
-      ),
-      ...definition.nodes.flatMap((n) =>
-        n.type === 'loop' && n.limitPolicy?.kind === 'upper_model'
-          ? [n.limitPolicy.modelProfile]
-          : [],
-      ),
-    ]),
-  ];
-}
-
 /** The upper models a role's Agents may switch to: those of the Loops that hold them. */
 function upperModelsOf(plan: CompiledPlan, definition: CorralDefinition, roleId: string) {
   return Object.values(plan.loops).flatMap((loop) =>
@@ -983,6 +968,8 @@ class StorageUnavailableError extends Error {}
 
 export class Coordinator {
   private readonly admitExternalRoles: CoordinatorDeps['admitExternalRoles'];
+  private readonly externalContinuationTarget: CoordinatorDeps['externalContinuationTarget'];
+  private readonly importedHistory: CoordinatorDeps['importedHistory'];
   private readonly clock: Clock;
   private readonly ids: IdFactory;
   private readonly agents: AgentAdapter;
@@ -1005,6 +992,7 @@ export class Coordinator {
   private readonly files: FileTools | undefined;
   private readonly workspaceRoots: CoordinatorDeps['workspaceRoots'];
   private readonly images: CoordinatorDeps['images'];
+  private readonly normalizeAnswerImage: NormalizeAnswerImage | undefined;
   private readonly imageGeneration: CoordinatorDeps['imageGeneration'];
   private readonly previewTools: CoordinatorDeps['previewTools'];
   private readonly harnesses: HarnessResolver | undefined;
@@ -1031,6 +1019,8 @@ export class Coordinator {
 
   constructor(deps: CoordinatorDeps) {
     this.admitExternalRoles = deps.admitExternalRoles;
+    this.externalContinuationTarget = deps.externalContinuationTarget;
+    this.importedHistory = deps.importedHistory;
     this.clock = deps.clock;
     this.ids = deps.ids;
     this.agents = deps.agents;
@@ -1047,6 +1037,7 @@ export class Coordinator {
     this.files = deps.files;
     this.workspaceRoots = deps.workspaceRoots;
     this.images = deps.images;
+    this.normalizeAnswerImage = deps.normalizeAnswerImage;
     this.imageGeneration = deps.imageGeneration;
     this.previewTools = deps.previewTools;
     this.harnesses = deps.harnesses;
@@ -1103,7 +1094,10 @@ export class Coordinator {
     if (!shared) {
       const running = this.store
         .listRuns()
-        .find((run) => affected(run.sessionId) && !TERMINAL_RUN_STATUSES.has(run.status));
+        .find(
+          (run) =>
+            !isAsideRun(run) && affected(run.sessionId) && !TERMINAL_RUN_STATUSES.has(run.status),
+        );
       if (running) throw refuse(runHolder(running.runId, running.sessionId));
     }
     if (key === null) this.restoringFiles = true;
@@ -1451,6 +1445,17 @@ export class Coordinator {
       const definition = JSON.parse(canonicalJson(source.snapshot.definition)) as CorralDefinition;
       const began = this.conversationOf(source);
       if (began && 'error' in began) throw new ToolRefusal(began.error.code, began.error.message);
+      const handoff = source.snapshot.providerHandoff;
+      if (
+        handoff &&
+        (handoff.portableVersion !== 1 ||
+          handoff.byteCount > this.policy.maxArtifactBytes ||
+          !this.getProviderHandoff(source.runId))
+      )
+        throw new ToolRefusal(
+          'CAPABILITY_DENIED',
+          'the source provider handoff is unavailable at this budget',
+        );
       const files = point.contextOnly ? null : (this.files?.runStartFiles?.(source.runId) ?? null);
       const modelHashes = Object.fromEntries(
         Object.entries(source.snapshot.models).map(([id, model]) => [id, hashOf(model)]),
@@ -1462,7 +1467,14 @@ export class Coordinator {
         ]),
       );
       const preview: MessageBranchPreview = {
-        hash: hashOf({ point, definition, files, modelHashes, harnessHashes }),
+        hash: hashOf({
+          point,
+          definition,
+          files,
+          modelHashes,
+          harnessHashes,
+          ...(handoff ? { handoff: handoff.textHash } : {}),
+        }),
         sourceRunId: source.runId,
         artifactVersionId: null,
         sourceSeq: 1,
@@ -1790,9 +1802,15 @@ export class Coordinator {
     const {
       contextWindow: _currentWindow,
       contextPolicy: _currentPolicy,
+      endpointIdentity: _currentEndpointIdentity,
       ...binding
     } = current.snapshot;
-    const { contextWindow: _oldWindow, contextPolicy: _oldPolicy, ...oldBinding } = frozen;
+    const {
+      contextWindow: _oldWindow,
+      contextPolicy: _oldPolicy,
+      endpointIdentity: _oldEndpointIdentity,
+      ...oldBinding
+    } = frozen;
     return hashOf(binding) === hashOf(oldBinding) ? { ok: true, snapshot: frozen } : current;
   }
 
@@ -1873,7 +1891,8 @@ export class Coordinator {
       return { runId: null, receipt: rejected(raw.commandId, 'none', schemaError(parsed.error)) };
     }
     const sent = parsed.data;
-    const payloadHash = recovery?.requestHash ?? branch?.requestHash ?? hashOf(sent);
+    const payloadHash =
+      recovery?.requestHash ?? branch?.requestHash ?? hashOf(withoutAsideConversation(sent));
     const withFiles = !!sent.forkFrom && 'files' in sent.forkFrom;
     const forkRound = sent.forkFrom && 'round' in sent.forkFrom ? sent.forkFrom.round : undefined;
     const bound =
@@ -1936,6 +1955,31 @@ export class Coordinator {
       });
     const resolved = this.resolveDefinition(request);
     if ('error' in resolved) return refuse(resolved.error);
+    const aside = 'aside' in request && request.aside === true;
+    if (aside) {
+      const parsed = CorralDefinition.safeParse(resolved.definition);
+      if (
+        !parsed.success ||
+        !request.sessionId ||
+        'corralId' in request ||
+        ('autoRoute' in request && request.autoRoute) ||
+        ('meeting' in request && request.meeting) ||
+        parsed.data.sharedOutrider ||
+        parsed.data.roles.length !== 1 ||
+        parsed.data.capabilityLinks.length ||
+        parsed.data.roles.some(
+          (role) =>
+            needsHarness(role) ||
+            role.allowedWorkTools.length > 0 ||
+            role.allowedCollaborationTools.length > 0 ||
+            role.answer !== 'final_reply',
+        )
+      )
+        return refuse({
+          code: 'CAPABILITY_DENIED',
+          message: 'a side question is one tool-free final-reply role in its own session',
+        });
+    }
     if (withFiles && !bound)
       return refuse({
         code: 'CAPABILITY_DENIED',
@@ -2019,21 +2063,34 @@ export class Coordinator {
       }
     }
     const autoRoute = 'autoRoute' in request ? request.autoRoute : undefined;
+    const original = recovery?.source ?? branch?.source ?? forkSource;
+    const authoredRequest = original
+      ? portableRequest(original.snapshot)
+      : (resolved.definition as CorralDefinition | undefined)?.input?.brief;
 
     const seeded = request.startFrom
       ? this.startFromVersion(resolved.definition, request.startFrom)
       : resolved;
     if ('error' in seeded) return refuse(seeded.error);
     // a resumed, branched or meeting context already carries its own history.
-    const conversation =
-      request.conversation && !recovery && !branch && !meeting
-        ? this.sessionConversation(sent.sessionId, request.conversation.throughRunId)
-        : branch && branch.preview.artifactVersionId === null
-          ? this.conversationOf(branch.source)
-          : forkSource && !recovery && !meeting
-            ? this.conversationOf(forkSource)
-            : undefined;
-    if (conversation && 'error' in conversation) return refuse(conversation.error);
+    const throughRunId =
+      !recovery && !branch && !meeting ? request.conversation?.throughRunId : undefined;
+    const through = throughRunId ? this.store.getRun(throughRunId) : null;
+    if (
+      throughRunId &&
+      (!sent.sessionId ||
+        through?.sessionId !== sent.sessionId ||
+        !TERMINAL_RUN_STATUSES.has(through.projection.status))
+    )
+      return refuse({ code: 'TARGET_NOT_FOUND', message: 'no such ended run in this session' });
+    const inheritedConversation =
+      branch && branch.preview.artifactVersionId === null
+        ? this.conversationOf(branch.source)
+        : forkSource && !recovery && !meeting
+          ? this.conversationOf(forkSource)
+          : undefined;
+    if (inheritedConversation && 'error' in inheritedConversation)
+      return refuse(inheritedConversation.error);
     const referenced = request.references?.length
       ? this.withReferences(seeded.definition, request.references)
       : seeded;
@@ -2139,6 +2196,7 @@ export class Coordinator {
     // Every profile resolves now, so the run never meets an unusable model halfway.
     const models: Record<string, ModelProfileSnapshot> = {};
     const unusable: { code: CommandError['code']; message: string }[] = [];
+    const pinned = new Set(piModelProfiles(planned.definition));
     for (const profile of runModelProfiles(planned.definition)) {
       const frozen = (recovery?.source ?? branch?.source)?.snapshot.models[profile];
       const resolution: ModelResolution = preparedModels
@@ -2154,6 +2212,8 @@ export class Coordinator {
           : this.models.resolve(profile, request.mode);
       if (resolution.ok)
         models[profile] = JSON.parse(canonicalJson(resolution.snapshot)) as ModelProfileSnapshot;
+      else if (!pinned.has(profile))
+        models[profile] = { profile, provider: null, modelId: null, auth: 'mock' };
       else unusable.push({ code: resolution.code, message: `${profile}: ${resolution.reason}` });
     }
     const [firstUnusable] = unusable;
@@ -2163,6 +2223,71 @@ export class Coordinator {
         message: unusable.map((u) => u.message).join('; '),
       });
     }
+    const target =
+      request.sessionId && !meeting && !aside
+        ? continuationTarget(
+            planned.definition,
+            models,
+            request.mode,
+            this.externalContinuationTarget,
+          )
+        : undefined;
+    const targetState = target
+      ? { target, model: continuationModel(planned.definition, models, target) }
+      : undefined;
+    const sessionId = request.sessionId;
+    const handoffSource =
+      branch?.preview.artifactVersionId === null && branch.source.snapshot.providerHandoff
+        ? branch.source.runId
+        : null;
+    const replayHandoff = handoffSource ? this.getProviderHandoff(handoffSource) : null;
+    if (handoffSource && replayHandoff?.metadata.portableVersion !== 1)
+      return refuse({
+        code: 'CAPABILITY_DENIED',
+        message: 'the source provider handoff is unavailable',
+      });
+    let handoffPacket: ProviderHandoffPacket | undefined = replayHandoff ?? undefined;
+    if (sessionId && targetState && !request.startFrom && !recovery && !forkFrom && !branch) {
+      if (through) {
+        const activeRuns = this.activeSessionRuns(sessionId, through.runId);
+        const mismatch = this.mismatchedContinuation(activeRuns, targetState, through.runId);
+        if (mismatch) {
+          const { runId: sourceRunId, source } = mismatch;
+          const { turns, omitted } = this.sessionTurns(sessionId, through.runId, true);
+          handoffPacket = buildProviderHandoff(
+            {
+              kind: source.kind,
+              sessionId,
+              runId: sourceRunId,
+              label: source.label,
+              turns,
+              providerId: source.providerId,
+              previouslyOmitted: omitted,
+            },
+            targetState.target,
+            this.clock.nowIso(),
+            this.policy.maxArtifactBytes,
+          );
+        }
+      } else if (this.importedHistory) {
+        const history = this.importedHistory(sessionId);
+        if (
+          history &&
+          !this.store.listRuns().some((run) => run.sessionId === sessionId && !isAsideRun(run))
+        )
+          handoffPacket = buildProviderHandoff(
+            { kind: 'imported', sessionId, history },
+            targetState.target,
+            this.clock.nowIso(),
+            this.policy.maxArtifactBytes,
+          );
+      }
+    }
+    const conversation =
+      through && sessionId && !handoffPacket
+        ? this.sessionConversation(sessionId, through.runId, targetState)
+        : inheritedConversation;
+    if (conversation && 'error' in conversation) return refuse(conversation.error);
     const images: ImageInput[] = [];
     if (planned.definition.input.images?.length) {
       const consultRoles = new Set(
@@ -2498,7 +2623,7 @@ export class Coordinator {
         trustedCheckFingerprints = trustedCheckFingerprints.filter((fingerprint) =>
           policySource.snapshot.trustedCheckFingerprints?.includes(fingerprint),
         );
-      this.files?.acquireRun?.(runId, request.sessionId, writesFiles);
+      this.files?.acquireRun?.(runId, aside ? undefined : request.sessionId, writesFiles);
     } catch (error) {
       return refuse(
         error instanceof ToolRefusal
@@ -2538,6 +2663,9 @@ export class Coordinator {
           }
         : {}),
       ...(conversation ? { conversation: conversation.provenance } : {}),
+      ...(request.sessionId && typeof authoredRequest === 'string' ? { authoredRequest } : {}),
+      ...(target ? { continuationTarget: target } : {}),
+      ...(handoffPacket ? { providerHandoff: handoffPacket.metadata } : {}),
       ...(recovery
         ? {
             resumedFrom: {
@@ -2565,6 +2693,7 @@ export class Coordinator {
       ...(Object.keys(imageProfiles).length ? { imageProfiles } : {}),
       ...('autoRoute' in request && request.autoRoute ? { autoRoute: request.autoRoute } : {}),
       ...('meeting' in request && request.meeting ? { meeting: request.meeting } : {}),
+      ...(aside ? { aside: true as const } : {}),
       startedAt: this.clock.nowIso(),
     };
     const run: LiveRun = {
@@ -2657,9 +2786,11 @@ export class Coordinator {
               }
             : {}),
           ...(snapshot.conversation ? { conversation: snapshot.conversation } : {}),
+          ...(snapshot.providerHandoff ? { providerHandoff: snapshot.providerHandoff } : {}),
           ...(snapshot.autoRoute ? { autoRoute: snapshot.autoRoute } : {}),
           ...(snapshot.meetingHandoff ? { meetingHandoff: snapshot.meetingHandoff } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
+          ...(snapshot.aside ? { aside: true as const } : {}),
           ...(snapshot.resumedFrom ? { resumedFrom: snapshot.resumedFrom } : {}),
           ...(snapshot.branchedFrom ? { branchedFrom: snapshot.branchedFrom } : {}),
         },
@@ -2710,6 +2841,13 @@ export class Coordinator {
             SESSION_CONVERSATION,
             canonicalJson(conversation.conversation),
           );
+        const handoffBody =
+          handoffPacket?.text ??
+          (conversation?.provenance.handoff
+            ? this.continuedHandoff(conversation.provenance.handoff)?.text
+            : undefined);
+        if (handoffBody !== undefined)
+          this.store.putArtifactText(runId, PROVIDER_HANDOFF, handoffBody);
         if (recovery && snapshot.resumedFrom)
           this.store.putArtifactText(
             runId,
@@ -2960,17 +3098,18 @@ export class Coordinator {
     return { definition: { ...parsed, input: { ...parsed.input, brief } } };
   }
 
-  private recordedTurns(began: ContinuedConversation): {
-    turns: (ConversationTurn & { artifactVersionId: string | null })[];
+  private recordedTurns(
+    began: ContinuedConversation,
+    portable = false,
+  ): {
+    turns: StoredConversationTurn[];
     missing: number;
   } {
-    const turns: (ConversationTurn & { artifactVersionId: string | null })[] = [];
+    const turns: StoredConversationTurn[] = [];
     for (const { runId, artifactVersionId } of began.turns) {
       const run = this.store.getRun(runId);
       if (!run) continue;
-      const turn = {
-        ...(this.store.getConversationTurn(runId) ?? this.primaryConversationTurn(run)),
-      };
+      const turn = this.sessionTurn(run, portable);
       turns.push(
         artifactVersionId === null && turn.answer !== null
           ? { ...turn, answer: null, answerOmitted: true, artifactVersionId: null }
@@ -2978,6 +3117,98 @@ export class Coordinator {
       );
     }
     return { turns, missing: began.turns.length - turns.length };
+  }
+
+  private sessionTurn(run: StoredRun, portable: boolean): StoredConversationTurn {
+    const turn = this.store.getConversationTurn(run.runId) ?? this.primaryConversationTurn(run);
+    return { ...turn, ...(portable ? { request: portableRequest(run.snapshot) } : {}) };
+  }
+
+  private continuedHandoff(ref: NonNullable<ContinuedConversation['handoff']>) {
+    const packet = this.getProviderHandoff(ref.runId);
+    return packet?.metadata.portableVersion === 1 && packet.metadata.textHash === ref.textHash
+      ? packet
+      : null;
+  }
+
+  private continuationOf(run: StoredRun, requireBrief = true) {
+    const { continuationTarget: frozen, definition, models, mode } = run.snapshot;
+    return (
+      frozen ??
+      continuationTarget(definition, models, mode, this.externalContinuationTarget, requireBrief)
+    );
+  }
+
+  private continuationStateOf(run: StoredRun): ContinuationState | undefined {
+    const target = this.continuationOf(run, false);
+    if (!target) return undefined;
+    return {
+      target,
+      model: continuationModel(run.snapshot.definition, run.snapshot.models, target),
+    };
+  }
+
+  private endedSessionRuns(sessionId: string, throughRunId: string): StoredRun[] {
+    const read = (runId: string) => {
+      const stored = this.store.getRun(runId);
+      return stored
+        ? { ...stored, projection: this.live.get(runId)?.projection ?? stored.projection }
+        : null;
+    };
+    const order = this.store
+      .listRuns()
+      .filter((summary) => summary.sessionId === sessionId && !isAsideRun(summary))
+      .map((summary) => summary.runId)
+      .reverse();
+    return order
+      .slice(0, order.indexOf(throughRunId) + 1)
+      .map(read)
+      .filter(
+        (run): run is StoredRun =>
+          !!run && !run.snapshot.meeting && TERMINAL_RUN_STATUSES.has(run.projection.status),
+      );
+  }
+
+  private activeSessionRuns(sessionId: string, throughRunId: string): StoredRun[] {
+    const runs = this.endedSessionRuns(sessionId, throughRunId);
+    const boundaryIndex = runs.findLastIndex((run) => Boolean(run.snapshot.providerHandoff));
+    return boundaryIndex >= 0 ? runs.slice(boundaryIndex) : runs;
+  }
+
+  private mismatchedContinuation(
+    activeRuns: readonly StoredRun[],
+    targetState: ContinuationState,
+    throughRunId: string,
+  ): {
+    runId: string;
+    source: { kind: 'pi' | 'external_acp'; label: string; providerId?: string };
+  } | null {
+    let anchor = targetState;
+    let mismatchRun: StoredRun | null = null;
+    for (let index = activeRuns.length - 1; index >= 0; index--) {
+      const run = activeRuns[index]!;
+      const state = this.continuationStateOf(run);
+      if (!state || !sameContinuationState(state, anchor)) {
+        mismatchRun = run;
+        break;
+      }
+      anchor = state;
+    }
+    if (!mismatchRun) return null;
+    for (let index = activeRuns.length - 1; index >= 0; index--) {
+      const run = activeRuns[index]!;
+      const state = this.continuationStateOf(run);
+      if (state && !sameContinuationState(state, targetState))
+        return { runId: run.runId, source: state.target };
+    }
+    const mismatchState = this.continuationStateOf(mismatchRun);
+    if (mismatchState) return { runId: mismatchRun.runId, source: mismatchState.target };
+    const latest = activeRuns.at(-1);
+    const fallback = latest ? this.continuationStateOf(latest) : undefined;
+    return {
+      runId: fallback && latest ? latest.runId : throughRunId,
+      source: fallback?.target ?? { kind: 'pi', label: 'Previous run' },
+    };
   }
 
   private conversationOf(
@@ -2988,18 +3219,25 @@ export class Coordinator {
     | undefined {
     const began = source.snapshot.conversation;
     if (!began) return undefined;
+    const handoff = began.handoff ? this.continuedHandoff(began.handoff) : null;
+    if (began.handoff && !handoff)
+      return {
+        error: { code: 'CAPABILITY_DENIED', message: 'the conversation handoff is unavailable' },
+      };
     const { turns, missing } = this.recordedTurns(began);
     const conversation: SessionConversation = {
       turns: turns.map(({ artifactVersionId: _id, ...turn }) => turn),
       omittedTurns: began.omittedTurns,
     };
-    const bytes = conversation.turns.reduce(
-      (sum, turn) =>
-        sum +
-        utf8ToBytes(turn.request).length +
-        (turn.answer ? utf8ToBytes(turn.answer).length : 0),
-      0,
-    );
+    const bytes =
+      (handoff?.metadata.byteCount ?? 0) +
+      conversation.turns.reduce(
+        (sum, turn) =>
+          sum +
+          utf8ToBytes(turn.request).length +
+          (turn.answer ? utf8ToBytes(turn.answer).length : 0),
+        0,
+      );
     if (bytes > this.policy.maxArtifactBytes)
       return {
         error: {
@@ -3020,35 +3258,49 @@ export class Coordinator {
   private sessionTurns(
     sessionId: string,
     throughRunId: string,
-  ): { turns: (ConversationTurn & { artifactVersionId: string | null })[]; omitted: number } {
-    const read = (runId: string) => {
-      const stored = this.store.getRun(runId);
-      return stored
-        ? { ...stored, projection: this.live.get(runId)?.projection ?? stored.projection }
-        : null;
-    };
-    const order = this.store
-      .listRuns()
-      .filter((summary) => summary.sessionId === sessionId)
-      .map((summary) => summary.runId)
-      .reverse();
-    const began = read(order[0] ?? '')?.snapshot.conversation;
+    portable = false,
+    expected?: ContinuationState,
+  ): {
+    turns: StoredConversationTurn[];
+    omitted: number;
+    handoff?: ContinuedConversation['handoff'];
+  } {
+    const runs = this.endedSessionRuns(sessionId, throughRunId);
+    const latest = runs.at(-1);
+    let segmentStart = 0;
+    if (!portable) {
+      let anchor = expected ?? (latest ? this.continuationStateOf(latest) : undefined);
+      if (anchor) {
+        for (let index = runs.length - 1; index >= 0; index--) {
+          const preceding = this.continuationStateOf(runs[index]!);
+          if (!preceding || !sameContinuationState(preceding, anchor)) {
+            segmentStart = index + 1;
+            break;
+          }
+          anchor = preceding;
+        }
+      }
+    }
+    const boundaryIndex = runs.findLastIndex((run) => Boolean(run.snapshot.providerHandoff));
+    const start = Math.max(segmentStart, boundaryIndex);
+    const boundary = boundaryIndex >= segmentStart ? runs[boundaryIndex] : undefined;
+    const began = !boundary && !start ? runs[0]?.snapshot.conversation : undefined;
     const inherited =
       began && this.store.getRun(began.throughRunId)?.sessionId !== sessionId
-        ? this.recordedTurns(began)
+        ? this.recordedTurns(began, portable)
         : null;
+    const handoff =
+      boundary?.snapshot.providerHandoff?.portableVersion === 1
+        ? { runId: boundary.runId, textHash: boundary.snapshot.providerHandoff.textHash }
+        : inherited
+          ? began?.handoff
+          : undefined;
     const turns = inherited?.turns ?? [];
-    for (const runId of order.slice(0, order.indexOf(throughRunId) + 1)) {
-      const run = read(runId);
-      if (!run || run.snapshot.meeting || !TERMINAL_RUN_STATUSES.has(run.projection.status))
-        continue;
-      turns.push({
-        ...(this.store.getConversationTurn(runId) ?? this.primaryConversationTurn(run)),
-      });
-    }
+    for (const run of runs.slice(start)) turns.push(this.sessionTurn(run, portable));
     return {
       turns,
       omitted: inherited && began ? began.omittedTurns + inherited.missing : 0,
+      handoff,
     };
   }
 
@@ -3060,6 +3312,7 @@ export class Coordinator {
   private sessionConversation(
     sessionId: string | undefined,
     throughRunId: string,
+    expected?: ContinuationState,
   ):
     | { conversation: SessionConversation; provenance: ContinuedConversation }
     | { error: CommandError } {
@@ -3074,14 +3327,22 @@ export class Coordinator {
         : null;
     };
     const through = read(throughRunId);
-    if (!through || (through.sessionId ?? null) !== sessionId)
+    if (!through || (through.sessionId ?? null) !== sessionId || isAsideRun(through.snapshot))
       return notFound(`session ${sessionId} has no run ${throughRunId}`);
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
-    const { turns, omitted } = this.sessionTurns(sessionId, throughRunId);
+    const { turns, omitted, handoff } = this.sessionTurns(sessionId, throughRunId, false, expected);
+    const packet = handoff ? this.continuedHandoff(handoff) : null;
+    if (handoff && (!packet || packet.metadata.byteCount > this.policy.maxArtifactBytes))
+      return {
+        error: {
+          code: 'CAPABILITY_DENIED',
+          message: 'the conversation handoff is unavailable at this budget',
+        },
+      };
     const bytes = (turn: ConversationTurn) =>
       utf8ToBytes(turn.request).length + (turn.answer ? utf8ToBytes(turn.answer).length : 0);
-    const cap = this.policy.maxArtifactBytes;
+    const cap = this.policy.maxArtifactBytes - (packet?.metadata.byteCount ?? 0);
     let total = turns.reduce((sum, turn) => sum + bytes(turn), 0);
     let omittedTurns = omitted;
     while (turns.length && total > cap) {
@@ -3114,6 +3375,7 @@ export class Coordinator {
         turns: turns.map(({ runId, artifactVersionId }) => ({ runId, artifactVersionId })),
         omittedTurns,
         contextHash: hashOf(conversation),
+        ...(handoff ? { handoff } : {}),
       },
     };
   }
@@ -4926,7 +5188,7 @@ export class Coordinator {
   // ── queries ───────────────────────────────────────────────────────────────
 
   listRuns(): RunSummary[] {
-    return this.store.listRuns();
+    return this.store.listRuns().filter((run) => !isAsideRun(run));
   }
 
   /** Recent finished live runs of one saved revision, step by step. */
@@ -5134,6 +5396,25 @@ export class Coordinator {
     return this.store.getRun(runId)?.snapshot ?? null;
   }
 
+  getProviderHandoff(runId: string): ProviderHandoffPacket | null {
+    const metadata = this.getRunSnapshot(runId)?.providerHandoff;
+    if (!metadata) return null;
+    const text = this.store.getArtifactText(runId, PROVIDER_HANDOFF);
+    return text !== null && providerHandoffHash(text) === metadata.textHash
+      ? { metadata, text }
+      : null;
+  }
+
+  observePreviewControl(runId: string, input: PreviewControlObservation): boolean {
+    const run = this.live.get(runId);
+    if (!run || TERMINAL_RUN_STATUSES.has(run.projection.status)) return false;
+    const observation = PreviewControlObservation.parse(input);
+    if (!acceptsPreviewControl(run.projection.previewControlIntervals ?? [], observation))
+      return false;
+    this.commit(run, [observation]);
+    return true;
+  }
+
   getArtifactText(runId: string, artifactVersionId: string): string | null {
     return canReadArtifactBody(this.projectionOf(runId), artifactVersionId)
       ? this.store.getArtifactText(runId, artifactVersionId)
@@ -5192,12 +5473,14 @@ export class Coordinator {
   private releaseSettledBodies(runId?: string) {
     const summaries = this.store.listRuns();
     const current = runId ? this.store.getRun(runId) : null;
+    const sweepsSession =
+      !!current?.sessionId && !current.snapshot.providerHandoff && !isAsideRun(current.snapshot);
     const candidates = summaries
       .filter(
         (summary) =>
           !runId ||
           summary.runId === runId ||
-          (current?.sessionId && summary.sessionId === current.sessionId),
+          (sweepsSession && summary.sessionId === current?.sessionId),
       )
       .map((summary) => this.store.getRun(summary.runId)!)
       .filter((run) => canReleaseArtifactBodies(run.projection));
@@ -5211,12 +5494,14 @@ export class Coordinator {
             : this.primaryConversationTurn(run),
         );
     const changes: { runId: string; events: RunEvent[]; projection: RunProjection }[] = [];
+    const ordinary = summaries.filter((summary) => !isAsideRun(summary));
     for (const run of candidates) {
       const latest = run.sessionId
-        ? summaries.find((summary) => {
+        ? ordinary.find((summary) => {
             if (summary.sessionId !== run.sessionId || summary.status !== 'succeeded') return false;
             const candidate = this.store.getRun(summary.runId);
             return (
+              (!candidate?.snapshot.providerHandoff || summary.runId === run.runId) &&
               candidate?.snapshot.meeting?.participantId === run.snapshot.meeting?.participantId &&
               !!candidate?.projection.output?.artifactVersionIds.length
             );
@@ -5225,19 +5510,24 @@ export class Coordinator {
       const branched = this.store.hasForkBranch?.(run.runId) === true;
       const superseded = !branched && !!latest && latest.runId !== run.runId;
       // Step results stay so the run can be forked, until a later run of its session succeeds.
-      const later = summaries.slice(
-        0,
-        Math.max(
-          summaries.findIndex((summary) => summary.runId === run.runId),
+      const later = summaries
+        .slice(
           0,
-        ),
-      );
+          Math.max(
+            summaries.findIndex((summary) => summary.runId === run.runId),
+            0,
+          ),
+        )
+        .filter((summary) => !isAsideRun(summary));
       const stepsSuperseded =
         !branched &&
         (!!run.snapshot.meeting ||
           (!!run.sessionId &&
             later.some(
-              (summary) => summary.sessionId === run.sessionId && summary.status === 'succeeded',
+              (summary) =>
+                summary.sessionId === run.sessionId &&
+                summary.status === 'succeeded' &&
+                !this.store.getRun(summary.runId)?.snapshot.providerHandoff,
             )));
       const retained = [
         ...new Set([
@@ -5262,6 +5552,7 @@ export class Coordinator {
         changes.push({ runId: run.runId, ...prepared });
       }
       const operational: string[] = [];
+      if (run.snapshot.providerHandoff) operational.push(PROVIDER_HANDOFF);
       // A meeting participant owns one current context for its next turn, never a checkpoint archive.
       if (run.snapshot.meeting && !superseded) {
         const checkpoint = Object.values(run.projection.runtimeCheckpoints ?? {}).at(-1);
@@ -6564,6 +6855,21 @@ export class Coordinator {
       : (item ? [{ kind: 'run_input' as const, name: 'criteria' }] : bindings).map((binding) =>
           this.resolveInputs(run, spec.nodeId, [binding], spec.iterationId, requiredSources),
         );
+    const handoff = run.snapshot.providerHandoff;
+    const carriedHandoff = handoff
+      ? { runId: run.runId, textHash: handoff.textHash }
+      : run.snapshot.conversation?.handoff;
+    const handoffText =
+      carriedHandoff &&
+      run.snapshot.continuationTarget?.nodeId === spec.nodeId &&
+      !item &&
+      !contextRef &&
+      spec.assignment.kind === 'scheduled' &&
+      !spec.inputs
+        ? (this.continuedHandoff(carriedHandoff)?.text ?? null)
+        : null;
+    if (handoffText !== null && this.store.getArtifactText(run.runId, PROVIDER_HANDOFF) === null)
+      this.store.putArtifactText(run.runId, PROVIDER_HANDOFF, handoffText);
     const input: AgentStartInput = {
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
       ...(conversation ? { conversation } : {}),
@@ -6621,6 +6927,17 @@ export class Coordinator {
         ...(callables.replyToChildren ? { replyToChildren: true } : {}),
       },
       inputs: spec.inputs ?? [
+        ...(handoffText
+          ? [
+              {
+                name: 'Provider handoff',
+                kind: 'run_input' as const,
+                artifactVersionId: null,
+                sourceRef: PROVIDER_HANDOFF,
+                text: handoffText,
+              },
+            ]
+          : []),
         ...images.map((image) => ({
           name: image.name,
           kind: 'explicit_version' as const,
@@ -9193,8 +9510,18 @@ export class Coordinator {
     )
       return refuse('SCHEMA_INVALID', 'the answer does not match the question schema');
     const answers = command.payload.answers;
+    if (
+      answers.some((item) => item.attachments?.some((file) => file.kind === 'image_attachment')) &&
+      (!this.normalizeAnswerImage || (input.mode === 'live' && input.model.imageInput !== true))
+    )
+      return refuse('CAPABILITY_DENIED', 'the waiting model cannot receive image attachments');
+    let prepared: ReturnType<typeof prepareUserAnswer>;
+    try {
+      prepared = prepareUserAnswer(answers, this.ids, this.normalizeAnswerImage);
+    } catch {
+      return refuse('SCHEMA_INVALID', 'an answer attachment is invalid or exceeds its limit');
+    }
     const answerRef = this.ids.next('artifact_version');
-    const result = { status: 'answered', answers };
     const receipt = this.controlReceipt(
       run,
       command,
@@ -9203,17 +9530,27 @@ export class Coordinator {
         {
           type: 'user_input.answered',
           executionId,
-          payload: { requestId, executionId, attemptNo, answerRef, answerHash: hashOf(result) },
+          payload: {
+            requestId,
+            executionId,
+            attemptNo,
+            answerRef,
+            answerHash: hashOf(prepared.record),
+          },
         },
         ...tool.closing(answerRef),
         ...this.uiContinuation(run, pending),
       ],
       'applied',
       'immediate',
-      () => this.store.putArtifactText(run.runId, answerRef, canonicalJson(result)),
+      () => {
+        for (const [ref, file] of prepared.files)
+          this.store.putArtifactText(run.runId, ref, canonicalJson(file));
+        this.store.putArtifactText(run.runId, answerRef, canonicalJson(prepared.record));
+      },
     );
     run.userInputs.delete(requestId);
-    pending.finish(result);
+    pending.finish(prepared.result);
     this.wake(run);
     return receipt;
   }
@@ -9461,6 +9798,7 @@ export class Coordinator {
       return ProtectedContext.parse({ version: 1, text, hash: hashOf(text) });
     };
     const recordedPayloads = new Set<string>();
+    const sentAttachments = new Set<string>();
     let committedCheckpointChunks = new Set<string>();
     const committedCheckpointSources = new Map<
       string,
@@ -10334,6 +10672,19 @@ export class Coordinator {
           throw new Error('unknown or already recorded request');
         this.commit(run, [{ type: 'model.payload_recorded', executionId, payload: record }]);
         recordedPayloads.add(record.modelCallId);
+      },
+      recordSentAttachments: async (raw: SentAttachments) => {
+        requireActive();
+        const record = SentAttachments.parse(raw);
+        if (
+          !recordedPayloads.has(record.modelCallId) ||
+          lastCall?.modelCallId !== record.modelCallId ||
+          sentAttachments.has(record.modelCallId) ||
+          run.projection.modelCalls[record.modelCallId]?.finished
+        )
+          throw new Error('unknown or already reported request');
+        this.commit(run, [{ type: 'model.attachments_sent', executionId, payload: record }]);
+        sentAttachments.add(record.modelCallId);
       },
       pendingDirectives: () =>
         run.projection.directiveOrder.flatMap((id) => {
@@ -12213,11 +12564,12 @@ export class Coordinator {
           snapshot: input.harness?.snapshotHash ?? null,
         });
       let result: Record<string, unknown>;
+      let recordedResult: Record<string, unknown> | undefined;
       if (['preview_file', 'preview_app', 'preview_action'].includes(proposal.name)) {
         if (!this.previewTools)
           throw new ToolRefusal('CAPABILITY_DENIED', 'workspace preview unavailable');
         this.previewRuns.add(run);
-        result = await this.previewTools.execute(
+        const { recordedResult: recorded, ...response } = await this.previewTools.execute(
           {
             runId: input.runId,
             executionId,
@@ -12239,6 +12591,8 @@ export class Coordinator {
               }
             : undefined,
         );
+        recordedResult = recorded;
+        result = response;
       } else if (proposal.name === 'run_command') {
         const files = this.files;
         const harness = input.harness;
@@ -12504,7 +12858,8 @@ export class Coordinator {
         };
       }
       const resultRef = `result_${tool.toolCallId}`;
-      const text = JSON.stringify(result);
+      const evidence = recordedResult ?? result;
+      const text = JSON.stringify(evidence);
       const readPath =
         run.snapshot.meeting && proposal.name === 'read_file'
           ? MeetingReadPath.safeParse(result.path)
@@ -12544,13 +12899,13 @@ export class Coordinator {
                   'exitCode',
                   'files',
                 ]
-                  .filter((key) => result[key] !== undefined)
-                  .map((key) => [key, result[key]]),
+                  .filter((key) => evidence[key] !== undefined)
+                  .map((key) => [key, evidence[key]]),
               ),
               output:
-                typeof result.output === 'object' && result.output !== null
-                  ? (result.output as { text?: unknown }).text
-                  : (result.output ?? null),
+                typeof evidence.output === 'object' && evidence.output !== null
+                  ? (evidence.output as { text?: unknown }).text
+                  : (evidence.output ?? null),
             }),
             undefined,
             readPath?.success ? readPath.data : undefined,
@@ -12584,7 +12939,9 @@ export class Coordinator {
         toolCallId: tool.toolCallId,
         result: {
           ...result,
-          ...(text.length > 8192 && input.role.allowedCollaborationTools.includes('read_artifact')
+          ...(!recordedResult &&
+          text.length > 8192 &&
+          input.role.allowedCollaborationTools.includes('read_artifact')
             ? { contextSource: { toolCallId: tool.toolCallId } }
             : {}),
         },
@@ -12686,6 +13043,49 @@ function autoCancellationHash(sessionId: string | undefined): string {
   return hashOf({ type: 'cancel_auto_start', sessionId: sessionId ?? null });
 }
 
+function portableRequest(snapshot: RunSnapshot): string {
+  return (
+    snapshot.authoredRequest ??
+    snapshot.definition.input.brief
+      .split(
+        /\n(?:References \(pointers the person chose; they do not grant access to files or tools\):|Start from this earlier version:|Continue from the selected result below\.)/,
+        1,
+      )[0]
+      ?.trimEnd() ??
+    ''
+  );
+}
+
+type ContinuationState = {
+  target: NonNullable<RunSnapshot['continuationTarget']>;
+  model?: ModelProfileSnapshot;
+};
+
+function sameContinuationState(a: ContinuationState, b: ContinuationState): boolean {
+  if (a.target.kind !== b.target.kind) return false;
+  if (a.target.kind !== 'pi') return a.target.key === b.target.key;
+  const aUsesIdentity = Boolean(
+    a.model?.endpointIdentity && a.target.key.endsWith(`:${a.model.endpointIdentity}`),
+  );
+  const bUsesIdentity = Boolean(
+    b.model?.endpointIdentity && b.target.key.endsWith(`:${b.model.endpointIdentity}`),
+  );
+  if (aUsesIdentity && bUsesIdentity) {
+    if (a.target.key === b.target.key) return true;
+    return Boolean(
+      a.model?.provider === b.model?.provider &&
+        a.model?.endpointHash &&
+        a.model.endpointHash === b.model?.endpointHash,
+    );
+  }
+  if (!a.model || !b.model) return a.target.key === b.target.key;
+  if (a.model.provider !== b.model.provider) return false;
+  if (a.model.endpointHash || b.model.endpointHash)
+    return Boolean(a.model.endpointHash && a.model.endpointHash === b.model.endpointHash);
+  if (a.model.modelId || b.model.modelId) return a.model.modelId === b.model.modelId;
+  return a.target.key === b.target.key;
+}
+
 /** The text appended to a brief that starts from an earlier version. */
 function startPointText(
   version: { name: string; version: number },
@@ -12722,6 +13122,12 @@ function rejected(
     relatedEventIds: [],
     error,
   };
+}
+
+function withoutAsideConversation(request: StartRunRequest | CreateRunRequest) {
+  if (!('aside' in request) || request.aside !== true) return request;
+  const { conversation: _, ...asked } = request;
+  return asked;
 }
 
 function conflict(commandId: string, runId: string): Receipt {

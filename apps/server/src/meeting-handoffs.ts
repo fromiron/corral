@@ -23,7 +23,6 @@ import {
   planCriteriaLimit,
   planSessionCreate,
   planSessionEntry,
-  planSessionEntryUpdate,
   type SessionResult,
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
@@ -590,31 +589,25 @@ export class MeetingHandoffService {
 
   private updateEntry(stored: Stored) {
     const receipt = stored.receipt;
-    const session = this.repository.session(receipt.targetSessionId);
-    // The target session can already be gone; the surviving side still reads this handoff.
-    if (!session) return;
-    sessionOrThrow(
-      this.repository.saveSession(
-        planSessionEntryUpdate(
-          session,
-          receipt.targetSessionId,
-          receipt.entryId,
-          {
-            state:
-              receipt.state === 'cancelled'
-                ? 'dismissed'
-                : receipt.state === 'started'
-                  ? 'started'
-                  : receipt.state === 'refused'
-                    ? 'refused'
-                    : 'undelivered',
-            runId: receipt.runId,
-            detail: receipt.detail,
-          },
-          this.deps.clock.nowIso(),
-        ),
-      ),
-    );
+    const result = this.repository.updateSessionEntryNow(receipt.targetSessionId, receipt.entryId, {
+      state:
+        receipt.state === 'cancelled'
+          ? 'dismissed'
+          : receipt.state === 'started'
+            ? 'started'
+            : receipt.state === 'refused'
+              ? 'refused'
+              : 'undelivered',
+      runId: receipt.runId,
+      detail: receipt.detail,
+    });
+    if (
+      !result.ok &&
+      result.error === 'not_found' &&
+      !this.repository.session(receipt.targetSessionId)
+    )
+      return;
+    sessionOrThrow(result);
   }
 
   private view(stored: Stored): MeetingHandoffReceipt {

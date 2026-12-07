@@ -232,6 +232,8 @@ export class TabAnnotation {
   private generation = 0;
   private url: string | null = null;
   private readonly picks = new Map<string, Pick>();
+  private readonly pageWork = new Set<Promise<void>>();
+  private styleCleanupFailed = false;
   private mode: Mode | null = null;
   private context: unknown;
   private hasContext = false;
@@ -307,6 +309,11 @@ export class TabAnnotation {
   end() {
     const mode = this.mode;
     if (mode) this.finish(mode);
+  }
+
+  async drain() {
+    await Promise.all(this.pageWork);
+    if (this.styleCleanupFailed) throw new Error('Could not remove temporary annotation styles');
   }
 
   /** The tab's view moved, showed or hid. */
@@ -655,23 +662,23 @@ export class TabAnnotation {
     const result = await this.limited(mode, () => {
       const work = page.insertCSS(css, { cssOrigin: 'author' });
       // However late it lands, a rule nobody wants any more comes out again.
-      void work.then(
-        (key) => {
+      this.trackPageWork(
+        work.then(async (key) => {
           const wanted =
             !abandoned &&
             this.same(mode, page, generation) &&
             slot.version === version &&
             [...mode.styles.values()].some((slots) => [...slots.values()].includes(slot));
           if (!wanted) {
-            void page.removeInsertedCSS(key).catch(() => {});
+            await this.removeRule(page, key);
             return;
           }
-          if (slot.key) void page.removeInsertedCSS(slot.key).catch(() => {});
+          const previous = slot.key;
           slot.key = key;
           slot.selector = selector;
           slot.value = value;
-        },
-        () => {},
+          if (previous) await this.removeRule(page, previous);
+        }),
       );
       return work;
     });
@@ -1018,9 +1025,9 @@ export class TabAnnotation {
     if (page) {
       this.removeStyles(mode);
       if (!mode.busy)
-        void page
-          .executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: agentCall('reset', {}) }])
-          .catch(() => {});
+        this.trackPageWork(
+          page.executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: agentCall('reset', {}) }]),
+        );
     }
     this.host.removeView(mode.view);
     this.host.overlayClosed(mode.contents);
@@ -1059,10 +1066,28 @@ export class TabAnnotation {
 
   private unset(page: WebContents, slot: Slot) {
     slot.version++;
-    if (slot.key) void page.removeInsertedCSS(slot.key).catch(() => {});
+    if (slot.key) this.trackPageWork(this.removeRule(page, slot.key));
     slot.key = null;
     slot.selector = null;
     slot.value = null;
+  }
+
+  private async removeRule(page: WebContents, key: string) {
+    try {
+      await page.removeInsertedCSS(key);
+    } catch {
+      this.styleCleanupFailed = true;
+    }
+  }
+
+  private trackPageWork<T>(work: Promise<T>): Promise<T> {
+    const settled = work.then(
+      () => {},
+      () => {},
+    );
+    this.pageWork.add(settled);
+    void settled.then(() => this.pageWork.delete(settled));
+    return work;
   }
 
   private tell(mode: Mode, event: AnnotateEvent) {
@@ -1108,15 +1133,17 @@ export class TabAnnotation {
     return this.limited(
       mode,
       () =>
-        page
-          .executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: agentCall(op, args) }])
-          .then((value) =>
-            value === AGENT_MISSING
-              ? page.executeJavaScriptInIsolatedWorld(AGENT_WORLD, [
-                  { code: agentScript(op, args) },
-                ])
-              : value,
-          ),
+        this.trackPageWork(
+          page
+            .executeJavaScriptInIsolatedWorld(AGENT_WORLD, [{ code: agentCall(op, args) }])
+            .then((value) =>
+              value === AGENT_MISSING && this.mode === mode
+                ? page.executeJavaScriptInIsolatedWorld(AGENT_WORLD, [
+                    { code: agentScript(op, args) },
+                  ])
+                : value,
+            ),
+        ),
       skippable,
     );
   }

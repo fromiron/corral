@@ -185,6 +185,7 @@ async function mount({
   statuses = {} as Record<string, string>,
   runOrder = [] as string[],
   head = to,
+  base = 'old line\nold second\nold third\n',
   attach = undefined as
     | ((attachment: TextAttachment, capture: AttachmentCapture) => void | Promise<void>)
     | undefined,
@@ -248,7 +249,7 @@ async function mount({
       })),
       fileVersions: vi.fn(async (_s: string, _f: string, _t: string, path: string) => ({
         path,
-        before: { kind: 'text', text: 'old line\n' },
+        before: { kind: 'text', text: base },
         after: { kind: 'text', text: 'new line\nsecond line\nthird line\n' },
       })),
       hunks: async () => ({
@@ -258,6 +259,27 @@ async function mount({
         patchHash: 'c'.repeat(64),
         hunks: [{ id: 'd'.repeat(64), patch: '@@ -1 +1,3 @@\n-old line\n+new line' }],
       }),
+      searchComparison: vi.fn(async () => ({
+        from,
+        to: copy.to,
+        query: 'old',
+        caseSensitive: false,
+        matches: [
+          {
+            path: copy.files[0],
+            side: 'base',
+            line: 2,
+            column: 1,
+            length: 3,
+            preview: 'old second',
+            highlight: { start: 0, length: 3 },
+          },
+        ],
+        searchedFiles: 1,
+        totalFiles: 1,
+        skippedFiles: 0,
+        truncated: false,
+      })),
       verifications: async () => [],
       fileOperations: async () => [],
       decisions: async () => [],
@@ -1012,7 +1034,7 @@ it('moves between files with the list and the brace keys, stopping at the ends',
   await press('}', document.activeElement as Element);
   expect(view.searches).toHaveLength(count);
   // A text field keeps its keys.
-  const filter = view.container.querySelector('input[type="search"]');
+  const filter = view.container.querySelector('input[aria-label="Files.filterSearch"]');
   if (!filter) throw new Error('Missing file filter');
   await press('{', filter);
   expect(view.searches).toHaveLength(count);
@@ -1190,7 +1212,9 @@ it('a file in more than one group shows no status or line counts on its rows; on
   );
   expect(single?.querySelector('[title="Files.status.added"]')?.textContent).toBe('A');
   // Counted from the answer, not from the groups left on screen by a filter.
-  const filter = view.container.querySelector<HTMLInputElement>('input[type="search"]');
+  const filter = view.container.querySelector<HTMLInputElement>(
+    'input[aria-label="Files.filterSearch"]',
+  );
   if (!filter) throw new Error('Missing file filter');
   await act(async () => setValue(filter, 'b.ts'));
   expect(rowsOf(view.container, 'b.ts').map(rowName)).toEqual([
@@ -1255,7 +1279,9 @@ it('keeps a list whose files all changed during one run flat', async () => {
 
 it('filters rows inside the groups and hides a group left without rows', async () => {
   const view = await mount({ search: { scope: 'session' }, ...twoRuns });
-  const filter = view.container.querySelector<HTMLInputElement>('input[type="search"]');
+  const filter = view.container.querySelector<HTMLInputElement>(
+    'input[aria-label="Files.filterSearch"]',
+  );
   if (!filter) throw new Error('Missing file filter');
   await act(async () => setValue(filter, 'b.ts'));
   expect(groupsShown(view.container).map(([, rows]) => rows)).toEqual([['b.ts'], ['b.ts']]);
@@ -1297,4 +1323,82 @@ it('regroups when a new answer moves a file to another group', async () => {
     ['b.ts', 'c.ts'],
     ['a.ts', 'b.ts'],
   ]);
+});
+
+it('a search jump in the raw view shows the side it found and marks the line', async () => {
+  reviewWidth(1280);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  Element.prototype.getAnimations ??= () => [];
+  const scrolled = vi.fn();
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scrolled;
+  cleanups.push(async () => {
+    Element.prototype.scrollIntoView = scroll;
+  });
+  const view = await mount();
+  const input = view.container.querySelector<HTMLInputElement>('search input');
+  if (!input) throw new Error('Missing comparison search');
+  await act(async () => setValue(input, 'old'));
+  await act(async () => input.form?.requestSubmit());
+  await act(async () => {});
+  const match = view.container.querySelector<HTMLButtonElement>(
+    '[data-testid="comparison-search-match"]',
+  );
+  await act(async () => match?.click());
+  await act(async () => {});
+  await view.click('Files.raw');
+  const line = view.container.querySelector('[data-testid="raw-jump-line"]');
+  expect(line?.textContent).toBe('old second');
+  expect(line?.closest('pre')?.textContent).toBe('old line\nold second\nold third\n');
+  expect(scrolled.mock.contexts).toContain(line);
+});
+
+it('a raw jump finds lines that end in a lone carriage return and downloads the side it shows', async () => {
+  reviewWidth(1280);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  Element.prototype.getAnimations ??= () => [];
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = () => {};
+  const blobs: Blob[] = [];
+  const createObjectURL = URL.createObjectURL;
+  const revokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = (blob: Blob) => {
+    blobs.push(blob);
+    return 'blob:download';
+  };
+  URL.revokeObjectURL = () => {};
+  const anchorClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = () => {};
+  cleanups.push(async () => {
+    Element.prototype.scrollIntoView = scroll;
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+    HTMLAnchorElement.prototype.click = anchorClick;
+  });
+  const base = 'old line\rold second\rold third\r';
+  const view = await mount({ base });
+  const input = view.container.querySelector<HTMLInputElement>('search input');
+  if (!input) throw new Error('Missing comparison search');
+  await act(async () => setValue(input, 'old'));
+  await act(async () => input.form?.requestSubmit());
+  await act(async () => {});
+  const match = view.container.querySelector<HTMLButtonElement>(
+    '[data-testid="comparison-search-match"]',
+  );
+  await act(async () => match?.click());
+  await act(async () => {});
+  await view.click('Files.raw');
+  const line = view.container.querySelector('[data-testid="raw-jump-line"]');
+  expect(line?.textContent).toBe('old second');
+  expect(line?.closest('pre')?.textContent).toBe(base);
+  await view.click('Files.downloadFile');
+  expect(await blobs.at(-1)?.text()).toBe(base);
 });

@@ -930,6 +930,126 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       status TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (session_id, operation_id)
     ) STRICT;`,
   },
+  {
+    name: '0060_proof_review_guides',
+    sql: `CREATE TABLE IF NOT EXISTS proof_review_guides (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+      guide_json TEXT NOT NULL CHECK(json_valid(guide_json))
+    ) STRICT;`,
+  },
+  {
+    name: '0061_pull_request_wake_events',
+    sql: `CREATE TABLE IF NOT EXISTS pull_request_wake_events (
+      event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL, number INTEGER NOT NULL, at TEXT NOT NULL,
+      outcome TEXT NOT NULL, reason TEXT NOT NULL, head_sha TEXT NOT NULL, next_head_sha TEXT,
+      changes_json TEXT NOT NULL CHECK (json_valid(changes_json)),
+      checks_json TEXT NOT NULL CHECK (json_valid(checks_json)),
+      entry_id TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS pull_request_wake_events_by_session
+      ON pull_request_wake_events (session_id, event_id);`,
+  },
+  {
+    name: '0062_sub_session_delegation_origin',
+    sql: `CREATE TABLE IF NOT EXISTS comparison_commands (
+  command_id TEXT PRIMARY KEY,
+  parent_session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+  request_hash TEXT NOT NULL,
+  source_json TEXT CHECK(json_valid(source_json))
+) STRICT;`,
+    data: (db) => {
+      const columns = new Set(
+        (db.prepare('PRAGMA table_info(work_sessions)').all() as { name: string }[]).map(
+          (column) => column.name,
+        ),
+      );
+      if (!columns.has('delegation_origin_json'))
+        db.exec(
+          'ALTER TABLE work_sessions ADD COLUMN delegation_origin_json TEXT CHECK(json_valid(delegation_origin_json))',
+        );
+      if (!columns.has('comparison_origin_json'))
+        db.exec(
+          'ALTER TABLE work_sessions ADD COLUMN comparison_origin_json TEXT CHECK(json_valid(comparison_origin_json))',
+        );
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS work_sessions_delegation_origin
+  ON work_sessions(parent_session_id, delegation_origin_json) WHERE delegation_origin_json IS NOT NULL`);
+    },
+  },
+  {
+    name: '0063_session_triage_and_branch_search',
+    sql: `CREATE INDEX IF NOT EXISTS run_events_by_recorded_at
+      ON run_events (run_id, json_extract(event_json, '$.recordedAt'));
+    CREATE TABLE IF NOT EXISTS session_triage_observations (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('pr_merged', 'parent_merged', 'pr_attention')),
+      source TEXT NOT NULL,
+      observed_at TEXT NOT NULL,
+      PRIMARY KEY (session_id, kind)
+    ) STRICT;`,
+    data: (db) => {
+      const columnsOf = (table: string) =>
+        new Set(
+          (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+            (column) => column.name,
+          ),
+        );
+      if (!columnsOf('session_worktrees').has('last_observed_branch'))
+        db.exec('ALTER TABLE session_worktrees ADD COLUMN last_observed_branch TEXT');
+      const sessionColumns = columnsOf('work_sessions');
+      if (!sessionColumns.has('triage_json'))
+        db.exec(
+          'ALTER TABLE work_sessions ADD COLUMN triage_json TEXT CHECK (triage_json IS NULL OR json_valid(triage_json))',
+        );
+      if (!sessionColumns.has('triage_watermark'))
+        db.exec('ALTER TABLE work_sessions ADD COLUMN triage_watermark TEXT');
+      if (!sessionColumns.has('triage_evidence_at'))
+        db.exec('ALTER TABLE work_sessions ADD COLUMN triage_evidence_at TEXT');
+    },
+  },
+  {
+    name: '0064_session_triage_provenance',
+    sql: `CREATE TABLE IF NOT EXISTS session_triage_activity (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL,
+      recorded_at TEXT NOT NULL,
+      reason TEXT NOT NULL CHECK (reason IN ('failure', 'pr_attention'))
+    ) STRICT;`,
+    data: (db) => {
+      const columnsOf = (table: string) =>
+        new Set(
+          (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+            (column) => column.name,
+          ),
+        );
+      if (!columnsOf('work_sessions').has('triage_activity_watermark'))
+        db.exec(
+          'ALTER TABLE work_sessions ADD COLUMN triage_activity_watermark INTEGER NOT NULL DEFAULT 0',
+        );
+      if (!columnsOf('session_worktrees').has('created_branch'))
+        db.exec('ALTER TABLE session_worktrees ADD COLUMN created_branch TEXT');
+      if (!columnsOf('session_triage_observations').has('copy_generation'))
+        db.exec('ALTER TABLE session_triage_observations ADD COLUMN copy_generation INTEGER');
+      const watchColumns = columnsOf('pull_request_watches');
+      if (!watchColumns.has('copy_generation'))
+        db.exec('ALTER TABLE pull_request_watches ADD COLUMN copy_generation INTEGER');
+      if (!watchColumns.has('repository'))
+        db.exec('ALTER TABLE pull_request_watches ADD COLUMN repository TEXT');
+      if (!watchColumns.has('associated_head_sha'))
+        db.exec('ALTER TABLE pull_request_watches ADD COLUMN associated_head_sha TEXT');
+    },
+  },
+  {
+    name: '0065_imported_cli_sessions',
+    sql: `CREATE TABLE IF NOT EXISTS imported_cli_sessions (
+      source TEXT NOT NULL CHECK (source IN ('claude_code', 'codex')),
+      native_session_id TEXT NOT NULL,
+      session_id TEXT NOT NULL UNIQUE REFERENCES work_sessions(id) ON DELETE CASCADE,
+      origin_json TEXT NOT NULL CHECK (json_valid(origin_json)),
+      messages_json TEXT NOT NULL CHECK (json_valid(messages_json)),
+      PRIMARY KEY (source, native_session_id)
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

@@ -4,6 +4,7 @@ import {
   ImageAttachments,
   PermissionMode,
   type TextAttachment,
+  textAttachmentKey,
 } from '@corral/contracts';
 import type { SessionIntent } from '@corral/core';
 import { validTextAttachments } from '@corral/core';
@@ -29,6 +30,7 @@ export interface ComposerDraft {
   taskScope?: 'review_only';
   verificationScope?: 'release';
   attachments?: TextAttachment[];
+  pinTokens?: Record<string, string>;
   text: string;
   intent: SessionIntent | null;
   target: string | null;
@@ -60,11 +62,45 @@ const isMention = (value: unknown): value is MentionItem => {
   );
 };
 
+const migratePinTokens = (
+  attachments: readonly TextAttachment[] | undefined,
+  raw: Record<string, string>,
+): Record<string, string> => {
+  if (!attachments?.length) return {};
+  const out: Record<string, string> = { ...raw };
+  for (const item of attachments) {
+    const attachmentKey = textAttachmentKey(item);
+    if (out[attachmentKey]) continue;
+    const legacy = item.provenance?.kind === 'thread' ? out[item.provenance.sessionId] : undefined;
+    if (legacy) out[attachmentKey] = legacy;
+  }
+  const activeKeys = new Set(attachments.map(textAttachmentKey));
+  for (const entryKey of Object.keys(out)) {
+    if (!activeKeys.has(entryKey)) delete out[entryKey];
+  }
+  return out;
+};
+
 export function parseComposerDraft(raw: string | null): ComposerDraft {
   if (!raw) return empty();
   if (!raw.startsWith('{"v":2')) return empty(raw);
   try {
     const value = JSON.parse(raw) as Record<string, unknown>;
+    const attachments = Array.isArray(value.attachments)
+      ? validTextAttachments(value.attachments)
+        ? value.attachments
+        : []
+      : undefined;
+    const rawPinTokens =
+      value.pinTokens && typeof value.pinTokens === 'object' && !Array.isArray(value.pinTokens)
+        ? Object.fromEntries(
+            Object.entries(value.pinTokens as Record<string, unknown>).filter(
+              (entry): entry is [string, string] =>
+                entry[0].length > 0 && typeof entry[1] === 'string' && entry[1].length > 0,
+            ),
+          )
+        : undefined;
+    const pinTokens = rawPinTokens ? migratePinTokens(attachments, rawPinTokens) : undefined;
     return {
       ...(HarnessBindingRef.safeParse(value.harness).success
         ? { harness: HarnessBindingRef.parse(value.harness) }
@@ -85,9 +121,8 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
       text: typeof value.text === 'string' ? value.text : '',
       ...(value.taskScope === 'review_only' ? { taskScope: 'review_only' as const } : {}),
       ...(value.verificationScope === 'release' ? { verificationScope: 'release' as const } : {}),
-      ...(Array.isArray(value.attachments)
-        ? { attachments: validTextAttachments(value.attachments) ? value.attachments : [] }
-        : {}),
+      ...(attachments !== undefined ? { attachments } : {}),
+      ...(pinTokens && Object.keys(pinTokens).length ? { pinTokens } : {}),
       intent: INTENTS.includes(value.intent as SessionIntent)
         ? (value.intent as SessionIntent)
         : null,
@@ -168,6 +203,7 @@ export function clearSentComposerDraft(
   writeComposerDraft(sessionId, {
     ...empty(),
     ...(preserveAttachments ? { attachments: previous.attachments } : {}),
+    ...(preserveAttachments && previous.pinTokens ? { pinTokens: previous.pinTokens } : {}),
     ...(preserveImages ? { images: previous.images } : {}),
   });
   window.dispatchEvent(

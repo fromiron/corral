@@ -49,6 +49,7 @@ import {
   type ToolDefinition,
   type WriteToolInput,
 } from '@earendil-works/pi-coding-agent';
+import { attachmentEvidence } from './attachment-evidence.ts';
 import type { Channel } from './channel.ts';
 import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import { extensionUi } from './extension-ui.ts';
@@ -75,6 +76,7 @@ import {
 } from './reasoning.ts';
 import { providerRequestFence } from './request-fence.ts';
 import {
+  assertAnswerAttachmentPayload,
   assertImagePayload,
   assertProtectedPayload,
   checkpointContext,
@@ -82,11 +84,16 @@ import {
   requestRecord,
   resumedMessages,
   withProtectedContext,
+  withRequiredAnswerAttachments,
   withRequiredImages,
 } from './request-record.ts';
 import { managedRetryStream, streamedText } from './request-retry.ts';
 import { brokerParameters, describeTool } from './static-tools.ts';
-import { corralToolResultContent } from './tool-result-content.ts';
+import {
+  type AnswerAttachmentContent,
+  corralToolResultContent,
+  createAnswerAttachmentDelivery,
+} from './tool-result-content.ts';
 import { normalizeUsage } from './usage.ts';
 import type { WorkerDeps } from './worker.ts';
 import {
@@ -364,6 +371,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         if (event.type === 'error') return { ...event, error: proxyMessage(event.error) };
         return event;
       };
+      const answerAttachments = createAnswerAttachmentDelivery();
       const oneRequest = (
         _model: Model<string>,
         context: Context,
@@ -372,6 +380,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         logicalRequestId: string,
         retryIndex: number,
         attempts: { modelCallId?: string },
+        requiredAnswers: AnswerAttachmentContent[],
       ) => {
         const out = createAssistantMessageEventStream();
         // The turn this attempt answers; only a turn response can be cut by an interrupt.
@@ -404,7 +413,10 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               `Skill resources: skills/${skill.name}/\n${skill.content}`;
           }
         }
-        let requestContext = pruneToolResults(normalizeContext(owned));
+        let requestContext = withRequiredAnswerAttachments(
+          pruneToolResults(normalizeContext(owned)),
+          requiredAnswers,
+        );
         if (session && supportsFixedToolDeclarations(model)) {
           const catalog = session
             .getAllTools()
@@ -433,6 +445,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         requests = requests.then(async () => {
           let modelCallId: string | undefined;
           let observed = false;
+          let unfencedSent: Promise<void> | null = null;
           // The one judgement of how this attempt ended: the record and what follows share it.
           const report = (answer: AssistantMessage, text = textOf(answer)) => {
             const verdict = verdictOf(flight, answer);
@@ -574,6 +587,16 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             const chosen = reasoningRequest(model, options, permit.reasoning);
             const outputCap = requestOutputCap(chosen.model, permit.maxOutputTokens);
             const fence = providerRequestFence(model, undefined, options?.signal);
+            let recordUnfencedSent: (() => Promise<void>) | null = null;
+            const flushUnfencedSent = async () => {
+              if (!unfencedSent) {
+                const sendSent = recordUnfencedSent;
+                if (!sendSent) return;
+                recordUnfencedSent = null;
+                unfencedSent = sendSent().catch(() => undefined);
+              }
+              await unfencedSent;
+            };
             if (requestPurpose === 'turn' || requestPurpose === 'retry')
               lastPrepared = requestContext;
             const stream = await deps.streamFn(chosen.model, requestContext, {
@@ -582,13 +605,24 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               ...(fence ? { fetch: fence.fetch, transport: 'sse' as const } : {}),
               apiKey: start.model.endpoint?.keyless ? undefined : (permit.apiKey ?? undefined),
               maxTokens: outputCap,
+              onResponse: async (response, responseModel) => {
+                const flushed = flushUnfencedSent();
+                await options?.onResponse?.(response, responseModel);
+                await flushed;
+              },
               onPayload: async (payload, payloadModel) => {
                 const updated = await options?.onPayload?.(payload, payloadModel);
-                const actual = cleanJson(updated ?? payload);
-                const serialized = canonicalJson(actual);
+                const actual = structuredClone(updated ?? payload);
+                const json = cleanJson(actual);
+                const serialized = canonicalJson(json);
                 assertProtectedPayload(actual, protectedSections, serialized);
                 if (requestPurpose === 'turn' || requestPurpose === 'retry')
                   assertImagePayload(actual, start.images);
+                assertAnswerAttachmentPayload(
+                  model.api === 'bedrock-converse-stream' ? actual : json,
+                  requiredAnswers,
+                  model.api,
+                );
                 const wire = verifyReasoningWire(
                   model,
                   actual,
@@ -622,7 +656,18 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 });
                 if (cancelled || options?.signal?.aborted)
                   throw new Error('cancelled before HTTP dispatch');
-                fence?.approve(actual);
+                const attachments = attachmentEvidence(
+                  [
+                    ...start.inputs.map((input) => input.text),
+                    ...[...directives.values()].map((directive) => directive.text),
+                  ],
+                  serialized,
+                );
+                const recordSent = attachments
+                  ? () => ack({ type: 'request_attachments', modelCallId, attachments })
+                  : null;
+                recordUnfencedSent = recordSent ? () => recordSent().then(() => undefined) : null;
+                fence?.approve(actual, () => flushUnfencedSent());
                 return actual;
               },
             });
@@ -633,6 +678,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 send({ type: 'stream', modelCallId, chunkIndex: chunkIndex++, text: delta });
             });
             for await (const event of stream) {
+              if (event.type !== 'error') await flushUnfencedSent();
+              else if (unfencedSent) await unfencedSent;
               if (event.type === 'done' || event.type === 'error') {
                 const answer = event.type === 'done' ? event.message : event.error;
                 meter.observe(requestContext, model, answer);
@@ -656,6 +703,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             }
             out.end(proxyMessage(answer));
           } catch {
+            if (unfencedSent) await unfencedSent;
             const answer = failedMessage(
               cancelled || options?.signal?.aborted ? 'aborted' : 'error',
               deps.now(),
@@ -693,6 +741,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         streamSimple: (selected, context, options) => {
           const requestPurpose = nativeDepth ? 'extension' : purpose;
           const logicalRequestId = `request_${++logicalRequests}`;
+          const requiredAnswers = requestPurpose === 'turn' ? answerAttachments.take() : [];
           const attempts: { modelCallId?: string } = {};
           // Only a turn response can be cut by an interrupt; a cut is never retried.
           const flight: TurnFlight | null =
@@ -750,6 +799,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 logicalRequestId,
                 attempt,
                 attempts,
+                requiredAnswers,
               ),
           });
           if (flight)
@@ -900,7 +950,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               (name === 'reply' && replyCompletesAssignment(start.assignment, reply.result ?? {}))
             )
               completionAccepted = true;
-            return corralToolResultContent(name, reply.result ?? {});
+            return corralToolResultContent(name, reply.result ?? {}, answerAttachments.record);
           },
         };
       });

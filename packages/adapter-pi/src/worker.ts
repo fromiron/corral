@@ -15,11 +15,13 @@ import {
 import {
   type AssistantMessage,
   type Context,
+  createAssistantMessageEventStream,
   type Message,
   type Model,
   normalizeContext,
   type SimpleStreamOptions,
 } from '@earendil-works/pi-ai';
+import { attachmentEvidence } from './attachment-evidence.ts';
 import type { Channel } from './channel.ts';
 import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import type { EndpointSpec } from './endpoint.ts';
@@ -45,6 +47,7 @@ import {
 } from './reasoning.ts';
 import { providerRequestFence } from './request-fence.ts';
 import {
+  assertAnswerAttachmentPayload,
   assertImagePayload,
   assertProtectedPayload,
   checkpointContext,
@@ -52,10 +55,15 @@ import {
   requestRecord,
   resumedMessages,
   withProtectedContext,
+  withRequiredAnswerAttachments,
   withRequiredImages,
 } from './request-record.ts';
 import { managedRetryStream, streamedText } from './request-retry.ts';
-import { corralToolResultContent } from './tool-result-content.ts';
+import {
+  type AnswerAttachmentContent,
+  corralToolResultContent,
+  createAnswerAttachmentDelivery,
+} from './tool-result-content.ts';
 import { normalizeUsage } from './usage.ts';
 import {
   adviseArguments,
@@ -279,6 +287,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     const authorized = new Map<string, string>();
     let logicalRequests = 0;
     let logicalRequestId = '';
+    const answerAttachments = createAnswerAttachmentDelivery();
+    let requiredAnswers: AnswerAttachmentContent[] = [];
 
     const intentTools = new Set<string>();
     const intents = (model?.contextWindow ?? 0) >= INTENT_MIN_WINDOW;
@@ -305,7 +315,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           (name === 'reply' && replyCompletesAssignment(start.assignment, reply.result ?? {}))
         )
           completionAccepted = true;
-        return corralToolResultContent(name, reply.result ?? {});
+        return corralToolResultContent(name, reply.result ?? {}, answerAttachments.record);
       },
     }));
 
@@ -346,8 +356,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       }
     };
     const prepareFixed = async (context: AgentContext, retryIndex: number) => {
-      if (!retryIndex) logicalRequestId = `request_${++logicalRequests}`;
-      let preparedContext = context;
+      if (!retryIndex) {
+        logicalRequestId = `request_${++logicalRequests}`;
+        requiredAnswers = answerAttachments.take();
+      }
+      let preparedContext = withRequiredAnswerAttachments(context, requiredAnswers);
       const prepare = async () => {
         unrecorded = true;
         const state = await call({ type: 'get_protected_context' });
@@ -484,7 +497,10 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               });
               return { type: 'reprepare' as const, directives: [] };
             }
-            let restored = withRequiredImages(compacted.context, start.images);
+            let restored = withRequiredAnswerAttachments(
+              withRequiredImages(compacted.context, start.images),
+              requiredAnswers,
+            );
             if (state.value) restored = withProtectedContext(restored, state.value).context;
             if (meter.measure(restored, model).tokens >= hardLimit)
               throw new Error('compacted context still exceeds model capacity');
@@ -612,11 +628,23 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       m: Model<string>,
       context: Context,
       options?: SimpleStreamOptions,
-      requireImages = true,
+      checkUserSources = true,
     ): ReturnType<StreamFn> {
       const measured = inspectContext(context);
-      if (requireImages) lastPrepared = context;
+      const answers = checkUserSources ? requiredAnswers : [];
+      if (checkUserSources) lastPrepared = context;
       const fence = providerRequestFence(m, undefined, options?.signal);
+      let recordUnfencedSent: (() => Promise<void>) | null = null;
+      let unfencedSent: Promise<void> | null = null;
+      const flushUnfencedSent = async () => {
+        if (!unfencedSent) {
+          const sendSent = recordUnfencedSent;
+          if (!sendSent) return;
+          recordUnfencedSent = null;
+          unfencedSent = sendSent().catch(() => undefined);
+        }
+        await unfencedSent;
+      };
       const chosen = reasoningRequest(m, options, active?.reasoning);
       const outputCap = active ? requestOutputCap(chosen.model, active.maxOutputTokens) : undefined;
       const stream = deps.streamFn(chosen.model, normalizeContext(context), {
@@ -627,11 +655,24 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         ...(fence ? { fetch: fence.fetch, transport: 'sse' as const } : {}),
         ...(keyOf(active.apiKey) ? { apiKey: keyOf(active.apiKey) } : {}),
         ...(outputCap ? { maxTokens: outputCap } : {}),
+        onResponse: async (response, responseModel) => {
+          const flushed = flushUnfencedSent();
+          await options?.onResponse?.(response, responseModel);
+          await flushed;
+        },
         onPayload: async (payload, payloadModel) => {
           const actual = (await options?.onPayload?.(payload, payloadModel)) ?? payload;
-          const serialized = canonicalJson(JSON.parse(JSON.stringify(actual)));
+          const json = JSON.parse(JSON.stringify(actual)) as unknown;
+          const serialized = canonicalJson(json);
           assertProtectedPayload(actual, protectedSections, serialized);
-          if (requireImages) assertImagePayload(actual, start.images);
+          if (checkUserSources) {
+            assertImagePayload(actual, start.images);
+            assertAnswerAttachmentPayload(
+              m.api === 'bedrock-converse-stream' ? actual : json,
+              answers,
+              m.api,
+            );
+          }
           const wire = verifyReasoningWire(
             m,
             actual,
@@ -650,14 +691,69 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               ...(contextUsage ? { contextUsage } : {}),
               ...(wire ? { reasoning: wire } : {}),
             });
-            if (reply.type !== 'ack' || cancelled) throw new Error('provider payload refused');
+            if (reply.type !== 'ack' || cancelled || options?.signal?.aborted)
+              throw new Error('provider payload refused');
+            const attachments = attachmentEvidence(
+              [
+                ...start.inputs.map((input) => input.text),
+                ...[...directives.values()].map((directive) => directive.text),
+              ],
+              serialized,
+            );
+            const recordSent = attachments
+              ? () =>
+                  call({
+                    type: 'request_attachments',
+                    modelCallId: active.modelCallId,
+                    attachments,
+                  })
+              : null;
+            recordUnfencedSent = recordSent ? () => recordSent().then(() => undefined) : null;
+            fence?.approve(actual, () => flushUnfencedSent());
+            return actual;
           }
           fence?.approve(actual);
           return actual;
         },
       });
       port.send({ type: 'request_dispatched', ...head, modelCallId: active.modelCallId });
-      return stream;
+      if (fence) return stream;
+      const out = createAssistantMessageEventStream();
+      void (async () => {
+        try {
+          const inner = await stream;
+          for await (const event of inner) {
+            if (event.type !== 'error') await flushUnfencedSent();
+            else if (unfencedSent) await unfencedSent;
+            out.push(event);
+          }
+          out.end(await inner.result());
+        } catch (error) {
+          if (unfencedSent) await unfencedSent;
+          const aborted = cancelled || Boolean(options?.signal?.aborted);
+          const message: AssistantMessage = {
+            role: 'assistant',
+            content: [],
+            api: chosen.model.api,
+            provider: chosen.model.provider,
+            model: chosen.model.id,
+            usage: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 0,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: aborted ? 'aborted' : 'error',
+            errorMessage: error instanceof Error ? error.message : String(error),
+            timestamp: Date.now(),
+          };
+          out.push({ type: 'error', reason: aborted ? 'aborted' : 'error', error: message });
+          out.end(message);
+        }
+      })();
+      return out;
     }
 
     agent = new Agent({

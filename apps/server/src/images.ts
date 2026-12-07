@@ -59,6 +59,19 @@ function normalize(input: Buffer): Buffer {
   return normalized;
 }
 
+export function normalizeAnswerImage(data: string) {
+  const input = Buffer.from(data, 'base64');
+  if (input.toString('base64') !== data) throw new Error('invalid image encoding');
+  const body = normalize(input);
+  return {
+    data: body.toString('base64'),
+    bytes: body.length,
+    width: body.readUInt32BE(16),
+    height: body.readUInt32BE(20),
+    sha256: sha256(body),
+  };
+}
+
 export class ImageStore {
   private readonly db: Db;
   private readonly clock: Clock;

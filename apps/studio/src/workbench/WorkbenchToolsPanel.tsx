@@ -13,7 +13,7 @@ export type ToolsTab = 'tasks' | 'preview';
 /**
  * The tools pane: Tasks (package scripts, deployments, copy commands) and Preview
  * (preview leases and the service preview). Both tabs stay mounted, so switching never restarts
- * a task, a lease poll or an open preview. With `onViewChange` the inner tab is the caller's
+ * a task or an open preview. With `onViewChange` the inner tab is the caller's
  * (the panel's 작업 tab remembers it); `view` null is a tab nobody has picked yet.
  */
 export function WorkbenchToolsPanel({

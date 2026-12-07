@@ -593,6 +593,53 @@ describe('team selector', () => {
     expect(Object.keys(models ?? {})).toEqual(['model-a', 'model-b']);
   });
 
+  it('a saved team role run by an external agent needs no Pi model prepared', async () => {
+    const corral = linearCorral(['review']);
+    corral.roles = corral.roles.map((role) => ({
+      ...role,
+      modelProfile: 'model-b',
+      externalAgentId: 'agy',
+    }));
+    const asked: (readonly string[] | undefined)[] = [];
+    const started: string[] = [];
+    const starter = createAutoStarter({
+      corral: () => ({ definition: corral, definitionRevision: 1 }),
+      prepareModels: (_request, profiles) => {
+        asked.push(profiles);
+        const list = profiles ?? ['model-a'];
+        return list.includes('model-b')
+          ? { ok: false, error: { code: 'CAPABILITY_DENIED', message: 'model-b: sign in' } }
+          : {
+              ok: true,
+              models: Object.fromEntries(
+                list.map((profile) => [
+                  profile,
+                  { profile, provider: null, modelId: null, auth: 'mock' as const },
+                ]),
+              ),
+            };
+      },
+      startRun: (request) => {
+        started.push(request.commandId);
+        return accepted(request.commandId);
+      },
+    });
+    const result = await starter.start(
+      {
+        commandId: 'cmd_external',
+        sessionId: 's',
+        brief: 'x',
+        mode: 'live',
+        choice,
+        team: { corralId: 'c' },
+      },
+      { fileTools: false },
+    );
+    expect(result.receipt.error).toBeUndefined();
+    expect(started).toEqual(['cmd_external']);
+    expect(asked).toEqual([undefined]);
+  });
+
   it('a missing Corral is refused, never replaced by another team', async () => {
     const started: Started[] = [];
     const starter = createAutoStarter({

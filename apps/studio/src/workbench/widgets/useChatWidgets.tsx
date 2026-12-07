@@ -4,6 +4,7 @@ import {
   canReleaseArtifactBodies,
   pendingInteractions,
   type RunProjection,
+  type SessionEntry,
 } from '@corral/core';
 import {
   estimateRunCost,
@@ -34,6 +35,7 @@ import { useServices } from '../../services.tsx';
 import { type CompactReason, compactTarget } from '../compactTarget.ts';
 import { useQuestionNotice } from '../questionNotice.ts';
 import { readRunView } from '../readRunView.ts';
+import { type AttachedReference, attachedReferences } from './attachedReferences.ts';
 import { contextCalls } from './contextCalls.ts';
 import {
   type actionRequired,
@@ -70,6 +72,8 @@ export interface ChatWidgetModel {
   readState: 'empty' | 'loading' | 'ready' | 'error';
   retryRead: () => void;
   context: ContextPresentation;
+  providerHandoff?: import('@corral/contracts').ProviderHandoffMetadata;
+  attached?: AttachedReference[];
   reserveTokens: number | null;
   chips: ReturnType<typeof visibleWidgets>;
   changesLabel: 'provisional' | 'fixed' | 'unavailable' | 'error' | null;
@@ -133,6 +137,7 @@ export function ChatWidgetProvider({
   presentationRunId,
   live,
   runIds,
+  entries = NO_ENTRIES,
   children,
 }: {
   sessionId: string;
@@ -140,17 +145,21 @@ export function ChatWidgetProvider({
   live: boolean;
   /** The session's runs, oldest first. */
   runIds: readonly string[];
+  entries?: readonly SessionEntry[];
   children: ReactNode;
 }) {
-  const model = useChatWidgetState(sessionId, presentationRunId, live, runIds);
+  const model = useChatWidgetState(sessionId, presentationRunId, live, runIds, entries);
   return <ChatWidgetContext.Provider value={model}>{children}</ChatWidgetContext.Provider>;
 }
+
+const NO_ENTRIES: readonly SessionEntry[] = [];
 
 function useChatWidgetState(
   sessionId: string,
   presentationRunId: string | null,
   live: boolean,
   runIds: readonly string[],
+  entries: readonly SessionEntry[],
 ): ChatWidgetModel {
   const { runFor, sessionFor, retainRun, transport, readHistory, workspaces, mode } = useServices();
   const prices = useModelPrices();
@@ -416,6 +425,10 @@ function useChatWidgetState(
       ),
     [view?.events],
   );
+  const attached = useMemo(
+    () => attachedReferences(presentationRunId, entries, view?.events ?? []),
+    [presentationRunId, entries, view?.events],
+  );
   const executionIds = executions.map((execution) => execution.executionId);
   const context = presentContext({
     calls,
@@ -573,6 +586,7 @@ function useChatWidgetState(
     simulated: Boolean(simulated),
     readState,
     retryRead: retryCurrentRead,
+    providerHandoff: projection?.providerHandoff,
     context:
       readState === 'error'
         ? { ...context, completeness: 'error' }
@@ -580,6 +594,7 @@ function useChatWidgetState(
           ? context
           : { ...context, kind: 'empty' },
     reserveTokens: context.reserveTokens,
+    attached,
     chips,
     changesLabel:
       changes?.kind === 'count'

@@ -1,89 +1,157 @@
-import type { GitWriteCommand, PullRequestDraft, PullRequestView } from '@corral/contracts';
+import type { PullRequestSummary, PullRequestView, PullRequestWakeEvent } from '@corral/contracts';
 import {
   Button,
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogTitle,
-  InputField,
-  InputGroup,
-  Textarea,
+  fontWeights,
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
+  Provenance,
+  shortTree,
+  Tooltip,
+  useProvenanceLabels,
 } from '@corral/react/components';
 import { ExternalLink, GitPullRequest } from '@corral/react/icons';
 import { useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
-import { PullRequestCaptures, uploadable } from './PullRequestCaptures.tsx';
-import { hasProofSection, useImageReason } from './pullRequestImages.ts';
-import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
+import {
+  newId,
+  type Opening,
+  PushFailed,
+  pushBranch,
+  usePullRequestDialog,
+} from './PullRequestDialog.tsx';
+import { LineageRail, READ_TIME } from './PullRequestLineage.tsx';
 
-type Workspaces = NonNullable<ReturnType<typeof useServices>['workspaces']>;
-type Opening = Extract<PullRequestView, { kind: 'none' }>['action'] & ('push_and_open' | 'open');
+const TODAY_TIME = { timeStyle: 'short' } as const;
 
-interface DialogState {
-  action: Opening;
-  controller: AbortController;
-  operationId: string;
-  pushOperationId: string;
-  draft: PullRequestDraft | null;
-  title: string;
-  body: string;
-  edited: boolean;
-  upload: boolean;
-  phase: 'drafting' | 'ready' | 'pushing' | 'opening' | 'checking';
-  error: string | null;
+export function PullRequestFacts({ summary }: { summary: PullRequestSummary }) {
+  const t = useTranslations('PullRequests');
+  return (
+    <>
+      <span>
+        {t(summary.isDraft && summary.state === 'open' ? 'state.draft' : `state.${summary.state}`)}
+      </span>
+      {summary.state === 'open' && summary.checks ? (
+        <span className={summary.checks.failed ? 'text-danger' : undefined}>
+          {summary.checks.failed
+            ? t('checksFailed', { count: summary.checks.failed })
+            : summary.checks.pending
+              ? t('checksPending')
+              : t('checksPassed')}
+        </span>
+      ) : null}
+      {summary.state === 'open' && summary.review ? (
+        <span>{t(`review.${summary.review}`)}</span>
+      ) : null}
+      {summary.state === 'open' && summary.conflicting ? (
+        <span className="text-danger">{t('conflicting')}</span>
+      ) : null}
+    </>
+  );
 }
 
-const CAPTURE_ERRORS = new Set([
-  'consent_changed',
-  'upload_failed',
-  'image_too_large',
-  'capture_unavailable',
-  'body_too_large',
-  'pr_create_failed_after_upload',
-  'upload_outcome_unknown',
-]);
-const LEFT_OUT = new Set(['uncommitted', 'base_differs']);
-
-const newId = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll('-', '')}`;
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-class PushFailed extends Error {}
-
-async function pushBranch(
-  workspaces: Workspaces,
-  sessionId: string,
-  branch: string,
-  operationId: string,
-) {
-  let operation = await (async () => workspaces.gitOperation(sessionId, operationId))().catch(
-    () => null,
-  );
-  if (!operation) {
-    const status = await workspaces.gitStatus({ kind: 'session', id: sessionId });
-    if (status.target.kind !== 'session') throw new Error('no working copy');
-    const { kind: _kind, ...target } = status.target;
-    operation = await workspaces.gitChange(sessionId, {
-      operationId,
-      kind: 'push',
-      target,
-      expect: { head: status.head.oid, indexHash: status.indexHash },
-      remote: 'origin',
-      branch,
-      runHooks: true,
-    } as GitWriteCommand);
-  }
-  for (let i = 0; operation.state === 'running' && i < 240; i++) {
-    await wait(500);
-    operation = await workspaces.gitOperation(sessionId, operation.operationId);
-  }
-  window.dispatchEvent(new Event(WORKSPACE_CHANGED));
-  if (operation.state !== 'succeeded')
-    throw new PushFailed(
-      (operation.result as { message?: string } | null)?.message ?? operation.state,
+export function PullRequestHeadMark({
+  view,
+  commitsShown = false,
+}: {
+  view: Extract<PullRequestView, { kind: 'open' }>;
+  commitsShown?: boolean;
+}) {
+  const t = useTranslations('PullRequests');
+  const format = useFormatter();
+  const labels = useProvenanceLabels();
+  const headSha = view.pr.headSha;
+  if (!headSha) return null;
+  const time = format.dateTime(new Date(view.observedAt), READ_TIME);
+  if (view.head !== headSha)
+    return (
+      <Provenance
+        provenance={{ kind: 'stale', recordedTree: headSha, currentTree: view.head }}
+        labels={{
+          ...labels,
+          ...(commitsShown
+            ? { stale: `${labels.stale} · ${shortTree(headSha)} → ${shortTree(view.head)}` }
+            : {}),
+          staleDetail: (pr, local) => t('head.stale', { pr, local, time }),
+        }}
+      />
     );
+  const read = t('head.observed', { time });
+  return (
+    <Tooltip content={read}>
+      <span className="inline-flex">
+        <Provenance provenance={{ kind: 'observed', tree: headSha }} labels={labels} />
+        <span className="sr-only">{read}</span>
+      </span>
+    </Tooltip>
+  );
+}
+
+function PullRequestWakeLog({ wakes }: { wakes: readonly PullRequestWakeEvent[] }) {
+  return wakes.length ? <WakeLogPopover wakes={wakes} /> : null;
+}
+
+function WakeLogPopover({ wakes }: { wakes: readonly PullRequestWakeEvent[] }) {
+  const t = useTranslations('PullRequests');
+  const format = useFormatter();
+  const today = useNow().toDateString();
+  return (
+    <Popover>
+      <PopoverTrigger render={<Button variant="ghost" />}>
+        {t('wakes.button', { count: wakes.length })}
+      </PopoverTrigger>
+      <PopoverPopup align="end" width="md" padding="none">
+        <ol
+          aria-label={t('wakes.title')}
+          className="m-0 flex max-h-80 list-none flex-col divide-y divide-border overflow-y-auto p-0"
+        >
+          {wakes.map((wake) => (
+            <li
+              key={`${wake.at}:${wake.outcome}:${wake.reason}:${wake.headSha}`}
+              data-wake-event={`${wake.outcome}:${wake.reason}`}
+              className="flex flex-col gap-y-1.5 px-3 py-2 text-caption text-muted-foreground"
+            >
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="text-foreground">
+                  <span style={{ fontVariationSettings: fontWeights.semibold }}>
+                    {t(`wakes.outcome.${wake.outcome}`)}
+                  </span>
+                  {wake.reason === 'new_change' && wake.changes.length
+                    ? null
+                    : ` · ${t(`wakes.reason.${wake.reason}`)}`}
+                </span>
+                <time dateTime={wake.at} className="shrink-0 tabular-nums">
+                  {format.dateTime(
+                    new Date(wake.at),
+                    new Date(wake.at).toDateString() === today ? TODAY_TIME : READ_TIME,
+                  )}
+                </time>
+              </span>
+              <span className="font-mono">
+                {wake.nextHeadSha
+                  ? `${shortTree(wake.headSha)} → ${shortTree(wake.nextHeadSha)}`
+                  : shortTree(wake.headSha)}
+              </span>
+              {wake.changes.length ? (
+                <span>
+                  {wake.changes
+                    .map((change) =>
+                      change === 'conflicting'
+                        ? t('conflicting')
+                        : wake.checks.length
+                          ? t('wakes.failed', { checks: wake.checks.join(', ') })
+                          : t('checksFailed', { count: 1 }),
+                    )
+                    .join(' · ')}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      </PopoverPopup>
+    </Popover>
+  );
 }
 
 export function PullRequestRow({
@@ -98,137 +166,12 @@ export function PullRequestRow({
   onChanged(): void;
 }) {
   const t = useTranslations('PullRequests');
-  const imageReason = useImageReason();
   const { workspaces } = useServices();
-  const [dialog, setDialog] = useState<DialogState | null>(null);
+  const dialog = usePullRequestDialog(sessionId, onChanged);
   const [pushing, setPushing] = useState(false);
   const [pushOperation, setPushOperation] = useState(() => newId('git'));
   if (!view || view.kind === 'hidden' || !workspaces) return null;
 
-  const begin = (action: Opening) => {
-    const controller = new AbortController();
-    const operationId = newId('pr');
-    setDialog({
-      action,
-      controller,
-      operationId,
-      pushOperationId: newId('git'),
-      draft: null,
-      title: '',
-      body: '',
-      edited: false,
-      upload: false,
-      phase: 'drafting',
-      error: null,
-    });
-    const mine = (current: DialogState | null) => current?.controller === controller;
-    workspaces
-      .pullRequestDraft(sessionId, { operationId: newId('pr_draft') }, controller.signal)
-      .then(
-        (draft) =>
-          setDialog((current) => {
-            if (!mine(current) || !current) return current;
-            const body = current.edited ? current.body : draft.body;
-            return {
-              ...current,
-              draft,
-              title: current.edited ? current.title : draft.title,
-              body,
-              upload: uploadable(draft.proofImages),
-              phase: current.phase === 'drafting' ? 'ready' : current.phase,
-            };
-          }),
-        (failure: unknown) => {
-          if (controller.signal.aborted) return;
-          setDialog((current) =>
-            mine(current) && current
-              ? {
-                  ...current,
-                  phase: 'ready',
-                  error: failure instanceof Error ? failure.message : String(failure),
-                }
-              : current,
-          );
-        },
-      );
-  };
-  const close = () => {
-    dialog?.controller.abort();
-    setDialog(null);
-  };
-  const submit = async () => {
-    const current = dialog;
-    if (!current?.draft || !current.title.trim()) return;
-    const draft = current.draft;
-    const images = draft.proofImages;
-    const where = {
-      repository: images?.destination?.repository ?? '',
-      branch: images?.destination?.branch ?? '',
-    };
-    const consent =
-      current.upload && hasProofSection(current.body) && images?.consentFingerprint
-        ? {
-            consentFingerprint: images.consentFingerprint,
-            pairCaptureIds: images.eligiblePairs.map((pair): [string, string] => [
-              pair.baseCaptureId,
-              pair.headCaptureId,
-            ]),
-          }
-        : null;
-    const step = (phase: DialogState['phase'], error: string | null = null) =>
-      setDialog((value) =>
-        value?.controller === current.controller ? { ...value, phase, error } : value,
-      );
-    try {
-      if (current.action === 'push_and_open') {
-        step('pushing');
-        await pushBranch(workspaces, sessionId, draft.head.branch, current.pushOperationId);
-      }
-      step('opening');
-      await workspaces.openPullRequest(sessionId, {
-        operationId: current.operationId,
-        title: current.title.trim(),
-        body: current.body,
-        head: draft.head,
-        ...(consent ? { proofImages: consent } : {}),
-      });
-      setDialog(null);
-      onChanged();
-    } catch (failure) {
-      if (failure instanceof PushFailed)
-        setDialog((value) =>
-          value?.controller === current.controller
-            ? { ...value, pushOperationId: newId('git') }
-            : value,
-        );
-      const { code, reason } = failure as { code?: string; reason?: string };
-      if (reason === 'pr_outcome_unknown_after_upload') {
-        step('checking', t('dialog.captures.errors.pr_outcome_unknown_after_upload', where));
-        onChanged();
-        return;
-      }
-      if (reason && CAPTURE_ERRORS.has(reason)) {
-        step('ready', t(`dialog.captures.errors.${reason}`, where));
-        return;
-      }
-      if (code === 'REQUEST_OUTCOME_UNKNOWN') {
-        step('checking', t('dialog.checking'));
-        onChanged();
-        return;
-      }
-      step(
-        'ready',
-        reason && LEFT_OUT.has(reason)
-          ? t(`dialog.captures.unavailable.${reason}`)
-          : (imageReason(reason, where.branch) ??
-              (code === 'REVISION_CONFLICT'
-                ? t('dialog.moved')
-                : failure instanceof Error
-                  ? failure.message
-                  : String(failure))),
-      );
-    }
-  };
   const push = async () => {
     if (view.kind !== 'open' || pushing) return;
     setPushing(true);
@@ -244,154 +187,79 @@ export function PullRequestRow({
   };
 
   const summary = view.kind === 'open' ? view.pr : view.kind === 'none' ? view.previous : null;
-  const busy = dialog !== null && dialog.phase !== 'ready' && dialog.phase !== 'drafting';
+  const wakes = view.kind === 'open' || view.kind === 'none' ? view.wakes : [];
   return (
     <div
       data-pull-request-row=""
       className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-caption text-muted-foreground"
     >
-      {view.kind === 'gh_missing' ? t('ghMissing') : null}
-      {view.kind === 'gh_signed_out' ? t('ghSignedOut', { command: 'gh auth login' }) : null}
-      {view.kind === 'read_failed' ? (
-        <>
-          <span>{t('readFailed')}</span>
-          <Button variant="ghost" onClick={onChanged}>
-            {t('retry')}
-          </Button>
-        </>
-      ) : null}
-      {summary ? (
-        <>
-          <span className="inline-flex items-center gap-1.5 text-foreground">
-            <GitPullRequest size={14} aria-hidden className="shrink-0" />
-            {t('number', { number: summary.number })}
-          </span>
-          <span>
-            {t(
-              summary.isDraft && summary.state === 'open'
-                ? 'state.draft'
-                : `state.${summary.state}`,
-            )}
-          </span>
-          {summary.state === 'open' && summary.checks ? (
-            <span className={summary.checks.failed ? 'text-danger' : undefined}>
-              {summary.checks.failed
-                ? t('checksFailed', { count: summary.checks.failed })
-                : summary.checks.pending
-                  ? t('checksPending')
-                  : t('checksPassed')}
+      <span className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-3 gap-y-1">
+        {view.kind === 'gh_missing' ? t('ghMissing') : null}
+        {view.kind === 'gh_signed_out' ? t('ghSignedOut', { command: 'gh auth login' }) : null}
+        {view.kind === 'read_failed' ? (
+          <>
+            <span>{t('readFailed')}</span>
+            <Button variant="ghost" onClick={onChanged}>
+              {t('retry')}
+            </Button>
+          </>
+        ) : null}
+        {summary ? (
+          <>
+            <span className="inline-flex items-center gap-1.5 text-foreground">
+              <GitPullRequest size={14} aria-hidden className="shrink-0" />
+              {t('number', { number: summary.number })}
             </span>
-          ) : null}
-          {summary.state === 'open' && summary.review ? (
-            <span>{t(`review.${summary.review}`)}</span>
-          ) : null}
-          {summary.state === 'open' && summary.conflicting ? (
-            <span className="text-danger">{t('conflicting')}</span>
-          ) : null}
-        </>
-      ) : null}
-      {view.kind === 'open' && view.push ? (
-        <Button variant="tertiary" disabled={pushing} onClick={() => void push()}>
-          {t('push')}
-        </Button>
-      ) : null}
-      {view.kind === 'none' && view.action === 'sync' ? (
-        <Button variant="tertiary" onClick={onSync}>
-          {t('sync')}
-        </Button>
-      ) : null}
-      {view.kind === 'none' && (view.action === 'push_and_open' || view.action === 'open') ? (
-        <Button variant="tertiary" onClick={() => begin(view.action as Opening)}>
-          {t(view.action === 'push_and_open' ? 'pushAndOpen' : 'open')}
-        </Button>
-      ) : null}
-      {summary ? (
-        <a
-          href={summary.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="ml-auto inline-flex items-center gap-1 hover:text-foreground"
-        >
-          {t('viewOnGitHub')}
-          <ExternalLink size={12} aria-hidden />
-        </a>
-      ) : null}
-      <Dialog open={dialog !== null} onOpenChange={(open) => !open && close()}>
-        <DialogContent>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submit();
-            }}
+            <PullRequestFacts summary={summary} />
+          </>
+        ) : null}
+        {view.kind === 'open' ? <PullRequestHeadMark view={view} /> : null}
+      </span>
+      <span
+        data-pull-request-actions=""
+        className="ml-auto inline-flex shrink-0 items-center gap-3 empty:hidden"
+      >
+        {view.kind === 'open' && view.push ? (
+          <Button variant="tertiary" disabled={pushing} onClick={() => void push()}>
+            {t('push')}
+          </Button>
+        ) : null}
+        {view.kind === 'none' && view.action === 'sync' ? (
+          <Button variant="tertiary" onClick={onSync}>
+            {t('sync')}
+          </Button>
+        ) : null}
+        {view.kind === 'none' && (view.action === 'push_and_open' || view.action === 'open') ? (
+          <Button
+            variant="tertiary"
+            onClick={() =>
+              dialog.begin(
+                view.action as Opening,
+                { branch: view.branch, base: view.base },
+                view.baseOptions,
+              )
+            }
           >
-            <DialogHeader>
-              <DialogTitle>{t('dialog.title')}</DialogTitle>
-            </DialogHeader>
-            <DialogPanel className="flex flex-col gap-3">
-              {view.kind === 'none' ? (
-                <p className="font-mono text-caption text-muted-foreground">
-                  {t('dialog.into', { head: view.branch, base: view.base })}
-                </p>
-              ) : null}
-              <InputGroup className="w-full">
-                <InputField
-                  index={0}
-                  label={t('dialog.titleLabel')}
-                  id="pull-request-title"
-                  name="pull-request-title"
-                  value={dialog?.title ?? ''}
-                  placeholder={dialog?.phase === 'drafting' ? t('dialog.drafting') : undefined}
-                  onChange={(title) =>
-                    setDialog((value) => (value ? { ...value, title, edited: true } : value))
-                  }
-                  maxLength={256}
-                  required
-                />
-              </InputGroup>
-              <label
-                htmlFor="pull-request-body"
-                className="-mb-2 px-1 text-caption text-muted-foreground"
-              >
-                {t('dialog.bodyLabel')}
-              </label>
-              <Textarea
-                id="pull-request-body"
-                name="pull-request-body"
-                rows={10}
-                value={dialog?.body ?? ''}
-                placeholder={dialog?.phase === 'drafting' ? t('dialog.drafting') : undefined}
-                onChange={(event) => {
-                  const body = event.target.value;
-                  setDialog((value) => (value ? { ...value, body, edited: true } : value));
-                }}
-              />
-              <PullRequestCaptures
-                images={dialog?.draft?.proofImages}
-                checked={dialog?.upload ?? false}
-                heading={hasProofSection(dialog?.body ?? '')}
-                disabled={busy}
-                imageUrl={(captureId) => workspaces.proofCaptureImageUrl(sessionId, captureId)}
-                onToggle={() =>
-                  setDialog((value) => (value ? { ...value, upload: !value.upload } : value))
-                }
-              />
-              {dialog?.error ? (
-                <p role="alert" className="text-caption text-danger">
-                  {dialog.error}
-                </p>
-              ) : null}
-            </DialogPanel>
-            <DialogFooter>
-              <Button variant="tertiary" type="button" onClick={close}>
-                {t('dialog.cancel')}
-              </Button>
-              <Button type="submit" disabled={!dialog?.draft || !dialog.title.trim() || busy}>
-                {t(dialog?.action === 'push_and_open' ? 'dialog.pushAndOpen' : 'dialog.open')}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+            {t(view.action === 'push_and_open' ? 'pushAndOpen' : 'open')}
+          </Button>
+        ) : null}
+        <PullRequestWakeLog wakes={wakes} />
+        {summary ? (
+          <a
+            href={summary.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 hover:text-foreground"
+          >
+            {t('viewOnGitHub')}
+            <ExternalLink size={12} aria-hidden />
+          </a>
+        ) : null}
+      </span>
+      {(view.kind === 'open' || view.kind === 'none') && view.lineage ? (
+        <LineageRail lineage={view.lineage} />
+      ) : null}
+      {dialog.element}
     </div>
   );
 }

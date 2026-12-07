@@ -5,8 +5,10 @@ import {
   AutoRouteLevel,
   type Clock,
   CommandError,
+  type ComparisonOrigin,
   CorralDefinition,
   CorralDefinitionDraft,
+  type DelegationOrigin,
   HarnessBindingRef,
   Identifier,
   type ImageAttachment,
@@ -19,6 +21,7 @@ import {
   type RunReference,
   RunReferences,
   SESSION_TITLE_MAX,
+  type SessionTriageView,
   StartFrom,
   type TextAttachment,
 } from '@corral/contracts';
@@ -81,6 +84,7 @@ export type SessionEntryDismissalReason =
   | 'edited'
   | 'another_run_ended'
   | 'newer_push'
+  | 'base_changed'
   | 'watch_ended';
 export interface SessionEntryDismissal {
   by: 'person' | 'corral';
@@ -91,6 +95,7 @@ const DISMISSALS: Record<SessionEntryDismissalReason, SessionEntryDismissal['by'
   edited: 'person',
   another_run_ended: 'corral',
   newer_push: 'corral',
+  base_changed: 'corral',
   watch_ended: 'corral',
 };
 export const validDismissal = (value: unknown): value is SessionEntryDismissal => {
@@ -216,6 +221,7 @@ export interface WorkSession {
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
+  triage?: SessionTriageView;
   /** Whether the server starts the first queued request when the session's run ends. */
   autoStart: boolean;
   /**
@@ -224,6 +230,9 @@ export interface WorkSession {
    */
   advisor?: SessionAdvisor | null;
   parentSessionId?: string | null;
+  delegationOrigin?: DelegationOrigin | null;
+  comparisonOrigin?: ComparisonOrigin | null;
+  imported?: import('@corral/contracts').CliImportOrigin;
   entries: SessionEntry[];
   /** present only for a meeting; changed only by the meeting service. */
   meeting?: MeetingState;
@@ -329,6 +338,13 @@ export type SaveResult =
       message: string;
     };
 
+export interface SessionTitle {
+  sessionId: string;
+  title: string;
+  archivedAt: string | null;
+  meeting: boolean;
+}
+
 export interface CorralRepository {
   list(): Promise<CorralSummary[]>;
   get(corralId: string): Promise<CorralRecord | null>;
@@ -348,6 +364,7 @@ export interface CorralRepository {
   moveCorral(corralId: string, projectId: string): Promise<SaveResult>;
   /** Pinned first, then most recently active. */
   listSessions(projectId: string): Promise<WorkSession[]>;
+  listSessionTitles(projectId: string): Promise<SessionTitle[]>;
   getSession(sessionId: string): Promise<WorkSession | null>;
   createSession(input: NewSession): Promise<SessionResult>;
   updateSession(sessionId: string, change: SessionChange): Promise<SessionResult>;
@@ -852,6 +869,13 @@ function changedEntry(
     ...(kept ? { dismissal: kept } : {}),
   };
 }
+
+export const sessionTitle = (session: WorkSession): SessionTitle => ({
+  sessionId: session.sessionId,
+  title: session.title,
+  archivedAt: session.archivedAt,
+  meeting: Boolean(session.meeting),
+});
 
 export function sortSessions(sessions: WorkSession[]): WorkSession[] {
   return [...sessions].sort(
@@ -1378,6 +1402,12 @@ export function createKeyValueCorralRepository(
 
     async listSessions(projectId) {
       return sortSessions(readSessions().filter((x) => x.projectId === projectId));
+    },
+
+    async listSessionTitles(projectId) {
+      return sortSessions(readSessions().filter((x) => x.projectId === projectId)).map(
+        sessionTitle,
+      );
     },
 
     async getSession(sessionId) {

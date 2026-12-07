@@ -40,6 +40,8 @@
 
 **외부 에이전트.** [외부 읽기 전용 검토](acp-adapter.md)의 실행 단위에는 요청 줄이 없다. 실행 상세의 기록은 그 자리에 시도마다 "외부 에이전트 비공개 영역" 줄을 둔다. 그 줄은 모델 요청 본문, 공급자 비용, 호출별 허가를 관측하지 못했다고 적고, 외부 에이전트가 보고한 턴 토큰(입력·출력·합계)을 보인다. 보고되지 않은 값은 0이 아니라 "보고 안 됨"이다.
 
+[공급자 인계](provider-handoff-import.md#공급자-인계)는 실행에서 고정한 별도 자료다. 인계 본문은 해당 실행의 ContextInspector와 실행 상세에서 열며 모델 요청 원문으로 간주하지 않는다.
+
 **시점 보기.** [지나간 시점](execution-monitor.md#시점-보기)을 보는 동안에는 그 시점까지의 요청만 있고, 스킬과 지시의 상태도 그 시점까지의 기록으로만 정한다.
 
 ## 계약
@@ -48,6 +50,7 @@
   - `model.request_prepared`: 이 요청에 처음 붙은 지시(`directiveIds`), 추론, 이 요청의 입력과 읽은 결과(`inputArtifactVersionIds`).
   - `model.request_recorded`: 구획의 이름·출처·크기·해시, 조립한 크기, 추정 사용량, 글이 이 요청의 메시지에 있는 지시(`directiveIds`).
   - `model.payload_recorded`: 보낸 크기, 보낸 요청에서 본문이 확인된 스킬(`skills`: 필수 스킬, 요청 글이 이름으로 부른 스킬, 도구로 읽은 스킬. 이 필드가 없으면 스킬을 적지 않은 기록이다), 보낸 요청을 다시 잰 사용량.
+  - `model.attachments_sent`: 공급자로 나간 요청에서 본문이 확인된 텍스트 첨부([실린 첨부의 기록](transparent-context.md#실린-첨부의-기록)).
   - `tool.finished`의 `resultRef`: 자료로 남은 도구 결과가 어느 도구 호출의 것인지.
   - `skill.read`, `run.started`의 `harnesses`·`conversation`·`criteriaVersionId`, `execution.created`의 `criteriaVersionId`, 지시를 바꾼 `patch.committed`와 `patch.activated`.
 - 본문을 여는 출처는 그 실행에 고정된 것뿐이다: 실행의 정의와 그 실행의 이벤트, 해시로 고정된 스킬 묶음의 파일(`POST /api/v1/harness/entries/read`, 묶음 전체의 해시를 확인한 뒤 읽는다), 결과 버전. 이름이 같은 지금의 라이브러리 항목이나 지금의 팀 정의로 대신하지 않는다.

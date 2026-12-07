@@ -315,3 +315,34 @@ it('opens a scrubbed public run at an earlier sequence without a server', async 
     /unsupported.*version.*99/i,
   );
 });
+
+it('rejects the private review guide field when exporting or opening a public Proof Brief', async () => {
+  const { store, runId } = await recordedRun();
+  const tree = 'a'.repeat(40);
+  const provenance = { kind: 'unavailable', reason: 'not_run' } as const;
+  const proof = {
+    sessionId: 'session',
+    baseTree: tree,
+    headTree: tree,
+    latestVerdict: null,
+    overallProvenance: provenance,
+    criteriaMatrix: {
+      kind: 'criteria_matrix',
+      rows: [],
+      unlinkedChecks: [],
+      latestVerdict: null,
+      provenance,
+    },
+    checksCompare: { kind: 'checks_compare', rows: [], provenance },
+    visualCompare: { kind: 'visual_compare', pairs: [], provenance },
+    extraBlocks: [],
+  };
+  const archive = exportRunArchive(store, runId);
+  expect(openRunArchive({ ...archive, proofBrief: proof })).toMatchObject({ proofBrief: proof });
+  const supplied = { ...proof, reviewGuide: null };
+  expect(() => openRunArchive({ ...archive, proofBrief: supplied })).toThrow();
+  const withSuppliedProof = Object.assign(store, {
+    getPublicProof: () => JSON.stringify(supplied),
+  });
+  expect(() => exportRunArchive(withSuppliedProof, runId)).toThrow();
+});

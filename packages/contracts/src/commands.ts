@@ -323,6 +323,7 @@ export const StartRunRequest = z.strictObject({
    * fix, without the other usable library skills (harness-contract.md, "그 밖에 쓸 수 있는 스킬").
    */
   evaluation: z.literal(true).optional(),
+  aside: z.literal(true).optional(),
 });
 export type StartRunRequest = z.infer<typeof StartRunRequest>;
 

@@ -144,6 +144,7 @@ export interface EndpointModelsView {
 
 export interface ProviderAuthView {
   providerId: string;
+  quotaRevision: string;
   name: string;
   signedIn: boolean;
   method: AuthMethod | null;
@@ -271,6 +272,7 @@ export class ModelRegistry implements ModelResolver {
       expires: number | null;
       endpointChanged: boolean;
       stored: boolean;
+      credentialFingerprint: string;
       /** What Pi says this credential can call, cached for the synchronous resolver. */
       models: readonly Model<Api>[];
     }
@@ -278,6 +280,7 @@ export class ModelRegistry implements ModelResolver {
   private readonly logins = new Map<string, PendingLogin>();
   /** The newest status check per provider; an older one that finishes later is dropped. */
   private readonly statusChecks = new Map<string, number>();
+  private readonly pendingStatusChecks = new Map<string, Promise<void>>();
   /** Every connection model id of every known provider, connected or not. */
   private connectionIds: Map<string, { provider: string; model: string }> | null = null;
 
@@ -437,28 +440,49 @@ export class ModelRegistry implements ModelResolver {
   private async checkStatus(providerId: string) {
     const check = (this.statusChecks.get(providerId) ?? 0) + 1;
     this.statusChecks.set(providerId, check);
-    const auth = await this.models.checkAuth(providerId).catch(() => undefined);
-    const stored = await this.options.credentials.read(providerId).catch(() => undefined);
-    const endpoint = this.options.endpoints?.get(providerId);
-    const method: AuthMethod | null =
-      endpoint?.spec.keyless && auth ? 'none' : (auth?.type ?? null);
-    let models: readonly Model<Api>[] = [];
-    if (method) {
-      const available = await this.models.getAvailable(providerId).catch(() => []);
-      // A subscription token reaches fewer models than an API key; list only those it can call.
-      const allowed = method === 'oauth' ? this.options.subscriptionModels?.(providerId) : null;
-      models = allowed ? available.filter((model) => allowed.has(model.id)) : available;
+    const work = (async () => {
+      const auth = await this.models.checkAuth(providerId).catch(() => undefined);
+      const stored = await this.options.credentials.read(providerId).catch(() => undefined);
+      const endpoint = this.options.endpoints?.get(providerId);
+      const method: AuthMethod | null =
+        endpoint?.spec.keyless && auth ? 'none' : (auth?.type ?? null);
+      let models: readonly Model<Api>[] = [];
+      if (method) {
+        const available = await this.models.getAvailable(providerId).catch(() => []);
+        // A subscription token reaches fewer models than an API key; list only those it can call.
+        const allowed = method === 'oauth' ? this.options.subscriptionModels?.(providerId) : null;
+        models = allowed ? available.filter((model) => allowed.has(model.id)) : available;
+      }
+      if (this.statusChecks.get(providerId) !== check) return;
+      const credentialFingerprint = createHash('sha256')
+        .update(JSON.stringify([method, stored ?? null]))
+        .digest('hex');
+      const previous = this.status.get(providerId);
+      if (previous && previous.credentialFingerprint !== credentialFingerprint)
+        this.credentialChanged(providerId);
+      this.status.set(providerId, {
+        method,
+        expires: stored?.type === 'oauth' ? stored.expires : null,
+        stored: stored !== undefined,
+        credentialFingerprint,
+        endpointChanged: Boolean(
+          endpoint &&
+            stored?.type === 'api_key' &&
+            stored.env?.[ENDPOINT_ORIGIN] !== endpoint.origin,
+        ),
+        models,
+      });
+    })();
+    this.pendingStatusChecks.set(providerId, work);
+    await work;
+    while (this.statusChecks.get(providerId) !== check) {
+      const latest = this.pendingStatusChecks.get(providerId);
+      if (!latest || latest === work) break;
+      await latest;
+      if (this.pendingStatusChecks.get(providerId) === latest) break;
     }
-    if (this.statusChecks.get(providerId) !== check) return;
-    this.status.set(providerId, {
-      method,
-      expires: stored?.type === 'oauth' ? stored.expires : null,
-      stored: stored !== undefined,
-      endpointChanged: Boolean(
-        endpoint && stored?.type === 'api_key' && stored.env?.[ENDPOINT_ORIGIN] !== endpoint.origin,
-      ),
-      models,
-    });
+    if (this.pendingStatusChecks.get(providerId) === work)
+      this.pendingStatusChecks.delete(providerId);
   }
 
   /**
@@ -589,23 +613,32 @@ export class ModelRegistry implements ModelResolver {
     const context = this.contextPolicy(config);
     if (context.errors.length)
       return { ok: false, code: 'CAPABILITY_DENIED', reason: context.errors.join('; ') };
+    const model = this.models.getModel(config.provider, config.model)!;
     const endpointHash = this.pin(config.provider, config.model);
+    const endpoint = this.options.endpoints?.get(config.provider);
+    const endpointIdentity = createHash('sha256')
+      .update(
+        canonicalJson({
+          api: model.api,
+          baseUrl: endpoint?.spec.baseUrl ?? model.baseUrl ?? '',
+        }),
+      )
+      .digest('hex');
     return {
       ok: true,
       snapshot: {
         profile,
         provider: config.provider,
         modelId: config.model,
-        contextWindow:
-          context.policy?.contextWindow ??
-          this.models.getModel(config.provider, config.model)!.contextWindow,
+        contextWindow: context.policy?.contextWindow ?? model.contextWindow,
         ...(context.policy ? { contextPolicy: context.policy } : {}),
         cachePolicy: this.cachePolicy(config),
-        maxOutputTokens: this.models.getModel(config.provider, config.model)!.maxTokens,
-        imageInput: this.models.getModel(config.provider, config.model)!.input.includes('image'),
+        maxOutputTokens: model.maxTokens,
+        imageInput: model.input.includes('image'),
         ...(endpointHash ? { endpointHash } : {}),
+        endpointIdentity,
         ...(config.workerIsolation ? { workerIsolation: config.workerIsolation } : {}),
-        reasoning: reasoningCapabilities(this.models.getModel(config.provider, config.model)),
+        reasoning: reasoningCapabilities(model),
         // The run record knows oauth and api_key; a keyless endpoint is recorded as api_key.
         auth: method === 'none' ? 'api_key' : method,
       },
@@ -981,6 +1014,14 @@ export class ModelRegistry implements ModelResolver {
     modelContextWindows = this.options.modelContextWindows,
   ) {
     const before = this.options.endpoints ?? new Map<string, Endpoint>();
+    const changed = [...endpoints.values()]
+      .filter((endpoint) => !sameAccess(before.get(endpoint.providerId), endpoint))
+      .map((endpoint) => endpoint.providerId);
+    for (const id of new Set([
+      ...changed,
+      ...[...before.keys()].filter((id) => !endpoints.has(id)),
+    ]))
+      this.credentialChanged(id);
     this.profiles = profiles;
     this.options = {
       ...this.options,
@@ -997,9 +1038,6 @@ export class ModelRegistry implements ModelResolver {
     }
     // A new endpoint, a new address or access, or an address with no list yet fetches its list.
     // A fetch in flight for an unchanged address and access goes on; its result is kept.
-    const changed = [...endpoints.values()]
-      .filter((endpoint) => !sameAccess(before.get(endpoint.providerId), endpoint))
-      .map((endpoint) => endpoint.providerId);
     const unlisted = [...endpoints.values()]
       .filter((endpoint) => !endpoint.fetchedAt)
       .map((endpoint) => endpoint.providerId);
@@ -1276,6 +1314,7 @@ export class ModelRegistry implements ModelResolver {
       const endpoint = this.options.endpoints?.get(providerId);
       return {
         providerId,
+        quotaRevision: this.quotaRevision(providerId),
         name: this.providerName(providerId),
         signedIn: Boolean(status?.method),
         method: status?.method ?? null,
@@ -1490,8 +1529,12 @@ export class ModelRegistry implements ModelResolver {
     this.credentialEpochs.set(providerId, (this.credentialEpochs.get(providerId) ?? 0) + 1);
   }
 
-  private fetchEpoch(providerId: string) {
+  quotaRevision(providerId: string) {
     return String(this.credentialEpochs.get(providerId) ?? 0);
+  }
+
+  async refreshQuotaRevision(providerId: string) {
+    if (this.knownProvider(providerId)) await this.refreshStatus(providerId);
   }
 
   private track(work: Promise<unknown>) {
@@ -1567,7 +1610,7 @@ export class ModelRegistry implements ModelResolver {
       }
       return Promise.reject(new RegistryError('not_found', 'no such model provider'));
     }
-    const epoch = this.fetchEpoch(providerId);
+    const epoch = this.quotaRevision(providerId);
     const running = this.fetches.get(providerId);
     if (running && running.epoch === epoch && sameAccess(running.endpoint, endpoint))
       return running.promise;
@@ -1594,7 +1637,7 @@ export class ModelRegistry implements ModelResolver {
   ): Promise<EndpointModelsView> {
     const current = () =>
       !signal.aborted &&
-      this.fetchEpoch(providerId) === epoch &&
+      this.quotaRevision(providerId) === epoch &&
       sameAccess(this.options.endpoints?.get(providerId), endpoint);
     const late = () =>
       new RegistryError(

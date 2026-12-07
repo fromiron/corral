@@ -39,6 +39,7 @@ const Request = z.discriminatedUnion('type', [
     id,
     accepted: z.boolean(),
   }),
+  z.strictObject({ bridge: z.literal('model'), type: z.literal('response_ack'), id }),
   z.strictObject({ bridge: z.literal('model'), type: z.literal('cancel'), id }),
 ]);
 const Permit = z.object({
@@ -64,20 +65,36 @@ export interface ModelBroker {
 /** The only network capability exposed to an isolated worker: one fixed-model stream per permit. */
 export function modelBridgeChannel(channel: Channel, options: ModelBroker): Channel {
   let permit: z.infer<typeof Permit> | null = null;
-  let active: { id: string; abort: AbortController; payload?: (accepted: boolean) => void } | null =
-    null;
+  let active: {
+    id: string;
+    abort: AbortController;
+    payload?: (accepted: boolean) => void;
+    responseAck?: () => void;
+  } | null = null;
   let stopped = false;
   let lastSequence = 0;
+  let outbox = Promise.resolve();
   const handlers: ((frame: unknown) => void)[] = [];
   const stop = () => {
     stopped = true;
     permit = null;
     active?.abort.abort();
     active?.payload?.(false);
+    active?.responseAck?.();
   };
   const fail = () => {
     stop();
     channel.kill();
+  };
+  const sendOut = (value: unknown) => {
+    if (channel.sendAsync) {
+      const sendAsync = channel.sendAsync;
+      outbox = outbox.then(() => sendAsync(value));
+      void outbox.catch(fail);
+      return outbox;
+    }
+    channel.send(value);
+    return Promise.resolve();
   };
   channel.onExit(stop);
   channel.onFrame((raw) => {
@@ -98,10 +115,19 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
       resolve(frame.accepted);
       return;
     }
+    if (frame.type === 'response_ack') {
+      if (active?.id === frame.id && active.responseAck) {
+        const resolve = active.responseAck;
+        delete active.responseAck;
+        resolve();
+      }
+      return;
+    }
     if (frame.type === 'cancel') {
       if (active?.id === frame.id) {
         active.abort.abort();
         active.payload?.(false);
+        active.responseAck?.();
       }
       return;
     }
@@ -120,14 +146,34 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
         fail();
         return;
       }
-      delivery = delivery.then(() =>
-        channel.sendAsync ? channel.sendAsync(value) : channel.send(value),
-      );
-      void delivery.catch(fail);
+      delivery = sendOut(value);
     };
     void (async () => {
       let response: { status: number; headers: Headers } | undefined;
       let responseStarted = false;
+      let payloadApproved = false;
+      let responseNotified = false;
+      const notifyResponse = async (status: number) => {
+        if (
+          !payloadApproved ||
+          responseNotified ||
+          stopped ||
+          request.abort.signal.aborted ||
+          !active ||
+          active.id !== request.id
+        )
+          return;
+        responseNotified = true;
+        const value = { bridge: 'model', id: request.id, type: 'response', status };
+        await new Promise<void>((resolve) => {
+          if (!active || active.id !== request.id || request.abort.signal.aborted || stopped) {
+            resolve();
+            return;
+          }
+          active.responseAck = resolve;
+          delivery = sendOut(value);
+        });
+      };
       try {
         const fence = providerRequestFence(options.model, undefined, request.abort.signal);
         // No worker-provided URL, headers, key, output limit or provider-specific options.
@@ -144,8 +190,9 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
             maxRetries: 0,
             ...(fence ? { fetch: fence.fetch, transport: 'sse' as const } : {}),
             signal: request.abort.signal,
-            onResponse: (received) => {
+            onResponse: async (received) => {
               response = { status: received.status, headers: new Headers(received.headers) };
+              await notifyResponse(received.status);
             },
             onPayload: async (payload) => {
               if (request.abort.signal.aborted || stopped) throw new Error('cancelled');
@@ -159,7 +206,8 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
               });
               if (!accepted || request.abort.signal.aborted || stopped)
                 throw new Error('provider payload refused');
-              fence?.approve(payload);
+              payloadApproved = true;
+              fence?.approve(payload, (status) => notifyResponse(status));
               return payload;
             },
           },
@@ -220,10 +268,10 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
           return;
         }
         permit = Permit.parse(raw);
-        channel.send({ ...(raw as object), apiKey: null });
+        void sendOut({ ...(raw as object), apiKey: null });
       } else {
         if (frame.type === 'cancel') stop();
-        channel.send(raw);
+        void sendOut(raw);
       }
     },
     onFrame: (handler) => {
@@ -297,7 +345,11 @@ export function workerModelBridge(channel: Channel): {
       return;
     }
     const entry = pending.get(String(raw.id));
-    if (!entry) return;
+    if (!entry) {
+      if (raw.type === 'response')
+        channel.send({ bridge: 'model', type: 'response_ack', id: raw.id });
+      return;
+    }
     if (raw.type === 'payload') {
       void (async () => {
         let accepted = false;
@@ -311,6 +363,19 @@ export function workerModelBridge(channel: Channel): {
         }
         channel.send({ bridge: 'model', type: 'payload_ack', id: raw.id, accepted });
       })();
+    } else if (raw.type === 'response') {
+      let handled: unknown;
+      try {
+        handled = entry.options?.onResponse?.(
+          { status: typeof raw.status === 'number' ? raw.status : 200, headers: {} },
+          entry.model,
+        );
+      } catch {}
+      void Promise.resolve(handled)
+        .catch(() => undefined)
+        .finally(() => {
+          channel.send({ bridge: 'model', type: 'response_ack', id: raw.id });
+        });
     } else if (raw.type === 'event') {
       try {
         entry.stream.push(entry.decode(raw.event as WireStreamEvent));

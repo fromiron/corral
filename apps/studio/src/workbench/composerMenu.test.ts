@@ -5,12 +5,15 @@ import {
   mentionToken,
   menuPlacement,
   pickedReferences,
+  pullRequestPin,
   removeMention,
   replaceTrigger,
   restoredMentions,
   selectMention,
+  threadPin,
   triggerAt,
   valueCommand,
+  withoutMentions,
 } from './composerMenu.ts';
 
 // the composer's `/` commands and `@` references.
@@ -149,6 +152,38 @@ describe('composer triggers', () => {
       expect(valueCommand(text, commands), text).toBeNull();
   });
 
+  it('reads a multi-line command whole, even while it cannot run', () => {
+    const run = () => {};
+    const aside = { slash: 'aside', takesValue: true, multiline: true, run };
+    const stash = { slash: 'stash', takesValue: true, multiline: true, disabled: true, run };
+    const commands = [aside, stash, { slash: 'autocompaction', takesValue: true, run }];
+    expect(valueCommand('/aside why\nand how?', commands)).toEqual({
+      command: aside,
+      value: 'why\nand how?',
+    });
+    expect(valueCommand('/aside\nwhy?', commands)?.value).toBe('why?');
+    expect(valueCommand('/stash first\n\nsecond', commands)).toEqual({
+      command: stash,
+      value: 'first\n\nsecond',
+    });
+    expect(valueCommand('/autocompaction\n200k', commands)).toBeNull();
+    expect(valueCommand('/asidex why', commands)).toBeNull();
+  });
+
+  it('separates the picked references from the text around them', () => {
+    const file: MentionItem = {
+      id: 'file:notes',
+      kind: 'file',
+      label: 'my notes.md',
+      reference: { kind: 'file', path: 'my notes.md' },
+    };
+    expect(withoutMentions('Read @"my notes.md" and fix it', [file])).toEqual({
+      rest: 'Read and fix it',
+      tokens: ['@"my notes.md"'],
+    });
+    expect(withoutMentions('Only text', [file])).toEqual({ rest: 'Only text', tokens: [] });
+  });
+
   it('opens commands only for `/` at the very start', () => {
     expect(triggerAt('/pa', 3)).toEqual({ kind: 'slash', query: 'pa', start: 0, end: 3 });
     expect(triggerAt('/', 1)).toEqual({ kind: 'slash', query: '', start: 0, end: 1 });
@@ -167,6 +202,32 @@ describe('composer triggers', () => {
     expect(triggerAt('@', 1)).toEqual({ kind: 'mention', query: '', start: 0, end: 1 });
     expect(triggerAt('mail a@b.c', 10)).toBeNull();
     expect(triggerAt('@a done', 7)).toBeNull();
+  });
+
+  it('offers a pull request pin only for `#` and a number after a space or at the start', () => {
+    expect(triggerAt('see #12', 7)).toEqual({
+      kind: 'pull_request',
+      query: '12',
+      start: 4,
+      end: 7,
+    });
+    expect(triggerAt('#3', 2)).toEqual({ kind: 'pull_request', query: '3', start: 0, end: 2 });
+    for (const [text, caret] of [
+      ['#', 1],
+      ['#0', 2],
+      ['#12a', 4],
+      ['issue#12', 8],
+      ['#12 done', 8],
+    ] as const)
+      expect(triggerAt(text, caret), text).toBeNull();
+    expect(pullRequestPin(12, 'PR #12')).toMatchObject({
+      token: '#12',
+      request: { kind: 'pull_request', number: 12 },
+    });
+    expect(threadPin({ sessionId: 'session-b', title: 'Release notes' })).toMatchObject({
+      token: '@"Release notes"',
+      request: { kind: 'thread', sessionId: 'session-b' },
+    });
   });
 
   it('replaces the trigger with the chosen token and a space', () => {

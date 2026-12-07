@@ -209,6 +209,7 @@ describe('model sign-in and profiles', () => {
         provider: 'openai',
         modelId: 'gpt-test-a',
         auth: 'oauth',
+        endpointIdentity: expect.stringMatching(/^[0-9a-f]{64}$/),
         maxOutputTokens: 500,
         cachePolicy: { retention: 'short', source: 'product' },
         imageInput: false,

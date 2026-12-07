@@ -1,4 +1,9 @@
-import type { Clock, CorralDefinition } from '@corral/contracts';
+import {
+  type CliSessionSource,
+  type Clock,
+  type CorralDefinition,
+  ImportedCliHistory,
+} from '@corral/contracts';
 import {
   type CorralRecord,
   type CorralRepository,
@@ -27,6 +32,7 @@ import {
   type SessionChange,
   type SessionEntryChange,
   type SessionResult,
+  type SessionTitle,
   StoredCorralDefinition,
   StoredCorralDefinitionDraft,
   sortProjects,
@@ -34,6 +40,7 @@ import {
   type WorkSession,
 } from '@corral/core';
 import type { Db } from './database.ts';
+import { recordSessionTriageActivity } from './session-triage-activity.ts';
 
 // Saved Corrals in SQLite. Every definition revision is kept, so a run can
 // start from the exact revision the user saw, and later edits never reach it.
@@ -54,6 +61,12 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     this.newCorralId = options.newCorralId;
     this.newProjectId =
       options.newProjectId ?? (() => `project_${globalThis.crypto.randomUUID().slice(0, 8)}`);
+    const hasImportedSessions = !!db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imported_cli_sessions'")
+      .get();
+    const importOrigin = hasImportedSessions
+      ? '(SELECT origin_json FROM imported_cli_sessions WHERE session_id = work_sessions.id)'
+      : 'NULL';
     this.sql = {
       list: db.prepare(
         `SELECT c.id, c.name, c.definition_revision, c.updated_at,
@@ -104,13 +117,19 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
       sessions: db.prepare(
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
-           auto_start, advisor_json, parent_session_id
+           auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
+           ${importOrigin} AS import_json
            FROM work_sessions WHERE project_id = ?`,
+      ),
+      sessionTitles: db.prepare(
+        `SELECT id, title, archived_at, meeting_json IS NOT NULL AS meeting FROM work_sessions
+           WHERE project_id = ? ORDER BY pinned DESC, updated_at DESC, id ASC`,
       ),
       session: db.prepare(
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
-           auto_start, advisor_json, parent_session_id
+           auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
+           ${importOrigin} AS import_json
            FROM work_sessions WHERE id = ?`,
       ),
       upsertSession: db.prepare(
@@ -128,6 +147,21 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
            revision = excluded.revision, updated_at = excluded.updated_at,
            archived_at = excluded.archived_at, entries_json = excluded.entries_json`,
       ),
+      importedSession: hasImportedSessions
+        ? db.prepare(
+            'SELECT session_id FROM imported_cli_sessions WHERE source = ? AND native_session_id = ?',
+          )
+        : null,
+      importedHistory: hasImportedSessions
+        ? db.prepare(
+            'SELECT origin_json, messages_json FROM imported_cli_sessions WHERE session_id = ?',
+          )
+        : null,
+      insertImportedHistory: hasImportedSessions
+        ? db.prepare(
+            'INSERT INTO imported_cli_sessions (source, native_session_id, session_id, origin_json, messages_json) VALUES (?, ?, ?, ?, ?)',
+          )
+        : null,
     };
   }
 
@@ -225,6 +259,22 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     return sortSessions((this.sql.sessions.all(projectId) as SessionRow[]).map(sessionFromRow));
   }
 
+  async listSessionTitles(projectId: string): Promise<SessionTitle[]> {
+    return (
+      this.sql.sessionTitles.all(projectId) as {
+        id: string;
+        title: string;
+        archived_at: string | null;
+        meeting: number;
+      }[]
+    ).map((row) => ({
+      sessionId: row.id,
+      title: row.title,
+      archivedAt: row.archived_at,
+      meeting: row.meeting === 1,
+    }));
+  }
+
   async getSession(sessionId: string): Promise<WorkSession | null> {
     return this.session(sessionId);
   }
@@ -240,6 +290,71 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     })();
   }
 
+  importedSession(source: CliSessionSource, nativeSessionId: string) {
+    const row = this.sql.importedSession?.get(source, nativeSessionId) as
+      | { session_id: string }
+      | undefined;
+    return row ? this.session(row.session_id) : null;
+  }
+
+  importedHistory(sessionId: string): ImportedCliHistory | null {
+    const row = this.sql.importedHistory?.get(sessionId) as
+      | {
+          origin_json: string;
+          messages_json: string;
+        }
+      | undefined;
+    return row
+      ? ImportedCliHistory.parse({
+          origin: JSON.parse(row.origin_json),
+          messages: JSON.parse(row.messages_json),
+        })
+      : null;
+  }
+
+  createImportedSession(input: {
+    projectId: string;
+    title: string;
+    nativeSessionId: string;
+    history: ImportedCliHistory;
+  }): SessionResult {
+    return this.db.transaction((): SessionResult => {
+      const insertImportedHistory = this.sql.insertImportedHistory;
+      if (!insertImportedHistory)
+        throw new Error('imported CLI sessions require a migrated database');
+      const { projectId, title, nativeSessionId } = input;
+      const history = ImportedCliHistory.parse(input.history);
+      const existing = this.importedSession(history.origin.source, nativeSessionId);
+      if (existing)
+        return existing.projectId === projectId
+          ? { ok: true, session: existing }
+          : { ok: false, error: 'not_found', message: 'no matching CLI session in this project' };
+      const refused = projectRefusal(this.project(projectId), projectId);
+      if (refused && !refused.ok)
+        return { ok: false, error: 'not_found', message: refused.message };
+      const result = this.saveSession(
+        planSessionCreate(
+          { projectId, title },
+          {
+            now: history.origin.importedAt,
+            sessionId: this.newId('session'),
+          },
+        ),
+      );
+      if (!result.ok) return result;
+      insertImportedHistory.run(
+        history.origin.source,
+        nativeSessionId,
+        result.session.sessionId,
+        JSON.stringify(history.origin),
+        JSON.stringify(history.messages),
+      );
+      const session = this.session(result.session.sessionId);
+      if (!session) throw new Error('imported session was not saved');
+      return { ok: true, session };
+    })();
+  }
+
   async updateSession(sessionId: string, change: SessionChange): Promise<SessionResult> {
     return this.db.transaction(() =>
       this.saveSession(
@@ -249,14 +364,23 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
   }
 
   async addSessionEntry(sessionId: string, entry: NewSessionEntry): Promise<SessionResult> {
-    return this.db.transaction(() =>
-      this.saveSession(
-        planSessionEntry(this.session(sessionId), sessionId, entry, {
-          now: this.clock.nowIso(),
+    return this.db.transaction(() => {
+      const now = this.clock.nowIso();
+      const current = this.session(sessionId);
+      const saved = this.saveSession(
+        planSessionEntry(current, sessionId, entry, {
+          now,
           entryId: this.newId('entry'),
         }),
-      ),
-    )();
+      );
+      if (
+        saved.ok &&
+        saved.session !== current &&
+        (entry.state === 'refused' || entry.state === 'undelivered')
+      )
+        recordSessionTriageActivity(this.db, sessionId, 'failure', now);
+      return saved;
+    })();
   }
 
   async updateSessionEntry(
@@ -264,17 +388,28 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     entryId: string,
     change: SessionEntryChange,
   ): Promise<SessionResult> {
-    return this.db.transaction(() =>
-      this.saveSession(
-        planSessionEntryUpdate(
-          this.session(sessionId),
-          sessionId,
-          entryId,
-          change,
-          this.clock.nowIso(),
-        ),
-      ),
-    )();
+    return this.updateSessionEntryNow(sessionId, entryId, change);
+  }
+
+  updateSessionEntryNow(
+    sessionId: string,
+    entryId: string,
+    change: SessionEntryChange,
+  ): SessionResult {
+    return this.db.transaction(() => {
+      const current = this.session(sessionId);
+      const now = this.clock.nowIso();
+      const saved = this.saveSession(
+        planSessionEntryUpdate(current, sessionId, entryId, change, now),
+      );
+      if (
+        saved.ok &&
+        (change.state === 'refused' || change.state === 'undelivered') &&
+        current?.entries.find((entry) => entry.entryId === entryId)?.state !== change.state
+      )
+        recordSessionTriageActivity(this.db, sessionId, 'failure', now);
+      return saved;
+    })();
   }
 
   private newId(prefix: string) {
@@ -412,6 +547,10 @@ interface SessionRow {
   auto_start: number;
   advisor_json: string | null;
   parent_session_id: string | null;
+  delegation_origin_json: string | null;
+  comparison_origin_json: string | null;
+  triage_json: string | null;
+  import_json?: string | null;
 }
 
 function sessionFromRow(row: SessionRow): WorkSession {
@@ -431,6 +570,16 @@ function sessionFromRow(row: SessionRow): WorkSession {
     autoStart: row.auto_start !== 0,
     advisor: row.advisor_json === null ? null : readJson(row.advisor_json, row.id),
     parentSessionId: row.parent_session_id,
+    delegationOrigin:
+      row.delegation_origin_json === null ? null : readJson(row.delegation_origin_json, row.id),
+    comparisonOrigin:
+      row.comparison_origin_json === null ? null : readJson(row.comparison_origin_json, row.id),
+    ...(row.triage_json
+      ? { triage: readJson<WorkSession['triage']>(row.triage_json, row.id) }
+      : {}),
+    ...(row.import_json
+      ? { imported: readJson<WorkSession['imported']>(row.import_json, row.id) }
+      : {}),
     entries: readJson(row.entries_json, row.id),
     auto: row.auto_json === null ? null : readJson(row.auto_json, row.id),
     ...(row.meeting_json === null ? {} : { meeting: readJson(row.meeting_json, row.id) }),

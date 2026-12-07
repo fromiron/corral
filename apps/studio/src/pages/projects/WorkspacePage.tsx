@@ -65,7 +65,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 import { projectName, projectsChanged, setCurrentProject } from '../../projects.ts';
 import { workspaceRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
@@ -85,6 +85,7 @@ import { ProjectMaterials } from '../../workbench/ProjectMaterials.tsx';
 import { isSendKey, usePreferences } from '../../workbench/preferences.ts';
 import { RunList } from '../../workbench/RunList.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
+import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
 import { SharedConfigEcho } from '../../workbench/SharedConfigEcho.tsx';
 import { readCriteria } from '../../workbench/sessionCriteria.ts';
 import { writeDraft } from '../../workbench/sessionDraft.ts';
@@ -105,6 +106,7 @@ import { useSessionAge } from '../../workbench/useSessionAge.ts';
 import { useSettledPresence } from '../../workbench/useSettledPresence.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
+import { CliImportDialog } from './CliImportDialog.tsx';
 
 // A project's workspace (docs/specs/workbench.md#전역-셸과-화면-틀): the kit page frame with the
 // project's name, folder state, pending count and actions, then Sessions · Runs · Environment ·
@@ -213,7 +215,12 @@ export function WorkspacePage() {
                         </Button>
                       </>
                     )}
-                    <ProjectMenu project={project} onError={(message) => setErrors([message])} />
+                    <ProjectMenu
+                      key={projectId}
+                      project={project}
+                      linked={folder.state === 'ready' && !folder.binding.missing}
+                      onError={(message) => setErrors([message])}
+                    />
                   </div>
                 </div>
                 {project.archivedAt ? (
@@ -261,7 +268,7 @@ interface ProjectInbox {
   evidence: ReadonlyMap<string, SessionEvidenceView>;
   /** The latest evidence read failed; `evidence` is then empty, never the last values. */
   evidenceFailed: boolean;
-  /** Reads both again. */
+  /** Reads the lists again. */
   retry: () => void;
 }
 
@@ -273,6 +280,7 @@ const NO_EVIDENCE: ReadonlyMap<string, SessionEvidenceView> = new Map();
  */
 function useProjectInbox(projectId: string): ProjectInbox {
   const { workspaces, mode } = useServices();
+  const router = useRouter();
   const [items, setItems] = useState<InboxItemView[]>([]);
   const [failed, setFailed] = useState(false);
   const [evidence, setEvidence] = useState(NO_EVIDENCE);
@@ -331,9 +339,25 @@ function useProjectInbox(projectId: string): ProjectInbox {
           },
         )
       : () => {};
+    let triageKey = '[]';
+    const triageList =
+      recorded && workspaces.sessionTriage
+        ? latest(
+            () => workspaces.sessionTriage(projectId),
+            (list) => {
+              const key = JSON.stringify(list);
+              if (key === triageKey) return;
+              triageKey = key;
+              projectsChanged();
+              void router.invalidate();
+            },
+            () => {},
+          )
+        : () => {};
     const load = () => {
       inbox();
       facts();
+      triageList();
     };
     reload.current = load;
     load();
@@ -342,7 +366,7 @@ function useProjectInbox(projectId: string): ProjectInbox {
       live = false;
       clearInterval(timer);
     };
-  }, [workspaces, projectId, recorded]);
+  }, [workspaces, projectId, recorded, router]);
   const retry = useCallback(() => reload.current(), []);
   return { items, failed, evidence, evidenceFailed, retry };
 }
@@ -451,15 +475,19 @@ function ProjectTabs({
 /** The project's "more" menu: rename, archive or restore, and the way to all projects. */
 function ProjectMenu({
   project,
+  linked,
   onError,
 }: {
   project: ProjectSummary;
+  linked: boolean;
   onError: (message: string) => void;
 }) {
   const t = useTranslations('Projects');
-  const { repository } = useServices();
+  const ti = useTranslations('CliImport');
+  const { repository, cliImports } = useServices();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const shown = projectName(project, t('defaultName'));
@@ -488,6 +516,9 @@ function ProjectMenu({
           <Ellipsis />
         </MenuTrigger>
         <MenuPopup align="end" className="min-w-52">
+          {cliImports && !project.archivedAt ? (
+            <MenuItem onClick={() => setImportOpen(true)}>{ti('title')}</MenuItem>
+          ) : null}
           <MenuItem
             onClick={() => {
               setName(shown);
@@ -506,6 +537,13 @@ function ProjectMenu({
           <MenuItem render={<Link to="/projects" />}>{t('allProjects')}</MenuItem>
         </MenuPopup>
       </Menu>
+      {importOpen ? (
+        <CliImportDialog
+          projectId={project.projectId}
+          linked={linked}
+          onClose={() => setImportOpen(false)}
+        />
+      ) : null}
       <Dialog open={editing} onOpenChange={(open) => !open && setEditing(false)}>
         <DialogContent>
           <form onSubmit={submit}>
@@ -1017,7 +1055,7 @@ function EnvironmentPanel({
 }
 
 /** Groups a person closes less often than they open; the others start open. */
-const START_COLLAPSED: readonly SessionGroupId[] = ['cancelled', 'empty'];
+const START_COLLAPSED: readonly SessionGroupId[] = ['cancelled', 'empty', 'settled'];
 
 /**
  * The project's work sessions and meetings, grouped by state (docs/specs/workbench.md#세션-목록의-
@@ -1336,6 +1374,8 @@ function SessionRow({
   const presenceText = useTranslations('Presence');
   const t = useTranslations('Sessions');
   const ti = useTranslations('Inbox');
+  const imported = useTranslations('CliImport');
+  const format = useFormatter();
   const ago = useSessionAge();
   const size = useSize();
   const terminal = uncertainSessionTerminal(x.sessionId, attention);
@@ -1392,8 +1432,33 @@ function SessionRow({
           {x.meeting ? <span className="sr-only">{t('meeting')}</span> : null}
           {/* Narrow: the facts and time take a second line under the title. */}
           <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-            <span className={cn('min-w-0 truncate text-foreground', size.type.body)}>
-              {x.title}
+            <span className="flex min-w-0 flex-col">
+              <span className={cn('min-w-0 truncate text-foreground', size.type.body)}>
+                {x.title}
+              </span>
+              {x.imported ? (
+                <span className="mt-0.5 flex flex-wrap items-center gap-1 text-caption text-muted-foreground">
+                  <Badge>{imported('provenance')}</Badge>
+                  {imported(`source.${x.imported.source}`)}
+                  {' · '}
+                  <time dateTime={x.imported.importedAt}>
+                    {imported('importedAt', {
+                      time: format.dateTime(new Date(x.imported.importedAt), {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      }),
+                    })}
+                  </time>
+                  {x.imported.omittedMessageCount
+                    ? ` · ${imported('truncated', { count: x.imported.omittedMessageCount })}`
+                    : null}
+                </span>
+              ) : null}
+              {x.triage?.reason && !x.archivedAt ? (
+                <span className="text-caption text-muted-foreground first-letter:uppercase">
+                  <SessionTriageStatus triage={x.triage} evidenceOnly />
+                </span>
+              ) : null}
             </span>
             <span
               className={cn(

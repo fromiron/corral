@@ -35,6 +35,7 @@ import { withProfileWindow } from '../../workbench/profileWindow.ts';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { AddConnectionDialog, type AddConnectionStart } from './AddConnectionDialog.tsx';
+import { useExternalAgentConnections } from './ExternalAgentsSettings.tsx';
 import { ModelCatalogDialog } from './ModelCatalogDialog.tsx';
 import {
   type ConnectionAction,
@@ -43,6 +44,7 @@ import {
   modelReady,
   sortConnections,
 } from './modelConnections.ts';
+import { ProviderQuotaDetails } from './ProviderQuotaDetails.tsx';
 
 /** A list longer than this gets a filter inside its row. */
 const FILTER_FROM = 12;
@@ -76,6 +78,7 @@ export function ModelConnections({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [adding, setAdding] = useState<AddConnectionStart | null>(null);
   const [catalogView, setCatalogView] = useState<'show' | 'refresh' | null>(null);
+  const agents = useExternalAgentConnections();
   // Each row acts on its own: one row's action neither blocks nor frees another's.
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -217,6 +220,11 @@ export function ModelConnections({
           catalog={catalog}
           profiles={profiles}
           config={config}
+          quota={
+            models && (provider.signedIn || state.kind === 'connected')
+              ? () => models.providerQuota(provider.providerId)
+              : null
+          }
           open={expanded === provider.providerId}
           busy={working}
           error={errors[provider.providerId] ?? null}
@@ -245,7 +253,7 @@ export function ModelConnections({
   return (
     <section id="models-providers" tabIndex={-1} className="outline-none">
       <Connections
-        connections={rows}
+        connections={agents ? [...rows, ...agents.rows] : rows}
         expanded={expanded}
         onExpandedChange={setExpanded}
         titleHidden
@@ -288,8 +296,10 @@ export function ModelConnections({
           catalog={catalog}
           config={config}
           profiles={profiles}
+          agents={agents}
         />
       ) : null}
+      {agents?.editor}
       {catalogView ? (
         <ModelCatalogDialog
           refresh={catalogView === 'refresh'}
@@ -398,6 +408,7 @@ function ConnectionDetails({
   catalog,
   profiles,
   config,
+  quota,
   open,
   busy,
   error,
@@ -414,6 +425,7 @@ function ConnectionDetails({
   catalog: CatalogProvider[];
   profiles: ModelProfileView[];
   config: ModelConfig | null;
+  quota: (() => Promise<import('@corral/contracts').ProviderQuotaSnapshot>) | null;
   /** The row is expanded; folding it clears its filter. */
   open: boolean;
   busy: boolean;
@@ -638,62 +650,70 @@ function ConnectionDetails({
           {error}
         </p>
       ) : null}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-border pt-2.5">
-        {provider.endpoint ? (
-          <span
-            className="mr-auto min-w-0 truncate font-mono text-caption text-muted-foreground"
-            style={{ fontVariationSettings: fontWeights.normal }}
-          >
-            {provider.endpoint}
-          </span>
-        ) : (
-          <span className="mr-auto" />
-        )}
-        {provider.endpoint ? (
-          <>
+      {quota ? (
+        <ProviderQuotaDetails
+          key={`${provider.providerId}:${provider.method}:${provider.source}:${provider.endpoint}:${provider.quotaRevision}`}
+          read={quota}
+        />
+      ) : null}
+      {provider.endpoint || (borrowed && provider.methods.oauth) || (own && provider.signedIn) ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-border pt-2.5">
+          {provider.endpoint ? (
+            <span
+              className="mr-auto min-w-0 truncate font-mono text-caption text-muted-foreground"
+              style={{ fontVariationSettings: fontWeights.normal }}
+            >
+              {provider.endpoint}
+            </span>
+          ) : (
+            <span className="mr-auto" />
+          )}
+          {provider.endpoint ? (
+            <>
+              <Button
+                variant="tertiary"
+                size="compact"
+                disabled={busy || !config}
+                onClick={onRefresh}
+              >
+                <RefreshCw aria-hidden />
+                {t('refreshModels')}
+              </Button>
+              <Button variant="tertiary" size="compact" disabled={busy} onClick={onEditAddress}>
+                {t('editAddress')}
+              </Button>
+            </>
+          ) : null}
+          {borrowed && provider.methods.oauth ? (
+            <Button variant="tertiary" size="compact" disabled={busy} onClick={onSignInHere}>
+              {t('signInHere')}
+            </Button>
+          ) : null}
+          {own && provider.signedIn ? (
             <Button
               variant="tertiary"
               size="compact"
-              disabled={busy || !config}
-              onClick={onRefresh}
+              disabled={busy}
+              aria-label={t('disconnectNamed', { name: provider.name })}
+              onClick={onDisconnect}
             >
-              <RefreshCw aria-hidden />
-              {t('refreshModels')}
+              {t('disconnect')}
             </Button>
-            <Button variant="tertiary" size="compact" disabled={busy} onClick={onEditAddress}>
-              {t('editAddress')}
+          ) : null}
+          {provider.endpoint ? (
+            <Button
+              variant="ghost"
+              tone="destructive"
+              size="compact"
+              disabled={busy || !config}
+              aria-label={t('removeNamed', { name: provider.name })}
+              onClick={onRemove}
+            >
+              {t('remove')}
             </Button>
-          </>
-        ) : null}
-        {borrowed && provider.methods.oauth ? (
-          <Button variant="tertiary" size="compact" disabled={busy} onClick={onSignInHere}>
-            {t('signInHere')}
-          </Button>
-        ) : null}
-        {own && provider.signedIn ? (
-          <Button
-            variant="tertiary"
-            size="compact"
-            disabled={busy}
-            aria-label={t('disconnectNamed', { name: provider.name })}
-            onClick={onDisconnect}
-          >
-            {t('disconnect')}
-          </Button>
-        ) : null}
-        {provider.endpoint ? (
-          <Button
-            variant="ghost"
-            tone="destructive"
-            size="compact"
-            disabled={busy || !config}
-            aria-label={t('removeNamed', { name: provider.name })}
-            onClick={onRemove}
-          >
-            {t('remove')}
-          </Button>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

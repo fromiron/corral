@@ -1,5 +1,6 @@
 import type { SessionSearchHit, SessionSearchResult, SessionSearchSource } from '@corral/contracts';
 import {
+  Badge,
   Button,
   Dialog,
   DialogContent,
@@ -14,6 +15,7 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { SessionTriageStatus } from './SessionTriageStatus.tsx';
 
 const searchHitKey = (hit: SessionSearchHit) =>
   JSON.stringify([
@@ -86,6 +88,7 @@ function SearchResult({
   const t = useTranslations('SessionSearch');
   const tw = useTranslations('Workbench');
   const sources = hit.sources ?? [hit];
+  const branch = hit.branch && !hit.excerpt.includes(hit.branch) ? hit.branch : null;
   const link = (source: SessionSearchSource, content: ReactNode) => (
     <Link
       to="/sessions/$sessionId"
@@ -120,6 +123,25 @@ function SearchResult({
       <span className="block whitespace-pre-wrap break-words text-caption">
         <SearchExcerpt text={hit.excerpt} query={query} matches={hit.excerptMatches} />
       </span>
+      {branch || hit.pullRequest ? (
+        <span className="mt-1 flex flex-wrap gap-1">
+          {branch ? (
+            <Badge size="compact" color="gray">
+              {branch}
+            </Badge>
+          ) : null}
+          {hit.pullRequest ? (
+            <Badge size="compact" color="gray">
+              #{hit.pullRequest.number}
+            </Badge>
+          ) : null}
+        </span>
+      ) : null}
+      {hit.triage?.reason && !hit.archived ? (
+        <span className="block text-caption text-muted-foreground">
+          <SessionTriageStatus triage={hit.triage} />
+        </span>
+      ) : null}
     </>
   );
   return sources.length > 1 ? (

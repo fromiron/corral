@@ -73,6 +73,22 @@ it('does not count a waiting run whose session the sidebar does not list', () =>
   expect(needsYouCount([session('other')], runs, [])).toBe(0);
 });
 
+it('lists a session that contains only an imported transcript as ready', () => {
+  const date = '2026-12-07T00:00:00.000Z';
+  const imported: WorkSession = {
+    ...session('imported'),
+    imported: {
+      source: 'codex',
+      messageCount: 2,
+      omittedMessageCount: 0,
+      observedAt: date,
+      importedAt: date,
+    },
+  };
+  expect(sessionListState(imported, [])).toBe('ready');
+  expect(sessionListState(session('empty'), [])).toBe('empty');
+});
+
 // The project's Sessions tab groups sessions by state (docs/specs/workbench.md#세션-목록의-상태와-처리할-항목).
 describe('sessionGroups', () => {
   const listed = (
@@ -111,7 +127,7 @@ describe('sessionGroups', () => {
   ];
   const attention = [item('unreviewed', 'B')];
 
-  it('orders the groups attention, review, running, ready, completed, cancelled, empty', () => {
+  it('orders the activity groups with settled conversations last', () => {
     expect(SESSION_GROUPS).toEqual([
       'attention',
       'review',
@@ -120,6 +136,7 @@ describe('sessionGroups', () => {
       'completed',
       'cancelled',
       'empty',
+      'settled',
     ]);
     expect(ids(sessionGroups(sessions, runs, attention))).toEqual([
       ['attention', ['A']],
@@ -127,6 +144,26 @@ describe('sessionGroups', () => {
       ['running', ['C']],
       ['ready', ['D']],
       ['completed', ['E']],
+    ]);
+  });
+
+  it('shows a settled child in Settled while its parent continues running', () => {
+    const parent = listed('parent');
+    const child = listed('child', {
+      parentSessionId: parent.sessionId,
+      triage: { settled: true, reason: 'parent_merged' },
+    });
+    expect(
+      ids(
+        sessionGroups(
+          [parent, child],
+          [run(parent.sessionId, 'running', '2026-11-01T00:00:00Z')],
+          [],
+        ),
+      ),
+    ).toEqual([
+      ['running', [parent.sessionId]],
+      ['settled', [child.sessionId]],
     ]);
   });
 

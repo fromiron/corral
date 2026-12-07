@@ -37,6 +37,7 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   const created: string[][] = [];
   let submittedBody = '';
   let remoteHead: string | null = 'f'.repeat(40);
+  let pushedHead = '';
   let open: unknown[] = [];
   const ghReads: string[][] = [];
   const gh = async (args: string[]): Promise<GhResult> => {
@@ -54,8 +55,11 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
           state: 'OPEN',
           isDraft: false,
           title: args[args.indexOf('--title') + 1],
-          headRefOid: 'f'.repeat(40),
+          headRefName: args[args.indexOf('--head') + 1],
+          headRefOid: pushedHead,
           baseRefName: 'main',
+          headRepositoryOwner: { login: 'acme' },
+          headRepository: { name: 'widgets' },
           updatedAt: '2026-11-25T00:00:00Z',
           statusCheckRollup: [],
           reviewDecision: '',
@@ -139,6 +143,7 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   git(copy, 'add', 'b.txt');
   git(copy, 'commit', '-qm', 'Fix the login check');
   const head = git(copy, 'rev-parse', 'HEAD');
+  pushedHead = head;
   const branch = git(copy, 'symbolic-ref', '--short', 'HEAD');
 
   expect(await workspaces.pullRequest(sessionId, true)).toMatchObject({
@@ -175,12 +180,44 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     head: { branch, commit: head },
     source: 'commits',
   });
+  expect(draft).toMatchObject({ base: 'main', repository: 'acme/widgets' });
   const request = {
     operationId: 'pr_open_1',
     title: 'Fix the login check',
     body: draft.body,
     head: { branch, commit: head },
+    base: draft.base,
+    repository: draft.repository,
+    mergeBase: draft.mergeBase,
   };
+  const comparison = {
+    head: request.head,
+    base: request.base,
+    repository: request.repository,
+    mergeBase: request.mergeBase,
+  };
+  const readsBefore = ghReads.length;
+  expect(await workspaces.checkPullRequestPush(sessionId, comparison)).toEqual({ ok: true });
+  await expect(
+    workspaces.checkPullRequestPush(sessionId, {
+      ...comparison,
+      head: { branch, commit: '0'.repeat(40) },
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT', reason: 'branch_moved' });
+  git(original, 'remote', 'set-url', 'origin', 'https://github.com/someone/widgets.git');
+  await expect(workspaces.checkPullRequestPush(sessionId, comparison)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+    reason: 'repository_changed',
+  });
+  git(original, 'remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
+  expect(ghReads).toHaveLength(readsBefore);
+  await expect(
+    workspaces.openPullRequest(sessionId, {
+      ...request,
+      operationId: 'pr_open_plain',
+      body: '## Summary\n\nNo proof section',
+    }),
+  ).rejects.toThrow(/remote PR head moved/);
   await expect(workspaces.openPullRequest(sessionId, request)).rejects.toThrow(
     /remote PR head moved/,
   );
@@ -203,13 +240,23 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     kind: 'open',
     pr: { number: 21 },
   });
+  expect(await workspaces.pullRequestPassive(sessionId)).toMatchObject({
+    kind: 'open',
+    head,
+    pr: { number: 21, headSha: head },
+    wakes: [],
+  });
   await expect(
     workspaces.openPullRequest(sessionId, {
       ...request,
       operationId: 'pr_open_2',
       head: { branch, commit: '0'.repeat(40) },
     }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT', reason: 'branch_moved' });
+  await expect(
+    workspaces.openPullRequest(sessionId, { ...request, operationId: 'pr_open_3' }),
   ).resolves.toMatchObject({ pr: { number: 21 } });
+  expect(created).toHaveLength(1);
   const recording = await server.coordinator.startRun({
     schemaVersion: '0.1',
     commandId: 'proof_export',
@@ -226,4 +273,194 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     overallProvenance: { kind: captured.overallProvenance.kind },
   });
   expect(JSON.stringify(exported.proofBrief)).not.toContain('Cite sources.');
+});
+
+it('drafts a sub-session PR from where its copy forked from the parent, and forgets the parent once the copy is made again', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-pr-fork-'));
+  const original = join(root, 'original');
+  execFileSync('git', ['init', '-q', '-b', 'main', original]);
+  writeFileSync(join(original, 'a.txt'), 'one\n');
+  git(original, 'add', '.');
+  git(original, 'commit', '-qm', 'first');
+  git(original, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  const gh = async (args: string[]): Promise<GhResult> =>
+    args[1] === 'list' ? { code: 0, stdout: '[]' } : { code: 1, stdout: '' };
+  const token = 'pull-request-fork-fixture-0123456789abcdef';
+  const server = await startCorralServer({
+    workspace: join(root, 'workspace'),
+    worktreeRoot: join(root, 'copies'),
+    bootstrapToken: token,
+    agents: new ScriptedAgentAdapter({ turns: 1 }),
+    port: 0,
+    gh,
+  });
+  cleanups.push(async () => {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const login = await fetch(`${server.url}/api/v1/session`, {
+    method: 'POST',
+    headers: { origin: server.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+  const call: typeof fetch = (url, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('origin', server.url);
+    headers.set('cookie', cookie);
+    headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
+    return fetch(url, { ...init, headers });
+  };
+  const options = { baseUrl: server.url, fetch: call };
+  const repository = new RestCorralRepository(options);
+  const workspaces = new WorkspacesApi(options);
+  await workspaces.bind('default', original);
+  await workspaces.configure('default', { trusted: true });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login rework' });
+  assert(made.ok);
+  const parentId = made.session.sessionId;
+  await workspaces.createWorktree(parentId);
+  const copyOf = (sessionId: string) =>
+    join(root, 'copies', readdirSync(join(root, 'copies'))[0] ?? '', sessionId);
+  const parentCopy = copyOf(parentId);
+  writeFileSync(join(parentCopy, 'p.txt'), 'parent\n');
+  git(parentCopy, 'add', 'p.txt');
+  git(parentCopy, 'commit', '-qm', 'Parent change');
+  const forkCommit = git(parentCopy, 'rev-parse', 'HEAD');
+  writeFileSync(join(parentCopy, 'draft.txt'), 'not committed\n');
+  const { sessionId } = await workspaces.openSubSession(parentId, {
+    commandId: 'sub_fork_1',
+    title: 'Login rework child',
+  });
+  const childCopy = copyOf(sessionId);
+  writeFileSync(join(childCopy, 'c.txt'), 'child\n');
+  git(childCopy, 'add', 'c.txt');
+  git(childCopy, 'commit', '-qm', 'Child change');
+  const brief = await workspaces.proofBrief(sessionId);
+  const draft = await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_fork' });
+  expect(draft.inheritedFromParent).toEqual({
+    commits: 1,
+    parentSessionId: parentId,
+    parentTitle: 'Login rework',
+    forkCommit,
+    baseTree: brief.baseTree,
+  });
+  expect(brief.baseTree).not.toBe(git(parentCopy, 'rev-parse', `${forkCommit}^{tree}`));
+  const parentBranch = git(parentCopy, 'symbolic-ref', '--short', 'HEAD');
+  git(original, 'update-ref', `refs/remotes/origin/${parentBranch}`, forkCommit);
+  const parentObserved = () =>
+    execFileSync(
+      'git',
+      ['for-each-ref', '--format=%(objectname)', `refs/corral/${parentId}/latest`],
+      {
+        cwd: parentCopy,
+        encoding: 'utf8',
+      },
+    ).trim();
+  const observed = parentObserved();
+  writeFileSync(join(parentCopy, 'later.txt'), 'later\n');
+  expect(await workspaces.pullRequest(sessionId, true)).toMatchObject({
+    baseOptions: [
+      { branch: 'main', parent: null },
+      { branch: parentBranch, parent: { sessionId: parentId, title: 'Login rework' } },
+    ],
+  });
+  expect(parentObserved()).toBe(observed);
+  for (const base of ['--upload-pack=touch', 'HEAD']) {
+    const badBase = await call(`${server.url}/api/v1/sessions/${sessionId}/pull-request/draft`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ operationId: 'pr_draft_bad', base }),
+    });
+    expect(badBase.status).toBe(400);
+    expect((await badBase.json()).error).toMatchObject({ code: 'SCHEMA_INVALID' });
+  }
+  expect(
+    await workspaces.pullRequestDraft(sessionId, {
+      operationId: 'pr_draft_parent',
+      base: parentBranch,
+    }),
+  ).toMatchObject({
+    base: parentBranch,
+    mergeBase: forkCommit,
+    inheritedFromParent: { commits: 0, forkCommit },
+  });
+  await workspaces.removeWorktree(sessionId);
+  await workspaces.createWorktree(sessionId);
+  writeFileSync(join(copyOf(sessionId), 'd.txt'), 'again\n');
+  git(copyOf(sessionId), 'add', 'd.txt');
+  git(copyOf(sessionId), 'commit', '-qm', 'Child again');
+  expect(
+    await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_again' }),
+  ).not.toHaveProperty('inheritedFromParent');
+});
+
+it('forgets the parent for a copy made again on the very tree the sub-session started from', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-pr-again-'));
+  const original = join(root, 'original');
+  execFileSync('git', ['init', '-q', '-b', 'main', original]);
+  writeFileSync(join(original, 'a.txt'), 'one\n');
+  git(original, 'add', '.');
+  git(original, 'commit', '-qm', 'first');
+  git(original, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  const token = 'pull-request-again-fixture-0123456789abcdef';
+  const server = await startCorralServer({
+    workspace: join(root, 'workspace'),
+    worktreeRoot: join(root, 'copies'),
+    bootstrapToken: token,
+    agents: new ScriptedAgentAdapter({ turns: 1 }),
+    port: 0,
+    gh: async (args: string[]): Promise<GhResult> =>
+      args[1] === 'list' ? { code: 0, stdout: '[]' } : { code: 1, stdout: '' },
+  });
+  cleanups.push(async () => {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const login = await fetch(`${server.url}/api/v1/session`, {
+    method: 'POST',
+    headers: { origin: server.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+  const call: typeof fetch = (url, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('origin', server.url);
+    headers.set('cookie', cookie);
+    headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
+    return fetch(url, { ...init, headers });
+  };
+  const options = { baseUrl: server.url, fetch: call };
+  const repository = new RestCorralRepository(options);
+  const workspaces = new WorkspacesApi(options);
+  await workspaces.bind('default', original);
+  await workspaces.configure('default', { trusted: true });
+  const made = await repository.createSession({ projectId: 'default', title: 'Login rework' });
+  assert(made.ok);
+  await workspaces.createWorktree(made.session.sessionId);
+  const { sessionId } = await workspaces.openSubSession(made.session.sessionId, {
+    commandId: 'sub_again_1',
+    title: 'Login rework child',
+  });
+  const copyOf = () => join(root, 'copies', readdirSync(join(root, 'copies'))[0] ?? '', sessionId);
+  const commit = (name: string) => {
+    writeFileSync(join(copyOf(), name), `${name}\n`);
+    git(copyOf(), 'add', name);
+    git(copyOf(), 'commit', '-qm', `Add ${name}`);
+  };
+  commit('c.txt');
+  const first = await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_first' });
+  expect(first.inheritedFromParent).toMatchObject({ commits: 0, parentTitle: 'Login rework' });
+  const baseTree = (await workspaces.proofBrief(sessionId)).baseTree;
+  await workspaces.removeWorktree(sessionId);
+  await workspaces.createWorktree(sessionId);
+  expect((await workspaces.proofBrief(sessionId)).baseTree).toBe(baseTree);
+  commit('d.txt');
+  expect(
+    await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_again' }),
+  ).not.toHaveProperty('inheritedFromParent');
 });

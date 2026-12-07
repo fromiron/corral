@@ -1,15 +1,62 @@
+import {
+  Identifier,
+  PreviewControlError,
+  PreviewControlRequest,
+  PreviewControlState,
+  PreviewControlViewer,
+} from '@corral/contracts';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { SECURITY_HEADERS } from '../security.ts';
+import { boundedSseWriter } from '../sse.ts';
 import type { PreviewService } from './service.ts';
+import { BrowserControlInterrupted } from './session-control.ts';
 import type { PreviewToolsBroker } from './tools.ts';
 
 /** Uses the app's existing session/CSRF hooks. Rendering uses a different listener. */
 export function registerPreviewRoutes(
   app: FastifyInstance,
   previews: PreviewService,
-  tools?: PreviewToolsBroker,
+  options: {
+    tools?: PreviewToolsBroker;
+    streams: Set<() => void>;
+    sessionExists: (sessionId: string) => boolean;
+  },
 ) {
+  const { tools, streams, sessionExists } = options;
   const params = z.object({ sessionId: z.string().min(1).max(200) });
+  const controlParams = z.strictObject({ sessionId: Identifier, leaseId: Identifier });
+  if (tools)
+    for (const action of ['status', 'take', 'release'] as const) {
+      app.route({
+        method: action === 'status' ? 'GET' : 'POST',
+        url: `/api/v1/sessions/:sessionId/previews/:leaseId/control/${action}`,
+        async handler(request, reply) {
+          const target = controlParams.safeParse(request.params);
+          const input =
+            action === 'status'
+              ? PreviewControlViewer.safeParse(request.query)
+              : PreviewControlRequest.safeParse(request.body);
+          if (!target.success || !input.success)
+            return reply.code(400).send({ code: 'SCHEMA_INVALID' });
+          try {
+            const state = await tools.control(
+              target.data.sessionId,
+              target.data.leaseId,
+              action,
+              input.data,
+            );
+            if (!state) return reply.code(404).send({ code: 'NOT_FOUND' });
+            return reply.header('cache-control', 'no-store').send(PreviewControlState.parse(state));
+          } catch (error) {
+            if (!(error instanceof BrowserControlInterrupted)) throw error;
+            return reply
+              .code(error.reason === 'closed' ? 410 : error.reason === 'viewerMismatch' ? 403 : 409)
+              .send(PreviewControlError.parse({ code: error.name, reason: error.reason }));
+          }
+        },
+      });
+    }
   if (tools)
     app.get('/api/v1/sessions/:sessionId/preview-evidence/:evidenceId', async (request, reply) => {
       const parsed = params
@@ -26,7 +73,39 @@ export function registerPreviewRoutes(
   app.get('/api/v1/sessions/:sessionId/previews', async (request, reply) => {
     const parsed = params.safeParse(request.params);
     if (!parsed.success) return reply.code(400).send({ code: 'SCHEMA_INVALID' });
-    return previews.list(parsed.data.sessionId);
+    if (!sessionExists(parsed.data.sessionId))
+      return reply.code(404).send({ code: 'TARGET_NOT_FOUND' });
+    return reply
+      .header('cache-control', 'private, no-store')
+      .send(previews.list(parsed.data.sessionId));
+  });
+  app.get('/api/v1/sessions/:sessionId/previews/events', async (request, reply) => {
+    const parsed = params.safeParse(request.params);
+    if (!parsed.success) return reply.code(400).send({ code: 'SCHEMA_INVALID' });
+    const { sessionId } = parsed.data;
+    if (!sessionExists(sessionId)) return reply.code(404).send({ code: 'TARGET_NOT_FOUND' });
+    if (streams.size >= 16) return reply.code(429).send({ code: 'LIMIT_REACHED' });
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'private, no-store',
+      'x-accel-buffering': 'no',
+    });
+    const close = () => res.destroy();
+    const send = boundedSseWriter(res, close);
+    const changed = () => send('event: workspace.preview\ndata: {}\n\n');
+    const unsubscribe = previews.onChange(sessionId, changed);
+    const heartbeat = setInterval(() => send(': ping\n\n'), 15_000);
+    heartbeat.unref();
+    streams.add(close);
+    res.once('close', () => {
+      unsubscribe();
+      clearInterval(heartbeat);
+      streams.delete(close);
+    });
+    changed();
   });
   app.post('/api/v1/sessions/:sessionId/previews', async (request, reply) => {
     const parsed = params.safeParse(request.params);

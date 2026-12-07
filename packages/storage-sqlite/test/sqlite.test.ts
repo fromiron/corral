@@ -371,6 +371,23 @@ describe('SQLite Corral repository', () => {
   });
 });
 
+describe('SQLite session titles', () => {
+  it('lists the titles to pin without reading any conversation entries', async () => {
+    const db = openDatabase(':memory:');
+    const repo = repository(db);
+    const first = await repo.createSession({ projectId: 'default', title: 'First' });
+    const second = await repo.createSession({ projectId: 'default', title: 'Second' });
+    if (!first.ok || !second.ok) throw new Error('create failed');
+    await repo.updateSession(second.session.sessionId, { pinned: true, expectedRevision: 1 });
+    db.prepare("UPDATE work_sessions SET entries_json = '{'").run();
+    await expect(repo.listSessions('default')).rejects.toThrow(/cannot be read/);
+    expect(await repo.listSessionTitles('default')).toEqual([
+      { sessionId: second.session.sessionId, title: 'Second', archivedAt: null, meeting: false },
+      { sessionId: first.session.sessionId, title: 'First', archivedAt: null, meeting: false },
+    ]);
+  });
+});
+
 describe('Coordinator over a SQLite file', () => {
   it('a new process marks the run interrupted and calls no agent', async () => {
     const file = tempFile();

@@ -33,8 +33,14 @@ it.each(['auto', 'accept_checks'] as const)(
       diagnostics: [],
     };
     const execute = vi.fn<NonNullable<CoordinatorDeps['previewTools']>['execute']>(
-      async (_input, _cancel, authorizeTarget) => {
+      async (input, _cancel, authorizeTarget) => {
         authorizeTarget?.('preview_one');
+        if (input.name === 'preview_action')
+          return {
+            evidenceId: 'preview_evidence',
+            result: { content: [{ type: 'text', text: 'unsaved private preview input' }] },
+            recordedResult: { evidenceId: 'preview_evidence', epoch: 2 },
+          };
         return { leaseId: 'preview_one', kind: 'service' };
       },
     );
@@ -74,6 +80,43 @@ it.each(['auto', 'accept_checks'] as const)(
     });
     if (!result.runId) throw new Error(result.receipt.error?.message);
     await started.wait();
+    if (permissionMode === 'auto') {
+      const original = coordinator.getSnapshot(result.runId).projection;
+      const leaseId = 'preview_one';
+      const at = '2026-12-07T00:00:00.000Z';
+      expect(
+        coordinator.observePreviewControl(result.runId, {
+          type: 'preview.control_taken',
+          payload: { leaseId, epoch: 1, at },
+        }),
+      ).toBe(true);
+      expect(
+        coordinator.observePreviewControl(result.runId, {
+          type: 'preview.control_released',
+          payload: { leaseId, epoch: 2, at, reason: 'returned', snapshotRef: 'snapshot_shared' },
+        }),
+      ).toBe(true);
+      expect(
+        coordinator.observePreviewControl(result.runId, {
+          type: 'preview.control_released',
+          payload: { leaseId, epoch: 2, at, reason: 'returned', snapshotRef: 'snapshot_shared' },
+        }),
+      ).toBe(false);
+      const updated = coordinator.getSnapshot(result.runId).projection;
+      expect(updated.status).toBe(original.status);
+      expect(updated.controlRevision).toBe(original.controlRevision);
+      expect(updated.previewControlIntervals).toEqual([
+        {
+          leaseId,
+          takenEpoch: 1,
+          startedAt: at,
+          releasedEpoch: 2,
+          endedAt: at,
+          reason: 'returned',
+          snapshotRef: 'snapshot_shared',
+        },
+      ]);
+    }
     await host.reportHarness!({
       ok: true,
       snapshotHash: harness.snapshotHash,
@@ -103,14 +146,27 @@ it.each(['auto', 'accept_checks'] as const)(
         .readEvents(result.runId, 0)
         .some((event) => event.type === 'tool.finished' && event.payload.resultRef),
     ).toBe(true);
-    expect(
-      (
-        await host.invokeTool({
-          name: 'preview_action',
-          args: { leaseId: 'preview_one', tool: 'browser_snapshot', args: {} },
-        })
-      ).ok,
-    ).toBe(true);
+    const action = await host.invokeTool({
+      name: 'preview_action',
+      args: { leaseId: 'preview_one', tool: 'browser_snapshot', args: {} },
+    });
+    expect(action).toMatchObject({
+      ok: true,
+      result: { result: { content: [{ type: 'text', text: 'unsaved private preview input' }] } },
+    });
+    const finished = store
+      .readEvents(result.runId, 0)
+      .find(
+        (event) => event.type === 'tool.finished' && event.payload.toolCallId === action.toolCallId,
+      );
+    if (finished?.type !== 'tool.finished' || !finished.payload.resultRef)
+      throw new Error('Missing observed tool result');
+    const evidence = store.getArtifactText(result.runId, finished.payload.resultRef);
+    if (evidence === null) throw new Error('Missing preview evidence');
+    expect(JSON.parse(evidence)).toEqual({
+      evidenceId: 'preview_evidence',
+      epoch: 2,
+    });
     const authorizations = store
       .readEvents(result.runId, 0)
       .filter((e) => e.type === 'tool.authorized');

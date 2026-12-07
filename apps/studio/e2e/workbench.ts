@@ -262,14 +262,14 @@ export async function modelSettingsTab(page: Page, name: string) {
 }
 
 /**
- * In Settings › Models: opens Add connection from the Connections tab and returns its dialog.
+ * In Settings › Models: opens Add provider from the Connections tab and returns its dialog.
  * With `provider` (a name in its directory, such as `OpenAI` or `OpenAI-compatible address`),
  * picks it and returns the dialog on that provider's face, which is titled by its name.
  */
 export async function addConnection(page: Page, provider?: string) {
   const panel = await modelSettingsTab(page, 'Connections');
-  await panel.getByRole('button', { name: 'Add connection', exact: true }).click();
-  const directory = page.getByRole('dialog', { name: 'Add connection', exact: true });
+  await panel.getByRole('button', { name: 'Add provider', exact: true }).click();
+  const directory = page.getByRole('dialog', { name: 'Add provider', exact: true });
   await expect(
     directory.getByRole('textbox', { name: 'Search providers', exact: true }),
   ).toBeFocused();

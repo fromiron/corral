@@ -39,22 +39,22 @@ async function expand(row: Locator) {
  */
 const field = (scope: Locator, name: string) => scope.getByRole('textbox', { name, exact: true });
 
-/** The Add connection dialog, whatever face it shows (its title names the face). */
+/** The Add provider dialog, whatever face it shows (its title names the face). */
 const sheet = (page: Page) =>
   page
     .getByRole('dialog')
     .filter({ has: page.getByRole('button', { name: 'Close', exact: true }) });
 
-/** Add connection → OpenAI-compatible address: the address face. */
+/** Add provider → OpenAI-compatible address: the address face. */
 async function openAddressFace(page: Page) {
-  await page.getByRole('button', { name: 'Add connection', exact: true }).click();
+  await page.getByRole('button', { name: 'Add provider', exact: true }).click();
   const dialog = sheet(page);
   await dialog.getByRole('button', { name: /^OpenAI-compatible address/ }).click();
   await expect(field(dialog, 'Address')).toBeVisible();
   return dialog;
 }
 
-/** The last face of Add connection: the models the connection made usable. */
+/** The last face of Add provider: the models the connection made usable. */
 const foundModels = (dialog: Locator) =>
   dialog.getByRole('list', { name: 'Models now available', exact: true });
 

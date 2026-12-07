@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   AutoRoute,
   Identifier,
+  type ModelAttemptPage,
   ReasoningLevel,
   type RunEvent,
   TERMINAL_RUN_STATUSES,
@@ -43,7 +44,6 @@ describe.skipIf(!enabled)('auto team live regression', () => {
     let server: CorralServer | undefined;
     let runId: string | null = null;
     let calls = 0;
-    let routeCalls = 0;
     let stage = 'setup';
     let passed = false;
     let stopEvents = () => {};
@@ -137,7 +137,6 @@ describe.skipIf(!enabled)('auto team live regression', () => {
       const stream = live.models.streamSimple.bind(live.models);
       live.models.streamSimple = (model, context, options) => {
         admitRequest();
-        routeCalls += 1;
         return stream(model, context, options);
       };
       const realAgents = live.agents;
@@ -149,13 +148,7 @@ describe.skipIf(!enabled)('auto team live regression', () => {
               reviewerInputs.push(
                 input.inputs.some((value) => value.name === 'brief' && value.text.includes(marker)),
               );
-            return real.start(input, {
-              ...host,
-              prepareModelRequest(record, preparation) {
-                admitRequest();
-                return host.prepareModelRequest(record, preparation);
-              },
-            });
+            return real.start(input, host);
           },
         };
       };
@@ -273,7 +266,15 @@ describe.skipIf(!enabled)('auto team live regression', () => {
       const payloads = events.flatMap((e) =>
         e.type === 'model.payload_recorded' ? [e.payload] : [],
       );
-      expect(routeCalls).toBe(1);
+      const history = await api(`/model-attempts?sessionId=${sessionId}&limit=${REQUEST_CAP}`);
+      expect(history.status).toBe(200);
+      const attempts: ModelAttemptPage = await history.json();
+      expect(attempts.nextCursor).toBeNull();
+      const chooser = attempts.items.filter((attempt) => attempt.intent.owner.kind === 'chooser');
+      const chooserRequests = new Set(chooser.map((attempt) => attempt.intent.requestId)).size;
+      observations.chooserRequests = chooserRequests;
+      observations.chooserAttempts = chooser.length;
+      expect(chooserRequests).toBe(1);
       expect(calls).toBeLessThanOrEqual(REQUEST_CAP);
       expect(finished.length).toBeGreaterThanOrEqual(3);
       expect(finished.every((value) => value.certainty === 'reported')).toBe(true);
@@ -342,11 +343,10 @@ describe.skipIf(!enabled)('auto team live regression', () => {
             stage,
             profile,
             reasoning: level,
-            logicalRequests: calls,
-            routeRequests: routeCalls,
+            providerDispatches: calls,
             reviewerOriginalInput: reviewerInputs.length > 0 && reviewerInputs.every(Boolean),
             limits: {
-              logicalRequests: REQUEST_CAP,
+              providerDispatches: REQUEST_CAP,
               attemptTimeoutMs: ATTEMPT_TIMEOUT_MS,
               routeTimeoutMs: AUTO_ROUTE_TIMEOUT_MS,
               routeObservableOutputBytes: 256,

@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
+import type { CorralServer } from '@corral/server';
 import {
   app,
   BrowserWindow,
@@ -26,6 +27,7 @@ import {
   screen,
   shell,
   Tray,
+  View,
   WebContentsView,
 } from 'electron';
 import { OVERLAY_SCHEME } from './annotate-overlay.ts';
@@ -33,6 +35,8 @@ import { annotateHandlers, browserHandlers } from './browser-ipc.ts';
 import { BrowserTabs } from './browser-tabs.ts';
 import { canvasProcess } from './canvas-process.ts';
 import { commandLineReply } from './command-line.ts';
+import type { EditorId } from './editor-bridge.ts';
+import { createEditorLauncher, parseEditorId } from './editor-launcher.ts';
 import {
   type DesktopRun,
   openServerLog,
@@ -44,10 +48,12 @@ import {
 } from './lifecycle.ts';
 import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.ts';
 import { DesktopPreviews } from './preview.ts';
+import { forwardPreviewBrowser } from './preview-browser-ipc.ts';
 import { withoutPageAddresses } from './quiet-warnings.ts';
 import {
   type DesktopCommand,
   desktopAccelerators,
+  desktopIpcHandler,
   externalUrl,
   localRoute,
   notificationTarget,
@@ -96,6 +102,7 @@ interface SavedState {
   keepAwakeWhileWaiting: boolean;
   /** The language chosen in the app; native menus and dialogs follow it (#84). */
   locale?: DesktopLocale;
+  preferredEditor?: EditorId;
 }
 const saved: SavedState = {
   workspace: join(app.getPath('userData'), 'workspaces', 'default'),
@@ -127,6 +134,8 @@ try {
   if (typeof value.dark === 'boolean') saved.dark = value.dark;
   const locale = parseDesktopLocale(value.locale);
   if (locale) saved.locale = locale;
+  const editor = parseEditorId(value.preferredEditor);
+  if (editor) saved.preferredEditor = editor;
   saved.recent = recentWorkspaces(value.recent, saved.workspace);
   for (const key of ['closeToTray', 'keepAwake', 'keepAwakeWhileWaiting'] as const)
     if (typeof value[key] === 'boolean') saved[key] = value[key];
@@ -235,7 +244,10 @@ async function cancelTrayRun(run: DesktopRun) {
   }
 }
 
-async function sidecarRequest(message: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function sidecarRequest(
+  message: Record<string, unknown>,
+  timeoutMs = 3000,
+): Promise<Record<string, unknown>> {
   const sidecar = child;
   if (!sidecar?.connected) throw new Error('Server unavailable');
   const id = crypto.randomUUID();
@@ -250,7 +262,7 @@ async function sidecarRequest(message: Record<string, unknown>): Promise<Record<
       if (value && typeof value === 'object' && 'id' in value && value.id === id)
         finish(value as Record<string, unknown>);
     };
-    const timer = setTimeout(() => finish(null), 3000);
+    const timer = setTimeout(() => finish(null), timeoutMs);
     sidecar.on('message', receive);
     sidecar.send({ ...message, id }, (error) => {
       if (error) finish(null);
@@ -286,8 +298,10 @@ const persist = () => {
     mkdirSync(app.getPath('userData'), { recursive: true, mode: 0o700 });
     writeFileSync(`${stateFile}.tmp`, JSON.stringify(saved), { mode: 0o600 });
     renameSync(`${stateFile}.tmp`, stateFile);
+    return true;
   } catch {
     /* A read-only preference directory must not prevent a clean shutdown. */
+    return false;
   }
 };
 
@@ -498,6 +512,13 @@ async function startServer() {
     }, SERVER_START_LIMIT_MS);
     sidecar.on('message', (value: unknown) => {
       if (own !== generation) return;
+      if (
+        browserTabs &&
+        forwardPreviewBrowser(browserTabs, value, (message) => {
+          if (sidecar.connected) sidecar.send(message, () => {});
+        })
+      )
+        return;
       const message = value as {
         type?: string;
         cleanupFailed?: boolean;
@@ -543,6 +564,7 @@ async function startServer() {
     });
     sidecar.once('exit', () => {
       clearTimeout(timer);
+      if (own === generation) browserTabs?.closeAll();
       if (child === sidecar) child = null;
       desktopRuns = [];
       refreshTray();
@@ -656,6 +678,7 @@ function createBrowserTabs() {
         : new WebContentsView({
             webPreferences: { ...init.webPreferences, session: init.session },
           }),
+    createInputShield: () => new View(),
     send: (event) => {
       // Only the app's own page hears about its tabs' pages.
       if (!window || window.isDestroyed() || !origin) return;
@@ -672,6 +695,10 @@ function createBrowserTabs() {
     showItemInFolder: (path) => shell.showItemInFolder(path),
     resolveLease: async (sessionId, leaseId) =>
       (await sidecarRequest({ type: 'preview-target', sessionId, leaseId })).target,
+    previewControl: async (...fields) => {
+      const { result } = await sidecarRequest({ type: 'preview-control', fields }, 45_000);
+      return result as Awaited<ReturnType<CorralServer['desktopPreviewControl']>>;
+    },
     files: {
       read: (name) => {
         try {
@@ -1092,20 +1119,44 @@ else {
       window = null;
     });
     const handle = (name: string, action: (...args: unknown[]) => unknown) =>
-      ipcMain.handle(`desktop:${name}`, (event, ...args: unknown[]) => {
-        if (
-          !window ||
-          event.sender !== window.webContents ||
-          !trustedSender(
-            event.senderFrame?.url ?? '',
-            origin,
-            STARTUP,
-            event.senderFrame === window.webContents.mainFrame,
-          )
-        )
-          throw new Error('Untrusted desktop request');
-        return action(...args);
-      });
+      ipcMain.handle(
+        `desktop:${name}`,
+        desktopIpcHandler(
+          () => window && { contents: window.webContents, origin, startup: STARTUP },
+          action,
+        ),
+      );
+    const editors = createEditorLauncher({
+      async resolveTarget(sessionId, expectedGeneration, expectedBindingId) {
+        const owner = window;
+        const own = generation;
+        const active = () =>
+          owner &&
+          window === owner &&
+          own === generation &&
+          status === 'ready' &&
+          Boolean(origin) &&
+          !closing &&
+          !switching;
+        if (!active()) return null;
+        const { target } = await sidecarRequest({
+          type: 'editor-target',
+          sessionId,
+          expectedGeneration,
+          expectedBindingId,
+        });
+        return active()
+          ? (target as Awaited<ReturnType<CorralServer['desktopEditorTarget']>>)
+          : null;
+      },
+      reveal: (path) => shell.openPath(path),
+      preferences: saved,
+      persistPreferences: persist,
+    });
+    handle('list-editors', editors.listEditors);
+    handle('prefer-editor', editors.preferEditor);
+    handle('open-worktree', editors.openWorktree);
+    handle('reveal-worktree', editors.revealWorktree);
     handle('info', () => ({
       version: app.getVersion(),
       platform: process.platform,

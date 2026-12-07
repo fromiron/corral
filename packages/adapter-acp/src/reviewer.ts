@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { AcpConfigSetting, ExternalAgentConfig } from '@corral/contracts';
 
 export interface ReviewResult {
   inputTokens: number | null;
@@ -14,6 +15,8 @@ export interface ReviewConfig {
   args?: readonly string[];
   provider?: { apiKey: string };
   codexRuntime?: { acpEntry: string; codexBinary: string };
+  agentConfig?: ExternalAgentConfig;
+  onApplied?: (setting: AcpConfigSetting) => void;
 }
 export interface SnapshotFile {
   path: string;
@@ -27,6 +30,12 @@ interface Review extends ReviewConfig {
   onText?: () => void;
   model?: string;
 }
+type Offered = { id?: unknown; category?: unknown; currentValue?: unknown };
+const listOf = (options: unknown) => (Array.isArray(options) ? (options as Offered[]) : []);
+const offered = (options: unknown, configId: string) =>
+  listOf(options).find((option) => option?.id === configId);
+const selectsModel = (option: Offered | undefined) =>
+  option?.id === 'model' || option?.category === 'model';
 const count = (n: unknown) =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : null;
 const denied = () =>
@@ -253,6 +262,33 @@ export async function runReview(options: Review) {
         configId: 'model',
         value: options.model,
       });
+    const config = options.agentConfig;
+    if (config && !selectsModel(offered(session.configOptions, config.model.configId)))
+      throw new Error('ACP model option not offered');
+    let listed: unknown = session.configOptions;
+    for (const setting of config
+      ? [config.model, ...(config.reasoning ? [config.reasoning] : [])]
+      : []) {
+      if (cancelled) break;
+      if (setting !== config?.model) {
+        const option = offered(listed, setting.configId);
+        if (option?.category !== 'thought_level' || selectsModel(option))
+          throw new Error('ACP reasoning option not offered');
+      }
+      const reply = await request('session/set_config_option', { sessionId, ...setting });
+      listed = reply.configOptions;
+      if (offered(listed, setting.configId)?.currentValue !== setting.value)
+        throw new Error('ACP setting not confirmed');
+      if (
+        listOf(listed).some(
+          (option) =>
+            (selectsModel(option) || option.id === config?.model.configId) &&
+            option.currentValue !== config?.model.value,
+        )
+      )
+        throw new Error('ACP model changed');
+      options.onApplied?.(setting);
+    }
     if (cancelled) throw new Error('ACP cancelled');
     const turn = await request('session/prompt', {
       sessionId,

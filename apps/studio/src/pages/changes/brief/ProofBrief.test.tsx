@@ -16,6 +16,7 @@ import {
   OLDER,
   observed,
   render,
+  reviewGuide,
   stale,
   textOf,
   unavailable,
@@ -29,6 +30,9 @@ vi.mock('../../../workbench/navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/projects/project/tools' }) }),
 }));
 vi.mock('../../FilesViews.tsx', () => ({ useBinding: () => ({ binding: null, failed: null }) }));
+vi.mock('../../../workbench/PierreCode.tsx', () => ({
+  SourceCode: ({ text }: { text: string }) => <pre>{text}</pre>,
+}));
 vi.mock('../DecisionPanel.tsx', () => ({
   DecisionPanel: ({ from, to }: { from: string; to: string }) => (
     <p data-testid="decision">{`${from}..${to}`}</p>
@@ -312,6 +316,109 @@ it('reads the brief for the session with its check reports and the decision bar'
   expect(textOf(container.querySelector('[data-testid="brief-checks"]'))).toContain('4.2s');
   expect(textOf(container.querySelector('[data-testid="decision"]'))).toBe(`${BASE}..${HEAD}`);
   expect(container.querySelector('[data-testid="brief-decision"]')?.className).toContain('sticky');
+});
+
+it('generates on demand and labels the ordered guide as an agent summary with exact file coverage', async () => {
+  const guide = { ...reviewGuide, diagram: { ...diagram, provenance: reviewGuide.provenance } };
+  const proofBrief = vi.fn(async () => briefView());
+  const generateReviewGuide = vi.fn(async () => {
+    proofBrief.mockResolvedValue(briefView({ reviewGuide: guide }));
+    return guide;
+  });
+  const reviewGuideFile = vi.fn(async () => {
+    throw new Error('Pinned Head unavailable');
+  });
+  services({ proofBrief, generateReviewGuide, reviewGuideFile });
+  const openFile = vi.fn();
+  const { container } = await render(
+    <AnswerHostContext.Provider value={{ openFile }}>
+      <ProofBriefPanel session={session} />
+    </AnswerHostContext.Provider>,
+  );
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find((item) => textOf(item) === label);
+  expect(generateReviewGuide).not.toHaveBeenCalled();
+  await click(button('Generate review guide'));
+  expect(generateReviewGuide).toHaveBeenCalledWith('session');
+  await drawn(container, 'Modules touched');
+  const section = container.querySelector('[data-testid="brief-review-guide"]');
+  expect(textOf(section)).toContain('Agent summary');
+  expect(section?.querySelector('[data-provenance="observed"]')).toBeNull();
+  expect(textOf(section?.querySelector('ol li'))).toContain('Follow the new token handling.');
+  expect(textOf(section)).toContain('2 of 5 changed files covered');
+  expect(textOf(section?.querySelector('summary'))).toContain('Uncovered files');
+  expect([...(section?.querySelectorAll('details a') ?? [])].map(textOf)).toEqual([
+    'a.ts',
+    'b.ts',
+    'c.ts',
+  ]);
+  expect(section?.querySelector('details a')?.getAttribute('href')).toContain('file=a.ts');
+  expect(section?.querySelector('details a')?.getAttribute('href')).not.toContain('line=');
+  await click(button('src/parser.ts:12–15'));
+  expect(reviewGuideFile).toHaveBeenCalledWith('session', {
+    guideId: guide.guideId,
+    headTree: HEAD,
+    path: 'src/parser.ts',
+    line: 12,
+    endLine: 15,
+  });
+  expect(openFile).not.toHaveBeenCalled();
+  expect(textOf(document.querySelector('[role="dialog"] [role="alert"]'))).toContain(
+    'The file from the compared Head could not be verified.',
+  );
+  expect(button('Generate review guide')).toBeUndefined();
+});
+
+it('reopens the same guide anchor after a transient file read failure', async () => {
+  const anchor = {
+    guideId: reviewGuide.guideId,
+    headTree: HEAD,
+    path: 'src/parser.ts',
+    line: 12,
+    endLine: 15,
+  };
+  const reviewGuideFile = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('Temporary file read failure'))
+    .mockResolvedValue({ ...anchor, baseTree: BASE, text: 'Pinned parser source' });
+  services({ proofBrief: vi.fn(async () => briefView({ reviewGuide })), reviewGuideFile });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  const link = [...container.querySelectorAll('button')].find(
+    (button) => textOf(button) === 'src/parser.ts:12–15',
+  );
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await click(link);
+  expect(textOf(dialog()?.querySelector('[role="alert"]'))).toContain(
+    'The file from the compared Head could not be verified.',
+  );
+  await click(dialog()?.querySelector('button'));
+  expect(reviewGuideFile).toHaveBeenCalledOnce();
+  await click(link);
+  expect(reviewGuideFile).toHaveBeenNthCalledWith(2, 'session', anchor);
+  await vi.waitFor(() =>
+    expect(textOf(dialog()?.querySelector('pre'))).toBe('Pinned parser source'),
+  );
+  expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('offers regeneration for a retargeted guide and leaves its old lines inactive', async () => {
+  const generateReviewGuide = vi.fn(async () => reviewGuide);
+  services({
+    generateReviewGuide,
+    proofBrief: vi.fn(async () =>
+      briefView({ reviewGuide: { ...reviewGuide, status: 'stale', staleReason: 'base_changed' } }),
+    ),
+  });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  const section = container.querySelector('[data-testid="brief-review-guide"]');
+  expect(textOf(section)).toContain('Stale');
+  expect(textOf(section)).toContain('The comparison base changed.');
+  expect(textOf(section)).toContain('src/parser.ts:12–15');
+  expect(section?.querySelector('ol :is(a, button)')).toBeNull();
+  await click(
+    [...(section?.querySelectorAll('button') ?? [])].find((item) => textOf(item) === 'Regenerate'),
+  );
+  expect(generateReviewGuide).toHaveBeenCalledWith('session');
 });
 
 it('says when the brief could not be read and reads it again on request', async () => {

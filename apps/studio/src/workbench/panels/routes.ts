@@ -17,6 +17,8 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   review?: true | undefined;
   brief?: true | undefined;
   message?: string | undefined;
+  delegationRun?: string | undefined;
+  delegationTask?: string | undefined;
   /** A run whose row's unread advice the conversation opens (features/inbox.md `advice`). */
   advice?: string | undefined;
   compose?: true | undefined;
@@ -76,6 +78,10 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
   )
     out.browser = search.browser;
   if (out.panel === 'run' && search.respond === true) out.respond = true;
+  if (text(search.delegationRun) && text(search.delegationTask)) {
+    out.delegationRun = text(search.delegationRun);
+    out.delegationTask = text(search.delegationTask);
+  }
   if (search.view === 'results' || search.view === 'run') out.view = search.view;
   for (const key of [
     'run',

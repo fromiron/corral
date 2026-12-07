@@ -1,4 +1,4 @@
-import { PublicArchive, PublicProof, publicTimeline } from './public-history.ts';
+import { PublicArchive, publicTimeline } from './public-history.ts';
 
 export { publicProof, publicRunAt } from './public-history.ts';
 
@@ -18,6 +18,9 @@ import {
   MeetingRunOrigin,
   ModelProfileSnapshot,
   PermissionMode,
+  ProviderContinuationTarget,
+  ProviderHandoffMetadata,
+  PublicProofBriefView,
   ResumedFrom,
   RunEvent,
   RuntimeCheckpointManifest,
@@ -43,6 +46,7 @@ const Snapshot = z.strictObject({
   requiredReviewSources: z.record(Identifier, z.array(Identifier)).optional(),
   meeting: MeetingRunOrigin.optional(),
   meetingHandoff: MeetingHandoffOrigin.optional(),
+  aside: z.literal(true).optional(),
   permissionMode: PermissionMode.optional(),
   trustedCheckFingerprints: z.array(ContentHash).optional(),
   checks: EffectiveHarnessSnapshot.shape.projectTools,
@@ -50,6 +54,9 @@ const Snapshot = z.strictObject({
   resumedFrom: ResumedFrom.optional(),
   branchedFrom: BranchedFrom.optional(),
   conversation: ContinuedConversation.optional(),
+  authoredRequest: z.string().optional(),
+  continuationTarget: ProviderContinuationTarget.optional(),
+  providerHandoff: ProviderHandoffMetadata.optional(),
   definition: CorralDefinition,
   definitionHash: z.string().regex(/^[0-9a-f]{64}$/),
   source: z
@@ -117,7 +124,7 @@ export function exportRunArchive(
         inertFallback: true,
         status: run.projection.status,
         ...publicTimeline(events),
-        proofBrief: proof ? PublicProof.parse(JSON.parse(proof)) : null,
+        proofBrief: proof ? PublicProofBriefView.parse(JSON.parse(proof)) : null,
         meetingDecision: origin
           ? {
               decisionVersionHash: bytesToHex(sha256(utf8ToBytes(origin.decisionVersionId))),
@@ -147,11 +154,17 @@ export function exportRunArchive(
         event.type === 'runtime.checkpoint_created' ? [event.payload.contextRef] : [],
       ),
     );
+    const userAnswerRefs = new Set(
+      events.flatMap((event) =>
+        event.type === 'user_input.answered' ? [event.payload.answerRef] : [],
+      ),
+    );
     const artifacts: Record<string, string> = {};
     const media: Record<string, { descriptor: BinaryArtifact; dataHex: string }> = {};
     for (const id of versionIds) {
       // Export only the available current result; operational contexts and old versions are not archives.
       if (
+        userAnswerRefs.has(id) ||
         !run.projection.output?.artifactVersionIds.includes(id) ||
         !canReadArtifactBody(run.projection, id)
       )
@@ -250,12 +263,15 @@ export function openRunArchive(input: unknown) {
       canonicalJson(snapshot.imageProfiles ?? null) ||
     canonicalJson(first.payload.autoRoute ?? null) !== canonicalJson(snapshot.autoRoute ?? null) ||
     canonicalJson(first.payload.meeting ?? null) !== canonicalJson(snapshot.meeting ?? null) ||
+    Boolean(first.payload.aside) !== Boolean(snapshot.aside) ||
     canonicalJson(first.payload.branchedFrom ?? null) !==
       canonicalJson(snapshot.branchedFrom ?? null) ||
     canonicalJson(first.payload.resumedFrom ?? null) !==
       canonicalJson(snapshot.resumedFrom ?? null) ||
     canonicalJson(first.payload.conversation ?? null) !==
       canonicalJson(snapshot.conversation ?? null) ||
+    canonicalJson(first.payload.providerHandoff ?? null) !==
+      canonicalJson(snapshot.providerHandoff ?? null) ||
     (first.payload.criteriaVersionId !== undefined &&
       first.payload.criteriaVersionId !== snapshot.criteriaVersionId) ||
     canonicalJson(

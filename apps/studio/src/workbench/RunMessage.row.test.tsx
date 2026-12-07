@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useStore } from 'zustand';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../packages/react/src/stories/fixtures.tsx';
+import { DelegationNavigation } from './DelegationLines.tsx';
 import { changePreferences, parsePreferences, preferences } from './preferences.ts';
 import { RunMessage } from './RunMessage.tsx';
 
@@ -49,8 +50,14 @@ vi.mock('@tanstack/react-router', () => ({
     children?: ReactNode;
     'aria-label'?: string;
     search?: Record<string, unknown>;
+    params?: Record<string, string>;
   }) => (
-    <a href="#link" aria-label={props['aria-label']} data-search={JSON.stringify(props.search)}>
+    <a
+      href="#link"
+      aria-label={props['aria-label']}
+      data-search={JSON.stringify(props.search)}
+      data-session={props.params?.sessionId}
+    >
       {children}
     </a>
   ),
@@ -167,6 +174,7 @@ async function show(
   projection: RunProjection | null,
   endActions?: ReactNode,
   sessionId: string | null = 'session_row',
+  wrap: (row: ReactNode) => ReactNode = (row) => row,
 ) {
   fixture.store = sessionStore({
     runId: RUN,
@@ -185,14 +193,16 @@ async function show(
     act(async () =>
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
-          <RunMessage
-            runId={RUN}
-            sessionId={sessionId}
-            live={live}
-            onOpenArtifact={vi.fn()}
-            endActions={endActions}
-            runLine={<button type="button">Run #1</button>}
-          />
+          {wrap(
+            <RunMessage
+              runId={RUN}
+              sessionId={sessionId}
+              live={live}
+              onOpenArtifact={vi.fn()}
+              endActions={endActions}
+              runLine={<button type="button">Run #1</button>}
+            />,
+          )}
         </IntlProvider>,
       ),
     );
@@ -1474,6 +1484,34 @@ it('shows a line a delegated task under the head, in order, with the mark, the r
   // The wait no longer names the role at work: the lines say who works.
   const pending = f.container.querySelector('[data-testid="reply-pending"]');
   expect(pending?.textContent ?? '').not.toContain('Helper');
+});
+
+it('keeps the execution link and points to the separate child and its only response area', async () => {
+  const projection = delegated(running(), 'd1', 'Helper', { label: 'Find sources' });
+  const child = {
+    sessionId: 'child',
+    title: 'Source notes',
+    parentSessionId: 'session_row',
+    delegationOrigin: {
+      sourceRunId: RUN,
+      sourceExecutionId: 'd1',
+      sourceTaskId: 'task_d1',
+      sourceAttemptNo: 1,
+    },
+    responseRunId: 'child_run',
+  };
+  const f = await show(projection, undefined, 'session_row', (row) => (
+    <DelegationNavigation.Provider value={[child]}>{row}</DelegationNavigation.Provider>
+  ));
+  const [line] = delegationLines(f.container);
+  const links = [...(line?.querySelectorAll('a') ?? [])];
+  expect(links.map((link) => link.dataset.session)).toEqual(['session_row', 'child', 'child']);
+  expect(JSON.parse(links[0]?.dataset.search ?? '{}')).toMatchObject({ run: RUN, execution: 'd1' });
+  expect(JSON.parse(links[2]?.dataset.search ?? '{}')).toMatchObject({
+    respond: true,
+    run: 'child_run',
+  });
+  expect(line?.querySelector('button[type=submit]')).toBeNull();
 });
 
 it('keeps five lines and one more for the rest on a folded finished turn read without its events', async () => {

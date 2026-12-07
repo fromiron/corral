@@ -3,6 +3,7 @@ import type {
   AgentHandle,
   AgentHost,
   AgentStartInput,
+  CorralDefinition,
   RunEvent,
   StreamFrame,
 } from '@corral/contracts';
@@ -278,5 +279,97 @@ describe('model profiles per run mode', () => {
       message: 'model-b: sign in for model-b',
     });
     expect(agent.input).toBeNull();
+  });
+
+  it('admits an external-agent role whose profile cannot run live, but not a Pi role sharing it', async () => {
+    const start = (external: boolean[], commandId: string) => {
+      const definition = linearCorral(external.map((_, index) => `role${index}`));
+      definition.roles.forEach((role, index) => {
+        role.modelProfile = 'model-b';
+        if (external[index]) role.externalAgentId = 'agy';
+      });
+      return setup(new ManualAgent(), {
+        models: resolver,
+        admitExternalRoles: () => ({ writer: false }),
+      }).startRun({ schemaVersion: '0.1', commandId, definition, mode: 'live' });
+    };
+    expect((await start([true], 'cmd_external')).runId).not.toBeNull();
+    expect((await start([true, false], 'cmd_shared')).receipt.error).toEqual({
+      code: 'CAPABILITY_DENIED',
+      message: 'model-b: sign in for model-b',
+    });
+  });
+
+  it('pins the profile a router inherits from an external-agent role it reads', async () => {
+    const routed = (routerProfile?: string): CorralDefinition => {
+      const definition = linearCorral(['review', 'fix', 'ship']);
+      const [review, pi] = definition.roles;
+      if (!review || !pi) throw new Error('fixture roles missing');
+      review.modelProfile = 'model-b';
+      review.externalAgentId = 'agy';
+      const step = (id: string) => ({
+        id,
+        type: 'agent' as const,
+        label: id,
+        roleId: pi.id,
+        invocation: 'scheduled' as const,
+        inputBindings: [{ kind: 'task_output' as const, name: 'draft', sourceNodeId: 'review' }],
+        outputName: 'text',
+      });
+      definition.roles = [review, pi];
+      definition.nodes = [
+        definition.nodes[0] as CorralDefinition['nodes'][number],
+        {
+          id: 'router',
+          type: 'decision',
+          label: 'router',
+          mode: 'router',
+          routes: [
+            { id: 'fix', label: 'Fix it' },
+            { id: 'ship', label: 'Ship it' },
+          ],
+          inputBindings: [{ kind: 'task_output', name: 'draft', sourceNodeId: 'review' }],
+          ...(routerProfile ? { modelProfile: routerProfile } : {}),
+        },
+        step('fix'),
+        step('ship'),
+        {
+          id: 'output',
+          type: 'output',
+          label: 'Output',
+          inputBindings: ['fix', 'ship'].map((sourceNodeId) => ({
+            kind: 'task_output' as const,
+            name: `final_${sourceNodeId}`,
+            sourceNodeId,
+            optional: true,
+          })),
+          requireApproval: false,
+        },
+      ];
+      definition.controlEdges = [
+        ['review', 'out', 'router'],
+        ['router', 'fix', 'fix'],
+        ['router', 'ship', 'ship'],
+        ['fix', 'out', 'output'],
+        ['ship', 'out', 'output'],
+      ].map(([source, sourcePort, target], index) => ({
+        id: `e${index}`,
+        source: source as string,
+        sourcePort: sourcePort as string,
+        target: target as string,
+        targetPort: 'in' as const,
+      }));
+      return definition;
+    };
+    const start = (definition: CorralDefinition, commandId: string) =>
+      setup(new ManualAgent(), {
+        models: resolver,
+        admitExternalRoles: () => ({ writer: false }),
+      }).startRun({ schemaVersion: '0.1', commandId, definition, mode: 'live' });
+    expect((await start(routed(), 'cmd_inherits')).receipt.error).toEqual({
+      code: 'CAPABILITY_DENIED',
+      message: 'model-b: sign in for model-b',
+    });
+    expect((await start(routed('model-a'), 'cmd_own')).runId).not.toBeNull();
   });
 });

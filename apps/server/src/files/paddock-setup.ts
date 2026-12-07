@@ -275,6 +275,37 @@ export class PaddockSetups {
     return this.start(sessionId, { operationId, target: copy.target });
   }
 
+  async requireReady(sessionId: string, signal: AbortSignal) {
+    const copy = this.copy(sessionId);
+    if (!copy)
+      throw new ToolRefusal('TARGET_NOT_FOUND', 'the comparison working copy is unavailable');
+    if (!copy.command) return;
+    const generation = copy.target.copyGeneration;
+    const setup = this.latest(sessionId, generation);
+    if (setup?.state === 'running') {
+      let abort = () => {};
+      try {
+        signal.throwIfAborted();
+        await Promise.race([
+          this.runtime.completion(setup.operationId),
+          new Promise<never>((_, reject) => {
+            abort = () => reject(signal.reason);
+            signal.addEventListener('abort', abort, { once: true });
+          }),
+        ]);
+      } finally {
+        signal.removeEventListener('abort', abort);
+      }
+    }
+    if (this.latest(sessionId, generation)?.state !== 'succeeded')
+      throw new ToolRefusal(
+        'CAPABILITY_DENIED',
+        'the comparison working copy setup did not succeed',
+      );
+    if (this.copy(sessionId)?.target.copyGeneration !== generation)
+      throw new ToolRefusal('REVISION_CONFLICT', 'the comparison working copy changed');
+  }
+
   async start(
     sessionId: string,
     input: { operationId: string; target: WorkspaceTarget },

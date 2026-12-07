@@ -76,7 +76,7 @@ test.describe('runtime continuation', () => {
 
   // The failed Run's checkpoint context is released with its other bodies when the Run ends
   // (api-contract.md, 산출물 본문 수명), so the server answers `content_released` and keeps
-  // "Continue in a new Run" blocked. Whether a stopped Run keeps what its runtime checkpoint
+  // The checkpoint start stays blocked. Whether a stopped Run keeps what its runtime checkpoint
   // needs is the product owner's decision; until then this journey cannot continue.
   test.fixme('continues a failed Run after reload and preserves the source', async ({
     page,
@@ -84,7 +84,7 @@ test.describe('runtime continuation', () => {
   }) => {
     const { started, recovery } = await failedRunRecovery(page, corral);
     await expect(
-      recovery.getByRole('button', { name: 'Continue in a new Run' }).first(),
+      recovery.getByRole('button', { name: 'Start a new Run from checkpoint' }).first(),
     ).toBeEnabled();
     corral.fake!.setResponses([
       (context) => {
@@ -109,7 +109,7 @@ test.describe('runtime continuation', () => {
           { stopReason: 'toolUse' },
         ),
     ]);
-    await recovery.getByRole('button', { name: 'Continue in a new Run' }).first().click();
+    await recovery.getByRole('button', { name: 'Start a new Run from checkpoint' }).first().click();
     await expect.poll(() => new URL(page.url()).searchParams.get('run')).not.toBe(started.runId);
     await expect(page.getByTestId('run-monitor')).toContainText('Completed');
     const source = await page.evaluate(

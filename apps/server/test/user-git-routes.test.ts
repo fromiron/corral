@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import type { GitDiff, GitDiffRequest, GitStatus, UserGitTarget } from '@corral/contracts';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { type Db, openDatabase } from '@corral/storage-sqlite';
+import { FakeClock, Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
+import type { GhResult } from '../src/pull-requests/gh.ts';
 
 vi.setConfig({ testTimeout: 30_000 });
 const cleanups: (() => Promise<void>)[] = [];
@@ -34,7 +36,10 @@ const diffQuery = (input: GitDiffRequest) =>
     indexHash: input.indexHash,
   });
 
-async function fixture() {
+async function fixture(serverOptions?: {
+  clock?: FakeClock;
+  gh?: (args: string[]) => Promise<GhResult>;
+}) {
   const root = mkdtempSync(join(tmpdir(), 'corral-user-git-http-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', original]);
@@ -49,6 +54,7 @@ async function fixture() {
     bootstrapToken: token,
     agents: new ScriptedAgentAdapter({ turns: 1 }),
     port: 0,
+    ...serverOptions,
   });
   cleanups.push(async () => {
     await server.close();
@@ -108,10 +114,559 @@ async function fixture() {
     status,
     diff,
     workspaces,
+    repository,
     call,
     server,
   };
 }
+
+function deferWithFailedVerification(db: Db, sessionId: string, clock: FakeClock) {
+  db.prepare(`INSERT INTO verifications
+    (id,session_id,command_id,command_json,tree,timed_out,output_tail,state,started_at,ended_at)
+    VALUES ('blocking_check',?,'check','{"name":"Lint"}','tree',0,'','failed',?,?)`).run(
+    sessionId,
+    clock.nowIso(),
+    clock.nowIso(),
+  );
+  clock.advance(1000);
+  return () =>
+    db.prepare("UPDATE verifications SET state='passed' WHERE id='blocking_check'").run();
+}
+
+async function watchedMergeFixture() {
+  const clock = new FakeClock();
+  let remote: () => Promise<GhResult> = async () => ({ code: 0, stdout: '[]' });
+  const s = await fixture({
+    clock,
+    gh: async (args) => (args[1] === 'list' ? remote() : { code: 1, stdout: '' }),
+  });
+  const [copy] = s.copies;
+  assert(copy);
+  git(s.original, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(s.original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(s.original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  git(copy.path, 'commit', '--allow-empty', '-qm', 'Watched work');
+  const head = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+  const read = () => s.workspaces.pullRequest(copy.sessionId, true);
+  const result = (state: 'OPEN' | 'MERGED'): GhResult => ({
+    code: 0,
+    stdout: JSON.stringify([
+      {
+        number: 17,
+        url: 'https://github.com/acme/widgets/pull/17',
+        state,
+        isDraft: false,
+        title: 'Watched work',
+        headRefOid: head,
+        baseRefName: 'main',
+        updatedAt: clock.nowIso(),
+        mergedAt: state === 'MERGED' ? clock.nowIso() : null,
+        headRepositoryOwner: { login: 'acme' },
+        headRepository: { name: 'widgets' },
+      },
+    ]),
+  });
+  remote = async () => result('OPEN');
+  expect(await read()).toMatchObject({ kind: 'open' });
+  return {
+    ...s,
+    copy,
+    clock,
+    read,
+    result,
+    triage: async () => (await s.repository.getSession(copy.sessionId))?.triage,
+    setRemote: (next: () => Promise<GhResult>) => {
+      remote = next;
+    },
+  };
+}
+
+it.each(['with a PR refresh', 'without a Git or PR refresh'])(
+  'invalidates deferred PR merge evidence when the same worktree advances %s',
+  async (refresh) => {
+    const s = await watchedMergeFixture();
+    const { sessionId, path, generation } = s.copy;
+    const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const evidence = db.prepare(
+      "SELECT copy_generation FROM session_triage_observations WHERE session_id=? AND kind='pr_merged'",
+    );
+    try {
+      const pass = deferWithFailedVerification(db, sessionId, s.clock);
+      const merged = s.result('MERGED');
+      s.setRemote(async () => merged);
+      await s.read();
+      expect(evidence.get(sessionId)).toEqual({ copy_generation: generation });
+      expect(await s.triage()).toBeUndefined();
+      git(path, 'commit', '--allow-empty', '-qm', 'Work after the PR merged');
+      if (refresh === 'with a PR refresh') await s.read();
+      pass();
+      if (refresh === 'without a Git or PR refresh')
+        expect(await s.workspaces.sessionTriage()).toEqual([]);
+      expect(await s.triage()).toBeUndefined();
+      expect(evidence.get(sessionId)).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  },
+);
+
+it('waits for a clean worktree before using a deferred PR merge of its HEAD', async () => {
+  const s = await watchedMergeFixture();
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    const pass = deferWithFailedVerification(db, s.copy.sessionId, s.clock);
+    s.setRemote(async () => s.result('MERGED'));
+    await s.read();
+    const uncommitted = join(s.copy.path, 'uncommitted.txt');
+    writeFileSync(uncommitted, 'Still in progress');
+    pass();
+    expect(await s.triage()).toBeUndefined();
+    unlinkSync(uncommitted);
+    expect(await s.triage()).toMatchObject({ settled: true, reason: 'pr_merged' });
+  } finally {
+    db.close();
+  }
+});
+
+it('invalidates deferred parent merge evidence when the same child is one commit ahead', async () => {
+  const clock = new FakeClock();
+  const s = await fixture({ clock });
+  const [parent] = s.copies;
+  assert(parent);
+  const { sessionId } = await s.workspaces.openSubSession(parent.sessionId, {
+    commandId: 'open_child_for_deferred_merge',
+    title: 'Child with more work',
+  });
+  const child = join(s.root, 'copies', s.binding.bindingId, sessionId);
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const evidence = db.prepare(
+    "SELECT copy_generation FROM session_triage_observations WHERE session_id=? AND kind='parent_merged'",
+  );
+  try {
+    const pass = deferWithFailedVerification(db, sessionId, clock);
+    git(child, 'commit', '--allow-empty', '-qm', 'Merged child work');
+    git(
+      parent.path,
+      'merge',
+      '--ff-only',
+      git(child, 'branch', '--show-current').toString().trim(),
+    );
+    expect(await s.workspaces.parentMerge(sessionId)).toMatchObject({ commits: 0 });
+    expect(evidence.get(sessionId)).toEqual({ copy_generation: 1 });
+    expect((await s.repository.getSession(sessionId))?.triage).toBeUndefined();
+    git(child, 'commit', '--allow-empty', '-qm', 'New child work');
+    expect(await s.workspaces.parentMerge(sessionId)).toMatchObject({ commits: 1 });
+    pass();
+    expect((await s.repository.getSession(sessionId))?.triage).toBeUndefined();
+    expect(evidence.get(sessionId)).toBeUndefined();
+  } finally {
+    db.close();
+  }
+});
+
+it('discards deferred parent merge evidence when the parent switches away from the child commit', async () => {
+  const clock = new FakeClock();
+  const s = await fixture({ clock });
+  const [parent] = s.copies;
+  assert(parent);
+  const { sessionId } = await s.workspaces.openSubSession(parent.sessionId, {
+    commandId: 'open_child_for_parent_switch',
+    title: 'Child after parent branch switch',
+  });
+  const child = join(s.root, 'copies', s.binding.bindingId, sessionId);
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const evidence = db.prepare(
+    "SELECT observed_at FROM session_triage_observations WHERE session_id=? AND kind='parent_merged'",
+  );
+  try {
+    const pass = deferWithFailedVerification(db, sessionId, clock);
+    const parentBefore = git(parent.path, 'rev-parse', 'HEAD').toString().trim();
+    git(child, 'commit', '--allow-empty', '-qm', 'Child commit');
+    const childBranch = git(child, 'branch', '--show-current').toString().trim();
+    git(parent.path, 'merge', '--ff-only', childBranch);
+    expect(await s.workspaces.parentMerge(sessionId)).toMatchObject({ commits: 0 });
+    const firstMerge = evidence.get(sessionId) as { observed_at: string } | undefined;
+    expect(firstMerge).toBeDefined();
+
+    clock.advance(1000);
+    git(parent.path, 'checkout', '-qb', 'without-child', parentBefore);
+    expect(await s.workspaces.parentMerge(sessionId)).toMatchObject({ commits: 1 });
+    expect(evidence.get(sessionId)).toBeUndefined();
+
+    clock.advance(1000);
+    const added = await s.repository.addSessionEntry(sessionId, {
+      intent: 'next',
+      state: 'started',
+      text: 'Follow up after branch switch',
+    });
+    expect(added.ok).toBe(true);
+    clock.advance(1000);
+    pass();
+    clock.advance(1000);
+    git(parent.path, 'merge', '--ff-only', childBranch);
+    expect(await s.workspaces.parentMerge(sessionId)).toMatchObject({ commits: 0 });
+    const secondMerge = evidence.get(sessionId) as { observed_at: string } | undefined;
+    expect(secondMerge?.observed_at).toBeDefined();
+    expect(secondMerge?.observed_at).not.toBe(firstMerge?.observed_at);
+    expect((await s.repository.getSession(sessionId))?.triage).toMatchObject({
+      settled: true,
+      reason: 'parent_merged',
+    });
+  } finally {
+    db.close();
+  }
+});
+
+it('does not record PR merge evidence for a HEAD that advances during the remote query', async () => {
+  const s = await watchedMergeFixture();
+  const entered = new Gate();
+  const returned = new Gate();
+  const merged = s.result('MERGED');
+  s.setRemote(async () => {
+    entered.open();
+    await returned.wait();
+    return merged;
+  });
+  const read = s.read();
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    await entered.wait();
+    git(s.copy.path, 'commit', '--allow-empty', '-qm', 'New HEAD while GitHub was queried');
+    returned.open();
+    expect(await read).toMatchObject({ kind: 'none', previous: { number: 17, state: 'merged' } });
+    expect(
+      db
+        .prepare(
+          "SELECT source FROM session_triage_observations WHERE session_id=? AND kind='pr_merged'",
+        )
+        .get(s.copy.sessionId),
+    ).toBeUndefined();
+    expect(await s.triage()).toBeUndefined();
+  } finally {
+    returned.open();
+    db.close();
+  }
+});
+
+it('keeps a Proof Brief approved session active while a failed check is in Needs you', async () => {
+  const clock = new FakeClock();
+  const s = await fixture({ clock });
+  const [copy] = s.copies;
+  assert(copy);
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    db.prepare(`INSERT INTO verifications
+      (id,session_id,command_id,command_json,tree,timed_out,output_tail,state,started_at,ended_at)
+      VALUES ('check',?,'check','{"name":"Lint"}','tree',0,'','failed',?,?)`).run(
+      copy.sessionId,
+      clock.nowIso(),
+      clock.nowIso(),
+    );
+    clock.advance(1000);
+    db.prepare(`INSERT INTO review_decisions
+      (id,session_id,from_tree,to_tree,decision,note,created_at)
+      VALUES ('approval',?,'from','to','approved','',?)`).run(copy.sessionId, clock.nowIso());
+    expect(await s.workspaces.inbox('default')).toContainEqual(
+      expect.objectContaining({ sessionId: copy.sessionId, kind: 'check_failed' }),
+    );
+    expect((await s.repository.getSession(copy.sessionId))?.triage).toBeUndefined();
+    db.prepare("UPDATE verifications SET state='passed' WHERE id='check'").run();
+    expect((await s.repository.getSession(copy.sessionId))?.triage).toMatchObject({
+      settled: true,
+      reason: 'proof_approved',
+    });
+  } finally {
+    db.close();
+  }
+});
+
+it('protects a detached commit until it is reachable from a retained ref', async () => {
+  const s = await fixture();
+  const [copy] = s.copies;
+  assert(copy);
+  git(copy.path, 'switch', '-q', '--detach');
+  git(copy.path, 'commit', '--allow-empty', '-qm', 'Only the detached HEAD retains this commit');
+  const candidate = async () =>
+    (await s.workspaces.worktreeCandidates('default')).find(
+      (item) => item.sessionId === copy.sessionId,
+    );
+  expect(await candidate()).toMatchObject({
+    branch: null,
+    status: 'protected',
+    reasons: [{ kind: 'detached_head' }],
+  });
+  git(copy.path, 'branch', 'keep-detached');
+  expect(await candidate()).toMatchObject({ branch: null, status: 'reclaimable', reasons: [] });
+});
+
+it('updates branch search at confirmed application switch readback', async () => {
+  const s = await fixture();
+  const [copy] = s.copies;
+  assert(copy);
+  const before = await s.status(copy.prefix);
+  assert(before.target.kind === 'session' && before.head.branch);
+  git(copy.path, 'branch', 'fixture/app-switch-search');
+  const { kind: _kind, ...target } = before.target;
+  expect(
+    await s.workspaces.gitChange(copy.sessionId, {
+      operationId: 'switch_search',
+      kind: 'switch',
+      branch: 'fixture/app-switch-search',
+      target,
+      expect: { head: before.head.oid, indexHash: before.indexHash },
+    }),
+  ).toMatchObject({ state: 'succeeded' });
+  expect(
+    (await s.workspaces.searchSessions({ query: 'fixture/app-switch-search' })).hits,
+  ).toContainEqual(
+    expect.objectContaining({ sessionId: copy.sessionId, branch: 'fixture/app-switch-search' }),
+  );
+  expect((await s.workspaces.searchSessions({ query: before.head.branch })).hits).toEqual([]);
+});
+
+it('does not settle a fresh child switched to a historical parent branch', async () => {
+  const s = await fixture();
+  const [parent] = s.copies;
+  assert(parent);
+  git(parent.path, 'commit', '--allow-empty', '-qm', 'Parent work before the fork');
+  const { sessionId } = await s.workspaces.openSubSession(parent.sessionId, {
+    commandId: 'create_unchanged_child',
+    title: 'Fresh child',
+  });
+  const child = join(s.root, 'copies', s.binding.bindingId, sessionId);
+  git(child, 'switch', '-qc', 'fixture/historical', 'HEAD~1');
+  await s.status(parent.prefix);
+  expect((await s.repository.getSession(sessionId))?.triage).toBeUndefined();
+});
+
+it('uses watched copy and head identity and actual merge time for PR settle evidence', async () => {
+  const clock = new FakeClock();
+  let remote: unknown[] = [];
+  const s = await fixture({
+    clock,
+    gh: async (args) =>
+      args[1] === 'list' ? { code: 0, stdout: JSON.stringify(remote) } : { code: 1, stdout: '' },
+  });
+  const [copy] = s.copies;
+  assert(copy);
+  git(s.original, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(s.original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(s.original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  git(copy.path, 'commit', '--allow-empty', '-qm', 'Session head');
+  const head = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+  const pr = (number: number, state: string, mergedAt: string | null, headRefOid = head) => ({
+    number,
+    state,
+    mergedAt,
+    headRefOid,
+    title: 'Fixture PR',
+    isDraft: false,
+    baseRefName: 'main',
+    url: `https://github.com/acme/widgets/pull/${number}`,
+    updatedAt: clock.nowIso(),
+    headRepositoryOwner: { login: 'acme' },
+    headRepository: { name: 'widgets' },
+  });
+  const readPr = () => s.workspaces.pullRequest(copy.sessionId, true);
+  const triage = async () => (await s.repository.getSession(copy.sessionId))?.triage;
+  clock.advance(1000);
+  remote = [pr(10, 'MERGED', '2025-01-01T00:00:00Z')];
+  await readPr();
+  expect(await triage()).toBeUndefined();
+
+  remote = [pr(11, 'OPEN', null)];
+  await readPr();
+  clock.advance(1000);
+  remote = [pr(11, 'MERGED', clock.nowIso(), 'f'.repeat(40))];
+  await readPr();
+  expect(await triage()).toBeUndefined();
+
+  remote = [pr(12, 'OPEN', null)];
+  await readPr();
+  clock.advance(1000);
+  const mergedAt = clock.nowIso();
+  clock.advance(1000);
+  await s.repository.addSessionEntry(copy.sessionId, {
+    state: 'refused',
+    intent: 'next',
+    text: 'New request after the merge',
+  });
+  clock.advance(1000);
+  remote = [pr(12, 'MERGED', mergedAt)];
+  await readPr();
+  expect(await triage()).toBeUndefined();
+
+  remote = [pr(13, 'OPEN', null)];
+  await readPr();
+  const branch = git(copy.path, 'branch', '--show-current').toString().trim();
+  await s.workspaces.removeWorktree(copy.sessionId, copy.generation);
+  expect((await s.workspaces.createWorktree(copy.sessionId)).copyGeneration).toBeGreaterThan(
+    copy.generation,
+  );
+  git(copy.path, 'switch', '-q', branch);
+  clock.advance(1000);
+  remote = [pr(13, 'MERGED', clock.nowIso())];
+  await readPr();
+  expect(await triage()).toBeUndefined();
+
+  remote = [pr(14, 'OPEN', null)];
+  await readPr();
+  clock.advance(1000);
+  remote = [pr(14, 'MERGED', clock.nowIso())];
+  await readPr();
+  expect(await triage()).toMatchObject({ settled: true, reason: 'pr_merged' });
+});
+
+it('searches the branch observed after a terminal switch and the PR stored by the watcher', async () => {
+  const s = await fixture();
+  const [copy] = s.copies;
+  assert(copy);
+  const before = await s.status(copy.prefix);
+  assert(before.head.branch);
+  const hits = async (query: string) => (await s.workspaces.searchSessions({ query })).hits;
+  expect(await hits(before.head.branch)).toContainEqual(
+    expect.objectContaining({ sessionId: copy.sessionId, branch: before.head.branch }),
+  );
+  git(copy.path, 'switch', '-qc', 'fixture/new-search-branch');
+  await s.status(copy.prefix);
+  expect((await hits(before.head.branch)).some((hit) => hit.sessionId === copy.sessionId)).toBe(
+    false,
+  );
+  expect(await hits('fixture/new-search-branch')).toContainEqual(
+    expect.objectContaining({ sessionId: copy.sessionId, branch: 'fixture/new-search-branch' }),
+  );
+
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    const url = 'https://github.com/example/example/pull/471';
+    db.prepare(`INSERT INTO pull_request_watches
+      (session_id,branch,number,url,base,head_sha,failed_checks_json,conflicting,started_at)
+      VALUES (?, ?, 471, ?, 'main', 'head', '[]', 0, '2026-10-01T00:00:00.000Z')`).run(
+      copy.sessionId,
+      'fixture/new-search-branch',
+      url,
+    );
+    for (const query of ['#471', url])
+      expect(await hits(query)).toContainEqual(
+        expect.objectContaining({ sessionId: copy.sessionId, pullRequest: { number: 471, url } }),
+      );
+    git(copy.path, 'switch', '-q', '--detach');
+    await s.status(copy.prefix);
+    expect(await hits('fixture/new-search-branch')).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+it('classifies reclaim candidates from the real worktree and protections without deleting copies', async () => {
+  const s = await fixture();
+  const [protectedCopy, clean] = s.copies;
+  assert(protectedCopy && clean);
+  const base = await s.status(protectedCopy.prefix);
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    writeFileSync(join(protectedCopy.path, 'dirty.txt'), 'local edits');
+    db.prepare(`INSERT INTO workspace_access
+      (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state,tree)
+      VALUES ('run','fixture_writer',?,?,?,1,'active',NULL)`).run(
+      protectedCopy.sessionId,
+      protectedCopy.path,
+      protectedCopy.generation,
+    );
+    db.prepare(`INSERT INTO file_operations
+      (id,session_id,run_id,execution_id,tool_call_id,kind,path,state,created_at,updated_at)
+      VALUES ('write_fixture',?,'fixture_writer','exec','tool','write','a.txt','uncertain','now','now')`).run(
+      protectedCopy.sessionId,
+    );
+    db.prepare(`INSERT INTO runs
+      (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id)
+      VALUES ('fixture_writer','corral','hash','{}','running',0,'{}','2026-11-16',?)`).run(
+      protectedCopy.sessionId,
+    );
+    db.prepare(`INSERT INTO file_checkpoints
+      (id,session_id,run_id,kind,manifest_json,manifest_hash,state,pinned,created_at)
+      SELECT 'checkpoint',session_id,NULL,'manual','{"target":"working_copy"}',NULL,'ready',1,created_at
+      FROM session_worktrees WHERE session_id=?`).run(protectedCopy.sessionId);
+    const response = await s.request('/api/v1/projects/default/worktree-candidates');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sessionId: protectedCopy.sessionId,
+          title: 'Git A',
+          branch: base.head.branch,
+          copyGeneration: protectedCopy.generation,
+          status: 'protected',
+          reasons: [
+            expect.objectContaining({ kind: 'active_writer' }),
+            expect.objectContaining({ kind: 'dirty', untracked: 1 }),
+            expect.objectContaining({ kind: 'uncertain_write', count: 1 }),
+            expect.objectContaining({ kind: 'active_run', count: 1 }),
+            expect.objectContaining({ kind: 'retained_checkpoint', count: 1 }),
+          ],
+        }),
+        expect.objectContaining({ sessionId: clean.sessionId, status: 'reclaimable', reasons: [] }),
+      ]),
+    );
+    expect(readFileSync(join(protectedCopy.path, 'dirty.txt'), 'utf8')).toBe('local edits');
+    expect(readFileSync(join(clean.path, 'a.txt'), 'utf8')).toBe('base\n');
+    expect(git(protectedCopy.path, 'rev-parse', 'HEAD').toString().trim()).toBe(base.head.oid);
+  } finally {
+    db.close();
+  }
+});
+
+it('records parent merge evidence when Git status reads a child commit into its parent', async () => {
+  const s = await fixture();
+  const [parent] = s.copies;
+  assert(parent);
+  const { sessionId } = await s.workspaces.openSubSession(parent.sessionId, {
+    commandId: 'create_child',
+    title: 'Child',
+  });
+  const read = async () => (await s.request(`/api/v1/sessions/${sessionId}`)).json();
+  await s.status(parent.prefix);
+  expect((await read()).triage).toBeUndefined();
+  const child = join(s.root, 'copies', s.binding.bindingId, sessionId);
+  writeFileSync(join(child, 'child.txt'), 'reviewed change');
+  git(child, 'add', '.');
+  git(child, 'commit', '-qm', 'Child work');
+  const branch = git(child, 'branch', '--show-current').toString().trim();
+  git(parent.path, 'merge', '--ff-only', branch);
+  await s.status(parent.prefix);
+  expect((await read()).triage).toMatchObject({ settled: true, reason: 'parent_merged' });
+});
+
+it('notifies the session of a ready preview and its stop through the lifecycle stream', async () => {
+  const s = await fixture();
+  const [copy] = s.copies;
+  assert(copy);
+  writeFileSync(join(copy.path, 'preview.html'), '<title>Fixture preview</title>');
+  const events: string[] = [];
+  const close = s.workspaces.watchPreviews(copy.sessionId, {
+    changed: () => events.push('changed'),
+    error: () => events.push('failed'),
+  });
+  try {
+    await vi.waitFor(() => expect(events).toEqual(['changed']));
+    const preview = await s.workspaces.startPreview(copy.sessionId, { path: 'preview.html' });
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    expect(await s.workspaces.previews(copy.sessionId)).toEqual([
+      expect.objectContaining({
+        leaseId: preview.leaseId,
+        provenance: 'live_worktree',
+        owner: { kind: 'user' },
+      }),
+    ]);
+    await s.workspaces.stopPreview(copy.sessionId, preview.leaseId);
+    await vi.waitFor(() => expect(events).toEqual(['changed', 'changed', 'changed']));
+    expect(
+      (await s.workspaces.previews(copy.sessionId)).filter((item) => item.state === 'ready'),
+    ).toEqual([]);
+  } finally {
+    close();
+  }
+});
 
 it('discovers the original and two copies and reads each real index and worktree separately', async () => {
   const s = await fixture();

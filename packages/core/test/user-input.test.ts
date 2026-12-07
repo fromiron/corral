@@ -1,7 +1,13 @@
-import type { AgentHost, AgentStartInput } from '@corral/contracts';
+import { type AgentHost, type AgentStartInput, QuestionTextAttachment } from '@corral/contracts';
 import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
-import { Coordinator, exportRunArchive, InMemoryRunStore, openRunArchive } from '../src/index.ts';
+import {
+  Coordinator,
+  createTextAttachment,
+  exportRunArchive,
+  InMemoryRunStore,
+  openRunArchive,
+} from '../src/index.ts';
 
 const question = {
   key: 'delivery',
@@ -20,13 +26,16 @@ const question = {
   ],
 };
 
-async function setup() {
+async function setup(
+  options: Pick<ConstructorParameters<typeof Coordinator>[0], 'normalizeAnswerImage'> = {},
+) {
   const started = new Gate(),
     done = new Gate(),
     clock = new FakeClock();
   const store = new InMemoryRunStore();
   let host!: AgentHost, input!: AgentStartInput;
   const coordinator = new Coordinator({
+    ...options,
     clock,
     timers: clock,
     store,
@@ -115,6 +124,103 @@ it('user input is private and a matching answer resolves once, including after i
     expect(() =>
       openRunArchive(exportRunArchive(s.store, s.input.runId, { privateTranscript: true })),
     ).not.toThrow();
+  } finally {
+    s.done.open();
+  }
+});
+
+it('accepts owned attachments only on the current question, stores bodies privately and supplies them to the waiting tool', async () => {
+  const data =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZxkAAAAASUVORK5CYII=';
+  const fileBody = 'Private diagnostic /home/private/log.txt';
+  const file = QuestionTextAttachment.parse(
+    createTextAttachment('log.txt', 'text/plain', fileBody),
+  );
+  const image = { kind: 'image_attachment' as const, name: 'capture.png', data };
+  const normalized = vi.fn(() => ({
+    data,
+    bytes: 68,
+    width: 1,
+    height: 1,
+    sha256: 'cbcd8e1d517ee2a94209c6174f5b66190e33f2dbf03a90897d9efd993fb0b580',
+  }));
+  const s = await setup({ normalizeAnswerImage: normalized });
+  try {
+    const [selection, note] = s.command.payload.answers;
+    if (!selection || !note) throw new Error('missing fixture answers');
+    const command = {
+      ...s.command,
+      payload: {
+        ...s.command.payload,
+        answers: [selection, { questionId: 'note', attachments: [file, image] }],
+      },
+    };
+    for (const bad of [
+      { ...command, commandId: 'wrong_run', runId: 'different_run' },
+      { ...command, commandId: 'wrong_revision', expectedControlRevision: 999 },
+      { ...command, commandId: 'wrong_attempt', payload: { ...command.payload, attemptNo: 999 } },
+      {
+        ...command,
+        commandId: 'wrong_execution',
+        payload: { ...command.payload, executionId: 'exec_other' },
+      },
+      {
+        ...command,
+        commandId: 'wrong_schema',
+        payload: { ...command.payload, schemaHash: '0'.repeat(64) },
+      },
+      {
+        ...command,
+        commandId: 'wrong_question',
+        payload: {
+          ...command.payload,
+          answers: [{ questionId: 'format', attachments: [file] }, note],
+        },
+      },
+      {
+        ...command,
+        commandId: 'wrong_text_hash',
+        payload: {
+          ...command.payload,
+          answers: [
+            selection,
+            { questionId: 'note', attachments: [{ ...file, sha256: '0'.repeat(64) }] },
+          ],
+        },
+      },
+    ])
+      expect(s.coordinator.submit(bad).status).toBe('rejected');
+    expect(normalized).not.toHaveBeenCalled();
+    expect(s.coordinator.submit(command).status).toBe('applied');
+    expect(await s.waiting).toMatchObject({
+      ok: true,
+      result: {
+        status: 'answered',
+        images: [{ data }],
+        textAttachments: [{ questionId: 'note', text: fileBody }],
+      },
+    });
+    const answered = s.events().find((e) => e.type === 'user_input.answered');
+    if (!answered) throw new Error('missing answer');
+    const body = JSON.parse(
+      s.store.getArtifactText(s.input.runId, answered.payload.answerRef) ?? 'null',
+    );
+    const [textRef, imageRef] = body.answers[1].attachments.map(
+      (item: { ref: string }) => item.ref,
+    );
+    expect(s.store.getArtifactText(s.input.runId, textRef)).toContain(fileBody);
+    expect(s.store.getArtifactText(s.input.runId, imageRef)).toContain(data);
+    expect(JSON.stringify(body)).not.toContain(fileBody);
+    for (const records of [
+      s.events(),
+      exportRunArchive(s.store, s.input.runId),
+      openRunArchive(exportRunArchive(s.store, s.input.runId)),
+    ]) {
+      const json = JSON.stringify(records);
+      expect(json).not.toContain(data);
+      expect(json).not.toContain('log.txt');
+      expect(json).not.toContain('/home/private');
+    }
   } finally {
     s.done.open();
   }

@@ -4,6 +4,7 @@ import {
   ImageAttachments,
   PermissionMode,
   RunReferences,
+  TEXT_ATTACHMENT_MAX_COUNT,
   textAttachmentKey,
 } from '@corral/contracts';
 import type { CorralSummary, RunSummary, SessionEntry, WorkSession } from '@corral/core';
@@ -79,7 +80,10 @@ export function useComposerDraft({
   const [permissionMode, setPermissionMode] = useState<PermissionMode | undefined>(
     restored.permissionMode,
   );
-  const [attachments, setAttachments] = useState<TextAttachment[]>(restored.attachments ?? []);
+  const [attachments, setAttachmentsState] = useState<TextAttachment[]>(restored.attachments ?? []);
+  const attachmentsRef = useRef<TextAttachment[]>(restored.attachments ?? []);
+  const [pinTokens, setPinTokensState] = useState<Record<string, string>>(restored.pinTokens ?? {});
+  const pinTokensRef = useRef<Record<string, string>>(restored.pinTokens ?? {});
   const [attachmentsBusy, setAttachmentsBusy] = useState(false);
   const [images, setImages] = useState<ImageAttachment[]>(restored.images ?? []);
   const [imagesBusy, setImagesBusy] = useState(false);
@@ -157,24 +161,91 @@ export function useComposerDraft({
   };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the label is read when the lock changes
-  const composerDraft = useMemo(
-    () => ({
+  const composerDraft = useMemo(() => {
+    const activeKeys = new Set(attachments.map(textAttachmentKey));
+    const activePinTokens = Object.fromEntries(
+      Object.entries(pinTokens).filter(([key]) => activeKeys.has(key)),
+    );
+    return {
       text,
       intent: lock?.intent ?? null,
       target: lock?.target ?? null,
       targetLabel: lock?.target ? targetLabel(lock.target) : null,
       references: picked.filter((item) => pickedReferences(text, [item]).length > 0),
       ...(attachments.length ? { attachments } : {}),
+      ...(Object.keys(activePinTokens).length ? { pinTokens: activePinTokens } : {}),
       ...(images.length ? { images } : {}),
       ...(permissionMode ? { permissionMode } : {}),
-    }),
-    [text, lock, picked, attachments, images, permissionMode],
-  );
+    };
+  }, [text, lock, picked, attachments, pinTokens, images, permissionMode]);
   const draftRevision = useRef(0);
   const currentDraft = useRef({ draft: composerDraft, busy: false });
   currentDraft.current = {
     draft: composerDraft,
     busy: busy || attachmentsBusy || imagesBusy,
+  };
+  const setAttachments = (
+    next: TextAttachment[] | ((items: TextAttachment[]) => TextAttachment[]),
+  ) => {
+    const prev = attachmentsRef.current;
+    const resolved = typeof next === 'function' ? next(prev) : next;
+    const prevThreads = prev.filter((item) => item.provenance?.kind === 'thread');
+    const nextThreads = resolved.filter((item) => item.provenance?.kind === 'thread');
+    const nextKeys = new Set(resolved.map(textAttachmentKey));
+    const nextTokens = { ...pinTokensRef.current };
+    let tokensChanged = false;
+    if (prevThreads.length === nextThreads.length) {
+      for (let i = 0; i < prevThreads.length; i += 1) {
+        const before = prevThreads[i];
+        const after = nextThreads[i];
+        if (
+          before?.provenance?.kind === 'thread' &&
+          after?.provenance?.kind === 'thread' &&
+          before.provenance.sessionId === after.provenance.sessionId
+        ) {
+          const oldKey = textAttachmentKey(before);
+          const newKey = textAttachmentKey(after);
+          if (oldKey !== newKey && nextTokens[oldKey] && !nextTokens[newKey]) {
+            nextTokens[newKey] = nextTokens[oldKey];
+            delete nextTokens[oldKey];
+            tokensChanged = true;
+          }
+        }
+      }
+    }
+    for (const key of Object.keys(nextTokens)) {
+      if (!nextKeys.has(key)) {
+        delete nextTokens[key];
+        tokensChanged = true;
+      }
+    }
+    if (tokensChanged) {
+      pinTokensRef.current = nextTokens;
+      setPinTokensState(nextTokens);
+    }
+    attachmentsRef.current = resolved;
+    currentDraft.current = {
+      ...currentDraft.current,
+      draft: {
+        ...currentDraft.current.draft,
+        ...(resolved.length ? { attachments: resolved } : { attachments: undefined }),
+      },
+    };
+    setAttachmentsState(resolved);
+  };
+  const addAttachment = (attachment: TextAttachment) => {
+    const key = textAttachmentKey(attachment);
+    const items = attachmentsRef.current;
+    if (items.some((item) => textAttachmentKey(item) === key)) return true;
+    if (items.length >= TEXT_ATTACHMENT_MAX_COUNT) return false;
+    setAttachments([...items, attachment]);
+    return true;
+  };
+  const recordPinToken = (attachmentKey: string, token: string) => {
+    if (pinTokensRef.current[attachmentKey]) return;
+    const next = { ...pinTokensRef.current, [attachmentKey]: token };
+    pinTokensRef.current = next;
+    setPinTokensState(next);
   };
   useEffect(() => {
     const attach = (event: Event) => {
@@ -196,8 +267,9 @@ export function useComposerDraft({
         return;
       }
       currentDraft.current.draft = draft;
+      attachmentsRef.current = draft.attachments ?? [];
       draftRevision.current = writeComposerDraft(session.sessionId, draft);
-      setAttachments(draft.attachments ?? []);
+      setAttachmentsState(draft.attachments ?? []);
       if (request.image !== undefined) setImages(draft.images ?? []);
       request.result = { ok: true };
       if (!request.quiet) requestAnimationFrame(() => input.current?.focus());
@@ -221,7 +293,12 @@ export function useComposerDraft({
       if (detail.sessionId !== session.sessionId || detail.revision !== draftRevision.current)
         return;
       setPicked([]);
-      if (!detail.preserveAttachments) setAttachments([]);
+      if (!detail.preserveAttachments) {
+        attachmentsRef.current = [];
+        setAttachmentsState([]);
+        pinTokensRef.current = {};
+        setPinTokensState({});
+      }
       if (!detail.preserveImages) setImages([]);
       setAttachmentEpoch((epoch) => epoch + 1);
       setAttachmentsBusy(false);
@@ -376,7 +453,12 @@ export function useComposerDraft({
     permissionMode,
     setPermissionMode,
     attachments,
+    attachmentsRef,
     setAttachments,
+    addAttachment,
+    pinTokens,
+    pinTokensRef,
+    recordPinToken,
     attachmentsBusy,
     setAttachmentsBusy,
     images,

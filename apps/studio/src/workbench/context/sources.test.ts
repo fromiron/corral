@@ -300,3 +300,42 @@ it('a frozen hunk or check can still be read while it no longer applies to the c
     applies: 'config_changed',
   });
 });
+
+it('a pinned conversation is stale once another of its turns ends, even at the same revision', async () => {
+  const item = createTextAttachment('Schema.md', 'text/markdown', 'pinned turns', {
+    kind: 'thread',
+    projectId: 'project',
+    sessionId: 'session_b',
+    revision: 3,
+    throughEntryId: null,
+    throughRunId: 'run_1',
+    turns: 1,
+    snapshotAt: '2026-12-07T00:00:00.000Z',
+    truncated: false,
+  });
+  const run = (runId: string, status: string, startedAt: string) => ({
+    runId,
+    status,
+    corralId: 'corral',
+    projectId: 'project',
+    sessionId: 'session_b',
+    startedAt,
+  });
+  const runs = [run('run_1', 'succeeded', '2026-12-07T00:00:01.000Z')];
+  const services = {
+    mode: 'server',
+    repository: {
+      getSession: vi.fn(async () => ({
+        sessionId: 'session_b',
+        projectId: 'project',
+        revision: 3,
+      })),
+    },
+    transport: { listRuns: vi.fn(async () => runs) },
+  } as never;
+  expect((await readAttachmentSource(services, item)).state).toBe('current');
+  runs.push(run('run_2', 'running', '2026-12-07T00:00:02.000Z'));
+  expect((await readAttachmentSource(services, item)).state).toBe('current');
+  runs[1] = run('run_2', 'succeeded', '2026-12-07T00:00:02.000Z');
+  expect((await readAttachmentSource(services, item)).state).toBe('stale');
+});

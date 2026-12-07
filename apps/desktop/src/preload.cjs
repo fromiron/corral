@@ -29,6 +29,25 @@ contextBridge.exposeInMainWorld(
     cancelPreviewCapture: (sessionId, leaseId) =>
       ipcRenderer.invoke('desktop:cancel-preview-capture', sessionId, leaseId),
     revealWorkspace: () => ipcRenderer.invoke('desktop:reveal-workspace'),
+    editors: Object.freeze({
+      listEditors: () => ipcRenderer.invoke('desktop:list-editors'),
+      preferEditor: (editorId) => ipcRenderer.invoke('desktop:prefer-editor', editorId),
+      openWorktree: (sessionId, editorId, expectedGeneration, expectedBindingId) =>
+        ipcRenderer.invoke(
+          'desktop:open-worktree',
+          sessionId,
+          editorId,
+          expectedGeneration,
+          expectedBindingId,
+        ),
+      revealWorktree: (sessionId, expectedGeneration, expectedBindingId) =>
+        ipcRenderer.invoke(
+          'desktop:reveal-worktree',
+          sessionId,
+          expectedGeneration,
+          expectedBindingId,
+        ),
+    }),
     openExternal: (url) => ipcRenderer.invoke('desktop:external', url),
     retry: () => ipcRenderer.invoke('desktop:retry'),
     theme: (dark) => ipcRenderer.invoke('desktop:theme', dark === true),
@@ -57,6 +76,10 @@ contextBridge.exposeInMainWorld(
         ipcRenderer.invoke('desktop:browser-navigate', tabId, projectId, address),
       openPreview: (tabId, sessionId, leaseId) =>
         ipcRenderer.invoke('desktop:browser-open-preview', tabId, sessionId, leaseId),
+      previewControl: (tabId, action, epoch) =>
+        ipcRenderer.invoke('desktop:browser-preview-control', tabId, action, epoch),
+      previewControlStatus: (tabId) =>
+        ipcRenderer.invoke('desktop:browser-preview-control-status', tabId),
       place: (tabId, rect) => ipcRenderer.invoke('desktop:browser-place', tabId, rect),
       close: (tabId) => ipcRenderer.invoke('desktop:browser-close', tabId),
       unload: (tabId) => ipcRenderer.invoke('desktop:browser-unload', tabId),

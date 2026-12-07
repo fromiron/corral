@@ -103,8 +103,34 @@ describe('Korean messages (UX-A5)', () => {
     expect(keys.filter((key) => !koLeaves.has(key))).toEqual([]);
   });
 
+  it('names the unobserved area and what an agent reported apart from what a run confirmed', () => {
+    const inKorean = createTranslator({ locale: 'ko', messages: ko });
+    const inEnglish = createTranslator({ locale: 'en', messages: en });
+    const at = { version: '1.4.0', time: '12월 6일' };
+    expect(inKorean('Provenance.unobservedArea')).toBe('외부 에이전트 미관측 영역');
+    expect(inEnglish('Provenance.unobservedArea')).toBe('External agent unobserved area');
+    expect(inKorean('Provenance.agentReported', at)).toBe('에이전트 보고 · 1.4.0 · 12월 6일');
+    expect(inEnglish('Provenance.agentReported', at)).toBe('Reported by agent · 1.4.0 · 12월 6일');
+    expect(inKorean('Provenance.runConfirmed', at)).not.toBe(
+      inKorean('Provenance.agentReported', at),
+    );
+    expect(inKorean('Connections.add')).toBe('공급자 추가');
+    expect(inEnglish('Connections.add')).toBe('Add provider');
+    expect(inKorean('ExternalAgents.observed.catalog.reported', { count: 3 })).toBe(
+      '모델 3개 보고됨',
+    );
+  });
+
   it('has every English key and no other', () => {
     expect([...koLeaves.keys()].sort()).toEqual([...enLeaves.keys()].sort());
+  });
+
+  it('localizes handoff, import provenance, and quota availability', () => {
+    const t = createTranslator({ locale: 'ko', messages: ko });
+    expect(t('ProviderHandoff.title')).toBe('공급자 인계');
+    expect(t('CliImport.provenance')).toBe('가져옴 · Corral 미관측');
+    expect(t('CliImport.scan')).toBe('CLI 대화 검색');
+    expect(t('ProviderQuota.notReported')).toBe('남은 한도가 보고되지 않았습니다.');
   });
 
   it('uses the same arguments as English in every message', () => {
