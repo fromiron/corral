@@ -76,6 +76,10 @@ contextBridge.exposeInMainWorld(
         ipcRenderer.invoke('desktop:browser-navigate', tabId, projectId, address),
       openPreview: (tabId, sessionId, leaseId) =>
         ipcRenderer.invoke('desktop:browser-open-preview', tabId, sessionId, leaseId),
+      previewControl: (tabId, action, epoch) =>
+        ipcRenderer.invoke('desktop:browser-preview-control', tabId, action, epoch),
+      previewControlStatus: (tabId) =>
+        ipcRenderer.invoke('desktop:browser-preview-control-status', tabId),
       place: (tabId, rect) => ipcRenderer.invoke('desktop:browser-place', tabId, rect),
       close: (tabId) => ipcRenderer.invoke('desktop:browser-close', tabId),
       unload: (tabId) => ipcRenderer.invoke('desktop:browser-unload', tabId),

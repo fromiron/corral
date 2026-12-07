@@ -2,6 +2,7 @@
 // (docs/specs/features/browser-tab.md). `window.corralDesktop.browser` (preload.cjs) has this
 // shape; main validates every argument again. Types only: the studio may import them.
 
+import type { PreviewControlState } from '../../../packages/contracts/src/preview-control.ts';
 import type { AnnotationMaterial } from './annotate-bridge.ts';
 import type {
   CertificateReason,
@@ -42,6 +43,7 @@ export interface BrowserFailure {
 export interface BrowserTabState {
   tabId: string;
   kind: 'page' | 'preview';
+  control?: PreviewControlState;
   page: BrowserPage;
   /**
    * The current or last address. An ordinary page's in full; a preview page's as origin and
@@ -153,13 +155,19 @@ export interface BrowserStill {
 }
 
 export interface BrowserBridge {
+  previewControlStatus?(tabId: string): Promise<PreviewControlState | null>;
+  previewControl?(
+    tabId: string,
+    action: 'take' | 'release',
+    expectedEpoch: number,
+  ): Promise<PreviewControlState>;
   /** Opens an address in an ordinary page tab, making its view on first use. */
   navigate(
     tabId: string,
     projectId: string,
     address: string,
   ): Promise<{ ok: true } | { ok: false; reason: 'unsupported-address' }>;
-  /** Opens a ready preview lease in a preview tab (a fresh in-memory storage per tab). */
+  /** Opens a ready preview lease in a preview tab. */
   openPreview(tabId: string, sessionId: string, leaseId: string): Promise<void>;
   /** Where the tab body is; null hides the view. */
   place(tabId: string, rect: BrowserRect | null): Promise<void>;

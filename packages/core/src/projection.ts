@@ -10,6 +10,7 @@ import type {
   ModelProfileSnapshot,
   NormalizedUsage,
   OutputContract,
+  PreviewControlObservation,
   ReasoningResolution,
   ReasoningWire,
   RunEvent,
@@ -261,6 +262,30 @@ export interface WorkflowBranchView extends EventPayload<'workflow.branch_select
   runSeq: number;
 }
 
+export interface PreviewControlInterval {
+  leaseId: string;
+  takenEpoch: number;
+  startedAt: string;
+  releasedEpoch?: number;
+  endedAt?: string;
+  reason?: EventPayload<'preview.control_released'>['reason'];
+  snapshotRef?: string | null;
+}
+
+export function acceptsPreviewControl(
+  intervals: readonly PreviewControlInterval[],
+  observation: PreviewControlObservation,
+) {
+  const { leaseId, epoch, at } = observation.payload;
+  const latest = intervals.findLast((interval) => interval.leaseId === leaseId);
+  return observation.type === 'preview.control_taken'
+    ? !latest || (latest.releasedEpoch !== undefined && epoch > latest.releasedEpoch)
+    : !!latest &&
+        latest.releasedEpoch === undefined &&
+        epoch > latest.takenEpoch &&
+        at >= latest.startedAt;
+}
+
 export interface RunProjection {
   /** When run.started and the terminal state change were recorded; null until then. */
   startedAt: string | null;
@@ -297,6 +322,7 @@ export interface RunProjection {
   iterations: Record<string, IterationView>;
   questions: Record<string, QuestionView>;
   approvals: Record<string, ApprovalView>;
+  previewControlIntervals?: PreviewControlInterval[];
   runtimeCheckpoints?: Record<string, EventPayload<'runtime.checkpoint_created'>>;
   compactions?: Record<string, EventPayload<'context.compaction_changed'>>;
   workPlans?: Record<string, EventPayload<'work_plan.updated'>>;
@@ -431,6 +457,26 @@ export function applyEvent(projection: RunProjection, event: RunEvent): RunProje
 
 function reduce(p: RunProjection, event: RunEvent): RunProjection {
   switch (event.type) {
+    case 'preview.control_taken':
+    case 'preview.control_released': {
+      const intervals = p.previewControlIntervals ?? [];
+      if (!acceptsPreviewControl(intervals, event)) return p;
+      const { leaseId, epoch, at } = event.payload;
+      if (event.type === 'preview.control_taken')
+        return {
+          ...p,
+          previewControlIntervals: [...intervals, { leaseId, takenEpoch: epoch, startedAt: at }],
+        };
+      const { reason, snapshotRef } = event.payload;
+      return {
+        ...p,
+        previewControlIntervals: intervals.map((interval) =>
+          interval.leaseId === leaseId && interval.releasedEpoch === undefined
+            ? { ...interval, releasedEpoch: epoch, endedAt: at, reason, snapshotRef }
+            : interval,
+        ),
+      };
+    }
     case 'run.started':
       return {
         ...p,

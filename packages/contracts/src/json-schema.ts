@@ -4,6 +4,12 @@ import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
+import {
+  PreviewControlError,
+  PreviewControlRequest,
+  PreviewControlState,
+  PreviewControlViewer,
+} from './preview-control.ts';
 import { ProofBriefView, VisualScenarioConfig } from './proof-brief.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
@@ -36,6 +42,26 @@ const SOURCES = {
   'command.schema.json': [RunCommand, 'urn:corral:command:0.1', 'RunCommand'],
   'create-run.schema.json': [CreateRunRequest, 'urn:corral:create-run:0.1', 'CreateRunRequest'],
   'run-event.schema.json': [RunEvent, 'urn:corral:run-event:0.1', 'RunEvent'],
+  'preview-control-request.schema.json': [
+    PreviewControlRequest,
+    'urn:corral:preview-control-request:0.1',
+    'PreviewControlRequest',
+  ],
+  'preview-control-state.schema.json': [
+    PreviewControlState,
+    'urn:corral:preview-control-state:0.1',
+    'PreviewControlState',
+  ],
+  'preview-control-viewer.schema.json': [
+    PreviewControlViewer,
+    'urn:corral:preview-control-viewer:0.1',
+    'PreviewControlViewer',
+  ],
+  'preview-control-error.schema.json': [
+    PreviewControlError,
+    'urn:corral:preview-control-error:0.1',
+    'PreviewControlError',
+  ],
   'receipt.schema.json': [Receipt, 'urn:corral:receipt:0.1', 'Receipt'],
   'review.schema.json': [ReviewArtifact, 'urn:corral:review:0.1', 'ReviewArtifact'],
 } as const satisfies Record<string, [z.ZodType, string, string]>;

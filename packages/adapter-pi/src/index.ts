@@ -40,4 +40,5 @@ export { ContextMeter, measureContext } from './ported/dsh/context.ts';
 export { modelReasoningCapabilities, reasoningRequest, requestOutputCap } from './reasoning.ts';
 export { managedRetryStream } from './request-retry.ts';
 export { linuxSystemMounts, sandboxChannel } from './sandbox-channel.ts';
+export { createSharedPreviewBrowserTransport } from './shared-preview-browser.ts';
 export { staticToolDescriptors } from './static-tools.ts';

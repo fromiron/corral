@@ -63,6 +63,7 @@ import {
   matchesRoleMcpSelection,
   type OutputNode,
   type ParentQuestionMessage,
+  PreviewControlObservation,
   type PreviewServiceRegistration,
   type PreviewToolName,
   ProtectedContext,
@@ -180,6 +181,7 @@ import {
 } from './partial-output.ts';
 import {
   type ApprovalView,
+  acceptsPreviewControl,
   applyEvent,
   type DirectiveView,
   emptyProjection,
@@ -5132,6 +5134,16 @@ export class Coordinator {
 
   getRunSnapshot(runId: string): RunSnapshot | null {
     return this.store.getRun(runId)?.snapshot ?? null;
+  }
+
+  observePreviewControl(runId: string, input: PreviewControlObservation): boolean {
+    const run = this.live.get(runId);
+    if (!run || TERMINAL_RUN_STATUSES.has(run.projection.status)) return false;
+    const observation = PreviewControlObservation.parse(input);
+    if (!acceptsPreviewControl(run.projection.previewControlIntervals ?? [], observation))
+      return false;
+    this.commit(run, [observation]);
+    return true;
   }
 
   getArtifactText(runId: string, artifactVersionId: string): string | null {

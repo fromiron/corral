@@ -1,0 +1,94 @@
+import { randomUUID } from 'node:crypto';
+import type { PreviewControlState } from '@corral/contracts';
+import type { ConnectOverCDPTransport } from 'playwright';
+import type { DesktopPreviewTarget } from './service.ts';
+
+export interface DesktopPreviewBrowser {
+  connect(
+    sessionId: string,
+    leaseId: string,
+    target: DesktopPreviewTarget,
+  ): ConnectOverCDPTransport;
+  update(state: PreviewControlState, viewerId: string | null): Promise<void>;
+  close(leaseId: string): Promise<void>;
+}
+
+export function createDesktopPreviewChannel(post: (message: object) => void) {
+  const replies = new Map<string, (ok: boolean) => void>();
+  const transports = new Map<string, ConnectOverCDPTransport>();
+  let connected = true;
+  function ask(type: string, fields: object) {
+    if (!connected) return Promise.reject(new Error('Preview desktop disconnected'));
+    const requestId = randomUUID();
+    return new Promise<void>((resolve, reject) => {
+      const finish = (ok: boolean) => {
+        clearTimeout(timer);
+        replies.delete(requestId);
+        if (ok) resolve();
+        else reject(new Error('Preview desktop unavailable'));
+      };
+      const timer = setTimeout(() => finish(false), 12_000);
+      replies.set(requestId, finish);
+      try {
+        post({ type, requestId, ...fields });
+      } catch {
+        finish(false);
+      }
+    });
+  }
+  const channel: DesktopPreviewBrowser = {
+    connect(sessionId, leaseId, target) {
+      const connectionId = randomUUID();
+      let opened: Promise<void> | undefined;
+      let closed = false;
+      const transport: ConnectOverCDPTransport = {
+        send(message) {
+          if (closed) return;
+          opened ??= ask('preview-browser-open', { sessionId, leaseId, connectionId, target });
+          void opened
+            .then(() => {
+              if (!closed)
+                post({ type: 'preview-browser-command', connectionId, leaseId, message });
+            })
+            .catch(() => transport.close());
+        },
+        close() {
+          if (closed) return;
+          closed = true;
+          transports.delete(connectionId);
+          if (connected) post({ type: 'preview-browser-detach', connectionId, leaseId });
+          transport.onclose?.();
+        },
+      };
+      transports.set(connectionId, transport);
+      return transport;
+    },
+    update: (state, viewerId) => ask('preview-browser-state', { state, viewerId }),
+    close: (leaseId) => (connected ? ask('preview-browser-close', { leaseId }) : Promise.resolve()),
+  };
+  return {
+    ...channel,
+    receive(value: unknown) {
+      if (!value || typeof value !== 'object') return;
+      const message = value as {
+        type?: string;
+        requestId?: string;
+        connectionId?: string;
+        message?: object;
+        ok?: boolean;
+      };
+      if (message.type === 'preview-browser-reply' && message.requestId)
+        replies.get(message.requestId)?.(message.ok === true);
+      if (!message.connectionId) return;
+      const transport = transports.get(message.connectionId);
+      if (message.type === 'preview-browser-message' && message.message)
+        transport?.onmessage?.(message.message);
+      if (message.type === 'preview-browser-detached') transport?.close();
+    },
+    disconnect() {
+      connected = false;
+      for (const done of replies.values()) done(false);
+      for (const transport of transports.values()) transport.close();
+    },
+  };
+}

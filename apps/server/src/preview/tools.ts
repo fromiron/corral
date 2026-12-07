@@ -1,14 +1,25 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BROWSER_TOOLS, createPreviewBrowserTransport } from '@corral/adapter-pi';
-import { canonicalJson } from '@corral/contracts';
+import {
+  assertBrowserCall,
+  BROWSER_TOOLS,
+  createPreviewBrowserTransport,
+  createSharedPreviewBrowserTransport,
+} from '@corral/adapter-pi';
+import {
+  canonicalJson,
+  Identifier,
+  PreviewControlRequest,
+  PreviewControlViewer,
+} from '@corral/contracts';
 import type { ToolCancellation } from '@corral/core';
 import { ToolRefusal } from '@corral/core';
-import { McpClient } from '@earendil-works/pi-mcp';
+import { McpClient, type McpTransport } from '@earendil-works/pi-mcp';
 import { z } from 'zod';
 import { createPreviewBrowserVerifier } from './preflight.ts';
 import type { PreviewService } from './service.ts';
+import { BrowserControlInterrupted, type SessionControl } from './session-control.ts';
 
 type Execution = {
   runId: string;
@@ -20,8 +31,14 @@ type Execution = {
 };
 type Browser = {
   client: McpClient;
-  transport: ReturnType<typeof createPreviewBrowserTransport>;
+  transport: McpTransport;
 };
+const DesktopControlMessage = z.tuple([
+  z.enum(['connect', 'disconnect', 'status', 'take', 'release', 'revoke']),
+  Identifier,
+  Identifier,
+  z.union([PreviewControlRequest, PreviewControlViewer]),
+]);
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
 export class PreviewToolsBroker {
@@ -37,6 +54,14 @@ export class PreviewToolsBroker {
     { signature: string; result: Promise<Record<string, unknown>> }
   >();
   private readonly actionTails = new Map<string, Promise<void>>();
+  private readonly handoffSnapshots = new Map<
+    string,
+    {
+      epoch: number;
+      ref: string;
+      result: Awaited<ReturnType<McpClient['callTool']>>;
+    }
+  >();
   private readonly owners = new Map<
     string,
     { runId: string; executionId: string; sessionId: string }
@@ -64,12 +89,36 @@ export class PreviewToolsBroker {
       return existing.result;
     }
     const leaseKey = input.name === 'preview_action' ? String(input.args.leaseId) : null;
-    const result = leaseKey
-      ? (this.actionTails.get(leaseKey) ?? Promise.resolve())
-          .catch(() => {})
-          .then(() => this.perform(input, cancellation, authorizeTarget))
-      : this.perform(input, cancellation, authorizeTarget);
-    if (leaseKey)
+    const sessionId = leaseKey ? this.options.sessionOfRun(input.runId) : null;
+    const shared =
+      sessionId && leaseKey ? this.previews.sharedControl(sessionId, leaseKey, input.runId) : null;
+    const result =
+      shared && sessionId && leaseKey
+        ? shared
+            .agent(
+              (epoch) =>
+                this.perform(input, cancellation, authorizeTarget, { control: shared, epoch }),
+              {
+                ...(typeof input.args.expectedEpoch === 'number'
+                  ? { expectedEpoch: input.args.expectedEpoch }
+                  : {}),
+                ...(typeof input.args.snapshotRef === 'string'
+                  ? { snapshotRef: input.args.snapshotRef }
+                  : {}),
+                snapshot: input.args.tool === 'browser_snapshot',
+              },
+            )
+            .then(async (value) => {
+              if (input.args.tool === 'browser_close')
+                await this.previews.stop(sessionId, leaseKey);
+              return value;
+            })
+        : leaseKey
+          ? (this.actionTails.get(leaseKey) ?? Promise.resolve())
+              .catch(() => {})
+              .then(() => this.perform(input, cancellation, authorizeTarget))
+          : this.perform(input, cancellation, authorizeTarget);
+    if (leaseKey && !shared)
       this.actionTails.set(
         leaseKey,
         result.then(
@@ -81,10 +130,68 @@ export class PreviewToolsBroker {
     return result;
   }
 
+  async desktopControl(message: unknown) {
+    const [action, sessionId, leaseId, body] = DesktopControlMessage.parse(message);
+    if (action === 'revoke') {
+      if (this.previews.sharedControl(sessionId, leaseId))
+        await this.previews.stop(sessionId, leaseId);
+      return null;
+    }
+    return this.control(sessionId, leaseId, action, body);
+  }
+
+  async control(
+    sessionId: string,
+    leaseId: string,
+    action: 'connect' | 'disconnect' | 'status' | 'take' | 'release',
+    body: unknown,
+  ) {
+    const control = this.previews.sharedControl(sessionId, leaseId);
+    if (!control) return null;
+    if (control.state.phase === 'closed') throw new BrowserControlInterrupted('closed');
+    if (action === 'connect') return control.connect(PreviewControlViewer.parse(body).viewerId);
+    const snapshot = () => this.captureHandoff(sessionId, leaseId, control);
+    if (action === 'disconnect') {
+      const { viewerId } = PreviewControlViewer.parse(body);
+      try {
+        await control.disconnect(viewerId, snapshot);
+        return control.state;
+      } catch (error) {
+        if (error instanceof BrowserControlInterrupted && error.reason === 'closed')
+          await this.previews.stop(sessionId, leaseId);
+        throw error;
+      }
+    }
+    if (!(await this.previews.desktopTarget(sessionId, leaseId))) {
+      await this.previews.stop(sessionId, leaseId);
+      throw new BrowserControlInterrupted('closed');
+    }
+    try {
+      if (action === 'status') return control.status(PreviewControlViewer.parse(body).viewerId);
+      const request = PreviewControlRequest.parse(body);
+      return await (action === 'take' ? control.take(request) : control.release(request, snapshot));
+    } catch (error) {
+      if (error instanceof BrowserControlInterrupted && error.reason === 'closed')
+        await this.previews.stop(sessionId, leaseId);
+      throw error;
+    }
+  }
+
+  private async captureHandoff(sessionId: string, leaseId: string, control: SessionControl) {
+    const { epoch } = control.state;
+    const browser = await this.browser(sessionId, leaseId);
+    const result = await browser.client.callTool('browser_snapshot', {});
+    if (result.isError || control.state.epoch !== epoch) return null;
+    const ref = `snapshot_${randomUUID().replaceAll('-', '')}`;
+    this.handoffSnapshots.set(leaseId, { epoch, ref, result });
+    return ref;
+  }
+
   private async perform(
     input: Execution,
     cancellation: ToolCancellation,
     authorizeTarget?: (leaseId: string) => void,
+    shared?: { control: SessionControl; epoch: number },
   ): Promise<Record<string, unknown>> {
     const sessionId = this.options.sessionOfRun(input.runId);
     if (!sessionId || cancellation.aborted)
@@ -139,16 +246,28 @@ export class PreviewToolsBroker {
       void this.previews.stop(sessionId, leaseId).catch(() => {});
     });
     try {
+      const target = await this.previews.desktopTarget(sessionId, leaseId);
+      if (!target) {
+        if (shared) {
+          void this.previews.stop(sessionId, leaseId).catch(() => {});
+          throw new BrowserControlInterrupted('closed');
+        }
+        throw new ToolRefusal('CAPABILITY_DENIED', 'preview target no longer available');
+      }
+      if (shared && tool === 'browser_close') return { result: { content: [], isError: false } };
       const browser = await this.browser(sessionId, leaseId);
       if (cancellation.aborted)
         throw new ToolRefusal('TARGET_TERMINAL', 'preview action cancelled');
       const callArgs = { ...args } as Record<string, unknown>;
       if (tool === 'browser_navigate' && typeof callArgs.url === 'string') {
-        const target = await this.previews.desktopTarget(sessionId, leaseId);
-        if (!target) throw new Error('preview lease ended');
         callArgs.url = new URL(callArgs.url, target.url).href;
       }
-      const result = await browser.client.callTool(tool, callArgs);
+      assertBrowserCall(target, tool, callArgs);
+      const handoff =
+        tool === 'browser_snapshot' && shared ? this.handoffSnapshots.get(leaseId) : undefined;
+      if (handoff) this.handoffSnapshots.delete(leaseId);
+      const returned = shared && handoff?.epoch === shared.epoch ? handoff : null;
+      const result = returned?.result ?? (await browser.client.callTool(tool, callArgs));
       if (cancellation.aborted)
         throw new ToolRefusal('TARGET_TERMINAL', 'preview action cancelled');
       const text = JSON.stringify(result);
@@ -220,7 +339,14 @@ export class PreviewToolsBroker {
             },
           };
         });
-      return { evidenceId, result: safe, browserTools };
+      const snapshotRef = returned?.ref ?? `snapshot_${randomUUID().replaceAll('-', '')}`;
+      if (shared && !result.isError) shared.control.snapshot(shared.epoch, snapshotRef);
+      return {
+        evidenceId,
+        result: safe,
+        browserTools,
+        ...(shared && !result.isError ? { epoch: shared.epoch, snapshotRef } : {}),
+      };
     } finally {
       cancel();
     }
@@ -266,19 +392,15 @@ export class PreviewToolsBroker {
     const starting = (async () => {
       const target = await this.previews.desktopTarget(sessionId, leaseId);
       if (!target) throw new Error('preview is no longer available');
-      const preflight = await this.verifyBrowserPreflight();
-      if (!preflight.ok) throw new ToolRefusal('CAPABILITY_DENIED', preflight.message);
-      const executablePath = preflight.executablePath;
       const directory = join(this.options.directory, 'browsers', leaseId);
       await mkdir(directory, { recursive: true, mode: 0o700 });
-      const transport = createPreviewBrowserTransport(target, {
-        executablePath,
-        timeoutMs: 15000,
-        cwd: directory,
-        directory,
-        leaseDirectory: join(this.options.directory, 'process-leases'),
-        revalidate: () => this.previews.desktopTarget(sessionId, leaseId),
-      });
+      const transport =
+        target.shared && this.previews.desktopBrowser
+          ? await createSharedPreviewBrowserTransport(
+              this.previews.desktopBrowser.connect(sessionId, leaseId, target),
+              directory,
+            )
+          : await this.headlessBrowser(sessionId, leaseId, target, directory);
       const client = new McpClient({
         name: 'Corral owned preview',
         version: '1',
@@ -286,8 +408,10 @@ export class PreviewToolsBroker {
       });
       try {
         await client.connect(transport);
-        const navigation = await client.callTool('browser_navigate', { url: target.url });
-        if (navigation.isError) throw new Error('preview initial navigation failed');
+        if (!target.shared) {
+          const navigation = await client.callTool('browser_navigate', { url: target.url });
+          if (navigation.isError) throw new Error('preview initial navigation failed');
+        }
         return { client, transport };
       } catch (error) {
         await client.close();
@@ -300,7 +424,26 @@ export class PreviewToolsBroker {
     return starting;
   }
 
+  private async headlessBrowser(
+    sessionId: string,
+    leaseId: string,
+    target: NonNullable<Awaited<ReturnType<PreviewService['desktopTarget']>>>,
+    directory: string,
+  ) {
+    const preflight = await this.verifyBrowserPreflight();
+    if (!preflight.ok) throw new ToolRefusal('CAPABILITY_DENIED', preflight.message);
+    return createPreviewBrowserTransport(target, {
+      executablePath: preflight.executablePath,
+      timeoutMs: 15000,
+      cwd: directory,
+      directory,
+      leaseDirectory: join(this.options.directory, 'process-leases'),
+      revalidate: () => this.previews.desktopTarget(sessionId, leaseId),
+    });
+  }
+
   private async closeBrowser(leaseId: string) {
+    this.handoffSnapshots.delete(leaseId);
     const pending = this.browsers.get(leaseId);
     if (!pending) return;
     this.browsers.delete(leaseId);

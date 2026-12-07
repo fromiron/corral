@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { basename } from 'node:path';
 import type {
   AuthenticationResponseDetails,
@@ -20,6 +21,7 @@ import type {
   WebPreferences,
   WindowOpenHandlerResponse,
 } from 'electron';
+import type { PreviewControlState } from '../../../packages/contracts/src/preview-control.ts';
 import {
   ANNOTATE_CALLS,
   configureOverlaySession,
@@ -64,6 +66,7 @@ import {
   type PreviewCaptureSurface,
   previewCaptureOptions,
 } from './preview-capture.ts';
+import { previewCdp } from './preview-cdp.ts';
 import { observationUrl } from './preview-observation.ts';
 import {
   type DesktopPreviewTarget,
@@ -81,6 +84,7 @@ export interface BrowserTabsPorts {
   createView(
     init: { session: Session; webPreferences: WebPreferences } | { contents: WebContents },
   ): WebContentsView;
+  createInputShield?(): View;
   /** To the studio; main drops it when the window's page is not the trusted app. */
   send(event: BrowserEvent): void;
   /** Moves keyboard focus from a page to the app's own page. */
@@ -91,6 +95,12 @@ export interface BrowserTabsPorts {
   showItemInFolder(path: string): void;
   /** The current preview target of a lease (from the server); throws when it is gone. */
   resolveLease(sessionId: string, leaseId: string): Promise<unknown>;
+  previewControl?(
+    action: 'connect' | 'disconnect' | 'take' | 'release' | 'revoke',
+    sessionId: string,
+    leaseId: string,
+    request: { viewerId: string; expectedEpoch?: number },
+  ): Promise<PreviewControlState | null>;
   /** Small files beside the browser storage (permission answers, partitions to remove). */
   files: BrowserFiles;
   /** Deletes a removed project's partition folder; runs at start, before any session opens. */
@@ -156,9 +166,17 @@ interface Lease {
   sessionId: string;
   leaseId: string;
   target: DesktopPreviewTarget;
-  /** The tab's own in-memory session; null after the lease ended and it was cleared. */
+  /** The preview's in-memory session, cleared when its storage ends. */
   session: Session | null;
   stopWatch: (() => void) | null;
+  shared?: {
+    state: PreviewControlState;
+    viewerId: string | null;
+    input: boolean;
+    shield: View;
+    presented: boolean | null;
+    connection?: { id: string; relay: ReturnType<typeof previewCdp> };
+  };
 }
 
 interface Ask {
@@ -219,11 +237,10 @@ interface Download {
 }
 
 /**
- * The session panel's browser tabs in the desktop app: one WebContentsView per tab, a
- * persistent storage per project for ordinary pages, a fresh in-memory one per preview tab, and
- * the page's permissions, sign-ins, certificates, downloads, new windows and keys.
+ * The session panel's native browser views, project storage, and lease-owned preview pages.
  */
 export class BrowserTabs {
+  private readonly sharedPreviews = new Map<string, { tab: Tab; ready: Promise<void> }>();
   private readonly ports: BrowserTabsPorts;
   private readonly tabs = new Map<string, Tab>();
   private readonly byContents = new Map<number, Tab>();
@@ -289,6 +306,14 @@ export class BrowserTabs {
     );
     if ((this.closes.get(tabId) ?? 0) !== closes || generation !== this.generation)
       throw new Error('The browser tab was closed');
+    if (target.shared) {
+      const shared = this.sharedPreview(sessionId, leaseId, target);
+      await shared.ready;
+      if ((this.closes.get(tabId) ?? 0) !== closes || generation !== this.generation)
+        throw new Error('The browser tab was closed');
+      await this.attachShared(tabId, shared.tab);
+      return;
+    }
     const tab =
       this.tabs.get(tabId) ??
       this.newTab(tabId, 'preview', null, {
@@ -324,11 +349,226 @@ export class BrowserTabs {
     }
   }
 
+  private sharedPreview(sessionId: string, leaseId: string, target: DesktopPreviewTarget) {
+    if (!target.shared || !this.ports.previewControl || !this.ports.createInputShield)
+      throw new Error('Shared preview unavailable');
+    const existing = this.sharedPreviews.get(leaseId);
+    if (existing) {
+      if (existing.tab.lease?.sessionId !== sessionId) throw new Error('Preview identity changed');
+      return existing;
+    }
+    const session = this.ports.session(`corral-preview-${this.ports.id()}`);
+    const shield = this.ports.createInputShield();
+    shield.setVisible(false);
+    const lease: Lease = {
+      sessionId,
+      leaseId,
+      target,
+      session,
+      stopWatch: null,
+      shared: {
+        state: { leaseId, phase: 'agent', epoch: 0, snapshotRef: null },
+        viewerId: null,
+        input: false,
+        shield,
+        presented: null,
+      },
+    };
+    applyLeaseRules(session, target, { refuseFullscreen: true });
+    const tab = this.newTab(`shared_${this.ports.id()}`, 'preview', null, lease);
+    this.tabs.delete(tab.id);
+    const contents = this.attach(
+      tab,
+      this.ports.createView({
+        session,
+        webPreferences: { ...PAGE_PREFERENCES, backgroundThrottling: false },
+      }),
+    );
+    tab.view?.setBounds({ x: -1280, y: -720, width: 1280, height: 720 });
+    contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+    tab.capture = { contents, target, revision: 0, captureEpoch: 0 };
+    this.show(tab, target.url);
+    const ready = (async () => {
+      contents.debugger.attach('1.3');
+      contents.debugger.once('detach', () => this.retireShared(lease));
+      contents.once('render-process-gone', () => this.retireShared(lease));
+      await contents.loadURL(target.url).catch(() => {});
+      await contents.debugger.sendCommand('Page.setInterceptFileChooserDialog', {
+        enabled: true,
+        cancel: true,
+      });
+    })();
+    const page = { tab, ready };
+    this.sharedPreviews.set(leaseId, page);
+    this.watchLease(tab, lease);
+    void ready.catch(() => this.retireShared(lease));
+    return page;
+  }
+
+  private async attachShared(tabId: string, tab: Tab) {
+    const lease = tab.lease;
+    const shared = lease?.shared;
+    const control = this.ports.previewControl;
+    if (!control || !lease || !shared || !tab.view || shared.viewerId || this.tabs.has(tabId))
+      throw new Error('A viewer already has this preview');
+    const viewerId = `viewer_${this.ports.id()}`;
+    shared.viewerId = viewerId;
+    tab.id = tabId;
+    tab.annotation = this.annotationOf(tab);
+    this.tabs.set(tabId, tab);
+    this.apply(tab);
+    try {
+      const state = await control('connect', lease.sessionId, lease.leaseId, { viewerId });
+      if (!state) throw new Error('Preview control unavailable');
+      if (shared.viewerId === viewerId) await this.applyPreviewControl(state, viewerId);
+    } catch (error) {
+      if (shared.viewerId === viewerId) this.detachShared(tab);
+      throw error;
+    }
+  }
+
+  private detachShared(tab: Tab) {
+    const lease = tab.lease;
+    const shared = lease?.shared;
+    if (!lease || !shared) return;
+    const { viewerId } = shared;
+    shared.viewerId = null;
+    this.setPreviewInput(tab, false);
+    tab.annotation.end();
+    this.cancelCapture(tab);
+    tab.frozen = false;
+    tab.stillId = null;
+    tab.stillEpoch++;
+    this.tabs.delete(tab.id);
+    this.apply(tab);
+    if (viewerId)
+      void this.ports
+        .previewControl?.('disconnect', lease.sessionId, lease.leaseId, { viewerId })
+        .catch(() => {});
+  }
+
+  controlStatus(tabId: string) {
+    return this.tabs.get(tabId)?.lease?.shared?.state ?? null;
+  }
+
+  async changeControl(tabId: string, action: 'take' | 'release', expectedEpoch: number) {
+    const lease = this.tabs.get(tabId)?.lease;
+    const viewerId = lease?.shared?.viewerId;
+    if (!lease || !viewerId) throw new Error('This tab has no shared preview');
+    const state = await this.ports.previewControl?.(action, lease.sessionId, lease.leaseId, {
+      viewerId,
+      expectedEpoch,
+    });
+    if (!state) throw new Error('Preview control unavailable');
+    return state;
+  }
+
+  async applyPreviewControl(state: PreviewControlState, viewerId: string | null) {
+    const tab = this.sharedPreviews.get(state.leaseId)?.tab;
+    const shared = tab?.lease?.shared;
+    if (!tab || !shared || state.epoch < shared.state.epoch) return;
+    shared.state = state;
+    this.setPreviewInput(
+      tab,
+      state.phase === 'human' && !!viewerId && shared.viewerId === viewerId,
+    );
+    this.emit(tab);
+    const contents = tab.contents;
+    if (state.phase === 'releasing' && contents?.isLoadingMainFrame()) {
+      try {
+        await once(contents, 'did-stop-loading', { signal: AbortSignal.timeout(5000) });
+      } catch {
+        if (!contents.isDestroyed()) contents.stop();
+      }
+    }
+  }
+
+  private setPreviewInput(tab: Tab, enabled: boolean) {
+    const shared = tab.lease?.shared;
+    if (!shared || shared.input === enabled) return;
+    shared.input = enabled;
+    if (!enabled) {
+      tab.annotation.turnOff();
+      this.cancelCapture(tab);
+      if (tab.focused) this.ports.focusHost();
+    }
+    this.apply(tab);
+  }
+
+  async connectPreviewBrowser(
+    sessionId: string,
+    leaseId: string,
+    rawTarget: unknown,
+    connectionId: string,
+    send: (message: object) => void,
+    detached: () => void,
+  ) {
+    const target = validatePreviewTarget(rawTarget);
+    const page = this.sharedPreview(sessionId, leaseId, target);
+    await page.ready;
+    const contents = page.tab.contents;
+    const shared = page.tab.lease?.shared;
+    if (!contents || !shared) throw new Error('Shared preview target ended');
+    shared.connection?.relay.close();
+    shared.connection = { id: connectionId, relay: previewCdp(contents, target, send, detached) };
+  }
+
+  previewBrowserCommand(leaseId: string, connectionId: string, message: unknown) {
+    const connection = this.sharedPreviews.get(leaseId)?.tab.lease?.shared?.connection;
+    if (connection?.id === connectionId) void connection.relay.command(message);
+  }
+
+  detachPreviewBrowser(leaseId: string, connectionId: string) {
+    const shared = this.sharedPreviews.get(leaseId)?.tab.lease?.shared;
+    if (shared?.connection?.id !== connectionId) return;
+    shared.connection.relay.close();
+    delete shared.connection;
+  }
+
+  endPreviewBrowser(leaseId: string) {
+    const tab = this.sharedPreviews.get(leaseId)?.tab;
+    const lease = tab?.lease;
+    const shared = lease?.shared;
+    if (!tab || !lease || !shared) return;
+    this.sharedPreviews.delete(leaseId);
+    shared.input = false;
+    shared.viewerId = null;
+    shared.state = {
+      ...shared.state,
+      phase: 'closed',
+      epoch: shared.state.epoch + 1,
+      snapshotRef: null,
+    };
+    shared.connection?.relay.close();
+    delete shared.connection;
+    shared.shield.setVisible(false);
+    this.ports.surface()?.removeChildView(shared.shield);
+    this.endLease(tab, lease);
+  }
+
+  private retireShared(lease: Lease) {
+    if (!this.sharedPreviews.has(lease.leaseId)) return;
+    this.endPreviewBrowser(lease.leaseId);
+    void this.ports
+      .previewControl?.('revoke', lease.sessionId, lease.leaseId, {
+        viewerId: `viewer_${this.ports.id()}`,
+      })
+      .catch(() => {});
+  }
+
+  private canInteract(tab: Tab) {
+    return !tab.lease?.shared || tab.lease.shared.input;
+  }
+
   /** "다시 열기": the last address in a new page; history starts again, storage stays. */
   async reopen(tabId: string): Promise<void> {
     const tab = this.tabs.get(tabId);
     if (tab?.page !== 'closed-itself') throw new Error('Nothing to reopen');
     const lease = tab.lease;
+    if (lease?.shared) {
+      if (this.canInteract(tab)) this.reloadTab(tab);
+      return;
+    }
     if (lease) {
       // The same lease again; an ended lease shows "미리보기가 끝났습니다".
       try {
@@ -369,7 +609,7 @@ export class BrowserTabs {
 
   focus(tabId: string) {
     const tab = this.tabs.get(tabId);
-    if (!tab || !this.visible(tab)) return;
+    if (!tab || !this.visible(tab) || !this.canInteract(tab)) return;
     // While annotating, the page area's keyboard is the overlay's.
     if (!tab.annotation.focus()) tab.contents?.focus();
   }
@@ -428,21 +668,25 @@ export class BrowserTabs {
   }
 
   stop(tabId: string) {
-    this.tabs.get(tabId)?.contents?.stop();
+    const tab = this.tabs.get(tabId);
+    if (tab && this.canInteract(tab)) tab.contents?.stop();
   }
 
   back(tabId: string) {
-    const history = this.tabs.get(tabId)?.contents?.navigationHistory;
+    const tab = this.tabs.get(tabId);
+    const history = tab && this.canInteract(tab) ? tab.contents?.navigationHistory : null;
     if (history?.canGoBack()) history.goBack();
   }
 
   forward(tabId: string) {
-    const history = this.tabs.get(tabId)?.contents?.navigationHistory;
+    const tab = this.tabs.get(tabId);
+    const history = tab && this.canInteract(tab) ? tab.contents?.navigationHistory : null;
     if (history?.canGoForward()) history.goForward();
   }
 
   zoom(tabId: string, zoom: 'in' | 'out' | 'reset') {
-    const contents = this.tabs.get(tabId)?.contents;
+    const tab = this.tabs.get(tabId);
+    const contents = tab && this.canInteract(tab) ? tab.contents : null;
     if (contents) contents.setZoomLevel(zoomLevel(contents.getZoomLevel(), zoom));
   }
 
@@ -459,6 +703,10 @@ export class BrowserTabs {
     this.rects.delete(tabId);
     const tab = this.tabs.get(tabId);
     if (!tab) return;
+    if (tab.lease?.shared && tab.contents) {
+      this.detachShared(tab);
+      return;
+    }
     this.dispose(tab);
     for (const download of this.transfers.values()) {
       if (download.shownOn !== tab.id) continue;
@@ -472,8 +720,13 @@ export class BrowserTabs {
 
   /** The conversation was left: the page unloads; downloads and the tab's storage stay. */
   unload(tabId: string) {
+    this.closes.set(tabId, (this.closes.get(tabId) ?? 0) + 1);
     const tab = this.tabs.get(tabId);
     if (!tab) return;
+    if (tab.lease?.shared && tab.contents) {
+      this.detachShared(tab);
+      return;
+    }
     this.dispose(tab);
     tab.lease?.stopWatch?.();
     if (tab.lease) tab.lease.stopWatch = null;
@@ -513,6 +766,7 @@ export class BrowserTabs {
   /** The workspace changes or Corral quits: every tab goes; downloads carry on without a line. */
   closeAll() {
     this.generation++;
+    for (const leaseId of this.sharedPreviews.keys()) this.endPreviewBrowser(leaseId);
     for (const tab of [...this.tabs.values()]) {
       this.dispose(tab);
       if (tab.lease) this.endStorage(tab.lease);
@@ -631,7 +885,7 @@ export class BrowserTabs {
   /** The mode on or off over the tab's page; on: false when the tab shows no live page. */
   annotate(tabId: string, on: boolean): boolean {
     const tab = this.tabs.get(tabId);
-    if (!tab) return false;
+    if (!tab || (on && !this.canInteract(tab))) return false;
     if (on) return tab.annotation.turnOn();
     tab.annotation.turnOff();
     return false;
@@ -673,7 +927,13 @@ export class BrowserTabs {
     const tab = this.tabs.get(tabId);
     const surface = tab?.capture;
     const lease = tab?.lease;
-    if (tab?.kind !== 'preview' || !surface || !lease || tab.contents !== surface.contents)
+    if (
+      tab?.kind !== 'preview' ||
+      !surface ||
+      !lease ||
+      tab.contents !== surface.contents ||
+      !this.canInteract(tab)
+    )
       throw new Error('Open this preview first');
     this.cancelCapture(tab);
     return capturePreviewSelection({
@@ -910,15 +1170,41 @@ export class BrowserTabs {
   }
 
   private visible(tab: Tab) {
-    return !!tab.view && !!this.rects.get(tab.id) && !tab.frozen && tab.page === 'live';
+    return (
+      this.tabs.get(tab.id) === tab &&
+      !!tab.view &&
+      !!this.rects.get(tab.id) &&
+      !tab.frozen &&
+      tab.page === 'live'
+    );
   }
 
   private apply(tab: Tab) {
     const view = tab.view;
     if (!view) return;
     const rect = this.rects.get(tab.id);
-    if (rect) view.setBounds(rect);
-    view.setVisible(this.visible(tab));
+    const visible = this.visible(tab);
+    const shared = tab.lease?.shared;
+    if (shared) {
+      if (shared.presented !== visible) {
+        const surface = this.ports.surface();
+        surface?.addChildView(view);
+        surface?.addChildView(shared.shield);
+        shared.presented = visible;
+      }
+      if (visible && rect) {
+        view.setBounds(rect);
+        shared.shield.setBounds(rect);
+      } else {
+        const { width, height } = view.getBounds();
+        view.setBounds({ x: -width, y: -height, width, height });
+      }
+      shared.shield.setVisible(visible && !shared.input);
+      view.setVisible(true);
+    } else {
+      if (rect) view.setBounds(rect);
+      view.setVisible(visible);
+    }
     tab.annotation.layout();
   }
 
@@ -934,6 +1220,7 @@ export class BrowserTabs {
     return {
       tabId: tab.id,
       kind: tab.kind,
+      ...(tab.lease?.shared ? { control: tab.lease.shared.state } : {}),
       page: tab.page,
       url,
       title: tab.title,
@@ -1032,7 +1319,9 @@ export class BrowserTabs {
       this.emit(tab);
     });
     contents.on('focus', () => {
-      if (live()) tab.focused = true;
+      if (!live()) return;
+      if (this.canInteract(tab)) tab.focused = true;
+      else this.ports.focusHost();
     });
     contents.on('blur', () => {
       if (live()) tab.focused = false;
@@ -1048,6 +1337,7 @@ export class BrowserTabs {
       this.emit(tab);
     });
     contents.once('destroyed', () => {
+      if (tab.lease?.shared) this.retireShared(tab.lease);
       if (live()) this.closedItself(tab);
     });
     contents.on('before-input-event', (event, input) => this.onKey(tab, event, input));
@@ -1145,26 +1435,33 @@ export class BrowserTabs {
 
   private reloadTab(tab: Tab) {
     const contents = tab.contents;
-    if (!contents) return;
+    if (!contents || !this.canInteract(tab)) return;
     const lease = tab.lease;
     if (!lease) {
       contents.reload();
       return;
     }
+    const epoch = lease.shared?.state.epoch;
     // A preview reloads only while its lease still holds.
     void this.ports
       .resolveLease(lease.sessionId, lease.leaseId)
       .then((next) => {
         if (JSON.stringify(validatePreviewTarget(next)) !== JSON.stringify(lease.target))
-          this.endLease(tab, lease);
-        else if (tab.contents === contents && !contents.isDestroyed()) contents.reload();
+          this.leaseUnavailable(tab, lease);
+        else if (
+          this.canInteract(tab) &&
+          lease.shared?.state.epoch === epoch &&
+          tab.contents === contents &&
+          !contents.isDestroyed()
+        )
+          contents.reload();
       })
-      .catch(() => this.endLease(tab, lease));
+      .catch(() => this.leaseUnavailable(tab, lease));
   }
 
   /** The page's right-click menu; an item picked once its page is gone does nothing. */
   private onContextMenu(tab: Tab, contents: WebContents, params: ContextMenuParams) {
-    if (tab.capture?.cancel) return; // choosing an element: the right-click is the choice
+    if (tab.capture?.cancel || !this.canInteract(tab)) return; // choosing an element: the right-click is the choice
     const groups = pageMenu(params, tab.kind === 'preview');
     if (!groups.length) return;
     const { linkURL, x, y } = params;
@@ -1251,18 +1548,28 @@ export class BrowserTabs {
         .resolveLease(lease.sessionId, lease.leaseId)
         .then((next) => {
           if (JSON.stringify(validatePreviewTarget(next)) !== JSON.stringify(lease.target))
-            this.endLease(tab, lease);
+            this.leaseUnavailable(tab, lease);
         })
-        .catch(() => this.endLease(tab, lease))
+        .catch(() => this.leaseUnavailable(tab, lease))
         .finally(() => {
           checking = false;
         });
     });
   }
 
+  private leaseUnavailable(tab: Tab, lease: Lease) {
+    if (lease.shared) this.retireShared(lease);
+    else this.endLease(tab, lease);
+  }
+
   /** "미리보기가 끝났습니다": the page unloads and its storage is cleared; the tab stays. */
   private endLease(tab: Tab, lease: Lease) {
-    if (this.tabs.get(tab.id) !== tab || tab.lease !== lease || tab.page === 'ended') return;
+    if (
+      (!lease.shared && this.tabs.get(tab.id) !== tab) ||
+      tab.lease !== lease ||
+      tab.page === 'ended'
+    )
+      return;
     this.dispose(tab);
     this.endStorage(lease);
     tab.page = 'ended';

@@ -354,12 +354,14 @@ export function setup(options: { files?: BrowserFiles; mac?: boolean } = {}) {
       views.push(view);
       return view as unknown as WebContentsView;
     },
+    createInputShield: undefined,
     send: (event: BrowserEvent) => void events.push(structuredClone(event)),
     focusHost: vi.fn(),
     hostZoom: () => 1.25,
     openExternal: vi.fn(),
     showItemInFolder: vi.fn(),
     resolveLease: vi.fn(async () => structuredClone(lease)),
+    previewControl: undefined,
     files: options.files ?? memoryFiles().io,
     removePartition: vi.fn(),
     hostKey: () => '/home/person/.config/Corral/workspaces/default',

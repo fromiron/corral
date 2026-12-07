@@ -6,9 +6,12 @@ import { extname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { StartPreviewInput, WorkspacePreview } from '@corral/client';
+import type { PreviewControlObservation } from '@corral/contracts';
 import { type DefaultTreeAdapterTypes, parse, serialize } from 'parse5';
 import { safeRelative } from '../files/service.ts';
+import type { DesktopPreviewBrowser } from './desktop-channel.ts';
 import { ownedConnection, proxyHttp, proxyWebSocket } from './proxy.ts';
+import { SessionControl } from './session-control.ts';
 
 type SessionConnectionAttestation = (
   sessionId: string,
@@ -23,6 +26,7 @@ export interface DesktopPreviewTarget {
   webSocketOrigins: string[];
   headers: Record<string, string>;
   pathPrefix?: string;
+  shared?: true;
 }
 
 const MIME: Record<string, string> = {
@@ -64,6 +68,7 @@ export class PreviewService {
       prefix?: string;
       sockets: Set<Duplex>;
       service?: { operationId: string; port: number };
+      control?: SessionControl;
     }
   >();
   private readonly resolveRoot: (sessionId: string, runId?: string) => Promise<string>;
@@ -80,6 +85,11 @@ export class PreviewService {
   private readonly pendingStarts = new Map<string, number>();
   private closed = false;
   private readonly stopListeners = new Set<(leaseId: string) => Promise<void>>();
+  readonly desktopBrowser: DesktopPreviewBrowser | undefined;
+  private readonly observeControl:
+    | ((runId: string, observation: PreviewControlObservation) => void)
+    | undefined;
+  private readonly now: (() => string) | undefined;
 
   onStop(listener: (leaseId: string) => Promise<void>) {
     this.stopListeners.add(listener);
@@ -91,11 +101,17 @@ export class PreviewService {
     attestConnection?: SessionConnectionAttestation;
     operationRun?: (sessionId: string, operationId: string) => Promise<string | undefined>;
     readSnapshot?: (sessionId: string, runId: string, path: string) => Promise<Buffer | null>;
+    desktopBrowser?: DesktopPreviewBrowser;
+    observeControl?: (runId: string, observation: PreviewControlObservation) => void;
+    now?: () => string;
   }) {
     this.resolveRoot = options.resolveRoot;
     this.attest = options.attestConnection;
     this.operationRun = options.operationRun;
     this.readSnapshot = options.readSnapshot;
+    this.desktopBrowser = options.desktopBrowser;
+    this.observeControl = options.observeControl;
+    this.now = options.now;
   }
 
   list(sessionId: string): WorkspacePreview[] {
@@ -421,6 +437,15 @@ export class PreviewService {
     }
     view.origin = `http://${HOST}:${address.port}`;
     view.url = new URL(path, view.origin).href;
+    const desktop = this.desktopBrowser;
+    const control =
+      desktop && runId
+        ? new SessionControl(view.leaseId, {
+            update: (state, viewerId) => desktop.update(state, viewerId),
+            observe: (observation) => this.observeControl?.(runId, observation),
+            ...(this.now ? { now: this.now } : {}),
+          })
+        : undefined;
     this.leases.set(view.leaseId, {
       view,
       root,
@@ -429,6 +454,7 @@ export class PreviewService {
       pending: true,
       sockets,
       service: { operationId: input.operationId, port: input.port },
+      ...(control ? { control } : {}),
     });
     if (this.closed) {
       await this.stop(sessionId, view.leaseId);
@@ -447,6 +473,15 @@ export class PreviewService {
       throw error;
     }
     return { ...view };
+  }
+
+  sharedControl(sessionId: string, leaseId: string, runId?: string): SessionControl | null {
+    const lease = this.leases.get(leaseId);
+    return lease?.view.sessionId === sessionId &&
+      !lease.pending &&
+      (!runId || lease.view.runId === runId)
+      ? (lease.control ?? null)
+      : null;
   }
 
   /** Private sidecar/worker channel only. Never return these headers from the public routes. */
@@ -486,6 +521,7 @@ export class PreviewService {
         origin: lease.view.origin,
         webSocketOrigins: lease.service ? [lease.view.origin.replace('http:', 'ws:')] : [],
         headers: { 'x-corral-preview': lease.secret },
+        ...(lease.control ? { shared: true as const } : {}),
       };
     } catch {
       return null;
@@ -497,13 +533,15 @@ export class PreviewService {
     if (!lease || lease.view.sessionId !== sessionId) throw new Error('preview lease not found');
     if (lease.view.state === 'stopped') return;
     lease.view.state = 'stopped';
-    const cleanup = await Promise.allSettled(
-      [...this.stopListeners].map((listener) => listener(leaseId)),
-    );
+    lease.control?.close();
+    const cleanup = Promise.allSettled([
+      ...[...this.stopListeners].map((listener) => listener(leaseId)),
+      ...(lease.control && this.desktopBrowser ? [this.desktopBrowser.close(leaseId)] : []),
+    ]);
     for (const socket of lease.sockets) socket.destroy();
     lease.server.closeAllConnections();
     await new Promise<void>((done) => lease.server.close(() => done()));
-    const failed = cleanup.find((result) => result.status === 'rejected');
+    const failed = (await cleanup).find((result) => result.status === 'rejected');
     if (failed?.status === 'rejected') throw failed.reason;
   }
 

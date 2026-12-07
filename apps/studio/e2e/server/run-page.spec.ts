@@ -125,6 +125,52 @@ async function showGraph(page: import('@playwright/test').Page) {
   await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
 }
 
+test.describe('observed preview control', () => {
+  test.use({ replyDelayMs: 10_000, reducedMotion: 'reduce' });
+
+  test('shows human control and the handoff snapshot in a static timeline interval', async ({
+    page,
+    corral,
+  }) => {
+    const { runId } = await startRun(page, corral);
+    const coordinator = corral.server.coordinator;
+    const leaseId = 'preview_fixture';
+    expect(
+      coordinator.observePreviewControl(runId, {
+        type: 'preview.control_taken',
+        payload: { leaseId, epoch: 1, at: new Date().toISOString() },
+      }),
+    ).toBe(true);
+    await corral.open(`/runs/${runId}`);
+    await maximizePanel(page);
+    await page
+      .getByRole('tablist', { name: 'Run views', exact: true })
+      .getByRole('tab', { name: 'Timeline', exact: true })
+      .click();
+    const interval = page
+      .getByRole('list', { name: 'Human preview control', exact: true })
+      .getByRole('listitem', { name: /Human preview control/ });
+    await expect(interval).toHaveAccessibleName(/Control is active/);
+    expect(
+      coordinator.observePreviewControl(runId, {
+        type: 'preview.control_released',
+        payload: {
+          leaseId,
+          epoch: 2,
+          at: new Date().toISOString(),
+          reason: 'returned',
+          snapshotRef: 'snapshot_fixture',
+        },
+      }),
+    ).toBe(true);
+    await expect(interval).toBeVisible();
+    await expect(interval).toHaveAccessibleName(/Snapshot ready/);
+    await expect(interval).toHaveCSS('animation-name', 'none');
+    expect(await interval.evaluate((element) => element.getAnimations().length)).toBe(0);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
 test('a run completed behind conversation fits its graph when opened and then preserves the chosen zoom', async ({
   page,
   corral,

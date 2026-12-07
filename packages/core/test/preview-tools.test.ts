@@ -74,6 +74,43 @@ it.each(['auto', 'accept_checks'] as const)(
     });
     if (!result.runId) throw new Error(result.receipt.error?.message);
     await started.wait();
+    if (permissionMode === 'auto') {
+      const original = coordinator.getSnapshot(result.runId).projection;
+      const leaseId = 'preview_one';
+      const at = '2026-12-07T00:00:00.000Z';
+      expect(
+        coordinator.observePreviewControl(result.runId, {
+          type: 'preview.control_taken',
+          payload: { leaseId, epoch: 1, at },
+        }),
+      ).toBe(true);
+      expect(
+        coordinator.observePreviewControl(result.runId, {
+          type: 'preview.control_released',
+          payload: { leaseId, epoch: 2, at, reason: 'returned', snapshotRef: 'snapshot_shared' },
+        }),
+      ).toBe(true);
+      expect(
+        coordinator.observePreviewControl(result.runId, {
+          type: 'preview.control_released',
+          payload: { leaseId, epoch: 2, at, reason: 'returned', snapshotRef: 'snapshot_shared' },
+        }),
+      ).toBe(false);
+      const updated = coordinator.getSnapshot(result.runId).projection;
+      expect(updated.status).toBe(original.status);
+      expect(updated.controlRevision).toBe(original.controlRevision);
+      expect(updated.previewControlIntervals).toEqual([
+        {
+          leaseId,
+          takenEpoch: 1,
+          startedAt: at,
+          releasedEpoch: 2,
+          endedAt: at,
+          reason: 'returned',
+          snapshotRef: 'snapshot_shared',
+        },
+      ]);
+    }
     await host.reportHarness!({
       ok: true,
       snapshotHash: harness.snapshotHash,
