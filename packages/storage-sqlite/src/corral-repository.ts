@@ -61,6 +61,12 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     this.newCorralId = options.newCorralId;
     this.newProjectId =
       options.newProjectId ?? (() => `project_${globalThis.crypto.randomUUID().slice(0, 8)}`);
+    const hasImportedSessions = !!db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imported_cli_sessions'")
+      .get();
+    const importOrigin = hasImportedSessions
+      ? '(SELECT origin_json FROM imported_cli_sessions WHERE session_id = work_sessions.id)'
+      : 'NULL';
     this.sql = {
       list: db.prepare(
         `SELECT c.id, c.name, c.definition_revision, c.updated_at,
@@ -112,7 +118,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
            auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
-           (SELECT origin_json FROM imported_cli_sessions WHERE session_id = work_sessions.id) AS import_json
+           ${importOrigin} AS import_json
            FROM work_sessions WHERE project_id = ?`,
       ),
       sessionTitles: db.prepare(
@@ -123,7 +129,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
            auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
-           (SELECT origin_json FROM imported_cli_sessions WHERE session_id = work_sessions.id) AS import_json
+           ${importOrigin} AS import_json
            FROM work_sessions WHERE id = ?`,
       ),
       upsertSession: db.prepare(
@@ -141,15 +147,21 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
            revision = excluded.revision, updated_at = excluded.updated_at,
            archived_at = excluded.archived_at, entries_json = excluded.entries_json`,
       ),
-      importedSession: db.prepare(
-        'SELECT session_id FROM imported_cli_sessions WHERE source = ? AND native_session_id = ?',
-      ),
-      importedHistory: db.prepare(
-        'SELECT origin_json, messages_json FROM imported_cli_sessions WHERE session_id = ?',
-      ),
-      insertImportedHistory: db.prepare(
-        'INSERT INTO imported_cli_sessions (source, native_session_id, session_id, origin_json, messages_json) VALUES (?, ?, ?, ?, ?)',
-      ),
+      importedSession: hasImportedSessions
+        ? db.prepare(
+            'SELECT session_id FROM imported_cli_sessions WHERE source = ? AND native_session_id = ?',
+          )
+        : null,
+      importedHistory: hasImportedSessions
+        ? db.prepare(
+            'SELECT origin_json, messages_json FROM imported_cli_sessions WHERE session_id = ?',
+          )
+        : null,
+      insertImportedHistory: hasImportedSessions
+        ? db.prepare(
+            'INSERT INTO imported_cli_sessions (source, native_session_id, session_id, origin_json, messages_json) VALUES (?, ?, ?, ?, ?)',
+          )
+        : null,
     };
   }
 
@@ -279,14 +291,14 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
   }
 
   importedSession(source: CliSessionSource, nativeSessionId: string) {
-    const row = this.sql.importedSession.get(source, nativeSessionId) as
+    const row = this.sql.importedSession?.get(source, nativeSessionId) as
       | { session_id: string }
       | undefined;
     return row ? this.session(row.session_id) : null;
   }
 
   importedHistory(sessionId: string): ImportedCliHistory | null {
-    const row = this.sql.importedHistory.get(sessionId) as
+    const row = this.sql.importedHistory?.get(sessionId) as
       | {
           origin_json: string;
           messages_json: string;
@@ -307,6 +319,9 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     history: ImportedCliHistory;
   }): SessionResult {
     return this.db.transaction((): SessionResult => {
+      const insertImportedHistory = this.sql.insertImportedHistory;
+      if (!insertImportedHistory)
+        throw new Error('imported CLI sessions require a migrated database');
       const { projectId, title, nativeSessionId } = input;
       const history = ImportedCliHistory.parse(input.history);
       const existing = this.importedSession(history.origin.source, nativeSessionId);
@@ -327,7 +342,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
         ),
       );
       if (!result.ok) return result;
-      this.sql.insertImportedHistory.run(
+      insertImportedHistory.run(
         history.origin.source,
         nativeSessionId,
         result.session.sessionId,
