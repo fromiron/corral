@@ -331,11 +331,11 @@ merge/rebase는 깨끗한 Worktree의 local branch에서 사람이 선택한 다
 
 Corral이 리베이스를 완료하면 사본에 `lastCorralRebase`를 저장한다. 작업 ID, 사본 세대, 브랜치, 시작 HEAD, 완료 HEAD, onto 커밋, 실제 push 목적지, 시작 직전 확인한 원격 추적 OID, 완료 시각을 기록한다. 충돌 뒤 마지막 continue도 시작 때의 정보를 이어받는다. 원격 추적 OID는 시작 HEAD와 같거나 그 조상일 때만 인정한다.
 
-Git 상태의 `rewrittenPush`는 바꿀 원격 커밋이 없거나 얕은 사본에서 전체 이력을 확인할 수 없으면 null이며, 대상이 있으면 허용 여부와 원격 추적 OID, 제출할 HEAD, 제출할 HEAD에서 도달할 수 없는 원격 커밋 수를 준다. 허용될 때 브랜치·원격에 `다시 쓴 이력 올리기`를 보인다. 확인 대화상자 제목은 `원격 브랜치의 이력을 바꾸시겠습니까?`이고, `origin/<branch> <expected> → <HEAD>`와 `원격의 커밋 N개가 리베이스한 커밋으로 바뀝니다.`를 보인다. 초기 포커스는 `그대로 두기`에 둔다. `이력 바꿔 올리기`는 기존 push 명령에 확인한 두 OID를 lease로 보낸다.
+Git 상태의 `rewrittenPush`는 바꿀 원격 커밋이 없거나 얕은 사본에서 전체 이력을 확인할 수 없으면 null이며, 대상이 있으면 허용 여부와 원격 추적 OID, 제출할 HEAD, 제출할 HEAD에서 도달할 수 없는 원격 커밋 수를 준다. 상태를 표시하기 위한 원격 조회는 Worktree 잠금을 잡지 않는다. push 접수 시에는 잠금 안에서 다시 검증한다. 허용될 때 브랜치·원격에 `다시 쓴 이력 올리기`를 보인다. 확인 대화상자 제목은 `원격 브랜치의 이력을 바꾸시겠습니까?`이고, `origin/<branch> <expected> → <HEAD>`와 `원격의 커밋 N개가 리베이스한 커밋으로 바뀝니다.`를 보인다. 초기 포커스는 `그대로 두기`에 둔다. `이력 바꿔 올리기`는 기존 push 명령에 확인한 두 OID를 lease로 보낸다.
 
 서버는 신뢰한 일반 사본에서만 허용한다. 검토 세션, 원격의 실제 기본 브랜치, 진행 중인 sequencer, 종료 불확실 writer는 거절한다. 기록의 세대·브랜치·목적지, 실제 HEAD와 제출 OID, 실제 origin 추적 ref와 기대 OID가 일치해야 한다. 완료 HEAD는 제출 HEAD의 조상이고 시작 HEAD는 조상이 아니어야 한다. 기대 원격 OID가 시작 HEAD에 포함되지 않으면 `CAPABILITY_DENIED`와 `remote_ahead_unincorporated`로 거절하고 “원격에 이 워크트리에 없는 커밋이 있습니다. 먼저 가져오세요.”를 보인다.
 
-지원하는 단일 origin push URL에서만 기존 hook 동의를 적용해 `git push --force-with-lease=refs/heads/<branch>:<expectedRemoteOid> origin <submittedHead>:refs/heads/<branch>`를 실행한다. 태그, mirror, 다중 목적지와 암묵적 태그 푸시는 거절한다. 확인 뒤 원격이 바뀌면 Git의 lease가 쓰기를 거절한다. 응답을 잃으면 원래 목적지의 브랜치를 읽는다. 원격이 제출 OID면 성공, 기대 OID면 미적용, 그 밖의 값이거나 귀속을 확인할 수 없으면 불확실로 기록한다. 자동 재전송하지 않는다.
+지원하는 단일 origin push URL에서만 기존 hook 동의를 적용해 `--force-with-lease=refs/heads/<branch>:<expectedRemoteOid>`와 명시적 refspec `<submittedHead>:refs/heads/<branch>`로 해당 브랜치를 갱신한다. 기본 브랜치 확인, push 실행, 응답 유실 후 조회는 모두 검증한 전송 URL에 고정한다. 그 사이 origin이나 URL 치환 설정이 바뀌어도 대상은 같다. 태그, mirror, 다중 목적지와 암묵적 태그 푸시는 거절한다. 확인 뒤 원격 브랜치의 OID가 바뀌면 Git의 lease가 쓰기를 거절한다. 응답을 잃은 push를 복구할 때는 프로세스 그룹의 종료를 확인할 때까지 영수증과 writer 소유권을 불확실 상태로 유지한다. 종료가 확인되면 원래 목적지의 브랜치를 읽는다. 원격이 제출 OID면 성공, 기대 OID면 미적용, 그 밖의 값이거나 귀속을 확인할 수 없으면 불확실로 기록한다. 자동 재전송하지 않는다.
 
 
 ## 개발 task와 Problems

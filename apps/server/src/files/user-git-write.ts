@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import {
@@ -189,7 +190,30 @@ export function lockFailure(error: unknown): GitWriteError | null {
     : null;
 }
 
+function pinnedTransport(url: string) {
+  const remote = `corral-${randomUUID()}`;
+  return {
+    remote,
+    config: [`remote.${remote}.url=${remote}`, `remote.${remote}.pushurl=${remote}`],
+    env: {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.${url}.insteadOf`,
+      GIT_CONFIG_VALUE_0: remote,
+    },
+  };
+}
+
+export function readPinnedRemote(root: string, url: string, options: string[], ref: string) {
+  const { remote, config, env } = pinnedTransport(url);
+  return gitRemoteRead(
+    root,
+    [...config.flatMap((entry) => ['-c', entry]), 'ls-remote', ...options, '--', remote, ref],
+    env,
+  );
+}
+
 export interface GitWritePlan {
+  env?: Record<string, string>;
   args: string[];
   config: string[];
   input: Buffer;
@@ -202,6 +226,7 @@ export function planGitWrite(
   command: GitWriteCommand,
   identity: Record<string, string>,
   head: string | null,
+  destinationUrl?: string,
 ): GitWritePlan {
   const paths = Buffer.from(
     command.kind === 'stage' || command.kind === 'unstage' ? `${command.paths.join('\0')}\0` : '',
@@ -221,21 +246,25 @@ export function planGitWrite(
   if (command.kind === 'pull')
     return plain(['pull', '--ff-only', '--no-rebase', command.remote, command.branch]);
   if (command.kind === 'push' && command.lease) {
+    if (!destinationUrl)
+      throw new GitWriteError(
+        'CAPABILITY_DENIED',
+        'The validated push destination is unavailable.',
+      );
+    const transport = pinnedTransport(destinationUrl);
     const ref = `refs/heads/${command.branch}`;
     const plan = plain(
       [
         'push',
         `--force-with-lease=${ref}:${command.lease.expectedRemoteOid}`,
-        'origin',
+        '--',
+        transport.remote,
         `${command.lease.submittedHead}:${ref}`,
       ],
       command.runHooks,
     );
-    plan.config.push(
-      'push.followTags=false',
-      'remote.origin.mirror=false',
-      'push.recurseSubmodules=no',
-    );
+    plan.env = transport.env;
+    plan.config.push(...transport.config, 'push.followTags=false', 'push.recurseSubmodules=no');
     return plan;
   }
   if (command.kind === 'push')
@@ -310,13 +339,19 @@ export function startGitWrite(
   command: GitWriteCommand,
   plan: GitWritePlan,
   timers: Scheduler,
+  processOptions?: GitPlanProcessOptions,
 ): GitWriteRun {
   return run(
     root,
     plan.args,
     {
       config: plan.config,
-      env: environment(plan.signing, REMOTE_KINDS.has(command.kind)),
+      env: {
+        ...environment(plan.signing, REMOTE_KINDS.has(command.kind)),
+        ...plan.env,
+        ...(processOptions ? { CORRAL_PROCESS_OWNER: processOptions.owner } : {}),
+      },
+      onSpawn: processOptions?.onSpawn,
       input: plan.input,
       timeout: TIMEOUT[command.kind],
     },
@@ -377,9 +412,11 @@ export async function indexLocked(root: string) {
 
 /** A commit's first parent and whether it carries a signature, read back after the effect. */
 /** The remote branch as the remote reports it now (null when it does not exist). */
-export async function remoteBranch(root: string, remote: string, branch: string) {
+export async function remoteBranch(root: string, remote: string, branch: string, pinned = false) {
   const ref = `refs/heads/${branch}`;
-  const { stdout } = await gitRemoteRead(root, ['ls-remote', '--heads', remote, ref]);
+  const { stdout } = pinned
+    ? await readPinnedRemote(root, remote, ['--heads'], ref)
+    : await gitRemoteRead(root, ['ls-remote', '--heads', remote, ref]);
   for (const line of stdout.toString('utf8').split('\n')) {
     const [oid, name] = line.split('\t');
     if (name === ref && oid) return oid;
@@ -388,9 +425,12 @@ export async function remoteBranch(root: string, remote: string, branch: string)
 }
 
 /** A remote read with the same environment as fetch/pull/push. */
-export function gitRemoteRead(root: string, args: string[]) {
+export function gitRemoteRead(root: string, args: string[], env?: Record<string, string>) {
   return git(root, args, {
-    env: { GIT_CONFIG_NOSYSTEM: '0', ...environment(false, true) } as Record<string, string>,
+    env: { GIT_CONFIG_NOSYSTEM: '0', ...environment(false, true), ...env } as Record<
+      string,
+      string
+    >,
   });
 }
 

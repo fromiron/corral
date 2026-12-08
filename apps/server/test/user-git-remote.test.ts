@@ -1,13 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GitWriteCommand, WorkspaceTarget } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
+import { FakeClock, Gate } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
+import * as gitWrite from '../src/files/user-git-write.ts';
 import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
+import * as pty from '../src/processes/pty-session.ts';
 
 // Real Git subprocesses share CI workers; this is a runaway limit, not a latency assertion.
 vi.setConfig({ testTimeout: 30_000 });
@@ -108,6 +110,7 @@ async function setup() {
     get service() {
       return service;
     },
+    openService: make,
     restart: async () => {
       await service.dispose();
       service = make();
@@ -488,3 +491,121 @@ it.each(['submitted', 'expected', 'unrelated'] as const)(
     expect(s.remoteHead()).toBe(beforeRead);
   },
 );
+
+it('keeps the validated lease destination through launch and restart despite new origin and URL rewrites', async () => {
+  const s = await rebaseFixture();
+  const replacement = join(s.root, 'replacement.git');
+  s.git(s.root, 'clone', '-q', '--bare', s.remote, replacement);
+  const command: GitWriteCommand = {
+    kind: 'push',
+    operationId: 'pinned',
+    target: s.target,
+    expect: await s.expectOf(),
+    remote: 'origin',
+    branch: 'topic',
+    runHooks: false,
+    lease: { expectedRemoteOid: s.before, submittedHead: s.head() },
+  };
+  const update = WorkbenchOperations.prototype.updateRunning;
+  vi.spyOn(WorkbenchOperations.prototype, 'updateRunning').mockImplementationOnce(function (
+    this: WorkbenchOperations,
+    id,
+    result,
+  ) {
+    s.git(s.copy, 'remote', 'set-url', 'origin', replacement);
+    s.git(s.copy, 'config', `url.${replacement}.insteadOf`, s.remote);
+    s.git(s.copy, 'config', `url.${replacement}.pushInsteadOf`, s.remote);
+    return update.call(this, id, result);
+  });
+  vi.spyOn(WorkbenchOperations.prototype, 'finish').mockImplementation(() => {
+    throw new Error('disk full');
+  });
+  await expect(s.service.changeGit('s1', command)).rejects.toMatchObject({
+    code: 'STORAGE_UNAVAILABLE',
+  });
+  vi.restoreAllMocks();
+  expect(s.git(replacement, 'rev-parse', 'refs/heads/topic')).toBe(s.before);
+  expect(s.remoteHead()).toBe(s.head());
+  await s.restart();
+  expect(await s.service.resolveGitOperation('s1', 'pinned')).toMatchObject({ state: 'succeeded' });
+});
+
+it.runIf(process.platform === 'linux')(
+  'retains the restarted push writer at the expected OID until process cleanup is confirmed',
+  async () => {
+    const s = await rebaseFixture();
+    const hook = s.git(
+      s.copy,
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'hooks/pre-push',
+    );
+    writeFileSync(
+      hook,
+      '#!/bin/sh\ntouch "$0.ready"\nwhile [ ! -e "$0.release" ]; do sleep 0.05; done\n',
+    );
+    chmodSync(hook, 0o755);
+    const operationId = 'slow_push';
+    const pushing = s.service.changeGit('s1', {
+      kind: 'push',
+      operationId,
+      target: s.target,
+      expect: await s.expectOf(),
+      remote: 'origin',
+      branch: 'topic',
+      runHooks: true,
+      lease: { expectedRemoteOid: s.before, submittedHead: s.head() },
+    });
+    let recovered: WorkspaceService | undefined;
+    const ownerState = () =>
+      s.db.prepare('SELECT state FROM workspace_access WHERE owner_id=?').pluck().get(operationId);
+    try {
+      await vi.waitFor(() => expect(existsSync(hook + '.ready')).toBe(true), { timeout: 10000 });
+      recovered = s.openService();
+      expect(s.remoteHead()).toBe(s.before);
+      const cleanup = vi.spyOn(pty, 'cleanupPtySession').mockResolvedValue(false);
+      const receipt = await recovered.resolveGitOperation('s1', operationId);
+      expect(receipt.state).toBe('uncertain');
+      expect(receipt.result).not.toHaveProperty('destinationUrl');
+      expect(ownerState()).toBe('uncertain');
+      expect(cleanup).toHaveBeenCalledWith(
+        expect.objectContaining({ owner: operationId }),
+        expect.anything(),
+      );
+      cleanup.mockRestore();
+      writeFileSync(hook + '.release', '');
+      await pushing;
+      expect((await recovered.resolveGitOperation('s1', operationId)).state).toBe('succeeded');
+      expect(s.remoteHead()).toBe(s.head());
+      expect(ownerState()).toBe('released');
+    } finally {
+      writeFileSync(hook + '.release', '');
+      await pushing;
+      await recovered?.dispose();
+    }
+  },
+);
+
+it('allows another worktree read while status awaits the remote default branch', async () => {
+  const s = await rebaseFixture();
+  const entered = new Gate(),
+    release = new Gate();
+  const read = gitWrite.readPinnedRemote;
+  vi.spyOn(gitWrite, 'readPinnedRemote').mockImplementationOnce(async (...args) => {
+    entered.open();
+    await release.wait();
+    return read(...args);
+  });
+  const status = s.status();
+  await entered.wait();
+  const completed = Promise.all([s.service.gitSequence('s1'), s.status()]);
+  try {
+    const [sequence, secondStatus] = await completed;
+    expect(sequence.head).toBe(s.head());
+    expect(secondStatus.rewrittenPush?.eligible).toBe(true);
+  } finally {
+    release.open();
+    await status;
+  }
+});
