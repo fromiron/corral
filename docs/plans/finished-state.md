@@ -66,7 +66,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 | M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 진행 중 |
 | M1-2b | A-1 화면: 권한 칩이 대화의 값을 따름, 도구 행의 허용 근거 표시, 기본값 설정 | UI/UX | `features/composer-flow.md`, `features/execution-monitor.md` | M1-2a 계약 | 대기 |
 | M1-3 | A-7 실행 하나를 확인 없이 멈춤(전체 중지는 확인 유지) | UI/UX | `features/session-panel.md`, `features/delegation-view.md` | 없음 | 진행 중 |
-| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 진행 중 |
+| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 구현 끝, 작업자 P 뒤에 병합 |
 | M1-4b | B03·B04 합치기·리베이스 검토 화면의 작성자 입력 | UI/UX | `workbench.md`, `features/sub-sessions.md` | M1-4a | 대기 |
 | M1-5 | B01·B02 모델 없는 재현 테스트와 고침 | 작업자 F | `features/fork-and-breakpoints.md` | 없음 | 진행 중 |
 | M1-6 | 영역 순환(F6)과 이전·다음 대화 단축키 | UI/UX | `features/session-panel.md`, `workbench.md` | 없음 | 진행 중 |
@@ -140,6 +140,8 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 실제로 쓴 작성자: `result.intent.author = { name, email, source: 'provided' | 'remembered' | 'git' }`.
 - 끝난 합치기·리베이스·계속: `succeeded/applied`, `result.sequence === null`, `result.head`가 마지막 SHA. 충돌 없는 합치기는 명령 한 번에 끝난다.
 - 충돌: `succeeded/conflicted`와 살아 있는 sequence. 그때 사람이 적은 작성자는 기억된다.
+- 다시 보내기: 작성자를 적어 다시 보낼 때는 새 operation ID를 쓴다. 응답을 잃었을 때는 원래 ID와 본문을 그대로 다시 보낸다.
+- 리베이스는 원래 커밋의 작성자를 지키고, 고른 신원을 커미터로 쓴다.
 
 #### 권한 (M1-2a, 작업자 P) — 최종 보고와 병합 전까지 잠정
 
