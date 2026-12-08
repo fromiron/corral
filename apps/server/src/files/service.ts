@@ -221,10 +221,15 @@ const ADVANCED_GIT_KINDS = [
   'git.continue',
   'git.abort',
 ];
-type GitAdvancedPrivateResult = GitAdvancedOperation['result'] & {
+type GitProcessEvidence = {
   processIdentity?: PtySessionIdentity;
-  rebaseStart?: RebaseStart;
+  cleanupConfirmed?: boolean;
 };
+type PushEvidence = GitProcessEvidence & { destinationUrl?: string };
+type GitAdvancedPrivateResult = GitAdvancedOperation['result'] &
+  GitProcessEvidence & {
+    rebaseStart?: RebaseStart;
+  };
 
 export type VerifyCommand = RegisteredCheck;
 
@@ -3608,7 +3613,7 @@ export class WorkspaceService implements FileTools {
   async gitStatus(scope: FileBrowseScope): Promise<GitStatus> {
     const target = this.userGitTarget(scope);
     const root = await this.userGitRoot(scope);
-    return this.lease(root, async () => {
+    const { status, record } = await this.lease(root, async () => {
       this.userGitTarget(scope, target);
       const status = await readUserGitStatus(root);
       this.userGitTarget(scope, target);
@@ -3617,12 +3622,13 @@ export class WorkspaceService implements FileTools {
       if (target.kind === 'session')
         this.observeBranch(target.sessionId, target, status.head.branch);
       const record = target.kind === 'session' ? this.rebaseRecord(target.sessionId) : null;
-      const lease = record
-        ? await rewrittenPush(root, record, status.head).catch(() => null)
-        : null;
-      this.userGitTarget(scope, target);
-      return { ...status, target, rewrittenPush: lease };
+      return { status, record };
     });
+    const validation = record
+      ? await rewrittenPush(root, record, status.head).catch(() => null)
+      : null;
+    this.userGitTarget(scope, target);
+    return { ...status, target, rewrittenPush: validation?.view ?? null };
   }
 
   private hasUncertainWriter(root: string) {
@@ -4060,6 +4066,15 @@ export class WorkspaceService implements FileTools {
     );
   }
 
+  private async confirmGitCleanup(stored: GitProcessEvidence) {
+    if (stored.cleanupConfirmed === true) return true;
+    if (!stored.processIdentity || !(await cleanupPtySession(stored.processIdentity, this.timers)))
+      return false;
+    confirmOwnedProcessCleanup(stored.processIdentity.pid);
+    stored.cleanupConfirmed = true;
+    return true;
+  }
+
   async reconcileGitAdvanced(
     sessionId: string,
     raw: GitAdvancedReconcile,
@@ -4084,20 +4099,11 @@ export class WorkspaceService implements FileTools {
         command.kind !== 'unstage_hunks' &&
         stored.cleanupConfirmed !== true
       ) {
-        if (
-          !stored.processIdentity ||
-          !(await cleanupPtySession(stored.processIdentity, this.timers))
-        )
+        if (!(await this.confirmGitCleanup(stored)))
           return this.gitAdvancedOperation(sessionId, input.operationId);
-        confirmOwnedProcessCleanup(stored.processIdentity.pid);
         this.advancedReservations.get(input.operationId)?.releaseConfirmed();
         this.advancedReservations.delete(input.operationId);
-        stored.cleanupConfirmed = true;
-        this.db
-          .prepare(
-            "UPDATE workbench_operations SET result_json=?,updated_at=? WHERE operation_id=? AND state='uncertain'",
-          )
-          .run(JSON.stringify(stored), this.clock.nowIso(), input.operationId);
+        this.workbenchOperations.updatePending(input.operationId, stored);
       }
       if (await indexLocked(row.worktree_path))
         return this.gitAdvancedOperation(sessionId, input.operationId);
@@ -4164,8 +4170,15 @@ export class WorkspaceService implements FileTools {
     if (!receipt || receipt.target.sessionId !== sessionId || !GIT_KINDS.includes(receipt.kind))
       throw new WorkspaceError('TARGET_NOT_FOUND', 'the Git operation is unavailable');
     const owner = this.workspaceAccess.get({ kind: 'user', id: operationId });
+    const {
+      processIdentity: _identity,
+      cleanupConfirmed: _cleaned,
+      destinationUrl: _url,
+      ...result
+    } = (receipt.result ?? {}) as GitWriteResult & PushEvidence;
     return {
       ...receipt,
+      result: receipt.result ? result : null,
       ...(owner?.state === 'uncertain' ? { state: 'uncertain' as const } : {}),
     } as GitOperation;
   }
@@ -4193,7 +4206,20 @@ export class WorkspaceService implements FileTools {
     )
       return receipt;
     return this.lease(row.worktree_path, async () => {
-      const outcome = await this.judgeGit(row.worktree_path, intent).catch(() => ({
+      const latest = this.gitOperation(sessionId, operationId);
+      if (latest.state !== 'running' && latest.state !== 'uncertain') return latest;
+      const stored = this.workbenchOperations.get(operationId)?.result as GitWriteResult &
+        PushEvidence;
+      if (intent.kind === 'push' && stored.cleanupConfirmed !== true) {
+        if (!(await this.confirmGitCleanup(stored))) return latest;
+        this.workbenchOperations.updatePending(operationId, stored);
+      }
+      const outcome = await this.judgeGit(
+        row.worktree_path,
+        intent,
+        stored.cleanupConfirmed,
+        stored.destinationUrl,
+      ).catch(() => ({
         kind: 'unknown' as const,
       }));
       if (outcome.kind === 'unknown') return this.gitOperation(sessionId, operationId);
@@ -4228,14 +4254,14 @@ export class WorkspaceService implements FileTools {
     root: string,
     intent: GitWriteIntent,
     ownProcessGone = false,
+    destinationUrl?: string,
   ): Promise<
     { kind: 'applied'; result: GitWriteResult } | { kind: 'unchanged' } | { kind: 'unknown' }
   > {
+    if (intent.kind === 'push' && !ownProcessGone) return { kind: 'unknown' };
     if (intent.kind === 'push' && intent.lease) {
-      const destination = await pushDestination(root);
-      if (!intent.branch || !destination || destination.hash !== intent.pushDestinationHash)
-        return { kind: 'unknown' };
-      const remoteHead = await remoteBranch(root, destination.url, intent.branch);
+      if (!intent.branch || !destinationUrl) return { kind: 'unknown' };
+      const remoteHead = await remoteBranch(root, destinationUrl, intent.branch, true);
       if (remoteHead === intent.lease.submittedHead)
         return {
           kind: 'applied',
@@ -4368,6 +4394,17 @@ export class WorkspaceService implements FileTools {
       );
       if (!admitted.admitted) return this.gitOperation(sessionId, command.operationId);
       const owner = { kind: 'user', id: command.operationId } as const;
+      const push: PushEvidence = {};
+      const recordPush = () => {
+        if (
+          !this.workbenchOperations.updateRunning(command.operationId, {
+            kind: 'pending',
+            intent,
+            ...push,
+          })
+        )
+          throw new ToolRefusal('STORAGE_UNAVAILABLE', 'The push intent could not be recorded.');
+      };
       let attempted = false;
       let cleaned = true;
       try {
@@ -4429,10 +4466,12 @@ export class WorkspaceService implements FileTools {
               throw new ToolRefusal('REVISION_CONFLICT', 'The confirmed Git HEAD changed.');
             const record = this.rebaseRecord(sessionId);
             if (!record?.canonicalPushDestination) throw leaseDenied();
-            const view = await rewrittenPush(root, record, status.head).catch(() => null);
-            if (!view?.eligible) throw leaseDenied(view?.reason);
-            if (view.expectedRemoteOid !== command.lease.expectedRemoteOid)
+            const validation = await rewrittenPush(root, record, status.head).catch(() => null);
+            if (!validation?.view.eligible || !validation.destinationUrl)
+              throw leaseDenied(validation?.view.reason);
+            if (validation.view.expectedRemoteOid !== command.lease.expectedRemoteOid)
               throw new ToolRefusal('REVISION_CONFLICT', 'The confirmed remote branch changed.');
+            push.destinationUrl = validation.destinationUrl;
             intent.pushDestinationHash = record.canonicalPushDestination;
           } else
             intent.remoteBefore = await remoteBranch(root, command.remote, command.branch).catch(
@@ -4444,25 +4483,44 @@ export class WorkspaceService implements FileTools {
                 );
               },
             );
-          if (
-            !this.workbenchOperations.updateRunning(command.operationId, {
-              kind: 'pending',
-              intent,
-            })
-          )
-            throw new ToolRefusal('STORAGE_UNAVAILABLE', 'The push intent could not be recorded.');
+          push.cleanupConfirmed = false;
+          recordPush();
         }
         const plan = planGitWrite(
           command,
           command.kind === 'commit' ? await gitIdentity(root) : {},
           status.head.oid,
+          push.destinationUrl,
         );
         this.documentTarget(sessionId, command.target, true);
+        const live = startGitWrite(
+          root,
+          command,
+          plan,
+          this.timers,
+          command.kind === 'push'
+            ? {
+                owner: command.operationId,
+                onSpawn: (pid) => {
+                  if (process.platform === 'linux') {
+                    try {
+                      push.processIdentity = capturePtySession(pid, command.operationId);
+                    } catch {}
+                  }
+                  recordPush();
+                },
+              }
+            : undefined,
+        );
         attempted = true;
-        const live = startGitWrite(root, command, plan, this.timers);
+        cleaned = false;
         this.liveGit.set(command.operationId, live);
         const outcome = await live.done.finally(() => this.liveGit.delete(command.operationId));
         cleaned = outcome.cleaned;
+        if (command.kind === 'push') {
+          push.cleanupConfirmed = cleaned;
+          recordPush();
+        }
         if (
           command.kind === 'push' &&
           command.lease &&
@@ -4483,15 +4541,29 @@ export class WorkspaceService implements FileTools {
         const judged =
           command.kind === 'fetch'
             ? await this.judgeGit(root, intent, false)
-            : await this.judgeGit(root, intent, cleaned);
+            : await this.judgeGit(root, intent, cleaned, push.destinationUrl);
         if (judged.kind !== 'applied')
           throw new ToolRefusal('REVISION_CONFLICT', 'Git did not record the expected change');
         if (command.kind === 'switch')
           this.observeBranch(sessionId, command.target, command.branch);
+        if (
+          push.destinationUrl &&
+          command.kind === 'push' &&
+          command.lease &&
+          (await pushDestination(root).catch(() => null))?.hash === intent.pushDestinationHash
+        ) {
+          await git(root, [
+            'update-ref',
+            `refs/remotes/origin/${command.branch}`,
+            command.lease.submittedHead,
+            command.lease.expectedRemoteOid,
+          ]).catch(() => {});
+        }
         this.workbenchOperations.finish(
           command.operationId,
           cleaned ? 'succeeded' : 'uncertain',
           judged.result,
+          { ...judged.result, ...push },
         );
         return this.gitOperation(sessionId, command.operationId);
       } catch (caught) {
@@ -4511,9 +4583,11 @@ export class WorkspaceService implements FileTools {
           ...(error instanceof GitWriteError && error.reason ? { reason: error.reason } : {}),
         };
         if (attempted) {
-          const judged = await this.judgeGit(root, intent, cleaned).catch(() => ({
-            kind: 'unknown' as const,
-          }));
+          const judged = await this.judgeGit(root, intent, cleaned, push.destinationUrl).catch(
+            () => ({
+              kind: 'unknown' as const,
+            }),
+          );
           if (judged.kind === 'applied' && cleaned) {
             // The change happened; only its confirmation (e.g. the receipt write) failed.
             if (command.kind === 'switch')
@@ -4529,7 +4603,10 @@ export class WorkspaceService implements FileTools {
                 : 'uncertain';
         }
         try {
-          this.workbenchOperations.finish(command.operationId, state, result);
+          this.workbenchOperations.finish(command.operationId, state, result, {
+            ...result,
+            ...push,
+          });
         } catch {
           this.workspaceAccess.release(owner, false);
           throw new ToolRefusal(

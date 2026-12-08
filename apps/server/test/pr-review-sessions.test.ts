@@ -100,6 +100,7 @@ async function fixture(shallow = false, list?: GhRunner) {
     gh: async (args) => {
       await beforeObservation();
       calls.push(args);
+      if (args[0] === 'api' && args[1] === 'user') return { code: 0, stdout: '101' };
       if (list && args[1] === 'list') return list(args);
       return { code: 0, stdout: JSON.stringify(pr) };
     },
@@ -716,7 +717,7 @@ it('filters the project PR list in gh before the limit and only truncates on a 5
         updatedAt: '2026-12-01T00:00:00Z',
         linkedSession: null,
       });
-    expect(f.calls.at(-1)).toEqual([
+    expect(f.calls.filter((args) => args[0] === 'pr').at(-1)).toEqual([
       'pr',
       'list',
       '--repo',
@@ -730,7 +731,7 @@ it('filters the project PR list in gh before the limit and only truncates on a 5
       'number,title,url,isDraft,author,headRefName,headRefOid,baseRefName,headRepositoryOwner,headRepository,statusCheckRollup,reviewDecision,updatedAt',
     ]);
   }
-  expect(f.calls).toHaveLength(3);
+  expect(f.calls.filter((args) => args[0] === 'pr')).toHaveLength(3);
 });
 
 it('merges concurrent project PR list reads and retains only the matching last observation on failure', async () => {
@@ -743,7 +744,8 @@ it('merges concurrent project PR list reads and retains only the matching last o
   const service = new ProjectPullRequests({
     db,
     now: () => '2026-12-02T00:00:00Z',
-    gh: async () => {
+    gh: async (args) => {
+      if (args[0] === 'api') return { code: 0, stdout: '101' };
       calls++;
       return result;
     },
@@ -775,9 +777,58 @@ it('merges concurrent project PR list reads and retains only the matching last o
     lastObserved: null,
   });
   result = { code: 'missing', stdout: '' };
-  expect(await list()).toMatchObject({ kind: 'gh_missing', lastObserved: first });
+  expect(await list()).toMatchObject({ kind: 'gh_missing', lastObserved: null });
   result = { code: 4, stdout: '' };
-  expect(await list()).toMatchObject({ kind: 'gh_signed_out', lastObserved: first });
+  expect(await list()).toMatchObject({ kind: 'gh_signed_out', lastObserved: null });
+});
+
+it('isolates pending and cached PRs across account switches and failed authentication', async () => {
+  const db = openDatabase(':memory:');
+  cleanup.push(async () => {
+    db.close();
+  });
+  const entered = new Gate(),
+    release = new Gate();
+  let viewer: GhResult = { code: 0, stdout: '101' };
+  let listing: GhResult = { code: 0, stdout: JSON.stringify([listRow(2)]) };
+  let calls = 0;
+  const service = new ProjectPullRequests({
+    db,
+    now: () => '2026-12-02T00:00:00Z',
+    gh: async (args) => {
+      if (args[0] === 'api') return viewer;
+      if (++calls === 1) {
+        entered.open();
+        await release.wait();
+        return { code: 0, stdout: JSON.stringify([listRow(1)]) };
+      }
+      return listing;
+    },
+  });
+  const project = {
+    projectId: 'default',
+    bindingId: 'binding',
+    root: '.',
+    repository: 'acme/widgets',
+  };
+  const list = () => service.list(project, 'mine');
+  const a = list();
+  await entered.wait();
+  viewer = { code: 0, stdout: '202' };
+  const b = list();
+  release.open();
+  await a;
+  expect(await b).toMatchObject({ kind: 'ready', items: [{ number: 2 }] });
+  listing = { code: 1, stdout: '' };
+  viewer = { code: 0, stdout: '101' };
+  expect(await list()).toMatchObject({ kind: 'read_failed', lastObserved: null });
+  listing = { code: 0, stdout: JSON.stringify([listRow(3)]) };
+  expect((await list()).kind).toBe('ready');
+  viewer = { code: 4, stdout: '' };
+  expect(await list()).toMatchObject({ kind: 'gh_signed_out', lastObserved: null });
+  viewer = { code: 0, stdout: '101' };
+  listing = { code: 1, stdout: '' };
+  expect(await list()).toMatchObject({ kind: 'read_failed', lastObserved: null });
 });
 
 it('links the current review before the author in the project PR list and excludes forks, archived and replaced copies', async () => {

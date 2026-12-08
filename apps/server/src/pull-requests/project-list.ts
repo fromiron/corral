@@ -5,7 +5,7 @@ import {
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import { gitText } from '../files/git.ts';
-import { type GhRunner, isGhSignedOut } from './gh.ts';
+import { type GhResult, type GhRunner, isGhSignedOut } from './gh.ts';
 import { type RawPr, summarizeChecks, summarizeReview } from './service.ts';
 import { headInRepository } from './stack.ts';
 
@@ -47,9 +47,19 @@ function projectItem(row: RawPr & { author?: { login: string } | null }, reposit
   });
 }
 
+type AccountScope = {
+  id: string;
+  pending: Map<string, Promise<ProjectPullRequestList>>;
+  observations: Map<string, Observation>;
+};
+
+function readFailure(result: GhResult) {
+  if (result.code === 'missing') return 'gh_missing';
+  return isGhSignedOut(result) ? 'gh_signed_out' : 'read_failed';
+}
+
 export class ProjectPullRequests {
-  private readonly pending = new Map<string, Promise<ProjectPullRequestList>>();
-  private readonly observations = new Map<string, Observation>();
+  private account?: AccountScope;
 
   private readonly deps: Dependencies;
 
@@ -57,12 +67,31 @@ export class ProjectPullRequests {
     this.deps = deps;
   }
 
-  list(project: Project, filter: ProjectPullRequestFilter) {
+  private async viewer() {
+    const result = await this.deps
+      .gh(['api', 'user', '--jq', '.id'])
+      .catch((): GhResult => ({ code: 1, stdout: '' }));
+    const id = result.stdout.trim();
+    if (result.code !== 0 || !/^[1-9]\d*$/.test(id)) {
+      this.account = undefined;
+      return { failure: readFailure(result) } as const;
+    }
+    if (this.account?.id !== id) this.account = { id, pending: new Map(), observations: new Map() };
+    return { account: this.account } as const;
+  }
+
+  async list(project: Project, filter: ProjectPullRequestFilter): Promise<ProjectPullRequestList> {
+    const viewer = await this.viewer();
+    if (!viewer.account)
+      return { kind: viewer.failure, repository: project.repository, filter, lastObserved: null };
+    const { account } = viewer;
     const key = JSON.stringify([project.projectId, project.repository.toLowerCase(), filter]);
-    const pending = this.pending.get(key);
+    const pending = account.pending.get(key);
     if (pending) return pending;
-    const request = this.read(project, filter, key).finally(() => this.pending.delete(key));
-    this.pending.set(key, request);
+    const request = this.read(project, filter, key, account).finally(() =>
+      account.pending.delete(key),
+    );
+    account.pending.set(key, request);
     return request;
   }
 
@@ -70,10 +99,11 @@ export class ProjectPullRequests {
     project: Project,
     filter: ProjectPullRequestFilter,
     key: string,
+    account: AccountScope,
   ): Promise<ProjectPullRequestList> {
     const { repository } = project;
     let failure: 'read_failed' | 'gh_missing' | 'gh_signed_out' = 'read_failed';
-    let observed = this.observations.get(key);
+    let observed: Observation | undefined;
     try {
       const result = await this.deps.gh([
         'pr',
@@ -100,17 +130,25 @@ export class ProjectPullRequests {
           truncated: rows.length > 50,
           items,
         };
-        this.observations.set(key, observed);
-        return this.withSessions(project, observed);
-      }
-      if (result.code === 'missing') failure = 'gh_missing';
-      else if (isGhSignedOut(result)) failure = 'gh_signed_out';
+      } else failure = readFailure(result);
     } catch {}
+    if (failure !== 'read_failed') {
+      if (this.account === account) this.account = undefined;
+      return { kind: failure, repository, filter, lastObserved: null };
+    }
+    const verified = await this.viewer();
+    if (verified.account !== account)
+      return { kind: verified.failure ?? 'read_failed', repository, filter, lastObserved: null };
+    if (observed) {
+      account.observations.set(key, observed);
+      return this.withSessions(project, observed);
+    }
+    const previous = account.observations.get(key);
     return {
       kind: failure,
       repository,
       filter,
-      lastObserved: observed ? await this.withSessions(project, observed) : null,
+      lastObserved: previous ? await this.withSessions(project, previous) : null,
     };
   }
 

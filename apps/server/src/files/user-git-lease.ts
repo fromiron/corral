@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { GitHead, RewrittenPush } from '@corral/contracts';
 import { GitError, git, gitText } from './git.ts';
-import { GitWriteError, gitDir, gitRemoteRead } from './user-git-write.ts';
+import { GitWriteError, gitDir, gitRemoteRead, readPinnedRemote } from './user-git-write.ts';
 
 export interface RebaseStart {
   branch: string;
@@ -53,7 +53,10 @@ export async function pushDestination(root: string) {
   if ((await remoteText(root, ['ls-remote', '--get-url', '--', url])) !== url) return null;
   const localPath = url.startsWith('file://') ? fileURLToPath(url) : isAbsolute(url) ? url : null;
   const canonical = localPath ? await realpath(localPath) : url;
-  return { url, hash: createHash('sha256').update(canonical).digest('hex') };
+  return {
+    url: url.startsWith('file://') ? pathToFileURL(canonical).href : canonical,
+    hash: createHash('sha256').update(canonical).digest('hex'),
+  };
 }
 
 export async function rebaseStart(
@@ -87,7 +90,7 @@ export async function rewrittenPush(
   root: string,
   record: LastCorralRebase,
   head: GitHead,
-): Promise<RewrittenPush | null> {
+): Promise<{ view: RewrittenPush; destinationUrl?: string } | null> {
   const { branch, oid } = head;
   if (!branch || !oid || head.shallow || record.branch !== branch) return null;
   const expectedRemoteOid = await trackingOid(root, branch);
@@ -101,7 +104,7 @@ export async function rewrittenPush(
   );
   if (!remoteCommitCount) return null;
   const view = { expectedRemoteOid, submittedHead: oid, remoteCommitCount };
-  const denied = (reason: string) => ({ ...view, eligible: false, reason });
+  const denied = (reason: string) => ({ view: { ...view, eligible: false, reason } });
   if (!(await ancestor(root, expectedRemoteOid, record.beforeHead)))
     return denied('remote_ahead_unincorporated');
   if (
@@ -119,7 +122,9 @@ export async function rewrittenPush(
     (await remoteConfig(root, 'remote.origin.push')).includes('refs/tags/')
   )
     return denied('unsupported_push_config');
-  const info = await remoteText(root, ['ls-remote', '--symref', '--', destination.url, 'HEAD']);
+  const info = (
+    await readPinnedRemote(root, destination.url, ['--symref'], 'HEAD')
+  ).stdout.toString('utf8');
   const defaultRef = /^ref: (refs\/heads\/.+)\tHEAD$/m.exec(info)?.[1];
   if (!defaultRef || defaultRef === `refs/heads/${branch}`) return denied('default_branch');
   const dir = await gitDir(root);
@@ -144,7 +149,7 @@ export async function rewrittenPush(
     (await gitText(root, ['rev-parse', '--verify', 'HEAD'])) !== oid
   )
     return denied('worktree_changed');
-  return { ...view, eligible: true };
+  return { view: { ...view, eligible: true }, destinationUrl: destination.url };
 }
 
 export function leaseDenied(reason?: string) {
