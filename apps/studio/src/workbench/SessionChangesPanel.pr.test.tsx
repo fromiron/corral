@@ -1230,3 +1230,53 @@ it('says why uncommitted changes blocked the fetch, and lets it be tried again',
   expect(alerts?.[0]?.textContent).toBe('PullRequests.fetchUncommitted');
   expect(f.button('PullRequests.fetchLatest')?.disabled).toBe(false);
 });
+
+it('fetches again under the same operation until a final answer, across a remount, then under a new one', async () => {
+  window.sessionStorage.clear();
+  const answers: (() => unknown)[] = [
+    () => {
+      throw new TypeError('Failed to fetch');
+    },
+    () => {
+      throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'The host is busy');
+    },
+    () => ({ session: {}, copyGeneration: 2 }),
+    () => {
+      throw new ApiError(
+        409,
+        'REVISION_CONFLICT',
+        'Git refused checkout and the original review copy is intact',
+      );
+    },
+    () => ({ session: {}, copyGeneration: 3 }),
+  ];
+  const refreshPrReviewSession = vi.fn(
+    async (_sessionId: string, _input: { operationId: string }) => answers.shift()?.(),
+  );
+  const mountRow = () =>
+    render(
+      reviewed('b'.repeat(40), true),
+      {},
+      {
+        ...reviewSession,
+        automation: { refreshPrReviewSession },
+      },
+    );
+  const press = async (f: Awaited<ReturnType<typeof mountRow>>) => {
+    await act(async () => f.button('PullRequests.fetchLatest')?.click());
+    await settle();
+  };
+  let f = await mountRow();
+  await press(f);
+  await press(f);
+  await cleanups.pop()?.();
+  f = await mountRow();
+  await press(f);
+  await press(f);
+  await press(f);
+  const operations = refreshPrReviewSession.mock.calls.map(([, input]) => input.operationId);
+  expect(operations).toHaveLength(5);
+  expect(new Set(operations.slice(0, 3)).size).toBe(1);
+  expect(operations[3]).not.toBe(operations[2]);
+  expect(operations[4]).not.toBe(operations[3]);
+});
