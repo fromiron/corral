@@ -27,13 +27,12 @@ export function useJoinBranches(runId: string | undefined) {
   const read = useReading(`join-branches:${runId ?? ''}`, String(version), async () =>
     runId && workspaces ? (await workspaces.joinBranches(runId)).branches : [],
   );
-  const made = read.value ?? [];
+  const made = runId ? read.value : undefined;
   return (approval: ApprovalView): readonly JoinBranch[] | undefined => {
     const split = approval.joinWorktrees?.splitActivationId;
-    const found = made
-      .filter((item) => item.splitActivationId === split)
+    return made
+      ?.filter((item) => item.splitActivationId === split)
       .map(({ armIndex, branch }) => ({ armIndex, branch }));
-    return found.length ? found : undefined;
   };
 }
 

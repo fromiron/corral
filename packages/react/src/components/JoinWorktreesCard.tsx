@@ -39,7 +39,7 @@ export function JoinWorktreesCard({
   const [merging, setMerging] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [created, setCreated] = useState<JoinBranch[]>([]);
-  const branches = byArm([...(knownBranches ?? []), ...created]);
+  const branches = byArm(knownBranches ?? created);
   const conflicts = new Set(join.conflictFiles);
   const ready = join.canApply && join.mergeStatus === 'clean';
   const blocked =

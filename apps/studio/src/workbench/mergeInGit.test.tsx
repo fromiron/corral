@@ -217,6 +217,29 @@ it('a Join card opened in a fresh page continues as its primary action when its 
   expect(view.card.textContent).not.toContain('split_2');
 });
 
+it('leads to the Git view again once the branches made from an open card are deleted', async () => {
+  let existing: typeof made = [];
+  fixture.services = {
+    workspaces: {
+      joinBranches: async () => ({
+        branches: existing.map((item) => ({ ...item, splitActivationId: 'split_1' })),
+      }),
+    },
+  };
+  const onMergeInGit = vi.fn<MergeInGit>(async () => {
+    existing = made;
+    window.dispatchEvent(new Event(WORKSPACE_CHANGED));
+    return made;
+  });
+  const view = await mountCard(join(), onMergeInGit, false, 'run_1');
+  expect(view.primaries()).toEqual(['Merge in the Git view']);
+  await act(async () => view.button('Merge in the Git view')?.click());
+  expect(view.primaries()).toEqual(['Continue with the current worktree']);
+  existing = [];
+  await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
+  expect(view.primaries()).toEqual(['Merge in the Git view']);
+});
+
 it('leads to the Git view again when the run has no branch for this Join', async () => {
   fixture.services = {
     workspaces: {
