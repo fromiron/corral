@@ -56,11 +56,11 @@ export function ghRunner(options: { cwd: string; timeoutMs?: number }): GhRunner
         child.kill('SIGKILL');
         finish({ code: 'timeout', stdout, stderr });
       }, options.timeoutMs ?? 30_000);
-      child.stdout.on('data', (chunk: Buffer) => {
-        if (stdout.length < OUTPUT_LIMIT) stdout += chunk.toString('utf8');
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        if (stdout.length < OUTPUT_LIMIT) stdout += chunk;
       });
-      child.stderr.on('data', (chunk: Buffer) => {
-        if (stderr.length < 64 * 1024) stderr += chunk.toString('utf8');
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        if (stderr.length < 64 * 1024) stderr += chunk;
       });
       child.on('error', (error: NodeJS.ErrnoException) =>
         finish({ code: error.code === 'ENOENT' ? 'missing' : 1, stdout, stderr }),

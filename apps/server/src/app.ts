@@ -3284,7 +3284,9 @@ async function createCorralServer(
       request.params.sessionId,
       input,
     );
-    return pinned.ok ? { attachment: pinned.attachment } : fail(reply, pinned.code, pinned.message);
+    return pinned.ok
+      ? { attachment: pinned.attachment }
+      : fail(reply, pinned.code, pinned.message, undefined, pinned.reason);
   });
   app.get<SessionParams>(
     '/api/v1/sessions/:sessionId/worktree/document',

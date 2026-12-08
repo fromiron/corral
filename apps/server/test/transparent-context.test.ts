@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type ContextPinDeps, pinContext } from '../src/context-pins.ts';
 import { searchComparison } from '../src/files/comparison-search.ts';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
-import type { GhRunner } from '../src/pull-requests/gh.ts';
+import type { GhResult, GhRunner } from '../src/pull-requests/gh.ts';
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -41,6 +41,31 @@ function gitRepo(origin?: string) {
   if (origin) run('remote', 'add', 'origin', origin);
   return { dir, run };
 }
+
+const observed = '2026-12-07T08:00:00Z';
+const connection = <T>(nodes: T[], totalCount = nodes.length) => ({ totalCount, nodes });
+const issue = {
+  __typename: 'Issue',
+  number: 12,
+  title: 'Track index',
+  state: 'OPEN',
+  updatedAt: observed,
+  body: 'Issue description',
+  labels: connection([{ name: 'database' }]),
+  comments: connection([{ body: 'Latest reply' }]),
+};
+const pull = {
+  ...issue,
+  __typename: 'PullRequest',
+  prState: 'OPEN',
+  isDraft: false,
+  baseRefName: 'main',
+  headRefName: 'feature',
+  headRefOid: 'a'.repeat(40),
+  files: connection([{ path: 'src/a.ts', additions: 3, deletions: 1 }]),
+};
+const graphql = (item: unknown, errors?: unknown[]) =>
+  JSON.stringify({ data: { repository: { issueOrPullRequest: item } }, ...(errors && { errors }) });
 
 async function setup(options: { gh?: GhRunner } = {}) {
   const root = tempDir('corral-transparent-context-');
@@ -317,17 +342,18 @@ describe('pinning without a server (features/transparent-context.md 고정 참�
         folders: async () => ({ repository: dir, roots: [dir] }),
         gh: async () => ({
           code: 0,
-          stdout: JSON.stringify({
+          stdout: graphql({
+            ...pull,
             number: 7,
             title: `Fix token=abcdefgh12345678 ${'t'.repeat(400)}`,
-            state: 'OPEN',
             isDraft: false,
             body: 'See /Users/person/notes.txt and api_key=supersecretvalue1',
-            url: 'https://github.com/o/r/pull/7',
             baseRefName: 'release/token=abcdefgh87654321',
             headRefName: 'feature',
             headRefOid: 'c'.repeat(40),
-            files: [{ path: 'keys/sk-abcdefghijklmnop.txt', additions: 1, deletions: 0 }],
+            files: connection([
+              { path: 'keys/sk-abcdefghijklmnop.txt', additions: 1, deletions: 0 },
+            ]),
           }),
         }),
       }),
@@ -350,8 +376,7 @@ describe('pinning without a server (features/transparent-context.md 고정 참�
   });
 });
 
-describe('pinned pull request references (features/transparent-context.md 고정 참조)', () => {
-  const headSha = 'a'.repeat(40);
+describe('pinned GitHub references (features/transparent-context.md 고정 참조)', () => {
   const linked = async (gh: GhRunner, origin?: string) => {
     const s = await setup({ gh });
     const { dir, run } = gitRepo(origin);
@@ -362,54 +387,156 @@ describe('pinned pull request references (features/transparent-context.md 고정
     return { s, asker: await s.session('Asker') };
   };
 
-  it('reads the PR once, pins its head and base, and truncates a long body', async () => {
+  it.each([
+    ['github_number', issue, 'issue'],
+    ['github_number', pull, 'pull_request'],
+    ['issue', issue, 'issue'],
+    ['pull_request', pull, 'pull_request'],
+  ] as const)('pins %s from a GraphQL target in one read', async (kind, item, resolved) => {
     const calls: string[][] = [];
     const { s, asker } = await linked(async (args) => {
       calls.push(args);
-      return {
-        code: 0,
-        stdout: JSON.stringify({
-          number: 12,
-          title: 'Add index',
-          state: 'OPEN',
-          isDraft: false,
-          body: `본문 ${'x'.repeat(30_000)}`,
-          url: 'https://github.com/o/r/pull/12',
-          baseRefName: 'main',
-          headRefName: 'feature',
-          headRefOid: headSha,
-          files: [{ path: 'src/a.ts', additions: 3, deletions: 1 }],
-        }),
-      };
+      return { code: 0, stdout: graphql(item) };
     }, 'https://github.com/o/r.git');
-    const pinned = await s.pin(asker, { kind: 'pull_request', number: 12 });
+    const pinned = await s.pin(asker, { kind, number: 12 });
     expect(pinned.status).toBe(200);
     const attachment = pinned.body.attachment as TextAttachment;
     expect(attachment.provenance).toMatchObject({
-      kind: 'pull_request',
+      kind: resolved,
       repository: 'o/r',
       number: 12,
-      headSha,
-      baseRefName: 'main',
-      truncated: true,
+      observedAt: expect.any(String),
+      truncated: false,
+      ...(resolved === 'issue'
+        ? { updatedAt: observed, state: 'OPEN' }
+        : { headSha: pull.headRefOid, baseRefName: 'main' }),
     });
-    expect(attachment.text).toContain('src/a.ts');
-    expect(attachment.bytes).toBeLessThanOrEqual(CONTEXT_PIN_MAX_BYTES);
+    expect(attachment.text).toContain('Latest reply');
+    expect(attachment.text).toContain('database');
+    if (resolved === 'pull_request') expect(attachment.text).toContain('src/a.ts');
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.slice(0, 5)).toEqual(['pr', 'view', '12', '--repo', 'o/r']);
+    expect(calls[0]?.slice(0, 2)).toEqual(['api', 'graphql']);
+    expect(calls[0]).toEqual(expect.arrayContaining(['owner=o', 'name=r', 'number=12']));
+    const query = calls[0]?.join(' ');
+    expect(query).toMatch(/issueOrPullRequest\(number:\s*\$number\)/);
+    expect(query).toContain('__typename');
+    expect(query).toMatch(/comments\(last:\s*10\)/);
   });
 
-  it('refuses a folder without a GitHub origin and a PR GitHub does not have', async () => {
-    const notGithub = await linked(async () => ({ code: 0, stdout: '{}' }));
-    const refused = await notGithub.s.pin(notGithub.asker, { kind: 'pull_request', number: 3 });
-    expect([refused.status, refused.body.error.code]).toEqual([403, 'CAPABILITY_DENIED']);
-
-    const missing = await linked(
-      async () => ({ code: 1, stdout: '', stderr: 'GraphQL: Could not resolve to a PullRequest' }),
+  it('redacts each issue field before measuring, clipping and hashing the captured text', async () => {
+    const hidden = 'sk-abcdefghijklmnopqrstuv';
+    const privatePath = '/Users/private/notes.txt';
+    const secret = `${hidden} ${privatePath}`;
+    const item = {
+      ...issue,
+      title: `Repair ${secret}`,
+      labels: connection([{ name: `Label ${secret}` }]),
+      body: `Body ${secret} token=${'s'.repeat(CONTEXT_PIN_MAX_BYTES)} retained`,
+      comments: connection([{ body: `Comment ${secret}` }]),
+    };
+    const { s, asker } = await linked(
+      async () => ({ code: 0, stdout: graphql(item) }),
       'git@github.com:o/r.git',
     );
-    const absent = await missing.s.pin(missing.asker, { kind: 'pull_request', number: 99 });
-    expect([absent.status, absent.body.error.code]).toEqual([404, 'TARGET_NOT_FOUND']);
+    const pin = async () => {
+      const response = await s.pin(asker, { kind: 'github_number', number: 12 });
+      expect(response.status).toBe(200);
+      return response.body.attachment as TextAttachment;
+    };
+    const short = await pin();
+    expect(short.provenance).toMatchObject({ truncated: false });
+    expect(short.name).toContain('Repair [redacted] [path]');
+    for (const field of ['Repair', 'Label', 'Body', 'Comment'])
+      expect(short.text).toContain(`${field} [redacted] [path]`);
+    expect(short.text).toContain('retained');
+    expect(JSON.stringify(short)).not.toContain(hidden);
+    expect(JSON.stringify(short)).not.toContain(privatePath);
+    item.comments.nodes.push({ body: '🦊'.repeat(10_000) });
+    item.comments.totalCount++;
+    const long = await pin();
+    expect(long.provenance).toMatchObject({ truncated: true });
+    expect(long.bytes).toBeLessThanOrEqual(CONTEXT_PIN_MAX_BYTES);
+    expect(long.bytes).toBeGreaterThan(CONTEXT_PIN_MAX_BYTES - 8);
+    expect(long.bytes).toBe(Buffer.byteLength(long.text));
+    expect(long.text).not.toContain('�');
+    expect(wellFormed(long.text)).toBe(true);
+    expect(long.sha256).toBe(createHash('sha256').update(long.text).digest('hex'));
+  });
+
+  it('marks omitted comments even when all ten returned comments fit', async () => {
+    const comments = connection(
+      Array.from({ length: 10 }, (_, i) => ({ body: `reply-[${i + 2}]` })),
+      11,
+    );
+    const { s, asker } = await linked(
+      async () => ({ code: 0, stdout: graphql({ ...issue, comments }) }),
+      'git@github.com:o/r.git',
+    );
+    const pin = () => s.pin(asker, { kind: 'issue', number: 12 });
+    const result = await pin();
+    expect(result.status).toBe(200);
+    expect(result.body.attachment.provenance.truncated).toBe(true);
+    for (const { body } of comments.nodes) expect(result.body.attachment.text).toContain(body);
+    comments.totalCount = 10;
+    expect((await pin()).body.attachment.provenance.truncated).toBe(false);
+  });
+
+  it('refuses explicit kind mismatches and distinguishes read failures from a missing number', async () => {
+    let result: GhResult = { code: 0, stdout: graphql(pull) };
+    const { s, asker } = await linked(async () => result, 'git@github.com:o/r.git');
+    const pin = (kind = 'github_number') => s.pin(asker, { kind, number: 12 });
+    const denied = async (reason: string, kind?: string) => {
+      const refused = await pin(kind);
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toMatchObject({ code: 'CAPABILITY_DENIED', reason });
+    };
+    await denied('is_pull_request', 'issue');
+    result.stdout = graphql(issue);
+    await denied('is_issue', 'pull_request');
+    const missing = { type: 'NOT_FOUND', path: ['repository', 'issueOrPullRequest'] };
+    for (const response of [
+      { code: 0, stdout: graphql(null) },
+      { code: 1, stdout: graphql(null, [missing]) },
+    ]) {
+      result = response;
+      const absent = await pin();
+      expect([absent.status, absent.body.error.code]).toEqual([404, 'TARGET_NOT_FOUND']);
+    }
+    for (const [failure, reason] of [
+      [{ code: 'missing', stdout: '' }, 'gh_missing'],
+      [{ code: 'timeout', stdout: graphql(null), stderr: 'HTTP 404' }, 'timeout'],
+      [{ code: 4, stdout: '' }, 'gh_signed_out'],
+      [{ code: 1, stdout: '', stderr: 'gh: Bad credentials (HTTP 401)' }, 'gh_signed_out'],
+      [{ code: 1, stdout: '', stderr: 'HTTP 403: API rate limit exceeded' }, 'rate_limited'],
+      [{ code: 1, stdout: graphql(null, [missing, { type: 'RATE_LIMITED' }]) }, 'rate_limited'],
+      [{ code: 1, stdout: '', stderr: 'HTTP 404' }, 'read_failed'],
+      [{ code: 0, stdout: '{"data":{"repository":null}}' }, 'read_failed'],
+      [{ code: 0, stdout: graphql({ ...issue, updatedAt: 'bad date' }) }, 'read_failed'],
+      [{ code: 0, stdout: graphql(null, [{ type: 'FORBIDDEN' }]) }, 'read_failed'],
+    ] as const) {
+      result = failure;
+      await denied(reason);
+    }
+    const local = await linked(async () => {
+      throw new Error('unexpected gh call');
+    });
+    const refused = await local.s.pin(local.asker, { kind: 'github_number', number: 12 });
+    expect(refused.body.error).toMatchObject({ code: 'CAPABILITY_DENIED', reason: 'not_github' });
+  });
+
+  it('keeps the explicit PR body limit after resolving by number', async () => {
+    const { s, asker } = await linked(
+      async () => ({
+        code: 0,
+        stdout: graphql({ ...pull, body: 'x'.repeat(30_000) }),
+      }),
+      'git@github.com:o/r.git',
+    );
+    const pinned = await s.pin(asker, { kind: 'pull_request', number: 12 });
+    expect(pinned.status).toBe(200);
+    expect(pinned.body.attachment.text).toContain('src/a.ts');
+    expect(pinned.body.attachment.bytes).toBeLessThanOrEqual(CONTEXT_PIN_MAX_BYTES);
+    expect(pinned.body.attachment.provenance.truncated).toBe(true);
   });
 });
 
