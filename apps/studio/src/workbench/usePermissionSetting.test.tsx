@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { PermissionMode, SessionPermissionSetting } from '@corral/contracts';
+import { Gate } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -46,8 +47,8 @@ it('returns confirmed settings after save, cross-tab updates, conflicts and late
     await act(async () => root.render(<ReadSetting />));
     expect(query.value?.effective).toEqual({ mode: 'auto', source: 'project' });
     const firstRead = view();
-    const delayed = Promise.withResolvers<SessionPermissionSetting>();
-    late = delayed.promise;
+    const delayed = new Gate();
+    late = delayed.wait().then(() => firstRead);
     const inFlight = query.reload();
     await act(async () => {
       await query.save('legacy');
@@ -58,7 +59,7 @@ it('returns confirmed settings after save, cross-tab updates, conflicts and late
       effective: { mode: 'legacy', source: 'conversation' },
     });
     await act(async () => {
-      delayed.resolve(firstRead);
+      delayed.open();
       await inFlight;
     });
     expect(query.value?.permissionMode).toBe('legacy');

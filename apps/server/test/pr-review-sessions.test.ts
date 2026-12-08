@@ -275,7 +275,7 @@ const decisionComparison = ({ headSha, baseRefName, baseSha, mergeBase }: Review
 
 it('keeps review-code children and comparison runs on the review policy even with automatic settings', async () => {
   let commandSession: string | null = null;
-  const commandOutcome = Promise.withResolvers<ToolOutcome>();
+  const outcomes: ToolOutcome[] = [];
   const f = await fixture(false, undefined, async (input, host) => {
     if (input.sessionId !== commandSession) return null;
     await host.reportHarness!({
@@ -284,7 +284,7 @@ it('keeps review-code children and comparison runs on the review policy even wit
       tools: input.harness!.tools,
       diagnostics: [],
     });
-    commandOutcome.resolve(
+    outcomes.push(
       await host.invokeTool({ name: 'run_command', args: { command: 'git status --short' } }),
     );
     return { outcome: 'cancelled' };
@@ -372,7 +372,7 @@ it('keeps review-code children and comparison runs on the review policy even wit
       },
     }).status,
   ).toBe('applied');
-  expect((await commandOutcome.promise).ok).toBe(false);
+  await vi.waitFor(() => expect(outcomes).toMatchObject([{ ok: false }]));
   expect(f.files.listCommands(childId)).toHaveLength(0);
 });
 
