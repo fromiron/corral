@@ -1678,6 +1678,66 @@ it('대화를 떠난다 → 작업 탭에서 시작한 서비스 미리보기는
   expect(stopped).toEqual(['lease_svc']);
 });
 
+it('포트 후보를 연 뒤 다른 대화로 옮기고 시작이 늦게 끝난다 → 어느 대화에도 탭을 열지 않고 그 lease를 원래 대화에서 한 번 멈춘다 (반례)', async () => {
+  const bridge = createFakeBrowserBridge();
+  const at = await world(bridge);
+  withPreviews(at, []);
+  const stops: [string, string][] = [];
+  const starts: string[] = [];
+  let finish: (made: WorkspacePreview) => void = () => {};
+  Object.assign(at.services.workspaces as object, {
+    previewCandidates: async () => [
+      {
+        id: 'candidate_dev',
+        ownerKind: 'command',
+        ownerId: 'op_dev',
+        ownerLabel: 'pnpm dev',
+        port: 5173,
+        copyGeneration: 1,
+        observedAt: '2026-11-18T00:00:00Z',
+      },
+    ],
+    startPreview: (sessionId: string) => {
+      starts.push(sessionId);
+      return new Promise<WorkspacePreview>((resolve) => {
+        finish = resolve;
+      });
+    },
+    stopPreview: async (sessionId: string, leaseId: string) => {
+      stops.push([sessionId, leaseId]);
+    },
+  });
+  remember(at.sessionId, [], null);
+  const shell = await open(at, `/sessions/${at.sessionId}`);
+  const row = () =>
+    side()?.querySelector<HTMLButtonElement>('button[aria-label^="localhost:5173"]');
+  await until(() => Boolean(row()));
+  await act(async () => row()?.click());
+  expect(starts).toEqual([at.sessionId]);
+
+  const other = await at.createConversation('Other');
+  const go = (sessionId: string) =>
+    act(async () => {
+      void shell.router.navigate({ to: '/sessions/$sessionId', params: { sessionId } });
+    });
+  await go(other);
+  await settle();
+  await act(async () =>
+    finish(lease('lease_late', { kind: 'service', runId: 'run_dev', sessionId: at.sessionId })),
+  );
+  await until(() => stops.length > 0);
+  await settle();
+  expect(stops).toEqual([[at.sessionId, 'lease_late']]);
+  expect(previewTabs(bridge)).toEqual([]);
+  expect(tabNames()).not.toContain(messages.Browser.preview);
+
+  await go(at.sessionId);
+  await settle();
+  await go(other);
+  await settle();
+  expect(stops).toEqual([[at.sessionId, 'lease_late']]);
+});
+
 it('대화의 기억에 끝난 lease와 준비된 lease의 미리보기 탭이 있다 → 대화를 열고 lease 목록이 답하면 끝난 것의 탭만 버린다', async () => {
   const bridge = createFakeBrowserBridge();
   const at = await world(bridge);

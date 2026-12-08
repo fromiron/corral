@@ -618,6 +618,7 @@ function WorkSessionPage() {
       browserTabs
         ? {
             open: (leaseId, options) => {
+              if (!browserTabs.visiting()) return false;
               const opened = openNow.current({ panel: 'browser', lease: leaseId });
               if (opened && options?.started) browserTabs.started(leaseId);
               return opened;
@@ -1374,7 +1375,10 @@ function WorkSessionPage() {
                       if (!previewTabs.open(lease.leaseId, { started: true }))
                         void workspaces.stopPreview(sessionId, lease.leaseId).catch(() => {});
                     },
-                    () => setCandidateFailed({ sessionId, port: candidate.port }),
+                    () => {
+                      if (browserTabs?.visiting())
+                        setCandidateFailed({ sessionId, port: candidate.port });
+                    },
                   );
               }
             : undefined,
