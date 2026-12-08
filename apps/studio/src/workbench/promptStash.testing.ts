@@ -6,7 +6,7 @@ export function memoryStashStore(seed: StashEntry[] = []) {
   const records = new Map<string, StashEntry & { namespace: string }>(
     seed.map((entry) => [at('test', entry.sessionId, entry.id), { ...entry, namespace: 'test' }]),
   );
-  const control = { refuse: false };
+  const control = { refuse: false, refuseRemove: false };
   const scoped = (namespace: string): StashStore => ({
     all: async () => [...records.values()].filter((entry) => entry.namespace === namespace),
     change: async (sessionId, decide) => {
@@ -17,6 +17,8 @@ export function memoryStashStore(seed: StashEntry[] = []) {
           (entry) => entry.namespace === namespace && entry.sessionId === sessionId,
         ),
       );
+      if (control.refuseRemove && decision.remove?.length)
+        throw new DOMException('The entry could not be deleted.', 'UnknownError');
       for (const id of decision.remove ?? []) records.delete(at(namespace, sessionId, id));
       for (const entry of decision.put ?? [])
         records.set(at(namespace, sessionId, entry.id), { ...entry, namespace });
@@ -29,6 +31,7 @@ export function memoryStashStore(seed: StashEntry[] = []) {
 export function memoryPromptStash() {
   const memory = memoryStashStore();
   const stash = createPromptStash({
+    namespace: 'test',
     open: async () => memory.store,
     now: () => Date.now(),
     newId: () => crypto.randomUUID(),

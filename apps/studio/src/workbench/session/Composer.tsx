@@ -914,14 +914,14 @@ function SessionComposer({
           return services.workspaces.uploadImage(sessionId, image.name, image.blob);
         },
         commit: (merged) => {
-          if (!stillHere(sessionId)) return false;
-          if (
-            storeComposerDraft(sessionId, { ...draft.currentDraft.current.draft, ...merged }) ===
-            null
-          )
-            return false;
+          if (!stillHere(sessionId)) return 'failed';
+          const stored = storeComposerDraft(sessionId, {
+            ...draft.currentDraft.current.draft,
+            ...merged,
+          });
+          if (stored !== 'stored') return stored === 'changed' ? 'changed' : 'failed';
           draft.applyRestored(merged);
-          return true;
+          return 'committed';
         },
       });
       if (!stillHere(sessionId)) return;
@@ -934,7 +934,9 @@ function SessionComposer({
             ? tc('stash.restoreAttachments', { max: TEXT_ATTACHMENT_MAX_COUNT })
             : result.reason === 'images'
               ? tc('stash.restoreImages', { max: IMAGE_MAX_COUNT })
-              : tc('stash.restoreFailed'),
+              : result.reason === 'changed'
+                ? tc('stash.restoreChanged')
+                : tc('stash.restoreFailed'),
       );
       input.current?.focus();
     } finally {

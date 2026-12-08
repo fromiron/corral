@@ -907,6 +907,28 @@ describe('the stash keeps whole drafts (transparent-context.md "프롬프트 보
     expect(entry?.pinTokens).toEqual({ [textAttachmentKey(thread)]: '@Other' });
   });
 
+  it('takes nothing out when another window changed the draft since, and says so', async () => {
+    seedDraft({ text: 'mine' });
+    await seedEntry({ text: 'kept' });
+    const { container } = await mount(null);
+    const theirs = JSON.stringify({
+      v: 2,
+      text: 'theirs',
+      intent: null,
+      target: null,
+      targetLabel: null,
+      references: [],
+    });
+    window.localStorage.setItem('corral:session-draft-revision:session', 'another-window');
+    window.localStorage.setItem('corral:session-draft:session', theirs);
+    await openStash(container);
+    await press(messages.Composer.stash.restore);
+    expect(window.localStorage.getItem('corral:session-draft:session')).toBe(theirs);
+    expect(container.querySelector('textarea')?.value).toBe('mine');
+    expect(stashed()).toHaveLength(1);
+    expect(document.body.textContent).toContain(messages.Composer.stash.restoreChanged);
+  });
+
   it('a restored conversation reference is checked against its source', async () => {
     await seedEntry({
       text: 'later @Other',

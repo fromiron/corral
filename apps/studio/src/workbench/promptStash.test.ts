@@ -24,10 +24,11 @@ function setup(seed = memoryStashStore()) {
   const clock = { now: START };
   let next = 0;
   const stash = createPromptStash({
+    namespace: 'test',
     open: async () => seed.store,
     now: () => clock.now,
     newId: () => `stash-${++next}`,
-    legacy: () => localStorage,
+    storage: () => localStorage,
   });
   return { stash, clock, ...seed };
 }
@@ -87,7 +88,7 @@ function host(current: Draft) {
     upload: vi.fn(async (image: HeldImage) => uploaded(image)),
     commit: (next) => {
       committed.push(next);
-      return true;
+      return 'committed';
     },
   };
   return { host: value, box, committed };
@@ -115,7 +116,11 @@ describe('prompt stash', () => {
     const [entry] = await listed(stash, 'session-a');
     expect(entry?.images[0]?.sha256).toBe(sha(1));
     const { host: h, committed } = host(draft());
-    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({ ok: true, expired: 0 });
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({
+      ok: true,
+      expired: 0,
+      removed: true,
+    });
     expect(committed).toHaveLength(1);
     expect(committed[0]?.attachments).toEqual([thread]);
     expect(committed[0]?.attachments[0]?.provenance).toEqual(thread.provenance);
@@ -253,9 +258,48 @@ describe('prompt stash', () => {
     await stash.stash('session-a', { text: 'x', textAttachments: [], pinTokens: {}, images: [] });
     const [entry] = await listed(stash, 'session-a');
     const { host: h } = host(draft());
-    h.commit = () => false;
+    h.commit = () => 'failed';
     expect((await stash.restore('session-a', entry?.id ?? '', h)).ok).toBe(false);
     expect(records.size).toBe(1);
+  });
+
+  it('hands an entry over once when its removal fails, and removes it on a later access', async () => {
+    const seed = memoryStashStore();
+    const { stash, records, control } = setup(seed);
+    await stash.stash('session-a', {
+      text: 'once',
+      textAttachments: [],
+      pinTokens: {},
+      images: [],
+    });
+    const [entry] = await listed(stash, 'session-a');
+    control.refuseRemove = true;
+    const { host: h, committed } = host(draft());
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({
+      ok: true,
+      expired: 0,
+      removed: false,
+    });
+    expect(committed.map((next) => next.text)).toEqual(['once']);
+    expect(stash.entries('session-a')).toEqual([]);
+    expect(records.size).toBe(1);
+    expect((await stash.restore('session-a', entry?.id ?? '', h)).ok).toBe(false);
+    expect(committed).toHaveLength(1);
+
+    const reloaded = setup(seed);
+    expect(await listed(reloaded.stash, 'session-a')).toEqual([]);
+    const again = host(draft());
+    expect((await reloaded.stash.restore('session-a', entry?.id ?? '', again.host)).ok).toBe(false);
+    expect(again.committed).toEqual([]);
+    control.refuseRemove = false;
+    await reloaded.stash.stash('session-a', {
+      text: 'next',
+      textAttachments: [],
+      pinTokens: {},
+      images: [],
+    });
+    expect([...records.values()].map((item) => item.text)).toEqual(['next']);
+    expect(localStorage.getItem('corral:prompt-stash-handoff:test:session-a')).toBeNull();
   });
 
   it('refuses the 21st entry without deleting an older one', async () => {
@@ -309,7 +353,11 @@ describe('prompt stash', () => {
     const [entry] = await listed(stash, 'session-a');
     expect(entry && stash.restorable(entry)).toEqual({ attachments: 1, expired: 1 });
     const { host: h, committed } = host(draft());
-    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({ ok: true, expired: 1 });
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({
+      ok: true,
+      expired: 1,
+      removed: true,
+    });
     expect(h.upload).not.toHaveBeenCalled();
     expect(committed[0]?.text).toBe('old note');
     expect(committed[0]?.attachments).toEqual([file(1)]);
@@ -388,6 +436,7 @@ describe('prompt stash', () => {
       let next = 0;
       const of = (namespace: string) =>
         createPromptStash({
+          namespace,
           open: async () => memory.scoped(namespace),
           now: () => clock.now,
           newId: () => `stash-${++next}`,

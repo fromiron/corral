@@ -15,12 +15,14 @@ import type { MentionItem } from './composerMenu.ts';
 // and instruction target), and the exact references it carries. Older drafts were text only.
 
 const key = (sessionId: string) => `corral:session-draft:${sessionId}`;
+const revisionKey = (sessionId: string) => `corral:session-draft-revision:${sessionId}`;
 const INTENTS: readonly SessionIntent[] = ['next', 'queue', 'steer', 'explain'];
 const KINDS = ['file', 'folder', 'result', 'run', 'role'];
 export const COMPOSER_DRAFT_SENT = 'corral:composer-draft-sent';
 export const CARRY_ANSWER = 'corral:carry-answer';
 const revisions = new Map<string, { value: string | null; revision: number }>();
 const consumed = new Map<string, number>();
+const derived = new Map<string, string | null>();
 
 export interface ComposerDraft {
   meetingMentions?: string[];
@@ -167,8 +169,17 @@ function recordRevision(sessionId: string, value: string | null) {
 }
 
 function persistDraft(sessionId: string, value: string | null) {
-  if (value) window.localStorage.setItem(key(sessionId), value);
-  else window.localStorage.removeItem(key(sessionId));
+  const storage = window.localStorage;
+  if (storage.getItem(key(sessionId)) !== value) {
+    try {
+      storage.setItem(revisionKey(sessionId), crypto.randomUUID());
+    } catch {
+      storage.removeItem(revisionKey(sessionId));
+    }
+    if (value) storage.setItem(key(sessionId), value);
+    else storage.removeItem(key(sessionId));
+  }
+  derived.set(sessionId, storage.getItem(revisionKey(sessionId)));
 }
 
 export function writeComposerDraft(sessionId: string, draft: ComposerDraft) {
@@ -181,20 +192,28 @@ export function writeComposerDraft(sessionId: string, draft: ComposerDraft) {
   return recordRevision(sessionId, value);
 }
 
-export function storeComposerDraft(sessionId: string, draft: ComposerDraft): number | null {
+export type StoredDraft = 'stored' | 'changed' | 'unavailable';
+
+export function storeComposerDraft(sessionId: string, draft: ComposerDraft): StoredDraft {
   const value = serializeComposerDraft(draft);
   try {
+    if (
+      !derived.has(sessionId) ||
+      window.localStorage.getItem(revisionKey(sessionId)) !== derived.get(sessionId)
+    )
+      return 'changed';
     persistDraft(sessionId, value);
   } catch {
-    return null;
+    return 'unavailable';
   }
-  return recordRevision(sessionId, value);
+  recordRevision(sessionId, value);
+  return 'stored';
 }
 
 export function composerDraftRevision(sessionId: string) {
   return (
     revisions.get(sessionId)?.revision ??
-    writeComposerDraft(sessionId, readComposerDraft(sessionId))
+    recordRevision(sessionId, serializeComposerDraft(readComposerDraft(sessionId)))
   );
 }
 
@@ -236,10 +255,11 @@ export function clearSessionDraft(sessionId: string) {
   revisions.delete(sessionId);
   consumed.delete(sessionId);
   try {
-    window.localStorage.removeItem(key(sessionId));
+    persistDraft(sessionId, null);
   } catch {
     // Storage can be refused; the in-memory revision is already gone.
   }
+  derived.delete(sessionId);
 }
 
 /** The text of a draft (older callers and the new-session purpose). */
