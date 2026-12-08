@@ -1070,6 +1070,27 @@ describe('Mod+S in the composer', () => {
     expect(document.body.textContent).toContain(messages.Composer.stash.changedWhileStashing);
   });
 
+  it('keeps a draft another window writes after the check and before the box is emptied', async () => {
+    const { container } = await mount(null);
+    const input = await typeOnly(container, 'older here');
+    const focus = HTMLTextAreaElement.prototype.focus;
+    let theirs: string | undefined;
+    const hook = vi.spyOn(HTMLTextAreaElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLTextAreaElement,
+    ) {
+      theirs ??= otherWindowWrites('typed after the check');
+      focus.call(this);
+    });
+    try {
+      await pressStash(input);
+    } finally {
+      hook.mockRestore();
+    }
+    expect(stashed().map((entry) => entry.text)).toEqual(['older here']);
+    expect(theirs).toBeDefined();
+    expect(window.localStorage.getItem('corral:session-draft:session')).toBe(theirs);
+  });
+
   it('brings the one stashed draft back into an empty box', async () => {
     await keep('only one');
     const { container } = await mount(null);

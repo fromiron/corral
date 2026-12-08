@@ -31,8 +31,10 @@ import {
   CARRY_ANSWER,
   COMPOSER_DRAFT_SENT,
   type ComposerDraft,
+  composerDraftRevision,
   joinCarriedAnswer,
   mergeTakenBack,
+  storeComposerDraft,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
 
@@ -278,7 +280,17 @@ export function useComposerDraft({
     window.addEventListener(COMPOSER_ATTACH, attach);
     return () => window.removeEventListener(COMPOSER_ATTACH, attach);
   }, [services.workspaceId, session.projectId, session.sessionId, input]);
+  const guardedWrite = useRef(false);
   useEffect(() => {
+    if (guardedWrite.current) {
+      guardedWrite.current = false;
+      const stored = storeComposerDraft(session.sessionId, composerDraft);
+      if (stored === 'changed') return;
+      if (stored === 'stored') {
+        draftRevision.current = composerDraftRevision(session.sessionId);
+        return;
+      }
+    }
     draftRevision.current = writeComposerDraft(session.sessionId, composerDraft);
   }, [session.sessionId, composerDraft]);
   useEffect(() => {
@@ -449,6 +461,9 @@ export function useComposerDraft({
     takeBack,
     restore,
     applyRestored,
+    guardNextWrite: () => {
+      guardedWrite.current = true;
+    },
     currentDraft,
     references,
     chips,

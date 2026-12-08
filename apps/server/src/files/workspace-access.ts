@@ -142,14 +142,13 @@ export class WorkspaceAccessStore {
           insert(null);
           return;
         }
-        const held = this.writerAt(key);
+        const writers = this.ownersAt(key).filter((access) => access.writer === 1);
+        const held = writers.find((access) => access.state === 'uncertain') ?? writers[0];
         const blocking =
           !writer || !held
             ? undefined
             : owner.kind === 'user'
-              ? this.ownersAt(key).find(
-                  (access) => access.writer === 1 && !this.lent(access, sessionId),
-                )
+              ? writers.find((access) => !this.lent(access, sessionId))
               : held;
         if (blocking) {
           const holder = this.holder(blocking);

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { probeServer, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { SCHEMA_VERSION } from '@corral/contracts';
 import { InProcessTransport, waitForProjection } from '@corral/core';
-import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import { crew } from './fixtures/branch-crew.ts';
@@ -337,4 +337,89 @@ it('a server without sharing lends a Join-waiting run’s copy to the person, an
     kind: 'text',
     text: 'merged\n',
   });
+});
+
+it('lends nothing while another step of the same run is still alive on the session copy', async () => {
+  const readerMayFinish = new Gate();
+  cleanups.push(async () => readerMayFinish.open());
+  const { sessionId, coordinator, workspaces } = await setup(
+    false,
+    new ScriptedAgentAdapter({
+      turns: 1,
+      beforeReply: async (_turn, input) => {
+        if (input.nodeId === 'reader') await readerMayFinish.wait();
+      },
+    }),
+  );
+  await workspaces.stopTask(sessionId, 'dev');
+  const graph = linearCorral(['entry', 'split', 'arm_a', 'arm_b', 'reader', 'writer', 'after']);
+  for (const node of graph.nodes)
+    if (node.type === 'agent' && node.invocation !== 'observer')
+      node.inputBindings = [{ kind: 'run_input', name: 'brief' }];
+  graph.roles.find((role) => role.id === 'writer_role')?.allowedWorkTools.push('write_file');
+  graph.nodes.push(
+    { id: 'inner', type: 'join', label: 'Isolated', policy: 'all', branchWorktrees: 'isolated' },
+    { id: 'outer', type: 'join', label: 'Outer', policy: 'all' },
+  );
+  graph.controlEdges = [
+    ['entry', 'split'],
+    ['entry', 'reader'],
+    ['split', 'arm_a'],
+    ['split', 'arm_b'],
+    ['arm_a', 'inner'],
+    ['arm_b', 'inner'],
+    ['inner', 'outer'],
+    ['reader', 'writer'],
+    ['writer', 'outer'],
+    ['outer', 'after'],
+    ['after', 'output'],
+  ].map(([source, target], index) => ({
+    id: 'e' + index,
+    source: source!,
+    target: target!,
+    sourcePort: 'out',
+    targetPort: 'in',
+  }));
+  const transport = new InProcessTransport(coordinator);
+  const { runId, receipt } = await transport.startRun({
+    schemaVersion: '0.1',
+    commandId: 'split_beside_writer',
+    definition: graph,
+    sessionId,
+    mode: 'mock',
+  });
+  assert(runId, JSON.stringify(receipt));
+  const waiting = await waitForProjection(
+    transport,
+    runId,
+    (p) =>
+      p.status === 'failed' ||
+      (p.status === 'awaiting_user' && Object.values(p.approvals).some((a) => a.joinWorktrees)),
+  );
+  expect(waiting.status).toBe('awaiting_user');
+  const document = await workspaces.readDocument(sessionId, 'a.txt');
+  const save = (operationId: string) =>
+    workspaces.changeDocument(sessionId, {
+      operationId,
+      kind: 'save',
+      target: document.target,
+      path: 'a.txt',
+      baseHash: hash('two\n'),
+      text: 'merged\n',
+      editVersion: 2,
+    });
+  // The reader is still running, and the writer after it would write beside the person.
+  await expect(save('while_reader_runs')).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE' });
+  readerMayFinish.open();
+  // Once only the Join is left, the copy is lent.
+  await expect
+    .poll(
+      () =>
+        save('after_steps_end').then(
+          (operation) => operation.state,
+          (error: { code?: string }) => error.code,
+        ),
+      { timeout: 10_000 },
+    )
+    .toBe('succeeded');
 });
