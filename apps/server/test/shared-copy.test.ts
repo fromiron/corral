@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { link, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentAdapter, ToolOutcome } from '@corral/contracts';
@@ -8,8 +9,10 @@ import { Coordinator, InProcessTransport, waitForProjection } from '@corral/core
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isolatedChecksAvailable } from '../src/files/check-isolation.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
+import { startCorralServer } from '../src/index.ts';
 import { crew } from './fixtures/branch-crew.ts';
 
 // A local host shares the Paddock (workbench.md 공유 개발 모드): agent writing runs, tasks,
@@ -24,7 +27,9 @@ afterEach(async () => {
 const live = () => ({ aborted: false, onCancel: (_fn: () => void) => () => {} });
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
-async function setup(shares: boolean) {
+type MutationIo = ConstructorParameters<typeof WorkspaceService>[0]['io'];
+
+async function setup(shares: boolean, io?: MutationIo) {
   const root = mkdtempSync(join(tmpdir(), 'corral-shared-copy-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', '-b', 'main', original]);
@@ -55,6 +60,7 @@ async function setup(shares: boolean) {
       clock,
       worktreeRoot: join(root, 'copies'),
       forbidden: [],
+      io,
       hostId: 'host',
       allowSharedDevelopment: shares,
     });
@@ -116,6 +122,7 @@ async function setup(shares: boolean) {
       await service.dispose();
       service = make();
     },
+    root,
     db,
     clock,
     target,
@@ -382,8 +389,8 @@ describe('a server without sharing keeps the single writer', () => {
   });
 });
 
-async function split(width: number) {
-  const s = await setup(true);
+async function split(width: number, io?: MutationIo) {
+  const s = await setup(true, io);
   s.run('crew');
   s.service.acquireRun('crew', 's1', true);
   await s.service.prepareRun('crew');
@@ -420,6 +427,7 @@ it('keeps consecutive steps in one arm and fences native commands', async () => 
   await call(0, 'a1', 'write_file', 'proposal', 'draft');
   expect(await call(0, 'a2', 'read_file', 'proposal')).toMatchObject({ text: 'draft' });
   await expect(call(1, 'b', 'read_file', 'proposal')).rejects.toThrow();
+  s.service.isolatedChecksAvailable = () => false;
   await expect(
     s.service.planCommand(
       {
@@ -958,3 +966,195 @@ it('continues an independent branch while the isolated Join awaits a choice', as
   expect(result.status).toBe('applied');
   await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
 });
+
+it.each(['delete', 'replace'])(
+  'preserves a save at displacement during Join %s',
+  async (change) => {
+    let target = '';
+    const { s, seal } = await split(2, {
+      rename: async (from, to) => {
+        if (from === target) writeFileSync(target, 'editor save');
+        return rename(from, to);
+      },
+    });
+    target = join(s.path, 'a.txt');
+    const { path } = s.db
+      .prepare('SELECT path FROM run_branch_worktrees WHERE arm_index=0')
+      .get() as { path: string };
+    if (change === 'delete') rmSync(join(path, 'a.txt'));
+    else writeFileSync(join(path, 'a.txt'), 'replacement');
+    const gate = await seal();
+    await expect(
+      s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'race', () => {}),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(readFileSync(target, 'utf8')).toBe('editor save');
+    expect(s.service.checkpointRestores('s1')[0]).toMatchObject({
+      operationId: 'race',
+      state: 'partial',
+    });
+  },
+);
+
+it('preserves a file created at the install path and records a partial Join', async () => {
+  let target = '';
+  const { s, call, seal } = await split(2, {
+    link: async (from, to) => {
+      if (to === target) writeFileSync(target, 'saved during install', { flag: 'wx' });
+      return link(from, to);
+    },
+  });
+  target = join(s.path, 'new.txt');
+  await call(0, 'author', 'write_file', 'new.txt', 'from arm');
+  const gate = await seal();
+  await expect(
+    s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'install', () => {}),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(readFileSync(target, 'utf8')).toBe('saved during install');
+  expect(s.service.checkpointRestores('s1')[0]?.state).toBe('partial');
+});
+
+it.skipIf(!isolatedChecksAvailable())(
+  'runs a confined foreground command in its isolated arm',
+  async () => {
+    const { s } = await split(2);
+    const arms = s.db.prepare('SELECT path FROM run_branch_worktrees ORDER BY arm_index').all() as {
+      path: string;
+    }[];
+    mkdirSync(join(arms[0]!.path, 'sub'));
+    const workspaceRef = {
+      kind: 'run_arm_paddock',
+      runId: 'crew',
+      splitActivationId: 'split1',
+      armIndex: 0,
+    } as const;
+    const input = {
+      runId: 'crew',
+      executionId: 'a',
+      effectId: 'command',
+      attemptNo: 1,
+      workspaceRef,
+      request: {
+        command: `test "$PWD" = /workspace/sub && test ! -e "${s.path}" && printf confined > result`,
+        cwd: 'sub',
+      },
+    };
+    const plan = await s.service.planCommand(input, live());
+    expect(plan.workspaceRef).toEqual(workspaceRef);
+    expect(await s.service.runCommand(input, plan, plan.fingerprint, live())).toMatchObject({
+      state: 'completed',
+      exitCode: 0,
+      cleanupConfirmed: true,
+    });
+    expect(readFileSync(join(arms[0]!.path, 'sub/result'), 'utf8')).toBe('confined');
+    for (const path of [s.path, arms[1]!.path])
+      expect(existsSync(join(path, 'sub/result'))).toBe(false);
+  },
+);
+
+it('pauses at the end of in-flight arm setup and dispatches the arms after Resume', async () => {
+  const s = await setup(true);
+  const ready = join(s.root, 'setup-started');
+  const release = join(s.root, 'setup-release');
+  await s.service.configure('default', {
+    setupRevision: 0,
+    setupCommand: `touch '${ready}'; while [ ! -f '${release}' ]; do sleep 0.05; done; echo ok > ready.txt`,
+  });
+  const { runId, transport, coordinator } = await crewRun(
+    s,
+    new ScriptedAgentAdapter({ turns: 1 }),
+  );
+  await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 10000 });
+  const control = (type: 'pause' | 'resume') =>
+    coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: type,
+      runId,
+      type,
+      payload: { scope: 'run' },
+    });
+  try {
+    control('pause');
+    expect(coordinator.getSnapshot(runId).projection.status).toBe('pausing');
+  } finally {
+    writeFileSync(release, '');
+  }
+  const paused = await waitForProjection(transport, runId, (p) =>
+    ['failed', 'paused'].includes(p.status),
+  );
+  expect(paused.status).toBe('paused');
+  expect(Object.values(paused.executions).map((e) => e.nodeId)).not.toContain('a1');
+  const rows = s.db.prepare('SELECT state,path FROM run_branch_worktrees').all() as {
+    state: string;
+    path: string;
+  }[];
+  expect(rows.map((r) => r.state)).toEqual(['active', 'active']);
+  for (const arm of rows) expect(readFileSync(join(arm.path, 'ready.txt'), 'utf8')).toBe('ok\n');
+  control('resume');
+  const waiting = await waitForProjection(
+    transport,
+    runId,
+    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
+  );
+  const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees)!;
+  expect(approval.joinWorktrees?.arms).toHaveLength(2);
+  await transport.sendCommand({
+    schemaVersion: '0.1',
+    runId,
+    type: 'resolve_approval',
+    commandId: 'join',
+    expectedControlRevision: waiting.controlRevision,
+    payload: {
+      approvalId: approval.approvalId,
+      decision: 'approve',
+      routeId: 'continue_without_apply',
+      subjectVersionId: approval.subjectVersionIds[0]!,
+    },
+  });
+  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+});
+
+it.each([false, true])(
+  'recovers a sealed Join at server startup according to outstanding arm ownership (%s)',
+  async (held) => {
+    const s = await setup(true);
+    const { runId, transport } = await crewRun(s, new ScriptedAgentAdapter({ turns: 1 }));
+    await waitForProjection(transport, runId, (p) =>
+      Object.values(p.approvals).some((a) => a.joinWorktrees),
+    );
+    const [arm, sibling] = s.db
+      .prepare("SELECT path FROM run_branch_worktrees WHERE state='sealed' ORDER BY arm_index")
+      .all() as [{ path: string }, { path: string }];
+    if (held)
+      s.db
+        .prepare(
+          "INSERT INTO workspace_access(owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state) VALUES('user','setup','s1',?,1,1,'active')",
+        )
+        .run(arm.path);
+    const workspace = join(s.root, 'restart');
+    mkdirSync(join(workspace, '.corral'), { recursive: true });
+    const file = join(workspace, '.corral/corral.db');
+    await s.db.backup(file);
+    const server = await startCorralServer({
+      workspace,
+      worktreeRoot: join(s.root, 'copies'),
+      port: 0,
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+    });
+    const db = openDatabase(file);
+    try {
+      expect(
+        db
+          .prepare("SELECT state FROM workspace_access WHERE owner_kind='run' AND owner_id=?")
+          .get(runId),
+      ).toEqual({ state: held ? 'uncertain' : 'released' });
+      expect(existsSync(arm.path)).toBe(held);
+      expect(existsSync(sibling.path)).toBe(false);
+      expect(
+        db.prepare('SELECT state FROM run_branch_worktrees WHERE path=?').get(arm.path),
+      ).toEqual({ state: held ? 'uncertain' : 'removed' });
+    } finally {
+      db.close();
+      await server.close();
+    }
+  },
+);

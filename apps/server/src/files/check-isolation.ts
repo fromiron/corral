@@ -27,7 +27,12 @@ export function isolatedChecksAvailable(): boolean {
 }
 
 /** Same namespace boundary as the Pi sandbox; only the captured check copy is writable. */
-export async function isolatedCheckLaunch(directory: string, executable: string, argv: string[]) {
+export async function isolatedCheckLaunch(
+  directory: string,
+  executable: string,
+  argv: string[],
+  commandOptions?: { cwd: string },
+) {
   if (process.platform !== 'linux' || !existsSync('/usr/bin/bwrap'))
     throw new Error('Linux check isolation requires bubblewrap; no fallback was started');
   const source = await realpath(executable);
@@ -48,8 +53,7 @@ export async function isolatedCheckLaunch(directory: string, executable: string,
       'ALL',
       '--clearenv',
       '--as-pid-1',
-      '--json-status-fd',
-      '3',
+      ...(commandOptions ? [] : ['--json-status-fd', '3']),
       ...linuxSystemMounts(),
       '--tmpfs',
       '/usr/local',
@@ -104,7 +108,7 @@ export async function isolatedCheckLaunch(directory: string, executable: string,
       'NPM_CONFIG_GLOBALCONFIG',
       '/home/check/global-npmrc',
       '--chdir',
-      '/workspace',
+      resolve('/workspace', commandOptions?.cwd ?? '.'),
       '--',
       command,
       ...argv,

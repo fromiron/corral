@@ -675,8 +675,10 @@ async function createCorralServer(
     files,
     join(workspace.root, '.corral', 'acp'),
   );
-  files.confirmWorkerRecovery(external.protectedRuns());
   resources.defer(() => files.dispose());
+  const protectedRuns = external.protectedRuns();
+  await files.recoverSealedBranches(protectedRuns);
+  files.confirmWorkerRecovery(protectedRuns);
   await files.recoverRetiredLanguageProcesses();
 
   const previews: PreviewService = new PreviewService({

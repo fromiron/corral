@@ -670,6 +670,7 @@ interface RecipeRun {
   failureSignature?: string;
 }
 interface LiveRun {
+  preparingSplits: Set<string>;
   stepWorkspaces: Map<string, WorkspaceRef>;
   recipes: Map<string, RecipeRun>;
   runId: string;
@@ -2788,6 +2789,7 @@ export class Coordinator {
       projection: emptyProjection(runId),
       stop: { aborted: false },
       activations: new Map(),
+      preparingSplits: new Set(),
       stepWorkspaces: new Map(),
       handles: new Map(),
       rounds: new Map(),
@@ -5109,12 +5111,13 @@ export class Coordinator {
   private maybePaused(run: LiveRun) {
     if (run.projection.status !== 'pausing') return;
     if (this.serviceRuns.has(run) || this.previewRuns.has(run) || this.stoppingServices.has(run)) {
-      void this.stopOwnedServices(run).then(
+      void this.stopCommandAndPreviewServices(run).then(
         () => this.maybePaused(run),
         () => this.failRun(run, 'service_termination_unconfirmed'),
       );
       return;
     }
+    if (run.preparingSplits.size) return;
     const activeEffects = Object.values(run.projection.effects).some(
       (e) =>
         e.status === 'admitted' &&
@@ -6012,7 +6015,12 @@ export class Coordinator {
       void this.stopOwnedServices(run).catch(() => {});
       return;
     }
-    if (this.serviceRuns.has(run) || this.previewRuns.has(run) || this.stoppingServices.has(run)) {
+    if (
+      run.preparingSplits.size ||
+      this.serviceRuns.has(run) ||
+      this.previewRuns.has(run) ||
+      this.stoppingServices.has(run)
+    ) {
       run.stop.aborted = true;
       for (const execution of Object.values(run.projection.executions))
         if (!TERMINAL_EXECUTION_STATUSES.has(execution.status))
@@ -6203,14 +6211,20 @@ export class Coordinator {
     };
     return {
       split: async (id, targets) => {
-        this.serviceRuns.add(run);
-        await this.files!.createBranchWorktrees!(
-          run.runId,
-          id,
-          targets.map(
-            (t) => run.snapshot.definition.nodes.find((n) => n.id === t.nodeId)?.label ?? t.nodeId,
-          ),
-        );
+        run.preparingSplits.add(id);
+        try {
+          await this.files!.createBranchWorktrees!(
+            run.runId,
+            id,
+            targets.map(
+              (t) =>
+                run.snapshot.definition.nodes.find((n) => n.id === t.nodeId)?.label ?? t.nodeId,
+            ),
+          );
+        } finally {
+          run.preparingSplits.delete(id);
+        }
+        await this.boundary(run);
       },
       activate: (nodeId, iteration, arm) => {
         workspace(nodeId, arm);
@@ -9587,7 +9601,12 @@ export class Coordinator {
       });
       return;
     }
-    if (this.serviceRuns.has(run) || this.previewRuns.has(run) || this.stoppingServices.has(run)) {
+    if (
+      run.preparingSplits.size ||
+      this.serviceRuns.has(run) ||
+      this.previewRuns.has(run) ||
+      this.stoppingServices.has(run)
+    ) {
       void this.stopOwnedServices(run).then(
         () => this.endRun(run, to, reason),
         () => this.failRun(run, 'service_termination_unconfirmed'),
@@ -9602,7 +9621,14 @@ export class Coordinator {
   }
 
   /** Run-owned services outlive a tool call, but never a pause or confirmed Run ending. */
-  private stopOwnedServices(run: LiveRun): Promise<void> {
+  private async stopOwnedServices(run: LiveRun): Promise<void> {
+    await Promise.all([
+      ...(run.preparingSplits.size ? [this.files?.stopBranchSetup?.(run.runId)] : []),
+      this.stopCommandAndPreviewServices(run),
+    ]);
+  }
+
+  private stopCommandAndPreviewServices(run: LiveRun): Promise<void> {
     const pending = this.stoppingServices.get(run);
     if (pending) return pending;
     if (!this.serviceRuns.has(run) && !this.previewRuns.has(run)) return Promise.resolve();
