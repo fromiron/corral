@@ -1,6 +1,7 @@
 export type { LucideIcon } from 'lucide-react';
 export {
   Activity,
+  AppWindow,
   Archive,
   ArchiveRestore,
   ArrowDown,

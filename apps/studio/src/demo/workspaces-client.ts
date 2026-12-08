@@ -76,6 +76,7 @@ export function createDemoWorkspaces(
     commandOutput: noCheckpoints,
     stopCommand: noCheckpoints,
     previews: async () => [],
+    previewCandidates: async () => [],
     watchPreviews: (_sessionId, { changed }) => {
       let active = true;
       queueMicrotask(() => {

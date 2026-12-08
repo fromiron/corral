@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { PortCandidate } from '@corral/contracts';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -13,11 +14,13 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { type PreviewTabs, PreviewTabsContext } from './browser/previewTabs.tsx';
+import { type LivePreviews, LivePreviewsContext } from './livePreviews.tsx';
 import { ServicePreview } from './ServicePreview.tsx';
 
 const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
   tabs: null as PreviewTabs | null,
+  previews: null as LivePreviews | null,
   hide: () => {},
   desktop: null as { openPreview: (...args: unknown[]) => Promise<void> } | null,
   workspaces: {
@@ -48,7 +51,9 @@ beforeEach(() => {
   fixture.workspaces.commands.mockResolvedValue([]);
   fixture.desktop = null;
   fixture.tabs = null;
+  fixture.previews = null;
   fixture.workspaces.stopPreview.mockClear();
+  fixture.workspaces.startPreview.mockReset();
 });
 afterEach(async () => {
   for (const dispose of disposals.splice(0)) await dispose();
@@ -60,9 +65,11 @@ function Host() {
   const [shown, setShown] = useState(true);
   fixture.hide = () => setShown(false);
   return (
-    <PreviewTabsContext.Provider value={fixture.tabs}>
-      {shown ? <ServicePreview sessionId="session_a" projectId="project_a" /> : null}
-    </PreviewTabsContext.Provider>
+    <LivePreviewsContext.Provider value={fixture.previews}>
+      <PreviewTabsContext.Provider value={fixture.tabs}>
+        {shown ? <ServicePreview sessionId="session_a" projectId="project_a" /> : null}
+      </PreviewTabsContext.Provider>
+    </LivePreviewsContext.Provider>
   );
 }
 
@@ -186,4 +193,74 @@ it('tells a failed service list apart from no service, and reads it again on Try
   await flush();
   expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(container.textContent).toContain('No service is running');
+});
+
+// workbench.md 서비스 포트 후보: the rows under the port input start the preview at once.
+const DEV: PortCandidate = {
+  id: 'candidate_dev',
+  ownerKind: 'command',
+  ownerId: 'cmd_1',
+  ownerLabel: 'Run #1',
+  port: 5173,
+  copyGeneration: 3,
+  observedAt: '2026-12-08T00:00:00.000Z',
+};
+const TERMINAL: PortCandidate = {
+  id: 'candidate_terminal',
+  ownerKind: 'terminal',
+  ownerId: 'terminal_1',
+  ownerLabel: 'Terminal 1',
+  port: 3000,
+  copyGeneration: 3,
+  observedAt: '2026-12-08T00:00:00.000Z',
+};
+function withCandidates(candidates: PortCandidate[]) {
+  fixture.previews = {
+    sessionId: 'session_a',
+    state: 'ready',
+    leases: [],
+    candidates,
+    runIds: [],
+    open: () => {},
+    retry: () => {},
+  };
+}
+const candidateRow = (container: HTMLElement, name: string) =>
+  container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+
+it('a port row under the port input fills the port and opens the preview from that candidate', async () => {
+  withCommand();
+  withCandidates([DEV, TERMINAL]);
+  const open = vi.fn(() => true);
+  fixture.tabs = { open };
+  const { container } = await render('/sessions/session_a?panel=preview');
+  const list = container.querySelector(`ul[aria-label="${messages.Preview.candidates}"]`);
+  expect(list?.querySelectorAll('button')).toHaveLength(2);
+  await act(async () => candidateRow(container, 'localhost:3000 · Terminal 1')?.click());
+  await flush();
+  expect(fixture.workspaces.startPreview).toHaveBeenCalledWith('session_a', {
+    candidateId: 'candidate_terminal',
+    ownerKind: 'terminal',
+    copyGeneration: 3,
+  });
+  expect(container.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('3000');
+  expect(open.mock.calls).toEqual([['lease_svc', { started: true }]]);
+});
+
+it('with only a terminal’s port and no running command, shows the section and its rows, not “no service”', async () => {
+  fixture.services = { mode: 'server', workspaceId: 'local', workspaces: fixture.workspaces };
+  withCandidates([TERMINAL]);
+  fixture.tabs = { open: vi.fn(() => true) };
+  const { container } = await render('/sessions/session_a?panel=preview');
+  expect(container.textContent).not.toContain(messages.Preview.noService);
+  expect(container.textContent).toContain(messages.Preview.service);
+  expect(candidateRow(container, 'localhost:3000 · Terminal 1')).not.toBeNull();
+});
+
+it('shows no port rows where the pane says previews open in the desktop app', async () => {
+  withCommand();
+  withCandidates([DEV, TERMINAL]);
+  const { container } = await render('/sessions/session_a?panel=preview');
+  expect(container.textContent).toContain(messages.Preview.desktopOnly);
+  expect(container.textContent).not.toContain('localhost:');
 });

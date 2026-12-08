@@ -4776,7 +4776,10 @@
     "liveWorktree": "live worktree",
     "runSnapshot": "Run snapshot",
     "readFailed": "Could not read running previews.",
-    "retryList": "Retry"
+    "retryList": "Retry",
+    "candidates": "Ports you can open",
+    "candidateFailed": "Could not open {address}. The service stopped or its port owner could not be confirmed.",
+    "openCandidate": "Open preview (:{port})"
   },
   "Packages": {
     "title": "Packages",
