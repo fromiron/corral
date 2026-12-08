@@ -233,6 +233,7 @@ export interface WorkSession {
   parentSessionId?: string | null;
   delegationOrigin?: DelegationOrigin | null;
   comparisonOrigin?: ComparisonOrigin | null;
+  reviewPrOrigin?: import('@corral/contracts').ReviewPrOrigin | null;
   imported?: import('@corral/contracts').CliImportOrigin;
   entries: SessionEntry[];
   /** present only for a meeting; changed only by the meeting service. */
@@ -249,6 +250,15 @@ export const SESSION_CRITERION_MAX = 200;
 export const SessionCriteria = z
   .array(z.string().trim().min(1).max(SESSION_CRITERION_MAX))
   .max(SESSION_CRITERIA_MAX);
+
+export interface StoredWorkSession extends WorkSession {
+  reviewPrOrigin: import('@corral/contracts').ReviewPrOrigin | null;
+}
+
+export interface CreatePrReviewSessionResponse {
+  session: StoredWorkSession;
+  created: boolean;
+}
 
 export interface SessionChange {
   title?: string;
@@ -424,6 +434,7 @@ export function planSessionCreate(
   return {
     ok: true,
     session: {
+      reviewPrOrigin: null,
       sessionId: context.sessionId,
       projectId: input.projectId,
       corralId: input.corralId ?? null,
@@ -449,9 +460,10 @@ function currentEntryStart(start: SessionEntryStart): SessionEntryStart {
   return { ...start, choice: currentAutoModelChoice(start.choice) };
 }
 
-export function restoreSessionChoices(session: WorkSession): WorkSession {
+export function restoreSessionChoices(session: WorkSession): StoredWorkSession {
   return {
     ...session,
+    reviewPrOrigin: session.reviewPrOrigin ?? null,
     auto: session.auto ? currentAutoModelChoice(session.auto) : null,
     entries: session.entries.map((entry) =>
       entry.start && (entry.state === 'queued' || entry.state === 'undelivered')
@@ -895,7 +907,7 @@ export const sessionTitle = (session: WorkSession): SessionTitle => ({
   meeting: Boolean(session.meeting),
 });
 
-export function sortSessions(sessions: WorkSession[]): WorkSession[] {
+export function sortSessions<T extends WorkSession>(sessions: T[]): T[] {
   return [...sessions].sort(
     (a, b) =>
       Number(b.pinned) - Number(a.pinned) ||

@@ -130,6 +130,7 @@ import {
 } from '../processes/pty-session.ts';
 import { CommandCapacityError, CommandRuntime, type UserTaskOwner } from '../processes/runtime.ts';
 import { commandEnvironment, listShells, resolveShellCommand } from '../processes/shells.ts';
+import { requireReviewConfig } from '../repo-config/review-tree.ts';
 import { systemTimers } from '../runtime.ts';
 import { isolatedChecksAvailable } from './check-isolation.ts';
 import { redactToolText } from './check-output.ts';
@@ -491,6 +492,8 @@ interface WorktreeRow {
   worktree_path: string;
   base_commit: string;
   base_tree: string;
+  pinned_head_tree: string | null;
+  comparison_base_commit: string | null;
   created_branch: string | null;
   reviewed_tree: string | null;
   created_at: string;
@@ -1208,7 +1211,27 @@ export class WorkspaceService implements FileTools {
       : null;
   }
 
+  assertReviewWritable(sessionId: string) {
+    if (
+      this.db
+        .prepare('SELECT 1 FROM work_sessions WHERE id=? AND review_pr_origin_json IS NOT NULL')
+        .get(sessionId)
+    )
+      throw new WorkspaceError(
+        'CAPABILITY_DENIED',
+        'This action is unavailable in a PR review session',
+      );
+  }
+
+  withReviewCopy<T>(sessionId: string, work: () => Promise<T>) {
+    const row = this.worktree(sessionId);
+    if (!row?.pinned_head_tree)
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'No pinned review copy');
+    return this.lease(row.worktree_path, work);
+  }
+
   async setupNewCopy(sessionId: string): Promise<SetupSummary | null> {
+    if (this.worktree(sessionId)?.pinned_head_tree) return null;
     try {
       return await this.setups.startForNewCopy(sessionId);
     } catch {
@@ -1217,6 +1240,7 @@ export class WorkspaceService implements FileTools {
   }
 
   startSetup(sessionId: string, input: { operationId: string; target: WorkspaceTarget }) {
+    requireReviewConfig(this.db, sessionId);
     return this.setups.start(sessionId, input);
   }
 
@@ -1290,6 +1314,7 @@ export class WorkspaceService implements FileTools {
     baseCommit?: string,
     options: { branchTitle?: string } = {},
   ): Promise<WorktreeView> {
+    this.assertReviewWritable(sessionId);
     if (baseCommit !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseCommit))
       throw new WorkspaceError('SCHEMA_INVALID', 'a full commit hash is required');
     const binding = this.binding(projectId);
@@ -2467,6 +2492,7 @@ export class WorkspaceService implements FileTools {
       input.hunkIds.some((id) => !patch.hunks.some((hunk) => hunk.id === id))
     )
       throw new WorkspaceError('REVISION_CONFLICT', 'selected patch changed');
+    if (input.action === 'apply_original') this.assertReviewWritable(sessionId);
     const target = input.action === 'apply_original' ? 'original' : 'working_copy';
     const row = await this.checkpointTarget(sessionId, target);
     return this.lease(row.worktree_path, async () => {
@@ -2947,7 +2973,14 @@ export class WorkspaceService implements FileTools {
   private async snapshotTree(worktree: string, isolation?: 'linux-bwrap'): Promise<string> {
     const index = join(tmpdir(), `corral-index-${randomUUID()}`);
     const env = {
-      ...(isolation ? await checkGitEnvironment(worktree) : {}),
+      ...(isolation ||
+      this.db
+        .prepare(
+          'SELECT 1 FROM session_worktrees WHERE worktree_path=? AND pinned_head_tree IS NOT NULL AND removed_at IS NULL',
+        )
+        .get(worktree)
+        ? await checkGitEnvironment(worktree)
+        : {}),
       GIT_INDEX_FILE: index,
     };
     try {
@@ -4088,6 +4121,7 @@ export class WorkspaceService implements FileTools {
   /** Stage, unstage, commit (P13), branch, switch, fetch, pull or push (P14) in a managed copy. */
   async changeGit(sessionId: string, raw: GitWriteCommand): Promise<GitOperation> {
     const command = GitWriteCommand.parse(raw);
+    if (command.kind === 'push') this.assertReviewWritable(sessionId);
     const paths = (
       command.kind === 'commit'
         ? command.staged
@@ -4611,6 +4645,7 @@ export class WorkspaceService implements FileTools {
 
   /** A manual click authorizes this one launch; automatic callers require fingerprint trust. */
   async verify(sessionId: string, projectId: string, commandId: string): Promise<string> {
+    requireReviewConfig(this.db, sessionId);
     const binding = this.binding(projectId);
     const row = this.worktree(sessionId);
     if (!binding || !row || row.binding_id !== binding.id)
@@ -4674,6 +4709,7 @@ export class WorkspaceService implements FileTools {
 
   private checkContext(input: CheckExecution) {
     const context = this.projectToolContext(input);
+    requireReviewConfig(this.db, context.sessionId);
     if (!input.selection.checkIds.includes(input.commandId))
       throw new ToolRefusal('CAPABILITY_DENIED', 'check is not selected');
     const command = context.config.checks.find((check) => check.id === input.commandId);
@@ -5313,6 +5349,7 @@ export class WorkspaceService implements FileTools {
           fingerprint,
           command,
           beforeLaunch: async (directory) => {
+            requireReviewConfig(this.db, sessionId);
             if (!this.binding(projectId)?.trusted) throw new Error('repository trust was revoked');
             const current = await checkLaunchFingerprint(
               directory,
@@ -7748,6 +7785,8 @@ export class WorkspaceService implements FileTools {
     worktree: string;
     root: string;
     baseTree: string;
+    pinnedHeadTree: string | null;
+    comparisonBaseCommit: string | null;
     reviewedAt: string | null;
     copyGeneration: number;
   } | null {
@@ -7761,6 +7800,8 @@ export class WorkspaceService implements FileTools {
       worktree: row.worktree_path,
       root: binding.root_path,
       baseTree: row.base_tree,
+      pinnedHeadTree: row.pinned_head_tree,
+      comparisonBaseCommit: row.comparison_base_commit,
       reviewedAt: row.reviewed_at ?? null,
       copyGeneration: row.copy_generation,
     };

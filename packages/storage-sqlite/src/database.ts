@@ -1050,6 +1050,35 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       PRIMARY KEY (source, native_session_id)
     ) STRICT;`,
   },
+  {
+    name: '0066_pr_review_sessions',
+    sql: `ALTER TABLE work_sessions ADD COLUMN review_pr_origin_json TEXT CHECK(json_valid(review_pr_origin_json));
+    CREATE UNIQUE INDEX work_sessions_active_review_pr ON work_sessions(project_id,
+      lower(json_extract(review_pr_origin_json,'$.repository')), json_extract(review_pr_origin_json,'$.number'))
+      WHERE archived_at IS NULL AND review_pr_origin_json IS NOT NULL;
+    ALTER TABLE session_worktrees ADD COLUMN checkout_commit TEXT GENERATED ALWAYS AS (base_commit) VIRTUAL;
+    ALTER TABLE session_worktrees ADD COLUMN comparison_base_commit TEXT;
+    ALTER TABLE session_worktrees ADD COLUMN pinned_head_tree TEXT;
+    ALTER TABLE session_worktrees ADD COLUMN review_config_json TEXT;
+    CREATE TABLE pr_review_session_commands (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, command_id TEXT NOT NULL,
+      request_hash TEXT NOT NULL, session_id TEXT NOT NULL, binding_id TEXT NOT NULL,
+      origin_json TEXT NOT NULL CHECK(json_valid(origin_json)), title TEXT NOT NULL, created INTEGER NOT NULL,
+      published INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project_id,command_id)
+    ) STRICT;
+    CREATE TABLE pr_review_refresh_receipts (
+      operation_id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      source_generation INTEGER NOT NULL, origin_json TEXT NOT NULL CHECK(json_valid(origin_json)), result_json TEXT
+    ) STRICT;
+    CREATE UNIQUE INDEX pr_review_refresh_pending ON pr_review_refresh_receipts(session_id) WHERE result_json IS NULL;
+    CREATE TABLE pr_review_config_approvals (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE, tree TEXT NOT NULL, digest TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE pr_review_observations (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE, view_json TEXT NOT NULL CHECK(json_valid(view_json))
+    ) STRICT;
+    ALTER TABLE review_decisions ADD COLUMN review_copy_generation INTEGER;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

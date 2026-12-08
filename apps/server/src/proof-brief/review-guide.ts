@@ -20,6 +20,8 @@ import { proofGitEnvironment, textLineCount, treeText } from './tree-file.ts';
 
 type GuideCopy = Pick<WorktreeView, 'bindingId' | 'baseCommit' | 'copyGeneration'>;
 export type ProofComparisonTrees = {
+  workingTree?: string;
+  comparisonBaseCommit?: string | null;
   directory: string;
   baseTree: string;
   headTree: string;
@@ -88,7 +90,7 @@ export class ReviewGuideService {
 
   private async target(
     sessionId: string,
-    { directory, baseTree, headTree, copy }: ProofComparisonTrees,
+    { directory, baseTree, headTree, copy, comparisonBaseCommit }: ProofComparisonTrees,
     readCriteria: () => readonly string[],
   ): Promise<ReviewGuideTarget> {
     if (!copy) throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
@@ -102,11 +104,13 @@ export class ReviewGuideService {
         throw error;
       }
     };
-    const headSha = TreeHash.parse(await read(['rev-parse', '--verify', 'HEAD^{commit}'], null));
+    const headSha = comparisonBaseCommit
+      ? baseCommit
+      : TreeHash.parse(await read(['rev-parse', '--verify', 'HEAD^{commit}'], null));
     const baseRef = `refs/corral/${sessionId}/base`;
     const [headRef, mergeBase, pinnedBase] = await Promise.all([
-      read(['symbolic-ref', '-q', 'HEAD'], 'HEAD'),
-      read(['merge-base', baseCommit, headSha], null),
+      comparisonBaseCommit ? 'HEAD' : read(['symbolic-ref', '-q', 'HEAD'], 'HEAD'),
+      comparisonBaseCommit ?? read(['merge-base', baseCommit, headSha], null),
       read(['rev-parse', '--verify', '--quiet', baseRef], null),
     ]);
     if (pinnedBase !== baseTree)
