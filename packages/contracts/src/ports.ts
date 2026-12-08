@@ -122,6 +122,7 @@ export interface CallableTarget {
 }
 
 export interface AgentStartInput {
+  workspaceRef?: import('./workspace-ref.ts').WorkspaceRef;
   sessionId?: string;
   /** Host-owned provenance for a conversational response, never inferred from the role. */
   meeting?: MeetingRunOrigin;

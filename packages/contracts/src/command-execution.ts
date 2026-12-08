@@ -34,6 +34,7 @@ export interface PreviewServiceRegistration {
   request: RunCommandArgs;
 }
 export interface CommandExecution {
+  workspaceRef?: import('./workspace-ref.ts').WorkspaceRef;
   runId: string;
   executionId: string;
   attemptNo: number;

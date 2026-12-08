@@ -10,6 +10,7 @@ import type {
   OpenPreviewCandidate,
   PortCandidate,
   PreviewControlObservation,
+  WorkspaceRef,
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import { type DefaultTreeAdapterTypes, parse, serialize } from 'parse5';
@@ -59,6 +60,7 @@ const HOST = '127.0.0.2';
 
 /** No origin is granted because it is loopback: every lease owns its listener and path key. */
 interface PreviewRunOwner {
+  workspaceRef?: WorkspaceRef;
   runId: string;
   authorizeTarget?: ((leaseId: string) => void) | undefined;
 }
@@ -68,6 +70,7 @@ export class PreviewService {
     string,
     {
       view: WorkspacePreview;
+      workspaceRef?: WorkspaceRef;
       server: Server;
       root: string;
       secret: string;
@@ -84,7 +87,11 @@ export class PreviewService {
     }
   >();
   readonly candidates?: PreviewCandidates;
-  private readonly resolveRoot: (sessionId: string, runId?: string) => Promise<string>;
+  private readonly resolveRoot: (
+    sessionId: string,
+    runId?: string,
+    workspaceRef?: WorkspaceRef,
+  ) => Promise<string>;
   private readonly attest?: SessionConnectionAttestation;
   private readonly operationRun?: (
     sessionId: string,
@@ -131,7 +138,11 @@ export class PreviewService {
   }
 
   constructor(options: {
-    resolveRoot: (sessionId: string, runId?: string) => Promise<string>;
+    resolveRoot: (
+      sessionId: string,
+      runId?: string,
+      workspaceRef?: WorkspaceRef,
+    ) => Promise<string>;
     attestConnection?: SessionConnectionAttestation;
     candidates?: PreviewCandidates;
     operationRun?: (
@@ -211,7 +222,7 @@ export class PreviewService {
   ): Promise<WorkspacePreview> {
     const path = safeAssetPath(input.path);
     if (!ENTRY.has(extname(path).toLowerCase())) throw new Error('file has no supported preview');
-    const root = await this.resolveRoot(sessionId, input.runId);
+    const root = await this.resolveRoot(sessionId, input.runId, owner?.workspaceRef);
     const read = async (path: string) => {
       const snapshot = input.runId ? await this.readSnapshot?.(sessionId, input.runId, path) : null;
       if (snapshot) {
@@ -276,7 +287,7 @@ export class PreviewService {
         if (
           view.state !== 'ready' ||
           request.headers.host !== new URL(origin).host ||
-          (await this.resolveRoot(sessionId, input.runId)) !== root
+          (await this.resolveRoot(sessionId, input.runId, owner?.workspaceRef)) !== root
         )
           throw new Error('lease no longer owns this worktree');
         const url = new URL(request.url ?? '', origin);
@@ -288,7 +299,10 @@ export class PreviewService {
         );
         const bytes = await read(rel);
         // Revocation during file I/O must not publish the bytes.
-        if (view.state !== 'ready' || (await this.resolveRoot(sessionId, input.runId)) !== root)
+        if (
+          view.state !== 'ready' ||
+          (await this.resolveRoot(sessionId, input.runId, owner?.workspaceRef)) !== root
+        )
           throw new Error('preview revoked');
         response.writeHead(200, {
           'content-type': MIME[extname(rel).toLowerCase()] ?? 'application/octet-stream',
@@ -320,6 +334,7 @@ export class PreviewService {
     view.origin = origin;
     view.url = `${origin}${prefix}${path.split('/').map(encodeURIComponent).join('/')}`;
     this.leases.set(view.leaseId, {
+      workspaceRef: owner?.workspaceRef,
       view,
       root,
       server,
@@ -522,6 +537,7 @@ export class PreviewService {
           })
         : undefined;
     this.leases.set(view.leaseId, {
+      workspaceRef: owner?.workspaceRef,
       view,
       root,
       server,
@@ -585,7 +601,8 @@ export class PreviewService {
     )
       return null;
     try {
-      if ((await this.resolveRoot(sessionId, lease.view.runId)) !== lease.root) return null;
+      if ((await this.resolveRoot(sessionId, lease.view.runId, lease.workspaceRef)) !== lease.root)
+        return null;
       if (lease.service) {
         if (
           !this.operationRun ||
@@ -605,7 +622,7 @@ export class PreviewService {
       }
       if (
         lease.view.state !== 'ready' ||
-        (await this.resolveRoot(sessionId, lease.view.runId)) !== lease.root
+        (await this.resolveRoot(sessionId, lease.view.runId, lease.workspaceRef)) !== lease.root
       )
         return null;
       return {

@@ -28,6 +28,7 @@ import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-ch
 import { SecretRequest, SecretResponseRecord } from './secret-requests.ts';
 import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
 import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
+import { JoinWorktrees, WorkspaceRef } from './workspace-ref.ts';
 
 // RunEvent = envelope (contracts/event-envelope.schema.json) + a typed payload for each entry
 // of contracts/event-catalog.json. Events are committed facts; commands are only intents.
@@ -169,6 +170,7 @@ export type StepStart = z.infer<typeof StepStart>;
 export const ExecutionCreated = event(
   'execution.created',
   z.strictObject({
+    workspaceRef: WorkspaceRef.optional(),
     executionId: Identifier,
     parentExecutionId: Identifier.nullable(),
     previousExecutionId: Identifier.optional(),
@@ -426,6 +428,7 @@ export const BreakpointsChanged = event(
 export const ApprovalRequested = event(
   'approval.requested',
   z.strictObject({
+    joinWorktrees: JoinWorktrees.optional(),
     approvalId: Identifier,
     secretRequest: SecretRequest.optional(),
     kind: z.enum(['final_output', 'user_action', 'route', 'check', 'breakpoint']),
@@ -500,6 +503,8 @@ export const ApprovalResolved = event(
 export const WorkflowJoined = event(
   'workflow.joined',
   z.strictObject({
+    splitActivationId: Identifier.optional(),
+    winningArmIndex: z.int().nonnegative().optional(),
     nodeId: Identifier,
     policy: z.enum(['all', 'any']),
     iterationId: Identifier.nullable(),

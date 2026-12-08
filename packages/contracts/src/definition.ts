@@ -336,6 +336,7 @@ export type TeamNode = z.infer<typeof TeamNode>;
 export const JoinNode = z.strictObject({
   ...nodeBase,
   type: z.literal('join'),
+  branchWorktrees: z.enum(['shared', 'isolated']).optional(),
   policy: z.enum(['all', 'any']),
 });
 export type JoinNode = z.infer<typeof JoinNode>;

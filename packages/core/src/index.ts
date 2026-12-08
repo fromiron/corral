@@ -28,6 +28,7 @@ export {
   type DefinitionSource,
   type FileTools,
   type HarnessResolver,
+  JoinApplyRefusal,
   type ModelResolution,
   type ModelResolver,
   type OneShotCommandEnvironment,

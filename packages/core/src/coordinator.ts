@@ -51,6 +51,8 @@ import {
   type ImportedCliHistory,
   type InputBinding,
   isWorkAgent,
+  JoinWorktreeChoice,
+  type JoinWorktrees,
   LspQuery,
   MAX_FORK_SOURCES,
   MeetingHandoffOrigin,
@@ -120,6 +122,7 @@ import {
   validUserAnswers,
   WorkPlan,
   WorkPlanUpdate,
+  type WorkspaceRef,
 } from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
@@ -213,6 +216,7 @@ import { recipeAttempts } from './review-recipe.ts';
 import { planRun, type RunPlan } from './run-plan.ts';
 import { type RunStats, runStats } from './run-stats.ts';
 import {
+  type BranchArm,
   BranchStopped,
   type GraphRunner,
   type IterationRef,
@@ -367,6 +371,23 @@ export interface OneShotCommandEnvironment {
  * a run may use file tools only when `available` says its session has one.
  */
 export interface FileTools {
+  branchApplyReceipt?(runId: string, operationId: string): Receipt['joinApply'];
+  stopBranchSetup?(runId: string, splitId?: string): Promise<void>;
+  createBranchWorktrees?(runId: string, splitId: string, labels: string[]): Promise<void>;
+  sealBranchWorktrees?(
+    runId: string,
+    splitId: string,
+    winner: number | null,
+    controlRevision: number,
+    sessionWriter?: boolean,
+  ): Promise<JoinWorktrees>;
+  finishBranchJoin?(
+    runId: string,
+    gate: JoinWorktrees,
+    choice: JoinWorktreeChoice,
+    operationId: string,
+    check: () => void,
+  ): Promise<Receipt['joinApply']>;
   meetingReadsAllowed?(sessionId: string): boolean;
   acquireRun?(runId: string, sessionId: string | undefined, writer: boolean): void;
   prepareRun?(runId: string): Promise<void>;
@@ -384,7 +405,7 @@ export interface FileTools {
   trustedCheckFingerprints?(
     selection: NonNullable<EffectiveHarnessSnapshot['projectTools']>,
   ): string[];
-  ownedWorktree?(runId: string): string | null;
+  ownedWorktree?(runId: string, workspaceRef?: WorkspaceRef): string | null;
   resolvePreviewService?(runId: string, id: string): PreviewServiceRegistration;
   runPreviewService?(
     input: CommandExecution,
@@ -403,13 +424,29 @@ export interface FileTools {
   ): Promise<CommandReport>;
   runStartFiles?(runId: string): RuntimeFiles | null;
   /** null when the run works in a folder that file checkpoints do not cover. */
-  captureRuntimeFiles?(runId: string, checkpointId: string): Promise<RuntimeFiles | null>;
-  captureStepStart?(runId: string, checkpointId: string): Promise<StepStart['files']>;
+  captureRuntimeFiles?(
+    runId: string,
+    checkpointId: string,
+    workspaceRef?: WorkspaceRef,
+  ): Promise<RuntimeFiles | null>;
+  captureStepStart?(
+    runId: string,
+    checkpointId: string,
+    workspaceRef?: WorkspaceRef,
+  ): Promise<StepStart['files']>;
   verifyRuntimeFiles?(runId: string, reference: RuntimeFiles): Promise<boolean>;
   available(runId: string): boolean;
-  pinCriteria?(runId: string, files: ReviewRecipeRevision['criteriaFiles']): Promise<void>;
-  validateCriteria?(runId: string): Promise<boolean>;
-  currentTreeForRun?(runId: string, isolation?: 'linux-bwrap'): Promise<string | null>;
+  pinCriteria?(
+    runId: string,
+    files: ReviewRecipeRevision['criteriaFiles'],
+    workspaceRef?: WorkspaceRef,
+  ): Promise<void>;
+  validateCriteria?(runId: string, workspaceRef?: WorkspaceRef): Promise<boolean>;
+  currentTreeForRun?(
+    runId: string,
+    isolation?: 'linux-bwrap',
+    workspaceRef?: WorkspaceRef,
+  ): Promise<string | null>;
   isolatedChecksAvailable?(): boolean;
   planLsp?(
     input: import('@corral/contracts').LspExecution,
@@ -433,6 +470,7 @@ export interface FileTools {
   ): Promise<import('@corral/contracts').VerificationReport & { stale: boolean }>;
   execute(
     input: {
+      workspaceRef?: WorkspaceRef;
       name: BrokerFileToolName;
       args: Record<string, unknown>;
       runId: string;
@@ -452,6 +490,14 @@ export class ToolRefusal extends Error {
     super(message);
     this.code = code;
     this.owner = owner;
+  }
+}
+
+export class JoinApplyRefusal extends ToolRefusal {
+  readonly result: NonNullable<Receipt['joinApply']>;
+  constructor(result: NonNullable<Receipt['joinApply']>) {
+    super('REVISION_CONFLICT', 'Join apply result: ' + result.state);
+    this.result = result;
   }
 }
 
@@ -478,6 +524,7 @@ export interface CoordinatorDeps {
         executionId: string;
         attemptNo: number;
         effectId: string;
+        workspaceRef?: WorkspaceRef;
         name: PreviewToolName;
         args: Record<string, unknown>;
       },
@@ -617,11 +664,13 @@ interface RecipeCandidate {
   resultRefs: string[];
 }
 interface RecipeRun {
+  workspaceRef?: WorkspaceRef;
   recipe: ReviewRecipeRevision;
   candidates: Map<string, RecipeCandidate>;
   failureSignature?: string;
 }
 interface LiveRun {
+  stepWorkspaces: Map<string, WorkspaceRef>;
   recipes: Map<string, RecipeRun>;
   runId: string;
   snapshot: RunSnapshot;
@@ -979,6 +1028,11 @@ function toolRefusal(decision: GateDecision): Refusal | null {
 class StorageUnavailableError extends Error {}
 
 export class Coordinator {
+  private readonly joinDecisions = new Map<
+    string,
+    { commandId: string; result: Promise<Receipt> }
+  >();
+
   private readonly admitExternalRoles: CoordinatorDeps['admitExternalRoles'];
   private readonly externalContinuationTarget: CoordinatorDeps['externalContinuationTarget'];
   private readonly importedHistory: CoordinatorDeps['importedHistory'];
@@ -2594,7 +2648,20 @@ export class Coordinator {
       ...copy,
       artifactVersionIds: copy.texts.map(() => this.ids.next('artifact_version')),
     }));
+    const isolated = definition.nodes.some(
+      (n) => n.type === 'join' && n.branchWorktrees === 'isolated',
+    );
+    if (
+      isolated &&
+      (!request.sessionId ||
+        !this.files?.worktreeScope?.(request.sessionId) ||
+        !this.files.createBranchWorktrees ||
+        !this.files.sealBranchWorktrees ||
+        !this.files.finishBranchJoin)
+    )
+      return refuse({ code: 'CAPABILITY_DENIED', message: 'isolated Joins require a Git Paddock' });
     const writesFiles =
+      isolated ||
       externalAccess?.writer === true ||
       checks !== undefined ||
       definition.roles.some((role) =>
@@ -2721,6 +2788,7 @@ export class Coordinator {
       projection: emptyProjection(runId),
       stop: { aborted: false },
       activations: new Map(),
+      stepWorkspaces: new Map(),
       handles: new Map(),
       rounds: new Map(),
       recipes: new Map(),
@@ -3505,6 +3573,119 @@ export class Coordinator {
 
   // ── run commands ──────────────────────────────────────────────────────────
 
+  private sessionWriterActive(run: LiveRun) {
+    return Object.values(run.projection.executions).some((execution) => {
+      if (execution.workspaceRef || TERMINAL_EXECUTION_STATUSES.has(execution.status)) return false;
+      const input = run.startInputs.get(execution.executionId);
+      return (
+        input &&
+        (input.role.externalAgentId ||
+          input.harness?.policy === 'trusted-native' ||
+          input.role.allowedWorkTools.some((tool) =>
+            [
+              'write_file',
+              'delete_file',
+              'move_file',
+              'run_command',
+              'write',
+              'edit',
+              'edit_hashline',
+            ].includes(tool),
+          ))
+      );
+    });
+  }
+
+  async submitWithEffects(raw: RunCommand): Promise<Receipt> {
+    const receipt = this.submit(raw);
+    if (raw.type === 'resolve_approval' && receipt.status === 'accepted') {
+      const pending = this.joinDecisions.get(raw.runId + '/' + raw.payload.approvalId);
+      if (pending?.commandId === raw.commandId) return pending.result;
+    }
+    return receipt;
+  }
+
+  private startJoinDecision(
+    command: ResolveApprovalCommand,
+    hash: string,
+    gate: JoinWorktrees,
+    choice: JoinWorktreeChoice,
+  ): Receipt {
+    const { runId, commandId } = command;
+    const { approvalId } = command.payload;
+    const key = runId + '/' + approvalId;
+    const validated = this.resolveApproval(command, hash, undefined, 'validate');
+    if (validated.status === 'rejected') return validated;
+    const accepted: Receipt = {
+      ...validated,
+      target: 'join:' + approvalId,
+      acceptedSeq: this.projectionOf(runId)?.lastSeq ?? null,
+    };
+    this.persist(() =>
+      this.store.putCommand({
+        scope: runId,
+        commandId,
+        runId,
+        payloadHash: hash,
+        receipt: accepted,
+        directiveId: null,
+      }),
+    );
+    const work = async () => {
+      try {
+        const current = () => {
+          const run = this.live.get(runId);
+          if (
+            !run ||
+            run.stop.aborted ||
+            !WORKING.has(run.projection.status) ||
+            (choice === 'apply_and_continue' &&
+              run.projection.controlRevision !== gate.controlRevision) ||
+            !run.approvals.has(approvalId)
+          )
+            throw new ToolRefusal('REVISION_CONFLICT', 'Join approval changed');
+          if (choice === 'continue_without_apply') return;
+          if (this.sessionWriterActive(run))
+            throw new ToolRefusal(
+              'REVISION_CONFLICT',
+              'another step can write the session working copy',
+            );
+        };
+        const apply = await this.files!.finishBranchJoin!(
+          runId,
+          gate,
+          choice,
+          'join_' + hashOf([runId, commandId]),
+          current,
+        );
+        return this.resolveApproval(command, hash, undefined, 'completed', apply);
+      } catch (error) {
+        const receipt = rejected(commandId, runId, {
+          code: error instanceof ToolRefusal ? error.code : 'REVISION_CONFLICT',
+          message:
+            error instanceof ToolRefusal ? error.message : 'Join apply could not be confirmed',
+        });
+        if (error instanceof JoinApplyRefusal) receipt.joinApply = error.result;
+        this.persist(() =>
+          this.store.settleJoinCommand({
+            scope: runId,
+            commandId,
+            runId,
+            payloadHash: hash,
+            receipt,
+            directiveId: null,
+          }),
+        );
+        return receipt;
+      } finally {
+        this.joinDecisions.delete(key);
+      }
+    };
+    const result = Promise.resolve().then(work);
+    this.joinDecisions.set(key, { commandId, result });
+    return accepted;
+  }
+
   submit(raw: RunCommand): Receipt {
     const parsed = RunCommand.safeParse(raw);
     if (!parsed.success) return rejected(raw.commandId, raw.runId, schemaError(parsed.error));
@@ -3533,7 +3714,14 @@ export class Coordinator {
           code: 'CAPABILITY_DENIED',
           message: "advice comes only from an advisor's advise tool",
         });
-      if (command.type === 'resolve_approval') return this.resolveApproval(command, payloadHash);
+      if (command.type === 'resolve_approval') {
+        const gate = this.projectionOf(command.runId)?.approvals[command.payload.approvalId]
+          ?.joinWorktrees;
+        const choice = JoinWorktreeChoice.safeParse(command.payload.routeId);
+        if (gate && choice.success && command.payload.decision === 'approve')
+          return this.startJoinDecision(command, payloadHash, gate, choice.data);
+        return this.resolveApproval(command, payloadHash);
+      }
       if (command.type === 'compact_context') return this.compactContext(command, payloadHash);
       if (command.type === 'answer_user') return this.answerUser(command, payloadHash);
       if (command.type === 'answer_extension_ui')
@@ -5115,6 +5303,27 @@ export class Coordinator {
   /** A steer receipt follows its directive: queued until a request carries it. */
   private currentReceipt(record: StoredCommand): Receipt {
     if (record.receipt.secretResponse) return record.receipt;
+    if (
+      record.receipt.status === 'accepted' &&
+      record.runId &&
+      record.receipt.target.startsWith('join:')
+    ) {
+      if (this.live.has(record.runId)) return record.receipt;
+      const receipt = rejected(
+        record.commandId,
+        record.runId,
+        {
+          code: 'REVISION_CONFLICT',
+          message: 'the host stopped before confirming the Join decision',
+        },
+        record.receipt.target,
+      );
+      const result = this.files?.branchApplyReceipt?.(
+        record.runId,
+        'join_' + hashOf([record.runId, record.commandId]),
+      );
+      return result ? { ...receipt, joinApply: result } : receipt;
+    }
     if (!record.directiveId || !record.runId) {
       if (!record.runId || record.receipt.status !== 'accepted') return record.receipt;
       const events = this.store.readEvents(record.runId, 0);
@@ -5987,9 +6196,28 @@ export class Coordinator {
   }
 
   private callbacksFor(run: LiveRun): RunnerCallbacks {
+    const workspace = (nodeId: string, arm?: BranchArm) => {
+      if (arm)
+        run.stepWorkspaces.set(nodeId, { kind: 'run_arm_paddock', runId: run.runId, ...arm });
+      else run.stepWorkspaces.delete(nodeId);
+    };
     return {
-      activate: (nodeId, iteration) => this.activate(run, nodeId, iteration),
-      decide: async (nodeId, iteration) => {
+      split: async (id, targets) => {
+        this.serviceRuns.add(run);
+        await this.files!.createBranchWorktrees!(
+          run.runId,
+          id,
+          targets.map(
+            (t) => run.snapshot.definition.nodes.find((n) => n.id === t.nodeId)?.label ?? t.nodeId,
+          ),
+        );
+      },
+      activate: (nodeId, iteration, arm) => {
+        workspace(nodeId, arm);
+        return this.activate(run, nodeId, iteration);
+      },
+      decide: async (nodeId, iteration, arm) => {
+        workspace(nodeId, arm);
         // Read before any wait: a Join that stops this branch meanwhile names this round.
         const request = this.requestOf(run, nodeId);
         const iterationId = request.round;
@@ -6069,7 +6297,8 @@ export class Coordinator {
       },
       loopCheck: (loopId, no) => this.loopCheck(run, loopId, no),
       finalize: async (outputNodeId) => this.finalizeOutput(run, outputNodeId),
-      loopEntered: async (loopId, no) => {
+      loopEntered: async (loopId, no, arm) => {
+        workspace(loopId, arm);
         // The Loop step is named by the round of the Loop around it, read before any wait: a
         // Join that stops this branch meanwhile writes that key, and the entry opens no round.
         const request = this.requestOf(run, loopId);
@@ -6084,10 +6313,19 @@ export class Coordinator {
         if (node?.type === 'loop' && node.reviewRecipe && !run.recipes.has(loopId)) {
           const recipe = node.reviewRecipe;
           // Registered only once this entry goes on, so a stopped entry leaves the next to pin.
-          const register = () => run.recipes.set(loopId, { recipe, candidates: new Map() });
+          const register = () =>
+            run.recipes.set(loopId, {
+              recipe,
+              candidates: new Map(),
+              workspaceRef: run.stepWorkspaces.get(loopId),
+            });
           if (recipe.criteriaFiles.length) {
             try {
-              await this.files?.pinCriteria?.(run.runId, recipe.criteriaFiles);
+              await this.files?.pinCriteria?.(
+                run.runId,
+                recipe.criteriaFiles,
+                run.stepWorkspaces.get(loopId),
+              );
             } catch {
               stopped();
               register();
@@ -6102,7 +6340,7 @@ export class Coordinator {
         const outsideForkScope = 'error' in forkSteps(run.snapshot.definition, run.plan, loopId);
         let files: StepStart['files'] = null;
         if (this.files?.captureStepStart && this.files.available(run.runId)) {
-          files = await this.stepStartFiles(run);
+          files = await this.stepStartFiles(run, loopId);
           await this.boundary(run);
           stopped();
         }
@@ -6164,17 +6402,25 @@ export class Coordinator {
         run.rounds.set(loopId, { no, iterationId });
         if (inherited) this.escalate(run, loopId, inherited.reason, inherited.afterRound);
       },
-      joined: async (joinId, _iteration, stopped, loops) => {
+      joined: async (joinId, _iteration, stopped, loops, fork) => {
+        const request = this.requestOf(run, joinId);
+        const settling: Promise<unknown>[] = [];
         const join = run.plan.steps[joinId];
         if (join?.kind !== 'join') throw new Error(`${joinId} is not a Join`);
         for (const step of stopped) {
+          if (step.creatingSplit && this.files?.stopBranchSetup)
+            settling.push(this.files.stopBranchSetup(run.runId, step.creatingSplit));
           const round = this.openRoundOf(run, step.nodeId);
           run.stoppedSteps.add(`${step.nodeId}@${round ?? '-'}`);
           this.withdrawApprovals(run, step.nodeId);
           for (const id of run.projection.nodeExecutions[step.nodeId] ?? []) {
             const execution = run.projection.executions[id];
-            if (execution && !TERMINAL_EXECUTION_STATUSES.has(execution.status))
+            if (execution && !TERMINAL_EXECUTION_STATUSES.has(execution.status)) {
               this.requestCancel(run, id, 'another branch reached the Join first');
+              const outcome = run.executionOutcomes.get(id);
+              if (outcome && execution.workspaceRef?.kind === 'run_arm_paddock')
+                settling.push(outcome);
+            }
           }
         }
         const drafts: EventDraft[] = [];
@@ -6186,11 +6432,55 @@ export class Coordinator {
           run.rounds.delete(loopId);
           run.loopEntries.delete(loopId);
         }
+        if (settling.length || fork?.isolated) {
+          if (drafts.length) this.commit(run, drafts.splice(0));
+          await Promise.all(settling);
+          await this.boundary(run);
+          if (run.stop.aborted || !WORKING.has(run.projection.status) || request.dropped())
+            throw new BranchStopped();
+        }
+        if (fork?.isolated) {
+          const gate = await this.files!.sealBranchWorktrees!(
+            run.runId,
+            fork.splitActivationId,
+            fork.winningArmIndex,
+            run.projection.controlRevision,
+            this.sessionWriterActive(run),
+          );
+          if (run.stop.aborted || request.dropped()) throw new BranchStopped();
+          const subject = 'join_' + hashOf(gate);
+          const approval = this.requestApproval(
+            run,
+            'route',
+            [subject],
+            undefined,
+            [
+              { id: 'apply_and_continue', label: '워크트리에 적용하고 계속' },
+              { id: 'continue_without_apply', label: '적용하지 않고 계속' },
+            ],
+            joinId,
+            gate,
+          );
+          if ((await approval.decision) === 'reject') {
+            if (!request.dropped() && !run.stop.aborted)
+              this.endRun(run, 'cancelled', 'Join worktrees rejected');
+            throw new BranchStopped();
+          }
+          if (request.dropped() || run.stop.aborted) throw new BranchStopped();
+        }
         drafts.push({
           type: 'workflow.joined',
           payload: {
             nodeId: joinId,
             policy: join.policy,
+            ...(fork?.isolated
+              ? {
+                  splitActivationId: fork.splitActivationId,
+                  ...(fork.winningArmIndex !== null
+                    ? { winningArmIndex: fork.winningArmIndex }
+                    : {}),
+                }
+              : {}),
             iterationId: this.openRoundOf(run, joinId),
             cancelledNodeIds: stopped.map((step) => step.nodeId),
           },
@@ -6278,7 +6568,7 @@ export class Coordinator {
   private async recipeCriteriaValid(run: LiveRun, state: RecipeRun): Promise<boolean> {
     if (!state.recipe.criteriaFiles.length) return true;
     try {
-      return (await this.files?.validateCriteria?.(run.runId)) === true;
+      return (await this.files?.validateCriteria?.(run.runId, state.workspaceRef)) === true;
     } catch {
       return false;
     }
@@ -6294,7 +6584,11 @@ export class Coordinator {
     if (candidate.checks.length !== state.recipe.checkIds.length) return 'check_error';
     const tree = candidate.checks[0]?.tree;
     try {
-      if (tree && (await this.files?.currentTreeForRun?.(run.runId)) !== tree) return 'check_stale';
+      if (
+        tree &&
+        (await this.files?.currentTreeForRun?.(run.runId, undefined, state.workspaceRef)) !== tree
+      )
+        return 'check_stale';
     } catch {
       return 'check_stale';
     }
@@ -6357,7 +6651,11 @@ export class Coordinator {
     }
     if (!(await this.recipeCriteriaValid(run, state))) return 'criteria_changed';
     const tree = candidate.checks[0]?.tree;
-    if (tree && (await this.files?.currentTreeForRun?.(run.runId)) !== tree) return 'check_stale';
+    if (
+      tree &&
+      (await this.files?.currentTreeForRun?.(run.runId, undefined, state.workspaceRef)) !== tree
+    )
+      return 'check_stale';
     if (
       tree &&
       [...state.candidates.entries()].some(
@@ -6658,7 +6956,7 @@ export class Coordinator {
     const records = this.recordsStart(run, nodeId, iterationId);
     let startFiles: StepStart['files'] = null;
     if (records && this.files?.captureStepStart && this.files.available(run.runId)) {
-      startFiles = await this.stepStartFiles(run);
+      startFiles = await this.stepStartFiles(run, nodeId);
       await this.boundary(run);
       if (request.dropped()) return stopped;
     }
@@ -6716,7 +7014,7 @@ export class Coordinator {
     );
   }
 
-  private stepStartFiles(run: LiveRun): Promise<StepStart['files']> {
+  private stepStartFiles(run: LiveRun, nodeId: string): Promise<StepStart['files']> {
     const capture = this.files?.captureStepStart;
     const checkpointId = `step_${this.ids.next('context_snapshot')}`;
     return new Promise((resolve) => {
@@ -6738,7 +7036,11 @@ export class Coordinator {
       const stopTimer = this.timers.after(5_000, () => settle(null));
       run.boundaryWaiters.add(onCancel);
       Promise.resolve()
-        .then(() => capture?.call(this.files, run.runId, checkpointId) ?? null)
+        .then(
+          () =>
+            capture?.call(this.files, run.runId, checkpointId, run.stepWorkspaces.get(nodeId)) ??
+            null,
+        )
         .then(settle, () => settle(null));
     });
   }
@@ -6878,7 +7180,20 @@ export class Coordinator {
         : null;
     if (handoffText !== null && this.store.getArtifactText(run.runId, PROVIDER_HANDOFF) === null)
       this.store.putArtifactText(run.runId, PROVIDER_HANDOFF, handoffText);
+    const workspaceRef = parent?.workspaceRef ?? run.stepWorkspaces.get(spec.nodeId);
+    if (
+      workspaceRef &&
+      (role.externalAgentId ||
+        workStyle?.resources.some((r) => r.kind === 'extension') ||
+        workStyle?.allowedTools.includes('codemode') ||
+        workStyle?.projectTools?.mcpServerIds?.length)
+    )
+      throw new ToolRefusal(
+        'CAPABILITY_DENIED',
+        'native agent tools cannot confine writes to a branch worktree',
+      );
     const input: AgentStartInput = {
+      ...(workspaceRef ? { workspaceRef } : {}),
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
       ...(conversation ? { conversation } : {}),
       ...(run.snapshot.meeting ? { meeting: run.snapshot.meeting } : {}),
@@ -7074,6 +7389,7 @@ export class Coordinator {
         payload: {
           executionId,
           parentExecutionId: spec.parentExecutionId,
+          ...(workspaceRef ? { workspaceRef } : {}),
           ...(item ? { item } : {}),
           ...(spec.previousExecutionId ? { previousExecutionId: spec.previousExecutionId } : {}),
           nodeId: spec.nodeId,
@@ -8259,6 +8575,7 @@ export class Coordinator {
     routes?: EventPayload<'approval.requested'>['routes'],
     /** The step that waits on it, so stopping that step's branch can withdraw it. */
     step?: string,
+    joinWorktrees?: JoinWorktrees,
   ): { approvalId: string; decision: Promise<'approve' | 'reject'> } {
     const approvalId = request?.secretRequest?.requestId ?? this.ids.next('approval');
     if (step) {
@@ -8284,7 +8601,8 @@ export class Coordinator {
             ...(request ? { tool: request.tool } : {}),
             ...(request?.secretRequest ? { secretRequest: request.secretRequest } : {}),
             ...(routes ? { routes } : {}),
-            ...(kind === 'breakpoint' && step ? { nodeId: step } : {}),
+            ...(joinWorktrees ? { joinWorktrees } : {}),
+            ...((kind === 'breakpoint' || joinWorktrees) && step ? { nodeId: step } : {}),
           },
         },
         ...(request && ['paused', 'pausing'].includes(run.projection.status)
@@ -8924,6 +9242,8 @@ export class Coordinator {
     command: ResolveApprovalCommand,
     payloadHash: string,
     secretResponse?: SecretResponseRecord,
+    joinPhase?: 'validate' | 'completed',
+    joinApply?: Receipt['joinApply'],
   ): Receipt {
     const { runId } = command;
     const { approvalId, decision, subjectVersionId, routeId } = command.payload;
@@ -8938,9 +9258,14 @@ export class Coordinator {
       runId,
       directiveId: null,
     });
+    const save = (entry: StoredCommand) =>
+      joinPhase === 'completed'
+        ? this.store.settleJoinCommand(entry)
+        : this.store.putCommand(entry);
     const refuse = (error: CommandError): Receipt => {
       const receipt = rejected(command.commandId, runId, error, `approval:${approvalId}`);
-      this.persist(() => this.store.putCommand(record(receipt)));
+      if (joinApply) receipt.joinApply = joinApply;
+      this.persist(() => save(record(receipt)));
       return receipt;
     };
     if (!approval)
@@ -8991,6 +9316,22 @@ export class Coordinator {
           ? `approve ${approvalId} by naming one of its routes`
           : `approval ${approvalId} takes no route`,
       });
+    if (approval.joinWorktrees) {
+      if (joinPhase !== 'completed' && this.joinDecisions.has(runId + '/' + approvalId))
+        return refuse({ code: 'REVISION_CONFLICT', message: 'Join apply in progress' });
+      if (decision === 'approve' && !JoinWorktreeChoice.safeParse(routeId).success)
+        return refuse({ code: 'SCHEMA_INVALID', message: 'choose how to continue the Join' });
+      if (
+        routeId === 'apply_and_continue' &&
+        (!joinPhase ||
+          approval.joinWorktrees.mergeStatus !== 'clean' ||
+          approval.joinWorktrees.controlRevision !== run.projection.controlRevision)
+      )
+        return refuse({
+          code: 'REVISION_CONFLICT',
+          message: 'Join apply requires a current clean merge',
+        });
+    }
     // Only approving a tool call reaches past it: for the rest of the Run, the same fingerprint.
     const toolCall =
       !approval.secretRequest && approval.tool?.purpose === 'tool' && decision === 'approve';
@@ -9002,6 +9343,16 @@ export class Coordinator {
             ? `approval ${approvalId} is not a tool call; only a tool call is allowed for the run`
             : 'a rejection has no scope',
       });
+    if (joinPhase === 'validate')
+      return {
+        commandId: command.commandId,
+        runId,
+        status: 'accepted',
+        acceptedSeq: null,
+        target: 'approval:' + approvalId,
+        requestedBoundary: 'immediate',
+        relatedEventIds: [],
+      };
     // Allowed for the run, the Run's other waiting calls with the same key need no answer either:
     // each is approved by the runtime and recorded as passing on this approval.
     const key = toolCall && approval.tool ? toolGrantKey(approval.tool) : null;
@@ -9078,11 +9429,12 @@ export class Coordinator {
       ],
       (committed) => {
         const first = committed[0];
-        this.store.putCommand(
+        save(
           record({
             commandId: command.commandId,
             runId,
             status: secretResponse ? 'accepted' : 'applied',
+            ...(joinApply ? { joinApply } : {}),
             ...(secretResponse ? { secretResponse } : {}),
             acceptedSeq: first?.runSeq ?? null,
             target: `approval:${approvalId}`,
@@ -10008,7 +10360,7 @@ export class Coordinator {
       advisorStyle?.tools.find((tool) => tool.name === name && tool.source === 'corral');
     const modeLease = (name: string) =>
       run.snapshot.permissionMode === 'accept_checks' && acceptsOwnedTool(name)
-        ? this.files?.ownedWorktree?.(run.runId)
+        ? this.files?.ownedWorktree?.(run.runId, input.workspaceRef)
         : null;
     const permissionDecision = (proposal: ToolProposal, lease = modeLease(proposal.name)) => {
       const descriptor = permissionDescriptor(proposal.name);
@@ -10930,7 +11282,11 @@ export class Coordinator {
           contextRef = `runtime_${checkpointId}`,
           manifestRef = `manifest_${checkpointId}`;
         const files = this.files?.available(run.runId)
-          ? await this.files.captureRuntimeFiles?.(run.runId, `files_${checkpointId}`)
+          ? await this.files.captureRuntimeFiles?.(
+              run.runId,
+              `files_${checkpointId}`,
+              input.workspaceRef,
+            )
           : null;
         if (files === undefined) return null;
         requireOwned();
@@ -12723,6 +13079,7 @@ export class Coordinator {
             attemptNo: input.attemptNo,
             effectId: tool.effectId,
             name: proposal.name as PreviewToolName,
+            ...(input.workspaceRef ? { workspaceRef: input.workspaceRef } : {}),
             args: proposal.args,
           },
           cancellation,
@@ -12730,7 +13087,7 @@ export class Coordinator {
             ? (leaseId) => {
                 if (
                   cancellation.aborted ||
-                  this.files?.ownedWorktree?.(input.runId) !== tool.modeLease ||
+                  this.files?.ownedWorktree?.(input.runId, input.workspaceRef) !== tool.modeLease ||
                   !tool.stillAuthorized?.()
                 )
                   throw new ToolRefusal('CAPABILITY_DENIED', 'preview target changed');
@@ -12754,6 +13111,7 @@ export class Coordinator {
         if ('previewServiceId' in args && (!registration || !files.runPreviewService))
           throw new ToolRefusal('CAPABILITY_DENIED', 'registered preview service unavailable');
         const command: CommandExecution = {
+          ...(input.workspaceRef ? { workspaceRef: input.workspaceRef } : {}),
           runId: input.runId,
           executionId,
           attemptNo: input.attemptNo,
@@ -12765,7 +13123,7 @@ export class Coordinator {
           throw new ToolRefusal('CAPABILITY_DENIED', 'run-owned service cleanup is unavailable');
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
         cancelTimer();
-        const lease = registration && this.files?.ownedWorktree?.(input.runId);
+        const lease = registration && this.files?.ownedWorktree?.(input.runId, input.workspaceRef);
         const preset = run.snapshot.permissionMode ?? 'ask';
         const decisions = [
           proposal,
@@ -12929,6 +13287,7 @@ export class Coordinator {
         if (!files || !selection)
           throw new ToolRefusal('CAPABILITY_DENIED', 'project tools unavailable');
         const owner = {
+          ...(input.workspaceRef ? { workspaceRef: input.workspaceRef } : {}),
           runId: input.runId,
           executionId: input.executionId,
           attemptNo: input.attemptNo,
@@ -12942,6 +13301,9 @@ export class Coordinator {
             throw new ToolRefusal('CAPABILITY_DENIED', 'check runner unavailable');
           const check = {
             ...owner,
+            ...(input.workspaceRef?.kind === 'run_arm_paddock'
+              ? { isolation: 'linux-bwrap' as const }
+              : {}),
             ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
             commandId: String(proposal.args.commandId),
           };
@@ -12975,7 +13337,7 @@ export class Coordinator {
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
         if (tool.modeLease && modeCheck && pinnedTrust) {
           if (
-            this.files?.ownedWorktree?.(input.runId) !== tool.modeLease ||
+            this.files?.ownedWorktree?.(input.runId, input.workspaceRef) !== tool.modeLease ||
             !tool.stillAuthorized?.() ||
             plan.configRevision !== selection.revision ||
             plan.commandId !== proposal.args.commandId
@@ -12997,6 +13359,7 @@ export class Coordinator {
           result = await this.files.execute(
             {
               name: 'read',
+              ...(input.workspaceRef ? { workspaceRef: input.workspaceRef } : {}),
               args: { path },
               runId: run.runId,
               executionId,
@@ -13024,6 +13387,7 @@ export class Coordinator {
         result = await files.execute(
           {
             name: proposal.name as BrokerFileToolName,
+            ...(input.workspaceRef ? { workspaceRef: input.workspaceRef } : {}),
             args: proposal.args,
             runId: run.runId,
             executionId,

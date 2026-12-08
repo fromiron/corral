@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { probeServer, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { SCHEMA_VERSION } from '@corral/contracts';
+import { InProcessTransport, waitForProjection } from '@corral/core';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
+import { crew } from './fixtures/branch-crew.ts';
 
 // Checkpoint restore on a local host works whenever no agent run writes (workbench.md 공유 개발
 // 모드), through the same gate the route uses; its expected-tree check stays. A server without
@@ -100,6 +102,7 @@ async function setup(shares: boolean, agents = new ScriptedAgentAdapter({ turns:
     checkpoint.manifestHash ?? '',
   );
   return {
+    coordinator: server.coordinator,
     workspaces,
     sessionId,
     plan,
@@ -204,4 +207,65 @@ it('a sharing host refuses the restore while an agent run writes the copy, namin
     });
   hold.open();
   await workspaces.stopTask(sessionId, 'dev');
+});
+
+it('materializes a selected branch over HTTP while the Join stays open and fences a shared writer', async () => {
+  const { call, url, sessionId, coordinator, workspaces } = await setup(true);
+  const transport = new InProcessTransport(coordinator);
+  const { runId, receipt } = await transport.startRun({
+    schemaVersion: '0.1',
+    commandId: 'split_crew',
+    definition: crew(),
+    sessionId,
+    mode: 'mock',
+  });
+  assert(runId, JSON.stringify(receipt));
+  const waiting = await waitForProjection(
+    transport,
+    runId,
+    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
+  );
+  const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees);
+  assert(approval?.joinWorktrees);
+  expect(approval.joinWorktrees).toMatchObject({ mergeStatus: 'clean', canApply: false });
+  const base = url + '/api/v1/runs/' + runId;
+  const post = (path: string, body: unknown) =>
+    call(base + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const endpoint =
+    '/join-worktrees/' + approval.joinWorktrees.splitActivationId + '/materialize-branches';
+  const response = await post(endpoint, { armIndices: [1] });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    branches: [{ armIndex: 1, branch: expect.stringContaining(runId) }],
+  });
+  expect(coordinator.getSnapshot(runId).projection.approvals[approval.approvalId]?.status).toBe(
+    'pending',
+  );
+  const choose = (routeId: string, commandId: string) =>
+    post('/commands', {
+      schemaVersion: '0.1',
+      runId,
+      commandId,
+      type: 'resolve_approval',
+      expectedControlRevision: waiting.controlRevision,
+      payload: {
+        approvalId: approval.approvalId,
+        decision: 'approve',
+        routeId,
+        subjectVersionId: approval.subjectVersionIds[0],
+      },
+    });
+  const blocked = await (await choose('apply_and_continue', 'apply_busy')).json();
+  expect(blocked).toMatchObject({ status: 'rejected', error: { code: 'REVISION_CONFLICT' } });
+  expect(coordinator.getReceipt(runId, 'apply_busy')).toEqual(blocked);
+  await workspaces.stopTask(sessionId, 'dev');
+  expect(await (await choose('continue_without_apply', 'no_apply')).json()).toMatchObject({
+    status: 'applied',
+  });
+  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+  expect((await post(endpoint, {})).status).toBe(404);
 });

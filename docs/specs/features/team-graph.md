@@ -30,7 +30,7 @@
 | Decision | `mode`, `inputBindings`(1개 이상). `review`·`approval`·`rule`은 모드별 `rule` 하나. `check`는 `checkIds`(등록 검사 1개 이상). `router`는 `routes: { id, label, description? }[]`(2개 이상, id 고유)와 선택적 `modelProfile` |
 | Loop | `maxIterations?`(1 이상), `limitPolicy?`(없으면 `exhaust`), `stallDetection?`(없으면 끔), `reviewRecipe?`([하네스 계약](../harness-contract.md) H6) |
 | Team | `source: { kind: 'inline' } \| { kind: 'reference', corralId, definitionRevision }`, `inputBindings?`(reference Team만) |
-| Join | `policy: 'all' \| 'any'` |
+| Join | `policy: 'all' \| 'any'`, `branchWorktrees?: 'shared' \| 'isolated'` |
 | Output | `inputBindings`(1개 이상), `requireApproval` |
 
 - 역할(`roles[]`)의 선택 필드 `origin`(사본의 출처)과 `skills`(고른 스킬)는 [에이전트 라이브러리](agent-library.md#정의의-선택-필드)와 [스킬 라이브러리](skill-library.md)가 정한다. 둘 다 없으면 이전과 같이 읽고 실행한다.
@@ -100,7 +100,7 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
    - 분기는 다시 모인 뒤에만 끝날 수 있다. 아직 Join으로 모이지 않은 분기에서 Output으로 가거나, 그 분기를 낳은 출력 포트가 든 상자의 `exit`·`repeat`로 가는 연결은 오류다. 갈라지는 포트에서 바로 가는 연결도 같다. 그래서 연결이 둘 이상인 포트는 `repeat`로 이어질 수 없다.
    - Join 하나는 출력 포트 하나의 분기를 모은다. 들어오는 연결은 그 포트의 서로 다른 분기에서 오고 모든 분기가 들어와야 하며, 그 밖의 바깥 분기 처지는 서로 같아야 한다. 어기면 오류다. 들어오는 연결이 모두 같은 분기에서 오면 Join은 들어온 길을 그대로 잇는다. 모든 분기가 Join으로 모인 포트는 닫혀서, 그 뒤의 바깥 Join에서는 분기로 세지 않는다.
    - 출력 포트 하나의 분기를 모으는 `all` Join은 하나다. 둘 이상이면 오류다. 분기마다 다른 Join으로 가면 어느 Join도 모든 분기를 받지 못해 Run이 더 가지 못한다. `any` Join은 같은 포트에 `all` Join이나 다른 `any` Join과 함께 둘 수 있다.
-8. **같은 Paddock에 쓰는 병렬 분기.** 파일을 쓰는 도구를 가진 Agent가 동시에 살아 있을 수 있는 분기에 둘 이상 있으면 경고한다. 분기들은 같은 Paddock을 쓰며 파일 효과는 분기마다 격리되지 않는다.
+8. **같은 Paddock에 쓰는 병렬 분기.** 동시에 실행되는 서로 다른 분기의 역할이 파일 쓰기·삭제·이동 또는 `run_command`를 허용하면 경고한다. Join의 `branchWorktrees` 기본값은 `shared`다. `isolated`는 해당 출력 포트의 모든 분기를 격리하므로 그 분기 사이의 경고를 해제한다. 격리 분기 안에 또 다른 격리 Join을 두면 컴파일 오류다. 한 포트에 합류 경로가 여럿이면 분기가 시작될 때 격리를 정하고 실제로 분기를 모은 Join에서 한 번 승인받는다.
 9. **연결되지 않은 출구.**
    - Decision과 router의 출구, Loop의 `exhausted`, Agent의 `error`가 연결되지 않아도 정의는 유효하다.
    - 연결 안 된 Decision 출구는 경고한다.
@@ -182,7 +182,7 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
 - **사람을 기다리기.** 한 단계가 승인·선택·다시 확인을 기다리면 그 단계만 멈춘다. 다른 분기와 실행은 계속 진행한다.
 - **끝나기.** 한 분기가 Run을 끝내면(실패 경로 없는 실패, `needs_user`, 거절, 회차 상한에서 멈춤) 다른 분기도 함께 멈춘다.
 - **끝난 회차의 분기.** Loop 회차가 끝나면 그 회차에 남아 있던 분기는 더 진행하지 않는다. Join에 닿아도 Join을 잇지 않고 다른 분기를 멈추지도 않는다. 그 회차에서 시작하려던 단계는 `any` Join이 멈춘 분기의 단계처럼 시작하지 않는다. 그 회차에서 돌던 실행이 결과를 제출하다가 리뷰 레시피의 기준이나 검사가 어긋난 것을 알아도 레시피를 멈추지 않는다. 그 분기의 단계가 그 뒤에 거절이나 실패로 끝나도 Run의 끝을 바꾸지 않는다. 모이지 않은 분기의 Decision이 연결 없는 `inconclusive`로 회차를 끝낸 경우가 그렇고, 그때 Run은 그 Decision의 `needs_user`로 끝난다. 다만 Loop 밖의 분기가, 회차를 끝낸 분기가 Run을 끝내기 전에 두 분기를 모으는 `any` Join에 먼저 닿으면 그 Join이 회차를 끝낸 분기를 멈추고 Run은 이어진다. 분기가 든 회차의 Loop가 그 사이 다른 회차를 열었다면 컴파일러가 막았어야 할 계획이므로 Run은 실패로 끝난다.
-- **Paddock.** 분기들은 같은 Paddock을 쓰며 파일 작업은 하나씩 차례로 적용된다. 분기마다 사본을 나누지 않는다.
+- **Paddock.** 공유 분기의 파일 작업은 같은 Paddock에서 하나씩 적용된다. 격리 Join은 갈라지는 시점의 한 트리에서 각 분기의 워크트리를 만든다. 한 분기의 순차 단계, 재시도, Loop 회차, 호출된 자식은 같은 워크트리를 쓴다. 같은 포트가 다시 갈라지면 새 분기 인스턴스다. 격리 Join에서는 해당 단계만 합류 승인을 기다리고 독립된 분기는 계속된다. 수명과 적용은 [실행 안전](../execution-and-safety.md#분기-워크트리)을 따른다.
 
 ### 팀 실행
 

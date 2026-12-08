@@ -84,6 +84,8 @@ import {
   HunkPlanRequest,
   HunkRequest,
   type HunkSet,
+  type JoinWorktreeChoice,
+  type JoinWorktrees,
   type LspExecution,
   LspProposal,
   LspProposalContent,
@@ -110,11 +112,13 @@ import {
   type VerificationOwner,
   VerificationReport,
   type WorkbenchOperation,
+  type WorkspaceRef,
   type WorkspaceTarget,
   type WorktreeCandidate,
 } from '@corral/contracts';
 import {
   type FileTools,
+  JoinApplyRefusal,
   type OneShotCommandEnvironment,
   rankFuzzy,
   type SessionFiles,
@@ -135,6 +139,7 @@ import { CommandCapacityError, CommandRuntime, type UserTaskOwner } from '../pro
 import { commandEnvironment, listShells, resolveShellCommand } from '../processes/shells.ts';
 import { requireReviewConfig } from '../repo-config/review-tree.ts';
 import { systemTimers } from '../runtime.ts';
+import { branchCommit, mergeBranchTrees } from './branch-merge.ts';
 import { isolatedChecksAvailable } from './check-isolation.ts';
 import { redactToolText } from './check-output.ts';
 import { searchComparison } from './comparison-search.ts';
@@ -503,7 +508,23 @@ interface WorktreeRow {
   removed_at: string | null;
 }
 
+interface BranchRow {
+  run_id: string;
+  split_id: string;
+  arm_index: number;
+  label: string;
+  path: string;
+  setup_id: string;
+  split_commit: string;
+  commit_hash: string | null;
+  state: string;
+}
+
 export class WorkspaceService implements FileTools {
+  private readonly branchSetups = new Map<
+    string,
+    { runId: string; controller: AbortController; done: Promise<void> }
+  >();
   readonly terminals: PtyRuntime;
   readonly previewCandidates: PreviewCandidates;
   private readonly commandRuntime = new CommandRuntime();
@@ -601,6 +622,9 @@ export class WorkspaceService implements FileTools {
       this.allowSharedDevelopment,
     );
     this.workbenchOperations.recover();
+    this.db.exec(
+      "UPDATE run_branch_worktrees SET state='uncertain' WHERE state IN ('creating','active','sealed'); UPDATE run_branch_joins SET outcome='uncertain' WHERE outcome='applying'",
+    );
     for (const kind of ['git.merge', 'git.rebase', 'git.continue', 'git.abort']) {
       for (const operation of this.workbenchOperations.list(kind)) {
         if (
@@ -646,7 +670,12 @@ export class WorkspaceService implements FileTools {
       hostId: this.hostId,
       shares: this.allowSharedDevelopment,
       copy: (sessionId) => {
-        const row = this.worktree(sessionId);
+        const arm = this.db
+          .prepare(
+            "SELECT b.path,r.session_id FROM run_branch_worktrees b JOIN runs r ON r.id=b.run_id WHERE b.setup_id=? AND b.state='creating'",
+          )
+          .get(sessionId) as { path: string; session_id: string } | undefined;
+        const row = this.worktree(arm?.session_id ?? sessionId);
         const binding = row
           ? (this.db.prepare('SELECT * FROM workspace_bindings WHERE id = ?').get(row.binding_id) as
               | BindingRow
@@ -654,7 +683,7 @@ export class WorkspaceService implements FileTools {
           : undefined;
         if (!row || !binding || !existsSync(row.worktree_path)) return null;
         return {
-          path: row.worktree_path,
+          path: arm?.path ?? row.worktree_path,
           target: {
             hostId: this.hostId,
             projectId: binding.project_id,
@@ -1171,8 +1200,8 @@ export class WorkspaceService implements FileTools {
     return { cwd: row.worktree_path, servers };
   }
 
-  workingDirectoryForRun(runId: string): string | null {
-    const found = this.worktreeOfRun(runId);
+  workingDirectoryForRun(runId: string, workspaceRef?: WorkspaceRef): string | null {
+    const found = this.worktreeOfRun(runId, workspaceRef);
     if (!found) return null;
     const session = this.db
       .prepare('SELECT project_id FROM work_sessions WHERE id = ?')
@@ -1281,8 +1310,15 @@ export class WorkspaceService implements FileTools {
     return this.setups.holder(sessionId);
   }
 
-  async resolvePreviewRoot(sessionId: string): Promise<string> {
-    const row = this.worktree(sessionId);
+  async resolvePreviewRoot(
+    sessionId: string,
+    runId?: string,
+    workspaceRef?: WorkspaceRef,
+  ): Promise<string> {
+    const row =
+      workspaceRef && runId
+        ? this.worktreeOfRun(runId, workspaceRef)?.row
+        : this.worktree(sessionId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
     const binding = this.db
       .prepare('SELECT trusted FROM workspace_bindings WHERE id=?')
@@ -2790,7 +2826,11 @@ export class WorkspaceService implements FileTools {
   async restoreCheckpoint(
     sessionId: string,
     raw: unknown,
-    options?: { isolation: 'linux-bwrap'; beforeApply: () => Promise<void> },
+    options?: {
+      isolation: 'linux-bwrap';
+      beforeApply: () => Promise<void>;
+      afterApply?: () => Promise<void>;
+    },
   ): Promise<CheckpointRestore> {
     const request = RestoreCheckpoint.parse(raw);
     const requestHash = sha256(Buffer.from(canonicalJson({ sessionId, ...request })));
@@ -2917,6 +2957,7 @@ export class WorkspaceService implements FileTools {
           ['read-tree', '-u', '-m', request.expectedTree, manifest.tree],
           { env },
         );
+        await options?.afterApply?.();
         if (manifest.hunk)
           await expectFile(row.worktree_path, manifest.hunk.path, manifest.hunk.afterHash);
         result.state =
@@ -3007,7 +3048,12 @@ export class WorkspaceService implements FileTools {
       GIT_INDEX_FILE: index,
     };
     try {
-      await git(worktree, ['read-tree', 'HEAD'], { env });
+      if (isolation) {
+        const entries = await git(worktree, ['ls-files', '--stage', '-z'], {
+          env: await checkGitEnvironment(worktree),
+        });
+        await git(worktree, ['update-index', '-z', '--index-info'], { env, input: entries.stdout });
+      } else await git(worktree, ['read-tree', 'HEAD'], { env });
       await git(worktree, ['add', '-A', '--', '.'], { env });
       return await gitText(worktree, ['write-tree'], env);
     } finally {
@@ -3310,7 +3356,7 @@ export class WorkspaceService implements FileTools {
       .prepare(
         `SELECT f.kind, f.path, f.to_path, f.after_hash FROM file_operations f
            LEFT JOIN candidate_executions c ON c.run_id=f.run_id AND c.execution_id=f.execution_id
-           WHERE f.session_id=? AND f.state='applied' AND (? IS NULL OR f.run_id=?)
+           WHERE f.session_id=? AND f.workspace_ref_json IS NULL AND f.state='applied' AND (? IS NULL OR f.run_id=?)
              AND c.execution_id IS NULL
            ORDER BY f.created_at, f.rowid`,
       )
@@ -4706,7 +4752,7 @@ export class WorkspaceService implements FileTools {
   }
 
   private projectToolContext(
-    input: Pick<CheckExecution, 'runId' | 'selection'> & { executionId?: string },
+    input: Pick<CheckExecution, 'runId' | 'selection' | 'workspaceRef'> & { executionId?: string },
   ) {
     const access = this.runAccess.get(input.runId);
     if (access && (access.state !== 'active' || !access.writer))
@@ -4715,9 +4761,7 @@ export class WorkspaceService implements FileTools {
         'process tools require an active working copy writer',
       );
     const sessionId = this.sessionOfRun(input.runId);
-    const row = (
-      input.executionId ? this.worktreeOfRun(input.runId) : this.worktreeOfRun(input.runId)
-    )?.row;
+    const row = this.worktreeOfRun(input.runId, input.workspaceRef)?.row;
     const binding = this.binding(input.selection.projectId);
     if (!sessionId || !row || !binding || row.binding_id !== binding.id || !binding.trusted)
       throw new ToolRefusal('CAPABILITY_DENIED', 'trusted working copy unavailable');
@@ -4731,6 +4775,11 @@ export class WorkspaceService implements FileTools {
   }
 
   private checkContext(input: CheckExecution) {
+    if (
+      input.workspaceRef?.kind === 'run_arm_paddock' &&
+      (input.isolation !== 'linux-bwrap' || !this.isolatedChecksAvailable())
+    )
+      throw new ToolRefusal('CAPABILITY_DENIED', 'branch checks require a confined executor');
     const context = this.projectToolContext(input);
     requireReviewConfig(this.db, context.sessionId);
     if (!input.selection.checkIds.includes(input.commandId))
@@ -4741,6 +4790,11 @@ export class WorkspaceService implements FileTools {
   }
 
   private lspContext(input: LspExecution) {
+    if (input.workspaceRef?.kind === 'run_arm_paddock')
+      throw new ToolRefusal(
+        'CAPABILITY_DENIED',
+        'native language servers cannot confine writes to a branch worktree',
+      );
     const context = this.projectToolContext(input),
       query = LspQuery.parse(input.query);
     if (!input.selection.lspServerIds.includes(query.serverId))
@@ -5310,7 +5364,7 @@ export class WorkspaceService implements FileTools {
           checked.config.revision !== plan.configRevision ||
           canonicalJson(checked.command) !== canonicalJson(command) ||
           (input.targetLease &&
-            (this.ownedWorktree(input.runId) !== input.targetLease ||
+            (this.ownedWorktree(input.runId, input.workspaceRef) !== input.targetLease ||
               this.projectTools.latest(config.projectId)?.revision !== plan.configRevision))
         )
           throw new Error('check target or registration changed');
@@ -5510,6 +5564,11 @@ export class WorkspaceService implements FileTools {
   // ── the file broker (FileTools) ─────────────────────────────────────────────
 
   private commandContext(input: CommandExecution) {
+    if (input.workspaceRef?.kind === 'run_arm_paddock')
+      throw new ToolRefusal(
+        'CAPABILITY_DENIED',
+        'native commands cannot confine writes to a branch worktree',
+      );
     if (this.disposing) throw new ToolRefusal('TARGET_TERMINAL', 'workspace is shutting down');
     const access = this.runAccess.get(input.runId);
     if (this.criteria.get(input.runId)?.length)
@@ -6089,6 +6148,7 @@ export class WorkspaceService implements FileTools {
   }
 
   async stopRunServices(runId: string): Promise<void> {
+    if (this.branchSetups.size) await this.stopBranchSetup(runId);
     this.commandEpochs.set(runId, (this.commandEpochs.get(runId) ?? 0) + 1);
     // Include commands whose native helper is still starting. A completed report is
     // retained for repeat stop requests and late lifecycle callbacks.
@@ -6343,13 +6403,416 @@ export class WorkspaceService implements FileTools {
     return this.taskView(this.taskReceipt(sessionId, operationId));
   }
 
-  private runFolder(runId: string): {
+  private branchRows(runId: string, splitId: string) {
+    return this.db
+      .prepare(
+        'SELECT * FROM run_branch_worktrees WHERE run_id=? AND split_id=? ORDER BY arm_index',
+      )
+      .all(runId, splitId) as BranchRow[];
+  }
+
+  private branchSession(runId: string) {
+    const access = this.runAccess.get(runId);
+    const found = this.worktreeOfRun(runId);
+    if (
+      !found ||
+      !access?.writer ||
+      access.state !== 'active' ||
+      access.worktree_key !== accessKey(found.row.worktree_path) ||
+      access.copy_generation !== found.row.copy_generation ||
+      !this.sessionTrusted(found.sessionId)
+    )
+      throw new ToolRefusal(
+        'CAPABILITY_DENIED',
+        'branch worktrees require the active trusted Git Paddock writer',
+      );
+    return found;
+  }
+
+  async stopBranchSetup(runId: string, splitId?: string) {
+    const setups = splitId
+      ? [this.branchSetups.get(runId + '/' + splitId)]
+      : [...this.branchSetups.values()].filter((s) => s.runId === runId);
+    for (const setup of setups) setup?.controller.abort();
+    await Promise.allSettled(setups.map((s) => s?.done));
+    const uncertain = this.db
+      .prepare(
+        "SELECT 1 FROM run_branch_worktrees WHERE run_id=? AND (? IS NULL OR split_id=?) AND state='uncertain' LIMIT 1",
+      )
+      .get(runId, splitId ?? null, splitId ?? null);
+    if (uncertain) throw new ToolTerminationUnconfirmed();
+  }
+
+  async createBranchWorktrees(runId: string, splitId: string, labels: string[]) {
+    const key = runId + '/' + splitId;
+    const controller = new AbortController();
+    const done = this.prepareBranchWorktrees(runId, splitId, labels, controller.signal);
+    this.branchSetups.set(key, { runId, controller, done });
+    try {
+      await done;
+    } finally {
+      this.branchSetups.delete(key);
+    }
+  }
+
+  private async prepareBranchWorktrees(
+    runId: string,
+    splitId: string,
+    labels: string[],
+    signal: AbortSignal,
+  ) {
+    const { row } = this.branchSession(runId);
+    const root = row.worktree_path;
+    await this.lease(root, async () => {
+      const tree = await this.snapshotTree(root, 'linux-bwrap');
+      const head = await gitText(root, ['rev-parse', 'HEAD']);
+      const base = await branchCommit(root, tree, [head]);
+      const env = await checkGitEnvironment(root);
+      const arms = labels.map((label, index) => {
+        const id = 'arm_' + sha256(Buffer.from(canonicalJson([runId, splitId, index])));
+        return { index, label, id, path: join(this.worktreeRoot, 'run-arms', id) };
+      });
+      this.branchSession(runId);
+      this.db
+        .transaction(() => {
+          const insert = this.db.prepare(
+            "INSERT INTO run_branch_worktrees(run_id,split_id,arm_index,label,path,setup_id,split_commit,state) VALUES(?,?,?,?,?,?,?,'creating')",
+          );
+          for (const arm of arms)
+            insert.run(runId, splitId, arm.index, arm.label, arm.path, arm.id, base);
+        })
+        .immediate();
+      await git(root, ['update-ref', `refs/corral/run/${runId}/split/${splitId}`, base, ''], {
+        env,
+      });
+      for (const arm of arms) {
+        signal.throwIfAborted();
+        this.branchSession(runId);
+        await git(root, ['worktree', 'add', '--detach', arm.path, base], { env });
+        signal.throwIfAborted();
+        const setup = row.pinned_head_tree ? null : await this.setups.startForNewCopy(arm.id);
+        if (setup) {
+          try {
+            await this.setups.requireReady(arm.id, signal);
+          } catch (error) {
+            const stored = this.workbenchOperations.get(setup.operationId);
+            if (stored && ['running', 'uncertain'].includes(stored.state))
+              await this.setups.stop(arm.id, setup.operationId, stored.target);
+            if (this.workbenchOperations.get(setup.operationId)?.state === 'uncertain') {
+              this.db
+                .prepare("UPDATE run_branch_worktrees SET state='uncertain' WHERE setup_id=?")
+                .run(arm.id);
+              throw new ToolTerminationUnconfirmed();
+            }
+            throw error;
+          }
+        }
+        this.branchSession(runId);
+        this.db
+          .prepare(
+            "UPDATE run_branch_worktrees SET state='active' WHERE setup_id=? AND state='creating'",
+          )
+          .run(arm.id);
+      }
+    });
+  }
+
+  private branchTarget(row: WorktreeRow) {
+    return Promise.all([
+      gitText(row.worktree_path, ['rev-parse', 'HEAD']),
+      git(row.worktree_path, ['ls-files', '--stage', '-z']),
+      this.snapshotTree(row.worktree_path, 'linux-bwrap'),
+    ]).then(([head, index, tree]) => ({
+      copyGeneration: row.copy_generation,
+      head,
+      index: sha256(index.stdout),
+      tree,
+    }));
+  }
+
+  async sealBranchWorktrees(
+    runId: string,
+    splitId: string,
+    winner: number | null,
+    controlRevision: number,
+    sessionWriter = false,
+  ): Promise<JoinWorktrees> {
+    const { row } = this.branchSession(runId);
+    const root = row.worktree_path;
+    return this.lease(root, async () => {
+      const branches = this.branchRows(runId, splitId);
+      if (!branches.length || branches.some((arm) => arm.state !== 'active'))
+        throw new ToolRefusal('REVISION_CONFLICT', 'branch ownership changed');
+      const commits: string[] = [];
+      const arms: JoinWorktrees['arms'] = [];
+      const base = branches[0]!.split_commit;
+      for (const arm of branches) {
+        const tree = await this.lease(arm.path, () => this.snapshotTree(arm.path, 'linux-bwrap'));
+        const commit = await branchCommit(root, tree, [base], `Corral arm ${arm.arm_index}`);
+        const ref = `refs/corral/run/${runId}/arm/${splitId}/${arm.arm_index}`;
+        await git(root, ['update-ref', ref, commit, '']);
+        const files = (
+          await git(
+            root,
+            ['diff-tree', '--no-ext-diff', '--no-renames', '--name-only', '-r', '-z', base, commit],
+            { maxBuffer: 1024 * 1024 },
+          )
+        ).stdout
+          .toString()
+          .split('\0')
+          .filter(Boolean);
+        this.branchSession(runId);
+        this.db
+          .prepare(
+            "UPDATE run_branch_worktrees SET state='sealed',commit_hash=? WHERE setup_id=? AND state='active'",
+          )
+          .run(commit, arm.setup_id);
+        if (winner === null || arm.arm_index === winner) {
+          commits.push(commit);
+          arms.push({
+            armIndex: arm.arm_index,
+            firstStepLabel: arm.label,
+            ref,
+            treeHash: tree,
+            changedFiles: files,
+          });
+        }
+      }
+      const target = await this.branchTarget(row);
+      const parent = await branchCommit(root, target.tree, [base]);
+      let merge = await mergeBranchTrees(root, commits);
+      if (merge.mergedTreeHash) {
+        const merged = await branchCommit(root, merge.mergedTreeHash, [base]);
+        merge = await mergeBranchTrees(root, [parent, merged]);
+      }
+      if (merge.mergedTreeHash) {
+        const changes = await this.changedPaths(root, target.tree, merge.mergedTreeHash);
+        const paths = new Set(changes.map((change) => change.path));
+        const collision = changes.some(({ path }) =>
+          path
+            .split('/')
+            .slice(0, -1)
+            .some((_, i, parts) => paths.has(parts.slice(0, i + 1).join('/'))),
+        );
+        if (collision)
+          merge = { mergeStatus: 'indeterminate', mergedTreeHash: null, conflictFiles: [] };
+        else await this.pin(root, `refs/corral/run/${runId}/join/${splitId}`, merge.mergedTreeHash);
+      }
+      const gate: JoinWorktrees = {
+        purpose: 'join_worktrees',
+        canApply:
+          merge.mergeStatus === 'clean' && !sessionWriter && !this.otherBranchWriter(runId, row),
+        splitActivationId: splitId,
+        controlRevision,
+        arms,
+        ...merge,
+      };
+      this.branchSession(runId);
+      this.db
+        .prepare(
+          'INSERT INTO run_branch_joins(run_id,split_id,gate_json,target_json) VALUES(?,?,?,?)',
+        )
+        .run(runId, splitId, canonicalJson(gate), canonicalJson(target));
+      if (winner !== null)
+        this.removeBranchWorktrees(
+          runId,
+          this.branchRows(runId, splitId).filter((arm) => arm.arm_index !== winner),
+        );
+      return gate;
+    });
+  }
+
+  private otherBranchWriter(runId: string, row: WorktreeRow) {
+    return (
+      this.workspaceAccess
+        .ownersAt(accessKey(row.worktree_path))
+        .some((a) => a.writer && !(a.owner_kind === 'run' && a.owner_id === runId)) ||
+      Boolean(
+        this.db
+          .prepare(
+            "SELECT 1 FROM command_operations WHERE run_id=? AND state IN ('running','uncertain') LIMIT 1",
+          )
+          .get(runId),
+      )
+    );
+  }
+
+  branchApplyReceipt(runId: string, operationId: string) {
+    const row = this.db
+      .prepare(
+        'SELECT r.result_json,j.outcome FROM run_branch_joins j LEFT JOIN checkpoint_restores r ON r.id=j.operation_id WHERE j.run_id=? AND j.operation_id=?',
+      )
+      .get(runId, operationId) as { result_json: string | null; outcome: string } | undefined;
+    if (!row) return undefined;
+    const result = row.result_json ? (JSON.parse(row.result_json) as CheckpointRestore) : null;
+    return {
+      operationId,
+      beforeCheckpointId: result?.beforeCheckpointId ?? null,
+      state: result && result.state !== 'applying' ? result.state : ('uncertain' as const),
+    };
+  }
+
+  async finishBranchJoin(
+    runId: string,
+    gate: JoinWorktrees,
+    choice: JoinWorktreeChoice,
+    operationId: string,
+    check: () => void,
+  ) {
+    const { row, sessionId } = this.branchSession(runId);
+    const split = gate.splitActivationId;
+    const record = this.db
+      .prepare(
+        'SELECT gate_json,target_json,outcome FROM run_branch_joins WHERE run_id=? AND split_id=?',
+      )
+      .get(runId, split) as
+      | { gate_json: string; target_json: string; outcome: string | null }
+      | undefined;
+    if (!record || record.gate_json !== canonicalJson(gate))
+      throw new ToolRefusal('REVISION_CONFLICT', 'Join worktrees changed');
+    const save = (outcome: string) =>
+      this.db
+        .prepare(
+          'UPDATE run_branch_joins SET outcome=?,operation_id=? WHERE run_id=? AND split_id=?',
+        )
+        .run(outcome, operationId, runId, split);
+    check();
+    if (choice === 'continue_without_apply') {
+      if (record.outcome === 'applying')
+        throw new ToolRefusal('REVISION_CONFLICT', 'Join apply is in progress');
+      return;
+    }
+    if (record.outcome || !gate.mergedTreeHash || gate.mergeStatus !== 'clean')
+      throw new ToolRefusal('REVISION_CONFLICT', 'Join requires manual merge');
+    for (const arm of gate.arms) {
+      const retained = await gitText(row.worktree_path, [
+        'rev-parse',
+        '--verify',
+        arm.ref + '^{tree}',
+      ]).catch(() => null);
+      if (retained !== arm.treeHash)
+        throw new ToolRefusal('REVISION_CONFLICT', 'retained branch tree changed');
+    }
+    const target = JSON.parse(record.target_json) as { tree: string };
+    const validate = async () => {
+      const active = this.branchSession(runId);
+      if (
+        record.target_json !== canonicalJson(await this.branchTarget(active.row)) ||
+        this.otherBranchWriter(runId, active.row)
+      )
+        throw new ToolRefusal(
+          'REVISION_CONFLICT',
+          'the session working copy or its owners changed',
+        );
+      check();
+    };
+    await validate();
+    const checkpointId =
+      'join_' + sha256(Buffer.from(canonicalJson([runId, split, gate.mergedTreeHash])));
+    const checkpoint = await this.checkpointAt(row, {
+      checkpointId,
+      kind: 'manual',
+      label: 'Join worktrees',
+      runId,
+      tree: gate.mergedTreeHash,
+      pinned: true,
+    });
+    if (!checkpoint.manifestHash)
+      throw new ToolRefusal('REVISION_CONFLICT', 'incomplete Join checkpoint');
+    await validate();
+    if (
+      !this.db
+        .prepare(
+          "UPDATE run_branch_joins SET outcome='applying',operation_id=? WHERE run_id=? AND split_id=? AND outcome IS NULL",
+        )
+        .run(operationId, runId, split).changes
+    )
+      throw new ToolRefusal('REVISION_CONFLICT', 'Join apply is already recorded');
+    let result: CheckpointRestore;
+    try {
+      result = await this.restoreCheckpoint(
+        sessionId,
+        {
+          operationId,
+          checkpointId,
+          manifestHash: checkpoint.manifestHash,
+          expectedTree: target.tree,
+        },
+        {
+          isolation: 'linux-bwrap',
+          beforeApply: validate,
+          afterApply: async () => {
+            const active = this.branchSession(runId);
+            const current = await this.branchTarget(active.row);
+            if (
+              canonicalJson({ ...current, tree: target.tree }) !== record.target_json ||
+              this.otherBranchWriter(runId, active.row)
+            )
+              throw new ToolRefusal(
+                'REVISION_CONFLICT',
+                'session identity changed during Join apply',
+              );
+            check();
+          },
+        },
+      );
+    } catch (error) {
+      save('uncertain');
+      throw error;
+    }
+    save(result.state);
+    const receipt = {
+      operationId,
+      beforeCheckpointId: result.beforeCheckpointId,
+      state: result.state === 'applying' ? ('uncertain' as const) : result.state,
+    };
+    if (receipt.state !== 'applied') throw new JoinApplyRefusal(receipt);
+    return receipt;
+  }
+
+  async materializeBranches(runId: string, splitId: string, indices?: number[]) {
+    const { row } = this.branchSession(runId);
+    const selected = this.branchRows(runId, splitId).filter(
+      (arm) => indices === undefined || indices.includes(arm.arm_index),
+    );
+    if (
+      !selected.length ||
+      (indices && indices.length !== selected.length) ||
+      selected.some((arm) => !arm.commit_hash)
+    )
+      throw new ToolRefusal('REVISION_CONFLICT', 'sealed branch unavailable');
+    const branches = selected.map((arm) => ({
+      armIndex: arm.arm_index,
+      branch: `corral/${runId}/${splitId}/arm-${arm.arm_index}`,
+    }));
+    const commands: string[] = [];
+    for (const [i, arm] of selected.entries()) {
+      const ref = 'refs/heads/' + branches[i]!.branch;
+      const current = await gitText(row.worktree_path, [
+        'for-each-ref',
+        '--format=%(objectname)',
+        ref,
+      ]);
+      if (current && current !== arm.commit_hash)
+        throw new ToolRefusal('REVISION_CONFLICT', 'local branch already changed');
+      commands.push(current ? `verify ${ref} ${current}` : `create ${ref} ${arm.commit_hash}`);
+    }
+    await git(row.worktree_path, ['update-ref', '--stdin'], {
+      input: Buffer.from(commands.join('\n') + '\n'),
+    });
+    return { branches };
+  }
+
+  private runFolder(
+    runId: string,
+    workspaceRef?: WorkspaceRef,
+  ): {
     root: string;
     sessionId: string;
     mode: 'copy' | 'direct';
     isGit: boolean;
   } | null {
-    const found = this.worktreeOfRun(runId);
+    const found = this.worktreeOfRun(runId, workspaceRef);
     if (found)
       return {
         root: found.row.worktree_path,
@@ -6369,8 +6832,22 @@ export class WorkspaceService implements FileTools {
     };
   }
 
-  private worktreeOfRun(runId: string): { row: WorktreeRow; sessionId: string } | null {
+  private worktreeOfRun(
+    runId: string,
+    workspaceRef?: WorkspaceRef,
+  ): { row: WorktreeRow; sessionId: string } | null {
     const sessionId = this.sessionOfRun(runId);
+    if (workspaceRef?.kind === 'run_arm_paddock') {
+      const found = this.branchSession(runId);
+      const arm = this.branchRows(runId, workspaceRef.splitActivationId).find(
+        (b) => b.arm_index === workspaceRef.armIndex,
+      );
+      if (runId !== workspaceRef.runId || arm?.state !== 'active')
+        throw new ToolRefusal('TARGET_TERMINAL', 'branch worktree is no longer active');
+      return { ...found, row: { ...found.row, worktree_path: arm.path } };
+    }
+    if (workspaceRef && workspaceRef.sessionId !== sessionId)
+      throw new ToolRefusal('CAPABILITY_DENIED', 'wrong session working copy');
     if (!sessionId) return null;
     const row = this.worktree(sessionId);
     return row ? { row, sessionId } : null;
@@ -6385,7 +6862,22 @@ export class WorkspaceService implements FileTools {
     return trusted.map((item) => item.fingerprint);
   }
 
-  ownedWorktree(runId: string): string | null {
+  ownedWorktree(runId: string, workspaceRef?: WorkspaceRef): string | null {
+    if (workspaceRef?.kind === 'run_arm_paddock') {
+      const found = this.worktreeOfRun(runId, workspaceRef);
+      return found
+        ? 'copy_' +
+            sha256(
+              Buffer.from(
+                canonicalJson([
+                  workspaceRef,
+                  found.row.copy_generation,
+                  accessKey(found.row.worktree_path),
+                ]),
+              ),
+            )
+        : null;
+    }
     const access = this.runAccess.get(runId);
     const found = this.worktreeOfRun(runId);
     if (
@@ -6570,7 +7062,7 @@ export class WorkspaceService implements FileTools {
     return this.readTreeFile(row.worktree_path, tree, path);
   }
 
-  async reviewSnapshot(runId: string, paths?: readonly string[]) {
+  async reviewSnapshot(runId: string, paths?: readonly string[], workspaceRef?: WorkspaceRef) {
     if (paths?.length === 0) return [];
     if (paths && paths.length > 4096)
       throw new ToolRefusal(
@@ -6578,10 +7070,10 @@ export class WorkspaceService implements FileTools {
         `ACP snapshot requested ${paths.length} files (limit 4096 files)`,
       );
     const access = this.runAccess.get(runId);
-    const found = this.worktreeOfRun(runId);
+    const found = this.worktreeOfRun(runId, workspaceRef);
     if (!access || access.state !== 'active' || !found)
       throw new ToolRefusal('CAPABILITY_DENIED', 'ACP requires an active snapshot owner');
-    const tree = await this.currentTreeForRun(runId, 'linux-bwrap');
+    const tree = await this.currentTreeForRun(runId, 'linux-bwrap', workspaceRef);
     if (!tree) throw new ToolRefusal('TARGET_NOT_FOUND', 'ACP input tree unavailable');
     if (!paths) {
       const { stdout } = await git(found.row.worktree_path, ['ls-tree', '-rzl', tree], {
@@ -6658,8 +7150,62 @@ export class WorkspaceService implements FileTools {
     ).stdout;
   }
 
+  private removeBranchWorktrees(runId: string, arms: BranchRow[]) {
+    for (const arm of arms)
+      void this.lease(arm.path, async () => {
+        if (existsSync(arm.path)) {
+          const found = this.worktreeOfRun(runId);
+          if (!found) throw new Error('session working copy missing');
+          if (!arm.commit_hash) {
+            const tree = await this.snapshotTree(arm.path, 'linux-bwrap');
+            const commit = await branchCommit(
+              found.row.worktree_path,
+              tree,
+              [arm.split_commit],
+              `Corral arm ${arm.arm_index}`,
+            );
+            const ref = `refs/corral/run/${runId}/arm/${arm.split_id}/${arm.arm_index}`;
+            const prior = await gitText(found.row.worktree_path, [
+              'for-each-ref',
+              '--format=%(objectname)',
+              ref,
+            ]);
+            if (prior !== commit)
+              await git(found.row.worktree_path, ['update-ref', ref, commit, '']);
+            this.db
+              .prepare('UPDATE run_branch_worktrees SET commit_hash=? WHERE setup_id=?')
+              .run(commit, arm.setup_id);
+          }
+          await git(found.row.worktree_path, ['worktree', 'remove', '--force', arm.path], {
+            env: await checkGitEnvironment(found.row.worktree_path),
+          });
+        }
+        this.db
+          .prepare("UPDATE run_branch_worktrees SET state='removed' WHERE setup_id=?")
+          .run(arm.setup_id);
+      }).catch(() =>
+        this.db
+          .prepare("UPDATE run_branch_worktrees SET state='uncertain' WHERE setup_id=?")
+          .run(arm.setup_id),
+      );
+  }
+
   releaseRun(runId: string, terminationConfirmed: boolean): void {
-    this.runAccess.release(runId, terminationConfirmed);
+    const arms = this.db
+      .prepare("SELECT * FROM run_branch_worktrees WHERE run_id=? AND state!='removed'")
+      .all(runId) as BranchRow[];
+    const confirmed =
+      terminationConfirmed &&
+      arms.every((a) => a.state !== 'uncertain') &&
+      ![...this.branchSetups.values()].some((s) => s.runId === runId);
+    if (confirmed) this.removeBranchWorktrees(runId, arms);
+    else
+      this.db
+        .prepare(
+          "UPDATE run_branch_worktrees SET state='uncertain' WHERE run_id=? AND state IN ('creating','active')",
+        )
+        .run(runId);
+    this.runAccess.release(runId, confirmed);
     this.preparingRuns.delete(runId);
     this.directRuns.delete(runId);
   }
@@ -6706,11 +7252,17 @@ export class WorkspaceService implements FileTools {
   }
 
   /** Call only after the adapter has positively recovered every prior worker/process group. */
-  confirmWorkerRecovery(excludedRuns: readonly string[] = [], onlyRunId: string | null = null) {
-    return this.db
+  confirmWorkerRecovery(
+    excludedRuns: readonly string[] = [],
+    onlyRunId: string | null = null,
+    branchesConfirmed = false,
+  ) {
+    const released = this.db
       .prepare(`UPDATE workspace_access SET state='released'
       WHERE owner_kind='run' AND state='uncertain'
         AND (? IS NULL OR owner_id=?) AND owner_id NOT IN (SELECT value FROM json_each(?))
+        AND (?=1 OR NOT EXISTS (SELECT 1 FROM run_branch_worktrees b WHERE b.run_id=workspace_access.owner_id AND b.state='uncertain'))
+        AND NOT EXISTS (SELECT 1 FROM run_branch_worktrees b JOIN workspace_access a ON a.worktree_key=b.path WHERE b.run_id=workspace_access.owner_id AND a.state IN ('active','uncertain'))
         AND NOT EXISTS (SELECT 1 FROM command_operations c
           WHERE (c.run_id=workspace_access.owner_id OR c.id=workspace_access.owner_id)
             AND c.state IN ('running','uncertain'))
@@ -6719,7 +7271,16 @@ export class WorkspaceService implements FileTools {
         AND NOT EXISTS (SELECT 1 FROM checkpoint_restores r
           WHERE r.session_id=workspace_access.session_id
             AND json_extract(r.result_json,'$.state') IN ('applying','partial','uncertain'))`)
-      .run(onlyRunId, onlyRunId, JSON.stringify(excludedRuns)).changes;
+      .run(onlyRunId, onlyRunId, JSON.stringify(excludedRuns), Number(branchesConfirmed)).changes;
+    if (branchesConfirmed) {
+      const arms = this.db
+        .prepare(
+          "SELECT b.* FROM run_branch_worktrees b JOIN workspace_access a ON a.owner_id=b.run_id AND a.owner_kind='run' WHERE a.state='released' AND b.state='uncertain' AND (? IS NULL OR b.run_id=?)",
+        )
+        .all(onlyRunId, onlyRunId) as BranchRow[];
+      for (const arm of arms) this.removeBranchWorktrees(arm.run_id, [arm]);
+    }
+    return released;
   }
 
   async readPinnedRun(
@@ -7125,11 +7686,15 @@ export class WorkspaceService implements FileTools {
   async captureRuntimeFiles(
     runId: string,
     checkpointId: string,
+    workspaceRef?: WorkspaceRef,
   ): Promise<import('@corral/contracts').RuntimeFiles | null> {
-    const found = this.worktreeOfRun(runId);
+    const found = this.worktreeOfRun(runId, workspaceRef);
     if (!found && this.runFolder(runId)?.mode === 'direct') return null;
     if (!found) throw new ToolRefusal('CAPABILITY_DENIED', 'runtime files require a working copy');
-    const row = await this.checkpointTarget(found.sessionId, 'working_copy');
+    const row =
+      workspaceRef?.kind === 'run_arm_paddock'
+        ? found.row
+        : await this.checkpointTarget(found.sessionId, 'working_copy');
     return this.lease(row.worktree_path, async () => {
       const checkpoint = await this.checkpointAt(row, {
         checkpointId,
@@ -7137,20 +7702,29 @@ export class WorkspaceService implements FileTools {
         label: 'Runtime boundary',
         kind: 'runtime',
         pinned: true,
+        ...(workspaceRef?.kind === 'run_arm_paddock'
+          ? { tree: await this.snapshotTree(row.worktree_path, 'linux-bwrap') }
+          : {}),
         ...(this.runAccess.get(runId)?.writer === 0
           ? { tree: this.runAccess.get(runId)?.tree ?? undefined }
           : {}),
       });
       if (!checkpoint.tree || !checkpoint.manifestHash) throw new Error('runtime files incomplete');
-      return { checkpointId, manifestHash: checkpoint.manifestHash, tree: checkpoint.tree };
+      return {
+        ...(workspaceRef ? { workspaceRef } : {}),
+        checkpointId,
+        manifestHash: checkpoint.manifestHash,
+        tree: checkpoint.tree,
+      };
     });
   }
 
   async captureStepStart(
     runId: string,
     checkpointId: string,
+    workspaceRef?: WorkspaceRef,
   ): Promise<import('@corral/contracts').StepStart['files']> {
-    const found = this.worktreeOfRun(runId);
+    const found = this.worktreeOfRun(runId, workspaceRef);
     const access = this.runAccess.get(runId);
     if (
       !found ||
@@ -7158,7 +7732,10 @@ export class WorkspaceService implements FileTools {
       access.copy_generation !== found.row.copy_generation
     )
       return null;
-    const row = await this.checkpointTarget(found.sessionId, 'working_copy');
+    const row =
+      workspaceRef?.kind === 'run_arm_paddock'
+        ? found.row
+        : await this.checkpointTarget(found.sessionId, 'working_copy');
     return this.lease(row.worktree_path, async () => {
       const checkpoint = await this.checkpointAt(row, {
         checkpointId,
@@ -7166,13 +7743,22 @@ export class WorkspaceService implements FileTools {
         label: 'Step start',
         kind: 'step_start',
         pinned: true,
+        ...(workspaceRef?.kind === 'run_arm_paddock'
+          ? { tree: await this.snapshotTree(row.worktree_path, 'linux-bwrap') }
+          : {}),
         ...(this.runAccess.get(runId)?.writer === 0
           ? { tree: this.runAccess.get(runId)?.tree ?? undefined }
           : {}),
       });
       if (!checkpoint.tree || !checkpoint.manifestHash) throw new Error('step files incomplete');
       const head = await gitText(row.worktree_path, ['rev-parse', '--verify', 'HEAD^{commit}']);
-      return { checkpointId, manifestHash: checkpoint.manifestHash, tree: checkpoint.tree, head };
+      return {
+        ...(workspaceRef ? { workspaceRef } : {}),
+        checkpointId,
+        manifestHash: checkpoint.manifestHash,
+        tree: checkpoint.tree,
+        head,
+      };
     });
   }
 
@@ -7206,9 +7792,21 @@ export class WorkspaceService implements FileTools {
     runId: string,
     reference: import('@corral/contracts').RuntimeFiles,
   ): Promise<boolean> {
-    const found = this.worktreeOfRun(runId);
+    const ref = reference.workspaceRef;
+    if (
+      ref?.kind === 'run_arm_paddock' &&
+      (ref.runId !== runId ||
+        !this.branchRows(runId, ref.splitActivationId).some(
+          (a) => a.arm_index === ref.armIndex && a.state === 'active',
+        ))
+    )
+      return false;
+    const found = this.worktreeOfRun(runId, reference.workspaceRef);
     if (!found) return false;
-    const row = await this.checkpointTarget(found.sessionId, 'working_copy');
+    const row =
+      reference.workspaceRef?.kind === 'run_arm_paddock'
+        ? found.row
+        : await this.checkpointTarget(found.sessionId, 'working_copy');
     return this.lease(row.worktree_path, async () => {
       const checkpoint = this.checkpoints(found.sessionId).find(
         (item) => item.checkpointId === reference.checkpointId,
@@ -7246,19 +7844,33 @@ export class WorkspaceService implements FileTools {
     });
   }
 
-  async currentTreeForRun(runId: string, isolation?: 'linux-bwrap'): Promise<string | null> {
+  async currentTreeForRun(
+    runId: string,
+    isolation?: 'linux-bwrap',
+    workspaceRef?: WorkspaceRef,
+  ): Promise<string | null> {
     const access = this.runAccess.get(runId);
     if (access?.writer === 0) return this.startBaseline(runId);
     const found = this.worktreeOfRun(runId);
+    if (workspaceRef?.kind === 'run_arm_paddock') {
+      const arm = this.worktreeOfRun(runId, workspaceRef)!.row;
+      return this.lease(arm.worktree_path, () =>
+        this.snapshotTree(arm.worktree_path, 'linux-bwrap'),
+      );
+    }
     return found ? this.currentTree(found.sessionId, isolation) : null;
   }
 
-  async pinCriteria(runId: string, raw: ReviewRecipeRevision['criteriaFiles']) {
+  async pinCriteria(
+    runId: string,
+    raw: ReviewRecipeRevision['criteriaFiles'],
+    workspaceRef?: WorkspaceRef,
+  ) {
     const files = ReviewRecipeRevision.shape.criteriaFiles.parse(raw);
-    const found = this.worktreeOfRun(runId);
+    const found = this.worktreeOfRun(runId, workspaceRef);
     if (!found) throw new ToolRefusal('CAPABILITY_DENIED', 'criteria require a working copy');
     await this.lease(found.row.worktree_path, async () => {
-      const current = this.criteria.get(runId);
+      const current = this.criteria.get(workspaceRef ? canonicalJson(workspaceRef) : runId);
       if (current && canonicalJson(current) !== canonicalJson(files))
         throw new ToolRefusal('REVISION_CONFLICT', 'recipe criteria are already pinned');
       for (const file of files)
@@ -7266,14 +7878,14 @@ export class WorkspaceService implements FileTools {
           sha256(await textBytes(found.row.worktree_path, safeRelative(file.path))) !== file.sha256
         )
           throw new ToolRefusal('REVISION_CONFLICT', 'recipe criteria changed');
-      this.criteria.set(runId, files);
+      this.criteria.set(workspaceRef ? canonicalJson(workspaceRef) : runId, files);
     });
   }
 
-  async validateCriteria(runId: string): Promise<boolean> {
-    const files = this.criteria.get(runId);
+  async validateCriteria(runId: string, workspaceRef?: WorkspaceRef): Promise<boolean> {
+    const files = this.criteria.get(workspaceRef ? canonicalJson(workspaceRef) : runId);
     if (!files) return false;
-    const found = this.worktreeOfRun(runId);
+    const found = this.worktreeOfRun(runId, workspaceRef);
     if (!found) return false;
     try {
       for (const file of files)
@@ -7368,6 +7980,7 @@ export class WorkspaceService implements FileTools {
 
   async execute(
     input: {
+      workspaceRef?: WorkspaceRef;
       name: BrokerFileToolName;
       args: Record<string, unknown>;
       runId: string;
@@ -7377,7 +7990,10 @@ export class WorkspaceService implements FileTools {
     },
     cancellation: ToolCancellation,
   ): Promise<Record<string, unknown>> {
-    const frozen = await this.readPinnedRun(input, cancellation);
+    const frozen =
+      input.workspaceRef?.kind === 'run_arm_paddock'
+        ? null
+        : await this.readPinnedRun(input, cancellation);
     if (frozen) return frozen;
     if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
     if (input.name === 'write') {
@@ -7387,7 +8003,7 @@ export class WorkspaceService implements FileTools {
         cancellation,
       );
     }
-    const folder = this.runFolder(input.runId);
+    const folder = this.runFolder(input.runId, input.workspaceRef);
     if (!folder) throw new ToolRefusal('CAPABILITY_DENIED', 'this run has no working copy');
     if (
       folder.mode === 'direct' &&
@@ -7737,6 +8353,7 @@ export class WorkspaceService implements FileTools {
     input: {
       name: 'list_files' | 'read_file' | 'write_file' | 'delete_file' | 'move_file';
       args: Record<string, unknown>;
+      workspaceRef?: WorkspaceRef;
       runId: string;
       executionId: string;
       toolCallId: string;
@@ -7751,7 +8368,12 @@ export class WorkspaceService implements FileTools {
     const targets = (
       input.name === 'move_file' ? [input.args.from, input.args.to] : [input.args.path]
     ).map((path) => key(safeRelative(String(path))));
-    if (this.criteria.get(input.runId)?.some((file) => targets.includes(key(file.path))))
+    if (
+      [
+        this.criteria.get(input.runId),
+        input.workspaceRef && this.criteria.get(canonicalJson(input.workspaceRef)),
+      ].some((files) => files?.some((file) => targets.includes(key(file.path))))
+    )
       throw new ToolRefusal(
         'CAPABILITY_DENIED',
         'recipe criteria files are immutable during this run',
@@ -7767,8 +8389,8 @@ export class WorkspaceService implements FileTools {
       this.db
         .prepare(
           `INSERT INTO file_operations (id, session_id, run_id, execution_id, tool_call_id, kind,
-             path, to_path, before_hash, after_hash, state, detail, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', NULL, ?, ?)`,
+             workspace_ref_json, path, to_path, before_hash, after_hash, state, detail, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', NULL, ?, ?)`,
         )
         .run(
           opId,
@@ -7777,6 +8399,7 @@ export class WorkspaceService implements FileTools {
           input.executionId,
           input.toolCallId,
           kind,
+          input.workspaceRef ? canonicalJson(input.workspaceRef) : null,
           path,
           toPath,
           before,
@@ -7790,6 +8413,7 @@ export class WorkspaceService implements FileTools {
         .run(state, detail, now(), opId);
     const guard = () => {
       if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
+      if (input.workspaceRef) this.worktreeOfRun(input.runId, input.workspaceRef);
       validateAttempt?.();
     };
 
