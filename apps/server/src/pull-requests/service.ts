@@ -14,6 +14,7 @@ import {
   type PullRequestView,
   type PullRequestWakeEvent,
 } from '@corral/contracts';
+import type { WorkSession } from '@corral/core';
 import { git, gitText } from '../files/git.ts';
 import {
   decisionSection,
@@ -59,6 +60,8 @@ export interface PullRequestDraftInput {
 }
 
 export interface PullRequestDeps {
+  reviewSession?(id: string): WorkSession | null;
+  reviewView?(session: WorkSession, remote: boolean): Promise<PullRequestView>;
   copyOf(sessionId: string): { worktree: string; root: string; copyGeneration: number } | null;
   gh: GhRunner;
   draft(
@@ -248,6 +251,11 @@ export class PullRequestService {
     readRemote: boolean,
     source: PullRequestRead = 'screen',
   ): Promise<PullRequestView> {
+    const review = this.deps.reviewSession?.(sessionId);
+    if (review)
+      return source === 'screen' && this.deps.reviewView
+        ? this.deps.reviewView(review, readRemote)
+        : { kind: 'hidden', reason: 'detached' };
     const before = await this.local(sessionId);
     const on =
       'branch' in before
@@ -676,6 +684,12 @@ export class PullRequestService {
   }
 
   async open(sessionId: string, request: OpenPullRequest): Promise<OpenResult> {
+    if (this.deps.reviewSession?.(sessionId))
+      return {
+        ok: false,
+        code: 'CAPABILITY_DENIED',
+        message: 'This PR review is observation only',
+      };
     const key = JSON.stringify([sessionId, request.operationId]);
     const settled = this.opened.get(key);
     if (settled) return settled;
@@ -702,6 +716,12 @@ export class PullRequestService {
     sessionId: string,
     request: PullRequestPushCheck,
   ): Promise<{ ok: true } | Refusal> {
+    if (this.deps.reviewSession?.(sessionId))
+      return {
+        ok: false,
+        code: 'CAPABILITY_DENIED',
+        message: 'This PR review is observation only',
+      };
     const copy = this.deps.copyOf(sessionId);
     if (!copy) return NO_BRANCH;
     const url = await gitText(copy.root, ['config', '--get', 'remote.origin.url']).catch(() => '');

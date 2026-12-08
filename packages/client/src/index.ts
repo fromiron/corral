@@ -2472,6 +2472,33 @@ export class ProjectAutomationApi {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   }
+  createPrReviewSession(
+    projectId: string,
+    input: import('@corral/contracts').CreatePrReviewSessionRequest,
+  ): Promise<import('@corral/core').CreatePrReviewSessionResponse> {
+    return this.send(
+      `/projects/${encodeURIComponent(projectId)}/pr-review-sessions`,
+      'POST',
+      input,
+    );
+  }
+  refreshPrReviewSession(
+    sessionId: string,
+    input: import('@corral/contracts').RefreshPrReviewSessionRequest,
+  ): Promise<{ session: import('@corral/core').StoredWorkSession; copyGeneration: number }> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/pr-review/refresh`, 'POST', input);
+  }
+  reviewSharedConfig(sessionId: string): Promise<import('@corral/contracts').SharedConfigStatus> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/shared-config`);
+  }
+  trustReviewSharedConfig(
+    sessionId: string,
+    expectedHash: string,
+  ): Promise<import('@corral/contracts').SharedConfigStatus> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/shared-config/trust`, 'POST', {
+      expectedHash,
+    });
+  }
   prImages(
     projectId: string,
   ): Promise<{ config: PullRequestImagesConfig; originRepository: string | null }> {

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ContentHash, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { ExternalTurnView } from './model-requests.ts';
+import { ReviewPrOrigin } from './pull-requests.ts';
 
 export const TreeHash = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export type TreeHash = z.infer<typeof TreeHash>;
@@ -11,6 +12,7 @@ const Source = {
     'checkpoint',
     'capture',
     'review_record',
+    'pr_review',
     'artifact_version',
   ]),
   sourceId: Identifier,
@@ -298,6 +300,18 @@ export const ReviewGuideFileView = ReviewGuideFileRequest.safeExtend({
 });
 export type ReviewGuideFileView = z.infer<typeof ReviewGuideFileView>;
 export const ProofBriefView = z.strictObject({
+  reviewComparison: z
+    .strictObject({
+      origin: ReviewPrOrigin,
+      workingTree: TreeHash,
+      remote: ReviewPrOrigin.pick({
+        headSha: true,
+        baseRefName: true,
+        baseSha: true,
+        observedAt: true,
+      }).nullable(),
+    })
+    .optional(),
   externalTurns: z.array(ExternalTurnView).optional(),
   sessionId: Identifier,
   baseTree: TreeHash,
@@ -313,4 +327,7 @@ export const ProofBriefView = z.strictObject({
   reviewGuide: ReviewGuideView.nullable().optional(),
 });
 export type ProofBriefView = z.infer<typeof ProofBriefView>;
-export const PublicProofBriefView = ProofBriefView.omit({ reviewGuide: true });
+export const PublicProofBriefView = ProofBriefView.omit({
+  reviewGuide: true,
+  reviewComparison: true,
+});

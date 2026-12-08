@@ -36,6 +36,7 @@ import {
   type SessionTitle,
   StoredCorralDefinition,
   StoredCorralDefinitionDraft,
+  type StoredWorkSession,
   sortProjects,
   sortSessions,
   type WorkSession,
@@ -65,6 +66,13 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     const hasImportedSessions = !!db
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imported_cli_sessions'")
       .get();
+    const reviewOrigin = db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('work_sessions') WHERE name='review_pr_origin_json'",
+      )
+      .get()
+      ? 'review_pr_origin_json'
+      : 'NULL';
     const importOrigin = hasImportedSessions
       ? '(SELECT origin_json FROM imported_cli_sessions WHERE session_id = work_sessions.id)'
       : 'NULL';
@@ -119,7 +127,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
            auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
-           ${importOrigin} AS import_json
+           ${reviewOrigin} AS review_pr_origin_json, ${importOrigin} AS import_json
            FROM work_sessions WHERE project_id = ?`,
       ),
       sessionTitles: db.prepare(
@@ -130,7 +138,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
            auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
-           ${importOrigin} AS import_json
+           ${reviewOrigin} AS review_pr_origin_json, ${importOrigin} AS import_json
            FROM work_sessions WHERE id = ?`,
       ),
       upsertSession: db.prepare(
@@ -256,7 +264,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     })();
   }
 
-  async listSessions(projectId: string): Promise<WorkSession[]> {
+  async listSessions(projectId: string): Promise<StoredWorkSession[]> {
     return sortSessions((this.sql.sessions.all(projectId) as SessionRow[]).map(sessionFromRow));
   }
 
@@ -276,7 +284,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     }));
   }
 
-  async getSession(sessionId: string): Promise<WorkSession | null> {
+  async getSession(sessionId: string): Promise<StoredWorkSession | null> {
     return this.session(sessionId);
   }
 
@@ -356,12 +364,37 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     })();
   }
 
+  activeReview(projectId: string, repository: string, number: number) {
+    const id = this.db
+      .prepare(`SELECT id FROM work_sessions WHERE project_id=? AND archived_at IS NULL
+      AND lower(json_extract(review_pr_origin_json,'$.repository'))=lower(?) AND json_extract(review_pr_origin_json,'$.number')=?`)
+      .pluck()
+      .get(projectId, repository, number) as string | undefined;
+    return id ? this.session(id) : null;
+  }
+
   async updateSession(sessionId: string, change: SessionChange): Promise<SessionResult> {
-    return this.db.transaction(() =>
-      this.saveSession(
-        planSessionUpdate(this.session(sessionId), sessionId, change, this.clock.nowIso()),
-      ),
-    )();
+    return this.db.transaction((): SessionResult => {
+      const previous = this.session(sessionId);
+      const result = planSessionUpdate(previous, sessionId, change, this.clock.nowIso());
+      if (
+        result.ok &&
+        previous?.archivedAt &&
+        !result.session.archivedAt &&
+        previous.reviewPrOrigin &&
+        this.activeReview(
+          previous.projectId,
+          previous.reviewPrOrigin.repository,
+          previous.reviewPrOrigin.number,
+        )
+      )
+        return {
+          ok: false,
+          error: 'revision_conflict',
+          message: 'An active review session already exists for this PR',
+        };
+      return this.saveSession(result);
+    })();
   }
 
   async addSessionEntry(sessionId: string, entry: NewSessionEntry): Promise<SessionResult> {
@@ -436,7 +469,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
   }
 
   /** Synchronous read for the same database transaction as saveSession. */
-  session(sessionId: string): WorkSession | null {
+  session(sessionId: string): StoredWorkSession | null {
     const row = this.sql.session.get(sessionId) as SessionRow | undefined;
     return row ? sessionFromRow(row) : null;
   }
@@ -551,11 +584,13 @@ interface SessionRow {
   delegation_origin_json: string | null;
   comparison_origin_json: string | null;
   triage_json: string | null;
+  review_pr_origin_json: string | null;
   import_json?: string | null;
 }
 
-function sessionFromRow(row: SessionRow): WorkSession {
+function sessionFromRow(row: SessionRow): StoredWorkSession {
   return restoreSessionChoices({
+    reviewPrOrigin: row.review_pr_origin_json ? readJson(row.review_pr_origin_json, row.id) : null,
     sessionId: row.id,
     projectId: row.project_id,
     corralId: row.corral_id,

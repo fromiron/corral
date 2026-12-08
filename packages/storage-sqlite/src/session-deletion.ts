@@ -363,6 +363,7 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
     'workspace_access',
     'session_worktrees',
     'pull_request_upload_receipts',
+    'pr_review_session_commands',
     'pull_request_wake_events',
   ])
     db.prepare(`DELETE FROM ${table} WHERE session_id=?`).run(sessionId);

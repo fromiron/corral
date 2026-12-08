@@ -14,6 +14,8 @@ import { externalTurnViews, publicProof, type RunStore, ToolRefusal } from '@cor
 import type { Db } from '@corral/storage-sqlite';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
+import { lastPrReviewObservation, remoteReviewMoved } from '../pull-requests/review-sessions.ts';
+import { requireReviewConfig } from '../repo-config/review-tree.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import { browserCapture } from './browser.ts';
 import { metricRecords, reportMetrics } from './metrics.ts';
@@ -53,7 +55,14 @@ export class ProofBriefService {
     const headTree = await files.currentTree(sessionId, 'linux-bwrap');
     if (!copy || !headTree)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
-    return { baseTree: copy.baseTree, headTree, directory: copy.worktree, copy: worktree };
+    return {
+      baseTree: copy.baseTree,
+      headTree: copy.pinnedHeadTree ?? headTree,
+      workingTree: headTree,
+      comparisonBaseCommit: copy.comparisonBaseCommit,
+      directory: copy.worktree,
+      copy: worktree,
+    };
   }
   private review(sessionId: string) {
     const { db, store } = this.deps;
@@ -171,13 +180,42 @@ export class ProofBriefService {
       extras.find((b) => b.provenance.kind === 'observed')?.provenance ??
       extras[0]?.provenance ??
       checks.provenance;
+    let provenance = overall;
+    let reviewComparison: ProofBriefView['reviewComparison'];
+    if (trees.comparisonBaseCommit && trees.workingTree) {
+      const raw = db
+        .prepare('SELECT review_pr_origin_json FROM work_sessions WHERE id=?')
+        .pluck()
+        .get(sessionId) as string;
+      const origin: import('@corral/contracts').ReviewPrOrigin = JSON.parse(raw);
+      const latest = lastPrReviewObservation(db, sessionId);
+      const remote = latest?.pr.headSha
+        ? {
+            headSha: latest.pr.headSha,
+            baseRefName: latest.pr.baseRefName,
+            baseSha: latest.baseSha,
+            observedAt: latest.observedAt,
+          }
+        : null;
+      reviewComparison = { origin, workingTree: trees.workingTree, remote };
+      if (trees.workingTree !== headTree || remoteReviewMoved(origin, latest))
+        provenance = {
+          kind: 'stale',
+          sourceKind: 'pr_review',
+          sourceId: sessionId,
+          recordedAt: origin.observedAt,
+          recordedTree: headTree,
+          currentTree: trees.workingTree,
+        };
+    }
     const view = ProofBriefView.parse({
+      ...(reviewComparison ? { reviewComparison } : {}),
       ...(run ? { externalTurns: externalTurnViews(run.projection.usage) } : {}),
       sessionId,
       baseTree,
       headTree,
       latestVerdict: criteria.latestVerdict,
-      overallProvenance: overall,
+      overallProvenance: provenance,
       criteriaMatrix: criteria,
       checksCompare: checks,
       visualCompare: visual,
@@ -200,6 +238,7 @@ export class ProofBriefService {
     signal?: AbortSignal,
   ): Promise<VisualCompareBlock> {
     const { files, db, directory, clock, timers } = this.deps;
+    requireReviewConfig(db, sessionId);
     const config = files.projectTools.latest(projectId);
     const scenario = config?.visualScenarios?.find((s) => s.scenarioId === scenarioId);
     const service = config?.previewServices?.find((s) => s.id === scenario?.serviceCommandId);

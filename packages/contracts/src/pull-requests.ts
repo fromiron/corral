@@ -3,6 +3,26 @@ import { Identifier } from './ids.ts';
 
 const CommitSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 
+export const ReviewPrOrigin = z.strictObject({
+  repository: z.string().min(1),
+  number: z.int().positive(),
+  headRefName: z.string().min(1),
+  headSha: CommitSha,
+  baseRefName: z.string().min(1),
+  baseSha: CommitSha,
+  mergeBase: CommitSha,
+  observedAt: z.iso.datetime(),
+});
+export type ReviewPrOrigin = z.infer<typeof ReviewPrOrigin>;
+
+export const CreatePrReviewSessionRequest = z.strictObject({
+  commandId: Identifier,
+  number: z.int().positive(),
+});
+export type CreatePrReviewSessionRequest = z.infer<typeof CreatePrReviewSessionRequest>;
+export const RefreshPrReviewSessionRequest = z.strictObject({ operationId: Identifier });
+export type RefreshPrReviewSessionRequest = z.infer<typeof RefreshPrReviewSessionRequest>;
+
 export const PullRequestSummary = z.strictObject({
   number: z.number().int().positive(),
   url: z.string().url(),
@@ -129,6 +149,7 @@ export const PullRequestView = z.discriminatedUnion('kind', [
     base: z.string(),
     pr: PullRequestSummary,
     push: z.boolean(),
+    reviewObservation: z.strictObject({ baseSha: CommitSha, stale: z.boolean() }).optional(),
     ...observed,
   }),
   z.strictObject({
@@ -147,7 +168,7 @@ export const PullRequestBaseBranch = z
   .string()
   .max(255)
   .regex(
-    /^(?![-/.])(?!@$)(?!HEAD$)(?!.*(?:\.\.|@\{|\/\.|\/\/|\.lock(?:\/|$)|[/.]$))[^\p{Cc}\s~^:?*\[\\]+$/u,
+    /^(?![-/.])(?!@$)(?!HEAD$)(?!.*(?:\.\.|@\{|\/\.|\/\/|\.lock(?:\/|$)|[/.]$))[^\p{Cc}\s~^:?*[\\]+$/u,
   );
 export const isGitBranchName = (value: string) => PullRequestBaseBranch.safeParse(value).success;
 

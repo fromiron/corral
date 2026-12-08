@@ -289,9 +289,18 @@ it('removes one session’s rows and leaves the other session, its runs and the 
   const receipt = db.prepare(
     "INSERT INTO pull_request_upload_receipts VALUES (?, 'open', 'fingerprint', 'acme/images', 'assets', ?, '[]', 'uploaded', ?)",
   );
-  for (const id of [alpha.sessionId, beta.sessionId]) receipt.run(id, tree, now);
+  const reviewCommand = db.prepare(
+    "INSERT INTO pr_review_session_commands(project_id,command_id,request_hash,session_id,binding_id,origin_json,title,created,published) VALUES('default',?, 'hash',?,'binding','{}','PR review',1,1)",
+  );
+  for (const id of [alpha.sessionId, beta.sessionId]) {
+    receipt.run(id, tree, now);
+    reviewCommand.run(id, id);
+  }
   const removed = deleteSessionRecords(db, alpha.sessionId, 1, dir);
   expect(removed).toEqual({ ok: true });
+  expect(db.prepare('SELECT session_id FROM pr_review_session_commands').all()).toEqual([
+    { session_id: beta.sessionId },
+  ]);
   expect(db.prepare('SELECT session_id FROM pull_request_upload_receipts').all()).toEqual([
     { session_id: beta.sessionId },
   ]);

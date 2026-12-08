@@ -1,6 +1,7 @@
 import { canonicalJson, type SharedConfigStatus } from '@corral/contracts';
 import type { Db, SqliteProjectToolStore } from '@corral/storage-sqlite';
 import { type ConfigInspection, digest, inspectConfig } from './inspect.ts';
+import { reviewConfig } from './review-tree.ts';
 import { conflict, missing } from './routes.ts';
 
 const checksOf = (snap: ConfigInspection | null) =>
@@ -21,6 +22,8 @@ export class SharedConfig {
     return row ? (JSON.parse(row.snapshot_json) as ConfigInspection) : null;
   }
   sessionItem(session: string, path: string) {
+    const review = reviewConfig(this.db, session);
+    if (review) return review.trustedItems.find((item) => item.path === path) ?? null;
     const id = this.db
       .prepare('SELECT project_id FROM work_sessions WHERE id=?')
       .pluck()

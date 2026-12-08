@@ -12,6 +12,11 @@ import {
   PreviewControlViewer,
 } from './preview-control.ts';
 import { ProofBriefView, VisualScenarioConfig } from './proof-brief.ts';
+import {
+  CreatePrReviewSessionRequest,
+  RefreshPrReviewSessionRequest,
+  ReviewPrOrigin,
+} from './pull-requests.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
 
@@ -19,6 +24,21 @@ import { ReviewArtifact } from './review.ts';
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
 
 const SOURCES = {
+  'review-pr-origin.schema.json': [
+    ReviewPrOrigin,
+    'urn:corral:review-pr-origin:1',
+    'ReviewPrOrigin',
+  ],
+  'create-pr-review-session.schema.json': [
+    CreatePrReviewSessionRequest,
+    'urn:corral:create-pr-review-session:1',
+    'CreatePrReviewSessionRequest',
+  ],
+  'refresh-pr-review-session.schema.json': [
+    RefreshPrReviewSessionRequest,
+    'urn:corral:refresh-pr-review-session:1',
+    'RefreshPrReviewSessionRequest',
+  ],
   'interactive-canvas.schema.json': [
     InteractiveCanvas,
     'urn:corral:interactive-canvas:1',

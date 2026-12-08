@@ -42,6 +42,8 @@
   - 성공은 아무것도 보이지 않는다. 설명 줄은 두지 않는다.
 - **출력.** 앞부분과 끝부분만 한정해 남긴다. 이 컴퓨터에만 있고, 실행 이벤트, 내보내기, 에이전트의 컨텍스트에 넣지 않는다. 에이전트는 준비의 결과를 듣지 않는다.
 
+[외부 PR 검토 세션](pull-requests.md#같은-저장소-pr-검토-세션)을 만들 때 준비 명령은 자동으로 실행되지 않는다. 변경 창의 워크트리 머리와 환경 탭에서 사람이 **준비 명령 실행**을 선택한다. 준비·로컬 검사·시각 캡처는 검토 사본에 고정한 head tree의 공유 설정을 검사하고 해당 설정의 신뢰를 확인한 뒤 실행한다. 세션의 `GET /api/v1/sessions/:sessionId/shared-config`는 그 tree에서 읽은 설정과 digest를 반환한다. 같은 경로의 `POST /trust`에 사람이 읽은 `expectedHash`를 보내면 해당 세션·tree에 승인을 기록한다. 원본 폴더의 승인은 검토 설정의 승인을 대신하지 않는다.
+
 ## 계약
 
 - **저장.** 준비 명령은 프로젝트의 폴더 연결(binding)에 저장하는 1–32,000자 글이고 NUL이 없다. 없으면 준비 명령이 없다. 연결마다 준비 명령의 revision `setupRevision`(처음 0)이 있다.
@@ -62,7 +64,7 @@
   - `reason`: `command_failed`(0이 아닌 종료 코드), `command_timeout`, `launch_failed`(셸이 없음, host 프로세스 상한, 그 밖에 시작하지 못함), `stopped`, `trust_revoked`, `interrupted`(서버가 멈춘 동안 끝났음을 확인), `interrupted_unconfirmed`(프로세스를 확인할 길이 없는 host에서 서버가 다시 시작함).
   - target은 사본의 `WorkspaceTarget`(host, project, binding, session, copy generation)이다. receipt는 시작할 때 준비 명령 글의 hash를 고정한다.
   - 도는 준비는 사본의 owner다. 공유 개발 모드의 host에서는 task · 터미널 같은 다른 사람 작업과 나란히 돌고, 공유를 허용하지 않는 host에서는 사본의 writer를 잡는다([공유 개발 모드](../workbench.md#공유-개발-모드)). 어느 host에서든 도는 동안 그 사본의 쓰는 에이전트 실행 자리를 잡는다. 거절의 `owner`는 `{ kind: 'operation', operationKind: 'setup' }`이다.
-- **자동 시작.** 새 사본을 만든 명령이 끝나면 서버가 준비를 시작한다. operation ID는 세션과 copy generation에서 정해진다. 그래서 같은 generation의 자동 준비는 한 번이다. 같은 서브세션 열기 명령을 다시 보내도 준비는 다시 돌지 않는다.
+- **자동 시작.** 일반 사본을 만든 명령이 끝나면 서버가 준비를 시작한다. operation ID는 세션과 copy generation에서 정해진다. 그래서 같은 generation의 자동 준비는 한 번이다. 같은 서브세션 열기 명령을 다시 보내도 준비는 다시 돌지 않는다.
   - 준비 명령이 없으면 receipt를 만들지 않는다.
 - **다시 준비.** `POST /api/v1/sessions/:sessionId/worktree/setup`, 본문 `{ operationId, target }`.
   - 같은 `operationId`와 본문은 처음 receipt를 돌려준다. 같은 ID에 다른 본문은 409 `REVISION_CONFLICT`다.

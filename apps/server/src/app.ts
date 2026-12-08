@@ -22,6 +22,7 @@ import {
   ContextPinRequest,
   ConversationSource,
   CorralDefinitionDraft,
+  CreatePrReviewSessionRequest,
   CreateRunRequest,
   canonicalJson,
   currentAutoReasoning,
@@ -56,6 +57,7 @@ import {
   PullRequestPushCheck,
   QueuedMeetingMessage,
   type Receipt,
+  RefreshPrReviewSessionRequest,
   RestoreCheckpoint,
   ResumeRuntimeRequest,
   ReviewGuideFileRequest,
@@ -72,6 +74,7 @@ import {
   TERMINAL_RUN_STATUSES,
   TeamAssistantRequest,
   TextAttachments,
+  TrustSharedConfig,
   WorkspaceTarget,
 } from '@corral/contracts';
 import {
@@ -193,9 +196,11 @@ import { recordedRuns } from './pull-requests/evidence.ts';
 import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.ts';
 import { PrImagesError, PullRequestImages } from './pull-requests/images.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
+import { PrReviewSessions } from './pull-requests/review-sessions.ts';
 import { type Ancestor, PullRequestService } from './pull-requests/service.ts';
 import { PullRequestWatcher } from './pull-requests/watch.ts';
 import { drainRejectedBody } from './rejected-body.ts';
+import { reviewConfig } from './repo-config/review-tree.ts';
 import { FeatureError, missing, registerSharedConfig } from './repo-config/routes.ts';
 import { SharedConfig } from './repo-config/service.ts';
 import { onceResourceCleanup } from './resource-cleanup.ts';
@@ -1744,7 +1749,21 @@ async function createCorralServer(
       };
     },
   });
+  const prReviews = new PrReviewSessions({
+    db,
+    sessions: corrals,
+    files,
+    gh,
+    root: worktreeRoot,
+    now: () => clock.nowIso(),
+    newId: () => ids.next('artifact').replace(/^art_/, 'session_'),
+  });
   const pullRequests = new PullRequestService({
+    reviewSession: (id) => {
+      const session = corrals.session(id);
+      return session?.reviewPrOrigin ? session : null;
+    },
+    reviewView: (session, remote) => prReviews.view(session, remote),
     images: prImages,
     projectOf: async (sessionId) => (await corrals.getSession(sessionId))?.projectId ?? null,
     image: (sessionId, id) => proofBriefs.image(sessionId, id),
@@ -3894,6 +3913,50 @@ async function createCorralServer(
       return corrals.listSessions(projectId);
     },
   );
+  app.post<ProjectParams>(
+    '/api/v1/projects/:projectId/pr-review-sessions',
+    async (request, reply) => {
+      const input = parse(CreatePrReviewSessionRequest, request, reply);
+      if (!input) return reply;
+      try {
+        const result = await prReviews.create(request.params.projectId, input);
+        return reply.code(result.created ? 201 : 200).send(result);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/pr-review/refresh',
+    async (request, reply) => {
+      const input = parse(RefreshPrReviewSessionRequest, request, reply);
+      if (!input) return reply;
+      try {
+        return await prReviews.refresh(request.params.sessionId, input.operationId);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+  app.get<SessionParams>(
+    '/api/v1/sessions/:sessionId/shared-config',
+    guarded(
+      async (request, reply) =>
+        reviewConfig(db, request.params.sessionId) ??
+        fail(reply, 'TARGET_NOT_FOUND', 'No pinned review configuration'),
+    ),
+  );
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/shared-config/trust',
+    guarded(async (request, reply) => {
+      const input = parse(TrustSharedConfig, request, reply);
+      if (!input) return reply;
+      return (
+        reviewConfig(db, request.params.sessionId, input.expectedHash) ??
+        fail(reply, 'TARGET_NOT_FOUND', 'No pinned review configuration')
+      );
+    }),
+  );
   app.post('/api/v1/sessions', async (request, reply) => {
     const body = parse(CreateSession, request, reply);
     if (!body) return reply;
@@ -4180,6 +4243,8 @@ async function createCorralServer(
       if (!body) return reply;
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
+      if (session.reviewPrOrigin)
+        return fail(reply, 'CAPABILITY_DENIED', 'This PR review is observation only');
       const fingerprint = createHash('sha256')
         .update(
           canonicalJson({

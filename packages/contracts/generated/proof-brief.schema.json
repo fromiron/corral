@@ -2,6 +2,107 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
+    "reviewComparison": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "object",
+          "properties": {
+            "repository": {
+              "type": "string",
+              "minLength": 1
+            },
+            "number": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "headRefName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "headSha": {
+              "type": "string",
+              "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+            },
+            "baseRefName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "baseSha": {
+              "type": "string",
+              "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+            },
+            "mergeBase": {
+              "type": "string",
+              "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+            },
+            "observedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          "required": [
+            "repository",
+            "number",
+            "headRefName",
+            "headSha",
+            "baseRefName",
+            "baseSha",
+            "mergeBase",
+            "observedAt"
+          ],
+          "additionalProperties": false
+        },
+        "workingTree": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+        },
+        "remote": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "headSha": {
+                  "type": "string",
+                  "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                },
+                "baseRefName": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baseSha": {
+                  "type": "string",
+                  "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                },
+                "observedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "headSha",
+                "baseRefName",
+                "baseSha",
+                "observedAt"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "origin",
+        "workingTree",
+        "remote"
+      ],
+      "additionalProperties": false
+    },
     "externalTurns": {
       "type": "array",
       "items": {
@@ -136,6 +237,7 @@
                 "checkpoint",
                 "capture",
                 "review_record",
+                "pr_review",
                 "artifact_version"
               ]
             },
@@ -180,6 +282,7 @@
                 "checkpoint",
                 "capture",
                 "review_record",
+                "pr_review",
                 "artifact_version"
               ]
             },
@@ -417,6 +520,7 @@
                                 "checkpoint",
                                 "capture",
                                 "review_record",
+                                "pr_review",
                                 "artifact_version"
                               ]
                             },
@@ -461,6 +565,7 @@
                                 "checkpoint",
                                 "capture",
                                 "review_record",
+                                "pr_review",
                                 "artifact_version"
                               ]
                             },
@@ -605,6 +710,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -649,6 +755,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -773,6 +880,7 @@
                     "checkpoint",
                     "capture",
                     "review_record",
+                    "pr_review",
                     "artifact_version"
                   ]
                 },
@@ -817,6 +925,7 @@
                     "checkpoint",
                     "capture",
                     "review_record",
+                    "pr_review",
                     "artifact_version"
                   ]
                 },
@@ -956,6 +1065,7 @@
                               "checkpoint",
                               "capture",
                               "review_record",
+                              "pr_review",
                               "artifact_version"
                             ]
                           },
@@ -1000,6 +1110,7 @@
                               "checkpoint",
                               "capture",
                               "review_record",
+                              "pr_review",
                               "artifact_version"
                             ]
                           },
@@ -1117,6 +1228,7 @@
                               "checkpoint",
                               "capture",
                               "review_record",
+                              "pr_review",
                               "artifact_version"
                             ]
                           },
@@ -1161,6 +1273,7 @@
                               "checkpoint",
                               "capture",
                               "review_record",
+                              "pr_review",
                               "artifact_version"
                             ]
                           },
@@ -1287,6 +1400,7 @@
                     "checkpoint",
                     "capture",
                     "review_record",
+                    "pr_review",
                     "artifact_version"
                   ]
                 },
@@ -1331,6 +1445,7 @@
                     "checkpoint",
                     "capture",
                     "review_record",
+                    "pr_review",
                     "artifact_version"
                   ]
                 },
@@ -1516,6 +1631,7 @@
                               "checkpoint",
                               "capture",
                               "review_record",
+                              "pr_review",
                               "artifact_version"
                             ]
                           },
@@ -1560,6 +1676,7 @@
                               "checkpoint",
                               "capture",
                               "review_record",
+                              "pr_review",
                               "artifact_version"
                             ]
                           },
@@ -1684,6 +1801,7 @@
                               "checkpoint",
                               "capture",
                               "review_record",
+                              "pr_review",
                               "artifact_version"
                             ]
                           },
@@ -1728,6 +1846,7 @@
                               "checkpoint",
                               "capture",
                               "review_record",
+                              "pr_review",
                               "artifact_version"
                             ]
                           },
@@ -1840,6 +1959,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -1884,6 +2004,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -2011,6 +2132,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -2055,6 +2177,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -2162,6 +2285,7 @@
                     "checkpoint",
                     "capture",
                     "review_record",
+                    "pr_review",
                     "artifact_version"
                   ]
                 },
@@ -2206,6 +2330,7 @@
                     "checkpoint",
                     "capture",
                     "review_record",
+                    "pr_review",
                     "artifact_version"
                   ]
                 },
@@ -2323,6 +2448,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -2367,6 +2493,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -2520,6 +2647,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -2564,6 +2692,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -2715,6 +2844,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
@@ -2759,6 +2889,7 @@
                           "checkpoint",
                           "capture",
                           "review_record",
+                          "pr_review",
                           "artifact_version"
                         ]
                       },
