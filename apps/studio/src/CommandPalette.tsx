@@ -441,6 +441,7 @@ export function Palette({
   const searchAll = scope === 'all' || !hereProject;
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const [dynamic, setDynamic] = useState<AppCommand[]>([]);
+  const [pullRequestsIn, setPullRequestsIn] = useState<string | null>(null);
   const [runDetails, setRunDetails] = useState<Record<string, RunSummary>>({});
   const registered = useRegisteredCommands();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -451,6 +452,13 @@ export function Palette({
 
   useEffect(() => {
     let live = true;
+    const automation = services.mode === 'server' ? services.automation : undefined;
+    void automation?.prImages(here).then(
+      (images) => {
+        if (live) setPullRequestsIn(images.originRepository ? here : null);
+      },
+      () => {},
+    );
     void Promise.all([
       services.repository.list(),
       services.transport.listRuns(),
@@ -514,7 +522,7 @@ export function Palette({
     return () => {
       live = false;
     };
-  }, [services, navigate, t, tp, ti]);
+  }, [services, navigate, t, tp, ti, here]);
 
   // Session search matches titles and purposes (keywords) in the chosen scope.
   const names = useMemo(
@@ -592,6 +600,22 @@ export function Palette({
         keywords: ['inbox', 'pending', '확인'],
         run: () => navigate({ to: '/inbox' }),
       },
+      ...(pullRequestsIn && pullRequestsIn === here
+        ? [
+            {
+              id: 'go:pull-requests',
+              title: tp('tab.pullRequests'),
+              group: t('groups.go'),
+              keywords: ['pull request', 'PR', 'GitHub', '풀 리퀘스트'],
+              run: () =>
+                navigate({
+                  to: '/projects/$projectId',
+                  params: { projectId: pullRequestsIn },
+                  hash: 'pull-requests',
+                }),
+            } satisfies AppCommand,
+          ]
+        : []),
       {
         id: 'go:library',
         title: t('library'),
@@ -655,6 +679,7 @@ export function Palette({
     here,
     hereProject,
     dynamic,
+    pullRequestsIn,
     registered,
     services,
     navigate,

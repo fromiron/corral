@@ -171,7 +171,7 @@ async function settle() {
     });
 }
 
-async function render() {
+async function render(entry = '/projects/alpha') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const root = createRootRoute({
     component: () => (
@@ -193,7 +193,7 @@ async function render() {
       stub('/library/teams'),
       stub('/sessions/$sessionId'),
     ]),
-    history: createMemoryHistory({ initialEntries: ['/projects/alpha'] }),
+    history: createMemoryHistory({ initialEntries: [entry] }),
   });
   const container = document.createElement('div');
   document.body.append(container);
@@ -263,6 +263,36 @@ it('adds Pull requests after the four tabs only for a GitHub origin, and forgets
     github.container.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
   ).toContain('Pull requests');
   expect(listProjectPullRequests).toHaveBeenCalledWith('alpha', 'all');
+});
+
+it('opens Pull requests from its address only when the project has a GitHub origin', async () => {
+  const selected = (container: HTMLElement) =>
+    container.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '';
+  const plain = await render('/projects/alpha#pull-requests');
+  expect(selected(plain.container)).toContain('Conversations');
+  for (const dispose of disposals.splice(0)) await dispose();
+  fixture.data = { ...fixture.data, originRepository: 'acme/widgets' };
+  fixture.services = {
+    ...fixture.services,
+    automation: {
+      listProjectPullRequests: vi.fn(async () => ({
+        kind: 'ready',
+        repository: 'acme/widgets',
+        filter: 'all',
+        observedAt: '2026-12-07T09:30:00.000Z',
+        truncated: false,
+        items: [],
+      })),
+    },
+  };
+  const github = await render('/projects/alpha#pull-requests');
+  expect(selected(github.container)).toContain('Pull requests');
+  const conversations = tabs(github.container).find((tab) => /^Conversations/.test(tabName(tab)));
+  expect(conversations).toBeDefined();
+  await act(async () => conversations?.click());
+  await settle();
+  expect(selected(github.container)).toContain('Conversations');
+  expect(github.router.state.location.href).toBe('/projects/alpha');
 });
 
 it('keeps the tab strip scrolling inside itself under a short fade, tighter where its place is narrow', async () => {

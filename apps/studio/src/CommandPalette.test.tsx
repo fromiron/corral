@@ -34,6 +34,10 @@ const services = vi.hoisted(() => {
     },
     transport: { listRuns: async () => [], getRunDefinition: async () => null },
     automation: {
+      prImages: vi.fn(async (_projectId: string) => ({
+        config: { mode: 'off' },
+        originRepository: null as string | null,
+      })),
       createPrReviewSession: vi.fn(
         async (_projectId: string, _input: { commandId: string; number: number }) =>
           ({ session: { sessionId: 'review' }, created: false }) as unknown,
@@ -81,6 +85,11 @@ beforeEach(() => {
   fixture.navigate.mockClear();
   fixture.mode = 'server';
   services.server.repository.save.mockClear();
+  services.server.automation.prImages.mockClear();
+  services.server.automation.prImages.mockImplementation(async () => ({
+    config: { mode: 'off' },
+    originRepository: null,
+  }));
   services.server.automation.createPrReviewSession.mockReset();
   services.server.automation.createPrReviewSession.mockImplementation(async () => ({
     session: { sessionId: 'review' },
@@ -541,4 +550,30 @@ it('keeps the palette open and says why a fork PR cannot be reviewed, without a 
   expect(alerts[0]?.textContent).toBe(messages.CommandPalette.prReviewFork);
   expect(onClose).not.toHaveBeenCalled();
   expect(fixture.navigate).not.toHaveBeenCalled();
+});
+
+it('goes to the project’s pull requests only when the project has a GitHub origin', async () => {
+  const plain = await mount();
+  await act(async () => {});
+  expect(services.server.automation.prImages).toHaveBeenCalledWith('alpha');
+  expect(optionNamed(plain, 'Pull requests')).toBeUndefined();
+  for (const dispose of disposals.splice(0)) await dispose();
+  services.server.automation.prImages.mockImplementation(async () => ({
+    config: { mode: 'off' },
+    originRepository: 'acme/widgets',
+  }));
+  const github = await mount();
+  await act(async () => {});
+  const row = optionNamed(github, 'Pull requests');
+  const group = row?.closest('[role="group"]');
+  const heading = group?.getAttribute('aria-labelledby');
+  expect(
+    heading ? document.getElementById(heading)?.textContent : group?.textContent?.slice(0, 5),
+  ).toBe('Go to');
+  await press(row);
+  expect(fixture.navigate).toHaveBeenCalledWith({
+    to: '/projects/$projectId',
+    params: { projectId: 'alpha' },
+    hash: 'pull-requests',
+  });
 });

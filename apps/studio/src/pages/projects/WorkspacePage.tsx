@@ -446,6 +446,10 @@ function FolderBadge({ folder }: { folder: Folder }) {
 
 type ProjectTab = 'sessions' | 'runs' | 'environment' | 'materials' | 'pullRequests';
 const TABS: ProjectTab[] = ['sessions', 'runs', 'environment', 'materials', 'pullRequests'];
+const LINKED_TABS: Partial<Record<string, ProjectTab>> = {
+  runs: 'runs',
+  'pull-requests': 'pullRequests',
+};
 
 /** The project's lists, one at a time; the choice is remembered per project. */
 function ProjectTabs({
@@ -463,11 +467,12 @@ function ProjectTabs({
   // A saved tab or an explicit runs link is an intentional choice. First visits start with
   // conversations; designing a Corral is never a prerequisite for sending a request.
   const shown = TABS.filter((value) => panels[value] !== null);
+  const linked = LINKED_TABS[hash];
   const tab: ProjectTab =
-    hash === 'runs' ? 'runs' : saved && shown.includes(saved) ? saved : 'sessions';
+    linked && shown.includes(linked) ? linked : saved && shown.includes(saved) ? saved : 'sessions';
   const chooseTab = (value: ProjectTab) => {
     setTab(value);
-    if (hash === 'runs') void navigate({ hash: '', search: (search) => search, replace: true });
+    if (linked) void navigate({ hash: '', search: (search) => search, replace: true });
   };
   const label = (value: ProjectTab) => {
     const name = t(`tab.${value}`);
