@@ -529,6 +529,22 @@ it('explains dirty trees, different bases and missing captures', async () => {
   expect((await f.draft()).proofImages?.unavailableReason).toBe('uncommitted');
 });
 
+it('keeps a GitHub comment intact across UTF-8 stream chunks', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'corral-gh-text-'));
+  close.push(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(
+    join(cwd, 'gh'),
+    "#!/bin/sh\nprintf '\\360\\237'\n/bin/sleep 0.1\nprintf '\\246\\212'\n",
+    { mode: 0o755 },
+  );
+  vi.stubEnv('PATH', cwd);
+  try {
+    expect(await ghRunner({ cwd })(['api', 'graphql'])).toMatchObject({ code: 0, stdout: '🦊' });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it('delivers a large blob request through gh stdin', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'capture-gh'));
   close.push(() => rmSync(cwd, { recursive: true, force: true }));
