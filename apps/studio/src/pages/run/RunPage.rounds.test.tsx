@@ -276,7 +276,7 @@ async function mount(
       </IntlProvider>,
     ),
   );
-  return { container, run, transport, workspaces };
+  return { container, run, transport, workspaces, record };
 }
 
 const viewTabs = (container: HTMLElement) => [
@@ -544,8 +544,8 @@ describe('forking from a round with the files from then', () => {
     },
   );
 
-  it('starts the fork from the round in a branch conversation and goes there', async () => {
-    const { container, transport } = await mount(fourRounds(), {
+  it('starts the round at the revision its preview checked even if the saved team is edited before the click', async () => {
+    const { container, transport, workspaces, record } = await mount(fourRounds(), {
       preview: refusal('files_unavailable'),
     });
     const view = await openRounds(container);
@@ -556,7 +556,9 @@ describe('forking from a round with the files from then', () => {
     expect(fork?.getAttribute('aria-disabled')).not.toBe('true');
     expect(fork?.textContent).toContain(en.LoopRounds.fork.detail);
     expect(rows.some((row) => row.textContent?.startsWith(en.RunPage.forkEdit.label))).toBe(true);
+    record.definitionRevision++;
     await act(async () => fork?.click());
+    expect(transport.startRun.mock.calls[0]).toEqual(workspaces.stepStartForkPreview.mock.calls[0]);
     expect(transport.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
         corralId: 'saved_team',

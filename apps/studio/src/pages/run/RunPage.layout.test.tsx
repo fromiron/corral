@@ -7,7 +7,7 @@ import type {
   RunProjection,
   RuntimeTransport,
 } from '@corral/core';
-import { applyEvent, emptyProjection } from '@corral/core';
+import { applyEvent, conversationDefinition, corralRoster, emptyProjection } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
 import { linearCorral } from '@corral/testkit';
 import { act, type ReactNode, useLayoutEffect, useState } from 'react';
@@ -82,6 +82,7 @@ vi.mock('@tanstack/react-router', () => ({
     </span>
   ),
   useNavigate: () => routed,
+  useRouter: () => ({ invalidate: async () => {} }),
 }));
 vi.mock('@corral/react/components', async (original) => {
   const module = await original<typeof import('@corral/react/components')>();
@@ -2187,7 +2188,118 @@ async function forkRows(trigger: HTMLElement | null | undefined) {
 const rowNamed = (rows: HTMLElement[], name: string) =>
   rows.find((row) => row.textContent?.startsWith(name));
 
-// docs/specs/features/fork-and-breakpoints.md: a step's run options in its quick view.
+it.each([1, 2])(
+  'offers request rerun on the borrowed crew lead at saved revision %i',
+  async (revision) => {
+    const crew = linearCorral(['draft'], 'saved_team');
+    const graph = conversationDefinition({
+      id: 'conversation_fork',
+      brief: 'Compare the drafts.',
+      fileTools: false,
+      choice: { modelProfile: 'model-a' },
+      roster: corralRoster(crew),
+    });
+    graph.sourceTeam = { corralId: crew.id, name: crew.name, revision: 1 };
+    const latest = {
+      corralId: crew.id,
+      definition: revision === 1 ? crew : linearCorral(['work'], crew.id),
+      definitionRevision: revision,
+    } as CorralRecord;
+    const projection = {
+      ...emptyProjection('run_layout'),
+      corralId: graph.id,
+      status: 'succeeded' as const,
+    };
+    const { container } = await mount(crew.id, latest, {}, undefined, false, [], graph, undefined, {
+      projection,
+      locale: 'en',
+    });
+    const branchMessage = vi.fn(async () => ({ runId: 'run_again', sessionId: 'session_branch' }));
+    const services = fixture.services as {
+      mode: string;
+      workspaces: object;
+      transport: Record<string, unknown>;
+    };
+    services.mode = 'server';
+    services.workspaces = {
+      branchPreview: async () => ({ kind: 'context_only', hash: 'preview' }),
+      branchMessage,
+    };
+    services.transport.startRun = vi.fn();
+    const steps = await openSteps(container);
+    const button = steps?.querySelector<HTMLButtonElement>('li button');
+    expect(button?.getAttribute('aria-label')).toBe(messages.MessageBranch.requestOpen);
+    const rows = await forkRows(button);
+    expect(rowNamed(rows, messages.MessageBranch.then.label)?.getAttribute('aria-disabled')).toBe(
+      'true',
+    );
+    await act(async () => rowNamed(rows, messages.MessageBranch.now.label)?.click());
+    expect(branchMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceRunId: 'run_layout',
+        requestStart: true,
+        contextOnly: true,
+        expectedHash: 'preview',
+      }),
+    );
+    expect(services.transport.startRun).not.toHaveBeenCalled();
+    expect(routed).toHaveBeenLastCalledWith({
+      to: '/sessions/$sessionId',
+      params: { sessionId: 'session_branch' },
+      search: { panel: 'run', run: 'run_again', view: 'run' },
+    });
+  },
+);
+
+it('resends the same saved step fork after a lost response and shows the contract refusal', async () => {
+  const definition = linearCorral(['worker'], 'saved_team');
+  const record = { corralId: definition.id, definition, definitionRevision: 2 } as CorralRecord;
+  const { container } = await mount(definition.id, record);
+  const start = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError('connection lost'))
+    .mockResolvedValueOnce({
+      runId: null,
+      receipt: { error: { code: 'TARGET_NOT_FOUND', message: 'this team has no step worker' } },
+    })
+    .mockResolvedValueOnce({
+      runId: null,
+      sessionId: 'session_branch',
+      receipt: {
+        error: {
+          code: 'RUN_ALREADY_ACTIVE',
+          message: 'private diagnostic',
+          owner: {
+            kind: 'operation',
+            operationKind: 'git.merge',
+            id: 'merge',
+            state: 'active',
+            sessionId: 'session_branch',
+          },
+        },
+      },
+    })
+    .mockResolvedValueOnce({ runId: 'run_fork', receipt: {} });
+  (fixture.services as { transport: Record<string, unknown> }).transport.startRun = start;
+  const steps = await openSteps(container);
+  const button = steps?.querySelector<HTMLButtonElement>('li button');
+  const again = async () => {
+    const rows = await forkRows(button);
+    await act(async () => rowNamed(rows, messages.RunPage.forkNow)?.click());
+  };
+  await again();
+  expect(container.textContent).toContain(messages.Compare.launchUnconfirmed);
+  record.definitionRevision++;
+  await again();
+  expect(start.mock.calls[1]).toEqual(start.mock.calls[0]);
+  expect(container.textContent).toContain(messages.Failure.code.TARGET_NOT_FOUND);
+  expect(container.textContent).not.toContain('this team has no step worker');
+  await again();
+  expect(container.textContent).toContain(messages.Refusal.heldGit);
+  expect(start.mock.calls[2]?.[0].commandId).not.toBe(start.mock.calls[0]?.[0].commandId);
+  expect(start.mock.calls[2]?.[0].definitionRevision).toBe(3);
+});
+
 it('starts a new run from a step of a finished run of a saved team', async () => {
   const record = {
     corralId: 'saved_team',
@@ -2373,7 +2485,19 @@ it('forks with the files a step began with into a branch conversation, and goes 
   const settingUp = {
     runId: null,
     sessionId: 'session_branch',
-    receipt: { error: { code: 'RUN_ALREADY_ACTIVE', message: 'being set up' } },
+    receipt: {
+      error: {
+        code: 'RUN_ALREADY_ACTIVE',
+        message: 'being set up',
+        owner: {
+          kind: 'operation',
+          operationKind: 'setup',
+          state: 'active',
+          id: 'setup',
+          sessionId: 'session_branch',
+        },
+      },
+    },
   };
   const again = vi
     .fn()

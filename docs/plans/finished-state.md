@@ -66,9 +66,9 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 | M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 진행 중 |
 | M1-2b | A-1 화면: 권한 칩이 대화의 값을 따름, 도구 행의 허용 근거 표시, 기본값 설정 | UI/UX | `features/composer-flow.md`, `features/execution-monitor.md` | M1-2a 계약 | 대기 |
 | M1-3 | A-7 실행 하나를 확인 없이 멈춤(전체 중지는 확인 유지) | UI/UX | `features/session-panel.md`, `features/delegation-view.md` | 없음 | 진행 중 |
-| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 진행 중 |
+| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 구현 끝, 작업자 P 뒤에 병합 |
 | M1-4b | B03·B04 합치기·리베이스 검토 화면의 작성자 입력 | UI/UX | `workbench.md`, `features/sub-sessions.md` | M1-4a | 대기 |
-| M1-5 | B01·B02 모델 없는 재현 테스트와 고침 | 작업자 F | `features/fork-and-breakpoints.md` | 없음 | 진행 중 |
+| M1-5 | B01·B02 모델 없는 재현 테스트와 고침 | 작업자 F | `features/fork-and-breakpoints.md` | 없음 | 병합됨, 리뷰 대기 |
 | M1-6 | 영역 순환(F6)과 이전·다음 대화 단축키 | UI/UX | `features/session-panel.md`, `workbench.md` | 없음 | 진행 중 |
 | M1-7 | 파일 끌어놓기와 이미지 붙여넣기 | UI/UX | `features/composer-flow.md`, `features/request-inputs.md` | 없음 | 진행 중 |
 | M1-8 | "올리기" 꺼내기 | UI/UX | `workbench.md` | 없음 | 대기 |
@@ -98,9 +98,9 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 | 주체 | 고칠 수 있는 곳 |
 |---|---|
-| 작업자 P | `packages/contracts/**`(권한·`tool.authorized`), `packages/core/src/tool-policy.ts`, `coordinator.ts`의 권한 판정·Run 스냅샷 부분, `packages/storage-sqlite`(0069), `apps/server/src`의 세션·프로젝트·개인 설정 경로, `packages/cli`, 권한 명세. `apps/studio`에는 새 데이터 훅 파일만 더한다 |
-| 작업자 F | `packages/core/src/fork.ts`, `coordinator.ts`의 되살리기 문지기 부분, `apps/studio/src/pages/run/RunPage.tsx`의 다시 실행 요청 조립(모양은 그대로), 포크 명세 |
-| 작업자 G | `apps/server/src/files/user-git-*.ts`와 그 경로, `packages/storage-sqlite`(0070), 작성자 계약, `apps/studio`의 새 데이터 훅 파일 |
+| 작업자 P | `packages/contracts/**`(권한·`tool.authorized`), `packages/core/src/tool-policy.ts`, `run-store.ts`와 `history.ts`의 권한 필드, `packages/client`의 권한·설정 메서드, `coordinator.ts`의 권한 판정·Run 스냅샷 부분, `packages/storage-sqlite`(0069), `apps/server/src`의 세션·프로젝트·개인 설정 경로, `packages/cli`, 권한 명세. `apps/studio`에는 새 데이터 훅 파일만 더한다 |
+| 작업자 F | `packages/core/src/fork.ts`, `coordinator.ts`의 되살리기 문지기와 가지·포크 받아들이기, 서버의 복구 연결(`apps/server/src/app.ts`의 복구 콜백, `packages/adapter-pi/src/worker-leases.ts`), `apps/studio/src/pages/run/RunPage.tsx`의 다시 실행 요청 조립(모양은 그대로), 포크 명세 |
+| 작업자 G | `apps/server/src/files/user-git-*.ts`와 그 경로, `files/service.ts`의 `changeGit`·`changeAdvancedGit` 안 작성자 연결, `packages/client`의 작성자 메서드, `packages/storage-sqlite`(0070), 작성자 계약, `apps/studio`의 새 데이터 훅 파일 |
 | UI/UX | `apps/studio/src`의 화면 코드, `packages/react/src`, 메시지 파일, `tools/lint` 기준선, 화면 명세 |
 
 겹치는 파일을 고쳐야 하면 고치지 말고 보고한다.
@@ -111,18 +111,52 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 구현 전에 잠근 것. 타입 이름과 저장 모양은 작업자 P가 정해 보고하고, 조율이 여기에 옮겨 잠근 뒤 M1-2b가 시작한다.
 
-1. 권한 모드의 값은 그대로다: `legacy`, `ask`, `accept_edits`, `accept_checks`, `auto`.
-2. 기본값은 서버가 푼다. 순서: 요청에 실린 값 → 대화에 기억된 값 → 프로젝트 기본값 → 개인 기본값 → 내장 기본값. 워크트리 대화의 내장 기본값은 `auto`다. 원본 폴더 직접 모드의 내장 기본값은 이번에 바꾸지 않는다.
-3. 작성창, 대기열, 비교, CLI가 모두 같은 풀이를 지난다. 클라이언트가 기본값을 스스로 정하지 않는다.
-4. 푼 값과 그 출처는 Run이 만들어질 때 스냅샷에 얼린다. 도는 중에 설정이 바뀌어도 그 Run은 바뀌지 않는다.
-5. 사람이 작성창에서 고른 값은 그 대화에 남는다. 보낸 뒤 되돌아가지 않는다.
-6. `auto`에서도 정책의 `ask`·`deny` 규칙은 그대로 묻고 막는다. 모델 없는 미리보기·이미지 생성의 기본 물음도 그대로다.
-7. 승인 없이 허용된 도구 호출마다 `tool.authorized`에 근거가 남는다: 어떤 모드나 규칙이, 어느 출처의 값으로, 어떤 대상에 허용했는지. 승인으로 허용된 것은 지금처럼 `approvalId`를 싣는다.
-8. 비밀 환경 변수 요청과 신뢰 물음은 이 변경으로 건너뛰지 않는다.
+1. 사람이 고르는 모드는 그대로 다섯이다: 기본 정책, `ask`, `accept_edits`, `accept_checks`, `auto`. 지금 "기본 정책"은 전송에서 값 없음으로 나가는데, 값 없음은 이제 "서버가 푼다"는 뜻이므로 "기본 정책"은 전송에서 제 이름을 가진 값이 된다. 기억된 선택을 지우는 것과 "기본 정책"을 고르는 것은 다른 동작이다.
+2. 기본값은 서버가 푼다. 순서: 요청에 실린 값 → 대화에 기억된 값 → 프로젝트 기본값 → 개인 기본값 → 내장 기본값. 내장 기본값이 `auto`인 것은 **신뢰한 프로젝트의 보통 워크트리 대화**뿐이다. 신뢰하지 않은 폴더, 남의 PR을 연 검토 세션과 거기서 갈라 나온 사본(서브세션, 비교의 가지), 원본 폴더 직접 모드, 세션 없는 시작(CLI)은 지금의 "값 없음" 동작을 지킨다. 프로젝트 기본값과 개인 기본값도 그 대화에만 적용되고, 나머지 종류는 요청에 실린 값이나 그 대화에 기억된 값이 없으면 기본값을 보지 않는다. 종류별 규칙은 풀이 코드의 표 하나에 두고 종류마다 테스트한다. 화면은 첫 전송 전에도 서버가 푼 값과 그 출처를 읽을 수 있다.
+3. 실제 시작 경로 넷(작성창, 서버 대기열, 비교, CLI)이 모두 같은 풀이와 같은 출처 기록을 지난다. 클라이언트가 기본값을 스스로 정하지 않는다. 비교는 부모의 선택을 한 번 풀어 두 가지에 같이 쓰고, 한쪽만 다시 시도해도 그 값을 지킨다. 화면에 보인 기본값이나 다시 재생된 대기열 항목은 기억된 선택이 되지 않는다.
+4. 푼 값과 그 출처는 Run이 받아들여질 때 스냅샷에 얼린다. 그 뒤 설정이 바뀌어도 같은 명령의 재시도는 같은 결과와 같은 출처를 돌려준다. 이어 가기, 요청 다시 실행, 단계부터 다시 실행은 원래 Run의 정책(옛 "값 없음" 동작 포함)을 지키되 지금 대상의 신뢰와 능력은 다시 확인한다. 앞선 승인은 원래 Run에 묶여 있다. 보관 기록을 왕복하고 다시 재생해도 기록된 근거가 그대로다.
+5. 사람이 작성창에서 고른 값은 그 대화에 남는다. 보낸 뒤에도, 다시 불러온 뒤에도 되돌아가지 않는다.
+6. 모드의 뜻은 출처에 따라 달라지지 않는다. 내장 기본값으로 온 `auto`와 사람이 고른 `auto`는 같게 동작한다. `auto`에서도 정책의 `ask`·`deny` 규칙은 그대로 묻고 막는다(등록된 서비스가 명령의 마지막 인자로 풀리는 경우 포함). 미리보기·이미지 생성의 기본 물음은 `auto`가 아닌 모드에만 남는다.
+7. 승인 없이 내보낸 도구 호출마다, 내보내기를 허락한 바로 그 판정이 `tool.authorized`에 근거 하나를 남긴다: 그 호출과 현재 attempt, 유효 모드와 출처, 적용된 정책이나 신뢰의 근거, 가려진 대상이나 지문. 관리형 편집, 네이티브 명령, 등록된 도구, 확장 호출이 모두 해당한다. 승인으로 내보낸 것은 실제 `approvalId`를 싣는다. 거절됐거나 취소됐거나 닫힌 attempt의 호출은 쓸 수 있는 근거를 새로 만들지 못한다. 공개 기록에는 명령 인자 원문, 로컬 경로, 비밀이 없다.
+8. 모드와 상관없이 지켜지는 것: 저장소가 준 실행 설정의 신뢰와 실행 지문 검사, 비밀 환경 변수의 한 번짜리 승인, 신뢰 물음, 사용자 터미널의 소유.
+
+### 화면이 근거를 보이는 방식 (M1-2b의 출발선)
+
+기록은 호출마다 남기되 화면은 모은다. 실행의 모드와 출처는 실행마다 한 번만 말하고, 도구 행은 그 호출의 근거가 실행의 모드와 다를 때만 표시한다(사람의 승인, 실행 동안 허용, 이름 있는 규칙, 물음이나 거절). 펼친 상세는 근거를 말로 적고 JSON, 지문, lease·revision ID를 보이지 않는다. 대화 화면과 실행 탭이 같은 컴포넌트와 문구를 쓴다.
+
+#### 다시 실행과 포크 (M1-5, 작업자 F) — 병합됨
+
+- 요청·타입·오류 코드는 그대로다. 전송, 스키마, 복구 콜백, lease 형식을 바꾸지 않았다.
+- 요청 다시 실행은 원본의 attempt가 정리됐을 것을 요구하고, 원본 범위만 잠그고, 대상의 되살리기를 확인한다. 호스트 전체 작업자 정리를 부르지 않는다. 기존 체크포인트 복구는 호스트 전체 배제를 지킨다.
+- 대화가 크루의 역할을 빌려 만든 실행은 예정된 단계가 `work` 하나뿐이다. 그 단계에는 "이 요청 다시 실행"을 낸다. 저장된 크루를 그대로 돌린 실행은 고친 역할로 단계부터 다시 실행한다.
+- 종료가 확인되지 않은 옛 실행은 `owner.state = uncertain`으로 계속 거절한다.
+
+### 통합 순서
+
+권한 DTO를 먼저 잠근다. 작업자 F의 다시 실행·포크 → 작업자 P의 권한과 0069 → 작업자 G의 0070 → 그 위의 Studio 화면 순으로 합친다. 합친 결과에서 다시 실행과 포크가 권한 출처를 지키는지, 취소가 현재 attempt를 닫는지 확인한다.
 
 ### 작업자가 잠근 계약
 
-(작업자 보고를 받은 뒤 채운다.)
+#### Git 작성자 (M1-4a, 작업자 G) — 최종 보고와 병합 전까지 잠정
+
+- 훅: `useProjectGitAuthor(projectId)` (`apps/studio/src/workbench/useProjectGitAuthor.ts`). `read(): Promise<ProjectGitAuthor>`, `remember(author: GitAuthor): Promise<{ source: 'remembered', author: GitAuthor }>`.
+- 클라이언트: `WorkspacesApi.projectGitAuthor(projectId)`, `rememberProjectGitAuthor(projectId, author)`.
+- 경로: `GET`·`PUT /api/v1/projects/:projectId/git-author`. `PUT` 본문 `{ name, email }`. 읽기 결과는 `{ source: 'remembered' | 'git', author: { name, email } }` 또는 `{ source: 'none', author: null }`.
+- 기존 Git `POST` 본문의 `author`는 그대로 선택 항목이다. 사람이 직접 적었을 때만 싣는다. 화면에 보인 Git 설정의 기본값을 실어 보내지 않는다.
+- 작성자가 없을 때: HTTP 200의 받아들여진 영수증에 `GIT_AUTHOR_REQUIRED`. 커밋은 `result.code`, 합치기·리베이스는 `result.error.code`. Git에 쓰기 전에 실패한다.
+- 실제로 쓴 작성자: `result.intent.author = { name, email, source: 'provided' | 'remembered' | 'git' }`.
+- 끝난 합치기·리베이스·계속: `succeeded/applied`, `result.sequence === null`, `result.head`가 마지막 SHA. 충돌 없는 합치기는 명령 한 번에 끝난다.
+- 충돌: `succeeded/conflicted`와 살아 있는 sequence. 그때 사람이 적은 작성자는 기억된다.
+- 다시 보내기: 작성자를 적어 다시 보낼 때는 새 operation ID를 쓴다. 응답을 잃었을 때는 원래 ID와 본문을 그대로 다시 보낸다.
+- 리베이스는 원래 커밋의 작성자를 지키고, 고른 신원을 커미터로 쓴다.
+
+#### 권한 (M1-2a, 작업자 P) — 최종 보고와 병합 전까지 잠정
+
+- `PermissionMode = 'legacy' | 'ask' | 'accept_edits' | 'accept_checks' | 'auto'`. `legacy`가 "기본 정책"의 전송 이름이다. 저장에서 `null`은 기억된 선택을 지운다. 시작 요청에서 필드가 없으면 서버가 푼다.
+- `ResolvedPermissionMode = { mode, source: 'request' | 'conversation' | 'project' | 'personal' | 'builtin' }`. Run 스냅샷과 `run.started`가 `permissionMode`와 `permissionModeSource`를 필수로 싣는다.
+- 경로(`/api/v1` 아래, `GET`·`POST`): `/settings/permission-mode`, `/projects/:id/permission-mode`, `/sessions/:id/permission-mode`. `POST` 본문 `{ permissionMode: mode | null, expectedRevision: number }`. 결과 `{ permissionMode, revision }`. 프로젝트는 `inherited: { mode, source }`, 세션은 `effective: { mode, source }`를 더한다. 세션의 `?target=worktree`는 아직 만들지 않은 사본에 적용될 값을 미리 본다.
+- 훅: `usePermissionSetting(scope)`. `scope`는 `{ kind: 'personal' }`, `{ kind: 'project', projectId }`, `{ kind: 'conversation', sessionId, target?: 'worktree' }`. `{ value, error, reload, save(mode | null) }`를 돌려준다.
+- 허용 근거(`tool.authorized`): 공통 `executionId`, `attemptNo`, `toolCallId`, `fingerprint`, `target`. 사람이 허용한 것은 `basis.kind`가 `approval` 또는 `run_grant`이고 `approvalId`를 싣는다. 자동으로 허용한 것은 `basis.kind`가 `mode`, `rule`, `trust` 가운데 하나이고 `mode`, `source`, `policyVersion`, 고정된 하네스(있으면), 맞은 규칙(있으면)을 싣는다. `configRevision`과 `targetLease`는 따로 둔 필드다.
 
 ## 4. UX 재량 기록
 
@@ -133,10 +167,12 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 | 날짜 | 범위 | 리뷰어 | 판정 | 막는 지적 | 처리 |
 |---|---|---|---|---|---|
+| 2026-12-09 | 구현 전 설계(A-1 불변식, 파일 소유, B01·B02) | 리뷰어 1 | 다시 짜기 | 암묵적 `auto`의 신뢰 경계 없음. B01의 잠금을 좁히면 호스트 전체 작업자 정리가 다른 작업자를 죽임 | 불변식 1–8과 통합 순서에 반영하고 작업자 P·F에게 수락 조건으로 전달. "새 기본값도 미리보기·이미지 물음을 지킨다"는 조건만 받지 않음(불변식 6: 모드의 뜻은 출처에 따라 달라지지 않는다) |
+| 2026-12-09 | 구현 전 화면 방향(M1-2b·3·4b·6·7·8·9) | 리뷰어 2 | 고쳐서 수락 | 도구 행마다 같은 "모드로 허용" 배지와 JSON. 권한 칩의 값과 실행에 기록된 값이 어긋나고 기본값으로 돌아갈 길이 없음. "올리기"가 커밋 직후 사라짐 | 수락 조건을 UI/UX 스레드에 출발선으로 전달(지금 묶음: 지적 5·6·11·12·13). 계약에 닿는 것은 불변식 1·2와 위 "화면이 근거를 보이는 방식"에 반영. 전문은 `output/finished-state/reviews/` |
 
 ## 6. 지표
 
 | 측정 | 신뢰한 워크트리 | 원본 폴더 직접 | 새 프로젝트 |
 |---|---|---|---|
-| 바꾸기 전 대표 요청의 사람 호출 수 | | | |
+| 바꾸기 전 대표 요청의 사람 호출 수 | 3 | 3 | 4 |
 | 묶음 1 뒤 | | | |

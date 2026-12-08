@@ -1,4 +1,6 @@
+import { ApiError } from '@corral/client';
 import {
+  type CommandError,
   type CorralDefinition,
   SESSION_TITLE_MAX,
   TERMINAL_EXECUTION_STATUSES,
@@ -90,8 +92,10 @@ import { useModelPrices } from '../../prices.ts';
 import { projectOfRun, setCurrentProject } from '../../projects.ts';
 import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
+import { newCommandId } from '../../sessionActions.ts';
 import { ExecutionEvidence } from '../../workbench/ExecutionEvidence.tsx';
 import { ExportReplayButton } from '../../workbench/ExportReplayButton.tsx';
+import { MessageBranch } from '../../workbench/MessageBranch.tsx';
 import { ProviderHandoff } from '../../workbench/ProviderHandoff.tsx';
 import { useRunHeadCarriesControls } from '../../workbench/panel/runHeadControls.ts';
 import { panelKey } from '../../workbench/panels/registry.ts';
@@ -105,6 +109,7 @@ import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards
 import { RunTimeChart } from '../../workbench/RunTimeChart.tsx';
 import { RuntimeRecovery } from '../../workbench/RuntimeRecovery.tsx';
 import { RunViews } from '../../workbench/RunViews.tsx';
+import { holderKind } from '../../workbench/refusal.ts';
 import { runFlowChecks } from '../../workbench/runFlowChecks.ts';
 import { useRespondInConversation } from '../../workbench/session/PendingTray.tsx';
 import { toolMarks } from '../../workbench/toolMarks.ts';
@@ -1757,14 +1762,6 @@ function ExecutionIdentity({
   return <span title={executionId}>{parts.join(' · ')}</span>;
 }
 
-/**
- * One step's run options: its breakpoint while the run goes on, and once the run has ended a new
- * run from this step with the team as it is saved now.
- */
-/**
- * The run options of a run's steps (docs/specs/features/fork-and-breakpoints.md): breakpoints on
- * scheduled Agents and Decisions while it runs, a fork from a top-level step once it has ended.
- */
 function topLevelOf(definition: CorralDefinition, nodeId: string) {
   let node = definition.nodes.find((item) => item.id === nodeId);
   while (node && 'parentId' in node && node.parentId) {
@@ -1787,6 +1784,7 @@ function useStepRunOptions(
 ) {
   const t = useTranslations('RunPage');
   const rounds = useTranslations('LoopRounds');
+  const text = useTranslations();
   const { repository, transport, mode, workspaces } = useServices();
   const navigate = useNavigate();
   const projection = useStore(session, (s) => s.projection);
@@ -1798,19 +1796,27 @@ function useStepRunOptions(
   const [busy, setBusy] = useState(false);
   const [settingUp, setSettingUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const heldCommands = useRef(new Map<string, string>());
   const ended = !!projection && TERMINAL_RUN_STATUSES.has(projection.status);
   const live = !!projection && !ended && projection.status !== 'cancelling';
   const corralId = definition.sourceTeam?.corralId ?? projection?.corralId;
+  const borrowedCrew =
+    definition.sourceTeam &&
+    (definition.sourceTeam.corralId !== definition.id || !projection?.meetingHandoff);
+  const requestRerun =
+    borrowedCrew && projection && mode === 'server' && workspaces
+      ? { runId: projection.runId, request: definition.input.brief }
+      : null;
   const breakpoints = projection?.breakpoints ?? [];
   const breakable = (nodeId: string) =>
     live && breakpointSteps(definition.nodes).some((node) => node.id === nodeId);
   const forkable = (nodeId: string) =>
     ended &&
-    savedTeam === true &&
-    !!corralId &&
-    !!plan &&
-    !('error' in forkSteps(definition, plan, nodeId));
+    (borrowedCrew
+      ? !!requestRerun && nodeId === definition.entryNodeId
+      : savedTeam === true &&
+        !!corralId &&
+        !!plan &&
+        !('error' in forkSteps(definition, plan, nodeId)));
   const forkTarget = (nodeId: string) => {
     const node = topLevelOf(definition, nodeId);
     return node && forkable(node.id) ? node : null;
@@ -1838,7 +1844,7 @@ function useStepRunOptions(
     round?: number,
   ) => {
     const [record, runs] = await Promise.all([repository.get(corralId), transport.listRuns()]);
-    if (!record) throw new Error(t('unsavedTeam'));
+    if (!record) throw new ApiError(404, 'TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
     const sessionId = runs.find((run) => run.runId === projection.runId)?.sessionId;
     const number =
       runs
@@ -1853,13 +1859,9 @@ function useStepRunOptions(
       : number
         ? t('forkTitle', { number, step })
         : t('forkTitleUnnumbered', { step });
-    const held = [nodeId, files, round, record.definitionRevision, projection.mode, title].join(
-      ':',
-    );
-    const commandId = heldCommands.current.get(held) ?? `cmd_${globalThis.crypto.randomUUID()}`;
     const base = {
       schemaVersion: '0.1' as const,
-      commandId,
+      commandId: newCommandId(),
       mode: projection.mode ?? 'mock',
       ...(sessionId ? { sessionId } : {}),
       forkFrom: files
@@ -1875,15 +1877,24 @@ function useStepRunOptions(
     const saved = { ...base, corralId, definitionRevision: record.definitionRevision };
     return {
       sessionId,
-      held,
-      commandId,
       saved,
       start: mode === 'browser' ? { ...base, definition: record.definition } : saved,
     };
   };
+  type ForkRequest = Awaited<ReturnType<typeof forkRequest>>;
+  const heldRequests = useRef(new Map<string, ForkRequest>());
+  const checkedRounds = useRef(new Map<string, Promise<ForkRequest>>());
+  const forkKey = (nodeId: string, files?: 'step_start', round?: number) =>
+    JSON.stringify([projection?.runId, nodeId, files, round]);
   const preview = async (nodeId: string, round: number): Promise<RoundForkPreview> => {
     if (!corralId || !projection) throw new Error(t('unsavedTeam'));
-    const request = await forkRequest(corralId, projection, nodeId, 'step_start', round);
+    const key = forkKey(nodeId, 'step_start', round);
+    const checking = Promise.resolve(
+      heldRequests.current.get(key) ??
+        forkRequest(corralId, projection, nodeId, 'step_start', round),
+    );
+    checkedRounds.current.set(key, checking);
+    const request = await checking;
     if (!workspaces || !request.sessionId)
       return {
         eligible: false,
@@ -1898,27 +1909,50 @@ function useStepRunOptions(
   const fork = async (nodeId: string, files?: 'step_start', round?: number) => {
     if (!corralId || !projection) return;
     const asked = viewedPlace();
+    const key = forkKey(nodeId, files, round);
+    const unconfirmed = (code?: string) =>
+      code === 'REQUEST_OUTCOME_UNKNOWN' || code === 'STORAGE_UNAVAILABLE' || code === 'UNKNOWN';
+    const refusal = (code?: string, owner?: CommandError['owner']) => {
+      if (unconfirmed(code)) return text('Compare.launchUnconfirmed');
+      if (code === 'RUN_ALREADY_ACTIVE' && owner) return text(`Refusal.${holderKind(owner)}`);
+      return code && text.has(`Failure.code.${code}`)
+        ? text(`Failure.code.${code}`)
+        : text('Refusal.other');
+    };
     setBusy(true);
     setError(null);
     try {
-      const request = await forkRequest(corralId, projection, nodeId, files, round);
-      if (files && !request.sessionId) throw new Error(t('forkThen.none'));
-      const { held, commandId } = request;
+      const request = await (heldRequests.current.get(key) ??
+        checkedRounds.current.get(key) ??
+        forkRequest(corralId, projection, nodeId, files, round));
+      if (files && !request.sessionId) {
+        setError(t('forkThen.none'));
+        return;
+      }
+      heldRequests.current.set(key, request);
       const start = () => transport.startRun(request.start);
       let started = await start();
       const copyBeingSetUp = () =>
         !started.runId &&
         !!started.sessionId &&
-        started.receipt.error?.code === 'RUN_ALREADY_ACTIVE';
+        started.receipt.error?.code === 'RUN_ALREADY_ACTIVE' &&
+        !!started.receipt.error.owner &&
+        holderKind(started.receipt.error.owner) === 'heldSetup';
       for (let waited = 0; copyBeingSetUp() && waited < SETUP_WAIT_MS; waited += SETUP_RETRY_MS) {
         setSettingUp(true);
         await new Promise((resolve) => setTimeout(resolve, SETUP_RETRY_MS));
         started = await start();
       }
-      if (copyBeingSetUp()) heldCommands.current.set(held, commandId);
-      else heldCommands.current.delete(held);
+      if (!copyBeingSetUp() && !unconfirmed(started.receipt.error?.code))
+        heldRequests.current.delete(key);
+      checkedRounds.current.delete(key);
       const { runId, receipt, sessionId: branch } = started;
-      if (!runId) throw new Error(receipt.error?.message ?? receipt.status);
+      if (!runId) {
+        setError(
+          copyBeingSetUp() ? t('forkSetup') : refusal(receipt.error?.code, receipt.error?.owner),
+        );
+        return;
+      }
       if (viewedPlace() !== asked) return;
       if (branch)
         void navigate({
@@ -1928,7 +1962,13 @@ function useStepRunOptions(
         });
       else void navigate({ to: '/runs/$runId', params: { runId } });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      if (failure instanceof ApiError && !unconfirmed(failure.code)) {
+        heldRequests.current.delete(key);
+        setError(refusal(failure.code, failure.owner));
+      } else
+        setError(
+          text(heldRequests.current.has(key) ? 'Compare.launchUnconfirmed' : 'Refusal.other'),
+        );
     } finally {
       setBusy(false);
       setSettingUp(false);
@@ -1943,6 +1983,7 @@ function useStepRunOptions(
         })
     : null;
   return {
+    requestRerun,
     breakable,
     forkable,
     forkTarget,
@@ -1969,6 +2010,7 @@ function ForkMenu({
   className?: string;
 }) {
   const t = useTranslations('RunPage');
+  if (options.requestRerun) return <MessageBranch {...options.requestRerun} disabled={false} />;
   const target = options.forkTarget(chosen);
   const nodeId = target?.id ?? chosen;
   const recorded = options.recorded(nodeId);

@@ -1519,7 +1519,31 @@ export class Coordinator {
           'CAPABILITY_DENIED',
           'a request runs again from the conversation it was sent in',
         );
-      // a run that recorded the removed Ultra is not opened, so it cannot run again.
+      const active =
+        !TERMINAL_RUN_STATUSES.has(source.projection.status) ||
+        Object.values(source.projection.executions).some(
+          (execution) => !TERMINAL_EXECUTION_STATUSES.has(execution.status),
+        );
+      const settled =
+        !active && source.snapshot.mode === 'live'
+          ? new Set(
+              this.store
+                .readEvents(source.runId, 0)
+                .flatMap((event) =>
+                  event.type === 'execution.settled' &&
+                  event.payload.terminationMode !== 'unconfirmed'
+                    ? [event.payload.executionId]
+                    : [],
+                ),
+            )
+          : null;
+      if (active || (settled && source.projection.executionOrder.some((id) => !settled.has(id))))
+        throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'RUN_ALREADY_ACTIVE', {
+          kind: 'run',
+          id: source.runId,
+          sessionId: source.sessionId,
+          state: active ? 'active' : 'uncertain',
+        });
       const route = source.snapshot.autoRoute;
       if (route && ('qualityPreset' in route || 'ultra' in route))
         throw new ToolRefusal(
@@ -1797,17 +1821,19 @@ export class Coordinator {
         ? { runId: prior.runId, receipt: prior.receipt }
         : { runId: null, receipt: conflict(request.commandId, prior.receipt.runId) };
     try {
-      return await this.withFileRestore(async () => {
-        const branch = this.prepareMessageBranch({
-          sourceRunId: request.sourceRunId,
-          ...(request.artifactVersionId
-            ? { artifactVersionId: request.artifactVersionId }
-            : { requestStart: true as const }),
-          ...(request.contextOnly !== undefined ? { contextOnly: request.contextOnly } : {}),
-        });
+      const point = {
+        sourceRunId: request.sourceRunId,
+        ...(request.artifactVersionId
+          ? { artifactVersionId: request.artifactVersionId }
+          : { requestStart: true as const }),
+        ...(request.contextOnly !== undefined ? { contextOnly: request.contextOnly } : {}),
+      };
+      const requestBranch = request.requestStart ? this.prepareMessageBranch(point) : null;
+      const prepareAndStart = async () => {
+        const branch = requestBranch ?? this.prepareMessageBranch(point);
         if (branch.preview.hash !== request.expectedHash)
           throw new ToolRefusal('REVISION_CONFLICT', 'branch point changed');
-        if (branch.source.snapshot.mode === 'live') {
+        if (!request.requestStart && branch.source.snapshot.mode === 'live') {
           if (!this.runtimeRecovery)
             throw new ToolRefusal('CAPABILITY_DENIED', 'previous worker termination is unverified');
           await this.runtimeRecovery.confirm();
@@ -1846,7 +1872,11 @@ export class Coordinator {
           undefined,
           { ...branch, requestHash },
         );
-      });
+      };
+      return await this.withFileRestore(
+        prepareAndStart,
+        requestBranch?.source.sessionId ?? undefined,
+      );
     } catch (error) {
       const receipt = rejected(request.commandId, 'none', {
         code: error instanceof ToolRefusal ? error.code : 'CAPABILITY_DENIED',
@@ -2041,12 +2071,10 @@ export class Coordinator {
     };
 
     if (
-      (this.restoringFiles ||
-        (this.restoringScopes.size > 0 &&
-          request.sessionId &&
-          this.restoringScopes.has(this.fileScope(request.sessionId)))) &&
-      !recovery &&
-      !branch
+      (this.restoringFiles && !recovery && !branch) ||
+      (this.restoringScopes.size > 0 &&
+        request.sessionId &&
+        this.restoringScopes.has(this.fileScope(request.sessionId)))
     )
       return refuse({ code: 'RUN_ALREADY_ACTIVE', message: 'file recovery is in progress' });
     if (this.hostTerminationUnconfirmed)
