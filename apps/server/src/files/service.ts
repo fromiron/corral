@@ -172,6 +172,14 @@ import { RunAccessStore } from './run-access.ts';
 import { readUserGitDiff, readUserGitStatus } from './user-git.ts';
 import { applyGitHunks, readGitHunks } from './user-git-hunks.ts';
 import {
+  type LastCorralRebase,
+  leaseDenied,
+  pushDestination,
+  type RebaseStart,
+  rebaseStart,
+  rewrittenPush,
+} from './user-git-lease.ts';
+import {
   planGitSequence,
   readGitConflict,
   readGitSequence,
@@ -210,6 +218,7 @@ const ADVANCED_GIT_KINDS = [
 ];
 type GitAdvancedPrivateResult = GitAdvancedOperation['result'] & {
   processIdentity?: PtySessionIdentity;
+  rebaseStart?: RebaseStart;
 };
 
 export type VerifyCommand = RegisteredCheck;
@@ -496,6 +505,7 @@ interface WorktreeRow {
   base_commit: string;
   base_tree: string;
   pinned_head_tree: string | null;
+  last_corral_rebase_json: string | null;
   comparison_base_commit: string | null;
   created_branch: string | null;
   reviewed_tree: string | null;
@@ -1232,12 +1242,16 @@ export class WorkspaceService implements FileTools {
       : null;
   }
 
-  assertReviewWritable(sessionId: string) {
-    if (
+  private isReviewSession(sessionId: string) {
+    return Boolean(
       this.db
         .prepare('SELECT 1 FROM work_sessions WHERE id=? AND review_pr_origin_json IS NOT NULL')
-        .get(sessionId)
-    )
+        .get(sessionId),
+    );
+  }
+
+  assertReviewWritable(sessionId: string) {
+    if (this.isReviewSession(sessionId))
       throw new WorkspaceError(
         'CAPABILITY_DENIED',
         'This action is unavailable in a PR review session',
@@ -3543,8 +3557,60 @@ export class WorkspaceService implements FileTools {
         throw new WorkspaceError('REVISION_CONFLICT', 'the Git folder changed');
       if (target.kind === 'session')
         this.observeBranch(target.sessionId, target, status.head.branch);
-      return { ...status, target };
+      const record = target.kind === 'session' ? this.rebaseRecord(target.sessionId) : null;
+      const lease = record
+        ? await rewrittenPush(root, record, status.head).catch(() => null)
+        : null;
+      this.userGitTarget(scope, target);
+      return { ...status, target, rewrittenPush: lease };
     });
+  }
+
+  private hasUncertainWriter(root: string) {
+    const key = process.platform === 'win32' ? root.toLowerCase() : root;
+    return this.workspaceAccess
+      .ownersAt(key)
+      .some((access) => access.writer && access.state === 'uncertain');
+  }
+
+  private rebaseRecord(sessionId: string) {
+    const { row, binding } = this.documentTarget(sessionId);
+    if (
+      !binding.trusted ||
+      !row.last_corral_rebase_json ||
+      this.hasUncertainWriter(row.worktree_path)
+    )
+      return null;
+    if (this.isReviewSession(sessionId)) return null;
+    const record: LastCorralRebase = JSON.parse(row.last_corral_rebase_json);
+    return record.copyGeneration === row.copy_generation ? record : null;
+  }
+
+  private storeCompletedRebase(
+    target: WorkspaceTarget,
+    operationId: string,
+    result: GitAdvancedPrivateResult,
+  ) {
+    if (
+      result.intent.command.kind === 'abort' ||
+      !result.rebaseStart ||
+      result.kind !== 'applied' ||
+      result.sequence ||
+      !result.head
+    )
+      return;
+    const record: LastCorralRebase = {
+      ...result.rebaseStart,
+      operationId,
+      copyGeneration: target.copyGeneration,
+      afterHead: result.head,
+      completedAt: this.clock.nowIso(),
+    };
+    this.db
+      .prepare(
+        'UPDATE session_worktrees SET last_corral_rebase_json=? WHERE session_id=? AND binding_id=? AND copy_generation=? AND removed_at IS NULL',
+      )
+      .run(JSON.stringify(record), target.sessionId, target.bindingId, target.copyGeneration);
   }
 
   private observeBranch(sessionId: string, target: WorkspaceTarget, branch: string | null) {
@@ -3663,7 +3729,11 @@ export class WorkspaceService implements FileTools {
       !ADVANCED_GIT_KINDS.includes(receipt.kind)
     )
       throw new WorkspaceError('TARGET_NOT_FOUND', 'the Git operation is unavailable');
-    const { processIdentity: _private, ...result } = receipt.result as GitAdvancedPrivateResult;
+    const {
+      processIdentity: _private,
+      rebaseStart: _rebase,
+      ...result
+    } = receipt.result as GitAdvancedPrivateResult;
     const owner = this.workspaceAccess.get({ kind: 'user', id: operationId });
     return {
       ...receipt,
@@ -3767,19 +3837,23 @@ export class WorkspaceService implements FileTools {
             command,
             command.kind === 'abort' ? {} : await gitIdentity(root),
           );
-          if (
-            (command.kind === 'continue' || command.kind === 'abort') &&
-            !this.sequenceOwner(
+          if (command.kind === 'continue' || command.kind === 'abort') {
+            const owner = this.sequenceOwner(
               sessionId,
               command.target,
               planned.before.sequence,
               command.operationId,
-            )
-          )
-            throw new ToolRefusal(
-              'CAPABILITY_DENIED',
-              'This Git sequence was not started by Corral; finish it in its original tool.',
             );
+            if (!owner)
+              throw new ToolRefusal(
+                'CAPABILITY_DENIED',
+                'This Git sequence was not started by Corral; finish it in its original tool.',
+              );
+            if (planned.before.sequence?.kind === 'rebase')
+              result.rebaseStart = (
+                this.workbenchOperations.get(owner)?.result as GitAdvancedPrivateResult
+              )?.rebaseStart;
+          }
           result.intent.sequenceBefore = planned.before.sequence;
           result.intent.branchCommit = planned.branchCommit;
           // Record the preceding state so a failed hook does not lose an existing sequence owner.
@@ -3795,6 +3869,8 @@ export class WorkspaceService implements FileTools {
             (current.sequence?.identity ?? null) !== command.sequenceIdentity
           )
             throw new ToolRefusal('REVISION_CONFLICT', 'Git changed while preparing the operation');
+          if (command.kind === 'rebase' && current.head)
+            result.rebaseStart = await rebaseStart(root, current.head, command.branchCommit);
           guard();
           result.cleanupConfirmed = false;
           record();
@@ -3855,7 +3931,17 @@ export class WorkspaceService implements FileTools {
           record();
         }
         completing = true;
-        this.workbenchOperations.finish(command.operationId, 'succeeded', result);
+        this.db
+          .transaction(() => {
+            const receipt = this.workbenchOperations.finish(
+              command.operationId,
+              'succeeded',
+              result,
+            );
+            if (receipt.state === 'succeeded')
+              this.storeCompletedRebase(command.target, command.operationId, result);
+          })
+          .immediate();
       } catch (caught) {
         const error = lockFailure(caught) ?? caught;
         result.kind = 'error';
@@ -3999,12 +4085,17 @@ export class WorkspaceService implements FileTools {
         cleanupConfirmed: true,
         ...(applied ? { error: undefined } : {}),
       };
-      this.workbenchOperations.reconcile(
-        input.operationId,
-        ADVANCED_GIT_KINDS,
-        applied ? 'succeeded' : 'failed',
-        result,
-      );
+      this.db
+        .transaction(() => {
+          this.workbenchOperations.reconcile(
+            input.operationId,
+            ADVANCED_GIT_KINDS,
+            applied ? 'succeeded' : 'failed',
+            result,
+          );
+          if (applied) this.storeCompletedRebase(input.target, input.operationId, result);
+        })
+        .immediate();
       return this.gitAdvancedOperation(sessionId, input.operationId);
     });
   }
@@ -4033,7 +4124,15 @@ export class WorkspaceService implements FileTools {
       return receipt;
     const intent = (receipt.result as GitWriteResult | null)?.intent;
     const row = this.worktree(sessionId);
-    if (!intent || !row) return receipt;
+    if (
+      !intent ||
+      !row ||
+      (intent.lease &&
+        (row.copy_generation !== receipt.target.copyGeneration ||
+          row.binding_id !== receipt.target.bindingId ||
+          !this.binding(receipt.target.projectId)?.trusted))
+    )
+      return receipt;
     return this.lease(row.worktree_path, async () => {
       const outcome = await this.judgeGit(row.worktree_path, intent).catch(() => ({
         kind: 'unknown' as const,
@@ -4051,7 +4150,9 @@ export class WorkspaceService implements FileTools {
               kind: 'error',
               intent,
               code: 'STORAGE_UNAVAILABLE',
-              message: 'The Git change did not happen; HEAD and the index are unchanged.',
+              message: intent.lease
+                ? 'The remote branch is still at the confirmed pre-push commit.'
+                : 'The Git change did not happen; HEAD and the index are unchanged.',
             },
       );
       return this.gitOperation(sessionId, operationId);
@@ -4071,6 +4172,25 @@ export class WorkspaceService implements FileTools {
   ): Promise<
     { kind: 'applied'; result: GitWriteResult } | { kind: 'unchanged' } | { kind: 'unknown' }
   > {
+    if (intent.kind === 'push' && intent.lease) {
+      const destination = await pushDestination(root);
+      if (!intent.branch || !destination || destination.hash !== intent.pushDestinationHash)
+        return { kind: 'unknown' };
+      const remoteHead = await remoteBranch(root, destination.url, intent.branch);
+      if (remoteHead === intent.lease.submittedHead)
+        return {
+          kind: 'applied',
+          result: {
+            kind: 'applied',
+            intent,
+            head: remoteHead,
+            indexHash: intent.expect.indexHash,
+          },
+        };
+      return remoteHead === intent.lease.expectedRemoteOid
+        ? { kind: 'unchanged' }
+        : { kind: 'unknown' };
+    }
     // After a restart a Git process may still hold the index; nothing is concluded yet. Once our
     // own process group is confirmed gone, another holder's lock does not make our attempt open.
     if (!ownProcessGone && (await indexLocked(root))) return { kind: 'unknown' };
@@ -4166,6 +4286,7 @@ export class WorkspaceService implements FileTools {
       kind: command.kind,
       expect: command.expect,
       paths,
+      ...(command.kind === 'push' && command.lease ? { lease: command.lease } : {}),
       ...(command.kind === 'commit' || command.kind === 'push' ? { hooks: command.runHooks } : {}),
       ...(command.kind === 'branch' ? { branch: command.name } : {}),
       ...(command.kind === 'switch' || command.kind === 'pull' || command.kind === 'push'
@@ -4179,6 +4300,8 @@ export class WorkspaceService implements FileTools {
       if ((await realpath(root)) !== resolve(root))
         throw new WorkspaceError('REVISION_CONFLICT', 'the working copy identity changed');
       this.documentTarget(sessionId, command.target, true);
+      if (command.kind === 'push' && command.lease && this.hasUncertainWriter(root))
+        throw leaseDenied();
       const admitted = this.workbenchOperations.admit(
         { operationId: command.operationId, target: command.target, kind, requestHash },
         root,
@@ -4240,16 +4363,35 @@ export class WorkspaceService implements FileTools {
         if (command.kind === 'push') {
           if (status.head.branch !== command.branch)
             throw new ToolRefusal('REVISION_CONFLICT', 'push the branch this copy is on');
-          intent.remoteBefore = await remoteBranch(root, command.remote, command.branch).catch(
-            (error: unknown) => {
-              throw new GitWriteError(
-                'CAPABILITY_DENIED',
-                error instanceof Error ? error.message : 'the remote is unavailable',
-                'remote_unavailable',
-              );
-            },
-          );
-          this.workbenchOperations.updateRunning(command.operationId, { kind: 'pending', intent });
+          if (command.lease) {
+            this.assertReviewWritable(sessionId);
+            if (command.remote !== 'origin') throw leaseDenied();
+            if (command.lease.submittedHead !== status.head.oid)
+              throw new ToolRefusal('REVISION_CONFLICT', 'The confirmed Git HEAD changed.');
+            const record = this.rebaseRecord(sessionId);
+            if (!record?.canonicalPushDestination) throw leaseDenied();
+            const view = await rewrittenPush(root, record, status.head).catch(() => null);
+            if (!view?.eligible) throw leaseDenied(view?.reason);
+            if (view.expectedRemoteOid !== command.lease.expectedRemoteOid)
+              throw new ToolRefusal('REVISION_CONFLICT', 'The confirmed remote branch changed.');
+            intent.pushDestinationHash = record.canonicalPushDestination;
+          } else
+            intent.remoteBefore = await remoteBranch(root, command.remote, command.branch).catch(
+              (error: unknown) => {
+                throw new GitWriteError(
+                  'CAPABILITY_DENIED',
+                  error instanceof Error ? error.message : 'the remote is unavailable',
+                  'remote_unavailable',
+                );
+              },
+            );
+          if (
+            !this.workbenchOperations.updateRunning(command.operationId, {
+              kind: 'pending',
+              intent,
+            })
+          )
+            throw new ToolRefusal('STORAGE_UNAVAILABLE', 'The push intent could not be recorded.');
         }
         const plan = planGitWrite(
           command,
@@ -4262,6 +4404,21 @@ export class WorkspaceService implements FileTools {
         this.liveGit.set(command.operationId, live);
         const outcome = await live.done.finally(() => this.liveGit.delete(command.operationId));
         cleaned = outcome.cleaned;
+        if (
+          command.kind === 'push' &&
+          command.lease &&
+          outcome.cleaned &&
+          !outcome.cancelled &&
+          outcome.code === 1 &&
+          /^ ! \[rejected\].*\(stale info\)$/m.test(outcome.stderr)
+        ) {
+          attempted = false;
+          throw new GitWriteError(
+            'REVISION_CONFLICT',
+            '확인한 뒤 원격 브랜치가 바뀌었습니다.',
+            'non_fast_forward',
+          );
+        }
         const failure = gitWriteFailure(outcome, plan);
         if (failure) throw failure;
         const judged =

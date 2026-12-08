@@ -149,6 +149,7 @@ export const PullRequestView = z.discriminatedUnion('kind', [
     base: z.string(),
     pr: PullRequestSummary,
     push: z.boolean(),
+    sync: z.literal(true).optional(),
     reviewObservation: z.strictObject({ baseSha: CommitSha, stale: z.boolean() }).optional(),
     ...observed,
   }),

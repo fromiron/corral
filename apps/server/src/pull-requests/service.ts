@@ -336,15 +336,20 @@ export class PullRequestService {
     };
     const lineage = await this.lineage(sessionId, local, ancestors, open);
     if (open) {
-      const push =
-        open.headRefOid !== local.head &&
-        (await isAncestor(local.worktree, open.headRefOid, 'HEAD'));
+      const common =
+        open.headRefOid === local.head
+          ? local.head
+          : await gitText(local.worktree, ['merge-base', open.headRefOid, local.head]).catch(
+              () => null,
+            );
+      const push = open.headRefOid !== local.head && common === open.headRefOid;
       return {
         kind: 'open',
         branch,
         base: local.base,
         pr: summarize(open, branch),
         push,
+        ...(common && common !== local.head && !push ? { sync: true as const } : {}),
         ...observed(open.number),
         ...lineage,
       };
