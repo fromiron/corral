@@ -66,14 +66,13 @@ export async function inspectReviewTree(
   }
 }
 
-export function reviewConfig(
-  db: Db,
-  sessionId: string,
-  expectedHash?: string,
-): SharedConfigStatus | null {
+function readReviewConfig(db: Db, sessionId: string, expectedHash?: string) {
   const row = db
-    .prepare<[string], { tree: string | null; config: string | null; approved: string | null }>(`
-    SELECT w.pinned_head_tree AS tree, w.review_config_json AS config, a.digest AS approved
+    .prepare<
+      [string],
+      { generation: number; tree: string | null; config: string | null; approved: string | null }
+    >(`
+    SELECT w.copy_generation AS generation, w.pinned_head_tree AS tree, w.review_config_json AS config, a.digest AS approved
     FROM work_sessions s LEFT JOIN session_worktrees w ON w.session_id=s.id AND w.removed_at IS NULL
     LEFT JOIN pr_review_config_approvals a ON a.session_id=s.id AND a.tree=w.pinned_head_tree
     WHERE s.id=? AND s.review_pr_origin_json IS NOT NULL`)
@@ -98,14 +97,30 @@ export function reviewConfig(
     status.trustedItems = status.items;
     status.diffAgainstTrusted = { added: [], modified: [], removed: [] };
   }
-  return status;
+  return {
+    status,
+    authorization: {
+      sessionId,
+      copyGeneration: row.generation,
+      pinnedHeadTree: row.tree,
+      configDigest: status.diskHash,
+    },
+  };
+}
+
+export function reviewConfig(
+  db: Db,
+  sessionId: string,
+  expectedHash?: string,
+): SharedConfigStatus | null {
+  return readReviewConfig(db, sessionId, expectedHash)?.status ?? null;
 }
 
 export function requireReviewConfig(db: Db, sessionId: string) {
-  const status = reviewConfig(db, sessionId);
+  const review = readReviewConfig(db, sessionId);
   if (
-    status &&
-    ((status.state !== 'trusted' && status.state !== 'absent') ||
+    review &&
+    ((review.status.state !== 'trusted' && review.status.state !== 'absent') ||
       db
         .prepare(
           'SELECT 1 FROM pr_review_refresh_receipts WHERE session_id=? AND result_json IS NULL',
@@ -116,4 +131,5 @@ export function requireReviewConfig(db: Db, sessionId: string) {
       'CAPABILITY_DENIED',
       'Inspect and trust the pinned PR shared configuration first',
     );
+  return review?.authorization ?? null;
 }

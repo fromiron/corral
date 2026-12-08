@@ -107,9 +107,12 @@ it('bounds a session and rejects stale or foreign candidate requests and late ou
   ).toThrow();
 });
 
-it.skipIf(process.platform !== 'linux')(
-  'attests a PTY job in another process group only while both births and the shell SID still match',
-  async () => {
+it.skipIf(process.platform !== 'linux').each([
+  ['tcp', '0100007F'],
+  ['tcp6', '0000000000000000FFFF00000100007F'],
+])(
+  'attests an established %s pair only while peer port, births and SID match',
+  async (table, address) => {
     const procRoot = await mkdtemp(join(tmpdir(), 'corral-proc-'));
     const shell = { bootId: 'boot', pid: 40, startTicks: '123', sessionId: 40, owner: 'term' };
     const leader = { startTicks: '123', session: 40, group: 40, state: 'S', terminalGroup: 42 };
@@ -128,13 +131,14 @@ it.skipIf(process.platform !== 'linux')(
     try {
       await mkdir(join(procRoot, 'net'));
       await writeFile(
-        join(procRoot, 'net/tcp'),
-        'header\n0: 0100007F:1435 0100007F:9C40 01 0 0 0 0 0 555\n',
+        join(procRoot, 'net', table),
+        `header\n0: ${address}:1435 ${address}:9C40 01 0 0 0 0 0 555\n`,
       );
       await mkdir(join(procRoot, '42/fd'), { recursive: true });
       await symlink('socket:[555]', join(procRoot, '42/fd/3'));
       const check = () => attestTerminalConnection(shell, 5173, 40000, hooks);
       expect(await check()).toBe(true);
+      expect(await attestTerminalConnection(shell, 5173, 40001, hooks)).toBe(false);
       job = { ...job, session: 41 };
       expect(await check()).toBe(false);
       job = { ...job, session: 40 };

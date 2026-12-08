@@ -65,13 +65,12 @@ export function lastPrReviewObservation(db: Db, id: string): Observation | null 
   return value ? JSON.parse(value) : null;
 }
 
-export function remoteReviewMoved(origin: ReviewPrOrigin, observation: Observation | null) {
-  return (
-    !!observation &&
-    (observation.pr.headSha !== origin.headSha ||
-      observation.pr.baseRefName !== origin.baseRefName ||
-      observation.baseSha !== origin.baseSha)
-  );
+export function remoteReviewDrift(origin: ReviewPrOrigin, observation: Observation | null) {
+  if (!observation) return null;
+  if (observation.pr.headSha !== origin.headSha) return 'head_changed';
+  if (observation.pr.baseRefName !== origin.baseRefName || observation.baseSha !== origin.baseSha)
+    return 'base_changed';
+  return null;
 }
 
 export class PrReviewSessions {
@@ -214,6 +213,16 @@ export class PrReviewSessions {
     });
   }
 
+  private async requirePinnedCopy(sessionId: string, bindingId: string) {
+    const { files } = this.deps;
+    const copy = files.copyOf(sessionId);
+    if (
+      !copy?.pinnedHeadTree ||
+      !(await files.desktopEditorTarget(sessionId, copy.copyGeneration, bindingId)).ok
+    )
+      throw missing('The pinned review copy is unavailable');
+  }
+
   private async reserve(projectId: string, { commandId, number }: CreatePrReviewSessionRequest) {
     const { db, sessions } = this.deps;
     const hash = createHash('sha256').update(JSON.stringify({ number })).digest('hex');
@@ -223,6 +232,7 @@ export class PrReviewSessions {
     if (prior?.published) {
       const session = sessions.session(prior.session_id);
       if (!session) throw missing('The review session has been deleted');
+      await this.requirePinnedCopy(session.sessionId, prior.binding_id);
       return { session, created: !!prior.created };
     }
     const binding = this.binding(projectId);
@@ -257,6 +267,7 @@ export class PrReviewSessions {
       title = (`PR #${number} · ` + observation.pr.title).slice(0, SESSION_TITLE_MAX);
       id = this.deps.newId();
     }
+    if (active) await this.requirePinnedCopy(active.sessionId, binding.id);
     if (!prior)
       db.prepare(
         `INSERT INTO pr_review_session_commands(project_id,command_id,request_hash,session_id,binding_id,origin_json,title,created,published) VALUES(?,?,?,?,?,?,?,?,?)`,
@@ -369,7 +380,7 @@ export class PrReviewSessions {
       wakes: [],
       reviewObservation: {
         baseSha,
-        stale: remoteReviewMoved(origin, observed),
+        stale: remoteReviewDrift(origin, observed) !== null,
       },
     };
   }
@@ -387,8 +398,13 @@ export class PrReviewSessions {
         .get(operationId);
       if (prior && prior.session_id !== id)
         throw conflict('This operation belongs to another session');
-      if (prior?.result_json)
-        return JSON.parse(prior.result_json) as { session: WorkSession; copyGeneration: number };
+      if (prior?.result_json) {
+        const result = JSON.parse(prior.result_json) as
+          | { session: WorkSession; copyGeneration: number }
+          | { refusal: string };
+        if ('refusal' in result) throw conflict(result.refusal);
+        return result;
+      }
       if (session.archivedAt) throw conflict('The review session is archived');
       if (
         db
@@ -408,19 +424,29 @@ export class PrReviewSessions {
       )
         throw conflict('The linked repository changed');
       const env = { ...(await checkGitEnvironment(copy.worktree)), GIT_NO_REPLACE_OBJECTS: '1' };
+      const checkoutState = () =>
+        gitText(
+          copy.worktree,
+          [
+            'status',
+            '--porcelain=v2',
+            '--branch',
+            '--untracked-files=all',
+            '--ignore-submodules=none',
+          ],
+          env,
+        );
       const checkClean = async () => {
+        const state = await checkoutState();
         if (
           files.hasUnsafeWorktreeOwner(id) ||
           files.setupRunning(id) ||
-          (await gitText(
-            copy.worktree,
-            ['status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'],
-            env,
-          ))
+          state.split('\n').some((line) => !line.startsWith('# '))
         )
           throw conflict(
             'Commit or remove local changes and finish active writes before refreshing',
           );
+        return state;
       };
       await checkClean();
       const origin = prior
@@ -430,7 +456,7 @@ export class PrReviewSessions {
             previous.repository,
             await this.observe(previous.repository, previous.number, copy.root),
           );
-      await checkClean();
+      const beforeCheckout = await checkClean();
       if (
         sessions.session(id)?.archivedAt !== null ||
         files.worktreeView(id)?.copyGeneration !== generation ||
@@ -441,11 +467,28 @@ export class PrReviewSessions {
         db.prepare(
           'INSERT INTO pr_review_refresh_receipts(operation_id,session_id,source_generation,origin_json) VALUES(?,?,?,?)',
         ).run(operationId, id, generation, JSON.stringify(origin));
-      await git(copy.worktree, ['checkout', '--no-overwrite-ignore', '--detach', origin.headSha], {
-        env,
-      });
+      try {
+        await git(
+          copy.worktree,
+          ['checkout', '--no-overwrite-ignore', '--detach', origin.headSha],
+          { env },
+        );
+      } catch (error) {
+        const afterCheckout = await checkoutState().catch(() => null);
+        if (
+          afterCheckout !== beforeCheckout ||
+          (prior && beforeCheckout !== `# branch.oid ${previous.headSha}\n# branch.head (detached)`)
+        )
+          throw error;
+        const refusal = 'Git refused checkout and the original review copy is intact';
+        db.prepare('UPDATE pr_review_refresh_receipts SET result_json=? WHERE operation_id=?').run(
+          JSON.stringify({ refusal }),
+          operationId,
+        );
+        throw conflict(refusal);
+      }
       const pinned = await this.pin(copy.worktree, id, origin);
-      return db.transaction(() => {
+      const refreshed = db.transaction(() => {
         const saved = db
           .prepare(
             `UPDATE session_worktrees SET base_commit=?,comparison_base_commit=?,base_tree=?,pinned_head_tree=?,review_config_json=?,reviewed_tree=NULL,reviewed_at=NULL,copy_generation=copy_generation+1 WHERE session_id=? AND copy_generation=? AND removed_at IS NULL`,
@@ -471,6 +514,8 @@ export class PrReviewSessions {
         );
         return result;
       })();
+      files.previewCandidates.invalidate(id);
+      return refreshed;
     });
   }
 }

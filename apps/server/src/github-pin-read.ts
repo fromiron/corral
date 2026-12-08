@@ -22,12 +22,12 @@ const query = `query ContextPin($owner: String!, $name: String!, $number: Int!) 
 }`;
 
 const connection = <T extends z.ZodType>(node: T) =>
-  z.object({ totalCount: z.int().nonnegative(), nodes: z.array(node) });
+  z.object({ totalCount: z.int().nonnegative(), nodes: z.array(node.nullable()).nullable() });
 const fields = {
   number: z.int(),
   title: z.string(),
   body: z.string(),
-  labels: connection(z.object({ name: z.string() })),
+  labels: connection(z.object({ name: z.string() })).nullable(),
   comments: connection(z.object({ body: z.string() })),
 };
 const itemSchema = z.discriminatedUnion('__typename', [
@@ -45,7 +45,9 @@ const itemSchema = z.discriminatedUnion('__typename', [
     baseRefName: z.string().min(1),
     headRefName: z.string(),
     headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-    files: connection(z.object({ path: z.string(), additions: z.int(), deletions: z.int() })),
+    files: connection(
+      z.object({ path: z.string(), additions: z.int(), deletions: z.int() }),
+    ).nullable(),
   }),
 ]);
 
