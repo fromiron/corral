@@ -318,6 +318,7 @@ export class DeploymentTasks {
       report.cleanupConfirmed &&
       report.state === 'completed' &&
       report.exitCode === 0 &&
+      report.output &&
       !report.output.truncated
     ) {
       try {

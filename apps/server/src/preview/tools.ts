@@ -22,6 +22,7 @@ import type { PreviewService } from './service.ts';
 import { BrowserControlInterrupted, type SessionControl } from './session-control.ts';
 
 type Execution = {
+  workspaceRef?: import('@corral/contracts').WorkspaceRef;
   runId: string;
   executionId: string;
   attemptNo: number;
@@ -72,7 +73,12 @@ export class PreviewToolsBroker {
   >();
   private readonly owners = new Map<
     string,
-    { runId: string; executionId: string; sessionId: string }
+    {
+      runId: string;
+      executionId: string;
+      sessionId: string;
+      workspaceRef?: Execution['workspaceRef'];
+    }
   >();
   readonly verifyBrowserPreflight: ReturnType<typeof createPreviewBrowserVerifier>;
   private readonly unsubscribe: () => void;
@@ -208,6 +214,11 @@ export class PreviewToolsBroker {
     const sessionId = this.options.sessionOfRun(input.runId);
     if (!sessionId || cancellation.aborted)
       throw new ToolRefusal('TARGET_TERMINAL', 'preview requires a live session execution');
+    if (input.workspaceRef?.kind === 'run_arm_paddock' && input.name === 'preview_app')
+      throw new ToolRefusal(
+        'CAPABILITY_DENIED',
+        'branch worktrees have no confined service launcher',
+      );
     if (input.name === 'preview_file' || input.name === 'preview_app') {
       const lease = await this.previews.start(
         sessionId,
@@ -218,13 +229,14 @@ export class PreviewToolsBroker {
               port: Number(input.args.port),
               ...(input.args.entryPath ? { entryPath: String(input.args.entryPath) } : {}),
             },
-        { runId: input.runId, authorizeTarget },
+        { runId: input.runId, authorizeTarget, workspaceRef: input.workspaceRef },
       );
       if (cancellation.aborted || lease.runId !== input.runId) {
         await this.previews.stop(sessionId, lease.leaseId);
         throw new ToolRefusal('TARGET_TERMINAL', 'preview target is outside this run');
       }
       this.owners.set(lease.leaseId, {
+        workspaceRef: input.workspaceRef,
         runId: input.runId,
         executionId: input.executionId,
         sessionId,
@@ -237,6 +249,11 @@ export class PreviewToolsBroker {
       };
     }
     const leaseId = String(input.args.leaseId);
+    if (
+      canonicalJson(this.owners.get(leaseId)?.workspaceRef ?? null) !==
+      canonicalJson(input.workspaceRef ?? null)
+    )
+      throw new ToolRefusal('CAPABILITY_DENIED', 'preview belongs to another branch');
     const tool = String(input.args.tool);
     const args = input.args.args;
     const lease = this.previews.list(sessionId).find((item) => item.leaseId === leaseId);

@@ -27,6 +27,7 @@ import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
 import { useChatDensityRow } from '../ChatView.tsx';
 import { forgetDeletedTree } from '../fileTreeState.ts';
+import { type LivePreviews, shownCandidates, useCandidateOwner } from '../livePreviews.tsx';
 import { OpenInEditorControl } from '../OpenInEditorControl.tsx';
 import { deviceStorage, forgetPanelMemory } from '../panel/memory.ts';
 import type { CopyIdentity } from '../panel/tabs.ts';
@@ -72,8 +73,10 @@ export function SessionActions({
   onEditTeam,
   canOpenSubSession = false,
   activeCopy = null,
+  previews = null,
 }: {
   session: WorkSession;
+  previews?: Pick<LivePreviews, 'leases' | 'candidates' | 'openCandidate'> | null;
   canOpenSubSession?: boolean;
   activeCopy?: CopyIdentity | null;
   corrals: CorralSummary[];
@@ -226,6 +229,29 @@ export function SessionActions({
   const tpanel = useTranslations('SessionPanel');
   const tplan = useTranslations('PlanPanel');
   const tterm = useTranslations('Terminals');
+  const tpreview = useTranslations('Preview');
+  const candidateOwner = useCandidateOwner();
+  const openCandidate = previews?.openCandidate;
+  const candidateCommands =
+    openCandidate && previews
+      ? shownCandidates(previews).map(
+          (candidate): AppCommand => ({
+            id: `preview:candidate:${candidate.id}`,
+            title: tpreview('openLocalhost', { port: String(candidate.port) }),
+            detail: candidateOwner(candidate),
+            group: panelGroup,
+            keywords: [
+              '로컬 앱',
+              'local app',
+              'localhost',
+              '미리보기',
+              'preview',
+              String(candidate.port),
+            ],
+            run: () => openCandidate(candidate),
+          }),
+        )
+      : [];
   useRegisterCommands('session', [
     ...(panelToggle
       ? [
@@ -267,6 +293,7 @@ export function SessionActions({
         run: () => onPanel(entry.view),
       }),
     ),
+    ...candidateCommands,
     {
       id: 'git:commit',
       title: tcmd('gitCommit'),

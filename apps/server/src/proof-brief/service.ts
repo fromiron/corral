@@ -14,6 +14,8 @@ import { externalTurnViews, publicProof, type RunStore, ToolRefusal } from '@cor
 import type { Db } from '@corral/storage-sqlite';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
+import { lastPrReviewObservation, remoteReviewDrift } from '../pull-requests/review-sessions.ts';
+import { requireReviewConfig } from '../repo-config/review-tree.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import { browserCapture } from './browser.ts';
 import { metricRecords, reportMetrics } from './metrics.ts';
@@ -53,7 +55,37 @@ export class ProofBriefService {
     const headTree = await files.currentTree(sessionId, 'linux-bwrap');
     if (!copy || !headTree)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
-    return { baseTree: copy.baseTree, headTree, directory: copy.worktree, copy: worktree };
+    let reviewComparison: ProofBriefView['reviewComparison'];
+    let reviewDrift: ProofComparisonTrees['reviewDrift'];
+    if (copy.reviewPrOrigin && copy.comparisonBaseCommit && copy.pinnedHeadTree) {
+      const origin = copy.reviewPrOrigin;
+      const latest = lastPrReviewObservation(this.deps.db, sessionId);
+      const remote = latest?.pr.headSha
+        ? {
+            headSha: latest.pr.headSha,
+            baseRefName: latest.pr.baseRefName,
+            baseSha: latest.baseSha,
+            observedAt: latest.observedAt,
+          }
+        : null;
+      reviewComparison = {
+        origin,
+        copyGeneration: copy.copyGeneration,
+        workingTree: headTree,
+        remote,
+      };
+      reviewDrift =
+        headTree !== copy.pinnedHeadTree ? 'files_changed' : remoteReviewDrift(origin, latest);
+    }
+    return {
+      baseTree: copy.baseTree,
+      headTree: copy.pinnedHeadTree ?? headTree,
+      reviewComparison,
+      reviewDrift,
+      comparisonBaseCommit: copy.comparisonBaseCommit,
+      directory: copy.worktree,
+      copy: worktree,
+    };
   }
   private review(sessionId: string) {
     const { db, store } = this.deps;
@@ -171,13 +203,26 @@ export class ProofBriefService {
       extras.find((b) => b.provenance.kind === 'observed')?.provenance ??
       extras[0]?.provenance ??
       checks.provenance;
+    const { reviewComparison } = trees;
+    const provenance: ProofProvenance =
+      trees.reviewDrift && reviewComparison
+        ? {
+            kind: 'stale',
+            sourceKind: 'pr_review',
+            sourceId: sessionId,
+            recordedAt: reviewComparison.origin.observedAt,
+            recordedTree: headTree,
+            currentTree: reviewComparison.workingTree,
+          }
+        : overall;
     const view = ProofBriefView.parse({
+      ...(reviewComparison ? { reviewComparison } : {}),
       ...(run ? { externalTurns: externalTurnViews(run.projection.usage) } : {}),
       sessionId,
       baseTree,
       headTree,
       latestVerdict: criteria.latestVerdict,
-      overallProvenance: overall,
+      overallProvenance: provenance,
       criteriaMatrix: criteria,
       checksCompare: checks,
       visualCompare: visual,
@@ -200,6 +245,7 @@ export class ProofBriefService {
     signal?: AbortSignal,
   ): Promise<VisualCompareBlock> {
     const { files, db, directory, clock, timers } = this.deps;
+    const authorized = requireReviewConfig(db, sessionId);
     const config = files.projectTools.latest(projectId);
     const scenario = config?.visualScenarios?.find((s) => s.scenarioId === scenarioId);
     const service = config?.previewServices?.find((s) => s.id === scenario?.serviceCommandId);
@@ -211,13 +257,32 @@ export class ProofBriefService {
       await files.resolvePreviewRoot(sessionId);
       const trees = await this.trees(sessionId);
       let executable = '';
-      const current = async () => {
+      const authorizeLaunch = () => {
         if (
           !files.sessionTrusted(sessionId) ||
           files.projectTools.latest(projectId)?.revision !== config?.revision
         )
-          return false;
+          throw new CaptureFailure('source_drift');
+        if (!authorized) return;
+        let latest: ReturnType<typeof requireReviewConfig>;
+        try {
+          latest = requireReviewConfig(db, sessionId);
+        } catch (error) {
+          if (error instanceof WorkspaceError) throw new CaptureFailure('source_drift');
+          throw error;
+        }
+        if (
+          latest?.copyGeneration !== authorized.copyGeneration ||
+          latest.pinnedHeadTree !== authorized.pinnedHeadTree ||
+          latest.configDigest !== authorized.configDigest ||
+          trees.copy?.copyGeneration !== authorized.copyGeneration ||
+          trees.headTree !== authorized.pinnedHeadTree
+        )
+          throw new CaptureFailure('source_drift');
+      };
+      const current = async () => {
         const next = await this.trees(sessionId).catch(() => null);
+        authorizeLaunch();
         return (
           next?.copy?.copyGeneration === trees.copy?.copyGeneration &&
           next?.baseTree === trees.baseTree &&
@@ -241,7 +306,8 @@ export class ProofBriefService {
             throw new CaptureFailure('cleanup_unconfirmed');
           return result.ok;
         },
-        capture: (input) => browserCapture(service, executable, timers, signal)(input),
+        capture: (input) =>
+          browserCapture(service, executable, timers, authorizeLaunch, signal)(input),
       });
       if (
         signal?.aborted &&

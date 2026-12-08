@@ -3,9 +3,11 @@ import type {
   Receipt,
   RunCommand,
   RunEvent,
+  SecretResponseSubmission,
   StreamFrame,
 } from '@corral/contracts';
 import {
+  type ApprovalView,
   applyEvent,
   Coordinator,
   emptyProjection,
@@ -1067,6 +1069,145 @@ describe('receipt refresh boundaries', () => {
     expect(getReceipt).toHaveBeenCalledTimes(1);
     expect(store.getState().receipts[commandId]?.status).toBe('applied');
     store.getState().dispose();
+  });
+});
+
+describe('secret decision recovery', () => {
+  const runId = 'run_secret';
+  const requestId = 'secret_first';
+  const input = (value: string) => ({ decision: 'provide' as const, values: { API_TOKEN: value } });
+
+  function setup() {
+    const receipt = (submission: SecretResponseSubmission): Receipt => ({
+      commandId: submission.commandId,
+      runId,
+      status: 'accepted',
+      acceptedSeq: 1,
+      target: `approval:${submission.requestId}`,
+      requestedBoundary: 'immediate',
+      relatedEventIds: [],
+      secretResponse: {
+        requestId: submission.requestId,
+        envSlots: ['API_TOKEN'],
+        outcome: submission.decision === 'provide' ? 'provided' : 'declined',
+        injected: false,
+      },
+    });
+    const send = vi.fn(async (_runId: string, submission: SecretResponseSubmission) =>
+      receipt(submission),
+    );
+    const getReceipt = vi.fn(async (_runId: string, _id: string): Promise<Receipt | null> => null);
+    let count = 0;
+    const store = createRunSession(
+      { sendSecretResponse: send, getReceipt } as never,
+      () => `cmd_secret_${++count}`,
+    );
+    const show = (id: string, attemptNo: number) => {
+      const approval: ApprovalView = {
+        approvalId: id,
+        kind: 'user_action',
+        subjectVersionIds: ['secret_subj'],
+        criteriaVersionId: null,
+        status: 'pending',
+        secretRequest: {
+          requestId: id,
+          hostId: 'host',
+          runId,
+          executionId: 'exec_secret',
+          attemptNo,
+          effectId: 'effect_secret',
+          operationId: 'op_secret',
+          workspaceRef: { kind: 'session_paddock', sessionId: 'session_secret' },
+          copyGeneration: 1,
+          planFingerprint: 'a'.repeat(64),
+          commandPreview: 'tool check',
+          shell: 'sh',
+          cwd: '.',
+          envSlots: ['API_TOKEN'],
+          reason: 'Tool needs a token for the check',
+          revision: 1,
+        },
+      };
+      store.setState({
+        runId,
+        projection: { ...emptyProjection(runId), approvals: { [id]: approval } },
+      });
+    };
+    show(requestId, 1);
+    return { store, show, send, getReceipt, receipt };
+  }
+
+  it.each([
+    new Error('response lost'),
+    Object.assign(new Error('outcome unknown'), { status: 409, code: 'REQUEST_OUTCOME_UNKNOWN' }),
+  ])('reuses the ID after %s and only sends the newly entered value', async (error) => {
+    const { store, send, getReceipt } = setup();
+    const previousValue = 'previous-test-value';
+    send.mockRejectedValueOnce(error);
+    await expect(store.getState().respondToSecret(requestId, input(previousValue))).rejects.toBe(
+      error,
+    );
+    expect(store.getState().unconfirmedCommands).toEqual({});
+    expect(JSON.stringify(store.getState())).not.toContain(previousValue);
+
+    const retry = input('new-test-value');
+    const result = await store.getState().respondToSecret(requestId, retry);
+    expect(result.commandId).toBe('cmd_secret_1');
+    expect(getReceipt.mock.calls).toEqual([[runId, 'cmd_secret_1']]);
+    expect(send.mock.calls[1]).toEqual([
+      runId,
+      { commandId: 'cmd_secret_1', requestId, expectedRevision: 1, ...retry },
+    ]);
+    expect(JSON.stringify(store.getState())).not.toContain(retry.values.API_TOKEN);
+  });
+
+  it('returns a committed receipt without posting the replacement input', async () => {
+    const { store, send, getReceipt, receipt } = setup();
+    send.mockImplementationOnce(async (_runId, submission) => {
+      getReceipt.mockResolvedValueOnce(receipt(submission));
+      throw new Error('response lost after commit');
+    });
+    await expect(
+      store.getState().respondToSecret(requestId, input('first-test-value')),
+    ).rejects.toThrow('response lost after commit');
+    expect(
+      await store.getState().respondToSecret(requestId, input('other-test-value')),
+    ).toMatchObject({
+      commandId: 'cmd_secret_1',
+      secretResponse: { requestId, outcome: 'provided' },
+    });
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('issues a fresh ID for another request and after a definitive refusal', async () => {
+    const { store, show, send, getReceipt, receipt } = setup();
+    send.mockRejectedValueOnce(new Error('response lost'));
+    await expect(
+      store.getState().respondToSecret(requestId, { decision: 'decline' }),
+    ).rejects.toThrow('response lost');
+    const next = 'secret_next';
+    show(next, 2);
+    send.mockImplementationOnce(async (_runId, submission) => {
+      const refused = receipt(submission);
+      delete refused.secretResponse;
+      return {
+        ...refused,
+        status: 'rejected',
+        acceptedSeq: null,
+        error: { code: 'SCHEMA_INVALID', message: 'Values must match the requested slots' },
+      };
+    });
+    expect(await store.getState().respondToSecret(next, input('test-value'))).toMatchObject({
+      commandId: 'cmd_secret_2',
+      status: 'rejected',
+    });
+    expect(
+      await store.getState().respondToSecret(next, input('corrected-test-value')),
+    ).toMatchObject({
+      commandId: 'cmd_secret_3',
+      status: 'accepted',
+    });
+    expect(getReceipt).not.toHaveBeenCalled();
   });
 });
 

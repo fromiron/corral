@@ -84,6 +84,7 @@ import {
 import { type SetupWord, setupWord } from '../../workbench/PaddockSetupStatus.tsx';
 import { ProjectMaterials } from '../../workbench/ProjectMaterials.tsx';
 import { isSendKey, usePreferences } from '../../workbench/preferences.ts';
+import { ReviewSetup } from '../../workbench/ReviewSetup.tsx';
 import { RunList } from '../../workbench/RunList.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
@@ -108,6 +109,7 @@ import { useSettledPresence } from '../../workbench/useSettledPresence.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
 import { CliImportDialog } from './CliImportDialog.tsx';
+import { ProjectPullRequests } from './ProjectPullRequests.tsx';
 
 // A project's workspace (docs/specs/workbench.md#전역-셸과-화면-틀): the kit page frame with the
 // project's name, folder state, pending count and actions, then Sessions · Runs · Environment ·
@@ -117,7 +119,7 @@ export function WorkspacePage() {
   const t = useTranslations('Workspace');
   const tp = useTranslations('Projects');
   const tm = useTranslations('Meetings');
-  const { project, corrals, runs, sessions } = workspaceRoute.useLoaderData();
+  const { project, corrals, runs, sessions, originRepository } = workspaceRoute.useLoaderData();
   const projectId = project.projectId;
   const archived = project.archivedAt !== null;
   useEffect(() => setCurrentProject(projectId), [projectId]);
@@ -261,6 +263,11 @@ export function WorkspacePage() {
                 <EnvironmentPanel projectId={projectId} folder={folder} sessions={sessions} />
               }
               materials={<ProjectMaterials key={projectId} projectId={projectId} />}
+              pullRequests={
+                originRepository ? (
+                  <ProjectPullRequests key={projectId} projectId={projectId} />
+                ) : null
+              }
             />
             {meeting ? (
               <NewMeetingDialog projectId={projectId} onClose={() => setMeeting(false)} />
@@ -437,8 +444,12 @@ function FolderBadge({ folder }: { folder: Folder }) {
   );
 }
 
-type ProjectTab = 'sessions' | 'runs' | 'environment' | 'materials';
-const TABS: ProjectTab[] = ['sessions', 'runs', 'environment', 'materials'];
+type ProjectTab = 'sessions' | 'runs' | 'environment' | 'materials' | 'pullRequests';
+const TABS: ProjectTab[] = ['sessions', 'runs', 'environment', 'materials', 'pullRequests'];
+const LINKED_TABS: Partial<Record<string, ProjectTab>> = {
+  runs: 'runs',
+  'pull-requests': 'pullRequests',
+};
 
 /** The project's lists, one at a time; the choice is remembered per project. */
 function ProjectTabs({
@@ -455,11 +466,13 @@ function ProjectTabs({
   const [saved, setTab] = useRemembered<ProjectTab | null>(`corral:project-tab:${projectId}`, null);
   // A saved tab or an explicit runs link is an intentional choice. First visits start with
   // conversations; designing a Corral is never a prerequisite for sending a request.
+  const shown = TABS.filter((value) => panels[value] !== null);
+  const linked = LINKED_TABS[hash];
   const tab: ProjectTab =
-    hash === 'runs' ? 'runs' : saved && TABS.includes(saved) ? saved : 'sessions';
+    linked && shown.includes(linked) ? linked : saved && shown.includes(saved) ? saved : 'sessions';
   const chooseTab = (value: ProjectTab) => {
     setTab(value);
-    if (hash === 'runs') void navigate({ hash: '', search: (search) => search, replace: true });
+    if (linked) void navigate({ hash: '', search: (search) => search, replace: true });
   };
   const label = (value: ProjectTab) => {
     const name = t(`tab.${value}`);
@@ -473,7 +486,7 @@ function ProjectTabs({
       className="@container flex min-w-0 flex-col gap-4"
     >
       <TabsList aria-label={t('tabsLabel')} className={cn(tabStripList, 'self-start')}>
-        {TABS.map((value) => (
+        {shown.map((value) => (
           <TabItem key={value} value={value} label={label(value)} className={tabStripItem} />
         ))}
       </TabsList>
@@ -904,14 +917,15 @@ type Copy =
 function useWorkingCopies(sessions: WorkSession[]) {
   const { workspaces } = useServices();
   const [copies, setCopies] = useState<Map<string, Copy> | null>(null);
+  const [version, setVersion] = useState(0);
   const ids = sessions
     .filter((session) => !session.archivedAt)
     .map((session) => session.sessionId)
     .join('\n');
   useEffect(() => {
+    void version;
     if (!workspaces) return setCopies(new Map());
     let live = true;
-    setCopies(null);
     const read = async (sessionId: string): Promise<Copy> => {
       const worktree = await workspaces.worktree(sessionId).catch(() => undefined);
       if (worktree === undefined) return { state: 'unknown' };
@@ -943,8 +957,8 @@ function useWorkingCopies(sessions: WorkSession[]) {
     return () => {
       live = false;
     };
-  }, [workspaces, ids]);
-  return copies;
+  }, [workspaces, ids, version]);
+  return { copies, reread: () => setVersion((value) => value + 1) };
 }
 
 const SETUP_COLOR = { setupRunning: 'blue', setupFailed: 'red', setupUncertain: 'amber' } as const;
@@ -962,8 +976,9 @@ function EnvironmentPanel({
   const t = useTranslations('Workspace.environment');
   const tf = useTranslations('Workspace.folder');
   const tFiles = useTranslations('Files');
+  const tGit = useTranslations('Git');
   const navigation = useSettingsNavigation();
-  const copies = useWorkingCopies(sessions);
+  const { copies, reread } = useWorkingCopies(sessions);
   const noInfo = t('noInfo');
   const binding = folder.state === 'ready' ? folder.binding : null;
   const rows = sessions.flatMap((session) => {
@@ -1043,6 +1058,16 @@ function EnvironmentPanel({
                         {t('copyMissing')}
                       </Badge>
                     ) : null}
+                    {session.reviewPrOrigin && copy.state === 'copy' && !copy.worktree.setup ? (
+                      <ReviewSetup
+                        sessionId={session.sessionId}
+                        projectId={projectId}
+                        setup={null}
+                        setupCommand={binding?.setupCommand}
+                        className="ml-2 inline-flex"
+                        onChanged={reread}
+                      />
+                    ) : null}
                     {copy.state === 'copy' && setupWord(copy.worktree.setup) ? (
                       <Badge
                         variant="dot"
@@ -1057,7 +1082,11 @@ function EnvironmentPanel({
                   {/* No API reports a copy's location; it is not guessed. */}
                   <TableCell>{noInfo}</TableCell>
                   <TableCell>
-                    {copy.state === 'copy' && copy.git?.branch ? copy.git.branch : noInfo}
+                    {copy.state === 'copy' && copy.git?.branch
+                      ? copy.git.branch
+                      : copy.state === 'copy' && copy.git && session.reviewPrOrigin
+                        ? tGit('detached')
+                        : noInfo}
                   </TableCell>
                   <TableCell>
                     {copy.state === 'copy' && copy.git

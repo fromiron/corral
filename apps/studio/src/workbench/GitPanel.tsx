@@ -11,15 +11,27 @@ import {
   type GitStatusEntry,
   type GitWriteCommand,
   type GitWriteResult,
+  type RewrittenPush,
   type WorkspaceTarget,
 } from '@corral/contracts';
 import { keepInput, keptInput } from '@corral/react';
-import { Button, fontWeights, Input, Select, Switch, Textarea } from '@corral/react/components';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  fontWeights,
+  Input,
+  Select,
+  Switch,
+  Textarea,
+} from '@corral/react/components';
 import { Minus, Plus } from '@corral/react/icons';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { FileDiff } from '../pages/changes/ReviewPage.tsx';
 import { useServices } from '../services.tsx';
+import { shortHash } from './automation.ts';
 import { documentStore } from './documents/store.ts';
 import { GitConflicts } from './GitConflicts.tsx';
 import { GitHunks } from './GitHunks.tsx';
@@ -72,7 +84,17 @@ const FAILURE_KEYS = {
   dirty_tree: 'dirtyTree',
   non_fast_forward: 'nonFastForward',
   remote_unavailable: 'remoteUnavailable',
+  remote_ahead_unincorporated: 'remoteAheadUnincorporated',
 } as const;
+
+const typingElsewhere = () => {
+  const active = document.activeElement;
+  return (
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement ||
+    (active instanceof HTMLElement && active.isContentEditable)
+  );
+};
 
 /**
  * User Git observations are separate from Corral's internal snapshot comparisons. In a trusted
@@ -82,12 +104,14 @@ export function GitPanel({
   sessionId,
   projectId,
   mergeBranch,
+  revealBranch = 0,
   onRefresh,
   paddockFailureSaid = false,
 }: {
   sessionId: string;
   projectId: string;
   mergeBranch?: string;
+  revealBranch?: number;
   onRefresh?: () => void;
   paddockFailureSaid?: boolean;
 }) {
@@ -436,6 +460,7 @@ export function GitPanel({
     Boolean(workspaces?.gitChange);
   const staged = status?.entries.filter((entry) => belongs(entry, 'staged')) ?? [];
   const [branchName, setBranchName] = useState('');
+  const [rewriting, setRewriting] = useState<Rewriting | null>(null);
   // The pane re-reads Git after each change; the section stays as the person left it.
   const [branchOpen, setBranchOpen] = useState(Boolean(mergeBranch));
   const [mergeSeen, setMergeSeen] = useState(mergeBranch);
@@ -443,9 +468,44 @@ export function GitPanel({
     setMergeSeen(mergeBranch);
     if (mergeBranch) setBranchOpen(true);
   }
+  const [revealSeen, setRevealSeen] = useState(0);
+  const [summaryFocus, setSummaryFocus] = useState<{ token: number; bodyOnly: boolean }>({
+    token: 0,
+    bodyOnly: false,
+  });
+  if (revealBranch !== revealSeen) {
+    setRevealSeen(revealBranch);
+    if (revealBranch) {
+      setBranchOpen(true);
+      setSummaryFocus((previous) => ({ token: previous.token + 1, bodyOnly: false }));
+    }
+  }
   const remote =
     status?.head.upstream?.name.split('/')[0] ??
     (status?.remotes?.includes('origin') ? 'origin' : status?.remotes?.[0]);
+  const eligibleKey = status ? `${sessionId}:${source}` : null;
+  const eligible = Boolean(status?.rewrittenPush?.eligible && remote === 'origin');
+  const [eligibleSeen, setEligibleSeen] = useState<{ key: string; eligible: boolean } | null>(null);
+  if (eligibleKey && (eligibleSeen?.key !== eligibleKey || eligibleSeen.eligible !== eligible)) {
+    setEligibleSeen({ key: eligibleKey, eligible });
+    if (eligible && eligibleSeen?.key === eligibleKey) {
+      setBranchOpen(true);
+      setSummaryFocus((previous) => ({ token: previous.token + 1, bodyOnly: true }));
+    }
+  }
+  const summaryFocused = useRef(0);
+  const focusSummary = useCallback(
+    (node: HTMLElement | null) => {
+      if (!node || !summaryFocus.token || summaryFocused.current === summaryFocus.token) return;
+      summaryFocused.current = summaryFocus.token;
+      if (summaryFocus.bodyOnly) {
+        if (!document.activeElement || document.activeElement === document.body) node.focus();
+      } else if (!typingElsewhere()) {
+        node.focus();
+      }
+    },
+    [summaryFocus],
+  );
   const upstreamBranch = status?.head.upstream?.name.split('/').slice(1).join('/');
   const others = status?.branches?.filter((branch) => branch !== status.head.branch) ?? [];
   /** Unsaved documents of this copy stay unsaved; switching would read the other branch. */
@@ -534,7 +594,13 @@ export function GitPanel({
       | { kind: 'switch'; branch: string }
       | { kind: 'fetch'; remote: string }
       | { kind: 'pull'; remote: string; branch: string }
-      | { kind: 'push'; remote: string; branch: string; runHooks: boolean },
+      | {
+          kind: 'push';
+          remote: string;
+          branch: string;
+          runHooks: boolean;
+          lease?: Pick<RewrittenPush, 'expectedRemoteOid' | 'submittedHead'>;
+        },
   ) => {
     if (body.kind === 'switch' && unsaved()) {
       setFailure({ key: 'unsavedDocuments' });
@@ -639,6 +705,7 @@ export function GitPanel({
               onToggle={(event) => setBranchOpen(event.currentTarget.open)}
             >
               <summary
+                ref={focusSummary}
                 className="cursor-pointer select-none py-1"
                 style={{ fontVariationSettings: fontWeights.semibold }}
               >
@@ -716,6 +783,24 @@ export function GitPanel({
                     >
                       {t('push')}
                     </Button>
+                    {status.rewrittenPush?.eligible && remote === 'origin' && status.head.branch ? (
+                      <Button
+                        variant="tertiary"
+                        tone="warning"
+                        disabled={Boolean(busy || unconfirmed)}
+                        onClick={() =>
+                          status.rewrittenPush &&
+                          status.head.branch &&
+                          setRewriting({
+                            ...status.rewrittenPush,
+                            remote,
+                            branch: status.head.branch,
+                          })
+                        }
+                      >
+                        {t('pushRewritten')}
+                      </Button>
+                    ) : null}
                   </div>
                 ) : null}
                 {!sequence?.sequence ? sequenceControls : null}
@@ -1001,6 +1086,71 @@ export function GitPanel({
           ) : null}
         </>
       ) : null}
+      <RewrittenPushDialog
+        value={rewriting}
+        onKeep={() => setRewriting(null)}
+        onConfirm={(value) => {
+          setRewriting(null);
+          void change({
+            kind: 'push',
+            remote: value.remote,
+            branch: value.branch,
+            runHooks,
+            lease: {
+              expectedRemoteOid: value.expectedRemoteOid,
+              submittedHead: value.submittedHead,
+            },
+          });
+        }}
+      />
     </section>
+  );
+}
+
+type Rewriting = RewrittenPush & { remote: string; branch: string };
+
+function RewrittenPushDialog({
+  value,
+  onKeep,
+  onConfirm,
+}: {
+  value: Rewriting | null;
+  onKeep(): void;
+  onConfirm(value: Rewriting): void;
+}) {
+  const t = useTranslations('Git');
+  const keep = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog open={value !== null} onOpenChange={(open) => !open && onKeep()}>
+      <DialogContent
+        initialFocus={keep}
+        showCloseButton={false}
+        className="flex flex-col gap-4 p-6"
+      >
+        <DialogTitle>{t('rewritten.title')}</DialogTitle>
+        {value ? (
+          <div className="flex flex-col gap-2">
+            <code
+              className="block rounded-lg bg-muted px-3 py-2 font-mono text-caption break-all"
+              title={`${value.expectedRemoteOid} → ${value.submittedHead}`}
+            >
+              {`${value.remote}/${value.branch} `}
+              <span className="inline-block whitespace-nowrap">
+                {`${shortHash(value.expectedRemoteOid)} → ${shortHash(value.submittedHead)}`}
+              </span>
+            </code>
+            <p className="text-body">{t('rewritten.count', { count: value.remoteCommitCount })}</p>
+          </div>
+        ) : null}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button ref={keep} variant="secondary" onClick={onKeep}>
+            {t('rewritten.keep')}
+          </Button>
+          <Button tone="warning" onClick={() => value && onConfirm(value)}>
+            {t('rewritten.confirm')}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

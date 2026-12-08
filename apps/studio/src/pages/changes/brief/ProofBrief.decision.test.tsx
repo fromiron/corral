@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReviewDecisionView } from '@corral/client';
+import { ApiError, type ReviewDecisionView } from '@corral/client';
 import type { ProofBriefView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { Button } from '@corral/react/components';
@@ -21,13 +21,18 @@ import {
 } from './brief.fixture.tsx';
 import { ProofBriefPanel } from './ProofBrief.tsx';
 
-const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
+const fixture = vi.hoisted(() => ({
+  services: {} as Record<string, unknown>,
+  binding: null as { id: string } | null,
+}));
 vi.mock('@tanstack/react-router', async () => (await import('./brief.fixture.tsx')).routerMock());
 vi.mock('../../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../../workbench/navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/projects/project/tools' }) }),
 }));
-vi.mock('../../FilesViews.tsx', () => ({ useBinding: () => ({ binding: null, failed: null }) }));
+vi.mock('../../FilesViews.tsx', () => ({
+  useBinding: () => ({ binding: fixture.binding, failed: null }),
+}));
 
 const session = { sessionId: 'session', projectId: 'project' } as WorkSession;
 
@@ -68,6 +73,7 @@ function services(brief: ProofBriefView) {
 
 beforeEach(() => {
   fixture.services = {};
+  fixture.binding = null;
 });
 
 const settle = async () => {
@@ -165,6 +171,109 @@ it('records the decision for the compared trees and moves focus to its state', a
   expect(document.activeElement).toBe(state);
 });
 
+it('binds review decisions to the displayed copy generation and pinned PR comparison', async () => {
+  const origin = {
+    repository: 'acme/widget',
+    number: 128,
+    headRefName: 'feat/pr-128',
+    headSha: 'c'.repeat(40),
+    baseRefName: 'main',
+    baseSha: 'd'.repeat(40),
+    mergeBase: 'e'.repeat(40),
+    observedAt: '2026-12-08T08:00:00.000Z',
+  };
+  const workspaces = services(
+    briefView({
+      reviewComparison: {
+        origin,
+        copyGeneration: 4,
+        workingTree: HEAD,
+        remote: null,
+      },
+    }),
+  );
+  const { container } = await render(
+    <ProofBriefPanel session={{ ...session, reviewPrOrigin: origin }} />,
+  );
+  await settle();
+  await click(button(bar(container), 'Approve these changes'));
+  await settle();
+  expect(workspaces.decide).toHaveBeenCalledWith('session', {
+    from: BASE,
+    to: HEAD,
+    decision: 'approved',
+    note: '',
+    expectedCopyGeneration: 4,
+    expectedComparison: {
+      headSha: origin.headSha,
+      baseRefName: origin.baseRefName,
+      baseSha: origin.baseSha,
+      mergeBase: origin.mergeBase,
+    },
+  });
+});
+
+it('rereads the Proof Brief when a stale decision returns 409 REVISION_CONFLICT', async () => {
+  const workspaces = services(briefView());
+  workspaces.decide.mockRejectedValueOnce(
+    new ApiError(409, 'REVISION_CONFLICT', 'The displayed Proof Brief comparison changed.'),
+  );
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  await settle();
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(1);
+  await click(button(bar(container), 'Approve these changes'));
+  await settle();
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
+});
+
+it('reloads decisions and re-shows Approve when copyGeneration advances with identical trees', async () => {
+  const origin = {
+    repository: 'acme/widget',
+    number: 128,
+    headRefName: 'feat/pr-128',
+    headSha: 'c'.repeat(40),
+    baseRefName: 'main',
+    baseSha: 'd'.repeat(40),
+    mergeBase: 'e'.repeat(40),
+    observedAt: '2026-12-08T08:00:00.000Z',
+  };
+  let generation = 1;
+  let staleDecision = false;
+  const workspaces = services(
+    briefView({
+      reviewComparison: { origin, copyGeneration: 1, workingTree: HEAD, remote: null },
+    }),
+  );
+  workspaces.proofBrief.mockImplementation(async () =>
+    briefView({
+      reviewComparison: { origin, copyGeneration: generation, workingTree: HEAD, remote: null },
+    }),
+  );
+  workspaces.decisions.mockImplementation(async () => [
+    {
+      decisionId: 'decision_1',
+      from: BASE,
+      to: HEAD,
+      decision: 'approved',
+      note: '',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      stale: staleDecision,
+    },
+  ]);
+  const view = await render(
+    <ProofBriefPanel session={{ ...session, reviewPrOrigin: origin }} copyChanged="gen-1" />,
+  );
+  await settle();
+  expect(button(bar(view.container), 'Approve these changes')).toBeUndefined();
+  generation = 2;
+  staleDecision = true;
+  await view.rerender(
+    <ProofBriefPanel session={{ ...session, reviewPrOrigin: origin }} copyChanged="gen-2" />,
+  );
+  await settle();
+  expect(button(bar(view.container), 'Approve these changes')).toBeDefined();
+});
+
 it('keeps capture and project tools on the panel frame only', async () => {
   const brief = briefView({ visualCompare: visualBlock({ provenance: unavailable('not_run') }) });
   services(brief);
@@ -203,4 +312,90 @@ it('leads to project tools from the panel frame only when no scenario is set up'
   const visual = page.container.querySelector('[data-testid="brief-visual"]');
   expect(visual?.querySelector('[data-reason="scenario_not_configured"]')).not.toBeNull();
   expect(tools(visual)).toBeUndefined();
+});
+
+it.each([
+  ['an ordinary session', true, session],
+  ['a PR review session', false, { ...session, reviewPrOrigin: { number: 128 } } as WorkSession],
+] as const)(
+  'after approval in %s, offers applying to the original folder: %s',
+  async (_, applies, own) => {
+    fixture.binding = { id: 'binding' };
+    services(briefView());
+    const { container } = await render(<ProofBriefPanel session={own} />);
+    await settle();
+    await click(button(bar(container), 'Approve these changes'));
+    await settle();
+    expect(textOf(container).includes(messages.Review.integrateHeading)).toBe(applies);
+  },
+);
+
+it('says a review session’s decision stays in Corral, in words and not behind an info button', async () => {
+  services(briefView());
+  const review = { ...session, reviewPrOrigin: { number: 128 } } as WorkSession;
+  const { container } = await render(<ProofBriefPanel session={review} />);
+  await settle();
+  const decision = bar(container);
+  const line = [...(decision?.querySelectorAll('p') ?? [])].find(
+    (node) => textOf(node) === messages.Review.decisionCorralOnly,
+  );
+  expect(line).toBeTruthy();
+  expect(line?.className).not.toContain('hidden');
+  expect(textOf(decision)).not.toContain(messages.Review.decisionScope);
+  expect(decision?.querySelector(`[aria-label="${messages.Review.decisionScope}"]`)).toBeNull();
+});
+
+const pinned = {
+  repository: 'acme/widgets',
+  number: 128,
+  headRefName: 'feature',
+  headSha: 'a'.repeat(40),
+  baseRefName: 'main',
+  baseSha: 'b'.repeat(40),
+  mergeBase: 'b'.repeat(40),
+  observedAt: '2026-12-01T10:00:00.000Z',
+};
+const remoteMoved = 'The PR changed on GitHub. Fetch the latest PR commits before deciding.';
+
+it('says the PR moved on GitHub, once in the bar, when the worktree still holds the pinned head', async () => {
+  services(
+    briefView({
+      overallProvenance: stale(HEAD, HEAD),
+      reviewComparison: {
+        origin: pinned,
+        workingTree: HEAD,
+        remote: {
+          headSha: 'c'.repeat(40),
+          baseRefName: 'main',
+          baseSha: 'b'.repeat(40),
+          observedAt: pinned.observedAt,
+        },
+      },
+    }),
+  );
+  const review = { ...session, reviewPrOrigin: pinned } as WorkSession;
+  const { container } = await render(<ProofBriefPanel session={review} />);
+  await settle();
+  expect(textOf(bar(container)?.querySelector('[data-testid="brief-stale-warning"]'))).toBe(
+    remoteMoved,
+  );
+  expect(container.querySelector('[data-testid="brief-stale-detail"]')).toBeNull();
+  expect(textOf(container)).not.toContain(`Recorded on ${HEAD.slice(0, 7)}`);
+  expect(textOf(container.querySelector('header'))).toContain(remoteMoved);
+});
+
+it('keeps the recorded-and-current sentence when the worktree differs from the pinned head', async () => {
+  services(
+    briefView({
+      overallProvenance: stale(OLDER, HEAD),
+      reviewComparison: { origin: pinned, workingTree: OLDER, remote: null },
+    }),
+  );
+  const review = { ...session, reviewPrOrigin: pinned } as WorkSession;
+  const { container } = await render(<ProofBriefPanel session={review} />);
+  await settle();
+  expect(textOf(bar(container)?.querySelector('[data-testid="brief-stale-warning"]'))).toBe(
+    `Stale evidence. Recorded on ${OLDER.slice(0, 7)}; the target is now ${HEAD.slice(0, 7)}`,
+  );
+  expect(textOf(container)).not.toContain(remoteMoved);
 });

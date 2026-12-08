@@ -25,6 +25,7 @@ export interface AppCommand extends Command {
   /** Present but not possible now (the reason is in `hint`); still listed so it is findable. */
   disabled?: boolean;
   hint?: string;
+  detail?: string;
   /** For `session.jump`: the digit pressed. */
   jump?: (digit: number) => void;
 }
@@ -61,7 +62,7 @@ const sign = (list: AppCommand[]) =>
   list
     .map(
       (c) =>
-        `${c.id}\u0000${c.title}\u0000${c.disabled ? 1 : 0}\u0000${c.hint ?? ''}\u0000${c.shortcut ?? ''}`,
+        `${c.id}\u0000${c.title}\u0000${c.disabled ? 1 : 0}\u0000${c.hint ?? ''}\u0000${c.shortcut ?? ''}\u0000${c.detail ?? ''}`,
     )
     .join('\u0001');
 

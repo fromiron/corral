@@ -14,6 +14,7 @@ import {
   TERMINAL_EXECUTION_STATUSES,
   type ToolDescriptor,
   type ToolOutcome,
+  UserAnswerFile,
 } from '@corral/contracts';
 import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -94,7 +95,7 @@ interface Started {
 function setup(
   options: {
     agents?: string[];
-    permissionMode?: 'accept_checks';
+    permissionMode?: 'accept_checks' | 'auto';
     files?: Partial<FileTools>;
     requireApproval?: boolean;
     /** The harness a role resolves when the Run starts; the Run pins it. */
@@ -901,6 +902,13 @@ describe('allow for this run on a command', () => {
         workspaceBindingId: 'workspace_one',
         worktreeId: 'worktree_one',
         rootIdentity: world.rootIdentity,
+        ...(request.requiredSecretEnvVars
+          ? {
+              requiredSecretEnvVars: request.requiredSecretEnvVars,
+              workspaceRef: { kind: 'session_paddock' as const, sessionId: 'session_one' },
+              copyGeneration: 1,
+            }
+          : {}),
         shellId,
         command: request.command,
         executable: shellId,
@@ -930,6 +938,209 @@ describe('allow for this run on a command', () => {
     name: 'run_command',
     args: { command: 'npm test', ...args },
   });
+
+  it.each(['auto', 'grant'] as const)(
+    'requires a dedicated one-use decision under %s',
+    async (mode) => {
+      const s = commandSetup(
+        mode === 'auto'
+          ? { permissionMode: 'auto', resolve: () => ({ ...harness(), permissionPolicies: [] }) }
+          : {},
+      );
+      const runId = s.start();
+      const writer = await s.next(0);
+      if (mode === 'grant') await s.call(runId, writer, command(), 'run');
+      const before = s.runCommand.mock.calls.length;
+      const { approval, outcome } = await s.ask(
+        runId,
+        writer,
+        command({
+          requiredSecretEnvVars: ['API_TOKEN'],
+          reason: 'Run other-script with OTHER_VAR',
+        }),
+      );
+      const card = approval.secretRequest!;
+      expect(card).toMatchObject({
+        commandPreview: 'npm test',
+        shell: 'bash',
+        cwd: '.',
+        envSlots: ['API_TOKEN'],
+        reason: 'Run other-script with OTHER_VAR',
+      });
+      expect(s.resolve(runId, approval.approvalId, 'approve', 'run').error?.code).toBe(
+        'CAPABILITY_DENIED',
+      );
+      const submission = {
+        commandId: 'secret_answer',
+        requestId: card.requestId,
+        expectedRevision: card.revision,
+        decision: 'decline' as const,
+      };
+      const receipt = await s.coordinator.submitSecretResponse(runId, submission);
+      expect(receipt.secretResponse).toEqual({
+        requestId: card.requestId,
+        envSlots: ['API_TOKEN'],
+        outcome: 'declined',
+        injected: false,
+      });
+      expect(await s.coordinator.submitSecretResponse(runId, submission)).toEqual(receipt);
+      expect((await outcome).ok).toBe(false);
+      expect(s.runCommand).toHaveBeenCalledTimes(before);
+      writer.settle({ outcome: 'cancelled' });
+    },
+  );
+
+  it.each(['cancel', 'revision', 'expiry', 'plan', 'shutdown', 'attempt'] as const)(
+    'drops the request on %s and refuses late input',
+    async (change) => {
+      const s = commandSetup();
+      const runId = s.start();
+      const writer = await s.next(0);
+      const { approval, outcome } = await s.ask(
+        runId,
+        writer,
+        command({ requiredSecretEnvVars: ['API_TOKEN'] }),
+      );
+      const card = approval.secretRequest!;
+      if (change === 'shutdown') s.coordinator.closeSecretRequests();
+      if (change === 'attempt') writer.settle({ outcome: 'failed' });
+      if (change === 'cancel') s.cancel(runId, writer.input.executionId);
+      if (change === 'expiry') s.clock.advance(300001);
+      if (change === 'plan') s.world.rootIdentity = 'b'.repeat(64);
+      const submission = {
+        commandId: 'late_response',
+        requestId: card.requestId,
+        expectedRevision: card.revision + Number(change === 'revision'),
+        decision: 'provide' as const,
+        values: { API_TOKEN: 'private-fixture' },
+      };
+      expect((await s.coordinator.submitSecretResponse(runId, submission)).error?.code).toBe(
+        'REVISION_CONFLICT',
+      );
+      expect((await outcome).ok).toBe(false);
+      expect(s.runCommand).not.toHaveBeenCalled();
+      writer.settle({ outcome: 'cancelled' });
+    },
+  );
+
+  it('releases a submission when the request expires while another writer holds planning', async () => {
+    const s = commandSetup();
+    const runId = s.start();
+    const writer = await s.next(0);
+    const { approval, outcome } = await s.ask(
+      runId,
+      writer,
+      command({ requiredSecretEnvVars: ['TOKEN'] }),
+    );
+    const gate = new Gate();
+    s.world.hold[2] = gate;
+    const request = approval.secretRequest!;
+    const pending = s.coordinator.submitSecretResponse(runId, {
+      requestId: request.requestId,
+      expectedRevision: request.revision,
+      commandId: 'expire_while_planning',
+      decision: 'provide',
+      values: { TOKEN: 'synthetic-token' },
+    });
+    await vi.waitFor(() => expect(gate.waiting).toBe(1));
+    s.clock.advance(300001);
+    try {
+      expect((await pending).error?.code).toBe('REVISION_CONFLICT');
+      expect((await outcome).ok).toBe(false);
+      expect(s.runCommand).not.toHaveBeenCalled();
+    } finally {
+      gate.open();
+      writer.settle({ outcome: 'cancelled' });
+    }
+  });
+
+  it('rejects invalid slot declarations before approval or launch', async () => {
+    const s = commandSetup();
+    const runId = s.start();
+    const writer = await s.next(0);
+    for (const requiredSecretEnvVars of [
+      [],
+      ['A', 'A'],
+      ['A', 'B', 'C', 'D', 'E'],
+      ['LD_PRELOAD'],
+      ['PATH'],
+      ['NODE_OPTIONS'],
+      ['DYLD_INSERT_LIBRARIES'],
+      ['HOME'],
+      ['SHELL'],
+      ['bad-slot'],
+    ]) {
+      expect(await writer.host.authorizeTool(command({ requiredSecretEnvVars }))).toMatchObject({
+        ok: false,
+        error: { code: 'SCHEMA_INVALID' },
+      });
+    }
+    expect(s.approvals(runId)).toEqual([]);
+    expect(s.runCommand).not.toHaveBeenCalled();
+    writer.settle({ outcome: 'cancelled' });
+  });
+
+  it.each(['cancel', 'restart'] as const)(
+    'discards accepted but unconsumed values on %s',
+    async (change) => {
+      const s = commandSetup();
+      const gate = new Gate();
+      s.runCommand.mockImplementation(async (_command, _plan, _approved, _cancel, environment) => {
+        await gate.wait();
+        environment!.take();
+        return report;
+      });
+      const runId = s.start();
+      const writer = await s.next(0);
+      const { approval, outcome } = await s.ask(
+        runId,
+        writer,
+        command({ requiredSecretEnvVars: ['API_TOKEN'] }),
+      );
+      const request = approval.secretRequest!;
+      const response = {
+        commandId: 'accept_secret',
+        requestId: request.requestId,
+        expectedRevision: request.revision,
+        decision: 'provide' as const,
+        values: { API_TOKEN: 'disposable-value' },
+      };
+      const receipt = await s.coordinator.submitSecretResponse(runId, response);
+      expect(receipt.secretResponse?.injected).toBe(false);
+      expect(UserAnswerFile.safeParse([response]).success).toBe(false);
+      await vi.waitFor(() => expect(gate.waiting).toBe(1));
+      if (change === 'cancel') s.cancel(runId, writer.input.executionId);
+      else s.coordinator.closeSecretRequests();
+      expect(s.coordinator['secretValues'].size).toBe(0);
+      gate.open();
+      expect(await outcome).toMatchObject({ ok: false, error: { code: 'REVISION_CONFLICT' } });
+      expect(s.events(runId).some((e) => e.type === 'secret.injected')).toBe(false);
+      writer.settle({ outcome: 'cancelled' });
+      if (change === 'restart') {
+        await vi.waitFor(() =>
+          expect(
+            s.coordinator.getSnapshot(runId).projection.executions[writer.input.executionId]
+              ?.status,
+          ).toBe('cancelled'),
+        );
+        const recovered = new Coordinator({
+          clock: s.clock,
+          ids: new SequentialIdFactory(),
+          store: s.store,
+          agents: {
+            start: async () => {
+              throw new Error('unexpected replay');
+            },
+          },
+        });
+        expect(await recovered.submitSecretResponse(runId, response)).toEqual(receipt);
+        expect(
+          (await recovered.submitSecretResponse(runId, { ...response, commandId: 'late_secret' }))
+            .error?.code,
+        ).toBe('REVISION_CONFLICT');
+      }
+    },
+  );
 
   it('the same command after the Run edited files passes on the grant, launched on its own exact plan', async () => {
     const s = commandSetup();

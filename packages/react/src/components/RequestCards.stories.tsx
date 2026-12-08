@@ -1,11 +1,12 @@
 import { RunEvent } from '@corral/contracts';
 import type { ExecutionView, RunProjection } from '@corral/core';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, fn, waitFor, within } from 'storybook/test';
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import { projectionWith, sessionStore } from '../stories/fixtures.tsx';
 import { ApprovalPanel } from './ApprovalPanel.tsx';
 import { ContinueDecisions } from './ContinueDecisions.tsx';
 import { RequestAreaContext, RequestRunContext } from './RequestCard.tsx';
+import { SecretRequestCard } from './SecretRequestCard.tsx';
 
 // Every waiting request in one card grammar (RequestCard.tsx): an approval beside a question with
 // a written answer, with options, with several questions, and an extension's prompts.
@@ -384,5 +385,124 @@ export const SeveralRunsAtLimits: Story = {
       },
       { timeout: 3000 },
     );
+  },
+};
+
+const secretApproval = (
+  approvalId: string,
+  envSlots: string[],
+  commandPreview = 'npm publish --access public',
+  answered?: 'provided' | 'declined',
+): RunProjection['approvals'][string] => ({
+  approvalId,
+  kind: 'user_action',
+  subjectVersionIds: [],
+  criteriaVersionId: null,
+  status: answered ? (answered === 'provided' ? 'approved' : 'rejected') : 'pending',
+  tool: {
+    purpose: 'secret',
+    executionId: 'exec_0',
+    attemptNo: 1,
+    effectId: `effect_${approvalId}`,
+    toolCallId: `tool_${approvalId}`,
+    bodyRef: `body_${approvalId}`,
+    fingerprint: 'a'.repeat(64),
+    deadline: '2099-11-09T00:01:00.000Z',
+  },
+  secretRequest: {
+    requestId: approvalId,
+    hostId: 'host',
+    runId: 'run_story',
+    executionId: 'exec_0',
+    attemptNo: 1,
+    effectId: `effect_${approvalId}`,
+    operationId: `op_${approvalId}`,
+    workspaceRef: { kind: 'session', sessionId: 'session_story' } as never,
+    copyGeneration: 1,
+    planFingerprint: 'c'.repeat(64),
+    commandPreview,
+    shell: 'bash',
+    cwd: '.',
+    envSlots,
+    reason: 'Publishing the package needs your npm token. The release script reads it once.',
+    revision: 1,
+  },
+  ...(answered
+    ? {
+        secretResponse: {
+          requestId: approvalId,
+          envSlots,
+          outcome: answered,
+          injected: answered === 'provided',
+        },
+      }
+    : {}),
+});
+
+function SecretArea({ approvals }: { approvals: RunProjection['approvals'][string][] }) {
+  const session = store([], approvals);
+  return (
+    <RequestAreaContext.Provider value={true}>
+      <ApprovalPanel session={session} onOpenArtifact={fn()} showPlan={false} headed={false} />
+      <SecretRequestCard session={session} />
+    </RequestAreaContext.Provider>
+  );
+}
+
+export const SecretOneSlot: Story = {
+  render: () => <SecretArea approvals={[secretApproval('secret_one', ['NPM_TOKEN'])]} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getAllByRole('article')).toHaveLength(1);
+    await expect(canvas.getByRole('button', { name: 'Pass' })).toBeDisabled();
+  },
+};
+
+export const SecretTwoSlots: Story = {
+  render: () => (
+    <SecretArea approvals={[secretApproval('secret_two', ['NPM_TOKEN', 'GITHUB_TOKEN'])]} />
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.type(canvas.getByLabelText('NPM_TOKEN'), 'npm_example');
+    await userEvent.type(canvas.getByLabelText('GITHUB_TOKEN'), 'gh_example');
+    const toggles = canvas.getAllByRole('button', { name: 'Show value' });
+    await userEvent.click(toggles[1] as HTMLElement);
+    await expect(toggles[1]).toHaveAttribute('aria-pressed', 'true');
+    await expect(canvas.getByRole('button', { name: 'Pass' })).toBeEnabled();
+  },
+};
+
+export const SecretLongCommand: Story = {
+  render: () => (
+    <SecretArea
+      approvals={[
+        secretApproval(
+          'secret_long',
+          ['DEPLOY_TOKEN'],
+          `./scripts/deploy.sh --region eu-west-1 --cluster production-main ${Array.from(
+            { length: 40 },
+            (_, index) => `--service api-${index}`,
+          ).join(' ')}`,
+        ),
+      ]}
+    />
+  ),
+};
+
+export const SecretAnswered: Story = {
+  render: () => (
+    <SecretArea
+      approvals={[
+        secretApproval('secret_passed', ['NPM_TOKEN'], undefined, 'provided'),
+        secretApproval('secret_declined', ['GITHUB_TOKEN'], undefined, 'declined'),
+        outputApproval,
+      ]}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('The value was passed')).toBeVisible();
+    await expect(canvas.getByText('The request was declined')).toBeVisible();
   },
 };

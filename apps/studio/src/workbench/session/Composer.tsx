@@ -1,6 +1,7 @@
 import { ApiError } from '@corral/client';
 import {
   type AutoModelChoice,
+  type GitHubPinDeniedReason,
   IMAGE_MAX_COUNT,
   TERMINAL_RUN_STATUSES,
   TEXT_ATTACHMENT_MAX_BYTES,
@@ -38,6 +39,7 @@ import { useRemembered } from '../../pages/Workbench.tsx';
 import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
+import { isStashChord } from '../../shortcuts.ts';
 import { sessionRunMode } from '../autoChoice.ts';
 import { usePublishComposerAnnotate } from '../browser/annotate.tsx';
 import { noteNumber } from '../browser/noteChips.ts';
@@ -60,8 +62,20 @@ import {
 import type { FileReference } from '../FilePanel.tsx';
 import { StopCommandContext } from '../panel/runHeadControls.ts';
 import { usePreferences } from '../preferences.ts';
-import { stashPrompt, takeStashed, withRestored } from '../promptStash.ts';
-import { clearSentComposerDraft, readComposerDraft } from '../sessionDraft.ts';
+import {
+  PROMPT_STASH_MAX_ENTRIES,
+  PROMPT_STASH_MAX_SESSION_BYTES,
+  type StashEntry,
+  type StashRefusal,
+  usePromptStash,
+} from '../promptStash.ts';
+import {
+  clearSentComposerDraft,
+  composerDraftRevision,
+  isComposerDraftChangedElsewhere,
+  readComposerDraft,
+  storeComposerDraft,
+} from '../sessionDraft.ts';
 import { useMentionSearch } from '../useMentionSearch.ts';
 import { useModelProfiles, useTeamRoles } from '../useModels.ts';
 import { type FolderState, UNKNOWN_FOLDER } from '../WorkFolderNotice.tsx';
@@ -136,6 +150,17 @@ export function Composer(props: ComposerProps) {
 
 export type ComposerProps = SessionComposerProps | { meeting: MeetingComposerProps };
 type SessionComposerProps = Parameters<typeof SessionComposer>[0];
+
+const GITHUB_PIN_REASONS: readonly GitHubPinDeniedReason[] = [
+  'not_github',
+  'gh_missing',
+  'gh_signed_out',
+  'rate_limited',
+  'timeout',
+  'read_failed',
+  'is_issue',
+  'is_pull_request',
+];
 
 function SessionComposer({
   session,
@@ -728,6 +753,26 @@ function SessionComposer({
       if (!here()) return;
       unpin();
       const code = failure instanceof ApiError ? failure.code : null;
+      const request = item.request;
+      if (request.kind !== 'thread') {
+        const reason = failure instanceof ApiError ? failure.reason : undefined;
+        const github =
+          code === 'TARGET_NOT_FOUND'
+            ? 'missing'
+            : code === 'CAPABILITY_DENIED'
+              ? GITHUB_PIN_REASONS.find((known) => known === reason)
+              : undefined;
+        setNotice(
+          github
+            ? tc(`pin.github.${github}`, {
+                number: request.number,
+                remote: 'origin',
+                command: 'gh auth login',
+              })
+            : tc('pin.failed'),
+        );
+        return;
+      }
       setNotice(
         tc(
           code === 'CAPABILITY_DENIED'
@@ -744,7 +789,7 @@ function SessionComposer({
   };
   const pinTokenOf = (attachment: TextAttachment) => {
     const source = attachment.provenance;
-    if (source?.kind === 'pull_request') return `#${source.number}`;
+    if (source?.kind === 'pull_request' || source?.kind === 'issue') return `#${source.number}`;
     if (source?.kind === 'thread')
       return (
         draft.pinTokensRef.current[textAttachmentKey(attachment)] ??
@@ -753,7 +798,29 @@ function SessionComposer({
       );
     return null;
   };
-  const stashNow = (source: string) => {
+  const [stashing, setStashing] = useState(false);
+  const canStash = Boolean(text.trim() || attachments.length || images.length);
+  const stashRefusal = (reason: StashRefusal) =>
+    reason === 'full'
+      ? tc('stash.full', { max: PROMPT_STASH_MAX_ENTRIES })
+      : reason === 'overTotal'
+        ? tc('stash.overTotal', { size: `${PROMPT_STASH_MAX_SESSION_BYTES / 1024 / 1024} MiB` })
+        : tc(`stash.${reason}`);
+  const stillHere = (sessionId: string) => mounted.current && currentSession.current === sessionId;
+  const draftShape = () => {
+    const current = draft.currentDraft.current.draft;
+    return JSON.stringify([current.text, current.attachments, current.images]);
+  };
+  const mayEmptyAfterStash = (sessionId: string) => {
+    if (isComposerDraftChangedElsewhere(sessionId)) {
+      setNotice(tc('stash.changedWhileStashing'));
+      return false;
+    }
+    draft.guardStashWrite(() => setNotice(tc('stash.changedAfterStashing')));
+    return true;
+  };
+  const stashText = async (source: string) => {
+    const sessionId = session.sessionId;
     const pinned: string[] = [];
     let unpinned = source;
     for (const attachment of draft.attachmentsRef.current) {
@@ -763,26 +830,157 @@ function SessionComposer({
       unpinned = removePin(unpinned, token);
     }
     const named = withoutMentions(unpinned, picked);
-    const rest = named.rest;
     const tokens = [...pinned, ...named.tokens];
-    const result = stashPrompt(session.sessionId, rest, {
-      id: crypto.randomUUID(),
-      createdAt: new Date().toISOString(),
-    });
-    if (!result.ok) return setNotice(tc(`stash.${result.reason}`));
-    applyText(tokens.length ? `${tokens.join(' ')} ` : '', null);
-    setNotice(
-      draft.attachmentsRef.current.length || images.length || tokens.length
-        ? tc('stash.keptAttachments')
-        : null,
-    );
-    input.current?.focus();
+    if (!named.rest.trim()) return setNotice(tc('stash.empty'));
+    if (isComposerDraftChangedElsewhere(sessionId)) return setNotice(tc('stash.changed'));
+    const before = draftShape();
+    setStashing(true);
+    try {
+      const result = await services.promptStash.stash(sessionId, {
+        text: named.rest,
+        textAttachments: [],
+        pinTokens: {},
+        images: [],
+      });
+      if (!stillHere(sessionId)) return;
+      if (!result.ok) return setNotice(stashRefusal(result.reason));
+      if (draftShape() !== before) return;
+      const kept = tokens.length ? `${tokens.join(' ')} ` : '';
+      if (!mayEmptyAfterStash(sessionId)) return;
+      applyText(kept, null);
+      setNotice(
+        draft.attachmentsRef.current.length || images.length || tokens.length
+          ? tc('stash.keptAttachments')
+          : null,
+      );
+      input.current?.focus();
+    } finally {
+      if (mounted.current) setStashing(false);
+    }
   };
-  const restoreStashed = (id: string) => {
-    const entry = takeStashed(session.sessionId, id);
-    if (!entry) return;
-    write(withRestored(text, entry.text));
-    input.current?.focus();
+  const stashDraft = async () => {
+    const sessionId = session.sessionId;
+    const named = withoutMentions(text, picked);
+    const textAttachments = draft.attachmentsRef.current;
+    const held = new Set(textAttachments.map(textAttachmentKey));
+    const pinTokens = Object.fromEntries(
+      Object.entries(draft.pinTokensRef.current).filter(([key]) => held.has(key)),
+    );
+    if (!named.rest.trim() && !textAttachments.length && !images.length)
+      return setNotice(tc('stash.nothing'));
+    if (isComposerDraftChangedElsewhere(sessionId)) return setNotice(tc('stash.changed'));
+    const before = draftShape();
+    const workspaces = services.workspaces;
+    setStashing(true);
+    try {
+      let blobs: { name: string; sha256: string; blob: Blob }[];
+      try {
+        blobs = await Promise.all(
+          images.map(async (image) => {
+            if (!workspaces) throw new Error('Image attachments require the local server.');
+            return {
+              name: image.name,
+              sha256: image.sha256,
+              blob: await workspaces.imageBlob(sessionId, image.imageId),
+            };
+          }),
+        );
+      } catch {
+        if (stillHere(sessionId)) setNotice(tc('stash.unavailable'));
+        return;
+      }
+      const result = await services.promptStash.stash(sessionId, {
+        text: named.rest,
+        textAttachments,
+        pinTokens,
+        images: blobs,
+      });
+      if (!stillHere(sessionId)) return;
+      if (!result.ok) return setNotice(stashRefusal(result.reason));
+      if (draftShape() !== before) return;
+      const kept = named.tokens.length ? `${named.tokens.join(' ')} ` : '';
+      if (!mayEmptyAfterStash(sessionId)) return;
+      draft.resetAttachments();
+      draft.setAttachments([]);
+      draft.setImages([]);
+      applyText(kept, null);
+      setNotice(named.tokens.length ? tc('stash.keptReferences') : null);
+      input.current?.focus();
+    } finally {
+      if (mounted.current) setStashing(false);
+    }
+  };
+  const restoreStashed = async (entry: StashEntry) => {
+    const sessionId = session.sessionId;
+    setStashing(true);
+    try {
+      const result = await services.promptStash.restore(sessionId, entry.id, {
+        current: () => {
+          const current = draft.currentDraft.current.draft;
+          return {
+            sessionId: currentSession.current,
+            revision: composerDraftRevision(sessionId),
+            text: current.text,
+            attachments: current.attachments ?? [],
+            images: current.images ?? [],
+            pinTokens: current.pinTokens ?? {},
+          };
+        },
+        upload: async (image) => {
+          if (!services.workspaces) throw new Error('Image attachments require the local server.');
+          return services.workspaces.uploadImage(sessionId, image.name, image.blob);
+        },
+        commit: (merged) => {
+          if (!stillHere(sessionId)) return 'failed';
+          const stored = storeComposerDraft(sessionId, {
+            ...draft.currentDraft.current.draft,
+            ...merged,
+          });
+          if (stored !== 'stored') return stored === 'changed' ? 'changed' : 'failed';
+          draft.applyRestored(merged);
+          return 'committed';
+        },
+      });
+      if (!stillHere(sessionId)) return;
+      setNotice(
+        result.ok
+          ? result.expired
+            ? tc('stash.restoredExpired', { count: result.expired })
+            : null
+          : result.reason === 'attachments'
+            ? tc('stash.restoreAttachments', { max: TEXT_ATTACHMENT_MAX_COUNT })
+            : result.reason === 'images'
+              ? tc('stash.restoreImages', { max: IMAGE_MAX_COUNT })
+              : result.reason === 'changed'
+                ? tc('stash.restoreChanged')
+                : tc('stash.restoreFailed'),
+      );
+      input.current?.focus();
+    } finally {
+      if (mounted.current) setStashing(false);
+    }
+  };
+  const stashEntries = usePromptStash(services.promptStash, session.sessionId);
+  const [stashRequest, setStashRequest] = useState(0);
+  const stashByKey = () => {
+    if (busy || stashing) return;
+    if (canStash) {
+      void stashDraft();
+      return;
+    }
+    const sessionId = session.sessionId;
+    const before = draftShape();
+    setStashing(true);
+    void services.promptStash.refresh(sessionId).then((current) => {
+      if (mounted.current) setStashing(false);
+      if (!stillHere(sessionId) || draftShape() !== before) return;
+      const [only, ...more] = current;
+      if (only && !more.length) void restoreStashed(only);
+      else if (only) {
+        void services.promptStash.pruneExpired(sessionId);
+        setStashRequest((count) => count + 1);
+      }
+    });
   };
   const aside = useAside({
     sessionId: session.sessionId,
@@ -820,9 +1018,9 @@ function SessionComposer({
       keywords: ['stash', '보관'],
       takesValue: true,
       multiline: true,
-      disabled: !text.trim() || busy,
+      disabled: !text.trim() || busy || stashing,
       hint: tc('stash.empty'),
-      run: (value) => stashNow(value ?? ''),
+      run: (value) => void stashText(value ?? ''),
     },
   ];
   useRegisterCommands('composer-context', contextCommands);
@@ -914,6 +1112,11 @@ function SessionComposer({
       text={text}
       onText={onText}
       onKeyDown={(event) => {
+        if (!event.nativeEvent.isComposing && event.keyCode !== 229 && isStashChord(event)) {
+          event.preventDefault();
+          if (!event.repeat) stashByKey();
+          return;
+        }
         if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v')
           inlinePasteKeyAt.current = performance.now();
         else inlinePasteKeyAt.current = null;
@@ -988,8 +1191,8 @@ function SessionComposer({
         <>
           <AttachMenu
             onAddReference={() => insertMentionTrigger(input.current, text, write)}
-            onStash={() => stashNow(text)}
-            stashDisabled={busy || !text.trim()}
+            onStash={() => void stashDraft()}
+            stashDisabled={busy || stashing || !canStash}
             serverMode={mode === 'server'}
             imagesDisabled={attachBusy || images.length >= IMAGE_MAX_COUNT}
             textDisabled={attachBusy || !textAttachable}
@@ -1003,10 +1206,11 @@ function SessionComposer({
           />
           <PromptStash
             sessionId={session.sessionId}
-            canStash={Boolean(text.trim())}
-            disabled={busy}
-            onStash={() => stashNow(text)}
-            onRestore={(entry) => restoreStashed(entry.id)}
+            canStash={canStash}
+            disabled={busy || stashing}
+            openRequest={stashRequest}
+            onStash={() => void stashDraft()}
+            onRestore={(entry) => void restoreStashed(entry)}
           />
         </>
       }

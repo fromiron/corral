@@ -6,11 +6,11 @@ import {
   Archive,
   ArchiveRestore,
   Bot,
+  CircleDashed,
   Command,
   File,
   FileText,
   Folder,
-  GitPullRequest,
   History,
   Keyboard,
   type LucideIcon,
@@ -36,6 +36,7 @@ import { createPortal } from 'react-dom';
 import { useFormatter, useTranslations } from 'use-intl';
 import type { AppCommand } from '../commandRegistry.ts';
 import {
+  githubPin,
   type MentionItem,
   type MentionKind,
   type MentionSearch,
@@ -44,7 +45,6 @@ import {
   mentionToken,
   menuPlacement,
   type PinItem,
-  pullRequestPin,
   replaceTrigger,
   type Trigger,
   triggerAt,
@@ -59,7 +59,7 @@ const ICON: Record<MentionKind | PinItem['kind'], LucideIcon> = {
   run: History,
   role: Bot,
   thread: MessagesSquare,
-  pull_request: GitPullRequest,
+  github_number: CircleDashed,
 };
 
 const NAMED_COMMAND_ICON: Readonly<Record<string, LucideIcon>> = {
@@ -141,7 +141,7 @@ export function ComposerInput({
   const composing = useRef(false);
   const found: Trigger | null =
     !menus || !focused || dismissed === value ? null : triggerAt(value, caret);
-  const trigger = found?.kind === 'pull_request' && !onPin ? null : found;
+  const trigger = found?.kind === 'github_number' && !onPin ? null : found;
   const query = trigger?.query ?? null;
   const kind = trigger?.kind ?? null;
 
@@ -188,13 +188,10 @@ export function ComposerInput({
               (item): Row => ({ kind: 'pin', id: item.id, item }),
             ),
           ]
-        : kind === 'pull_request'
+        : kind === 'github_number'
           ? [
               (() => {
-                const item = pullRequestPin(
-                  Number(query),
-                  t('pullRequestPin', { number: Number(query) }),
-                );
+                const item = githubPin(Number(query));
                 return { kind: 'pin', id: item.id, item } as Row;
               })(),
             ]
@@ -204,7 +201,7 @@ export function ComposerInput({
       ? { kind: 'retry', id: 'retry', unread: mentions.unread }
       : null;
   const count = rows.length + (retry ? 1 : 0);
-  const open = kind !== null && (kind === 'slash' || kind === 'pull_request' || mentions !== null);
+  const open = kind !== null && (kind === 'slash' || kind === 'github_number' || mentions !== null);
   const typedCommand = menus ? valueCommand(value, commands) : null;
   const selected = Math.min(index, Math.max(0, count - 1));
   const anchor = useRef<HTMLDivElement>(null);

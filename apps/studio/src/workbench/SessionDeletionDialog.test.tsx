@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { memoryPromptStash } from './promptStash.testing.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
 
 const fixture = vi.hoisted(() => ({
@@ -90,6 +91,7 @@ async function mount(preview: SessionDeletionSummary, remove = vi.fn(async () =>
   const sendCommand = vi.fn(async () => ({ commandId: 'cmd_1' }));
   let current = preview;
   fixture.services = {
+    promptStash: memoryPromptStash().stash,
     mode: 'server',
     workspaceId: 'host',
     workspaces: {},

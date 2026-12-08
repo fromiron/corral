@@ -19,16 +19,23 @@ export type LoopStop = 'cap_reached' | 'stalled';
 /** How a Loop round ended: through `repeat` (revise), `exit` (pass), or why it stopped. */
 export type RoundOutcome = 'pass' | 'revise' | 'inconclusive' | 'cancelled' | LoopStop;
 
+export interface BranchArm {
+  splitActivationId: string;
+  armIndex: number;
+}
+
 export interface RunnerCallbacks {
+  observeBranches?(waitingOnlyAt: (splitIds: ReadonlySet<string>) => boolean): void;
+  split?(splitActivationId: string, targets: PlanTarget[]): Promise<void>;
   /** Runs one scheduled agent step to a settled result. */
-  activate(nodeId: string, iteration: IterationRef | null): Promise<StepOutcome>;
+  activate(nodeId: string, iteration: IterationRef | null, arm?: BranchArm): Promise<StepOutcome>;
   /**
    * Returns the branch port a Decision takes (`pass`, `revise`, a route id, …), or null when the
    * person stopped the run there instead of choosing.
    */
-  decide(nodeId: string, iteration: IterationRef | null): Promise<string | null>;
+  decide(nodeId: string, iteration: IterationRef | null, arm?: BranchArm): Promise<string | null>;
   finalize(outputNodeId: string): Promise<void>;
-  loopEntered(loopId: string, no: number): Promise<void>;
+  loopEntered(loopId: string, no: number, arm?: BranchArm): Promise<void>;
   /**
    * A round asks to repeat. The Coordinator checks the Loop's round cap and stall detection and,
    * when one is reached, applies the Loop's limit policy: null opens another round, a reason
@@ -46,11 +53,13 @@ export interface RunnerCallbacks {
     iteration: IterationRef | null,
     stopped: StepRef[],
     loops: { loopId: string; no: number }[],
+    fork?: { splitActivationId: string; winningArmIndex: number | null; isolated: boolean },
   ): Promise<void>;
 }
 
 /** One step as one branch runs it: the node and the round it is in. */
 export interface StepRef {
+  creatingSplit?: string;
   nodeId: string;
   iteration: IterationRef | null;
 }
@@ -247,12 +256,14 @@ interface Fork {
   port: string;
   /** Each time a port fans out is a new instance; its branches share it. */
   instance: number;
+  isolated: boolean;
   index: number;
   /** Loops open when it fanned out, which stopping a branch must leave alone. */
   loops: string[];
 }
 
 interface Token {
+  waitingAtJoin?: string;
   target: PlanTarget;
   rounds: Record<string, number>;
   /** The marker of each Loop round the token is in, as the walk gave it when the round opened. */
@@ -283,6 +294,13 @@ export async function walkPlan(
   const joins = new Map<string, { arrived: Set<number>; fired: boolean }>();
   let result: RunnerResult | null = null;
   let failure: { error: unknown } | null = null;
+  callbacks.observeBranches?.(
+    (splits) =>
+      !result &&
+      !failure &&
+      live.length > 0 &&
+      live.every((token) => token.waitingAtJoin !== undefined && splits.has(token.waitingAtJoin)),
+  );
   let settle = () => {};
   const done = new Promise<void>((resolve) => {
     settle = resolve;
@@ -332,6 +350,11 @@ export async function walkPlan(
             opened.delete(loopId);
             delete token.marks[loopId];
           }
+          if (name === 'activate' || name === 'decide' || name === 'loopEntered') {
+            const fork = token.forks.findLast((f) => f.isolated);
+            if (fork)
+              args.push({ splitActivationId: 'split_' + fork.instance, armIndex: fork.index });
+          }
           return (fn as (...a: unknown[]) => unknown).apply(callbacks, args);
         },
       ]),
@@ -355,8 +378,15 @@ export async function walkPlan(
       });
   };
 
+  const isolatedPorts = new Set(
+    Object.values(plan.steps).flatMap((step) =>
+      step.kind === 'join' && step.branchWorktrees === 'isolated' && step.gathers
+        ? [step.gathers.port]
+        : [],
+    ),
+  );
   /** Moves a token on to where a step led, starting the other branches of a fan-out. */
-  const advance = (token: Token, next: PlanTarget[], port: string) => {
+  const advance = (token: Token, next: PlanTarget[], port: string, instance: number) => {
     const [first, ...rest] = next as [PlanTarget, ...PlanTarget[]];
     if (rest.length === 0) {
       token.target = first;
@@ -368,7 +398,12 @@ export async function walkPlan(
       throw new Error(
         `a fan-out from ${port.split('\u0000')[0]} reaches the repeat of Loop ${repeats.join(', ')}`,
       );
-    const fork = { port, instance: ++instances, loops: Object.keys(token.rounds) };
+    const fork = {
+      port,
+      instance,
+      loops: Object.keys(token.rounds),
+      isolated: isolatedPorts.has(port),
+    };
     const parent = { rounds: token.rounds, marks: token.marks, forks: token.forks };
     rest.forEach((target, i) => {
       spawn({
@@ -398,12 +433,17 @@ export async function walkPlan(
     if (entry.fired) return false;
     entry.arrived.add(fork.index);
     const iteration = iterationOf(token, step.loopId);
+    const activation = {
+      splitActivationId: 'split_' + fork.instance,
+      winningArmIndex: step.policy === 'any' ? fork.index : null,
+      isolated: fork.isolated,
+    };
+    if (step.policy === 'all' && entry.arrived.size < gathers.width) return false;
+    entry.fired = true;
+    if (fork.isolated) token.waitingAtJoin = activation.splitActivationId;
     if (step.policy === 'all') {
-      if (entry.arrived.size < gathers.width) return false;
-      entry.fired = true;
-      await guarded(token).joined(step.nodeId, iteration, [], []);
+      await guarded(token).joined(step.nodeId, iteration, [], [], activation);
     } else {
-      entry.fired = true;
       const stopped: StepRef[] = [];
       const loops = new Map<string, number>();
       for (const other of live) {
@@ -426,8 +466,10 @@ export async function walkPlan(
         iteration,
         stopped,
         ordered.map(([loopId, no]) => ({ loopId, no })),
+        activation,
       );
     }
+    delete token.waitingAtJoin;
     token.forks = token.forks.slice(0, -1);
     return true;
   };
@@ -440,21 +482,16 @@ export async function walkPlan(
       if (signal?.aborted) return finish({ kind: 'stopped' });
       const step: PlanStep | undefined = plan.steps[token.target.nodeId];
       if (!step) throw new Error(`plan has no step ${token.target.nodeId}`);
+      let outcome: StepResult;
       if (step.kind === 'join' && step.gathers) {
+        if (token.forks.at(-1)?.isolated)
+          token.current = { nodeId: step.nodeId, iteration: iterationOf(token, step.loopId) };
         if (!(await arrive(token, step))) return;
-        // Another Join may have stopped this branch while its own Join was being recorded.
-        if (token.stopped || result || failure) return;
-        advance(token, step.next, `${step.nodeId}\u0000out`);
-        continue;
+        outcome = { next: step.next, port: `${step.nodeId}\u0000out` };
+      } else {
+        token.current = { nodeId: step.nodeId, iteration: iterationOf(token, step.loopId) };
+        outcome = await executeStep(plan, step, token.target.port, token.rounds, guarded(token));
       }
-      token.current = { nodeId: step.nodeId, iteration: iterationOf(token, step.loopId) };
-      const outcome = await executeStep(
-        plan,
-        step,
-        token.target.port,
-        token.rounds,
-        guarded(token),
-      );
       token.current = null;
       if (token.stopped || result || failure) return;
       // A branch whose round ended meanwhile neither ends the run nor goes on.
@@ -462,7 +499,20 @@ export async function walkPlan(
       // A step that settles after a stop must not start the next one.
       if (signal?.aborted) return finish({ kind: 'stopped' });
       if ('end' in outcome) return finish(outcome.end);
-      advance(token, outcome.next, outcome.port);
+      const instance = outcome.next.length > 1 ? ++instances : 0;
+      if (instance && isolatedPorts.has(outcome.port)) {
+        if (!callbacks.split) throw new Error('isolated branch host unavailable');
+        token.current = {
+          nodeId: step.nodeId,
+          iteration: iterationOf(token, step.loopId),
+          creatingSplit: 'split_' + instance,
+        };
+        await callbacks.split(token.current.creatingSplit!, outcome.next);
+        token.current = null;
+        if (token.stopped || result || failure || !inRound(token)) return;
+        if (signal?.aborted) return finish({ kind: 'stopped' });
+      }
+      advance(token, outcome.next, outcome.port, instance);
     }
   };
 

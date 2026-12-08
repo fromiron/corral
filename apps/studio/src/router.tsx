@@ -155,10 +155,18 @@ export const workspaceRoute = createRoute({
       });
   },
   loader: async ({ context, params }) => {
-    const [projects, allCorrals, allRuns] = await Promise.all([
+    const { promptStash, repository } = context.services;
+    const inventoryStarted = promptStash.now();
+    const [projects, allCorrals, allRuns, originRepository] = await Promise.all([
       context.services.repository.listProjects(),
       context.services.repository.list(),
       context.services.transport.listRuns(),
+      context.services.automation
+        ? context.services.automation.prImages(params.projectId).then(
+            (images) => images.originRepository,
+            () => null,
+          )
+        : null,
     ]);
     // Every project's sessions: in-browser runs find their project through them.
     const sessionLists = await Promise.all(
@@ -167,6 +175,11 @@ export const workspaceRoute = createRoute({
     const sessionProjects = new Map(
       sessionLists.flat().map((x) => [x.sessionId, x.projectId] as const),
     );
+    void promptStash.sweep({
+      live: new Set(sessionProjects.keys()),
+      since: inventoryStarted,
+      gone: async (sessionId) => (await repository.getSession(sessionId)) === null,
+    });
     const project = projects.find((p) => p.projectId === params.projectId);
     if (!project) {
       // A remembered project that is gone: back to the default one.
@@ -186,6 +199,7 @@ export const workspaceRoute = createRoute({
       ),
       sessions: sessionLists.flat().filter((x) => x.projectId === project.projectId),
       totals: { corrals: allCorrals.length, runs: allRuns.length },
+      originRepository,
     };
   },
   component: WorkspacePage,

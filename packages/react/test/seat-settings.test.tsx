@@ -469,3 +469,22 @@ it('reveals and focuses the policy selector on the docked seat without editing t
   );
   expect(editor.getState().past).toEqual([]);
 });
+
+it('turns a Join’s separate worktrees per branch on and off', () => {
+  const author = ok(placeStep(emptyDraft(), 'agent', { kind: 'empty' }));
+  const join = ok(placeStep(author.draft, 'join', { kind: 'after', nodeId: author.nodeId }));
+  const { editor } = open(join.draft, { selection: { nodes: [join.nodeId], edge: null } });
+  const field = () =>
+    editor.getState().draft.definition.nodes.find((node) => node.id === join.nodeId);
+  const toggle = screen.getByRole('switch', { name: 'Separate worktree per branch' });
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(toggle);
+  expect(field()).toMatchObject({ branchWorktrees: 'isolated' });
+  fireEvent.click(screen.getByRole('switch', { name: 'Separate worktree per branch' }));
+  expect(field()).not.toHaveProperty('branchWorktrees');
+});
+
+it('offers no separate worktree switch on an agent', () => {
+  open();
+  expect(screen.queryByRole('switch', { name: 'Separate worktree per branch' })).toBeNull();
+});

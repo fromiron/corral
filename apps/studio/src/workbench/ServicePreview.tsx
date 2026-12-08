@@ -1,10 +1,12 @@
-import type { UserTaskView, WorkspacePreview } from '@corral/client';
+import type { StartPreviewInput, UserTaskView, WorkspacePreview } from '@corral/client';
+import type { PortCandidate } from '@corral/contracts';
 import { Button, fontWeights, Input, Select } from '@corral/react/components';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { previewDesktop as desktop } from '../desktop.tsx';
 import { useServices } from '../services.tsx';
 import { usePreviewTabs } from './browser/previewTabs.tsx';
+import { CandidateRows, shownCandidates, useLivePreviews } from './livePreviews.tsx';
 import { PreviewFeedback } from './PreviewFeedback.tsx';
 import { type PreviewOutput, PreviewView } from './PreviewView.tsx';
 
@@ -41,6 +43,9 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
   const [unread, setUnread] = useState<string | null>(null);
   const reread = useRef(() => {});
   const alive = useRef(true);
+  const shared = useLivePreviews();
+  const candidates =
+    (tabs || desktop) && shared?.sessionId === sessionId ? shownCandidates(shared) : [];
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new destination must not inherit the previous pending state.
   useEffect(() => {
     setPending(false);
@@ -107,7 +112,7 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
   );
   if (mode !== 'server') return null;
   // The Preview tab is this pane's own view, so an idle one says why it is empty.
-  if (!commands.length)
+  if (!commands.length && !candidates.length)
     return (
       <>
         {unread === null ? (
@@ -125,31 +130,81 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
       </>
     );
   const selected = commands.find((item) => item.id === operationId)?.id ?? commands[0]?.id ?? '';
+  const start = async (input: StartPreviewInput, chosen: (typeof commands)[number] | undefined) => {
+    if (!workspaces || !(tabs || desktop)) return;
+    setPending(true);
+    setError(null);
+    let next: WorkspacePreview | undefined;
+    try {
+      next = await workspaces.startPreview(sessionId, input);
+      if (!alive.current || current.current !== context) {
+        await workspaces.stopPreview(sessionId, next.leaseId);
+        return;
+      }
+      if (tabs) {
+        if (!tabs.open(next.leaseId, { started: true })) {
+          await workspaces.stopPreview(sessionId, next.leaseId);
+          return;
+        }
+      } else await desktop?.openPreview(sessionId, next.leaseId);
+      if (alive.current && current.current === context)
+        setOpened({
+          context,
+          lease: next,
+          output: chosen ? { kind: chosen.kind, operationId: chosen.id } : null,
+        });
+      else await workspaces.stopPreview(sessionId, next.leaseId);
+    } catch (reason) {
+      if (next) await workspaces.stopPreview(sessionId, next.leaseId).catch(() => {});
+      if (alive.current && current.current === context)
+        setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      if (alive.current && current.current === context) setPending(false);
+    }
+  };
+  const openCandidate = (candidate: PortCandidate) => {
+    const owner = commands.find((item) => item.id === candidate.ownerId);
+    setPort(String(candidate.port));
+    if (owner) select(owner.id);
+    void start(
+      {
+        candidateId: candidate.id,
+        ownerKind: candidate.ownerKind,
+        copyGeneration: candidate.copyGeneration,
+      },
+      owner,
+    );
+  };
   return (
     <section aria-label={t('service')} className="flex flex-col gap-2 border-b border-border pb-2">
       <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
         {t('service')}
       </h3>
-      <Select
-        label={t('operation')}
-        value={selected}
-        onValueChange={select}
-        disabled={pending}
-        options={commands.map((item) => ({ value: item.id, label: item.label }))}
-      />
-      <label htmlFor={portId} className="flex items-center gap-2 text-caption">
-        {t('port')}
-        <Input
-          id={portId}
-          type="number"
-          min={1024}
-          max={65535}
-          value={port}
-          disabled={pending}
-          onChange={(event) => setPort(event.target.value)}
-        />
-      </label>
-      {tabs || desktop ? (
+      {commands.length ? (
+        <>
+          <Select
+            label={t('operation')}
+            value={selected}
+            onValueChange={select}
+            disabled={pending}
+            options={commands.map((item) => ({ value: item.id, label: item.label }))}
+          />
+          <label htmlFor={portId} className="flex items-center gap-2 text-caption">
+            {t('port')}
+            <Input
+              id={portId}
+              type="number"
+              min={1024}
+              max={65535}
+              value={port}
+              disabled={pending}
+              onChange={(event) => setPort(event.target.value)}
+            />
+          </label>
+        </>
+      ) : null}
+      <CandidateRows candidates={candidates} onOpen={openCandidate} disabled={pending} />
+      {!commands.length ? null : tabs || desktop ? (
         <Button
           variant="tertiary"
           disabled={
@@ -159,43 +214,12 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
             Number(port) < 1024 ||
             Number(port) > 65535
           }
-          onClick={async () => {
-            if (!workspaces || !(tabs || desktop)) return;
-            setPending(true);
-            setError(null);
-            let next: WorkspacePreview | undefined;
-            try {
-              next = await workspaces.startPreview(sessionId, {
-                operationId: selected,
-                port: Number(port),
-              });
-              if (!alive.current || current.current !== context) {
-                await workspaces.stopPreview(sessionId, next.leaseId);
-                return;
-              }
-              if (tabs) {
-                // Nothing opened (the panel is held by a confirmation): the lease goes again.
-                if (!tabs.open(next.leaseId, { started: true })) {
-                  await workspaces.stopPreview(sessionId, next.leaseId);
-                  return;
-                }
-              } else await desktop?.openPreview(sessionId, next.leaseId);
-              const chosen = commands.find((item) => item.id === selected);
-              if (alive.current && current.current === context)
-                setOpened({
-                  context,
-                  lease: next,
-                  output: chosen ? { kind: chosen.kind, operationId: chosen.id } : null,
-                });
-              else await workspaces.stopPreview(sessionId, next.leaseId);
-            } catch (reason) {
-              if (next) await workspaces.stopPreview(sessionId, next.leaseId).catch(() => {});
-              if (alive.current && current.current === context)
-                setError(reason instanceof Error ? reason.message : String(reason));
-            } finally {
-              if (alive.current && current.current === context) setPending(false);
-            }
-          }}
+          onClick={() =>
+            void start(
+              { operationId: selected, port: Number(port) },
+              commands.find((item) => item.id === selected),
+            )
+          }
         >
           {t('openInteractive')}
         </Button>

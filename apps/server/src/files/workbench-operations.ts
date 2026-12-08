@@ -29,10 +29,10 @@ export class WorkbenchOperations {
   private readonly db: Db;
   private readonly clock: Clock;
   /** `shares`: this host shares the copy (workbench.md 공유 개발 모드). */
-  constructor(db: Db, clock: Clock, shares = false) {
+  constructor(db: Db, clock: Clock, shares = false, lends?: (runId: string) => boolean) {
     this.db = db;
     this.clock = clock;
-    this.access = new WorkspaceAccessStore(db, shares);
+    this.access = new WorkspaceAccessStore(db, shares, lends);
   }
 
   get(operationId: string): WorkbenchOperation | undefined {
@@ -78,6 +78,14 @@ export class WorkbenchOperations {
         )
         .run(JSON.stringify(result), this.clock.nowIso(), operationId).changes === 1
     );
+  }
+
+  updatePending(operationId: string, result: unknown) {
+    this.db
+      .prepare(
+        "UPDATE workbench_operations SET result_json=?,updated_at=? WHERE operation_id=? AND state IN ('running','uncertain')",
+      )
+      .run(JSON.stringify(result), this.clock.nowIso(), operationId);
   }
 
   /** Records recovery evidence without changing ownership or an already settled receipt. */
@@ -181,6 +189,7 @@ export class WorkbenchOperations {
     operationId: string,
     state: Exclude<WorkbenchOperation['state'], 'running'>,
     result: unknown,
+    uncertainResult = result,
   ): WorkbenchOperation {
     return this.db
       .transaction(() => {
@@ -194,7 +203,12 @@ export class WorkbenchOperations {
           .prepare(
             'UPDATE workbench_operations SET state=?,result_json=?,updated_at=? WHERE operation_id=?',
           )
-          .run(state, JSON.stringify(result), this.clock.nowIso(), operationId);
+          .run(
+            state,
+            JSON.stringify(state === 'uncertain' ? uncertainResult : result),
+            this.clock.nowIso(),
+            operationId,
+          );
         this.access.release(owner, state !== 'uncertain');
         return this.get(operationId) as WorkbenchOperation;
       })

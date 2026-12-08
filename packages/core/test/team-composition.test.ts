@@ -155,7 +155,7 @@ function strict(definition: CorralDefinition) {
   return definition;
 }
 
-const FILE_TOOLS = ['write_file', 'delete_file', 'move_file'];
+const FILE_TOOLS = ['write_file', 'delete_file', 'move_file', 'run_command'];
 /**
  * A usable composition compiles strictly with no error; its only diagnostics are the editor's
  * PARALLEL_WRITERS warnings on the seats of a group with two or more file-changing seats.
@@ -965,20 +965,18 @@ describe('draftFromComposition', () => {
     });
 
     it('a group in the middle fans out from the step before and meets at a Join', () => {
-      const definition = strict(
-        draft(
-          compose(
-            [
-              seat('scope', 'explainer agent'),
-              seat('a', 'adversary agent'),
-              seat('b', 'adversary agent'),
-              seat('c', 'investigator agent'),
-              seat('verdict', 'writer agent'),
-            ],
-            [{ seat: 'scope' }, { parallel: ['a', 'b', 'c'] }, { seat: 'verdict' }],
-          ),
-        ),
+      const composition = compose(
+        [
+          seat('scope', 'explainer agent'),
+          seat('a', 'adversary agent'),
+          seat('b', 'adversary agent'),
+          seat('c', 'investigator agent'),
+          seat('verdict', 'writer agent'),
+        ],
+        [{ seat: 'scope' }, { parallel: ['a', 'b', 'c'] }, { seat: 'verdict' }],
       );
+      const definition = draft(composition);
+      writersOnly(composition, definition);
       const [join] = ofType(definition, 'join');
       expect(join).toMatchObject({ label: 'Gather', policy: 'all' });
       expect(edgesOf(definition)).toEqual([
@@ -1108,20 +1106,18 @@ describe('draftFromComposition', () => {
     });
 
     it('two groups: the first Join fans out to the second group', () => {
-      const definition = strict(
-        draft(
-          compose(
-            [
-              seat('scope', 'architect agent'),
-              seat('a', 'researcher agent'),
-              seat('b', 'investigator agent'),
-              seat('c', 'adversary agent'),
-              seat('d', 'explainer agent'),
-            ],
-            [{ seat: 'scope' }, { parallel: ['a', 'b'] }, { parallel: ['c', 'd'] }],
-          ),
-        ),
+      const composition = compose(
+        [
+          seat('scope', 'architect agent'),
+          seat('a', 'researcher agent'),
+          seat('b', 'investigator agent'),
+          seat('c', 'adversary agent'),
+          seat('d', 'explainer agent'),
+        ],
+        [{ seat: 'scope' }, { parallel: ['a', 'b'] }, { parallel: ['c', 'd'] }],
       );
+      const definition = draft(composition);
+      writersOnly(composition, definition);
       const joins = ofType(definition, 'join');
       expect(joins.map((j) => j.policy)).toEqual(['all', 'all']);
       expect(
@@ -1439,8 +1435,10 @@ describe('every flow of up to four steps', () => {
         expect(compositionProblem(composition, catalog)).toBe(null);
         const definition = draft(composition);
         const warned = writersOnly(composition, definition);
-        // The rotation never puts two writers side by side; the writers' sweep always does.
-        expect(warned.length > 0).toBe(sizes.writers === true && kinds.includes('parallel'));
+        if (sizes.writers)
+          expect(warned).toHaveLength(
+            kinds.filter((k) => k === 'parallel').length * sizes.groupSize,
+          );
         const agents = definition.nodes.filter((n) => n.type === 'agent');
         expect(agents).toHaveLength(seats.length);
         expect(ofType(definition, 'loop')).toHaveLength(kinds.filter((k) => k === 'loop').length);

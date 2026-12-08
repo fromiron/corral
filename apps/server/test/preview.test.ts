@@ -215,6 +215,7 @@ server.listen(0,'127.0.0.1',()=>fs.writeFileSync('port.json',JSON.stringify(serv
       }
     }
     expect(port).toBeGreaterThan(0);
+    let allowSocket = true;
     const service = new PreviewService({
       resolveRoot: async () => root,
       operationRun: async (sessionId, operationId) => {
@@ -225,7 +226,7 @@ server.listen(0,'127.0.0.1',()=>fs.writeFileSync('port.json',JSON.stringify(serv
         return op.owner.runId;
       },
       attestConnection: async (_sessionId, operationId, serverPort, peerPort) =>
-        runtime.attestConnection(operationId, serverPort, peerPort),
+        allowSocket && runtime.attestConnection(operationId, serverPort, peerPort),
     });
     cleanup.push(() => service.dispose());
     await expect(
@@ -290,6 +291,27 @@ server.listen(0,'127.0.0.1',()=>fs.writeFileSync('port.json',JSON.stringify(serv
     );
     socket.write('hmr-change');
     expect(await message).toBe('hmr-change');
+    allowSocket = false;
+    const denied = await new Promise<{ status?: number; body: string }>((resolve, reject) => {
+      const req = request(
+        target.url,
+        { headers: { ...target.headers, Connection: 'Upgrade', Upgrade: 'websocket' } },
+        (res) => {
+          let body = '';
+          res.on('data', (chunk) => {
+            body += chunk;
+          });
+          res.on('end', () => resolve({ status: res.statusCode, body }));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(denied.status).toBe(403);
+    expect(JSON.parse(denied.body)).toMatchObject({ code: 'CAPABILITY_DENIED' });
+    await expect(service.start('session_1', args)).rejects.toMatchObject({
+      code: 'CAPABILITY_DENIED',
+    });
     const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
     await service.stop('session_1', lease.leaseId);
     await closed;

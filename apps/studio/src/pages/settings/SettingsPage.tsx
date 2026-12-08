@@ -15,11 +15,12 @@ import { WorkspaceToolSettings } from './ProjectToolSettings.tsx';
 import { PullRequestImagesSettings } from './PullRequestImagesSettings.tsx';
 import { SettingsFormDialog } from './SettingsRow.tsx';
 import { SettingsScroll } from './SettingsScroll.tsx';
+import { SharedConfigReview } from './SharedConfigReview.tsx';
 import { SharedConfigSettings } from './SharedConfigSettings.tsx';
 import { ThemeEditor, type ThemeEditorTarget } from './ThemeEditor.tsx';
 import { WorktreeReclaimSettings } from './WorktreeReclaimSettings.tsx';
 
-export { SettingsFormDialog };
+export { SettingsFormDialog, SharedConfigReview };
 
 /**
  * The settings dialog's content frame: one heading named after the section, an optional line for

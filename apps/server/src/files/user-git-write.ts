@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import {
@@ -189,7 +190,56 @@ export function lockFailure(error: unknown): GitWriteError | null {
     : null;
 }
 
+function pinnedTransport(url: string, origin = false) {
+  const token = `corral-${randomUUID()}`;
+  const remote = origin ? 'origin' : token;
+  return {
+    remote,
+    config: [
+      ...(origin
+        ? ['remote.origin.url=', 'remote.origin.pushurl=', 'remote.origin.mirror=false']
+        : []),
+      `remote.${remote}.url=${token}`,
+      `remote.${remote}.pushurl=${token}`,
+    ],
+    env: {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.${url}.insteadOf`,
+      GIT_CONFIG_VALUE_0: token,
+    },
+  };
+}
+
+export async function supportsPinnedOrigin(root: string, url: string) {
+  const { config, env } = pinnedTransport(url, true);
+  const { stdout } = await gitRemoteRead(
+    root,
+    [
+      '-c',
+      'remote.origin.pushurl=corral-reset-probe',
+      ...config.flatMap((entry) => ['-c', entry]),
+      'remote',
+      'get-url',
+      '--push',
+      '--all',
+      'origin',
+    ],
+    env,
+  );
+  return stdout.toString('utf8') === `${url}\n`;
+}
+
+export function readPinnedRemote(root: string, url: string, options: string[], ref: string) {
+  const { remote, config, env } = pinnedTransport(url);
+  return gitRemoteRead(
+    root,
+    [...config.flatMap((entry) => ['-c', entry]), 'ls-remote', ...options, '--', remote, ref],
+    env,
+  );
+}
+
 export interface GitWritePlan {
+  env?: Record<string, string>;
   args: string[];
   config: string[];
   input: Buffer;
@@ -202,6 +252,7 @@ export function planGitWrite(
   command: GitWriteCommand,
   identity: Record<string, string>,
   head: string | null,
+  destinationUrl?: string,
 ): GitWritePlan {
   const paths = Buffer.from(
     command.kind === 'stage' || command.kind === 'unstage' ? `${command.paths.join('\0')}\0` : '',
@@ -220,6 +271,34 @@ export function planGitWrite(
   if (command.kind === 'fetch') return plain(['fetch', command.remote]);
   if (command.kind === 'pull')
     return plain(['pull', '--ff-only', '--no-rebase', command.remote, command.branch]);
+  if (command.kind === 'push' && command.lease) {
+    if (!destinationUrl)
+      throw new GitWriteError(
+        'CAPABILITY_DENIED',
+        'The validated push destination is unavailable.',
+      );
+    const transport = pinnedTransport(destinationUrl, true);
+    const ref = `refs/heads/${command.branch}`;
+    const plan = plain(
+      [
+        'push',
+        `--force-with-lease=${ref}:${command.lease.expectedRemoteOid}`,
+        '--',
+        transport.remote,
+        `${command.lease.submittedHead}:${ref}`,
+      ],
+      command.runHooks,
+    );
+    plan.env = transport.env;
+    plan.config.push(
+      ...transport.config,
+      `remote.origin.fetch=${ref}`,
+      `remote.origin.fetch=^${ref}`,
+      'push.followTags=false',
+      'push.recurseSubmodules=no',
+    );
+    return plan;
+  }
   if (command.kind === 'push')
     return plain(
       ['push', command.remote, `refs/heads/${command.branch}:refs/heads/${command.branch}`],
@@ -292,13 +371,19 @@ export function startGitWrite(
   command: GitWriteCommand,
   plan: GitWritePlan,
   timers: Scheduler,
+  processOptions?: GitPlanProcessOptions,
 ): GitWriteRun {
   return run(
     root,
     plan.args,
     {
       config: plan.config,
-      env: environment(plan.signing, REMOTE_KINDS.has(command.kind)),
+      env: {
+        ...environment(plan.signing, REMOTE_KINDS.has(command.kind)),
+        ...plan.env,
+        ...(processOptions ? { CORRAL_PROCESS_OWNER: processOptions.owner } : {}),
+      },
+      onSpawn: processOptions?.onSpawn,
       input: plan.input,
       timeout: TIMEOUT[command.kind],
     },
@@ -359,19 +444,26 @@ export async function indexLocked(root: string) {
 
 /** A commit's first parent and whether it carries a signature, read back after the effect. */
 /** The remote branch as the remote reports it now (null when it does not exist). */
-export async function remoteBranch(root: string, remote: string, branch: string) {
-  const { stdout } = await gitRemoteRead(root, [
-    'ls-remote',
-    '--heads',
-    remote,
-    `refs/heads/${branch}`,
-  ]);
-  return stdout.toString('utf8').split(/\s/)[0] || null;
+export async function remoteBranch(root: string, remote: string, branch: string, pinned = false) {
+  const ref = `refs/heads/${branch}`;
+  const { stdout } = pinned
+    ? await readPinnedRemote(root, remote, ['--heads'], ref)
+    : await gitRemoteRead(root, ['ls-remote', '--heads', remote, ref]);
+  for (const line of stdout.toString('utf8').split('\n')) {
+    const [oid, name] = line.split('\t');
+    if (name === ref && oid) return oid;
+  }
+  return null;
 }
 
 /** A remote read with the same environment as fetch/pull/push. */
-export function gitRemoteRead(root: string, args: string[]) {
-  return git(root, args, { env: environment(false, true) as Record<string, string> });
+export function gitRemoteRead(root: string, args: string[], env?: Record<string, string>) {
+  return git(root, args, {
+    env: { GIT_CONFIG_NOSYSTEM: '0', ...environment(false, true), ...env } as Record<
+      string,
+      string
+    >,
+  });
 }
 
 export async function commitFacts(root: string, oid: string) {

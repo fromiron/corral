@@ -1,4 +1,9 @@
-import type { PullRequestSummary, PullRequestView, PullRequestWakeEvent } from '@corral/contracts';
+import type {
+  PullRequestSummary,
+  PullRequestView,
+  PullRequestWakeEvent,
+  ReviewPrOrigin,
+} from '@corral/contracts';
 import {
   Button,
   fontWeights,
@@ -14,6 +19,7 @@ import { ExternalLink, GitPullRequest } from '@corral/react/icons';
 import { useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { conflictCode, failureText } from './automation.ts';
 import {
   newId,
   type Opening,
@@ -22,6 +28,7 @@ import {
   usePullRequestDialog,
 } from './PullRequestDialog.tsx';
 import { LineageRail, READ_TIME } from './PullRequestLineage.tsx';
+import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 const TODAY_TIME = { timeStyle: 'short' } as const;
 
@@ -51,11 +58,26 @@ export function PullRequestFacts({ summary }: { summary: PullRequestSummary }) {
   );
 }
 
+function pinnedStaleLabel(
+  stale: string,
+  origin: ReviewPrOrigin,
+  view: Extract<PullRequestView, { kind: 'open' }>,
+  githubBase: string,
+) {
+  if (view.pr.headSha && view.pr.headSha !== origin.headSha)
+    return `${stale} · ${shortTree(origin.headSha)} → ${shortTree(view.pr.headSha)}`;
+  if (view.pr.baseRefName !== origin.baseRefName)
+    return `${stale} · base ${origin.baseRefName} → ${view.pr.baseRefName}`;
+  return `${stale} · base ${shortTree(origin.baseSha)} → ${shortTree(githubBase)}`;
+}
+
 export function PullRequestHeadMark({
   view,
+  origin,
   commitsShown = false,
 }: {
   view: Extract<PullRequestView, { kind: 'open' }>;
+  origin?: ReviewPrOrigin | null | undefined;
   commitsShown?: boolean;
 }) {
   const t = useTranslations('PullRequests');
@@ -64,16 +86,22 @@ export function PullRequestHeadMark({
   const headSha = view.pr.headSha;
   if (!headSha) return null;
   const time = format.dateTime(new Date(view.observedAt), READ_TIME);
-  if (view.head !== headSha)
+  const pinned = view.reviewObservation;
+  if (pinned ? pinned.stale : view.head !== headSha)
     return (
       <Provenance
         provenance={{ kind: 'stale', recordedTree: headSha, currentTree: view.head }}
         labels={{
           ...labels,
-          ...(commitsShown
-            ? { stale: `${labels.stale} · ${shortTree(headSha)} → ${shortTree(view.head)}` }
-            : {}),
-          staleDetail: (pr, local) => t('head.stale', { pr, local, time }),
+          ...(pinned && origin
+            ? { stale: pinnedStaleLabel(labels.stale, origin, view, pinned.baseSha) }
+            : pinned
+              ? { stale: `${labels.stale} · ${shortTree(view.head)} → ${shortTree(headSha)}` }
+              : commitsShown
+                ? { stale: `${labels.stale} · ${shortTree(headSha)} → ${shortTree(view.head)}` }
+                : {}),
+          staleDetail: (pr, local) =>
+            pr === local ? t('head.observed', { time }) : t('head.stale', { pr, local, time }),
         }}
       />
     );
@@ -154,14 +182,73 @@ function WakeLogPopover({ wakes }: { wakes: readonly PullRequestWakeEvent[] }) {
   );
 }
 
+const FINAL_REFRESH_REFUSAL = 'Git refused checkout and the original review copy is intact';
+const heldRefreshes = new Map<string, string>();
+const inSessionStorage = <T,>(use: (storage: Storage) => T) => {
+  try {
+    return use(window.sessionStorage);
+  } catch {
+    return null;
+  }
+};
+const pendingRefresh = (key: string) => {
+  const operation =
+    inSessionStorage((storage) => storage.getItem(key)) ??
+    heldRefreshes.get(key) ??
+    newId('review');
+  heldRefreshes.set(key, operation);
+  inSessionStorage((storage) => storage.setItem(key, operation));
+  return operation;
+};
+const settleRefresh = (key: string, operationId: string) => {
+  if (heldRefreshes.get(key) === operationId) heldRefreshes.delete(key);
+  inSessionStorage((storage) => {
+    if (storage.getItem(key) === operationId) storage.removeItem(key);
+  });
+};
+const finallyRefused = (cause: unknown) =>
+  conflictCode(cause) === 'REVISION_CONFLICT' && failureText(cause) === FINAL_REFRESH_REFUSAL;
+
+function useFetchLatest(sessionId: string, onChanged: () => void) {
+  const t = useTranslations('PullRequests');
+  const { automation, workspaceId } = useServices();
+  const [fetching, setFetching] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const key = `corral:pr-review-refresh:${workspaceId ?? ''}:${sessionId}`;
+  const fetchLatest = async () => {
+    if (!automation) return;
+    setFetching(true);
+    setFailure(null);
+    const operationId = pendingRefresh(key);
+    try {
+      await automation.refreshPrReviewSession(sessionId, { operationId });
+      settleRefresh(key, operationId);
+      readWorkspaceAgain();
+      onChanged();
+    } catch (cause) {
+      if (finallyRefused(cause)) settleRefresh(key, operationId);
+      setFailure(
+        conflictCode(cause) === 'REVISION_CONFLICT' && failureText(cause).includes('local changes')
+          ? t('fetchUncommitted')
+          : t('fetchFailed', { message: failureText(cause) }),
+      );
+    } finally {
+      setFetching(false);
+    }
+  };
+  return { fetching, failure, fetchLatest, offered: Boolean(automation) };
+}
+
 export function PullRequestRow({
   sessionId,
   view,
+  review,
   onSync,
   onChanged,
 }: {
   sessionId: string;
   view: PullRequestView | null;
+  review?: ReviewPrOrigin | null | undefined;
   onSync(): void;
   onChanged(): void;
 }) {
@@ -170,7 +257,9 @@ export function PullRequestRow({
   const dialog = usePullRequestDialog(sessionId, onChanged);
   const [pushing, setPushing] = useState(false);
   const [pushOperation, setPushOperation] = useState(() => newId('git'));
+  const latest = useFetchLatest(sessionId, onChanged);
   if (!view || view.kind === 'hidden' || !workspaces) return null;
+  const own = !review;
 
   const push = async () => {
     if (view.kind !== 'open' || pushing) return;
@@ -213,23 +302,36 @@ export function PullRequestRow({
             <PullRequestFacts summary={summary} />
           </>
         ) : null}
-        {view.kind === 'open' ? <PullRequestHeadMark view={view} /> : null}
+        {view.kind === 'open' ? <PullRequestHeadMark view={view} origin={review} /> : null}
       </span>
       <span
         data-pull-request-actions=""
         className="ml-auto inline-flex shrink-0 items-center gap-3 empty:hidden"
       >
-        {view.kind === 'open' && view.push ? (
+        {latest.offered && view.kind === 'open' && review && view.reviewObservation?.stale ? (
+          <Button
+            variant="primary"
+            disabled={latest.fetching}
+            onClick={() => void latest.fetchLatest()}
+          >
+            {t('fetchLatest')}
+          </Button>
+        ) : null}
+        {own && view.kind === 'open' && view.push ? (
           <Button variant="tertiary" disabled={pushing} onClick={() => void push()}>
             {t('push')}
           </Button>
         ) : null}
-        {view.kind === 'none' && view.action === 'sync' ? (
+        {own &&
+        ((view.kind === 'none' && view.action === 'sync') ||
+          (view.kind === 'open' && view.sync)) ? (
           <Button variant="tertiary" onClick={onSync}>
             {t('sync')}
           </Button>
         ) : null}
-        {view.kind === 'none' && (view.action === 'push_and_open' || view.action === 'open') ? (
+        {own &&
+        view.kind === 'none' &&
+        (view.action === 'push_and_open' || view.action === 'open') ? (
           <Button
             variant="tertiary"
             onClick={() =>
@@ -243,7 +345,7 @@ export function PullRequestRow({
             {t(view.action === 'push_and_open' ? 'pushAndOpen' : 'open')}
           </Button>
         ) : null}
-        <PullRequestWakeLog wakes={wakes} />
+        {own ? <PullRequestWakeLog wakes={wakes} /> : null}
         {summary ? (
           <a
             href={summary.url}
@@ -256,7 +358,12 @@ export function PullRequestRow({
           </a>
         ) : null}
       </span>
-      {(view.kind === 'open' || view.kind === 'none') && view.lineage ? (
+      {review && latest.failure ? (
+        <p role="alert" className="m-0 basis-full text-destructive">
+          {latest.failure}
+        </p>
+      ) : null}
+      {own && (view.kind === 'open' || view.kind === 'none') && view.lineage ? (
         <LineageRail lineage={view.lineage} />
       ) : null}
       {dialog.element}

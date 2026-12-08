@@ -74,6 +74,7 @@ export type DiagnosticCode =
   | 'PARALLEL_MERGE_NEEDS_JOIN'
   | 'PARALLEL_MIXED_ENTRY'
   | 'PARALLEL_UNJOINED'
+  | 'JOIN_ISOLATION_NESTED'
   | 'JOIN_PARTIAL'
   | 'JOIN_SPLIT'
   | 'JOIN_SINGLE_INPUT'
@@ -153,6 +154,7 @@ export type PlanStep =
   | (StepBase & {
       kind: 'join';
       policy: JoinNode['policy'];
+      branchWorktrees?: JoinNode['branchWorktrees'];
       next: PlanTarget[];
       /**
        * The fan-out whose branches this Join gathers: the source port (`node\u0000port`) and its
@@ -910,7 +912,7 @@ function concurrent(a: Branches, b: Branches): boolean {
   return false;
 }
 
-const WRITE_TOOLS = new Set<WorkTool>(['write_file', 'delete_file', 'move_file']);
+const WRITE_TOOLS = new Set<WorkTool>(['write_file', 'delete_file', 'move_file', 'run_command']);
 
 // A box is split in two virtual vertices: B#in (enter → body) and B#out (exit → next, exhausted)
 // joined by B#in → B#out. Edges into "repeat" are the only back edges a Corral may have.
@@ -1236,6 +1238,23 @@ function checkParallel(
       c.error('JOIN_SPLIT', 'one all Join gathers the branches of a fan-out', { nodeId });
   }
 
+  const isolatedPorts = new Set<string>();
+  for (const node of c.definition.nodes) {
+    if (node.type !== 'join' || node.branchWorktrees !== 'isolated') continue;
+    const gathers = c.gathers.get(node.id);
+    if (gathers) isolatedPorts.add(gathers.port);
+  }
+  for (const node of c.definition.nodes) {
+    if (
+      node.type === 'join' &&
+      node.branchWorktrees === 'isolated' &&
+      open(context.get(node.id) ?? new Map()).some(([port]) => isolatedPorts.has(port))
+    )
+      c.error('JOIN_ISOLATION_NESTED', 'an isolated Join cannot run in an already isolated arm', {
+        nodeId: node.id,
+      });
+  }
+
   const writers = c.definition.nodes.filter(
     (n): n is AgentNode =>
       n.type === 'agent' &&
@@ -1246,7 +1265,10 @@ function checkParallel(
   const warned = new Set<string>();
   for (const [i, a] of writers.entries()) {
     for (const b of writers.slice(i + 1)) {
-      if (!concurrent(context.get(a.id) as Branches, context.get(b.id) as Branches)) continue;
+      const shared = new Map(
+        [...(context.get(a.id) as Branches)].filter(([port]) => !isolatedPorts.has(port)),
+      );
+      if (!concurrent(shared, context.get(b.id) as Branches)) continue;
       for (const node of [a, b]) {
         if (warned.has(node.id)) continue;
         warned.add(node.id);
@@ -1525,6 +1547,7 @@ function lower(c: Context, graph: Graph): CompiledPlan {
           ...base,
           kind: 'join',
           policy: node.policy,
+          ...(node.branchWorktrees ? { branchWorktrees: node.branchWorktrees } : {}),
           next: targetsOf(id, 'out'),
           gathers: c.gathers.get(id) ?? null,
         };

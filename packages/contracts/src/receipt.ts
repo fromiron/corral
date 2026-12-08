@@ -1,10 +1,19 @@
 import { z } from 'zod';
 import { CommandError } from './errors.ts';
 import { Identifier } from './ids.ts';
+import { SecretResponseRecord } from './secret-requests.ts';
 import { ReceiptStatus } from './states.ts';
 
 /** See docs/specs/api-contract.md §2. `accepted` means committed, never applied (docs/specs/features/reins.md §3). */
 export const Receipt = z.strictObject({
+  secretResponse: SecretResponseRecord.optional(),
+  joinApply: z
+    .strictObject({
+      operationId: Identifier,
+      beforeCheckpointId: Identifier.nullable(),
+      state: z.enum(['applied', 'partial', 'uncertain', 'refused']),
+    })
+    .optional(),
   commandId: Identifier,
   runId: Identifier,
   status: ReceiptStatus,

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "string",
+  "enum": [
+    "all",
+    "review_requested",
+    "mine"
+  ],
+  "$id": "urn:corral:project-pull-request-filter:1",
+  "title": "ProjectPullRequestFilter"
+}

@@ -22,7 +22,7 @@ export type MentionSource = 'files' | 'results' | 'roles';
 
 export interface PinItem {
   id: string;
-  kind: 'thread' | 'pull_request';
+  kind: 'thread' | 'github_number';
   label: string;
   detail?: string;
   token: string;
@@ -36,7 +36,7 @@ export interface MentionSearch {
 }
 
 export interface Trigger {
-  kind: 'slash' | 'mention' | 'pull_request';
+  kind: 'slash' | 'mention' | 'github_number';
   query: string;
   start: number;
   end: number;
@@ -52,10 +52,10 @@ export function triggerAt(text: string, caret: number): Trigger | null {
     const start = mention.index + (mention[1]?.length ?? 0);
     return { kind: 'mention', query: (mention[2] ?? '').replace(/^"/, ''), start, end: caret };
   }
-  const pullRequest = /(^|\s)#([1-9]\d{0,8})$/.exec(before);
-  if (pullRequest) {
-    const start = pullRequest.index + (pullRequest[1]?.length ?? 0);
-    return { kind: 'pull_request', query: pullRequest[2] ?? '', start, end: caret };
+  const number = /(^|\s)#([1-9]\d{0,8})$/.exec(before);
+  if (number) {
+    const start = number.index + (number[1]?.length ?? 0);
+    return { kind: 'github_number', query: number[2] ?? '', start, end: caret };
   }
   return null;
 }
@@ -70,13 +70,13 @@ export function threadPin(session: { sessionId: string; title: string }): PinIte
   };
 }
 
-export function pullRequestPin(number: number, label: string): PinItem {
+export function githubPin(number: number): PinItem {
   return {
-    id: `pull_request:${number}`,
-    kind: 'pull_request',
-    label,
+    id: `github_number:${number}`,
+    kind: 'github_number',
+    label: `#${number}`,
     token: `#${number}`,
-    request: { kind: 'pull_request', number },
+    request: { kind: 'github_number', number },
   };
 }
 

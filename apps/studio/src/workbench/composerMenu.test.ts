@@ -1,11 +1,11 @@
 import type { RunReference } from '@corral/contracts';
 import { describe, expect, it } from 'vitest';
 import {
+  githubPin,
   type MentionItem,
   mentionToken,
   menuPlacement,
   pickedReferences,
-  pullRequestPin,
   removeMention,
   replaceTrigger,
   restoredMentions,
@@ -204,14 +204,14 @@ describe('composer triggers', () => {
     expect(triggerAt('@a done', 7)).toBeNull();
   });
 
-  it('offers a pull request pin only for `#` and a number after a space or at the start', () => {
+  it('offers one GitHub number pin only for `#` and a number after a space or at the start', () => {
     expect(triggerAt('see #12', 7)).toEqual({
-      kind: 'pull_request',
+      kind: 'github_number',
       query: '12',
       start: 4,
       end: 7,
     });
-    expect(triggerAt('#3', 2)).toEqual({ kind: 'pull_request', query: '3', start: 0, end: 2 });
+    expect(triggerAt('#3', 2)).toEqual({ kind: 'github_number', query: '3', start: 0, end: 2 });
     for (const [text, caret] of [
       ['#', 1],
       ['#0', 2],
@@ -220,9 +220,10 @@ describe('composer triggers', () => {
       ['#12 done', 8],
     ] as const)
       expect(triggerAt(text, caret), text).toBeNull();
-    expect(pullRequestPin(12, 'PR #12')).toMatchObject({
+    expect(githubPin(12)).toMatchObject({
+      label: '#12',
       token: '#12',
-      request: { kind: 'pull_request', number: 12 },
+      request: { kind: 'github_number', number: 12 },
     });
     expect(threadPin({ sessionId: 'session-b', title: 'Release notes' })).toMatchObject({
       token: '@"Release notes"',

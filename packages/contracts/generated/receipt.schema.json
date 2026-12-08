@@ -2,6 +2,77 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
+    "secretResponse": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "envSlots": {
+          "minItems": 1,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!(?:PATH|LD_PRELOAD|NODE_OPTIONS|HOME|SHELL)$|DYLD_)[A-Z_][A-Z0-9_]*$"
+          },
+          "uniqueItems": true
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "provided",
+            "declined"
+          ]
+        },
+        "injected": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "requestId",
+        "envSlots",
+        "outcome",
+        "injected"
+      ],
+      "additionalProperties": false
+    },
+    "joinApply": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "beforeCheckpointId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "applied",
+            "partial",
+            "uncertain",
+            "refused"
+          ]
+        }
+      },
+      "required": [
+        "operationId",
+        "beforeCheckpointId",
+        "state"
+      ],
+      "additionalProperties": false
+    },
     "commandId": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"

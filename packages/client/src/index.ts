@@ -58,6 +58,8 @@ import type {
   ProfileContextOverrides,
   ProfileContextPolicy,
   ProfileContextResolution,
+  ProjectPullRequestFilter,
+  ProjectPullRequestList,
   PullRequestDraft,
   PullRequestDraftRequest,
   PullRequestImagesConfig,
@@ -70,6 +72,7 @@ import type {
   RegisterExternalAgent,
   RegressionEval,
   RestoreCheckpoint,
+  SecretResponseSubmission,
   SharedConfigStatus,
   SkillAdoption,
   SkillAdoptRequest,
@@ -198,6 +201,8 @@ import {
   type LspProposalSummary,
   type ManagedHook,
   type McpServerDraft,
+  type PortCandidate,
+  PreviewCandidateList,
   type ProjectToolConfig,
   type ProjectToolConfigRevision,
   type Receipt,
@@ -705,6 +710,16 @@ export class HttpSseTransport implements RuntimeTransport {
     return body;
   }
 
+  async sendSecretResponse(runId: string, submission: SecretResponseSubmission): Promise<Receipt> {
+    const response = await this.http.request(
+      `/runs/${encodeURIComponent(runId)}/secret-responses`,
+      { method: 'POST', body: JSON.stringify(submission) },
+    );
+    const body = (await response.json()) as Receipt & { error?: unknown };
+    if (!('status' in body)) throw await apiErrorFrom(response, body);
+    return body;
+  }
+
   async getReceipt(runId: string, commandId: string): Promise<Receipt | null> {
     const response = await this.http.request(
       `/runs/${encodeURIComponent(runId)}/commands/${encodeURIComponent(commandId)}`,
@@ -1010,6 +1025,15 @@ function checkFrameSize(block: string, allowLargeDomain: boolean) {
   if (allowLargeDomain && header && block.indexOf('\n', header[0].length) === -1) return;
   if (new TextEncoder().encode(block).byteLength > 2 * 1024 * 1024)
     throw new InvalidEventStream('event stream frame exceeds the size limit');
+}
+
+function previewCandidates(data: string): PortCandidate[] | undefined {
+  try {
+    const parsed = PreviewCandidateList.safeParse(JSON.parse(data));
+    return parsed.success ? parsed.data.candidates : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseFrame(block: string): { event: string; data: string } | null {
@@ -2397,6 +2421,15 @@ export interface ChangeSetView {
   unavailable: string | null;
   files: FileChangeView[];
   runs?: string[];
+  reviewComparison?: {
+    copyGeneration: number;
+    origin: {
+      headSha: string;
+      baseRefName: string;
+      baseSha: string;
+      mergeBase: string;
+    };
+  };
 }
 
 export type FileSideView =
@@ -2470,6 +2503,39 @@ export class ProjectAutomationApi {
     return this.http.json(path, {
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  }
+  listProjectPullRequests(
+    projectId: string,
+    filter: ProjectPullRequestFilter,
+  ): Promise<ProjectPullRequestList> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/pull-requests?filter=${filter}`);
+  }
+  createPrReviewSession(
+    projectId: string,
+    input: import('@corral/contracts').CreatePrReviewSessionRequest,
+  ): Promise<import('@corral/core').CreatePrReviewSessionResponse> {
+    return this.send(
+      `/projects/${encodeURIComponent(projectId)}/pr-review-sessions`,
+      'POST',
+      input,
+    );
+  }
+  refreshPrReviewSession(
+    sessionId: string,
+    input: import('@corral/contracts').RefreshPrReviewSessionRequest,
+  ): Promise<{ session: import('@corral/core').StoredWorkSession; copyGeneration: number }> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/pr-review/refresh`, 'POST', input);
+  }
+  reviewSharedConfig(sessionId: string): Promise<import('@corral/contracts').SharedConfigStatus> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/shared-config`);
+  }
+  trustReviewSharedConfig(
+    sessionId: string,
+    expectedHash: string,
+  ): Promise<import('@corral/contracts').SharedConfigStatus> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/shared-config/trust`, 'POST', {
+      expectedHash,
     });
   }
   prImages(
@@ -2594,6 +2660,22 @@ export class WorkspacesApi {
   exportRunArchive(runId: string): Promise<Extract<RunArchive, { visibility: 'public' }>> {
     return this.send(`/runs/${encodeURIComponent(runId)}/export`);
   }
+  joinBranches(
+    runId: string,
+  ): Promise<{ branches: { splitActivationId: string; armIndex: number; branch: string }[] }> {
+    return this.send(`/runs/${encodeURIComponent(runId)}/join-branches`);
+  }
+  materializeJoinBranches(
+    runId: string,
+    splitActivationId: string,
+    armIndices?: number[],
+  ): Promise<{ branches: { armIndex: number; branch: string }[] }> {
+    return this.send(
+      `/runs/${encodeURIComponent(runId)}/join-worktrees/${encodeURIComponent(splitActivationId)}/materialize-branches`,
+      'POST',
+      armIndices ? { armIndices } : {},
+    );
+  }
   registerInteractiveCanvas(registration: {
     html: string;
   }): Promise<import('@corral/contracts').InteractiveCanvas> {
@@ -2645,7 +2727,7 @@ export class WorkspacesApi {
     sessionId: string,
     operationId: string,
     offset = 0,
-  ): Promise<{ text: string; nextOffset: number; bytes: number; truncated: boolean }> {
+  ): Promise<{ text: string; nextOffset: number; bytes?: number; truncated: boolean }> {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/processes/${encodeURIComponent(operationId)}/output?offset=${offset}`,
     );
@@ -2662,9 +2744,17 @@ export class WorkspacesApi {
   previews(sessionId: string): Promise<import('./preview.ts').WorkspacePreview[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/previews`);
   }
+  previewCandidates(sessionId: string): Promise<PortCandidate[]> {
+    return this.send<PreviewCandidateList>(
+      `/sessions/${encodeURIComponent(sessionId)}/previews/candidates`,
+    ).then((list) => list.candidates);
+  }
   watchPreviews(
     sessionId: string,
-    handlers: { changed: () => void; error: () => void },
+    handlers: {
+      changed: (candidates?: PortCandidate[]) => void;
+      error: () => void;
+    },
   ): () => void {
     const controller = new AbortController();
     const { signal } = controller;
@@ -2678,7 +2768,8 @@ export class WorkspacesApi {
         await readSse(
           response.body,
           (frame) => {
-            if (frame.event === 'workspace.preview') handlers.changed();
+            if (frame.event === 'workspace.preview')
+              handlers.changed(previewCandidates(frame.data));
           },
           () => signal.aborted,
         );
@@ -2711,6 +2802,13 @@ export class WorkspacesApi {
       `/sessions/${encodeURIComponent(sessionId)}/images?${new URLSearchParams({ name })}`,
       { method: 'POST', headers: { 'content-type': 'image/png' }, body, signal },
     );
+  }
+  async imageBlob(sessionId: string, imageId: string): Promise<Blob> {
+    const response = await this.http.request(
+      `/sessions/${encodeURIComponent(sessionId)}/images/${encodeURIComponent(imageId)}`,
+    );
+    if (!response.ok) throw await apiError(response);
+    return response.blob();
   }
   imageUrl(sessionId: string, imageId: string): string {
     return `${this.http.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/images/${encodeURIComponent(imageId)}`;
@@ -3347,12 +3445,7 @@ export class WorkspacesApi {
   }
   decide(
     sessionId: string,
-    decision: {
-      from: string;
-      to: string;
-      decision: 'approved' | 'changes_requested';
-      note: string;
-    },
+    decision: import('@corral/contracts').ReviewDecisionRequest,
   ): Promise<{ decisionId: string }> {
     return this.send(`${this.s(sessionId)}/decisions`, 'POST', decision);
   }

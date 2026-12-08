@@ -14,6 +14,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 프로젝트·세션·컴포저·편집기·Git·터미널 | [workbench.md](workbench.md) |
 | 대화의 입력·전송·활동 바·응답 자리·튐 없는 본문 | [features/composer-flow.md](features/composer-flow.md), [features/presence.md](features/presence.md), [features/reply-citation.md](features/reply-citation.md) |
 | 사용 한도로 실패한 요청을 한도가 풀린 뒤 다시 보내기 | [features/usage-limit-resend.md](features/usage-limit-resend.md) |
+| 명령 한 번에 비밀 환경 변수 전달 | [features/secret-requests.md](features/secret-requests.md) |
 | 공급자 인계·로컬 CLI 대화 가져오기 | [features/provider-handoff-import.md](features/provider-handoff-import.md) |
 | Paddock에서 갈라 나온 서브세션·목록의 가족·부모에 합치기 | [features/sub-sessions.md](features/sub-sessions.md) |
 | 새 Paddock마다 한 번 도는 준비 명령·기다리는 요청·중지와 다시 준비 | [features/paddock-setup.md](features/paddock-setup.md) |

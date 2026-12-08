@@ -174,3 +174,28 @@ it.each(['active', 'uncertain'] as const)(
     expect(access.get(owner)?.state).toBe(state);
   },
 );
+
+it('a lending run lets one person write, and an unconfirmed person writer still holds the copy', () => {
+  const { db, path } = setup();
+  const waiting = { kind: 'run', id: 'waiting_join' } as const;
+  const access = new WorkspaceAccessStore(db, false, (runId) => runId === waiting.id);
+  access.acquire(waiting, 's1', path, true, 1);
+  access.pin(waiting, 'tree-at-start');
+  const person = { kind: 'user', id: 'task' } as const;
+  access.acquire(person, 's1', path, true, 1);
+  const second = { kind: 'user', id: 'second_task' } as const;
+  expect(() => access.acquire(second, 's1', path, true, 1)).toThrow(
+    expect.objectContaining({ code: 'RUN_ALREADY_ACTIVE' }),
+  );
+  expect(() => access.acquire(second, 's2', path, true, 1)).toThrow(
+    expect.objectContaining({ code: 'RUN_ALREADY_ACTIVE' }),
+  );
+  access.release(person, false);
+  expect(access.get(person)?.state).toBe('uncertain');
+  expect(() => access.acquire({ kind: 'run', id: 'reader' }, 's1', path, false, 1)).toThrow(
+    expect.objectContaining({ code: 'RESOURCE_CAPACITY' }),
+  );
+  expect(() => access.acquire(second, 's1', path, true, 1)).toThrow(
+    expect.objectContaining({ code: 'RUN_ALREADY_ACTIVE' }),
+  );
+});

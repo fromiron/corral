@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import type { TerminalView } from '@corral/contracts';
+import type { PortCandidate, TerminalView } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { type LivePreviews, LivePreviewsContext } from '../livePreviews.tsx';
 import type { TerminalStore } from './store.ts';
 import { TerminalScreen } from './TerminalScreen.tsx';
 
@@ -116,6 +117,7 @@ afterEach(async () => {
 async function mount(
   store: TerminalStore,
   props: Partial<Parameters<typeof TerminalScreen>[0]> = {},
+  previews: LivePreviews | null = null,
 ) {
   const container = document.createElement('div');
   document.body.append(container);
@@ -127,14 +129,16 @@ async function mount(
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <TerminalScreen
-          store={store}
-          sessionId="session"
-          terminalId="terminal"
-          move={{ to: 'dock', onMove: vi.fn() }}
-          onExitToTab={vi.fn()}
-          {...props}
-        />
+        <LivePreviewsContext.Provider value={previews}>
+          <TerminalScreen
+            store={store}
+            sessionId="session"
+            terminalId="terminal"
+            move={{ to: 'dock', onMove: vi.fn() }}
+            onExitToTab={vi.fn()}
+            {...props}
+          />
+        </LivePreviewsContext.Provider>
       </IntlProvider>,
     ),
   );
@@ -278,4 +282,63 @@ it('says a save is waiting for this terminal only when the refusal names this te
     const other = await mount(fakeStore(view()), { documents: waiting(owner) });
     expect(other.querySelector('[data-testid="terminal-blocking"]')).toBeNull();
   }
+});
+
+// session-panel.md: a terminal's own ports open from its ⋯ menu, first, before the move.
+it('⋯ starts with “Open preview (:port)” for each port this terminal printed, and none for another terminal', async () => {
+  const port = (id: string, ownerId: string, number: number): PortCandidate => ({
+    id,
+    ownerKind: 'terminal',
+    ownerId,
+    ownerLabel: 'Terminal 1',
+    port: number,
+    copyGeneration: 1,
+    observedAt: '2026-12-08T00:00:00.000Z',
+  });
+  const mine = port('candidate_mine', 'terminal', 3000);
+  const openCandidate = vi.fn();
+  const previews: LivePreviews = {
+    sessionId: 'session',
+    state: 'ready',
+    leases: [],
+    candidates: [mine, port('candidate_other', 'terminal_2', 4000)],
+    runIds: [],
+    open: vi.fn(),
+    retry: vi.fn(),
+    openCandidate,
+  };
+  const container = await mount(fakeStore(view()), {}, previews);
+  await press(more(container));
+  expect(rows()[0]).toContain('Open preview (:3000)');
+  expect(rows().join('|')).not.toContain(':4000');
+  await press(row('Open preview (:3000)'));
+  expect(openCandidate).toHaveBeenCalledWith(mine);
+});
+
+it('⋯ offers no port where a preview cannot open', async () => {
+  const container = await mount(
+    fakeStore(view()),
+    {},
+    {
+      sessionId: 'session',
+      state: 'ready',
+      leases: [],
+      candidates: [
+        {
+          id: 'candidate_mine',
+          ownerKind: 'terminal',
+          ownerId: 'terminal',
+          ownerLabel: 'Terminal 1',
+          port: 3000,
+          copyGeneration: 1,
+          observedAt: '2026-12-08T00:00:00.000Z',
+        },
+      ],
+      runIds: [],
+      open: vi.fn(),
+      retry: vi.fn(),
+    },
+  );
+  await press(more(container));
+  expect(rows().join('|')).not.toContain('Open preview');
 });

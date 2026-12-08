@@ -4884,6 +4884,57 @@
         "payload": {
           "type": "object",
           "properties": {
+            "workspaceRef": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "session_paddock"
+                    },
+                    "sessionId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sessionId"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "run_arm_paddock"
+                    },
+                    "runId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    },
+                    "splitActivationId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    },
+                    "armIndex": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "runId",
+                    "splitActivationId",
+                    "armIndex"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
             "executionId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -5022,6 +5073,57 @@
                     {
                       "type": "object",
                       "properties": {
+                        "workspaceRef": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "session_paddock"
+                                },
+                                "sessionId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "sessionId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "run_arm_paddock"
+                                },
+                                "runId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                },
+                                "splitActivationId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                },
+                                "armIndex": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "runId",
+                                "splitActivationId",
+                                "armIndex"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
                         "checkpointId": {
                           "type": "string",
                           "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -7638,6 +7740,57 @@
                     {
                       "type": "object",
                       "properties": {
+                        "workspaceRef": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "session_paddock"
+                                },
+                                "sessionId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "sessionId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "run_arm_paddock"
+                                },
+                                "runId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                },
+                                "splitActivationId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                },
+                                "armIndex": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "runId",
+                                "splitActivationId",
+                                "armIndex"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
                         "checkpointId": {
                           "type": "string",
                           "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -8139,9 +8292,261 @@
         "payload": {
           "type": "object",
           "properties": {
+            "joinWorktrees": {
+              "type": "object",
+              "properties": {
+                "purpose": {
+                  "type": "string",
+                  "const": "join_worktrees"
+                },
+                "splitActivationId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "arms": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "armIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "firstStepLabel": {
+                        "type": "string"
+                      },
+                      "ref": {
+                        "type": "string",
+                        "format": "starts_with",
+                        "pattern": "^refs\\/corral\\/run\\/.*"
+                      },
+                      "treeHash": {
+                        "type": "string",
+                        "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                      },
+                      "changedFiles": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "armIndex",
+                      "firstStepLabel",
+                      "ref",
+                      "treeHash",
+                      "changedFiles"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "canApply": {
+                  "type": "boolean"
+                },
+                "mergeStatus": {
+                  "type": "string",
+                  "enum": [
+                    "clean",
+                    "conflict",
+                    "indeterminate"
+                  ]
+                },
+                "mergedTreeHash": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "conflictFiles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "controlRevision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "purpose",
+                "splitActivationId",
+                "arms",
+                "canApply",
+                "mergeStatus",
+                "mergedTreeHash",
+                "conflictFiles",
+                "controlRevision"
+              ],
+              "additionalProperties": false
+            },
             "approvalId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "secretRequest": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "hostId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "runId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "executionId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "attemptNo": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "effectId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "operationId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "workspaceRef": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "session_paddock"
+                        },
+                        "sessionId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "sessionId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "run_arm_paddock"
+                        },
+                        "runId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                        },
+                        "splitActivationId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                        },
+                        "armIndex": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "runId",
+                        "splitActivationId",
+                        "armIndex"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "copyGeneration": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "planFingerprint": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "commandPreview": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32000
+                },
+                "shell": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "cwd": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "."
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                    }
+                  ]
+                },
+                "envSlots": {
+                  "minItems": 1,
+                  "maxItems": 4,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?!(?:PATH|LD_PRELOAD|NODE_OPTIONS|HOME|SHELL)$|DYLD_)[A-Z_][A-Z0-9_]*$"
+                  },
+                  "uniqueItems": true
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "revision": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "requestId",
+                "hostId",
+                "runId",
+                "executionId",
+                "attemptNo",
+                "effectId",
+                "operationId",
+                "workspaceRef",
+                "copyGeneration",
+                "planFingerprint",
+                "commandPreview",
+                "shell",
+                "cwd",
+                "envSlots",
+                "reason",
+                "revision"
+              ],
+              "additionalProperties": false
             },
             "kind": {
               "type": "string",
@@ -8206,7 +8611,8 @@
                   "enum": [
                     "check",
                     "lsp",
-                    "tool"
+                    "tool",
+                    "secret"
                   ]
                 },
                 "executionId": {
@@ -8359,6 +8765,42 @@
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
             },
+            "secretResponse": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "envSlots": {
+                  "minItems": 1,
+                  "maxItems": 4,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?!(?:PATH|LD_PRELOAD|NODE_OPTIONS|HOME|SHELL)$|DYLD_)[A-Z_][A-Z0-9_]*$"
+                  },
+                  "uniqueItems": true
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "provided",
+                    "declined"
+                  ]
+                },
+                "injected": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "requestId",
+                "envSlots",
+                "outcome",
+                "injected"
+              ],
+              "additionalProperties": false
+            },
             "decision": {
               "type": "string",
               "enum": [
@@ -8403,6 +8845,125 @@
             "decision",
             "actor",
             "subjectVersionIds"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "eventId",
+        "runId",
+        "runSeq",
+        "recordedAt",
+        "actor",
+        "causedByEventIds",
+        "type",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "0.1"
+        },
+        "eventId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "runSeq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "recordedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "user",
+                "runtime",
+                "agent"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "executionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "taskId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "commandId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "causedByEventIds": {
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+          }
+        },
+        "type": {
+          "type": "string",
+          "const": "secret.injected"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "envSlots": {
+              "minItems": 1,
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?!(?:PATH|LD_PRELOAD|NODE_OPTIONS|HOME|SHELL)$|DYLD_)[A-Z_][A-Z0-9_]*$"
+              },
+              "uniqueItems": true
+            },
+            "outcome": {
+              "type": "string",
+              "const": "provided"
+            },
+            "injected": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "requestId",
+            "envSlots",
+            "outcome",
+            "injected"
           ],
           "additionalProperties": false
         }
@@ -9287,6 +9848,54 @@
                           "throughRunId",
                           "turns",
                           "snapshotAt",
+                          "truncated"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "issue"
+                          },
+                          "repository": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}$"
+                          },
+                          "number": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100000000
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "OPEN",
+                              "CLOSED"
+                            ]
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "observedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "truncated": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "repository",
+                          "number",
+                          "state",
+                          "updatedAt",
+                          "observedAt",
                           "truncated"
                         ],
                         "additionalProperties": false
@@ -13557,6 +14166,15 @@
         "payload": {
           "type": "object",
           "properties": {
+            "splitActivationId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "winningArmIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
             "nodeId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"

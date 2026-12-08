@@ -230,14 +230,31 @@ describe('team templates', () => {
     });
   });
 
-  it.each(TEAM_TEMPLATE_IDS)('%s passes strict compile without a diagnostic', (id) => {
-    const definition = build(id);
-    expect(Definition.parse(definition)).toEqual(definition);
-    const compiled = compileDefinition(definition, { knownModelProfiles: ['model-a', 'model-b'] });
-    expect(compiled.diagnostics).toEqual([]);
-    expect(compiled.ok).toBe(true);
-    expect(planRun(definition).ok).toBe(true);
-  });
+  const PARALLEL_COMMAND_WARNING_SEATS: Partial<Record<TeamTemplateId, readonly string[]>> = {
+    'adversarial-review': ['attack_a', 'attack_b'],
+    'code-investigation': ['history', 'trace'],
+  };
+
+  it.each(TEAM_TEMPLATE_IDS)(
+    '%s passes strict compile with only expected parallel-command warnings',
+    (id) => {
+      const definition = build(id);
+      expect(Definition.parse(definition)).toEqual(definition);
+      const compiled = compileDefinition(definition, {
+        knownModelProfiles: ['model-a', 'model-b'],
+      });
+      const expectedWarnings = (PARALLEL_COMMAND_WARNING_SEATS[id] ?? []).map((nodeId) => ({
+        code: 'PARALLEL_WRITERS',
+        severity: 'warning',
+        nodeId,
+      }));
+      expect(
+        compiled.diagnostics.map(({ code, severity, nodeId }) => ({ code, severity, nodeId })),
+      ).toEqual(expectedWarnings);
+      expect(compiled.ok).toBe(true);
+      expect(planRun(definition).ok).toBe(true);
+    },
+  );
 
   // library.md: the seats that change files and the seats that run commands, per template.
   it.each([

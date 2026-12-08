@@ -1,5 +1,5 @@
 import { pendingInteractions } from '@corral/core';
-import { type RunSessionStore } from '@corral/react';
+import type { RunSessionStore } from '@corral/react';
 import {
   ApprovalPanel,
   Button,
@@ -8,10 +8,12 @@ import {
   isContinueDecision,
   RequestAreaContext,
   RequestRunContext,
+  SecretRequestCard,
 } from '@corral/react/components';
 import { type ReactNode, type Ref, useContext } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { useJoinBranches, useMergeInGit } from './mergeInGit.ts';
 
 /**
  * A run's one response area: its approvals, questions, extension requests and continue-or-stop
@@ -32,6 +34,8 @@ export function RunResponseArea({
   action,
   policySettingsAction,
   onRespond,
+  sessionId,
+  secretsShown = true,
 }: {
   session: RunSessionStore;
   onOpenArtifact: (artifactVersionId: string) => void;
@@ -42,6 +46,8 @@ export function RunResponseArea({
   /** A way out of a tool card to the rules of later runs; navigation only. */
   policySettingsAction?: ReactNode;
   onRespond?: () => void;
+  sessionId?: string | null;
+  secretsShown?: boolean;
 }) {
   const tp = useTranslations('Presence');
   const m = useTranslations('RunMonitor');
@@ -49,6 +55,13 @@ export function RunResponseArea({
   // Where several runs' areas stand together (the tray), each is named by its run.
   const run = useContext(RequestRunContext);
   const waiting = useStore(session, (s) => pendingInteractions(s.events, s.projection).length);
+  const onMergeInGit = useMergeInGit(runId, sessionId);
+  const joinWaiting = useStore(session, (s) =>
+    Object.values(s.projection?.approvals ?? {}).some(
+      (approval) => approval.status === 'pending' && approval.joinWorktrees,
+    ),
+  );
+  const joinBranches = useJoinBranches(joinWaiting ? runId : undefined);
   return (
     <section
       data-testid="run-needs-you"
@@ -65,7 +78,11 @@ export function RunResponseArea({
             {...(onRespond ? {} : { skip: isContinueDecision })}
             {...(action ? { action } : {})}
             {...(policySettingsAction && !onRespond ? { policySettingsAction } : {})}
+            {...(onMergeInGit ? { onMergeInGit, joinBranches } : {})}
           />
+          {secretsShown ? (
+            <SecretRequestCard session={session} readOnly={Boolean(onRespond)} />
+          ) : null}
           {onRespond ? (
             waiting > 0 ? (
               <div className="mt-2 flex justify-end">

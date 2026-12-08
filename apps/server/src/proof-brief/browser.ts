@@ -16,6 +16,7 @@ export function browserCapture(
   service: NonNullable<ProjectToolConfig['previewServices']>[number],
   executablePath: string,
   timers: Scheduler,
+  authorizeLaunch: () => void,
   signal?: AbortSignal,
 ): CaptureInput['capture'] {
   return async ({ directory, home, port, scenario }) => {
@@ -24,6 +25,7 @@ export function browserCapture(
       throw new CaptureFailure('fixture_mismatch');
     const shell = await resolveShellCommand(service.command, service.shellId);
     const env = commandEnvironment(home);
+    authorizeLaunch();
     const child = spawnOwnedProcess(shell.executable, shell.args, {
       cwd,
       env: { ...env, HOST: '127.0.0.1', PORT: String(port) },

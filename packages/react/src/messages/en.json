@@ -1258,7 +1258,25 @@
     "continueAnswered": "Answered",
     "continueRegion": "Continue or stop",
     "continueRegionOfRun": "{run} · Continue or stop",
-    "continueStopped": "Stopped"
+    "continueStopped": "Stopped",
+    "join": {
+      "title": "Apply branch changes",
+      "explain": "The parallel branches changed files in their own worktrees. Choose whether to apply them to this session's worktree.",
+      "files": "{count, plural, one {# file} other {# files}}",
+      "noChanges": "No changes",
+      "conflicts": "{count, plural, one {# conflict} other {# conflicts}}",
+      "conflictMark": "conflict",
+      "conflict": "{count, plural, one {# conflicting file} other {# conflicting files}}: merge in the Git view, then continue with the current worktree.",
+      "indeterminate": "Could not tell whether these merge cleanly. Merge them in the Git view.",
+      "blocked": "Another run or command was using this session's worktree when the branches joined, so these cannot be applied. Merge them in the Git view.",
+      "mergeInGit": "Merge in the Git view",
+      "mergeArm": "Merge this branch",
+      "continue": "Continue with the current worktree",
+      "apply": "Apply to the worktree and continue",
+      "materializeFailed": "Could not create the branches: {message}",
+      "doneApply": "Applied the branch changes to the worktree",
+      "doneContinue": "Continued with the current worktree"
+    }
   },
   "Inbox": {
     "title": "Needs you",
@@ -1679,7 +1697,15 @@
     "searchTextEmpty": "Search messages and results",
     "needsYou": "Needs you",
     "library": "Library",
-    "newMeeting": "New meeting in {name}"
+    "newMeeting": "New meeting in {name}",
+    "prReviewOpen": "Open PR #{number} for review",
+    "prReviewFork": "Pull requests from a fork cannot be opened for review. Only pull requests from this repository's own branches can.",
+    "prReviewUnread": "Could not read PR #{number}. Check the number and that gh is installed and signed in, then try again.",
+    "prReviewComparison": "Comparison unavailable: the PR's commits or the commit it branched from could not be confirmed. Try again in a moment.",
+    "prReviewNotGithub": "This project's {remote} remote is not a GitHub repository, so its PRs cannot be opened here. Set {remote} to the GitHub repository, then try again.",
+    "prReviewUntrusted": "This project is not trusted yet. Trust it in the project settings, then open the PR again.",
+    "prReviewNoFolder": "No folder is linked to this project. Link one, then open the PR again.",
+    "prReviewFailed": "Could not open PR #{number} for review: {message}"
   },
   "QuickOpen": {
     "title": "Quick open",
@@ -1727,6 +1753,7 @@
     "recall": "Earlier request (empty box)",
     "mention": "Reference a file, folder, result, run or role",
     "slash": "Commands (at the start of a request)",
+    "stash": "Stash or restore the draft",
     "groups": {
       "app": "App and dialogs",
       "session": "Conversations and runs",
@@ -2326,7 +2353,8 @@
       "sessions": "Conversations",
       "materials": "Instructions & memory",
       "runs": "Runs",
-      "environment": "Environment"
+      "environment": "Environment",
+      "pullRequests": "Pull requests"
     },
     "actions": "Actions for {name}",
     "column": {
@@ -2760,7 +2788,8 @@
     "gitReadFailed": "Could not read the Git state: {message}",
     "mergeReadFailed": "Could not read the merge into the parent conversation: {message}",
     "checksReadFailed": "The check records could not be read: {message}",
-    "listReadFailed": "The file list could not be read: {message}"
+    "listReadFailed": "The file list could not be read: {message}",
+    "setupRun": "Run setup command"
   },
   "Review": {
     "commentLine": "Comment on line {line}",
@@ -2870,7 +2899,8 @@
       "summary": "{matches, plural, one {# match} other {# matches}} · {searched}/{total} files",
       "truncated": "Results were cut off",
       "open": "Open {path}, {side} line {line}"
-    }
+    },
+    "decisionCorralOnly": "This decision is recorded in Corral only. No review is left on GitHub."
   },
   "Workbench": {
     "sidebar": "Projects and conversations",
@@ -3087,7 +3117,7 @@
       "run": "Runs",
       "role": "Roles",
       "thread": "Conversations",
-      "pull_request": "Pull requests"
+      "github_number": "Issues and pull requests"
     },
     "fromRun": "from run-{number}",
     "placeholder": "Ask anything… / for commands, @ to reference",
@@ -3278,31 +3308,53 @@
       "busy": "Wait for the current attachment or send to finish, then paste again.",
       "invalid": "This paste contains characters that cannot be saved as a text attachment."
     },
-    "pullRequestPin": "Pull request #{number}",
     "pinDetail": {
       "thread": "Pinned snapshot",
-      "pull_request": "Read once from GitHub"
+      "github_number": "Read once from GitHub"
     },
     "pin": {
       "full": "All five text attachment slots are in use. Remove an attachment to pin this.",
       "denied": "This cannot be pinned. Pin another conversation in this project, or a pull request of a GitHub repository with gh signed in.",
       "missing": "The conversation or pull request was not found.",
-      "failed": "Could not pin this. Try again."
+      "failed": "Could not pin this. Try again.",
+      "github": {
+        "missing": "#{number} was not found in this repository.",
+        "not_github": "The {remote} remote is not a GitHub repository, so #{number} cannot be pinned.",
+        "gh_missing": "GitHub CLI (gh) was not found. Install gh, then pin again.",
+        "gh_signed_out": "gh is not signed in. Run {command} in a terminal, then pin again.",
+        "rate_limited": "GitHub's rate limit was reached, so #{number} was not read. Pin again in a while.",
+        "timeout": "GitHub did not answer within 30 seconds, so #{number} was not read. Pin again.",
+        "read_failed": "#{number} could not be read from GitHub. Pin again.",
+        "is_issue": "#{number} is an issue.",
+        "is_pull_request": "#{number} is a pull request."
+      }
     },
     "stash": {
-      "open": "Stashed prompts: {count}",
-      "title": "Stashed prompts",
-      "save": "Stash current text",
+      "open": "{count, plural, one {# stashed draft} other {# stashed drafts}}",
+      "title": "Stashed drafts",
+      "save": "Stash this draft",
       "restore": "Restore",
       "restoreOne": "Restore “{text}”",
       "delete": "Delete",
       "deleteOne": "Delete “{text}”",
       "command": "Stash prompt",
       "empty": "There is no text to stash.",
-      "full": "The stash holds 20 prompts. Restore or delete one first.",
+      "full": "The stash holds {max} drafts. Restore or delete one, then stash.",
       "tooLarge": "This text is over the 32 KiB stash limit.",
       "unavailable": "This browser could not keep the stash.",
-      "keptAttachments": "Stashed the text. Attachments and images stay in the input."
+      "keptAttachments": "Stashed the text. Attachments and images stay in the input.",
+      "nothing": "There is nothing to stash.",
+      "overTotal": "The stash would pass {size}. Restore or delete one, then stash.",
+      "changed": "The draft changed in another window, so nothing was stashed. The input is unchanged.",
+      "changedWhileStashing": "The draft changed in another window while stashing. The draft is in the stash and the input is unchanged.",
+      "changedAfterStashing": "The stashed content was removed from this input. The saved draft is from the other window.",
+      "keptReferences": "Stashed the draft. The picked references stay in the input.",
+      "expired": "{count, plural, one {# image} other {# images}} expired",
+      "restoredExpired": "Restored without {count} expired {count, plural, one {image} other {images}}.",
+      "restoreAttachments": "Restoring would pass {max} text attachments. Remove some from the input, then restore.",
+      "restoreImages": "Restoring would pass {max} images. Remove some from the input, then restore.",
+      "restoreFailed": "Could not restore. The stash and the input are unchanged.",
+      "restoreChanged": "The draft changed in another window, so nothing was restored. The stash and the input are unchanged."
     },
     "aside": {
       "command": "Ask aside",
@@ -4776,7 +4828,11 @@
     "liveWorktree": "live worktree",
     "runSnapshot": "Run snapshot",
     "readFailed": "Could not read running previews.",
-    "retryList": "Retry"
+    "retryList": "Retry",
+    "candidates": "Ports you can open",
+    "candidateFailed": "Could not open {address}. The service stopped or its port owner could not be confirmed.",
+    "openCandidate": "Open preview (:{port})",
+    "openLocalhost": "Open localhost:{port}"
   },
   "Packages": {
     "title": "Packages",
@@ -5324,7 +5380,8 @@
     "pullRequestSource": "Pull request",
     "threadTurns": "{count, plural, one {# turn} other {# turns}}",
     "truncated": "Truncated",
-    "pinned": "Pinned snapshot"
+    "pinned": "Pinned snapshot",
+    "issueSource": "Issue"
   },
   "Git": {
     "title": "Git",
@@ -5392,7 +5449,15 @@
     "reconcile": "Check outcome and release lock",
     "advancedRunning": "Applying the reviewed Git change…",
     "sequenceConflicted": "Integration paused at conflicts. Edit and save the working files, stage them, then continue.",
-    "mergeIntoParent": "Merge into parent"
+    "mergeIntoParent": "Merge into parent",
+    "remoteAheadUnincorporated": "The remote has commits this worktree does not have. Fetch first.",
+    "pushRewritten": "Push rewritten history",
+    "rewritten": {
+      "title": "Replace the remote branch's history?",
+      "count": "{count, plural, one {# remote commit is} other {# remote commits are}} replaced by the rebased commits.",
+      "keep": "Keep as is",
+      "confirm": "Replace and push"
+    }
   },
   "Checks": {
     "title": "Checks",
@@ -5580,6 +5645,7 @@
     "openConversation": "Open conversation",
     "copyLink": "Copy link to Brief",
     "readOnly": "Read only on this device. Decide on the computer running Corral.",
+    "remoteMoved": "The PR changed on GitHub. Fetch the latest PR commits before deciding.",
     "staleEvidence": "Stale evidence. {detail}",
     "noChanges": "No changes to judge yet.",
     "noWorktree": "This conversation has no worktree, so there is no Brief.",
@@ -6814,7 +6880,8 @@
       "limits": "Run limits",
       "limitsSummary": "Delegation depth {depth} · Agents started {spawns}",
       "maxDelegationDepth": "Delegation depth",
-      "maxSpawns": "Agents started"
+      "maxSpawns": "Agents started",
+      "branchWorktrees": "Separate worktree per branch"
     },
     "connections": "Connections",
     "connectTo": "Connect {port} to…",
@@ -7416,6 +7483,32 @@
         }
       },
       "repositoryChanged": "This copy now pushes to another repository. Close this and open it again."
+    },
+    "fetchLatest": "Fetch latest PR commits",
+    "fetchUncommitted": "Uncommitted changes blocked the fetch. Commit or discard them, then try again.",
+    "fetchFailed": "Could not fetch the latest PR commits: {message}",
+    "list": {
+      "label": "Pull requests",
+      "filterLabel": "Filter",
+      "filter": {
+        "all": "All open PRs",
+        "review_requested": "Review requested",
+        "mine": "My PRs"
+      },
+      "observed": "Observed · {time}",
+      "refresh": "Refresh",
+      "empty": {
+        "all": "No open pull requests",
+        "review_requested": "No pull requests are waiting for your review",
+        "mine": "You have no open pull requests"
+      },
+      "ghMissing": "Install the GitHub CLI (gh) to see the pull request list here",
+      "ghSignedOut": "Run <code>{command}</code> in a terminal to see the pull request list here",
+      "readFailed": "Could not read the pull request list",
+      "fork": "Fork",
+      "forkDetail": "A PR opened from a fork cannot be opened as a review session here.",
+      "openReview": "Open review",
+      "openSession": "Open session: {title}"
     }
   },
   "PullRequestImages": {
@@ -7832,5 +7925,17 @@
     "again": "New question",
     "cite": "Cite to composer",
     "citeFull": "All five text attachment slots are in use. Remove an attachment to cite."
+  },
+  "SecretRequest": {
+    "title": "Secret value request",
+    "titleOf": "{role} · Secret value request",
+    "notice": "Passed to this command once. Not kept in the conversation and erased when the command ends. The command can read this value.",
+    "value": "Value",
+    "show": "Show value",
+    "decline": "Decline",
+    "pass": "Pass",
+    "passed": "The value was passed",
+    "declined": "The request was declined",
+    "noLongerCurrent": "This request is no longer current. The value was not passed."
   }
 }

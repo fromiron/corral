@@ -78,6 +78,11 @@ describe('library templates (docs/specs/features/library.md)', () => {
   // The empty canvas has no nodes, so it cannot be a runnable definition.
   const runnable = WORKSPACE_TEMPLATES.filter((id) => id !== 'blank');
 
+  const PARALLEL_COMMAND_WARNING_SEATS: Partial<Record<string, readonly string[]>> = {
+    'adversarial-review': ['attack_a', 'attack_b'],
+    'code-investigation': ['history', 'trace'],
+  };
+
   it.each(runnable)('%s passes strict compile in both languages', (id) => {
     for (const text of [english, korean]) {
       const definition = templateDefinition(id, `${id.replaceAll('-', '_')}_1`, text);
@@ -85,7 +90,14 @@ describe('library templates (docs/specs/features/library.md)', () => {
       const compiled = compileDefinition(definition, {
         knownModelProfiles: ['model-a', 'model-b'],
       });
-      expect(compiled.diagnostics).toEqual([]);
+      const expectedWarnings = (PARALLEL_COMMAND_WARNING_SEATS[id] ?? []).map((nodeId) => ({
+        code: 'PARALLEL_WRITERS',
+        severity: 'warning',
+        nodeId,
+      }));
+      expect(
+        compiled.diagnostics.map(({ code, severity, nodeId }) => ({ code, severity, nodeId })),
+      ).toEqual(expectedWarnings);
       expect(compiled.ok).toBe(true);
       expect(planRun(definition).ok).toBe(true);
     }

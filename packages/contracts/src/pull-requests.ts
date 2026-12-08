@@ -3,6 +3,26 @@ import { Identifier } from './ids.ts';
 
 const CommitSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 
+export const ReviewPrOrigin = z.strictObject({
+  repository: z.string().min(1),
+  number: z.int().positive(),
+  headRefName: z.string().min(1),
+  headSha: CommitSha,
+  baseRefName: z.string().min(1),
+  baseSha: CommitSha,
+  mergeBase: CommitSha,
+  observedAt: z.iso.datetime(),
+});
+export type ReviewPrOrigin = z.infer<typeof ReviewPrOrigin>;
+
+export const CreatePrReviewSessionRequest = z.strictObject({
+  commandId: Identifier,
+  number: z.int().positive(),
+});
+export type CreatePrReviewSessionRequest = z.infer<typeof CreatePrReviewSessionRequest>;
+export const RefreshPrReviewSessionRequest = z.strictObject({ operationId: Identifier });
+export type RefreshPrReviewSessionRequest = z.infer<typeof RefreshPrReviewSessionRequest>;
+
 export const PullRequestSummary = z.strictObject({
   number: z.number().int().positive(),
   url: z.string().url(),
@@ -23,6 +43,51 @@ export const PullRequestSummary = z.strictObject({
   headRefName: z.string(),
 });
 export type PullRequestSummary = z.infer<typeof PullRequestSummary>;
+
+export const ProjectPullRequestFilter = z.enum(['all', 'review_requested', 'mine']);
+export type ProjectPullRequestFilter = z.infer<typeof ProjectPullRequestFilter>;
+
+export const ProjectPullRequestItem = PullRequestSummary.pick({
+  number: true,
+  title: true,
+  url: true,
+  isDraft: true,
+  headRefName: true,
+  baseRefName: true,
+  checks: true,
+}).extend({
+  author: z.string().nullable(),
+  headRefOid: CommitSha,
+  isFork: z.boolean(),
+  reviewDecision: PullRequestSummary.shape.review,
+  updatedAt: z.iso.datetime(),
+  linkedSession: z
+    .strictObject({
+      sessionId: Identifier,
+      title: z.string(),
+      kind: z.enum(['review', 'author']),
+    })
+    .nullable(),
+});
+export type ProjectPullRequestItem = z.infer<typeof ProjectPullRequestItem>;
+
+const projectListScope = { repository: z.string().min(1), filter: ProjectPullRequestFilter };
+const projectListObservation = z.strictObject({
+  kind: z.literal('ready'),
+  ...projectListScope,
+  observedAt: z.iso.datetime(),
+  truncated: z.boolean(),
+  items: z.array(ProjectPullRequestItem).max(50),
+});
+export const ProjectPullRequestList = z.discriminatedUnion('kind', [
+  projectListObservation,
+  z.strictObject({
+    kind: z.enum(['gh_missing', 'gh_signed_out', 'read_failed']),
+    ...projectListScope,
+    lastObserved: projectListObservation.nullable(),
+  }),
+]);
+export type ProjectPullRequestList = z.infer<typeof ProjectPullRequestList>;
 
 export const PullRequestHead = z.strictObject({
   branch: z.string().min(1).max(255),
@@ -129,6 +194,8 @@ export const PullRequestView = z.discriminatedUnion('kind', [
     base: z.string(),
     pr: PullRequestSummary,
     push: z.boolean(),
+    sync: z.literal(true).optional(),
+    reviewObservation: z.strictObject({ baseSha: CommitSha, stale: z.boolean() }).optional(),
     ...observed,
   }),
   z.strictObject({
@@ -147,7 +214,7 @@ export const PullRequestBaseBranch = z
   .string()
   .max(255)
   .regex(
-    /^(?![-/.])(?!@$)(?!HEAD$)(?!.*(?:\.\.|@\{|\/\.|\/\/|\.lock(?:\/|$)|[/.]$))[^\p{Cc}\s~^:?*\[\\]+$/u,
+    /^(?![-/.])(?!@$)(?!HEAD$)(?!.*(?:\.\.|@\{|\/\.|\/\/|\.lock(?:\/|$)|[/.]$))[^\p{Cc}\s~^:?*[\\]+$/u,
   );
 export const isGitBranchName = (value: string) => PullRequestBaseBranch.safeParse(value).success;
 

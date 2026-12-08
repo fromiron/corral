@@ -200,14 +200,17 @@ export async function ownedWindowsProcessGone(pid: number): Promise<boolean> {
   }
 }
 
-export async function ownedProcessStarted(child: ChildProcess): Promise<boolean> {
+export async function ownedProcessStarted(
+  child: ChildProcess,
+  includeExited = false,
+): Promise<boolean> {
   if (!child.pid) return false;
   if (process.platform !== 'win32') return child.exitCode === null && child.signalCode === null;
   const ownership = owned.get(child.pid);
   if (!ownership) return false;
   for (let attempt = 0; attempt < 400; attempt++) {
     if (child.exitCode !== null || child.signalCode !== null || existsSync(ownership.status))
-      return false;
+      return includeExited && existsSync(`${ownership.status}.started`);
     if (existsSync(`${ownership.status}.started`)) return true;
     await delay(50);
   }

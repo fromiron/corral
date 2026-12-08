@@ -92,9 +92,14 @@ export interface RunSessionState {
     decision: 'approve' | 'reject',
     options?: { routeId?: string; scope?: 'once' | 'run' },
   ): Promise<Receipt>;
+  respondToSecret(approvalId: string, response: SecretResponse): Promise<Receipt>;
   refreshReceipt(commandId: string): Promise<void>;
   dispose(): void;
 }
+
+export type SecretResponse =
+  | { decision: 'provide'; values: Record<string, string> }
+  | { decision: 'decline' };
 
 export type SessionCommand = {
   [K in RunCommand['type']]: Omit<
@@ -134,6 +139,7 @@ export function createRunSession(
   let unsubscribe: (() => void) | null = null;
   let generation = 0;
   let opening: { runId: string; generation: number; promise: Promise<void> } | null = null;
+  const secretCommandIds = new Map<string, string>();
   const receiptRefreshes = new Map<
     string,
     { version: number; dirty: boolean; promise: Promise<void> }
@@ -704,6 +710,49 @@ export function createRunSession(
             ...(scope ? { scope } : {}),
           },
         });
+      },
+
+      async respondToSecret(approvalId, response) {
+        const runId = get().runId;
+        const request = get().projection?.approvals[approvalId]?.secretRequest;
+        if (!runId || !request || !transport.sendSecretResponse)
+          throw new Error('no such secret request');
+        const identity = JSON.stringify([
+          runId,
+          request.requestId,
+          request.attemptNo,
+          request.revision,
+          response.decision,
+        ]);
+        const previousId = secretCommandIds.get(identity);
+        const commandId = previousId ?? newCommandId();
+        if (!previousId) secretCommandIds.set(identity, commandId);
+        const previousReceipt = previousId ? await transport.getReceipt(runId, previousId) : null;
+        let settled = false;
+        try {
+          const receipt =
+            previousReceipt ??
+            (await transport.sendSecretResponse(runId, {
+              commandId,
+              requestId: request.requestId,
+              expectedRevision: request.revision,
+              ...response,
+            }));
+          settled = true;
+          return receipt;
+        } catch (error) {
+          const refusal = error as { status?: number; code?: string } | null;
+          settled =
+            typeof refusal?.status === 'number' &&
+            refusal.status >= 400 &&
+            refusal.status < 500 &&
+            refusal.status !== 408 &&
+            refusal.code !== 'REQUEST_OUTCOME_UNKNOWN';
+          throw error;
+        } finally {
+          if (settled && secretCommandIds.get(identity) === commandId)
+            secretCommandIds.delete(identity);
+        }
       },
 
       async refreshReceipt(commandId) {

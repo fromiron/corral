@@ -209,6 +209,7 @@ function useSessionPreviews(sessionId: string) {
     sessionId,
     state: current?.state ?? 'loading',
     leases: current?.leases ?? [],
+    candidates: current?.candidates ?? [],
     retry,
   } as const;
 }
@@ -360,6 +361,10 @@ function WorkSessionPage() {
   if (closing) askedTab.current = closing.key;
   // A file refused for the 20 문서 tab limit: the panel says why until one of them closes.
   const [limited, setLimited] = useState<string | null>(null);
+  const [candidateFailed, setCandidateFailed] = useState<{
+    sessionId: string;
+    port: number;
+  } | null>(null);
   // The last 문서 tab opened from the tree column, said politely; `n` says it again.
   const [opened, setOpened] = useState<{ sessionId: string; key: TabKey; n: number } | null>(null);
   // The bottom dock's part, made further down: what an address the dock opens is handed to.
@@ -613,6 +618,7 @@ function WorkSessionPage() {
       browserTabs
         ? {
             open: (leaseId, options) => {
+              if (!browserTabs.visiting()) return false;
               const opened = openNow.current({ panel: 'browser', lease: leaseId });
               if (opened && options?.started) browserTabs.started(leaseId);
               return opened;
@@ -977,6 +983,7 @@ function WorkSessionPage() {
   const contextMessages = useTranslations('Context');
   const tpanel = useTranslations('SessionPanel');
   const tdock = useTranslations('Docking');
+  const tpreview = useTranslations('Preview');
   const [terminalSource, setTerminalSource] =
     useState<Extract<TextAttachmentProvenance, { kind: 'terminal' }>>();
   const handleAttachment = (attachment: TextAttachment, capture: AttachmentCapture) => {
@@ -1351,6 +1358,30 @@ function WorkSessionPage() {
           if (previewTabs) previewTabs.open(lease);
           else open({ panel: 'preview' });
         },
+        openCandidate:
+          previewTabs && services.workspaces
+            ? (candidate) => {
+                const workspaces = services.workspaces;
+                const sessionId = session.sessionId;
+                setCandidateFailed(null);
+                void workspaces
+                  ?.startPreview(sessionId, {
+                    candidateId: candidate.id,
+                    ownerKind: candidate.ownerKind,
+                    copyGeneration: candidate.copyGeneration,
+                  })
+                  .then(
+                    (lease) => {
+                      if (!previewTabs.open(lease.leaseId, { started: true }))
+                        void workspaces.stopPreview(sessionId, lease.leaseId).catch(() => {});
+                    },
+                    () => {
+                      if (browserTabs?.visiting())
+                        setCandidateFailed({ sessionId, port: candidate.port });
+                    },
+                  );
+              }
+            : undefined,
       }
     : null;
 
@@ -1371,12 +1402,18 @@ function WorkSessionPage() {
         dockToggle={dockArea.toggle}
         canOpenSubSession={Boolean(copyNow.copy)}
         activeCopy={copyNow.copy}
+        previews={livePreviews}
         onEditTeam={(corralId) => {
           open({ panel: 'graph', corral: corralId });
           return true;
         }}
       />
       <ArchivedSessionNotice key={session.sessionId} session={session} />
+      {!onScreen && candidateFailed?.sessionId === session.sessionId ? (
+        <p role="alert" className="shrink-0 px-4 py-1.5 text-caption text-destructive">
+          {tpreview('candidateFailed', { address: `localhost:${candidateFailed.port}` })}
+        </p>
+      ) : null}
       {session.triage?.reason && !session.archivedAt ? (
         <p role="status" className="shrink-0 px-4 py-1.5 text-caption text-muted-foreground">
           <SessionTriageStatus triage={session.triage} />
@@ -1539,7 +1576,11 @@ function WorkSessionPage() {
                               state.tabs.filter((tab) => tab.kind === 'document').length >=
                                 DOCUMENT_LIMIT
                                 ? tdock('tabLimit')
-                                : null
+                                : candidateFailed?.sessionId === session.sessionId
+                                  ? tpreview('candidateFailed', {
+                                      address: `localhost:${candidateFailed.port}`,
+                                    })
+                                  : null
                             }
                             opened={opened?.sessionId === session.sessionId ? opened : null}
                             state={state}
@@ -1625,6 +1666,7 @@ function RunTab({
           if (selected) writeTab({ panel: 'run', run: runId, ...patch }, options);
         }}
         operable={operable}
+        selected={selected}
         activeTabbed={activeTabbed}
         onOpenRun={onOpenRun}
       />

@@ -45,14 +45,19 @@ import { VisualCompare } from './VisualCompare.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 
-function useStaleEvidence(provenance: ProofBriefView['overallProvenance']) {
+function onlyRemoteMoved(brief: ProofBriefView) {
+  return brief.reviewComparison?.workingTree === brief.headTree;
+}
+
+function useStaleEvidence(provenance: ProofBriefView['overallProvenance'], remoteMoved: boolean) {
   const t = useTranslations('ProofBrief');
   const { staleDetail } = useProvenanceLabels();
-  return provenance.kind === 'stale'
-    ? t('staleEvidence', {
+  if (provenance.kind !== 'stale') return null;
+  return remoteMoved
+    ? t('remoteMoved')
+    : t('staleEvidence', {
         detail: staleDetail(shortTree(provenance.recordedTree), shortTree(provenance.currentTree)),
-      })
-    : null;
+      });
 }
 
 const AnswerBlocks = lazy(() =>
@@ -86,7 +91,9 @@ export function ProofBrief({
   const t = useTranslations('ProofBrief');
   const tc = useTranslations('Criteria');
   const tv = useTranslations('Artifact.verdict');
-  const staleEvidence = useStaleEvidence(brief.overallProvenance);
+  const remoteMoved = onlyRemoteMoved(brief);
+  const staleEvidence = useStaleEvidence(brief.overallProvenance, remoteMoved);
+  const labels = useProvenanceLabels();
   return (
     <div
       data-testid="proof-brief"
@@ -104,8 +111,14 @@ export function ProofBrief({
           </span>
           <CopyTextButton text={`${brief.baseTree} ${brief.headTree}`} code />
         </span>
-        <Provenance provenance={brief.overallProvenance} className="ms-auto" />
-        {staleEvidence ? (
+        <Provenance
+          provenance={brief.overallProvenance}
+          className="ms-auto"
+          labels={
+            remoteMoved && staleEvidence ? { ...labels, staleDetail: () => staleEvidence } : labels
+          }
+        />
+        {staleEvidence && !remoteMoved ? (
           <p
             aria-hidden
             data-testid="brief-stale-detail"
@@ -333,8 +346,21 @@ export function ProofBriefPanel({
               sessionId={session.sessionId}
               from={brief.baseTree}
               to={brief.headTree}
-              changed={tick}
+              expectedCopyGeneration={brief.reviewComparison?.copyGeneration}
+              expectedComparison={
+                brief.reviewComparison
+                  ? {
+                      headSha: brief.reviewComparison.origin.headSha,
+                      baseRefName: brief.reviewComparison.origin.baseRefName,
+                      baseSha: brief.reviewComparison.origin.baseSha,
+                      mergeBase: brief.reviewComparison.origin.mergeBase,
+                    }
+                  : undefined
+              }
+              onConflict={again}
+              changed={`${copyChanged ?? ''}\n${tick}`}
               linked={Boolean(binding)}
+              review={Boolean(session.reviewPrOrigin)}
               folderFailed={folderFailed}
               active={loaded.active}
               primary={brief.overallProvenance.kind !== 'stale'}
@@ -346,6 +372,7 @@ export function ProofBriefPanel({
       </div>
       <DecisionBar
         provenance={brief.overallProvenance}
+        remoteMoved={onlyRemoteMoved(brief)}
         state={readOnly ? 'readOnly' : unchanged ? 'noChanges' : 'open'}
         padded={desk}
         slot={setBarSlot}
@@ -356,17 +383,19 @@ export function ProofBriefPanel({
 
 function DecisionBar({
   provenance,
+  remoteMoved,
   state,
   padded,
   slot,
 }: {
   provenance: ProofBriefView['overallProvenance'];
+  remoteMoved: boolean;
   state: 'open' | 'readOnly' | 'noChanges';
   padded: boolean;
   slot: (node: HTMLElement | null) => void;
 }) {
   const t = useTranslations('ProofBrief');
-  const staleEvidence = useStaleEvidence(provenance);
+  const staleEvidence = useStaleEvidence(provenance, remoteMoved);
   return (
     <div
       data-testid="brief-decision"

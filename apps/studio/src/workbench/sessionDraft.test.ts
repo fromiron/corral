@@ -157,3 +157,45 @@ describe('a carried answer', () => {
     });
   });
 });
+
+// features/transparent-context.md 보관함: the revision other windows compare a restore against.
+describe('the shared draft revision', () => {
+  it('moves with every write and removal, never back to an earlier one, and not on a read', async () => {
+    const {
+      clearSessionDraft,
+      composerDraftRevision,
+      readComposerDraft,
+      storeComposerDraft,
+      writeComposerDraft,
+    } = await import('./sessionDraft.ts');
+    const revision = () => localStorage.getItem('corral:session-draft-revision:shared');
+    const draft = (text: string) => ({ ...parseComposerDraft(null), text });
+    composerDraftRevision('shared');
+    expect(revision()).toBeNull();
+    writeComposerDraft('shared', draft('one'));
+    const first = revision();
+    expect(first).not.toBeNull();
+    writeComposerDraft('shared', draft('one'));
+    readComposerDraft('shared');
+    expect(revision()).toBe(first);
+    writeComposerDraft('shared', draft(''));
+    expect(localStorage.getItem('corral:session-draft:shared')).toBeNull();
+    const cleared = revision();
+    expect([null, first]).not.toContain(cleared);
+    writeComposerDraft('shared', draft('one'));
+    expect([null, first, cleared]).not.toContain(revision());
+
+    localStorage.setItem('corral:session-draft-revision:shared', 'another-window');
+    localStorage.setItem(
+      'corral:session-draft:shared',
+      serializeComposerDraft(draft('theirs')) ?? '',
+    );
+    expect(storeComposerDraft('shared', draft('one\n\nrestored'))).toBe('changed');
+    expect(readComposerDraft('shared').text).toBe('theirs');
+    expect(revision()).toBe('another-window');
+
+    clearSessionDraft('shared');
+    expect(localStorage.getItem('corral:session-draft:shared')).toBeNull();
+    expect(revision()).toBeNull();
+  });
+});

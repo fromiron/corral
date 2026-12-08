@@ -148,6 +148,7 @@ export function RunDetail({
   request = null,
   lead = null,
   conversationOperable,
+  tabSelected = true,
 }: {
   sessionId?: string | null;
   /** The request that started the run, when the caller knows it: the run's title. */
@@ -163,6 +164,7 @@ export function RunDetail({
    * withdrawn) or is covered (maximized, a drawer). Left out on the run's own page.
    */
   conversationOperable?: boolean;
+  tabSelected?: boolean;
 }) {
   const t = useTranslations('RunPage');
   const shell = useTranslations('Shell');
@@ -243,6 +245,7 @@ export function RunDetail({
       search={search}
       setSearch={setSearch}
       embedded={embedded}
+      tabSelected={tabSelected}
       conversation={
         conversationOperable === undefined ? null : conversationOperable ? 'operable' : 'covered'
       }
@@ -265,6 +268,7 @@ function RunWorkspace({
   search,
   setSearch,
   embedded,
+  tabSelected,
   request,
   lead,
   notice,
@@ -281,6 +285,7 @@ function RunWorkspace({
   search: RunDetailSearch;
   setSearch: (patch: RunDetailSearch, options?: { replace?: boolean }) => void;
   embedded: boolean;
+  tabSelected: boolean;
   notice?: ReactNode;
 }) {
   const t = useTranslations('RunPage');
@@ -449,7 +454,7 @@ function RunWorkspace({
     (panel !== 'approval' || (responding && !operable));
   // The response area beside the run is on screen: it is the one way to respond there, so the
   // header's state names the wait without a second Respond.
-  const responseShown = sideShown && panel === 'approval' && responding;
+  const responseShown = tabSelected && sideShown && panel === 'approval' && responding;
   const roundsRespond =
     hasRounds &&
     view === 'rounds' &&
@@ -1086,7 +1091,9 @@ function RunWorkspace({
               {responding ? (
                 <RunResponseArea
                   session={session}
+                  sessionId={sessionId}
                   focusRef={response}
+                  secretsShown={responseShown}
                   onOpenArtifact={openArtifact}
                   {...(panel === 'approval' ? { action: closeDetails } : {})}
                   {...(respondElsewhere ? { onRespond: respondElsewhere } : {})}

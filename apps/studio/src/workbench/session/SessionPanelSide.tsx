@@ -11,6 +11,7 @@ import {
   MenuSubPopup,
   MenuSubTrigger,
   MenuTrigger,
+  SectionLabel,
   TabsClosable,
   type TabsClosableHandle,
   TabsClosablePanel,
@@ -18,6 +19,7 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import {
+  AppWindow,
   File,
   FileDiff,
   FileLock2,
@@ -40,8 +42,11 @@ import { useServices } from '../../services.tsx';
 import { useBrowserPages } from '../browser/browserTabs.tsx';
 import { usePageHoldSwitch } from '../browser/usePageStill.ts';
 import {
+  CandidateRows,
   LivePreviewRows,
   previewPath,
+  shownCandidates,
+  useCandidateOwner,
   useLivePreviews,
   usePreviewSource,
 } from '../livePreviews.tsx';
@@ -373,6 +378,9 @@ export function SessionPanelSide({
   const tPreview = useTranslations('Preview');
   const previews = useLivePreviews();
   const previewSource = usePreviewSource();
+  const candidateOwner = useCandidateOwner();
+  const openCandidate = previews?.openCandidate;
+  const candidates = openCandidate && previews ? shownCandidates(previews) : [];
   const name = usePanelTabName(ctx.runIds, ctx.terminalIds, teamNames);
   const documentNames = documentTabNames(state.tabs);
   const plusLabel = usePlusLabel();
@@ -442,7 +450,18 @@ export function SessionPanelSide({
               );
             })}
           </ul>
+          {openCandidate && candidates.length ? (
+            <section aria-label={tPreview('service')} className="flex min-w-0 flex-col gap-1">
+              <SectionLabel>{tPreview('service')}</SectionLabel>
+              <CandidateRows candidates={candidates} onOpen={openCandidate} />
+            </section>
+          ) : null}
           <LivePreviewRows />
+          {notice ? (
+            <p role="status" className="text-caption text-muted-foreground">
+              {notice}
+            </p>
+          ) : null}
         </div>
       </div>
     );
@@ -553,6 +572,32 @@ export function SessionPanelSide({
                       </MenuItem>
                     );
                   })}
+                  {openCandidate && candidates.length ? (
+                    <MenuSub>
+                      <MenuSubTrigger icon={AppWindow}>{tPreview('service')}</MenuSubTrigger>
+                      <MenuSubPopup aria-label={tPreview('service')} className={HISTORY_LIST}>
+                        {candidates.map((candidate) => {
+                          const address = `localhost:${candidate.port}`;
+                          const owner = candidateOwner(candidate);
+                          return (
+                            <MenuItem
+                              key={candidate.id}
+                              label={`${address} · ${owner}`}
+                              aria-label={`${address} · ${owner}`}
+                              onClick={() => openCandidate(candidate)}
+                            >
+                              <span className="flex min-w-0 flex-col">
+                                <span className="truncate">{address}</span>
+                                <span className="whitespace-normal text-caption text-muted-foreground">
+                                  {owner}
+                                </span>
+                              </span>
+                            </MenuItem>
+                          );
+                        })}
+                      </MenuSubPopup>
+                    </MenuSub>
+                  ) : null}
                   {previews?.state === 'failed' ? (
                     <MenuItem icon={Globe} onClick={previews.retry}>
                       <span className="whitespace-normal">

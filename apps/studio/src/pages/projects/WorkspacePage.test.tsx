@@ -171,7 +171,7 @@ async function settle() {
     });
 }
 
-async function render() {
+async function render(entry = '/projects/alpha') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const root = createRootRoute({
     component: () => (
@@ -193,7 +193,7 @@ async function render() {
       stub('/library/teams'),
       stub('/sessions/$sessionId'),
     ]),
-    history: createMemoryHistory({ initialEntries: ['/projects/alpha'] }),
+    history: createMemoryHistory({ initialEntries: [entry] }),
   });
   const container = document.createElement('div');
   document.body.append(container);
@@ -237,6 +237,62 @@ it('has Conversations, Runs, Environment and Instructions & memory tabs, and no 
   expect(
     [...container.querySelectorAll('button')].some((button) => button.textContent === 'New Crew'),
   ).toBe(false);
+});
+
+it('adds Pull requests after the four tabs only for a GitHub origin, and forgets it without one', async () => {
+  localStorage.setItem('corral:project-tab:alpha', JSON.stringify('pullRequests'));
+  const plain = await render();
+  expect(tabs(plain.container).map(tabName)).toHaveLength(4);
+  expect(
+    plain.container.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+  ).toContain('Conversations');
+  for (const dispose of disposals.splice(0)) await dispose();
+  fixture.data = { ...fixture.data, originRepository: 'acme/widgets' };
+  const listProjectPullRequests = vi.fn(async () => ({
+    kind: 'ready',
+    repository: 'acme/widgets',
+    filter: 'all',
+    observedAt: '2026-12-07T09:30:00.000Z',
+    truncated: false,
+    items: [],
+  }));
+  fixture.services = { ...fixture.services, automation: { listProjectPullRequests } };
+  const github = await render();
+  expect(tabs(github.container).map(tabName).at(-1)).toBe('Pull requests');
+  expect(
+    github.container.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+  ).toContain('Pull requests');
+  expect(listProjectPullRequests).toHaveBeenCalledWith('alpha', 'all');
+});
+
+it('opens Pull requests from its address only when the project has a GitHub origin', async () => {
+  const selected = (container: HTMLElement) =>
+    container.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '';
+  const plain = await render('/projects/alpha#pull-requests');
+  expect(selected(plain.container)).toContain('Conversations');
+  for (const dispose of disposals.splice(0)) await dispose();
+  fixture.data = { ...fixture.data, originRepository: 'acme/widgets' };
+  fixture.services = {
+    ...fixture.services,
+    automation: {
+      listProjectPullRequests: vi.fn(async () => ({
+        kind: 'ready',
+        repository: 'acme/widgets',
+        filter: 'all',
+        observedAt: '2026-12-07T09:30:00.000Z',
+        truncated: false,
+        items: [],
+      })),
+    },
+  };
+  const github = await render('/projects/alpha#pull-requests');
+  expect(selected(github.container)).toContain('Pull requests');
+  const conversations = tabs(github.container).find((tab) => /^Conversations/.test(tabName(tab)));
+  expect(conversations).toBeDefined();
+  await act(async () => conversations?.click());
+  await settle();
+  expect(selected(github.container)).toContain('Conversations');
+  expect(github.router.state.location.href).toBe('/projects/alpha');
 });
 
 it('keeps the tab strip scrolling inside itself under a short fade, tighter where its place is narrow', async () => {
@@ -530,6 +586,31 @@ it('shows the source folder and each working copy, saying where nothing is known
   ).toHaveLength(1);
   expect(panel.textContent).not.toContain(messages.Workspace.folder.ready);
 });
+
+it.each([
+  [true, messages.Git.detached],
+  [false, 'No information'],
+] as const)(
+  'a detached worktree says so in the branch cell only for a review session (%s)',
+  async (review, branch) => {
+    fixture.data.sessions = [
+      {
+        ...session('session_1', 'Fix the build'),
+        ...(review ? { reviewPrOrigin: { number: 128 } as WorkSession['reviewPrOrigin'] } : {}),
+      },
+    ];
+    const workspaces = fixture.services.workspaces as Record<string, unknown>;
+    workspaces.gitStatus = vi.fn(async () => ({ head: { branch: null }, entries: [] }));
+    const { container } = await render();
+    const environment = tabs(container).find((tab) => tabName(tab) === 'Environment');
+    await act(async () => environment?.click());
+    await settle();
+    const row = [...container.querySelectorAll('[role="tabpanel"] tr')].find((tr) =>
+      tr.textContent?.includes('Fix the build'),
+    );
+    expect(row?.querySelectorAll('td')[2]?.textContent).toBe(branch);
+  },
+);
 
 // glossary.md, "Terms with an explanation": the worktree list's section label explains the term by one
 // icon right after it, outside the heading.

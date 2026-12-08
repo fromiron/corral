@@ -28,6 +28,7 @@ import { GitPanel } from './GitPanel.tsx';
 import { PaddockSetupStatus, setupWord } from './PaddockSetupStatus.tsx';
 import { PullRequestRow } from './PullRequestRow.tsx';
 import type { ReviewSearch } from './panels/routes.ts';
+import { ReviewSetup } from './ReviewSetup.tsx';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 /** The Changes tab's sub-views. All but Checkpoints have addresses. */
@@ -166,6 +167,28 @@ function useCopy(
     : { state: 'unknown', ...NOTHING_READ, reread };
 }
 
+function ReviewWorktreeHead({
+  session,
+  setup,
+  onChanged,
+}: {
+  session: WorkSession;
+  setup: PaddockSetup | null;
+  onChanged: () => void;
+}) {
+  const { binding } = useBinding(session.projectId);
+  return (
+    <ReviewSetup
+      sessionId={session.sessionId}
+      projectId={session.projectId}
+      setup={setup}
+      setupCommand={binding?.setupCommand}
+      configShown
+      onChanged={onChanged}
+    />
+  );
+}
+
 function ChecksView({
   session,
   onAttach,
@@ -264,6 +287,9 @@ export function SessionChangesPanel({
   const [visited, setVisited] = useState<ReadonlySet<ChangesView>>(() => new Set([shown]));
   if (!visited.has(shown)) setVisited(new Set([...visited, shown]));
   const [rangeSlot, setRangeSlot] = useState<HTMLDivElement | null>(null);
+  const [revealBranch, setRevealBranch] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const childCopyChanged = refreshTick ? `${copyChanged ?? ''}\n${refreshTick}` : copyChanged;
   const choose = (next: ChangesView) => {
     setView(next);
     if (next === 'review') onReviewChange(search);
@@ -358,20 +384,36 @@ export function SessionChangesPanel({
           </Menu>
         </div>
       </div>
-      {setupWord(copy.setup) ? (
-        <div className="shrink-0 border-b border-border px-3 py-2">
-          <PaddockSetupStatus
-            sessionId={session.sessionId}
-            setup={copy.setup}
-            onChanged={() => copy.reread()}
-          />
+      {setupWord(copy.setup) || (session.reviewPrOrigin && ready) ? (
+        <div className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2 empty:hidden">
+          {setupWord(copy.setup) ? (
+            <PaddockSetupStatus
+              sessionId={session.sessionId}
+              setup={copy.setup}
+              onChanged={() => copy.reread()}
+            />
+          ) : null}
+          {session.reviewPrOrigin && ready ? (
+            <ReviewWorktreeHead
+              session={session}
+              setup={copy.setup}
+              onChanged={() => copy.reread()}
+            />
+          ) : null}
         </div>
       ) : null}
       <PullRequestRow
         sessionId={session.sessionId}
         view={copy.pr}
-        onSync={() => choose('git')}
-        onChanged={() => copy.reread(true)}
+        review={session.reviewPrOrigin}
+        onSync={() => {
+          setRevealBranch((count) => count + 1);
+          choose('git');
+        }}
+        onChanged={() => {
+          setRefreshTick((count) => count + 1);
+          copy.reread(true);
+        }}
       />
       {failed ? (
         <div className="flex shrink-0 flex-col items-start gap-2 p-3">
@@ -410,7 +452,7 @@ export function SessionChangesPanel({
             key={session.sessionId}
             session={session}
             shown={visible && shown === 'brief'}
-            copyChanged={copyChanged}
+            copyChanged={childCopyChanged}
           />
         ) : null}
       </TabPanel>
@@ -424,7 +466,7 @@ export function SessionChangesPanel({
             onPrepareCopy={() => choose('git')}
             onSessionChange={onSessionChange}
             shown={visible && shown === 'review'}
-            copyChanged={copyChanged}
+            copyChanged={childCopyChanged}
             onAttach={onAttach}
           />
         ) : null}
@@ -440,6 +482,7 @@ export function SessionChangesPanel({
               projectId={session.projectId}
               onRefresh={() => copy.reread(true)}
               paddockFailureSaid={copy.gitFailure !== null}
+              revealBranch={revealBranch}
               {...(mergeBranch ? { mergeBranch } : {})}
             />
           </div>

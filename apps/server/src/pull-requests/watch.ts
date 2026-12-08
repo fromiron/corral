@@ -196,6 +196,7 @@ export class PullRequestWatcher {
     source: 'screen' | 'server',
     chosen?: WatchedPr | null,
   ): Promise<{ source: string; at: string } | undefined> {
+    if ((await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
     if ((await this.deps.branch(sessionId)) !== context.branch) return;
     const found = this.row(sessionId);
     const row = found && !found.ended_at ? found : null;
@@ -288,7 +289,8 @@ export class PullRequestWatcher {
     };
   }
 
-  onRunEnded(sessionId: string): Promise<void> {
+  async onRunEnded(sessionId: string): Promise<void> {
+    if ((await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
     return this.deps.read(sessionId).catch(() => {});
   }
 
@@ -303,7 +305,11 @@ export class PullRequestWatcher {
   }
 
   inboxItems(sessions: readonly WorkSession[]) {
-    const titles = new Map(sessions.map((session) => [session.sessionId, session.title]));
+    const titles = new Map(
+      sessions
+        .filter((session) => !session.reviewPrOrigin)
+        .map((session) => [session.sessionId, session.title]),
+    );
     const rows = this.deps.db
       .prepare(
         'SELECT session_id, number, needs FROM pull_request_watches WHERE needs IS NOT NULL AND ended_at IS NULL',
@@ -459,6 +465,7 @@ export class PullRequestWatcher {
 
   private async evaluate(row: Row, context: PullRequestWatchContext, pr: WatchedPr) {
     const session = await this.deps.getSession(row.session_id);
+    if (session?.reviewPrOrigin) return;
     if (!session || session.archivedAt) {
       await this.end(row, 'session_archived');
       return;
@@ -576,7 +583,9 @@ export class PullRequestWatcher {
   private arm() {
     if (this.closed || this.cancelSweep) return;
     const active = this.deps.db
-      .prepare('SELECT count(*) AS n FROM pull_request_watches WHERE ended_at IS NULL')
+      .prepare(
+        'SELECT count(*) AS n FROM pull_request_watches w JOIN work_sessions s ON s.id=w.session_id WHERE w.ended_at IS NULL AND s.review_pr_origin_json IS NULL',
+      )
       .get() as { n: number };
     if (!active.n) return;
     this.cancelSweep = this.deps.timers.after(PULL_REQUEST_SWEEP_MS, () => {
@@ -587,7 +596,9 @@ export class PullRequestWatcher {
 
   private async sweep() {
     const rows = this.deps.db
-      .prepare('SELECT session_id FROM pull_request_watches WHERE ended_at IS NULL')
+      .prepare(
+        'SELECT session_id FROM pull_request_watches w JOIN work_sessions s ON s.id=w.session_id WHERE w.ended_at IS NULL AND s.review_pr_origin_json IS NULL',
+      )
       .all() as { session_id: string }[];
     for (const row of rows) await this.deps.read(row.session_id).catch(() => {});
     this.arm();

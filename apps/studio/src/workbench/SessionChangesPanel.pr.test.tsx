@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+
+import { ApiError } from '@corral/client';
 import type { PullRequestView, PullRequestWakeEvent } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act, StrictMode } from 'react';
@@ -11,7 +13,10 @@ import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 // and the dialog that pushes and opens.
 
 Element.prototype.getAnimations ??= () => [];
-const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
+const fixture = vi.hoisted(() => ({
+  services: {} as Record<string, unknown>,
+  gitPanel: null as { revealBranch?: number } | null,
+}));
 vi.mock('use-intl', () => {
   const say = (namespace: string) => (key: string, values?: Record<string, unknown>) =>
     values ? `${namespace}.${key}(${Object.values(values).join(',')})` : `${namespace}.${key}`;
@@ -46,7 +51,12 @@ vi.mock('../pages/FilesViews.tsx', () => ({
   useBinding: () => ({ binding: null }),
 }));
 vi.mock('./CheckpointPanel.tsx', () => ({ CheckpointPanel: () => null }));
-vi.mock('./GitPanel.tsx', () => ({ GitPanel: () => null }));
+vi.mock('./GitPanel.tsx', () => ({
+  GitPanel: (props: { revealBranch?: number }) => {
+    fixture.gitPanel = props;
+    return null;
+  },
+}));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
   ReviewContent: () => null,
   Checks: () => null,
@@ -56,13 +66,19 @@ vi.mock('../pages/changes/ReviewPage.tsx', () => ({
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
+  fixture.gitPanel = null;
   vi.unstubAllGlobals();
 });
 const settle = async () => {
   for (let i = 0; i < 4; i++) await act(async () => {});
 };
 
-async function render(view: PullRequestView, extra: Record<string, unknown> = {}) {
+async function render(
+  view: PullRequestView,
+  extra: Record<string, unknown> = {},
+  { session: own = {}, automation }: { session?: Partial<WorkSession>; automation?: unknown } = {},
+) {
+  const session = { sessionId: 's1', projectId: 'project', ...own } as WorkSession;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -92,6 +108,7 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
       pullRequest,
       ...extra,
     },
+    ...(automation ? { automation } : {}),
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -104,7 +121,7 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
   await act(async () =>
     root.render(
       <SessionChangesPanel
-        session={{ sessionId: 's1', projectId: 'project' } as WorkSession}
+        session={session}
         onReviewChange={() => {}}
         onViewChange={onViewChange}
       />,
@@ -120,7 +137,7 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
     await act(async () =>
       root.render(
         <SessionChangesPanel
-          session={{ sessionId: 's1', projectId: 'project' } as WorkSession}
+          session={session}
           visible={visible}
           onReviewChange={() => {}}
           onViewChange={onViewChange}
@@ -191,6 +208,21 @@ it('sends the person to the Git view when the remote branch differs', async () =
   });
   await act(async () => f.button('PullRequests.sync')?.click());
   expect(f.onViewChange).toHaveBeenCalledWith('git');
+  expect(fixture.gitPanel?.revealBranch).toBe(1);
+  await act(async () => f.button('PullRequests.sync')?.click());
+  expect(fixture.gitPanel?.revealBranch).toBe(2);
+});
+
+it('offers the Git view for an open PR whose branch was rewritten, in its own session only', async () => {
+  const own = await render({ ...open, sync: true } as PullRequestView);
+  await act(async () => own.button('PullRequests.sync')?.click());
+  expect(own.onViewChange).toHaveBeenCalledWith('git');
+  const reviewing = await render(
+    { ...reviewed(ORIGIN.headSha, false), sync: true } as PullRequestView,
+    {},
+    reviewSession,
+  );
+  expect(texts(reviewing.row())).not.toContain('PullRequests.sync');
 });
 
 it('drafts, pushes with the Git command and opens the PR at the drafted head', async () => {
@@ -1095,4 +1127,173 @@ it('does not take an open PR into another base as the outcome of a lost open', a
   );
   expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
   expect(document.querySelector('[role="dialog"]')?.hasAttribute('data-closed')).toBe(false);
+});
+
+const ORIGIN = {
+  repository: 'acme/widgets',
+  number: 128,
+  headRefName: 'feature/widgets',
+  headSha: 'a'.repeat(40),
+  baseRefName: 'main',
+  baseSha: 'e'.repeat(40),
+  mergeBase: 'e'.repeat(40),
+  observedAt: '2026-12-07T09:30:00.000Z',
+};
+const reviewed = (github: string, stale: boolean): PullRequestView =>
+  ({
+    ...open,
+    branch: '',
+    push: true,
+    pr: { ...open.pr, number: 128, headSha: github },
+    head: ORIGIN.headSha,
+    reviewObservation: { baseSha: ORIGIN.baseSha, stale },
+    wakes: [wake({ outcome: 'woke', reason: 'new_change' })],
+    lineage: lineage({ position: 2, total: 3, layers: [] }),
+  }) as PullRequestView;
+const reviewSession = { session: { reviewPrOrigin: ORIGIN } };
+const texts = (row: HTMLElement | null) =>
+  [...(row?.querySelectorAll('button, a') ?? [])].map((node) => node.textContent);
+
+it('shows a review session its PR facts and observed head, and none of the actions of its own branch', async () => {
+  const f = await render(reviewed(ORIGIN.headSha, false), {}, reviewSession);
+  const row = f.row();
+  expect(row?.textContent).toContain('PullRequests.number(128)');
+  expect(row?.textContent).toContain('PullRequests.state.open');
+  expect(row?.textContent).toContain('PullRequests.checksFailed(1)');
+  expect(row?.textContent).toContain('PullRequests.review.changes_requested');
+  expect(row?.querySelector('[data-provenance="observed"]')?.textContent).toContain('aaaaaaa');
+  expect(row?.querySelector('[data-provenance="stale"]')).toBeNull();
+  expect(row?.querySelector('[data-pull-request-lineage]')).toBeNull();
+  expect(texts(row)).toEqual(['PullRequests.viewOnGitHub']);
+});
+
+it('marks a moved PR stale from the pinned head to GitHub’s, and fetches it with one operation', async () => {
+  const refreshPrReviewSession = vi.fn(
+    async (_sessionId: string, _input: { operationId: string }) => ({
+      session: {},
+      copyGeneration: 2,
+    }),
+  );
+  const f = await render(
+    reviewed('b'.repeat(40), true),
+    {},
+    {
+      ...reviewSession,
+      automation: { refreshPrReviewSession },
+    },
+  );
+  const stale = f.row()?.querySelector<HTMLElement>('[data-provenance="stale"]');
+  expect(stale?.textContent).toContain('aaaaaaa → bbbbbbb');
+  const fetch = f.button('PullRequests.fetchLatest');
+  expect(fetch).toBeTruthy();
+  expect(
+    [...(f.row()?.querySelectorAll('button') ?? [])]
+      .filter((node) => node.className.includes('text-background'))
+      .map((node) => node.textContent),
+  ).toEqual(['PullRequests.fetchLatest']);
+  const reads = f.pullRequest.mock.calls.length;
+  await act(async () => fetch?.click());
+  await settle();
+  expect(refreshPrReviewSession).toHaveBeenCalledTimes(1);
+  expect(refreshPrReviewSession.mock.calls[0]?.[0]).toBe('s1');
+  expect(refreshPrReviewSession.mock.calls[0]?.[1].operationId).toMatch(/\S/);
+  expect(f.pullRequest.mock.calls.length).toBeGreaterThan(reads);
+  expect(f.pullRequest.mock.calls.at(-1)?.[1]).toBe(true);
+});
+
+it.each([
+  ['its base branch name', { baseRefName: 'release' }, ORIGIN.baseSha, 'base main → release'],
+  ['its base commit', {}, 'f'.repeat(40), 'base eeeeeee → fffffff'],
+] as const)(
+  'marks a PR whose head stayed but %s moved stale by the base, never by the same head twice',
+  async (_, pr, baseSha, chip) => {
+    const view = reviewed(ORIGIN.headSha, true) as Extract<PullRequestView, { kind: 'open' }>;
+    const f = await render(
+      { ...view, pr: { ...view.pr, ...pr }, reviewObservation: { baseSha, stale: true } },
+      {},
+      reviewSession,
+    );
+    const stale = f.row()?.querySelector<HTMLElement>('[data-provenance="stale"]');
+    expect(stale?.textContent).toContain(chip);
+    expect(stale?.textContent).not.toContain('aaaaaaa → aaaaaaa');
+  },
+);
+
+it('offers no fetch while the pinned comparison is current', async () => {
+  const f = await render(reviewed(ORIGIN.headSha, false), {}, reviewSession);
+  expect(f.button('PullRequests.fetchLatest')).toBeUndefined();
+});
+
+it('says why uncommitted changes blocked the fetch, and lets it be tried again', async () => {
+  const refreshPrReviewSession = vi.fn(async () => {
+    throw new ApiError(
+      409,
+      'REVISION_CONFLICT',
+      'Commit or remove local changes and finish active writes before refreshing',
+    );
+  });
+  const f = await render(
+    reviewed('b'.repeat(40), true),
+    {},
+    {
+      ...reviewSession,
+      automation: { refreshPrReviewSession },
+    },
+  );
+  await act(async () => f.button('PullRequests.fetchLatest')?.click());
+  await settle();
+  const alerts = f.row()?.querySelectorAll('[role="alert"]');
+  expect(alerts).toHaveLength(1);
+  expect(alerts?.[0]?.textContent).toBe('PullRequests.fetchUncommitted');
+  expect(f.button('PullRequests.fetchLatest')?.disabled).toBe(false);
+});
+
+it('fetches again under the same operation until a final answer, across a remount, then under a new one', async () => {
+  window.sessionStorage.clear();
+  const answers: (() => unknown)[] = [
+    () => {
+      throw new TypeError('Failed to fetch');
+    },
+    () => {
+      throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'The host is busy');
+    },
+    () => ({ session: {}, copyGeneration: 2 }),
+    () => {
+      throw new ApiError(
+        409,
+        'REVISION_CONFLICT',
+        'Git refused checkout and the original review copy is intact',
+      );
+    },
+    () => ({ session: {}, copyGeneration: 3 }),
+  ];
+  const refreshPrReviewSession = vi.fn(
+    async (_sessionId: string, _input: { operationId: string }) => answers.shift()?.(),
+  );
+  const mountRow = () =>
+    render(
+      reviewed('b'.repeat(40), true),
+      {},
+      {
+        ...reviewSession,
+        automation: { refreshPrReviewSession },
+      },
+    );
+  const press = async (f: Awaited<ReturnType<typeof mountRow>>) => {
+    await act(async () => f.button('PullRequests.fetchLatest')?.click());
+    await settle();
+  };
+  let f = await mountRow();
+  await press(f);
+  await press(f);
+  await cleanups.pop()?.();
+  f = await mountRow();
+  await press(f);
+  await press(f);
+  await press(f);
+  const operations = refreshPrReviewSession.mock.calls.map(([, input]) => input.operationId);
+  expect(operations).toHaveLength(5);
+  expect(new Set(operations.slice(0, 3)).size).toBe(1);
+  expect(operations[3]).not.toBe(operations[2]);
+  expect(operations[4]).not.toBe(operations[3]);
 });

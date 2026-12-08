@@ -45,6 +45,7 @@ export const LspQuery = z.discriminatedUnion('operation', [
 ]);
 export type LspQuery = z.infer<typeof LspQuery>;
 export interface LspExecution {
+  workspaceRef?: import('./workspace-ref.ts').WorkspaceRef;
   runId: string;
   executionId: string;
   attemptNo: number;

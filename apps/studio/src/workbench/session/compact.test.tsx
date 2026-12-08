@@ -1,26 +1,33 @@
 // @vitest-environment jsdom
+
+import { ApiError } from '@corral/client';
+import { textAttachmentKey } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { Gate, linearCorral } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { setCommands } from '../../commandRegistry.ts';
 import { beginAttachmentCapture, COMPOSER_ATTACH } from '../context/bridge.ts';
+import { memoryPromptStash } from '../promptStash.testing.ts';
+import { editRequest } from '../RefusalHelp.tsx';
 import { Composer } from './Composer.tsx';
+
+Element.prototype.getAnimations ??= () => [];
 
 const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
   navigate: vi.fn(),
   mentionPins: [] as {
     id: string;
-    kind: 'thread' | 'pull_request';
+    kind: 'thread' | 'github_number';
     label: string;
     token: string;
-    request: { kind: 'thread'; sessionId: string } | { kind: 'pull_request'; number: number };
+    request: { kind: 'thread'; sessionId: string } | { kind: 'github_number'; number: number };
   }[],
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -43,6 +50,7 @@ vi.mock('../useModels.ts', () => ({
   useModelProfiles: () => null,
   useTeamRoles: () => [],
 }));
+const { stash: promptStash, control: stashControl } = memoryPromptStash();
 vi.mock('../useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [], pins: fixture.mentionPins }),
 }));
@@ -52,6 +60,8 @@ afterEach(async () => {
   for (const dispose of disposals.splice(0).reverse()) await dispose();
   setCommands('composer', null);
   fixture.mentionPins = [];
+  stashControl.refuse = false;
+  await promptStash.removeSession('session');
   window.localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -108,6 +118,7 @@ async function mount(
   running: RunSummary | null,
   snapshot = projection(),
   workspaces: Record<string, unknown> | null = null,
+  readTeam = async () => ({ ...team, definition: linearCorral(['writer']) }),
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', (query: string) => ({
@@ -135,15 +146,17 @@ async function mount(
     open: async () => {},
   }));
   fixture.services = {
+    promptStash,
     repository: {
       getSession: vi.fn(async () => session),
-      get: vi.fn(async () => ({ ...team, definition: linearCorral(['writer']) })),
+      get: vi.fn(readTeam),
       updateSession: vi.fn(async () => ({ ok: true, session })),
     },
     transport: {
       sendCommand,
       getSnapshot: vi.fn(async () => ({ projection: snapshot, seq: 1 })),
       getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+      listRuns: vi.fn(async () => []),
       startRun: vi.fn(async () => ({ runId: 'started', receipt: { error: null } })),
     },
     // The live run the composer reads its instruction targets from.
@@ -233,13 +246,13 @@ async function enter(container: HTMLElement, text: string) {
   await act(async () => {
     input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
+  await settle();
   return input;
 }
 
-const stashed = () =>
-  JSON.parse(window.localStorage.getItem('corral:prompt-stash:v1:session') ?? '[]') as {
-    text: string;
-  }[];
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+const stashed = () => promptStash.entries('session');
 
 it('/stash keeps several lines as one prompt and never sends them', async () => {
   const { container } = await mount(null);
@@ -651,6 +664,15 @@ it('keeps the original thread pin token on /stash after renaming, replacing, and
   expect(reopenedInput?.value).toBe('@Roadmap ');
 });
 
+const option = (label: string) =>
+  vi.waitFor(
+    () => {
+      const rows = [...document.querySelectorAll('[role="listbox"] [role="option"]')];
+      if (!rows.some((row) => row.textContent?.includes(label))) throw new Error(`no ${label} row`);
+    },
+    { timeout: 10_000 },
+  );
+
 it('keeps both pin tokens on /stash when the same thread was pinned before and after a rename', async () => {
   const first = createTextAttachment('Roadmap.md', 'text/markdown', '# Roadmap', {
     kind: 'thread',
@@ -697,13 +719,14 @@ it('keeps both pin tokens on /stash when the same thread was pinned before and a
     );
     input?.setSelectionRange(9, 9);
     input?.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 120));
   });
+  await option('Roadmap');
   await act(async () => {
     input?.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
     );
   });
+  await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   fixture.mentionPins = [
     {
       id: 'thread:sess_roadmap',
@@ -720,8 +743,8 @@ it('keeps both pin tokens on /stash when the same thread was pinned before and a
     );
     input?.setSelectionRange(16, 16);
     input?.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 120));
   });
+  await option('Plan');
   await act(async () => {
     input?.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
@@ -764,4 +787,383 @@ it('migrates legacy session-id keyed pinTokens when reopening a saved draft befo
   const reopenedInput = await enter(reopened.container, '/stash see @Roadmap now');
   expect(stashed().map((entry) => entry.text)).toEqual(['see now']);
   expect(reopenedInput?.value).toBe('@Roadmap ');
+});
+
+describe('a GitHub number that cannot be pinned says why in one line (transparent-context.md)', () => {
+  const refusals = [
+    [new ApiError(404, 'TARGET_NOT_FOUND', 'missing'), 'missing'],
+    [new ApiError(403, 'CAPABILITY_DENIED', 'denied', { reason: 'rate_limited' }), 'rate_limited'],
+    [new ApiError(403, 'CAPABILITY_DENIED', 'denied', { reason: 'timeout' }), 'timeout'],
+    [
+      new ApiError(403, 'CAPABILITY_DENIED', 'denied', { reason: 'gh_signed_out' }),
+      'gh_signed_out',
+    ],
+  ] as const;
+  for (const [failure, reason] of refusals)
+    it(`${reason}: its own sentence, never the not-found one unless it is`, async () => {
+      const pinContext = vi.fn(async () => {
+        throw failure;
+      });
+      const { container } = await mount(null, projection(), { pinContext });
+      const input = container.querySelector('textarea');
+      await act(async () => {
+        input?.focus();
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+          input,
+          'see #42',
+        );
+        input?.setSelectionRange(7, 7);
+        input?.dispatchEvent(new Event('input', { bubbles: true }));
+        await option('#42');
+      });
+      expect(pinContext).not.toHaveBeenCalled();
+      await act(async () => {
+        input?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+        );
+      });
+      expect(pinContext).toHaveBeenCalledWith('session', { kind: 'github_number', number: 42 });
+      expect(input?.value).toBe('see ');
+      const said = messages.Composer.pin.github[reason]
+        .replace('{number}', '42')
+        .replace('{command}', 'gh auth login');
+      expect(document.body.textContent).toContain(said);
+      if (reason !== 'missing')
+        expect(document.body.textContent).not.toContain(
+          messages.Composer.pin.github.missing.replace('{number}', '42'),
+        );
+    });
+});
+
+describe('the stash keeps whole drafts (transparent-context.md "프롬프트 보관함")', () => {
+  const thread = createTextAttachment('Other.md', 'text/markdown', 'the other turns', {
+    kind: 'thread',
+    projectId: 'project',
+    sessionId: 'other',
+    revision: 3,
+    throughEntryId: null,
+    throughRunId: 'run_other',
+    turns: 2,
+    snapshotAt: '2026-12-01T00:00:00.000Z',
+    truncated: false,
+  });
+  const note = (index: number) =>
+    createTextAttachment(`note-${index}.txt`, 'text/plain', `note ${index}`);
+  const seedDraft = (draft: Record<string, unknown>) =>
+    window.localStorage.setItem(
+      'corral:session-draft:session',
+      JSON.stringify({
+        v: 2,
+        intent: null,
+        target: null,
+        targetLabel: null,
+        references: [],
+        ...draft,
+      }),
+    );
+  const seedEntry = (draft: Partial<Parameters<typeof promptStash.stash>[1]>) =>
+    promptStash.stash('session', {
+      text: '',
+      textAttachments: [],
+      pinTokens: {},
+      images: [],
+      ...draft,
+    });
+  async function openStash(container: HTMLElement) {
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-slot="prompt-stash"]')?.click();
+    });
+    await settle();
+  }
+  async function press(label: string) {
+    const button = [...document.body.querySelectorAll('button')].find(
+      (node) => node.textContent?.trim() === label,
+    );
+    expect(button, document.body.textContent ?? '').toBeDefined();
+    await act(async () => button?.click());
+    await settle();
+  }
+
+  it('keeps the draft when the store refuses, and clears it only after the stash is written', async () => {
+    seedDraft({
+      text: 'look at @Other ',
+      attachments: [thread],
+      pinTokens: { [textAttachmentKey(thread)]: '@Other' },
+    });
+    await seedEntry({ text: 'older' });
+    const { container } = await mount(null);
+    const input = container.querySelector('textarea');
+    stashControl.refuse = true;
+    await openStash(container);
+    await press(messages.Composer.stash.save);
+    expect(input?.value).toBe('look at @Other ');
+    expect(container.textContent).toContain('Other.md');
+    expect(document.body.textContent).toContain(messages.Composer.stash.unavailable);
+    expect(stashed()).toHaveLength(1);
+    stashControl.refuse = false;
+    await openStash(container);
+    await press(messages.Composer.stash.save);
+    expect(input?.value).toBe('');
+    expect(container.textContent).not.toContain('Other.md');
+    const [entry] = stashed();
+    expect(entry?.text).toBe('look at @Other');
+    expect(entry?.textAttachments).toEqual([thread]);
+    expect(entry?.pinTokens).toEqual({ [textAttachmentKey(thread)]: '@Other' });
+  });
+
+  it('takes nothing out when another window changed the draft since, and says so', async () => {
+    seedDraft({ text: 'mine' });
+    await seedEntry({ text: 'kept' });
+    const { container } = await mount(null);
+    const theirs = JSON.stringify({
+      v: 2,
+      text: 'theirs',
+      intent: null,
+      target: null,
+      targetLabel: null,
+      references: [],
+    });
+    window.localStorage.setItem('corral:session-draft-revision:session', 'another-window');
+    window.localStorage.setItem('corral:session-draft:session', theirs);
+    await openStash(container);
+    await press(messages.Composer.stash.restore);
+    expect(window.localStorage.getItem('corral:session-draft:session')).toBe(theirs);
+    expect(container.querySelector('textarea')?.value).toBe('mine');
+    expect(stashed()).toHaveLength(1);
+    expect(document.body.textContent).toContain(messages.Composer.stash.restoreChanged);
+  });
+
+  it('a restored conversation reference is checked against its source', async () => {
+    await seedEntry({
+      text: 'later @Other',
+      textAttachments: [thread],
+      pinTokens: { [textAttachmentKey(thread)]: '@Other' },
+    });
+    const { container } = await mount(null);
+    await openStash(container);
+    await press(messages.Composer.stash.restore);
+    expect(container.querySelector('textarea')?.value).toBe('later @Other');
+    expect(stashed()).toEqual([]);
+    await vi.waitFor(() => expect(container.textContent).toContain(messages.Context.stale), {
+      timeout: 10_000,
+    });
+  });
+
+  it('refuses a restore that would pass five text attachments and changes nothing', async () => {
+    seedDraft({ text: 'now', attachments: [1, 2, 3, 4].map(note) });
+    await seedEntry({ text: 'later', textAttachments: [note(5), note(6)] });
+    const { container } = await mount(null);
+    await openStash(container);
+    await press(messages.Composer.stash.restore);
+    expect(document.body.textContent).toContain(
+      'Restoring would pass 5 text attachments. Remove some from the input, then restore.',
+    );
+    expect(container.querySelector('textarea')?.value).toBe('now');
+    expect(container.textContent).not.toContain('note-5.txt');
+    expect(stashed()).toHaveLength(1);
+  });
+
+  it('/stash keeps only the text and leaves the attachments in the input', async () => {
+    seedDraft({ text: '', attachments: [note(1)] });
+    const { container } = await mount(null);
+    const input = await enter(container, '/stash just the words');
+    expect(stashed().map((entry) => [entry.text, entry.textAttachments.length])).toEqual([
+      ['just the words', 0],
+    ]);
+    expect(input?.value).toBe('');
+    expect(container.textContent).toContain('note-1.txt');
+    expect(document.body.textContent).toContain(messages.Composer.stash.keptAttachments);
+  });
+});
+
+async function typeOnly(container: HTMLElement, text: string) {
+  const input = container.querySelector('textarea') as HTMLTextAreaElement;
+  await act(async () => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, text);
+    input.setSelectionRange(text.length, text.length);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return input;
+}
+
+async function pressStash(input: HTMLTextAreaElement, init: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent('keydown', {
+    key: 's',
+    code: 'KeyS',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  await act(async () => {
+    input.dispatchEvent(event);
+  });
+  await settle();
+  return event;
+}
+
+const keep = async (text: string) => {
+  await promptStash.stash('session', { text, textAttachments: [], pinTokens: {}, images: [] });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+};
+
+describe('Mod+S in the composer', () => {
+  it('stashes the draft and keeps the browser from saving the page', async () => {
+    const { container } = await mount(null);
+    const input = await typeOnly(container, 'keep this for later');
+    const event = await pressStash(input);
+    expect(event.defaultPrevented).toBe(true);
+    expect(stashed().map((entry) => entry.text)).toEqual(['keep this for later']);
+    expect(input.value).toBe('');
+  });
+
+  it('does nothing while a word is being composed, and nothing on a held key or another chord', async () => {
+    const { container } = await mount(null);
+    const input = await typeOnly(container, '한글');
+    const composing = await pressStash(input, { isComposing: true });
+    expect(composing.defaultPrevented).toBe(false);
+    const held = await pressStash(input, { repeat: true });
+    expect(held.defaultPrevented).toBe(true);
+    const shifted = await pressStash(input, { shiftKey: true });
+    expect(shifted.defaultPrevented).toBe(false);
+    expect(stashed()).toEqual([]);
+    expect(input.value).toBe('한글');
+  });
+
+  const otherWindowWrites = (text: string) => {
+    const theirs = JSON.stringify({
+      v: 2,
+      text,
+      intent: null,
+      target: null,
+      targetLabel: null,
+      references: [],
+    });
+    window.localStorage.setItem('corral:session-draft-revision:session', 'another-window');
+    window.localStorage.setItem('corral:session-draft:session', theirs);
+    return theirs;
+  };
+
+  it('stashes nothing when another window wrote the draft since, and keeps both drafts', async () => {
+    const { container } = await mount(null);
+    const input = await typeOnly(container, 'older here');
+    const theirs = otherWindowWrites('newer there');
+    await pressStash(input);
+    expect(stashed()).toEqual([]);
+    expect(window.localStorage.getItem('corral:session-draft:session')).toBe(theirs);
+    expect(input.value).toBe('older here');
+    expect(document.body.textContent).toContain(messages.Composer.stash.changed);
+  });
+
+  it('keeps the input and the other window’s draft when it changes while stashing', async () => {
+    const { container } = await mount(null);
+    const input = await typeOnly(container, 'older here');
+    const store = promptStash.stash.bind(promptStash);
+    let theirs = '';
+    vi.spyOn(promptStash, 'stash').mockImplementationOnce(async (...args) => {
+      theirs = otherWindowWrites('newer there');
+      return store(...args);
+    });
+    await pressStash(input);
+    expect(stashed().map((entry) => entry.text)).toEqual(['older here']);
+    expect(window.localStorage.getItem('corral:session-draft:session')).toBe(theirs);
+    expect(input.value).toBe('older here');
+    expect(document.body.textContent).toContain(messages.Composer.stash.changedWhileStashing);
+  });
+
+  it('preserves a concurrent post-stash draft through a late role lookup until the person edits', async () => {
+    const roleLookup = new Gate();
+    const { container } = await mount(null, projection(), null, async () => {
+      await roleLookup.wait();
+      return { ...team, definition: linearCorral(['writer']) };
+    });
+    const input = container.querySelector('textarea') as HTMLTextAreaElement;
+    const text = '@"writer" revise this';
+    await act(async () => {
+      editRequest(text, { references: [{ kind: 'role', roleId: 'writer_role' }] });
+    });
+    expect(input.value).toBe(text);
+    const focus = HTMLTextAreaElement.prototype.focus;
+    let theirs: string | undefined;
+    const hook = vi.spyOn(HTMLTextAreaElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLTextAreaElement,
+    ) {
+      theirs ??= otherWindowWrites('typed after the check');
+      focus.call(this);
+    });
+    try {
+      await pressStash(input);
+    } finally {
+      hook.mockRestore();
+    }
+    expect(stashed().map((entry) => entry.text)).toEqual([text]);
+    expect(input.value).toBe('');
+    expect(theirs).toBeDefined();
+    const storedDraft = () => window.localStorage.getItem('corral:session-draft:session');
+    expect(storedDraft()).toBe(theirs);
+    await act(async () => roleLookup.open());
+    expect(storedDraft()).toBe(theirs);
+    expect(container.textContent).toContain(messages.Composer.stash.changedAfterStashing);
+    await typeOnly(container, 'my next edit');
+    expect(JSON.parse(storedDraft()!).text).toBe('my next edit');
+  });
+
+  it('brings the one stashed draft back into an empty box', async () => {
+    await keep('only one');
+    const { container } = await mount(null);
+    const input = container.querySelector('textarea') as HTMLTextAreaElement;
+    input.focus();
+    await pressStash(input);
+    expect(input.value).toBe('only one');
+    expect(stashed()).toEqual([]);
+  });
+
+  it('reads current IndexedDB entries on Mod+S before deciding whether to restore directly or open the picker', async () => {
+    await keep('cached entry');
+    const { container } = await mount(null);
+    const refresh = vi.spyOn(promptStash, 'refresh').mockImplementationOnce(async () => [
+      {
+        sessionId: 'session',
+        id: 'other-window',
+        text: 'from second window',
+        textAttachments: [],
+        pinTokens: {},
+        images: [],
+        createdAt: '2026-12-08T09:00:00.000Z',
+      },
+      ...stashed(),
+    ]);
+    const input = container.querySelector('textarea') as HTMLTextAreaElement;
+    input.focus();
+    await pressStash(input);
+    expect(refresh).toHaveBeenCalledWith('session');
+    expect(input.value).toBe('');
+    expect(stashed()).toHaveLength(1);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it('opens the stash on the newest draft when several are kept', async () => {
+    await keep('older draft');
+    await keep('newer draft');
+    const { container } = await mount(null);
+    const input = container.querySelector('textarea') as HTMLTextAreaElement;
+    input.focus();
+    await pressStash(input);
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Restore “newer draft”');
+    expect(input.value).toBe('');
+    expect(stashed()).toHaveLength(2);
+  });
+
+  it('names its key beside the + menu’s stash item', async () => {
+    const { container } = await mount(null);
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Attachments"]')?.click(),
+    );
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) =>
+      node.textContent?.includes('Stash this draft'),
+    );
+    expect(item?.querySelector('[data-slot="menu-shortcut"]')?.textContent).toBe('Ctrl+S');
+  });
 });

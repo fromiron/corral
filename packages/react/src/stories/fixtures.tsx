@@ -57,6 +57,7 @@ export function sessionStore(state: Partial<RunSessionState> = {}): RunSessionSt
     open: noop,
     loadArtifact: noop,
     resolveApproval: async () => ({}) as Receipt,
+    respondToSecret: async () => ({}) as Receipt,
     steer: async () => ({}) as Receipt,
     sendCommand: async () => ({}) as Receipt,
     retryCommand: async () => ({}) as Receipt,

@@ -1,8 +1,10 @@
-import type {
-  IntegrationPlanFile,
-  IntegrationResultView,
-  ReviewDecisionView,
+import {
+  ApiError,
+  type IntegrationPlanFile,
+  type IntegrationResultView,
+  type ReviewDecisionView,
 } from '@corral/client';
+import type { ReviewDecisionRequest } from '@corral/contracts';
 import {
   Button,
   cn,
@@ -31,8 +33,12 @@ export function DecisionPanel({
   sessionId,
   from,
   to,
+  expectedCopyGeneration,
+  expectedComparison,
+  onConflict,
   changed,
   linked,
+  review = false,
   folderFailed,
   active,
   primary = true,
@@ -43,8 +49,12 @@ export function DecisionPanel({
   sessionId: string;
   from: string;
   to: string;
-  changed: number;
+  expectedCopyGeneration?: number | undefined;
+  expectedComparison?: ReviewDecisionRequest['expectedComparison'] | undefined;
+  onConflict?: (() => void) | undefined;
+  changed: number | string;
   linked: boolean;
+  review?: boolean;
   folderFailed?: string | null | undefined;
   active: boolean;
   primary?: boolean;
@@ -116,8 +126,9 @@ export function DecisionPanel({
   useEffect(() => {
     void changed;
     void to;
+    void expectedCopyGeneration;
     void reload();
-  }, [reload, changed, to]);
+  }, [reload, changed, to, expectedCopyGeneration]);
   const latest = decisions[0] ?? null;
   const earlier = latest !== null && (latest.stale || latest.from !== from || latest.to !== to);
   const approved = latest && latest.decision === 'approved' && latest.from === from ? latest : null;
@@ -129,7 +140,23 @@ export function DecisionPanel({
     node.focus();
   }, []);
   const decide = async (decision: 'approved' | 'changes_requested') => {
-    await workspaces?.decide(sessionId, { from, to, decision, note: '' });
+    const request: ReviewDecisionRequest = {
+      from,
+      to,
+      decision,
+      note: '',
+      ...(expectedCopyGeneration !== undefined ? { expectedCopyGeneration } : {}),
+      ...(expectedComparison ? { expectedComparison } : {}),
+    };
+    try {
+      await workspaces?.decide(sessionId, request);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 409) {
+        onConflict?.();
+        await reload();
+      }
+      throw failure;
+    }
     focusNext.current = true;
     setPlan(null);
     await reload();
@@ -165,7 +192,9 @@ export function DecisionPanel({
         </p>
       ) : null}
       {readFailed}
-      {answered && pinned ? (
+      {answered && review ? (
+        <p className="m-0 text-caption text-muted-foreground">{t('decisionCorralOnly')}</p>
+      ) : answered && pinned ? (
         <p className="m-0 text-caption text-muted-foreground @min-[40rem]/brief:hidden">
           {t('decisionScope')}
         </p>
@@ -191,16 +220,18 @@ export function DecisionPanel({
           >
             {t('requestChanges')}
           </Button>
-          <Tooltip content={t('decisionScope')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t('decisionScope')}
-              className={pinned ? 'hidden @min-[40rem]/brief:inline-flex' : undefined}
-            >
-              <Info aria-hidden />
-            </Button>
-          </Tooltip>
+          {review ? null : (
+            <Tooltip content={t('decisionScope')}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t('decisionScope')}
+                className={pinned ? 'hidden @min-[40rem]/brief:inline-flex' : undefined}
+              >
+                <Info aria-hidden />
+              </Button>
+            </Tooltip>
+          )}
         </div>
       ) : null}
     </section>
@@ -216,7 +247,7 @@ export function DecisionPanel({
           </p>
         ) : null}
         {judged ? null : readFailed}
-        {approved && linked ? (
+        {approved && linked && !review ? (
           <div className="flex flex-col gap-2 fill-group p-3 text-caption">
             <div className="flex items-center gap-1">
               <h4 className="m-0" style={semibold}>

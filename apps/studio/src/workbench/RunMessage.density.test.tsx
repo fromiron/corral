@@ -34,6 +34,7 @@ vi.mock('../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('./MessageBranch.tsx', () => ({ MessageBranch: () => null }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#run">{children}</a>,
+  useNavigate: () => () => {},
 }));
 vi.mock('@corral/react/components', async (original) => ({
   ...(await original<typeof import('@corral/react/components')>()),
