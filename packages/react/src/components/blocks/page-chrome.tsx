@@ -123,7 +123,7 @@ export function EmptyState({
   text,
   action,
 }: {
-  title: string;
+  title: ReactNode;
   titleAction?: ReactNode;
   text?: string | undefined;
   action?: ReactNode;

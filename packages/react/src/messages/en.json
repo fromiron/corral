@@ -1258,7 +1258,24 @@
     "continueAnswered": "Answered",
     "continueRegion": "Continue or stop",
     "continueRegionOfRun": "{run} · Continue or stop",
-    "continueStopped": "Stopped"
+    "continueStopped": "Stopped",
+    "join": {
+      "title": "Apply branch changes",
+      "explain": "The parallel branches changed files in their own worktrees. Choose whether to apply them to this session's worktree.",
+      "files": "{count, plural, one {# file} other {# files}}",
+      "noChanges": "No changes",
+      "conflicts": "{count, plural, one {# conflict} other {# conflicts}}",
+      "conflictMark": "conflict",
+      "conflict": "{count, plural, one {# conflicting file} other {# conflicting files}}: merge the branches in the Git view.",
+      "indeterminate": "Could not tell whether these merge cleanly. Merge them in the Git view.",
+      "blocked": "Another run or command was using this session's worktree when the branches joined, so these cannot be applied. Merge them in the Git view.",
+      "mergeInGit": "Merge in the Git view",
+      "continue": "Continue without applying",
+      "apply": "Apply to the worktree and continue",
+      "materializeFailed": "Could not create the branches: {message}",
+      "doneApply": "Applied the branch changes to the worktree",
+      "doneContinue": "Continued without applying the branch changes"
+    }
   },
   "Inbox": {
     "title": "Needs you",
@@ -2334,7 +2351,8 @@
       "sessions": "Conversations",
       "materials": "Instructions & memory",
       "runs": "Runs",
-      "environment": "Environment"
+      "environment": "Environment",
+      "pullRequests": "Pull requests"
     },
     "actions": "Actions for {name}",
     "column": {
@@ -3310,19 +3328,27 @@
       }
     },
     "stash": {
-      "open": "Stashed prompts: {count}",
-      "title": "Stashed prompts",
-      "save": "Stash current text",
+      "open": "{count, plural, one {# stashed draft} other {# stashed drafts}}",
+      "title": "Stashed drafts",
+      "save": "Stash this draft",
       "restore": "Restore",
       "restoreOne": "Restore “{text}”",
       "delete": "Delete",
       "deleteOne": "Delete “{text}”",
       "command": "Stash prompt",
       "empty": "There is no text to stash.",
-      "full": "The stash holds 20 prompts. Restore or delete one first.",
+      "full": "The stash holds {max} drafts. Restore or delete one, then stash.",
       "tooLarge": "This text is over the 32 KiB stash limit.",
       "unavailable": "This browser could not keep the stash.",
-      "keptAttachments": "Stashed the text. Attachments and images stay in the input."
+      "keptAttachments": "Stashed the text. Attachments and images stay in the input.",
+      "nothing": "There is nothing to stash.",
+      "overTotal": "The stash would pass {size}. Restore or delete one, then stash.",
+      "keptReferences": "Stashed the draft. The picked references stay in the input.",
+      "expired": "{count, plural, one {# image} other {# images}} expired",
+      "restoredExpired": "Restored without {count} expired {count, plural, one {image} other {images}}.",
+      "restoreAttachments": "Restoring would pass {max} text attachments. Remove some from the input, then restore.",
+      "restoreImages": "Restoring would pass {max} images. Remove some from the input, then restore.",
+      "restoreFailed": "Could not restore. The stash and the input are unchanged."
     },
     "aside": {
       "command": "Ask aside",
@@ -5416,7 +5442,15 @@
     "reconcile": "Check outcome and release lock",
     "advancedRunning": "Applying the reviewed Git change…",
     "sequenceConflicted": "Integration paused at conflicts. Edit and save the working files, stage them, then continue.",
-    "mergeIntoParent": "Merge into parent"
+    "mergeIntoParent": "Merge into parent",
+    "remoteAheadUnincorporated": "The remote has commits this worktree does not have. Fetch first.",
+    "pushRewritten": "Push rewritten history",
+    "rewritten": {
+      "title": "Replace the remote branch's history?",
+      "count": "{count, plural, one {# remote commit is} other {# remote commits are}} replaced by the rebased commits.",
+      "keep": "Keep as is",
+      "confirm": "Replace and push"
+    }
   },
   "Checks": {
     "title": "Checks",
@@ -6839,7 +6873,8 @@
       "limits": "Run limits",
       "limitsSummary": "Delegation depth {depth} · Agents started {spawns}",
       "maxDelegationDepth": "Delegation depth",
-      "maxSpawns": "Agents started"
+      "maxSpawns": "Agents started",
+      "branchWorktrees": "Separate worktree per branch"
     },
     "connections": "Connections",
     "connectTo": "Connect {port} to…",
@@ -7444,7 +7479,30 @@
     },
     "fetchLatest": "Fetch latest PR commits",
     "fetchUncommitted": "Uncommitted changes blocked the fetch. Commit or discard them, then try again.",
-    "fetchFailed": "Could not fetch the latest PR commits: {message}"
+    "fetchFailed": "Could not fetch the latest PR commits: {message}",
+    "list": {
+      "label": "Pull requests",
+      "filterLabel": "Filter",
+      "filter": {
+        "all": "All open PRs",
+        "review_requested": "Review requested",
+        "mine": "My PRs"
+      },
+      "observed": "Observed · {time}",
+      "refresh": "Refresh",
+      "empty": {
+        "all": "No open pull requests",
+        "review_requested": "No pull requests are waiting for your review",
+        "mine": "You have no open pull requests"
+      },
+      "ghMissing": "Install the GitHub CLI (gh) to see the pull request list here",
+      "ghSignedOut": "Run <code>{command}</code> in a terminal to see the pull request list here",
+      "readFailed": "Could not read the pull request list",
+      "fork": "Fork",
+      "forkDetail": "A PR opened from a fork cannot be opened as a review session here.",
+      "openReview": "Open review",
+      "openSession": "Open session: {title}"
+    }
   },
   "PullRequestImages": {
     "title": "Captures in pull requests",

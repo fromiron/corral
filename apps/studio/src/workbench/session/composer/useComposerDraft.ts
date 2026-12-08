@@ -32,6 +32,7 @@ import {
   COMPOSER_DRAFT_SENT,
   type ComposerDraft,
   joinCarriedAnswer,
+  mergeTakenBack,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
 
@@ -403,23 +404,25 @@ export function useComposerDraft({
   };
   const bringBack = (request: TakenBackRequest) => {
     resetAttachments();
-    if (!text.trim() && !attachments.length && !images.length) {
-      setText(request.text);
-      restore(request);
-      return;
-    }
-    setText(joinCarriedAnswer(text, request.text));
+    const merged = mergeTakenBack({ text, attachments, images }, request);
+    setText(merged.text);
     setPermissionMode(request.permissionMode);
-    const held = new Set(attachments.map(textAttachmentKey));
-    setAttachments([
-      ...attachments,
-      ...(request.attachments ?? []).filter((item) => !held.has(textAttachmentKey(item))),
-    ]);
-    setImages([
-      ...images,
-      ...(request.images ?? []).filter((item) => !images.some((x) => x.imageId === item.imageId)),
-    ]);
-    restoreChips(request.text, request.references ?? [], picked);
+    setAttachments(merged.attachments);
+    setImages(merged.images);
+    restoreChips(request.text, request.references ?? [], merged.fresh ? [] : picked);
+  };
+  const applyRestored = (restored: {
+    text: string;
+    attachments: TextAttachment[];
+    images: ImageAttachment[];
+    pinTokens: Record<string, string>;
+  }) => {
+    resetAttachments();
+    pinTokensRef.current = restored.pinTokens;
+    setPinTokensState(restored.pinTokens);
+    setText(restored.text);
+    setAttachments(restored.attachments);
+    setImages(restored.images);
   };
   const bringBackNow = useRef(bringBack);
   bringBackNow.current = bringBack;
@@ -445,6 +448,8 @@ export function useComposerDraft({
   return {
     takeBack,
     restore,
+    applyRestored,
+    currentDraft,
     references,
     chips,
     missingChips,

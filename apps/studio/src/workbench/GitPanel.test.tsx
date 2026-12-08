@@ -625,3 +625,113 @@ it('tells its host when the person refreshes', async () => {
   await f.click('Git.refresh');
   expect(onRefresh).toHaveBeenCalledTimes(1);
 });
+
+const lease = { expectedRemoteOid: 'c'.repeat(40), submittedHead: 'a'.repeat(40) };
+const anywhere = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (element) => element.getAttribute('aria-label') === label || element.textContent === label,
+  );
+async function settled() {
+  for (let i = 0; i < 3; i++) await act(async () => {});
+}
+
+it('draws no rewritten-history push unless the server says the branch is eligible', async () => {
+  sessionStorage.clear();
+  documents.value = {};
+  for (const rewrittenPush of [
+    null,
+    { ...lease, eligible: false, remoteCommitCount: 2, reason: 'history_changed' },
+  ]) {
+    const f = await mount({
+      gitStatus: vi.fn(async () => ({ ...branchStatus(), rewrittenPush })),
+      gitChange: vi.fn(),
+      binding: vi.fn(async () => ({ trusted: true })),
+    });
+    await settled();
+    expect(control(f.container, 'Git.push')).toHaveLength(1);
+    expect(control(f.container, 'Git.pushRewritten')).toHaveLength(0);
+    for (const cleanup of cleanups.splice(0)) await cleanup();
+  }
+});
+
+it('asks before replacing the remote history, keeps it by default and pushes exactly the lease it showed', async () => {
+  sessionStorage.clear();
+  documents.value = {};
+  let rewrittenPush = { ...lease, eligible: true, remoteCommitCount: 3 };
+  const gitStatus = vi.fn(async () => ({ ...branchStatus(), rewrittenPush }));
+  const gitChange = vi.fn(
+    async (_session: string, command: { operationId: string; kind: string }) => ({
+      operationId: command.operationId,
+      target: { ...target, kind: undefined },
+      kind: `git.${command.kind}`,
+      state: 'succeeded',
+      result: { kind: 'applied' },
+    }),
+  );
+  const f = await mount({ gitStatus, gitChange, binding: vi.fn(async () => ({ trusted: true })) });
+  await settled();
+  await act(async () => control(f.container, 'Git.pushRewritten')[0]?.click());
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain('Git.rewritten.title');
+  expect(dialog?.textContent).toContain(`origin/feature ${'c'.repeat(7)} → ${'a'.repeat(7)}`);
+  expect(dialog?.textContent).toContain('Git.rewritten.count');
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(document.activeElement?.textContent).toBe('Git.rewritten.keep');
+  await act(async () => anywhere('Git.rewritten.keep')[0]?.click());
+  await settled();
+  expect(document.querySelector('[role="dialog"]:not([data-closed])')).toBeNull();
+  await act(async () => control(f.container, 'Git.pushRewritten')[0]?.click());
+  await act(async () =>
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    ),
+  );
+  await settled();
+  expect(document.querySelector('[role="dialog"]:not([data-closed])')).toBeNull();
+  expect(gitChange).not.toHaveBeenCalled();
+
+  await act(async () => control(f.container, 'Git.pushRewritten')[0]?.click());
+  rewrittenPush = {
+    expectedRemoteOid: 'd'.repeat(40),
+    submittedHead: 'e'.repeat(40),
+    eligible: true,
+    remoteCommitCount: 5,
+  };
+  await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
+  await settled();
+  expect(gitStatus.mock.calls.length).toBeGreaterThan(1);
+  await act(async () => anywhere('Git.rewritten.confirm')[0]?.click());
+  await settled();
+  expect(gitChange).toHaveBeenCalledTimes(1);
+  expect(gitChange).toHaveBeenLastCalledWith(
+    'session',
+    expect.objectContaining({ kind: 'push', remote: 'origin', branch: 'feature', lease }),
+  );
+});
+
+it('says the remote is ahead when a lease push is refused for unincorporated commits', async () => {
+  sessionStorage.clear();
+  documents.value = {};
+  const gitChange = vi.fn(
+    async (_session: string, command: { operationId: string; kind: string }) => ({
+      operationId: command.operationId,
+      target: { ...target, kind: undefined },
+      kind: `git.${command.kind}`,
+      state: 'failed',
+      result: { kind: 'error', reason: 'remote_ahead_unincorporated', message: 'raw' },
+    }),
+  );
+  const f = await mount({
+    gitStatus: vi.fn(async () => ({
+      ...branchStatus(),
+      rewrittenPush: { ...lease, eligible: true, remoteCommitCount: 1 },
+    })),
+    gitChange,
+    binding: vi.fn(async () => ({ trusted: true })),
+  });
+  await settled();
+  await act(async () => control(f.container, 'Git.pushRewritten')[0]?.click());
+  await act(async () => anywhere('Git.rewritten.confirm')[0]?.click());
+  await settled();
+  expect(f.container.textContent).toContain('Git.remoteAheadUnincorporated');
+});

@@ -55,6 +55,7 @@ vi.mock('../pages/Workbench.tsx', () => ({
 vi.mock('../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#run">{children}</a>,
+  useNavigate: () => () => {},
 }));
 
 const cleanup: (() => void)[] = [];

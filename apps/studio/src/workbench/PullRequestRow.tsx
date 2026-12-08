@@ -295,7 +295,9 @@ export function PullRequestRow({
             {t('push')}
           </Button>
         ) : null}
-        {own && view.kind === 'none' && view.action === 'sync' ? (
+        {own &&
+        ((view.kind === 'none' && view.action === 'sync') ||
+          (view.kind === 'open' && view.sync)) ? (
           <Button variant="tertiary" onClick={onSync}>
             {t('sync')}
           </Button>

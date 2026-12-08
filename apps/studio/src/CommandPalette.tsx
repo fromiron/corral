@@ -1,4 +1,3 @@
-import { ApiError } from '@corral/client';
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
 
 import {
@@ -77,6 +76,7 @@ import {
 } from './workbench/navigation.ts';
 import { deviceStorage, readSeenMemory } from './workbench/panel/memory.ts';
 import { usePreferences } from './workbench/preferences.ts';
+import { openPrReview, prReviewFailure } from './workbench/prReview.ts';
 import { loadRunIdentities, runIdentity, runIdentityText } from './workbench/runIdentity.ts';
 import { SessionSearchDialog } from './workbench/SessionSearchDialog.tsx';
 import { useSettingsSectionLabel } from './workbench/SettingsNavigation.tsx';
@@ -400,29 +400,6 @@ const everyRow = () => true;
 const PR_NUMBER = /^#([1-9]\d{0,8})$/;
 const PR_REVIEW = 'pr-review';
 
-function prReviewFailure(
-  failure: unknown,
-  number: number,
-  t: ReturnType<typeof useTranslations<'CommandPalette'>>,
-): string {
-  const message = failure instanceof Error ? failure.message : String(failure);
-  if (failure instanceof ApiError) {
-    if (failure.code === 'CAPABILITY_DENIED' && message.includes('same repository'))
-      return t('prReviewFork');
-    if (failure.code === 'CAPABILITY_DENIED' && message.includes('GitHub origin'))
-      return t('prReviewNotGithub', { remote: 'origin' });
-    if (failure.code === 'CAPABILITY_DENIED' && message.includes('Trust the project'))
-      return t('prReviewUntrusted');
-    if (failure.code === 'TARGET_NOT_FOUND')
-      return message.includes('project folder')
-        ? t('prReviewNoFolder')
-        : t('prReviewUnread', { number });
-    if (failure.code === 'REVISION_CONFLICT' && message.startsWith('Comparison unavailable'))
-      return t('prReviewComparison');
-  }
-  return t('prReviewFailed', { number, message });
-}
-
 /** While a dialog covers the screen a browser tab's page is a picture. */
 function HoldPages() {
   useEffect(() => holdPages(), []);
@@ -708,16 +685,7 @@ export function Palette({
     if (!automation) return;
     setReviewOpening({ number, failure: null });
     try {
-      const { session } = await automation.createPrReviewSession(projectId, {
-        commandId: `review_${crypto.randomUUID().replaceAll('-', '')}`,
-        number,
-      });
-      onClose();
-      await navigate({
-        to: '/sessions/$sessionId',
-        params: { sessionId: session.sessionId },
-        search: { panel: 'changes', brief: true },
-      });
+      await openPrReview(automation, navigate, projectId, number, onClose);
     } catch (failure) {
       setReviewOpening({ number, failure: prReviewFailure(failure, number, t) });
     }

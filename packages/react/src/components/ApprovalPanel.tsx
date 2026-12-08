@@ -29,6 +29,7 @@ import {
   fontWeights,
   SizeScope,
 } from './index.ts';
+import { JoinWorktreesCard, type MergeInGit } from './JoinWorktreesCard.tsx';
 import { RecipeStatusPanel, recipeStatusShown } from './RecipeStatusPanel.tsx';
 import {
   RequestAreaContext,
@@ -172,6 +173,7 @@ export function ApprovalPanel({
   action,
   readOnly = false,
   skip,
+  onMergeInGit,
 }: {
   session: RunSessionStore;
   onOpenArtifact: (artifactVersionId: string) => void;
@@ -204,6 +206,7 @@ export function ApprovalPanel({
   readOnly?: boolean;
   /** Approvals another part of the host draws and answers (continue-or-stop decisions). */
   skip?: (approval: ApprovalView) => boolean;
+  onMergeInGit?: MergeInGit;
 }) {
   const t = useTranslations('Approvals');
   const headingId = useId();
@@ -385,14 +388,19 @@ export function ApprovalPanel({
     t(`limit.title.${limit.kind}`, { used: limit.used, max: limit.max });
   /** What waits; a breakpoint names the step it holds, a run limit the limit. */
   const kindText = (approval: ApprovalView) =>
-    approval.limit
-      ? limitText(approval.limit)
-      : t(`kind.${approval.kind}`, {
-          step: nodes?.find((node) => node.id === approval.nodeId)?.label ?? approval.nodeId ?? '',
-        });
+    approval.joinWorktrees
+      ? t('join.title')
+      : approval.limit
+        ? limitText(approval.limit)
+        : t(`kind.${approval.kind}`, {
+            step:
+              nodes?.find((node) => node.id === approval.nodeId)?.label ?? approval.nodeId ?? '',
+          });
   const toolLabel = (name: string) => (tTurn.has(`tool.${name}`) ? tTurn(`tool.${name}`) : name);
   /** A decision already made, in words: the limit, the call or check, or the version. */
   const doneText = (approval: ApprovalView) => {
+    if (approval.joinWorktrees && approval.routeId)
+      return t(approval.routeId === 'apply_and_continue' ? 'join.doneApply' : 'join.doneContinue');
     if (approval.limit) return t('doneLimit', { limit: limitText(approval.limit) });
     if (approval.tool?.purpose === 'tool') {
       const plan = toolPlans[approval.tool.bodyRef];
@@ -538,6 +546,10 @@ export function ApprovalPanel({
       </Button>
     </>
   );
+  const joins = approvals.flatMap((approval) =>
+    approval.joinWorktrees ? [{ ...approval, joinWorktrees: approval.joinWorktrees }] : [],
+  );
+  const others = approvals.filter((approval) => !approval.joinWorktrees);
   const plain = approvals.filter(
     (approval) =>
       approval.kind !== 'route' &&
@@ -638,7 +650,42 @@ export function ApprovalPanel({
             {doneText(approval)}
           </p>
         ))}
-        {approvals.map((approval, index) => (
+        {joins.map((approval, index) => (
+          <AgentCard
+            key={approval.approvalId}
+            data-testid={`approval-${approval.approvalId}`}
+            data-approval={approval.approvalId}
+            role="article"
+            {...(compact
+              ? { 'aria-label': headingText(approval) }
+              : { 'aria-labelledby': `${headingId}-${approval.approvalId}` })}
+            className="text-caption"
+          >
+            <JoinWorktreesCard
+              approval={approval}
+              join={approval.joinWorktrees}
+              compact={compact}
+              readOnly={readOnly}
+              busy={busy}
+              onMergeInGit={onMergeInGit}
+              onDecide={(routeId) => void decide(approval.approvalId, 'approve', { routeId })}
+              head={
+                <RequestCardHead
+                  title={headingText(approval)}
+                  titleId={`${headingId}-${approval.approvalId}`}
+                  owner={owner({ executionId: null, nodeId: approval.nodeId ?? null })}
+                  action={index === 0 ? cardAction : undefined}
+                />
+              }
+            />
+            {refused?.error ? (
+              <Banner role="alert" status="error" className="mx-3 mb-3">
+                <BannerTitle>{t('refused', { message: refused.error.message })}</BannerTitle>
+              </Banner>
+            ) : null}
+          </AgentCard>
+        ))}
+        {others.map((approval, index) => (
           <AgentCard
             key={approval.approvalId}
             data-testid={`approval-${approval.approvalId}`}
@@ -662,7 +709,7 @@ export function ApprovalPanel({
                   </p>
                 </div>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
-                  {index === 0 ? <RowAction action={cardAction} /> : null}
+                  {index === 0 && !joins.length ? <RowAction action={cardAction} /> : null}
                   {decisionButtons(approval)}
                 </div>
               </div>
@@ -674,7 +721,7 @@ export function ApprovalPanel({
                   executionId: approval.tool?.executionId ?? null,
                   nodeId: approval.tool ? null : (approval.nodeId ?? null),
                 })}
-                action={index === 0 ? cardAction : undefined}
+                action={index === 0 && !joins.length ? cardAction : undefined}
               />
             )}
             <div className={compact ? 'flex min-w-0 flex-col gap-2 px-3 pb-2' : requestCard.body}>
