@@ -47,8 +47,7 @@ export const SecretResponseSubmission = z.discriminatedUnion('decision', [
         z
           .string()
           .min(1)
-          .regex(/^[^\r\n\u2028\u2029]+$/u)
-          .refine((value) => !value.includes('\0')),
+          .regex(/^[^\0\r\n\u2028\u2029]+$/u),
       )
       .refine((values) => Object.keys(values).length >= 1 && Object.keys(values).length <= 4)
       .meta({ minProperties: 1, maxProperties: 4 }),

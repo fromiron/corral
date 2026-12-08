@@ -14,6 +14,7 @@ import generatedCommand from '../generated/command.schema.json' with { type: 'js
 import generatedDefinition from '../generated/corral-definition.schema.json' with { type: 'json' };
 import generatedReview from '../generated/review.schema.json' with { type: 'json' };
 import generatedEvent from '../generated/run-event.schema.json' with { type: 'json' };
+import secretResponse from '../generated/secret-response.schema.json' with { type: 'json' };
 import {
   CorralDefinition,
   generateJsonSchemas,
@@ -21,6 +22,7 @@ import {
   RUN_EVENT_TYPES,
   RunCommand,
   RunEvent,
+  SecretResponseSubmission,
 } from '../src/index.ts';
 import minimal from './fixtures/minimal.corral.json' with { type: 'json' };
 
@@ -51,6 +53,21 @@ function expectParity(
     expect(zod.safeParse(doc).success, `zod: ${name}`).toBe(valid);
   }
 }
+
+it('enforces one-line NUL-free secret values on both sides of the wire', () => {
+  const provide = (value: string) => ({
+    commandId: 'provide',
+    requestId: 'request',
+    expectedRevision: 1,
+    decision: 'provide',
+    values: { TOKEN: value },
+  });
+  expectParity(null, secretResponse, SecretResponseSubmission, [
+    ['single line', provide('value'), true],
+    ['embedded NUL', provide('a\0b'), false],
+    ['embedded newline', provide('a\nb'), false],
+  ]);
+});
 
 describe('command contract', () => {
   const patch = commands.find((c) => c.type === 'patch') as object;

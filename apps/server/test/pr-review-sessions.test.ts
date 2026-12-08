@@ -5,12 +5,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspacesApi } from '@corral/client';
 import { openDatabase } from '@corral/storage-sqlite';
-import { ScriptedAgentAdapter } from '@corral/testkit';
-import { afterEach, expect, it } from 'vitest';
+import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
+import { afterEach, expect, it, vi } from 'vitest';
+import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
+import * as preflight from '../src/preview/preflight.ts';
+import * as owned from '../src/processes/owned-process.ts';
+import * as shells from '../src/processes/shells.ts';
+import * as browser from '../src/proof-brief/browser.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const close of cleanup.splice(0)) await close();
 });
 
@@ -70,6 +76,7 @@ async function fixture(shallow = false) {
   const calls: string[][] = [];
   const token = 'pr-review-fixture-0123456789abcdef';
   const workspace = join(root, 'workspace');
+  const beforeObservation = vi.fn(async () => {});
   const server = await startCorralServer({
     workspace,
     worktreeRoot: join(root, 'copies'),
@@ -89,6 +96,7 @@ async function fixture(shallow = false) {
         ],
       }),
     gh: async (args) => {
+      await beforeObservation();
       calls.push(args);
       return { code: 0, stdout: JSON.stringify(pr) };
     },
@@ -112,9 +120,15 @@ async function fixture(shallow = false) {
     return fetch(url, { ...init, headers });
   };
   const api = new WorkspacesApi({ baseUrl: server.url, fetch: call });
+  const bind = vi.spyOn(WorkspaceService.prototype, 'bind');
   await api.bind('default', linked);
+  const files = bind.mock.contexts[0];
+  assert(files instanceof WorkspaceService);
+  bind.mockRestore();
   await api.configure('default', { trusted: true });
   await api.configure('default', { setupCommand: 'touch setup-ran', setupRevision: 0 });
+  const previewEvents = (id: string, signal: AbortSignal) =>
+    call(`${server.url}/api/v1/sessions/${id}/previews/events`, { signal });
   const request = async (path: string, body?: unknown) => {
     const response = await call(
       server.url + '/api/v1/' + path,
@@ -130,7 +144,23 @@ async function fixture(shallow = false) {
   };
   const create = (commandId = 'review_1', number = 7) =>
     request('projects/default/pr-review-sessions', { number, commandId });
-  return { git, api, create, request, db, root, head, base, pr, calls, original, linked };
+  return {
+    files,
+    previewEvents,
+    beforeObservation,
+    git,
+    api,
+    create,
+    request,
+    db,
+    root,
+    head,
+    base,
+    pr,
+    calls,
+    original,
+    linked,
+  };
 }
 
 it('rejects a fork before reserving a worktree', async () => {
@@ -269,7 +299,19 @@ it('observes by number, marks remote or local drift, guards writes and refreshes
     status: 'current',
     comparison: { mergeBase: f.base, headSha: f.head },
   });
+  writeFileSync(join(directory, 'local'), 'edit');
+  expect((await f.api.proofBrief(id)).reviewGuide).toMatchObject({
+    status: 'stale',
+    staleReason: 'files_changed',
+    comparison: guide.comparison,
+  });
+  expect(await f.api.generateReviewGuide(id)).toMatchObject({
+    status: 'stale',
+    guideId: guide.guideId,
+  });
+  rmSync(join(directory, 'local'));
   const brief = await f.api.proofBrief(id);
+  expect(brief.reviewGuide?.status).toBe('current');
   await f.api.decide(id, {
     from: brief.baseTree,
     to: brief.headTree,
@@ -280,6 +322,11 @@ it('observes by number, marks remote or local drift, guards writes and refreshes
   f.pr.baseRefOid = f.git('rev-parse', 'HEAD');
   await read();
   expect((await f.api.proofBrief(id)).overallProvenance.kind).toBe('stale');
+  expect((await f.api.proofBrief(id)).reviewGuide).toMatchObject({
+    status: 'stale',
+    staleReason: 'base_changed',
+    comparison: guide.comparison,
+  });
   expect((await refresh()).status).toBe(200);
   expect((await refresh()).status).toBe(200);
   expect((await f.api.worktree(id))?.copyGeneration).toBe(2);
@@ -371,3 +418,229 @@ it('deepens a shallow clone and advances the detached head only on a human refre
   );
   expect((await f.api.proofBrief(id)).headTree).toBe(f.git('rev-parse', 'HEAD^{tree}'));
 });
+
+it('searches the pinned head on creation and after observing local edits', async () => {
+  const f = await fixture();
+  const id = (await f.create()).body.session.sessionId;
+  const copy = f.files.copyOf(id)!;
+  const search = () =>
+    f.api.searchComparison(id, {
+      from: copy.baseTree,
+      to: copy.pinnedHeadTree!,
+      query: 'a',
+      caseSensitive: false,
+    });
+  expect((await search()).matches).toContainEqual(
+    expect.objectContaining({ path: 'a', side: 'head' }),
+  );
+  writeFileSync(join(copy.worktree, 'a'), 'edited');
+  await f.api.proofBrief(id);
+  expect((await search()).matches).toContainEqual(
+    expect.objectContaining({ path: 'a', preview: 'a' }),
+  );
+});
+
+it.each(['missing', 'removed'])(
+  'refuses original-folder access and reopen for a %s review copy',
+  async (state) => {
+    const f = await fixture();
+    const id = (await f.create()).body.session.sessionId;
+    const configPath = `sessions/${id}/shared-config`;
+    const config = (await f.request(configPath)).body;
+    await f.request(configPath + '/trust', { expectedHash: config.diskHash });
+    await f.api.configure('default', {
+      verifyCommands: [
+        { id: 'example', name: 'Example', argv: [process.execPath, '-v'], timeoutMs: 10000 },
+      ],
+    });
+    if (state === 'removed') await f.api.removeWorktree(id, 1);
+    else rmSync(f.files.copyOf(id)!.worktree, { recursive: true });
+    expect(f.files.sessionFiles(id)).toEqual({ mode: 'none', reason: 'missing' });
+    await expect(f.files.comparisonSource(id, 'default')).rejects.toMatchObject({
+      code: 'TARGET_NOT_FOUND',
+    });
+    await expect(f.files.readFile({ kind: 'session', id }, 'base')).rejects.toMatchObject({
+      code: 'TARGET_NOT_FOUND',
+    });
+    await expect(f.api.verify(id, 'example')).rejects.toMatchObject({
+      code: expect.stringMatching(/CAPABILITY_DENIED|TARGET_NOT_FOUND/),
+    });
+    for (const cmd of ['reopen', 'review_1'])
+      expect((await f.create(cmd)).body.error).toMatchObject({ code: 'TARGET_NOT_FOUND' });
+  },
+);
+
+it('keeps the refreshed generation when confirmed removal waits behind its checkout', async () => {
+  const f = await fixture();
+  const id = (await f.create()).body.session.sessionId;
+  const entered = new Gate(),
+    resume = new Gate();
+  f.beforeObservation.mockImplementationOnce(async () => {
+    entered.open();
+    await resume.wait();
+  });
+  const refresh = f.request(`sessions/${id}/pr-review/refresh`, { operationId: 'replace' });
+  await entered.wait();
+  const removal = f.files.removeWorktree(id, 1);
+  resume.open();
+  const [, result] = await Promise.all([
+    expect(removal).rejects.toMatchObject({ code: 'REVISION_CONFLICT' }),
+    refresh,
+  ]);
+  expect(result.body.copyGeneration).toBe(2);
+  expect(existsSync(f.files.copyOf(id)!.worktree)).toBe(true);
+});
+
+it('notifies candidate subscribers after committing the new generation', async () => {
+  const f = await fixture();
+  const id = (await f.create()).body.session.sessionId;
+  const candidates = f.files.previewCandidates;
+  const owner = {
+    ownerKind: 'task',
+    ownerId: 'serve',
+    ownerLabel: 'serve',
+    copyGeneration: 1,
+  } as const;
+  const old = candidates.observe(id, owner);
+  for (let port = 2000; port < 2008; port++) old.write('stdout', `http://localhost:${port}/\n`);
+  const stream = await f.previewEvents(id, AbortSignal.timeout(5000));
+  assert(stream.body);
+  const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+  const event = async () => {
+    let frame = '';
+    while (!frame.includes('\n\n')) {
+      const chunk = await reader.read();
+      assert(!chunk.done);
+      frame += chunk.value;
+    }
+    expect(frame).toContain('event: workspace.preview');
+    return JSON.parse(frame.split('data: ')[1]!);
+  };
+  const path = `sessions/${id}/previews/candidates`;
+  try {
+    expect((await event()).candidates).toHaveLength(8);
+    expect(
+      (await f.request(`sessions/${id}/pr-review/refresh`, { operationId: 'replace' })).body
+        .copyGeneration,
+    ).toBe(2);
+    expect((await event()).candidates).toEqual([]);
+    expect((await f.request(path)).body.candidates).toEqual([]);
+  } finally {
+    await reader.cancel();
+  }
+  candidates
+    .observe(id, { ...owner, copyGeneration: 2 })
+    .write('stdout', 'http://localhost:2000/\n');
+  expect((await f.request(path)).body.candidates).toMatchObject([{ copyGeneration: 2 }]);
+});
+
+it('replays a terminal checkout refusal once the original clean copy is verified', async () => {
+  const f = await fixture();
+  const id = (await f.create()).body.session.sessionId;
+  const copy = f.files.copyOf(id)!;
+  writeFileSync(join(f.original, '.git/info/exclude'), 'ignored\n');
+  writeFileSync(join(copy.worktree, 'ignored'), 'local');
+  f.git('switch', '-q', 'topic');
+  writeFileSync(join(f.original, 'ignored'), 'tracked');
+  f.git('add', '-f', 'ignored');
+  f.git('commit', '-qm', 'new file');
+  f.pr.headRefOid = f.git('rev-parse', 'HEAD');
+  f.git('update-ref', 'refs/pull/7/head', f.pr.headRefOid);
+  const refresh = (operationId: string) =>
+    f.request(`sessions/${id}/pr-review/refresh`, { operationId });
+  expect((await refresh('first')).body.error.code).toBe('REVISION_CONFLICT');
+  expect(f.git('-C', copy.worktree, 'rev-parse', 'HEAD')).toBe(f.head);
+  rmSync(join(copy.worktree, 'ignored'));
+  expect((await refresh('first')).body.error.code).toBe('REVISION_CONFLICT');
+  expect((await refresh('second')).body.copyGeneration).toBe(2);
+});
+
+it('resumes the original receipt when checkout succeeded but publication failed', async () => {
+  const f = await fixture();
+  const id = (await f.create()).body.session.sessionId;
+  const refresh = (operationId: string) =>
+    f.request(`sessions/${id}/pr-review/refresh`, { operationId });
+  f.db.exec(
+    "CREATE TRIGGER fail_refresh BEFORE UPDATE OF copy_generation ON session_worktrees BEGIN SELECT RAISE(ABORT,'interrupted'); END",
+  );
+  expect((await refresh('pending')).status).toBeGreaterThanOrEqual(500);
+  expect((await refresh('other')).body.error.code).toBe('REVISION_CONFLICT');
+  f.db.exec('DROP TRIGGER fail_refresh');
+  expect((await refresh('pending')).body.copyGeneration).toBe(2);
+});
+
+it.each(['before comparison', 'between sides', 'during shell resolution'])(
+  'stops capture if review authorization changes %s',
+  async (stage) => {
+    const f = await fixture();
+    const id = (await f.create()).body.session.sessionId;
+    const path = `sessions/${id}`;
+    const config = (await f.request(path + '/shared-config')).body;
+    await f.request(path + '/shared-config/trust', { expectedHash: config.diskHash });
+    f.files.configureProjectTools(
+      'default',
+      f.files.projectTools.latest('default')?.revision ?? 0,
+      {
+        checks: [],
+        lspServers: [],
+        previewServices: [{ id: 'serve', command: 'echo fixture' }],
+        visualScenarios: [
+          {
+            scenarioId: 'app',
+            revision: 1,
+            name: 'App',
+            serviceCommandId: 'serve',
+            route: '/',
+            viewports: [{ label: 'test', width: 64, height: 64 }],
+            themes: ['light'],
+            readiness: { kind: 'text', value: 'ready', timeoutMs: 1000 },
+          },
+        ],
+      },
+    );
+    const refresh = async () => {
+      expect(
+        (await f.request(path + '/pr-review/refresh', { operationId: 'move' })).body.copyGeneration,
+      ).toBe(2);
+    };
+    if (stage === 'before comparison') {
+      f.git('switch', '-q', 'topic');
+      writeFileSync(join(f.original, 'a'), 'updated PR');
+      f.git('add', 'a');
+      f.git('commit', '-qm', 'update reviewed tree');
+      f.pr.headRefOid = f.git('rev-parse', 'HEAD');
+      f.git('update-ref', 'refs/pull/7/head', f.pr.headRefOid);
+      const resolve = f.files.resolvePreviewRoot.bind(f.files);
+      vi.spyOn(f.files, 'resolvePreviewRoot').mockImplementationOnce(async (sessionId) => {
+        const root = await resolve(sessionId);
+        await refresh();
+        return root;
+      });
+    }
+    vi.spyOn(preflight, 'verifyPreviewBrowserPreflight').mockResolvedValue({
+      ok: true,
+      executablePath: 'fixture',
+    });
+    const launch = vi.fn(async () => {
+      if (stage === 'between sides')
+        f.db.prepare('DELETE FROM pr_review_config_approvals WHERE session_id=?').run(id);
+      return [];
+    });
+    const spawn = vi.spyOn(owned, 'spawnOwnedProcess').mockImplementation(() => {
+      throw new Error('Unexpected service launch');
+    });
+    if (stage === 'during shell resolution') {
+      const resolve = shells.resolveShellCommand;
+      vi.spyOn(shells, 'resolveShellCommand').mockImplementationOnce(async (...args) => {
+        const command = await resolve(...args);
+        await refresh();
+        return command;
+      });
+    } else vi.spyOn(browser, 'browserCapture').mockReturnValue(launch);
+    expect(await f.api.captureProofBrief(id, 'app')).toMatchObject({
+      provenance: { reason: 'source_drift' },
+    });
+    expect(spawn).not.toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledTimes(stage === 'between sides' ? 1 : 0);
+  },
+);

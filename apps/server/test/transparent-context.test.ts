@@ -423,6 +423,21 @@ describe('pinned GitHub references (features/transparent-context.md 고정 참�
     expect(query).toMatch(/comments\(last:\s*10\)/);
   });
 
+  it.each([
+    { ...issue, labels: null },
+    { ...pull, files: null, labels: null },
+    { ...pull, files: { totalCount: 2, nodes: [null, ...pull.files.nodes] } },
+  ])('retains available GitHub data when a connection is incomplete', async (item) => {
+    const { s, asker } = await linked(
+      async () => ({ code: 0, stdout: graphql(item) }),
+      'https://github.com/o/r.git',
+    );
+    const result = await s.pin(asker, { kind: 'github_number', number: 12 });
+    expect(result.status).toBe(200);
+    expect(result.body.attachment.provenance.truncated).toBe(true);
+    expect(result.body.attachment.text).toContain('Latest reply');
+  });
+
   it('redacts each issue field before measuring, clipping and hashing the captured text', async () => {
     const hidden = 'sk-abcdefghijklmnopqrstuv';
     const privatePath = '/Users/private/notes.txt';

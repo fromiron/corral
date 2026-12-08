@@ -50,27 +50,23 @@ async function attestLinuxSocket(
   identity = linuxProcessIdentity,
 ) {
   if (process.platform !== 'linux') return false;
-  const address = (number: number) =>
-    `0100007F:${number.toString(16).padStart(4, '0').toUpperCase()}`;
+  const hexPort = (number: number) => number.toString(16).padStart(4, '0').toUpperCase();
   try {
     if (!live()) return false;
-    const rows = (await readFile(join(root, 'net/tcp'), 'utf8'))
-      .trim()
-      .split('\n')
-      .slice(1)
-      .map((line) => line.trim().split(/\s+/));
-    const sockets = new Set(
-      rows
-        .filter(
-          (row) =>
-            row[1] === address(port) &&
-            row[2] === address(peerPort) &&
-            row[3] === '01' &&
-            row[9] &&
-            row[9] !== '0',
-        )
-        .map((row) => `socket:[${row[9]}]`),
-    );
+    const sockets = new Set<string>();
+    for (const [table, loopback] of [
+      ['tcp', '0100007F'],
+      ['tcp6', '0000000000000000FFFF00000100007F'],
+    ] as const) {
+      const local = `${loopback}:${hexPort(port)}`;
+      const peer = `${loopback}:${hexPort(peerPort)}`;
+      const rows = await readFile(join(root, 'net', table), 'utf8').catch(() => '');
+      for (const line of rows.trim().split('\n').slice(1)) {
+        const row = line.trim().split(/\s+/);
+        if (row[1] === local && row[2] === peer && row[3] === '01' && row[9] && row[9] !== '0')
+          sockets.add(`socket:[${row[9]}]`);
+      }
+    }
     if (!sockets.size) return false;
     for (const name of await readdir(root)) {
       if (!/^\d+$/.test(name)) continue;

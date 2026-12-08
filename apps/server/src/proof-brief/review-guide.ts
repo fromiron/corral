@@ -1,5 +1,6 @@
 import {
   type Clock,
+  type ProofBriefView,
   ReviewGuideComparisonKey,
   type ReviewGuideFileRequest,
   ReviewGuideFileView,
@@ -20,7 +21,8 @@ import { proofGitEnvironment, textLineCount, treeText } from './tree-file.ts';
 
 type GuideCopy = Pick<WorktreeView, 'bindingId' | 'baseCommit' | 'copyGeneration'>;
 export type ProofComparisonTrees = {
-  workingTree?: string;
+  reviewComparison?: ProofBriefView['reviewComparison'];
+  reviewDrift?: 'head_changed' | 'base_changed' | 'files_changed' | null;
   comparisonBaseCommit?: string | null;
   directory: string;
   baseTree: string;
@@ -46,7 +48,7 @@ type Dependencies = {
 type Generation = {
   comparison: ReviewGuideComparisonKey;
   abort: AbortController;
-  result: Promise<CurrentGuide>;
+  result: Promise<ReviewGuideView>;
 };
 
 const comparisonMoved = () =>
@@ -74,6 +76,10 @@ function staleReason(
   if (current.mergeBase !== previous.mergeBase) return 'merge_base_changed';
   if (current.criteriaHash !== previous.criteriaHash) return 'criteria_changed';
   return null;
+}
+
+function withReviewDrift(guide: CurrentGuide, trees: ProofComparisonTrees): ReviewGuideView {
+  return trees.reviewDrift ? { ...guide, status: 'stale', staleReason: trees.reviewDrift } : guide;
 }
 
 export class ReviewGuideService {
@@ -156,7 +162,7 @@ export class ReviewGuideService {
     const saved = this.saved(sessionId);
     if (!saved) return null;
     const target = await this.target(sessionId, trees, () => criteria).catch(() => null);
-    const reason = staleReason(saved.comparison, target?.comparison ?? null);
+    const reason = staleReason(saved.comparison, target?.comparison ?? null) ?? trees.reviewDrift;
     return reason ? { ...saved, status: 'stale', staleReason: reason } : saved;
   }
 
@@ -205,7 +211,7 @@ export class ReviewGuideService {
     sessionId: string,
     readTrees: () => Promise<ProofComparisonTrees>,
     readCriteria: () => readonly string[],
-  ): Promise<CurrentGuide> {
+  ): Promise<ReviewGuideView> {
     const previous = this.acquisitions.get(sessionId) ?? Promise.resolve();
     const acquired = previous.then(() => this.acquire(sessionId, readTrees, readCriteria));
     const settled = () => {
@@ -220,9 +226,10 @@ export class ReviewGuideService {
     sessionId: string,
     readTrees: () => Promise<ProofComparisonTrees>,
     readCriteria: () => readonly string[],
-  ): Promise<{ result: Promise<CurrentGuide> }> {
+  ): Promise<{ result: Promise<ReviewGuideView> }> {
     this.requireActiveSession(sessionId);
-    const target = await this.target(sessionId, await readTrees(), readCriteria);
+    const trees = await readTrees();
+    const target = await this.target(sessionId, trees, readCriteria);
     this.requireActiveSession(sessionId);
     const { comparison } = target;
     const active = this.active.get(sessionId);
@@ -233,15 +240,16 @@ export class ReviewGuideService {
     }
     const cached = this.saved(sessionId);
     if (cached && !staleReason(cached.comparison, comparison))
-      return { result: Promise.resolve(cached) };
+      return { result: Promise.resolve(withReviewDrift(cached, trees)) };
     const abort = new AbortController();
-    const result: Promise<CurrentGuide> = this.build(target, abort.signal)
+    const result: Promise<ReviewGuideView> = this.build(target, abort.signal)
       .then(async (guide) => {
         if (abort.signal.aborted) throw comparisonMoved();
-        const current = await readTrees()
-          .then((trees) => this.target(sessionId, trees, readCriteria))
-          .catch(() => null);
+        const latest = await readTrees().catch(() => null);
+        const current =
+          latest && (await this.target(sessionId, latest, readCriteria).catch(() => null));
         if (
+          !latest ||
           this.active.get(sessionId)?.result !== result ||
           staleReason(guide.comparison, current?.comparison ?? null)
         )
@@ -252,7 +260,7 @@ export class ReviewGuideService {
           ON CONFLICT(session_id) DO UPDATE SET guide_json=excluded.guide_json`)
           .run(JSON.stringify(guide), sessionId);
         if (!saved.changes) throw archivedSession();
-        return guide;
+        return withReviewDrift(guide, latest);
       })
       .catch((error: unknown) => {
         if (abort.signal.aborted) throw comparisonMoved();

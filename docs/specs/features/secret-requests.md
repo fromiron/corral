@@ -11,7 +11,7 @@
 
 - `run_command.requiredSecretEnvVars`에는 중복 없는 환경 변수 이름 1~4개가 온다. 이름은 `^[A-Z_][A-Z0-9_]*$`에 맞아야 하고 PATH, LD_PRELOAD, DYLD_ 접두사, NODE_OPTIONS, HOME, SHELL은 사용할 수 없다. 프로젝트가 `allowedSecretEnvVars`를 선언하면 그 목록 안에서만 고른다.
 - Coordinator는 호스트가 계획한 명령에 요청 ID, 호스트, Run, 실행 단위, 시도, 효과, 작업 ID, WorkspaceRef, 사본 세대, 계획 지문, 슬롯, revision을 묶는다. 권한 정책의 거부는 그대로 적용한다.
-- 인증된 Studio가 origin·CSRF 검사를 거쳐 `POST /api/v1/runs/:runId/secret-responses`로 응답한다. 전달은 요청한 슬롯마다 비어 있지 않은 한 줄 값을 요구한다. 거절에는 값이 없다. 일반 승인·질문 응답으로 이 명령을 실행할 수 없다.
+- 인증된 Studio가 origin·CSRF 검사를 거쳐 `POST /api/v1/runs/:runId/secret-responses`로 응답한다. 전달은 요청한 슬롯마다 NUL을 포함하지 않는 비어 있지 않은 한 줄 값을 요구한다. 거절에는 값이 없다. 일반 승인·질문 응답으로 이 명령을 실행할 수 없다.
 - 하나의 `approval.requested`가 승인을 열고 `tool.purpose=secret`과 `secretRequest`를 싣는다. 표시할 요청은 실행 projection의 `approvals[requestId].secretRequest`에서 읽는다. 요청의 revision은 1이며, 다른 계획은 새 요청 ID가 필요하다. 세션 사본의 세대는 1부터 시작한다. 사본 없이 원본 폴더에서 실행하면 세대는 0이고 계획은 원본 바인딩과 폴더 식별자를 함께 확인한다.
 - 접수 receipt에는 requestId, envSlots, outcome(provided/declined), injected가 남는다. 접수 때 injected는 false다. 호스트가 자식 프로세스를 시작한 뒤 `secret.injected` 이벤트를 기록한다. 접수 결과는 `receipt.secretResponse`, 최신 주입 상태는 `approvals[requestId].secretResponse`로 읽는다. 같은 commandId의 재전송은 처음 receipt를 돌려준다.
 - 값은 호스트 메모리에만 둔다. 호스트는 spawn 직전 시도와 계획·대상·세대를 재검증하고 해당 자식의 환경에 한 번만 값을 넘긴다. 취소, 시도 교체, 5분 만료, revision 충돌, 재시작 시 남은 값을 폐기한다. 무효화된 요청에 대한 새 응답은 REVISION_CONFLICT다.

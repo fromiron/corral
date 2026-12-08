@@ -1215,6 +1215,13 @@ export class WorkspaceService implements FileTools {
     );
   }
 
+  private availableWorktree(sessionId: string) {
+    const row = this.worktree(sessionId);
+    if (row?.pinned_head_tree && !canonicalEditorWorktree(this.worktreeRoot, row.worktree_path))
+      return null;
+    return row;
+  }
+
   worktreeView(sessionId: string): WorktreeView | null {
     const row = this.worktree(sessionId);
     return row
@@ -1282,7 +1289,7 @@ export class WorkspaceService implements FileTools {
   }
 
   async resolvePreviewRoot(sessionId: string): Promise<string> {
-    const row = this.worktree(sessionId);
+    const row = this.availableWorktree(sessionId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
     const binding = this.db
       .prepare('SELECT trusted FROM workspace_bindings WHERE id=?')
@@ -1552,14 +1559,20 @@ export class WorkspaceService implements FileTools {
       );
     if (this.removingWorktrees.has(sessionId))
       throw new WorkspaceError('REVISION_CONFLICT', 'the working copy is being removed');
-    const binding = this.db
-      .prepare('SELECT * FROM workspace_bindings WHERE id = ?')
-      .get(row.binding_id) as BindingRow | undefined;
     this.removingWorktrees.add(sessionId);
     try {
-      // Before the folder goes; a failed close never blocks the removal.
-      this.pathEngine?.close(`copy:${sessionId}:${row.copy_generation}`);
       await this.lease(row.worktree_path, async () => {
+        const current = this.worktree(sessionId);
+        if (
+          current?.copy_generation !== row.copy_generation ||
+          current.binding_id !== row.binding_id ||
+          current.worktree_path !== row.worktree_path
+        )
+          throw new WorkspaceError('REVISION_CONFLICT', 'The confirmed working copy changed');
+        const binding = this.db
+          .prepare('SELECT * FROM workspace_bindings WHERE id = ?')
+          .get(current.binding_id) as BindingRow | undefined;
+        this.pathEngine?.close(`copy:${sessionId}:${current.copy_generation}`);
         const path = existsSync(row.worktree_path)
           ? realpathSync.native(row.worktree_path)
           : resolve(row.worktree_path);
@@ -1593,7 +1606,7 @@ export class WorkspaceService implements FileTools {
   }
 
   private documentTarget(sessionId: string, expected?: WorkspaceTarget, write = false) {
-    const row = this.worktree(sessionId);
+    const row = this.availableWorktree(sessionId);
     const session = this.db
       .prepare('SELECT project_id FROM work_sessions WHERE id=?')
       .get(sessionId) as { project_id: string } | undefined;
@@ -2405,7 +2418,7 @@ export class WorkspaceService implements FileTools {
     const row = this.worktree(sessionId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
     if (
-      [row.base_tree, row.reviewed_tree].includes(tree) ||
+      [row.base_tree, row.reviewed_tree, row.pinned_head_tree].includes(tree) ||
       this.db
         .prepare('SELECT 1 FROM run_snapshots WHERE session_id=? AND tree=?')
         .get(sessionId, tree) ||
@@ -3360,7 +3373,7 @@ export class WorkspaceService implements FileTools {
     raw: ComparisonSearch,
     signal: AbortSignal,
   ): Promise<ComparisonSearchResult> {
-    const row = this.worktree(sessionId);
+    const row = this.availableWorktree(sessionId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
     const input = ComparisonSearch.parse(raw);
     await this.requireSessionTree(sessionId, input.from);
@@ -4624,10 +4637,15 @@ export class WorkspaceService implements FileTools {
    * that is still there is direct. The result names no path.
    */
   sessionFiles(sessionId: string): SessionFiles {
-    if (this.worktree(sessionId)) return { mode: 'copy' };
+    const row = this.availableWorktree(sessionId);
     const session = this.db
-      .prepare('SELECT project_id FROM work_sessions WHERE id=?')
-      .get(sessionId) as { project_id: string } | undefined;
+      .prepare<[string], { project_id: string; review_pr_origin_json: string | null }>(
+        'SELECT project_id, review_pr_origin_json FROM work_sessions WHERE id=?',
+      )
+      .get(sessionId);
+    if (session?.review_pr_origin_json && !row?.pinned_head_tree)
+      return { mode: 'none', reason: 'missing' };
+    if (row) return { mode: 'copy' };
     const binding = session ? this.binding(session.project_id) : null;
     if (!binding) return { mode: 'none', reason: 'unlinked' };
     if (!binding.trusted) return { mode: 'none', reason: 'untrusted' };
@@ -4661,7 +4679,7 @@ export class WorkspaceService implements FileTools {
 
   /** The worktree's tree now, without pinning it. */
   async currentTree(sessionId: string, isolation?: 'linux-bwrap'): Promise<string | null> {
-    const row = this.worktree(sessionId);
+    const row = this.availableWorktree(sessionId);
     if (!row) return null;
     return this.lease(row.worktree_path, () => this.snapshotTree(row.worktree_path, isolation));
   }
@@ -4670,7 +4688,7 @@ export class WorkspaceService implements FileTools {
   async verify(sessionId: string, projectId: string, commandId: string): Promise<string> {
     requireReviewConfig(this.db, sessionId);
     const binding = this.binding(projectId);
-    const row = this.worktree(sessionId);
+    const row = this.availableWorktree(sessionId);
     if (!binding || !row || row.binding_id !== binding.id)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'no working copy to check');
     if (!binding.trusted)
@@ -6372,7 +6390,7 @@ export class WorkspaceService implements FileTools {
   private worktreeOfRun(runId: string): { row: WorktreeRow; sessionId: string } | null {
     const sessionId = this.sessionOfRun(runId);
     if (!sessionId) return null;
-    const row = this.worktree(sessionId);
+    const row = this.availableWorktree(sessionId);
     return row ? { row, sessionId } : null;
   }
 
@@ -6418,7 +6436,7 @@ export class WorkspaceService implements FileTools {
   acquireRun(runId: string, sessionId: string | undefined, writer: boolean): void {
     if (sessionId && this.removingWorktrees.has(sessionId))
       throw new ToolRefusal('REVISION_CONFLICT', 'the working copy is being removed');
-    const row = sessionId ? this.worktree(sessionId) : null;
+    const row = sessionId ? this.availableWorktree(sessionId) : null;
     if (row) {
       this.runAccess.acquire(runId, row.session_id, row.worktree_path, writer, row.copy_generation);
       return;
@@ -6508,7 +6526,7 @@ export class WorkspaceService implements FileTools {
     if (pending) return pending;
     const access = this.runAccess.get(runId);
     if (!access || (access.tree && this.runTree(runId, 'start'))) return Promise.resolve();
-    const row = this.worktree(access.session_id);
+    const row = this.availableWorktree(access.session_id);
     if (!row) {
       // Direct mode has no Git checkpoint. A removed copy is still a refusal.
       if (this.sessionFiles(access.session_id).mode === 'direct') return Promise.resolve();
@@ -6860,7 +6878,9 @@ export class WorkspaceService implements FileTools {
     if (!binding?.is_git) return null;
     if (!binding.trusted)
       throw new WorkspaceError('CAPABILITY_DENIED', 'trust the repository before making copies');
-    const parent = this.worktree(parentId);
+    const parent = this.availableWorktree(parentId);
+    if (!parent && this.sessionFiles(parentId).mode !== 'direct')
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'the source working folder is unavailable');
     const path = parent?.worktree_path ?? binding.root_path;
     if ((parent && parent.binding_id !== binding.id) || !existsSync(path))
       throw new WorkspaceError('TARGET_NOT_FOUND', 'the source working folder is unavailable');
@@ -7924,7 +7944,9 @@ export class WorkspaceService implements FileTools {
     reviewedAt: string | null;
     copyGeneration: number;
   } | null {
-    const row = this.worktree(sessionId) as (WorktreeRow & { reviewed_at?: string | null }) | null;
+    const row = this.availableWorktree(sessionId) as
+      | (WorktreeRow & { reviewed_at?: string | null })
+      | null;
     if (!row) return null;
     const binding = this.db
       .prepare('SELECT * FROM workspace_bindings WHERE id = ?')

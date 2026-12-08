@@ -145,6 +145,11 @@ export class PreviewCandidates {
     this.remove(sessionId, (c) => c.copyGeneration !== generation);
   }
 
+  invalidate(sessionId: string) {
+    this.sessions.delete(sessionId);
+    this.changed(sessionId);
+  }
+
   list(sessionId: string) {
     return (this.sessions.get(sessionId) ?? []).map((candidate) => ({ ...candidate }));
   }

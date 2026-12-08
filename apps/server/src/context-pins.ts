@@ -211,11 +211,19 @@ async function pinGitHubNumber(
   const isPR = target.__typename === 'PullRequest';
   const name = attachmentName(`${isPR ? 'PR' : 'Issue'}-${number} ${title.text}`);
   const observedAt = deps.now();
-  const labels = target.labels.nodes.slice(0, 100).map((label) => clean(label.name));
-  const comments = target.comments.nodes.slice(-10).map((comment) => clean(comment.body));
+  const labels = (target.labels?.nodes ?? [])
+    .filter((node) => node !== null)
+    .slice(0, 100)
+    .map((label) => clean(label.name));
+  const comments = (target.comments.nodes ?? [])
+    .filter((node) => node !== null)
+    .slice(-10)
+    .map((comment) => clean(comment.body));
   let truncated =
     name.cut ||
     title.cut ||
+    !target.labels?.nodes ||
+    !target.comments.nodes ||
     target.labels.totalCount > labels.length ||
     target.comments.totalCount > comments.length;
   const state = isPR ? target.prState : target.state;
@@ -245,13 +253,19 @@ async function pinGitHubNumber(
     const head = cut(clean(target.headRefName), 255);
     const description = cut(body, CONTEXT_PIN_LIMITS.body);
     body = description.text;
-    const files = target.files.nodes.slice(0, CONTEXT_PIN_LIMITS.files);
+    const files = (target.files?.nodes ?? [])
+      .filter((node) => node !== null)
+      .slice(0, CONTEXT_PIN_LIMITS.files);
     truncated ||=
-      baseRefName !== base || head.cut || description.cut || files.length < target.files.totalCount;
+      baseRefName !== base ||
+      head.cut ||
+      description.cut ||
+      !target.files?.nodes ||
+      files.length < target.files.totalCount;
     lines.push(
       `Base: ${baseRefName}; head: ${head.text} at ${target.headRefOid}`,
       '',
-      `## Changed files (${files.length} of ${target.files.totalCount})`,
+      `## Changed files (${files.length} of ${target.files?.totalCount ?? 'unknown'})`,
     );
     for (const file of files) {
       const path = cut(clean(file.path), 300);

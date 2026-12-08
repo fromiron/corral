@@ -95,8 +95,8 @@ it('transmits a one-shot value through authenticated HTTP without retaining outp
     await json(`/sessions/${session.sessionId}/worktree`, {});
     const command =
       process.platform === 'win32'
-        ? 'if (!$env:SECRET_VAR) { exit 5 }; echo $env:SECRET_VAR; while (!(Test-Path release)) {Start-Sleep -Milliseconds 50}'
-        : 'test -n "$SECRET_VAR" || exit 5; echo "$SECRET_VAR"; while [ ! -f release ]; do sleep 0.05; done';
+        ? 'if (!$env:SECRET_VAR) { exit 5 }; echo $env:SECRET_VAR; echo http://127.0.0.1:5173; New-Item emitted -ItemType File | Out-Null; while (!(Test-Path release)) {Start-Sleep -Milliseconds 50}'
+        : 'test -n "$SECRET_VAR" || exit 5; echo "$SECRET_VAR"; echo http://127.0.0.1:5173; touch emitted; while [ ! -f release ]; do sleep 0.05; done';
     fake.setResponses([
       fauxAssistantMessage('{"template":"single","reason":"Direct answer."}'),
       fauxAssistantMessage(
@@ -205,6 +205,11 @@ it('transmits a one-shot value through authenticated HTTP without retaining outp
             ?.secretResponse?.injected,
         ).toBe(true),
       );
+      const copy = join(treeRoot, readdirSync(treeRoot)[0]!, session.sessionId);
+      await vi.waitFor(() => expect(existsSync(join(copy, 'emitted'))).toBe(true));
+      expect(await json(`/sessions/${session.sessionId}/previews/candidates`)).toEqual({
+        candidates: [],
+      });
       expect(await json(operation)).toEqual({
         operationId: request.operationId,
         state: 'running',
