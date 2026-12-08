@@ -1,7 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { readlink, realpath } from 'node:fs/promises';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { constants, existsSync } from 'node:fs';
+import {
+  copyFile,
+  lstat,
+  mkdtemp,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+} from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { linuxSystemMounts } from '@corral/adapter-pi';
 import type { Scheduler } from '@corral/contracts';
 
@@ -24,6 +33,26 @@ export function isolatedChecksAvailable(): boolean {
     { stdio: 'ignore', timeout: 2000 },
   );
   return !probe.error && probe.status === 0;
+}
+
+export async function detachArmHardlinks(root: string) {
+  const directories = [root];
+  for (const directory of directories) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      if (directory === root && entry.name === '.git') continue;
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) directories.push(path);
+      if (!entry.isFile() || (await lstat(path)).nlink === 1) continue;
+      const staging = await mkdtemp(join(directory, '.corral-arm-'));
+      try {
+        const copy = join(staging, 'file');
+        await copyFile(path, copy, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
+        await rename(copy, path);
+      } finally {
+        await rm(staging, { force: true, recursive: true });
+      }
+    }
+  }
 }
 
 /** Same namespace boundary as the Pi sandbox; only the captured check copy is writable. */

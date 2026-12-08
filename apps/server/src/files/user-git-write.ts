@@ -190,17 +190,43 @@ export function lockFailure(error: unknown): GitWriteError | null {
     : null;
 }
 
-function pinnedTransport(url: string) {
-  const remote = `corral-${randomUUID()}`;
+function pinnedTransport(url: string, origin = false) {
+  const token = `corral-${randomUUID()}`;
+  const remote = origin ? 'origin' : token;
   return {
     remote,
-    config: [`remote.${remote}.url=${remote}`, `remote.${remote}.pushurl=${remote}`],
+    config: [
+      ...(origin
+        ? ['remote.origin.url=', 'remote.origin.pushurl=', 'remote.origin.mirror=false']
+        : []),
+      `remote.${remote}.url=${token}`,
+      `remote.${remote}.pushurl=${token}`,
+    ],
     env: {
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: `url.${url}.insteadOf`,
-      GIT_CONFIG_VALUE_0: remote,
+      GIT_CONFIG_VALUE_0: token,
     },
   };
+}
+
+export async function supportsPinnedOrigin(root: string, url: string) {
+  const { config, env } = pinnedTransport(url, true);
+  const { stdout } = await gitRemoteRead(
+    root,
+    [
+      '-c',
+      'remote.origin.pushurl=corral-reset-probe',
+      ...config.flatMap((entry) => ['-c', entry]),
+      'remote',
+      'get-url',
+      '--push',
+      '--all',
+      'origin',
+    ],
+    env,
+  );
+  return stdout.toString('utf8') === `${url}\n`;
 }
 
 export function readPinnedRemote(root: string, url: string, options: string[], ref: string) {
@@ -251,7 +277,7 @@ export function planGitWrite(
         'CAPABILITY_DENIED',
         'The validated push destination is unavailable.',
       );
-    const transport = pinnedTransport(destinationUrl);
+    const transport = pinnedTransport(destinationUrl, true);
     const ref = `refs/heads/${command.branch}`;
     const plan = plain(
       [

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GitWriteCommand, WorkspaceTarget } from '@corral/contracts';
@@ -496,6 +496,9 @@ it('keeps the validated lease destination through launch and restart despite new
   const s = await rebaseFixture();
   const replacement = join(s.root, 'replacement.git');
   s.git(s.root, 'clone', '-q', '--bare', s.remote, replacement);
+  const hook = s.git(s.copy, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push');
+  writeFileSync(hook, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\n');
+  chmodSync(hook, 0o755);
   const command: GitWriteCommand = {
     kind: 'push',
     operationId: 'pinned',
@@ -503,7 +506,7 @@ it('keeps the validated lease destination through launch and restart despite new
     expect: await s.expectOf(),
     remote: 'origin',
     branch: 'topic',
-    runHooks: false,
+    runHooks: true,
     lease: { expectedRemoteOid: s.before, submittedHead: s.head() },
   };
   const update = WorkbenchOperations.prototype.updateRunning;
@@ -513,6 +516,7 @@ it('keeps the validated lease destination through launch and restart despite new
     result,
   ) {
     s.git(s.copy, 'remote', 'set-url', 'origin', replacement);
+    s.git(s.copy, 'config', '--add', 'remote.origin.pushurl', replacement);
     s.git(s.copy, 'config', `url.${replacement}.insteadOf`, s.remote);
     s.git(s.copy, 'config', `url.${replacement}.pushInsteadOf`, s.remote);
     return update.call(this, id, result);
@@ -526,6 +530,7 @@ it('keeps the validated lease destination through launch and restart despite new
   vi.restoreAllMocks();
   expect(s.git(replacement, 'rev-parse', 'refs/heads/topic')).toBe(s.before);
   expect(s.remoteHead()).toBe(s.head());
+  expect(readFileSync(`${hook}.args`, 'utf8').trimEnd().split('\n')).toEqual(['origin', s.remote]);
   await s.restart();
   expect(await s.service.resolveGitOperation('s1', 'pinned')).toMatchObject({ state: 'succeeded' });
 });
