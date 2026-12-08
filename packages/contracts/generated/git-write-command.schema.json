@@ -278,12 +278,14 @@
             "name": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 200
+              "maxLength": 200,
+              "pattern": "^[^<>\\p{Cc}]+$"
             },
             "email": {
               "type": "string",
               "minLength": 3,
-              "maxLength": 320
+              "maxLength": 320,
+              "pattern": "^[^<>\\p{Cc}]+$"
             }
           },
           "required": [

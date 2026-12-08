@@ -181,6 +181,7 @@ import {
 import type { FffPathEngine, PathEngineStatus } from './path-engine.ts';
 import { RunAccessStore } from './run-access.ts';
 import { readUserGitDiff, readUserGitStatus } from './user-git.ts';
+import { ProjectGitAuthors } from './user-git-author.ts';
 import { applyGitHunks, readGitHunks } from './user-git-hunks.ts';
 import {
   type LastCorralRebase,
@@ -200,7 +201,6 @@ import {
   commitFacts,
   GitWriteError,
   type GitWriteRun,
-  gitIdentity,
   gitWriteFailure,
   indexLocked,
   lockFailure,
@@ -594,6 +594,7 @@ export class WorkspaceService implements FileTools {
     { sessionId: string; cancel: () => void; completion: Promise<VerificationReport> }
   >();
   private readonly db: Db;
+  readonly gitAuthors: ProjectGitAuthors;
   private readonly clock: Clock;
   private readonly timers: Scheduler;
   /** Git writes in flight on this host, so a person can cancel one (hooks included). */
@@ -627,6 +628,7 @@ export class WorkspaceService implements FileTools {
     db: Db;
     clock: Clock;
     worktreeRoot: string;
+    gitAuthors?: ProjectGitAuthors;
     forbidden: string[];
     hostId?: string;
     allowSharedDevelopment?: boolean;
@@ -642,6 +644,7 @@ export class WorkspaceService implements FileTools {
     setup?: SetupOptions;
   }) {
     this.db = options.db;
+    this.gitAuthors = options.gitAuthors ?? new ProjectGitAuthors(options.db);
     this.pathEngine = options.pathEngine ?? null;
     this.hostId = options.hostId ?? 'local';
     this.allowSharedDevelopment = options.allowSharedDevelopment === true;
@@ -3981,11 +3984,12 @@ export class WorkspaceService implements FileTools {
             cleanupConfirmed: true,
           });
         } else {
-          const planned = await planGitSequence(
-            root,
-            command,
-            command.kind === 'abort' ? {} : await gitIdentity(root),
-          );
+          const resolved =
+            command.kind === 'abort'
+              ? null
+              : await this.gitAuthors.forCommand(command.target.projectId, root, command.author);
+          if (resolved) result.intent.author = resolved.author;
+          const planned = await planGitSequence(root, command, resolved?.identity ?? {});
           if (command.kind === 'continue' || command.kind === 'abort') {
             const owner = this.sequenceOwner(
               sessionId,
@@ -4493,6 +4497,7 @@ export class WorkspaceService implements FileTools {
       let cleaned = true;
       try {
         const status = await readUserGitStatus(root);
+        let identity: Record<string, string> = {};
         if (
           status.head.oid !== command.expect.head ||
           status.indexHash !== command.expect.indexHash
@@ -4516,6 +4521,13 @@ export class WorkspaceService implements FileTools {
               'REVISION_CONFLICT',
               'the staged files changed; review them again',
             );
+          const resolved = await this.gitAuthors.forCommand(
+            command.target.projectId,
+            root,
+            command.author,
+          );
+          intent.author = resolved.author;
+          identity = resolved.identity;
           intent.tree = await gitText(root, ['write-tree']);
           this.workbenchOperations.updateRunning(command.operationId, { kind: 'pending', intent });
         }
@@ -4570,12 +4582,7 @@ export class WorkspaceService implements FileTools {
           push.cleanupConfirmed = false;
           recordPush();
         }
-        const plan = planGitWrite(
-          command,
-          command.kind === 'commit' ? await gitIdentity(root) : {},
-          status.head.oid,
-          push.destinationUrl,
-        );
+        const plan = planGitWrite(command, identity, status.head.oid, push.destinationUrl);
         this.documentTarget(sessionId, command.target, true);
         const live = startGitWrite(
           root,

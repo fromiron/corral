@@ -157,12 +157,17 @@ it('records a real merge conflict, exposes three sides and continues after an or
     branch: topic.name,
     branchCommit: topic.oid,
     runHooks: false,
+    author: { name: 'Review Person', email: 'review@example.test' },
   };
   const merged = await s.service.changeGitSequence('s1', command);
   expect(merged).toMatchObject({
     kind: 'git.merge',
     state: 'succeeded',
-    result: { kind: 'conflicted', cleanupConfirmed: true },
+    result: {
+      kind: 'conflicted',
+      cleanupConfirmed: true,
+      intent: { author: { ...command.author, source: 'provided' } },
+    },
   });
   expect(await s.service.changeGitSequence('s1', command)).toEqual(merged);
   const state = await s.service.gitSequence('s1');
@@ -219,7 +224,12 @@ it('records a real merge conflict, exposes three sides and continues after an or
   });
   expect(continued, continued.result.error?.message).toMatchObject({
     state: 'succeeded',
-    result: { kind: 'applied' },
+    result: {
+      kind: 'applied',
+      sequence: null,
+      head: s.git(s.copy, 'rev-parse', 'HEAD').trim(),
+      intent: { author: { ...command.author, source: 'remembered' } },
+    },
   });
   expect((await s.service.gitSequence('s1')).sequence).toBeNull();
   expect(s.git(s.copy, 'show', 'HEAD:a.txt')).toBe('resolved\n');
@@ -227,7 +237,7 @@ it('records a real merge conflict, exposes three sides and continues after an or
     3,
   );
   expect(s.git(s.copy, 'log', '-1', '--format=%an <%ae>').trim()).toBe(
-    'Person <person@example.test>',
+    'Review Person <review@example.test>',
   );
   expect(readFileSync(join(s.original, 'a.txt'), 'utf8')).toBe('main\n');
 });

@@ -321,6 +321,7 @@ it('a failing hook, a cancelled hook and a held index lock leave HEAD unchanged'
     message: operationId,
     staged: ['a.txt'],
     runHooks: true,
+    author: { name: 'From failed command', email: 'failed@example.test' },
   });
   hook(s.original, 'pre-commit', 'echo "lint failed" >&2; exit 1');
   expect(await s.service.changeGit('s1', await commit('hook_fails'))).toMatchObject({
@@ -347,6 +348,7 @@ it('a failing hook, a cancelled hook and a held index lock leave HEAD unchanged'
   });
   expect(s.head()).toBe(head);
   rmSync(join(s.gitDir, 'index.lock'));
+  expect(await s.service.gitAuthors.read('default')).toMatchObject({ source: 'git' });
 });
 
 it('a commit whose receipt was not recorded is read back after a restart, without a second commit', async () => {
@@ -365,6 +367,7 @@ it('a commit whose receipt was not recorded is read back after a restart, withou
     target: s.target,
     expect: await s.expectOf(),
     message: 'once',
+    author: { name: 'Recovered', email: 'recovered@example.test' },
     staged: ['a.txt'],
     runHooks: false,
   };
@@ -377,11 +380,20 @@ it('a commit whose receipt was not recorded is read back after a restart, withou
   });
   vi.restoreAllMocks();
   expect(s.commits()).toBe(count + 1);
+  expect(await s.service.gitAuthors.read('default')).toMatchObject({ source: 'git' });
   await s.restart();
   // The same request reads the original operation back instead of committing again.
   expect(await s.service.changeGit('s1', command)).toMatchObject({
     state: 'succeeded',
-    result: { kind: 'applied', commit: s.head() },
+    result: {
+      kind: 'applied',
+      commit: s.head(),
+      intent: { author: { ...command.author, source: 'provided' } },
+    },
+  });
+  expect(await s.service.gitAuthors.read('default')).toEqual({
+    source: 'remembered',
+    author: command.author,
   });
   expect(s.commits()).toBe(count + 1);
   expect(s.service.gitOperation('s1', 'lost_receipt').state).toBe('succeeded');

@@ -65,7 +65,6 @@ async function fileBytes(path: string, max: number): Promise<Buffer | null> {
   }
 }
 
-/** Full contents, not mtimes, bind resume to the files Git itself will consume. */
 async function stateFiles(root: string) {
   const files = new Map<string, Buffer>();
   let total = 0;
@@ -120,7 +119,6 @@ async function stateFiles(root: string) {
   return files;
 }
 
-/** Ignored files are absent from status but Git may overwrite them during a checkout. */
 async function guardIgnored(root: string, tree: string, commits: string[] = []) {
   const ignored = (
     await git(
@@ -248,7 +246,6 @@ function sequence(
       text('@original-branch-ref') !== text('rebase-merge/orig-head')
     )
       reason = 'The original rebase branch moved; restore it or finish outside Corral';
-    // Modern Git writes an "interactive" marker even for --merge; only pick-only work is accepted.
     for (const name of ['git-rebase-todo', 'done'])
       if (
         (text(`rebase-merge/${name}`) ?? '')
@@ -440,11 +437,12 @@ export async function planGitSequence(
         ? [
             'merge',
             '--no-ff',
-            '--no-commit',
+            '--commit',
             '--no-edit',
             '--no-autostash',
             '--no-rerere-autoupdate',
             '--no-overwrite-ignore',
+            plan.signing ? '--gpg-sign' : '--no-gpg-sign',
             ...(command.runHooks ? [] : ['--no-verify']),
             '--',
             branchCommit,

@@ -1120,6 +1120,24 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     ) STRICT;`,
     data: (db) => addColumns(db, 'file_operations', { workspace_ref_json: 'TEXT' }),
   },
+  {
+    name: '0070_project_git_authors',
+    sql: `CREATE TABLE project_git_authors (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, email TEXT NOT NULL
+    ) STRICT;
+    CREATE TRIGGER remember_project_git_author AFTER UPDATE OF state ON workbench_operations
+    WHEN OLD.state IN ('running', 'uncertain') AND NEW.state='succeeded'
+      AND NEW.kind IN ('git.commit', 'git.merge', 'git.rebase', 'git.continue')
+      AND json_extract(NEW.result_json, '$.intent.author.source')='provided'
+    BEGIN
+      INSERT INTO project_git_authors(project_id, name, email)
+      VALUES (json_extract(NEW.target_json, '$.projectId'),
+        json_extract(NEW.result_json, '$.intent.author.name'),
+        json_extract(NEW.result_json, '$.intent.author.email'))
+      ON CONFLICT(project_id) DO UPDATE SET name=excluded.name, email=excluded.email;
+    END;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */
