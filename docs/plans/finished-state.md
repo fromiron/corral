@@ -141,9 +141,13 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 끝난 합치기·리베이스·계속: `succeeded/applied`, `result.sequence === null`, `result.head`가 마지막 SHA. 충돌 없는 합치기는 명령 한 번에 끝난다.
 - 충돌: `succeeded/conflicted`와 살아 있는 sequence. 그때 사람이 적은 작성자는 기억된다.
 
-#### 권한 (M1-2a, 작업자 P)
+#### 권한 (M1-2a, 작업자 P) — 최종 보고와 병합 전까지 잠정
 
-(작업자 보고를 받은 뒤 채운다.)
+- `PermissionMode = 'legacy' | 'ask' | 'accept_edits' | 'accept_checks' | 'auto'`. `legacy`가 "기본 정책"의 전송 이름이다. 저장에서 `null`은 기억된 선택을 지운다. 시작 요청에서 필드가 없으면 서버가 푼다.
+- `ResolvedPermissionMode = { mode, source: 'request' | 'conversation' | 'project' | 'personal' | 'builtin' }`. Run 스냅샷과 `run.started`가 `permissionMode`와 `permissionModeSource`를 필수로 싣는다.
+- 경로(`/api/v1` 아래, `GET`·`POST`): `/settings/permission-mode`, `/projects/:id/permission-mode`, `/sessions/:id/permission-mode`. `POST` 본문 `{ permissionMode: mode | null, expectedRevision: number }`. 결과 `{ permissionMode, revision }`. 프로젝트는 `inherited: { mode, source }`, 세션은 `effective: { mode, source }`를 더한다. 세션의 `?target=worktree`는 아직 만들지 않은 사본에 적용될 값을 미리 본다.
+- 훅: `usePermissionSetting(scope)`. `scope`는 `{ kind: 'personal' }`, `{ kind: 'project', projectId }`, `{ kind: 'conversation', sessionId, target?: 'worktree' }`. `{ value, error, reload, save(mode | null) }`를 돌려준다.
+- 허용 근거(`tool.authorized`): 공통 `executionId`, `attemptNo`, `toolCallId`, `fingerprint`, `target`. 사람이 허용한 것은 `basis.kind`가 `approval` 또는 `run_grant`이고 `approvalId`를 싣는다. 자동으로 허용한 것은 `basis.kind`가 `mode`, `rule`, `trust` 가운데 하나이고 `mode`, `source`, `policyVersion`, 고정된 하네스(있으면), 맞은 규칙(있으면)을 싣는다. `configRevision`과 `targetLease`는 따로 둔 필드다.
 
 ## 4. UX 재량 기록
 
