@@ -4884,6 +4884,57 @@
         "payload": {
           "type": "object",
           "properties": {
+            "workspaceRef": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "session_paddock"
+                    },
+                    "sessionId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sessionId"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "run_arm_paddock"
+                    },
+                    "runId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    },
+                    "splitActivationId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    },
+                    "armIndex": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "runId",
+                    "splitActivationId",
+                    "armIndex"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
             "executionId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -5022,6 +5073,57 @@
                     {
                       "type": "object",
                       "properties": {
+                        "workspaceRef": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "session_paddock"
+                                },
+                                "sessionId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "sessionId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "run_arm_paddock"
+                                },
+                                "runId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                },
+                                "splitActivationId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                },
+                                "armIndex": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "runId",
+                                "splitActivationId",
+                                "armIndex"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
                         "checkpointId": {
                           "type": "string",
                           "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -7638,6 +7740,57 @@
                     {
                       "type": "object",
                       "properties": {
+                        "workspaceRef": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "session_paddock"
+                                },
+                                "sessionId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "sessionId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "run_arm_paddock"
+                                },
+                                "runId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                },
+                                "splitActivationId": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                                },
+                                "armIndex": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "runId",
+                                "splitActivationId",
+                                "armIndex"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
                         "checkpointId": {
                           "type": "string",
                           "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -8139,6 +8292,103 @@
         "payload": {
           "type": "object",
           "properties": {
+            "joinWorktrees": {
+              "type": "object",
+              "properties": {
+                "purpose": {
+                  "type": "string",
+                  "const": "join_worktrees"
+                },
+                "splitActivationId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "arms": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "armIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "firstStepLabel": {
+                        "type": "string"
+                      },
+                      "ref": {
+                        "type": "string",
+                        "format": "starts_with",
+                        "pattern": "^refs\\/corral\\/run\\/.*"
+                      },
+                      "treeHash": {
+                        "type": "string",
+                        "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                      },
+                      "changedFiles": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "armIndex",
+                      "firstStepLabel",
+                      "ref",
+                      "treeHash",
+                      "changedFiles"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "canApply": {
+                  "type": "boolean"
+                },
+                "mergeStatus": {
+                  "type": "string",
+                  "enum": [
+                    "clean",
+                    "conflict",
+                    "indeterminate"
+                  ]
+                },
+                "mergedTreeHash": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "conflictFiles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "controlRevision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "purpose",
+                "splitActivationId",
+                "arms",
+                "canApply",
+                "mergeStatus",
+                "mergedTreeHash",
+                "conflictFiles",
+                "controlRevision"
+              ],
+              "additionalProperties": false
+            },
             "approvalId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -13916,6 +14166,15 @@
         "payload": {
           "type": "object",
           "properties": {
+            "splitActivationId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "winningArmIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
             "nodeId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"

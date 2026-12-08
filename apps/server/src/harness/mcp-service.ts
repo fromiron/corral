@@ -248,6 +248,7 @@ export class McpService {
   async resources(
     runId: string,
     harness: EffectiveHarnessSnapshot,
+    workspaceRef?: AgentStartInput['workspaceRef'],
   ): Promise<Pick<SdkResources, 'cwd' | 'mcp'>> {
     const selection = harness.projectTools;
     if (selection?.mcpServerIds?.length) {
@@ -258,7 +259,9 @@ export class McpService {
       return { cwd: runtime.cwd, mcp: runtime.servers };
     }
     const cwd =
-      harness.policy === 'trusted-native' ? this.files.workingDirectoryForRun(runId) : null;
+      harness.policy === 'trusted-native'
+        ? this.files.workingDirectoryForRun(runId, workspaceRef)
+        : null;
     return cwd ? { cwd } : {};
   }
   async checkTool(input: AgentStartInput, name: string, args: Record<string, unknown>) {

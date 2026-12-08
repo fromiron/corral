@@ -1083,6 +1083,23 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     name: '0067_worktree_rebase_lease',
     sql: 'ALTER TABLE session_worktrees ADD COLUMN last_corral_rebase_json TEXT CHECK(json_valid(last_corral_rebase_json));',
   },
+  {
+    name: '0068_run_branch_worktrees',
+    sql: `CREATE TABLE run_branch_worktrees (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, split_id TEXT NOT NULL, arm_index INTEGER NOT NULL,
+      label TEXT NOT NULL, path TEXT NOT NULL UNIQUE, setup_id TEXT NOT NULL UNIQUE,
+      split_commit TEXT NOT NULL, commit_hash TEXT,
+      state TEXT NOT NULL CHECK(state IN ('creating','active','sealed','removed','uncertain')),
+      PRIMARY KEY(run_id,split_id,arm_index)
+    ) STRICT;
+    CREATE TABLE run_branch_joins (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, split_id TEXT NOT NULL,
+      gate_json TEXT NOT NULL, target_json TEXT NOT NULL,
+      outcome TEXT, operation_id TEXT,
+      PRIMARY KEY(run_id,split_id)
+    ) STRICT;
+    ALTER TABLE file_operations ADD COLUMN workspace_ref_json TEXT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

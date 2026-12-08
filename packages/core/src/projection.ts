@@ -29,6 +29,7 @@ import { applyUsageRecord, type UsageRecordView } from './usage.ts';
 // coordinator and in every client, so a replayed log and a live view cannot drift.
 
 export interface ExecutionView {
+  workspaceRef?: EventPayload<'execution.created'>['workspaceRef'];
   item?: ItemRef;
   /** An advisor's execution: its replies are not the run's work. */
   advisor?: true;
@@ -204,6 +205,7 @@ export interface QuestionView {
 }
 
 export interface ApprovalView {
+  joinWorktrees?: EventPayload<'approval.requested'>['joinWorktrees'];
   approvalId: string;
   kind: EventPayload<'approval.requested'>['kind'];
   routes?: EventPayload<'approval.requested'>['routes'];
@@ -803,6 +805,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         status: 'pending',
         ...(event.payload.tool ? { tool: event.payload.tool } : {}),
         ...(event.payload.secretRequest ? { secretRequest: event.payload.secretRequest } : {}),
+        ...(event.payload.joinWorktrees ? { joinWorktrees: event.payload.joinWorktrees } : {}),
         ...(event.payload.routes ? { routes: event.payload.routes } : {}),
         ...(event.payload.nodeId ? { nodeId: event.payload.nodeId } : {}),
         ...(limit ? { limit } : {}),
@@ -1131,6 +1134,7 @@ function executionCreated(p: RunProjection, event: EventOf<'execution.created'>)
     attemptNo,
     parentExecutionId,
     previousExecutionId: event.payload.previousExecutionId ?? null,
+    ...(event.payload.workspaceRef ? { workspaceRef: event.payload.workspaceRef } : {}),
     ...(event.payload.item ? { item: event.payload.item } : {}),
     ...(event.payload.advisor ? { advisor: true as const } : {}),
     ...(event.payload.start ? { start: event.payload.start } : {}),

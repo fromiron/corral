@@ -38,6 +38,41 @@
       ],
       "additionalProperties": false
     },
+    "joinApply": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "beforeCheckpointId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "applied",
+            "partial",
+            "uncertain",
+            "refused"
+          ]
+        }
+      },
+      "required": [
+        "operationId",
+        "beforeCheckpointId",
+        "state"
+      ],
+      "additionalProperties": false
+    },
     "commandId": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"

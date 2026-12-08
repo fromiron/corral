@@ -351,6 +351,8 @@ Git 상태의 `rewrittenPush`는 바꿀 원격 커밋이 없거나 얕은 사본
 
 ## 공유 개발 모드
 
+격리 Join의 **Git 보기에서 합치기**를 누르면 요청된 분기의 숨김 ref에서 로컬 브랜치를 만들고 변경 탭의 Git 보기를 연다. 분기 실행이나 Loop 회차 자체는 로컬 브랜치를 만들지 않는다. 합류 승인과 공유 호스트에서의 적용은 [분기 워크트리](execution-and-safety.md#분기-워크트리)를 따른다.
+
 로컬 host(로컬 Desktop sidecar와 `corral dev`)는 공유 개발 모드로 돈다: Worktree를 늘 공유하고, 켜고 끄는 것이 없다. 사람이 개발 서버와 미리보기를 켜 둔 채 에이전트가 같은 사본의 코드를 고친다. 파일을 쓰는 에이전트 실행(한 번에 하나), task, 터미널, 문서 변경, Git 작업(stage/unstage와 선택 hunk 조작, commit, fetch, push, branch 생성/전환, pull, merge/rebase 시작·continue/abort), 배포가 나란히 돈다. 그 밖에 서로를 막는 가드는 두지 않는다. 저장과 에이전트의 쓰기는 개발 서버가 그대로 받아 다시 불러오고, 외부 쓰기를 격리하지 않는다.
 
 비교 후 교체의 보호는 그대로다: 문서의 `baseHash`, 에이전트가 읽은 hash의 확인, Git HEAD/index와 선택 hunk의 index·patch 재검증, 사본 generation, 불확실 상태의 거절. 기존 hash 충돌·초안 보존, 귀속·검사/검토 유효성 기준을 유지한다. 그 밖에는 이렇다.

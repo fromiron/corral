@@ -40,6 +40,7 @@ import {
   ImageAttachment,
   ImageAttachments,
   ImageInput,
+  MaterializeJoinBranches,
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
   MeetingConfig,
@@ -699,13 +700,13 @@ async function createCorralServer(
       if (kind !== 'command' && files.userTaskRunning(sessionId, operationId)) return undefined;
       throw new WorkspaceError('TARGET_NOT_FOUND', 'the preview process is not running');
     },
-    resolveRoot: async (sessionId, runId) => {
+    resolveRoot: async (sessionId, runId, workspaceRef) => {
       if (
         !(await corrals.getSession(sessionId)) ||
         (runId && files.sessionOfRun(runId) !== sessionId)
       )
         throw new WorkspaceError('TARGET_NOT_FOUND', 'the preview session or run is unavailable');
-      return files.resolvePreviewRoot(sessionId);
+      return files.resolvePreviewRoot(sessionId, runId, workspaceRef);
     },
   });
   resources.defer(() => previews.dispose());
@@ -790,7 +791,7 @@ async function createCorralServer(
     runtimeRecovery: {
       confirm: async () => {
         await recoverSdkWorkers(workerLeaseDirectory);
-        files.confirmWorkerRecovery(external.protectedRuns());
+        files.confirmWorkerRecovery(external.protectedRuns(), null, true);
       },
     },
     images,
@@ -822,7 +823,7 @@ async function createCorralServer(
       options.acpReviewer
         ? {
             ...options.acpReviewer,
-            snapshot: (input) => files.reviewSnapshot(input.runId, acpPaths),
+            snapshot: (input) => files.reviewSnapshot(input.runId, acpPaths, input.workspaceRef),
           }
         : undefined,
     ),
@@ -4765,6 +4766,33 @@ async function createCorralServer(
     if (!turn) return fail(reply, 'TARGET_NOT_FOUND', 'no conversation turn');
     return reply.header('Cache-Control', 'private, no-store').send(turn);
   });
+  app.post<{ Params: { runId: string; splitActivationId: string } }>(
+    '/api/v1/runs/:runId/join-worktrees/:splitActivationId/materialize-branches',
+    async (request, reply) => {
+      const { runId, splitActivationId } = request.params;
+      const body = MaterializeJoinBranches.safeParse(request.body ?? {});
+      if (!body.success) return fail(reply, 'SCHEMA_INVALID', 'invalid branch selection');
+      try {
+        const approval = Object.values(
+          coordinator.findSnapshot(runId)?.projection.approvals ?? {},
+        ).find(
+          (a) => a.status === 'pending' && a.joinWorktrees?.splitActivationId === splitActivationId,
+        );
+        if (!approval?.joinWorktrees)
+          return fail(reply, 'TARGET_NOT_FOUND', 'no pending Join for this split');
+        const offered = approval.joinWorktrees.arms.map((arm) => arm.armIndex);
+        if (body.data.armIndices?.some((index) => !offered.includes(index)))
+          return fail(reply, 'SCHEMA_INVALID', 'the arm is not part of this Join');
+        return await files.materializeBranches(
+          runId,
+          splitActivationId,
+          body.data.armIndices ?? offered,
+        );
+      } catch (error) {
+        return documentFail(reply, error);
+      }
+    },
+  );
   app.post<RunParams>('/api/v1/runs/:runId/secret-responses', async (request, reply) => {
     const parsed = SecretResponseSubmission.safeParse(request.body);
     request.body = undefined;
@@ -4783,7 +4811,7 @@ async function createCorralServer(
       // Advice comes only from an advisor's advise tool, never from a screen (features/advisor.md).
       if (body.type === 'submit_advice')
         return fail(reply, 'CAPABILITY_DENIED', 'advice is not a command a person sends');
-      const receipt = coordinator.submit(request.body as never);
+      const receipt = await coordinator.submitWithEffects(request.body as never);
       return reply.code(receiptStatus(receipt)).send(receipt);
     },
   );

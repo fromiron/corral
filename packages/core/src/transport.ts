@@ -58,7 +58,7 @@ export class InProcessTransport implements RuntimeTransport {
   }
 
   async sendCommand(command: RunCommand): Promise<Receipt> {
-    return this.coordinator.submit(command);
+    return this.coordinator.submitWithEffects(command);
   }
 
   async getReceipt(runId: string, commandId: string): Promise<Receipt | null> {

@@ -38,6 +38,7 @@ export const CheckPlan = z
   );
 export type CheckPlan = z.infer<typeof CheckPlan>;
 export interface CheckExecution {
+  workspaceRef?: import('./workspace-ref.ts').WorkspaceRef;
   targetLease?: string;
   /** Host-selected policy; never supplied by model tool arguments. */
   isolation?: 'linux-bwrap';
