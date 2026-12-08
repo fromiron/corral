@@ -197,7 +197,12 @@ function pinnedTransport(url: string, origin = false) {
     remote,
     config: [
       ...(origin
-        ? ['remote.origin.url=', 'remote.origin.pushurl=', 'remote.origin.mirror=false']
+        ? [
+            'remote.origin.url=',
+            'remote.origin.pushurl=',
+            'remote.origin.fetch=',
+            'remote.origin.mirror=false',
+          ]
         : []),
       `remote.${remote}.url=${token}`,
       `remote.${remote}.pushurl=${token}`,

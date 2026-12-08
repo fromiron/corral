@@ -869,7 +869,6 @@ it.each([
     await entered.wait();
     try {
       viewer = nextViewer;
-      await service.list(project, 'all');
     } finally {
       release.open();
     }

@@ -118,6 +118,7 @@ export async function applyJoinPaths(
   for (const change of displaced) await verifyDisplaced(change);
   if (!matches) return false;
   await using handles = new AsyncDisposableStack();
+  const opened: { change: Displaced; file: FileHandle }[] = [];
   const retired: { change: Displaced; file: FileHandle }[] = [];
   const saved: JoinPath[] = [];
   try {
@@ -125,7 +126,10 @@ export async function applyJoinPaths(
       const backup = join(journal, 'before', change.path);
       const file = handles.use(await open(backup, 'r'));
       await verifyDisplaced(change);
-      await io.unlink(backup);
+      opened.push({ change, file });
+    }
+    for (const { change, file } of opened) {
+      await io.unlink(join(journal, 'before', change.path));
       retired.push({ change, file });
     }
     await rm(journal, { recursive: true });
