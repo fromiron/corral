@@ -1,6 +1,7 @@
 import { ApiError } from '@corral/client';
 import {
   type AutoModelChoice,
+  type GitHubPinDeniedReason,
   IMAGE_MAX_COUNT,
   TERMINAL_RUN_STATUSES,
   TEXT_ATTACHMENT_MAX_BYTES,
@@ -136,6 +137,17 @@ export function Composer(props: ComposerProps) {
 
 export type ComposerProps = SessionComposerProps | { meeting: MeetingComposerProps };
 type SessionComposerProps = Parameters<typeof SessionComposer>[0];
+
+const GITHUB_PIN_REASONS: readonly GitHubPinDeniedReason[] = [
+  'not_github',
+  'gh_missing',
+  'gh_signed_out',
+  'rate_limited',
+  'timeout',
+  'read_failed',
+  'is_issue',
+  'is_pull_request',
+];
 
 function SessionComposer({
   session,
@@ -728,6 +740,26 @@ function SessionComposer({
       if (!here()) return;
       unpin();
       const code = failure instanceof ApiError ? failure.code : null;
+      const request = item.request;
+      if (request.kind !== 'thread') {
+        const reason = failure instanceof ApiError ? failure.reason : undefined;
+        const github =
+          code === 'TARGET_NOT_FOUND'
+            ? 'missing'
+            : code === 'CAPABILITY_DENIED'
+              ? GITHUB_PIN_REASONS.find((known) => known === reason)
+              : undefined;
+        setNotice(
+          github
+            ? tc(`pin.github.${github}`, {
+                number: request.number,
+                remote: 'origin',
+                command: 'gh auth login',
+              })
+            : tc('pin.failed'),
+        );
+        return;
+      }
       setNotice(
         tc(
           code === 'CAPABILITY_DENIED'
@@ -744,7 +776,7 @@ function SessionComposer({
   };
   const pinTokenOf = (attachment: TextAttachment) => {
     const source = attachment.provenance;
-    if (source?.kind === 'pull_request') return `#${source.number}`;
+    if (source?.kind === 'pull_request' || source?.kind === 'issue') return `#${source.number}`;
     if (source?.kind === 'thread')
       return (
         draft.pinTokensRef.current[textAttachmentKey(attachment)] ??

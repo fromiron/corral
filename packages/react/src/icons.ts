@@ -25,6 +25,7 @@ export {
   CircleAlert,
   CircleCheck,
   CircleDashed,
+  CircleDot,
   CircleHelp,
   ClipboardList,
   Clock3,

@@ -3087,7 +3087,7 @@
       "run": "Runs",
       "role": "Roles",
       "thread": "Conversations",
-      "pull_request": "Pull requests"
+      "github_number": "Issues and pull requests"
     },
     "fromRun": "from run-{number}",
     "placeholder": "Ask anything… / for commands, @ to reference",
@@ -3278,16 +3278,26 @@
       "busy": "Wait for the current attachment or send to finish, then paste again.",
       "invalid": "This paste contains characters that cannot be saved as a text attachment."
     },
-    "pullRequestPin": "Pull request #{number}",
     "pinDetail": {
       "thread": "Pinned snapshot",
-      "pull_request": "Read once from GitHub"
+      "github_number": "Read once from GitHub"
     },
     "pin": {
       "full": "All five text attachment slots are in use. Remove an attachment to pin this.",
       "denied": "This cannot be pinned. Pin another conversation in this project, or a pull request of a GitHub repository with gh signed in.",
       "missing": "The conversation or pull request was not found.",
-      "failed": "Could not pin this. Try again."
+      "failed": "Could not pin this. Try again.",
+      "github": {
+        "missing": "#{number} was not found in this repository.",
+        "not_github": "The {remote} remote is not a GitHub repository, so #{number} cannot be pinned.",
+        "gh_missing": "GitHub CLI (gh) was not found. Install gh, then pin again.",
+        "gh_signed_out": "gh is not signed in. Run {command} in a terminal, then pin again.",
+        "rate_limited": "GitHub's rate limit was reached, so #{number} was not read. Pin again in a while.",
+        "timeout": "GitHub did not answer within 30 seconds, so #{number} was not read. Pin again.",
+        "read_failed": "#{number} could not be read from GitHub. Pin again.",
+        "is_issue": "#{number} is an issue.",
+        "is_pull_request": "#{number} is a pull request."
+      }
     },
     "stash": {
       "open": "Stashed prompts: {count}",
@@ -5327,7 +5337,8 @@
     "pullRequestSource": "Pull request",
     "threadTurns": "{count, plural, one {# turn} other {# turns}}",
     "truncated": "Truncated",
-    "pinned": "Pinned snapshot"
+    "pinned": "Pinned snapshot",
+    "issueSource": "Issue"
   },
   "Git": {
     "title": "Git",

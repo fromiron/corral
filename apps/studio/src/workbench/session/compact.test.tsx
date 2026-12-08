@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
+
+import { ApiError } from '@corral/client';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { setCommands } from '../../commandRegistry.ts';
@@ -17,10 +19,10 @@ const fixture = vi.hoisted(() => ({
   navigate: vi.fn(),
   mentionPins: [] as {
     id: string;
-    kind: 'thread' | 'pull_request';
+    kind: 'thread' | 'github_number';
     label: string;
     token: string;
-    request: { kind: 'thread'; sessionId: string } | { kind: 'pull_request'; number: number };
+    request: { kind: 'thread'; sessionId: string } | { kind: 'github_number'; number: number };
   }[],
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -651,6 +653,15 @@ it('keeps the original thread pin token on /stash after renaming, replacing, and
   expect(reopenedInput?.value).toBe('@Roadmap ');
 });
 
+const option = (label: string) =>
+  vi.waitFor(
+    () => {
+      const rows = [...document.querySelectorAll('[role="listbox"] [role="option"]')];
+      if (!rows.some((row) => row.textContent?.includes(label))) throw new Error(`no ${label} row`);
+    },
+    { timeout: 10_000 },
+  );
+
 it('keeps both pin tokens on /stash when the same thread was pinned before and after a rename', async () => {
   const first = createTextAttachment('Roadmap.md', 'text/markdown', '# Roadmap', {
     kind: 'thread',
@@ -697,13 +708,14 @@ it('keeps both pin tokens on /stash when the same thread was pinned before and a
     );
     input?.setSelectionRange(9, 9);
     input?.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 120));
   });
+  await option('Roadmap');
   await act(async () => {
     input?.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
     );
   });
+  await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   fixture.mentionPins = [
     {
       id: 'thread:sess_roadmap',
@@ -720,8 +732,8 @@ it('keeps both pin tokens on /stash when the same thread was pinned before and a
     );
     input?.setSelectionRange(16, 16);
     input?.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 120));
   });
+  await option('Plan');
   await act(async () => {
     input?.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
@@ -764,4 +776,50 @@ it('migrates legacy session-id keyed pinTokens when reopening a saved draft befo
   const reopenedInput = await enter(reopened.container, '/stash see @Roadmap now');
   expect(stashed().map((entry) => entry.text)).toEqual(['see now']);
   expect(reopenedInput?.value).toBe('@Roadmap ');
+});
+
+describe('a GitHub number that cannot be pinned says why in one line (transparent-context.md)', () => {
+  const refusals = [
+    [new ApiError(404, 'TARGET_NOT_FOUND', 'missing'), 'missing'],
+    [new ApiError(403, 'CAPABILITY_DENIED', 'denied', { reason: 'rate_limited' }), 'rate_limited'],
+    [new ApiError(403, 'CAPABILITY_DENIED', 'denied', { reason: 'timeout' }), 'timeout'],
+    [
+      new ApiError(403, 'CAPABILITY_DENIED', 'denied', { reason: 'gh_signed_out' }),
+      'gh_signed_out',
+    ],
+  ] as const;
+  for (const [failure, reason] of refusals)
+    it(`${reason}: its own sentence, never the not-found one unless it is`, async () => {
+      const pinContext = vi.fn(async () => {
+        throw failure;
+      });
+      const { container } = await mount(null, projection(), { pinContext });
+      const input = container.querySelector('textarea');
+      await act(async () => {
+        input?.focus();
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+          input,
+          'see #42',
+        );
+        input?.setSelectionRange(7, 7);
+        input?.dispatchEvent(new Event('input', { bubbles: true }));
+        await option('#42');
+      });
+      expect(pinContext).not.toHaveBeenCalled();
+      await act(async () => {
+        input?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+        );
+      });
+      expect(pinContext).toHaveBeenCalledWith('session', { kind: 'github_number', number: 42 });
+      expect(input?.value).toBe('see ');
+      const said = messages.Composer.pin.github[reason]
+        .replace('{number}', '42')
+        .replace('{command}', 'gh auth login');
+      expect(document.body.textContent).toContain(said);
+      if (reason !== 'missing')
+        expect(document.body.textContent).not.toContain(
+          messages.Composer.pin.github.missing.replace('{number}', '42'),
+        );
+    });
 });
