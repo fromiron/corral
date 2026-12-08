@@ -225,14 +225,21 @@ export function ApprovalPanel({
   const nodes = useStore(session, (s) => s.definition?.nodes);
   const tTurn = useTranslations('Turn');
   const approvals = useMemo(
-    () => Object.values(all ?? {}).filter((a) => a.status === 'pending' && !skip?.(a)),
+    () =>
+      Object.values(all ?? {}).filter(
+        (a) => a.status === 'pending' && a.tool?.purpose !== 'secret' && !skip?.(a),
+      ),
     [all, skip],
   );
   // A card the run-wide decision covered leaves with no line of its own: that decision says it.
   const decided = useMemo(
     () =>
       Object.values(all ?? {}).filter(
-        (a) => a.status === 'approved' && a.reason !== 'allowed_for_run' && !skip?.(a),
+        (a) =>
+          a.status === 'approved' &&
+          a.reason !== 'allowed_for_run' &&
+          a.tool?.purpose !== 'secret' &&
+          !skip?.(a),
       ),
     [all, skip],
   );
@@ -832,7 +839,7 @@ function PermissionDetails({ plan }: { plan: ToolPermissionPlan | null | undefin
 }
 
 const ResolvedCommand = CommandPlan.extend({ request: RunCommandArgs.optional() });
-const shellNames = {
+export const shellNames: Record<string, string> = {
   powershell: 'PowerShell',
   pwsh: 'PowerShell 7',
   cmd: 'Command Prompt',

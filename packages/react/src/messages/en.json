@@ -7860,5 +7860,17 @@
     "again": "New question",
     "cite": "Cite to composer",
     "citeFull": "All five text attachment slots are in use. Remove an attachment to cite."
+  },
+  "SecretRequest": {
+    "title": "Secret value request",
+    "titleOf": "{role} · Secret value request",
+    "notice": "Passed to this command once. Not kept in the conversation and erased when the command ends. The command can read this value.",
+    "value": "Value",
+    "show": "Show value",
+    "decline": "Decline",
+    "pass": "Pass",
+    "passed": "The value was passed",
+    "declined": "The request was declined",
+    "noLongerCurrent": "This request is no longer current. The value was not passed."
   }
 }

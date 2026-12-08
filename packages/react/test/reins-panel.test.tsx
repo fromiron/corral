@@ -36,6 +36,7 @@ function fakeSession(steer = vi.fn(async () => ({}) as never)): RunSessionStore 
     open: vi.fn(),
     loadArtifact: vi.fn(),
     resolveApproval: vi.fn(),
+    respondToSecret: vi.fn(),
     steer,
     refreshReceipt: vi.fn(),
     dispose: vi.fn(),

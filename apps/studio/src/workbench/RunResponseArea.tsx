@@ -1,5 +1,5 @@
 import { pendingInteractions } from '@corral/core';
-import { type RunSessionStore } from '@corral/react';
+import type { RunSessionStore } from '@corral/react';
 import {
   ApprovalPanel,
   Button,
@@ -8,6 +8,7 @@ import {
   isContinueDecision,
   RequestAreaContext,
   RequestRunContext,
+  SecretRequestCard,
 } from '@corral/react/components';
 import { type ReactNode, type Ref, useContext } from 'react';
 import { useTranslations } from 'use-intl';
@@ -66,6 +67,7 @@ export function RunResponseArea({
             {...(action ? { action } : {})}
             {...(policySettingsAction && !onRespond ? { policySettingsAction } : {})}
           />
+          <SecretRequestCard session={session} readOnly={Boolean(onRespond)} />
           {onRespond ? (
             waiting > 0 ? (
               <div className="mt-2 flex justify-end">

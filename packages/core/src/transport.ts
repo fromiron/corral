@@ -4,6 +4,7 @@ import type {
   Receipt,
   RunCommand,
   RunEvent,
+  SecretResponseSubmission,
   StartRunRequest,
   StreamFrame,
 } from '@corral/contracts';
@@ -26,6 +27,7 @@ export interface TransportHandlers {
 export interface RuntimeTransport {
   startRun(request: StartRunRequest | CreateRunRequest): Promise<StartRunResult>;
   sendCommand(command: RunCommand): Promise<Receipt>;
+  sendSecretResponse?(runId: string, submission: SecretResponseSubmission): Promise<Receipt>;
   getReceipt(runId: string, commandId: string): Promise<Receipt | null>;
   getSnapshot(runId: string): Promise<RuntimeSnapshot>;
   getArtifactText(runId: string, artifactVersionId: string): Promise<string | null>;

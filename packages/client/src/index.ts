@@ -70,6 +70,7 @@ import type {
   RegisterExternalAgent,
   RegressionEval,
   RestoreCheckpoint,
+  SecretResponseSubmission,
   SharedConfigStatus,
   SkillAdoption,
   SkillAdoptRequest,
@@ -704,6 +705,16 @@ export class HttpSseTransport implements RuntimeTransport {
     const body = (await response.json()) as Receipt & { error?: unknown };
     if (!('status' in body)) throw await apiErrorFrom(response, body);
     this.recovery?.commands.confirmed(command.runId, command.commandId);
+    return body;
+  }
+
+  async sendSecretResponse(runId: string, submission: SecretResponseSubmission): Promise<Receipt> {
+    const response = await this.http.request(
+      `/runs/${encodeURIComponent(runId)}/secret-responses`,
+      { method: 'POST', body: JSON.stringify(submission) },
+    );
+    const body = (await response.json()) as Receipt & { error?: unknown };
+    if (!('status' in body)) throw await apiErrorFrom(response, body);
     return body;
   }
 
@@ -2683,7 +2694,7 @@ export class WorkspacesApi {
     sessionId: string,
     operationId: string,
     offset = 0,
-  ): Promise<{ text: string; nextOffset: number; bytes: number; truncated: boolean }> {
+  ): Promise<{ text: string; nextOffset: number; bytes?: number; truncated: boolean }> {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/processes/${encodeURIComponent(operationId)}/output?offset=${offset}`,
     );
