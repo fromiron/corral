@@ -157,6 +157,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 경로(`/api/v1` 아래, `GET`·`POST`): `/settings/permission-mode`, `/projects/:id/permission-mode`, `/sessions/:id/permission-mode`. `POST` 본문 `{ permissionMode: mode | null, expectedRevision: number }`. 결과 `{ permissionMode, revision }`. 프로젝트는 `inherited: { mode, source }`, 세션은 `effective: { mode, source }`를 더한다. 세션의 `?target=worktree`는 아직 만들지 않은 사본에 적용될 값을 미리 본다.
 - 훅: `usePermissionSetting(scope)`. `scope`는 `{ kind: 'personal' }`, `{ kind: 'project', projectId }`, `{ kind: 'conversation', sessionId, target?: 'worktree' }`. `{ value, error, reload, save(mode | null) }`를 돌려준다.
 - 허용 근거(`tool.authorized`): 공통 `executionId`, `attemptNo`, `toolCallId`, `fingerprint`, `target`. 사람이 허용한 것은 `basis.kind`가 `approval` 또는 `run_grant`이고 `approvalId`를 싣는다. 자동으로 허용한 것은 `basis.kind`가 `mode`, `rule`, `trust` 가운데 하나이고 `mode`, `source`, `policyVersion`, 고정된 하네스(있으면), 맞은 규칙(있으면)을 싣는다. `configRevision`과 `targetLease`는 따로 둔 필드다.
+- 순서: 근거 없이 호스트에서 실행되는 것은 없다. `write_artifact`와 `submit_result`는 근거와 `tool.started`가 한 번에 기록된다. 중개되는 도구(`run_command`, 검사, 미리보기, 이미지)는 `tool.started`가 계획에 들어간 때를 뜻하고, 근거는 계획과 승인 뒤 실제로 내보내기 직전에 기록된다. 그래서 화면은 근거가 `tool.started`보다 먼저 온다고 가정하지 않고, 근거 없는 시작을 "내보내지 않음"으로 읽는다.
 
 ## 4. UX 재량 기록
 
