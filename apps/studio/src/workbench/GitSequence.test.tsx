@@ -73,7 +73,11 @@ async function mount(initial = state, initialStatus = status, preferredBranch?: 
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const render = async (value = initial, observation = initialStatus) =>
+  const render = async (
+    value = initial,
+    observation = initialStatus,
+    preferred = preferredBranch,
+  ) =>
     act(async () =>
       root.render(
         <GitSequence
@@ -86,7 +90,7 @@ async function mount(initial = state, initialStatus = status, preferredBranch?: 
           author={{ name: 'Person', email: 'person@example.test' }}
           onRunHooksChange={onRunHooksChange}
           onCommand={onCommand}
-          {...(preferredBranch ? { preferredBranch } : {})}
+          {...(preferred ? { preferredBranch: preferred } : {})}
         />,
       ),
     );
@@ -226,5 +230,23 @@ it('starts on the branch the address names, even when it is not the first choice
   await view.click('confirm');
   expect(view.onCommand).toHaveBeenCalledWith(
     expect.objectContaining({ branch: 'corral/sub-abc123', branchCommit: '9'.repeat(40) }),
+  );
+});
+
+it('picks the branch a later address names while the view stays open', async () => {
+  const arms: GitSequenceState = {
+    ...state,
+    localBranches: [
+      ...state.localBranches,
+      { name: 'corral/run_1/split_1/arm-0', oid: '7'.repeat(40) },
+      { name: 'corral/run_1/split_1/arm-1', oid: '8'.repeat(40) },
+    ],
+  };
+  const view = await mount(arms, status, 'corral/run_1/split_1/arm-0');
+  await view.render(arms, status, 'corral/run_1/split_1/arm-1');
+  await view.click('reviewMerge');
+  await view.click('confirm');
+  expect(view.onCommand).toHaveBeenCalledWith(
+    expect.objectContaining({ branch: 'corral/run_1/split_1/arm-1', branchCommit: '8'.repeat(40) }),
   );
 });

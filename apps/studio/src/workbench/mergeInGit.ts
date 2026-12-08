@@ -1,6 +1,22 @@
-import type { MergeInGit } from '@corral/react/components';
+import type { JoinWorktrees } from '@corral/contracts';
+import type { JoinBranch, MergeInGit } from '@corral/react/components';
 import { useNavigate } from '@tanstack/react-router';
 import { useServices } from '../services.tsx';
+
+export function branchToMerge(
+  join: Pick<JoinWorktrees, 'arms' | 'conflictFiles'>,
+  branches: readonly JoinBranch[],
+  armIndex?: number,
+): string | undefined {
+  const branchOf = (index: number) => branches.find((item) => item.armIndex === index)?.branch;
+  if (armIndex !== undefined) return branchOf(armIndex);
+  const conflicts = new Set(join.conflictFiles);
+  const arms = [...join.arms].sort((a, b) => a.armIndex - b.armIndex);
+  const arm =
+    arms.find((item) => item.changedFiles.some((path) => conflicts.has(path))) ??
+    arms.find((item) => item.changedFiles.length > 0);
+  return arm ? branchOf(arm.armIndex) : undefined;
+}
 
 export function useMergeInGit(
   runId: string | undefined,
@@ -9,16 +25,15 @@ export function useMergeInGit(
   const { workspaces } = useServices();
   const navigate = useNavigate();
   if (!workspaces || !runId || !sessionId) return undefined;
-  return async (approval) => {
-    if (!approval.joinWorktrees) return [];
-    const { branches } = await workspaces.materializeJoinBranches(
-      runId,
-      approval.joinWorktrees.splitActivationId,
-    );
+  return async (approval, armIndex) => {
+    const join = approval.joinWorktrees;
+    if (!join) return [];
+    const { branches } = await workspaces.materializeJoinBranches(runId, join.splitActivationId);
+    const merge = branchToMerge(join, branches, armIndex);
     await navigate({
       to: '/sessions/$sessionId',
       params: { sessionId },
-      search: { panel: 'git' },
+      search: { panel: 'git', ...(merge ? { merge } : {}) },
     });
     return branches;
   };

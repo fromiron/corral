@@ -1266,15 +1266,16 @@
       "noChanges": "변경 없음",
       "conflicts": "충돌 {count}개",
       "conflictMark": "충돌",
-      "conflict": "충돌하는 파일 {count}개: Git 보기에서 합치세요.",
+      "conflict": "충돌하는 파일 {count}개: Git 보기에서 합친 뒤 지금 워크트리로 계속하세요.",
       "indeterminate": "자동으로 합칠 수 있는지 확인하지 못했습니다. Git 보기에서 합치세요.",
       "blocked": "분기가 합류할 때 다른 실행이나 명령이 이 세션의 워크트리를 쓰고 있어 적용할 수 없습니다. Git 보기에서 합치세요.",
       "mergeInGit": "Git 보기에서 합치기",
-      "continue": "적용하지 않고 계속",
+      "mergeArm": "이 분기 합치기",
+      "continue": "지금 워크트리로 계속",
       "apply": "워크트리에 적용하고 계속",
       "materializeFailed": "브랜치를 만들지 못했습니다: {message}",
       "doneApply": "분기 변경을 워크트리에 적용함",
-      "doneContinue": "분기 변경을 적용하지 않고 계속함"
+      "doneContinue": "지금 워크트리로 계속함"
     }
   },
   "Inbox": {

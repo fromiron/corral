@@ -1266,15 +1266,16 @@
       "noChanges": "No changes",
       "conflicts": "{count, plural, one {# conflict} other {# conflicts}}",
       "conflictMark": "conflict",
-      "conflict": "{count, plural, one {# conflicting file} other {# conflicting files}}: merge the branches in the Git view.",
+      "conflict": "{count, plural, one {# conflicting file} other {# conflicting files}}: merge in the Git view, then continue with the current worktree.",
       "indeterminate": "Could not tell whether these merge cleanly. Merge them in the Git view.",
       "blocked": "Another run or command was using this session's worktree when the branches joined, so these cannot be applied. Merge them in the Git view.",
       "mergeInGit": "Merge in the Git view",
-      "continue": "Continue without applying",
+      "mergeArm": "Merge this branch",
+      "continue": "Continue with the current worktree",
       "apply": "Apply to the worktree and continue",
       "materializeFailed": "Could not create the branches: {message}",
       "doneApply": "Applied the branch changes to the worktree",
-      "doneContinue": "Continued without applying the branch changes"
+      "doneContinue": "Continued with the current worktree"
     }
   },
   "Inbox": {

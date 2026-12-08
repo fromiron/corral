@@ -6,7 +6,7 @@ import { AgentStatusIcon, Badge, Button, fontWeights, SizeScope } from './index.
 import { requestCard } from './RequestCard.tsx';
 
 export type JoinBranch = { armIndex: number; branch: string };
-export type MergeInGit = (approval: ApprovalView) => Promise<JoinBranch[]>;
+export type MergeInGit = (approval: ApprovalView, armIndex?: number) => Promise<JoinBranch[]>;
 
 export function JoinWorktreesCard({
   approval,
@@ -42,12 +42,12 @@ export function JoinWorktreesCard({
         : join.canApply
           ? null
           : t('blocked');
-  const mergeInGit = async () => {
+  const mergeInGit = async (armIndex?: number) => {
     if (!onMergeInGit) return;
     setMerging(true);
     setFailure(null);
     try {
-      setBranches(await onMergeInGit(approval));
+      setBranches(await onMergeInGit(approval, armIndex));
     } catch (cause) {
       setFailure(
         t('materializeFailed', {
@@ -59,18 +59,24 @@ export function JoinWorktreesCard({
     }
   };
   const arms = [...join.arms].sort((a, b) => a.armIndex - b.armIndex);
+  const mergeFirst = Boolean(blocked && onMergeInGit && !branches.length);
+  const merger = !readOnly && onMergeInGit;
   const decisions = readOnly ? null : (
     <SizeScope size="compact">
       {onMergeInGit ? (
         <span className={compact ? 'flex basis-full' : 'mr-auto flex'}>
-          <Button variant="tertiary" disabled={busy || merging} onClick={() => void mergeInGit()}>
+          <Button
+            variant={mergeFirst ? 'primary' : 'tertiary'}
+            disabled={busy || merging}
+            onClick={() => void mergeInGit()}
+          >
             {t('mergeInGit')}
           </Button>
         </span>
       ) : null}
       <span className="flex flex-wrap justify-end gap-2">
         <Button
-          variant="secondary"
+          variant={blocked && !mergeFirst ? 'primary' : 'secondary'}
           disabled={busy}
           data-approval-action="route"
           onClick={() => onDecide('continue_without_apply')}
@@ -78,6 +84,7 @@ export function JoinWorktreesCard({
           {t('continue')}
         </Button>
         <Button
+          variant={!blocked ? 'primary' : mergeFirst ? 'tertiary' : 'secondary'}
           data-approval-action="primary"
           disabled={busy || !ready}
           {...(blocked ? { 'aria-describedby': reason } : {})}
@@ -150,6 +157,19 @@ export function JoinWorktreesCard({
                         ))}
                       </ul>
                     </div>
+                  ) : null}
+                  {merger && arm.changedFiles.length ? (
+                    <SizeScope size="compact">
+                      <div className="flex pb-1 pl-2">
+                        <Button
+                          variant="tertiary"
+                          disabled={busy || merging}
+                          onClick={() => void mergeInGit(arm.armIndex)}
+                        >
+                          {t('mergeArm')}
+                        </Button>
+                      </div>
+                    </SizeScope>
                   ) : null}
                 </details>
               </li>

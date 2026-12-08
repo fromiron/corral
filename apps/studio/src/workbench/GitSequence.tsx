@@ -63,6 +63,11 @@ function SequenceControls({
   const t = useTranslations('GitSequence');
   const { documents } = useSyncExternalStore(owner.subscribe, owner.getState, owner.getState);
   const [selected, setSelected] = useState(preferredBranch ?? '');
+  const [preferredSeen, setPreferredSeen] = useState(preferredBranch);
+  if (preferredBranch !== preferredSeen) {
+    setPreferredSeen(preferredBranch);
+    if (preferredBranch) setSelected(preferredBranch);
+  }
   const [review, setReview] = useState<Review | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [sending, setSending] = useState(false);
