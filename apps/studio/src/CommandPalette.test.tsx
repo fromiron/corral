@@ -577,3 +577,25 @@ it('goes to the project’s pull requests only when the project has a GitHub ori
     hash: 'pull-requests',
   });
 });
+
+it('shows a registered command’s detail on its row, such as who serves a local app', async () => {
+  setCommands('session', [
+    {
+      id: 'preview:candidate:c1',
+      title: 'Open localhost:3000',
+      group: 'Panel',
+      detail: 'Terminal 1',
+      keywords: ['localhost'],
+      run: () => {},
+    },
+  ]);
+  try {
+    const container = await mount({ initialQuery: 'localhost' });
+    const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
+      option.textContent?.includes('Open localhost:3000'),
+    );
+    expect(row?.textContent).toContain('Terminal 1');
+  } finally {
+    setCommands('session', null);
+  }
+});

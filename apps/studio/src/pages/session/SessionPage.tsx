@@ -1402,6 +1402,7 @@ function WorkSessionPage() {
         dockToggle={dockArea.toggle}
         canOpenSubSession={Boolean(copyNow.copy)}
         activeCopy={copyNow.copy}
+        previews={livePreviews}
         onEditTeam={(corralId) => {
           open({ panel: 'graph', corral: corralId });
           return true;

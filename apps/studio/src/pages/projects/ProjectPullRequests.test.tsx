@@ -155,6 +155,35 @@ it('gives each row one action: its linked session, a review to open, or GitHub f
   );
 });
 
+it('stretches the one action over its row, but never a fork’s GitHub link', async () => {
+  const list = ready('all', [
+    item(1, {
+      linkedSession: { sessionId: 'session_9', title: 'Review the parser', kind: 'review' },
+      checks: { passed: 1, failed: 0, pending: 0 },
+    }),
+    item(2, { isDraft: true }),
+    item(3, { isFork: true }),
+  ]);
+  const f = await render({ listProjectPullRequests: vi.fn(async () => list) });
+  for (const [number, action] of [
+    [1, 'Review the parser'],
+    [2, 'Open review'],
+  ] as const) {
+    const row = f.row(number);
+    const targets = [...(row?.querySelectorAll<HTMLElement>('[data-row-target]') ?? [])];
+    expect(targets.map((node) => node.textContent?.trim())).toEqual([action]);
+    expect(targets[0]?.className).toContain('after:absolute');
+    expect(row?.className).toContain('relative');
+    expect(row?.className).toContain('has-[[data-row-target]:focus-visible]:outline-2');
+    for (const badge of row?.querySelectorAll('[data-slot="badge"]') ?? [])
+      expect(badge.className).toContain('z-10');
+  }
+  const fork = f.row(3);
+  expect(fork?.querySelector('[data-row-target]')).toBeNull();
+  expect(fork?.className).not.toContain('hover:bg-hover');
+  expect(fork?.querySelector('a')?.className).not.toContain('after:');
+});
+
 it('opens a review once and goes to its Changes brief, and says why on that row when it cannot', async () => {
   const createPrReviewSession = vi
     .fn()

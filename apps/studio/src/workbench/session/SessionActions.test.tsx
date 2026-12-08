@@ -151,6 +151,81 @@ it('offers /plan to open the Crew plan tab by name, and marks each pane’s `/` 
   expect(panes.filter((command) => !command.icon)).toEqual([]);
 });
 
+it('offers each local app a terminal or run serves as a palette command that opens it, and none already open', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const bar = document.createElement('div');
+  const container = document.createElement('div');
+  document.body.append(bar, container);
+  const root = createRoot(container);
+  cleanup.push(async () => {
+    await act(async () => root.unmount());
+    bar.remove();
+    container.remove();
+  });
+  const candidate = (
+    id: string,
+    port: number,
+    ownerKind: 'terminal' | 'command',
+    ownerLabel: string,
+  ) =>
+    ({
+      id,
+      ownerKind,
+      ownerId: `owner_${id}`,
+      ownerLabel,
+      port,
+      copyGeneration: 1,
+      observedAt: '2026-12-08T00:00:00.000Z',
+    }) as const;
+  const web = candidate('c1', 3000, 'terminal', 'Terminal 1');
+  const api = candidate('c2', 8080, 'command', 'Run #3');
+  const served = candidate('c3', 5173, 'terminal', 'Terminal 2');
+  const openCandidate = vi.fn();
+  const draw = (previews: Parameters<typeof SessionActions>[0]['previews']) =>
+    act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
+            <SessionActions
+              session={{ ...session, criteria: [] }}
+              corrals={[team]}
+              team={team}
+              changes={null}
+              panel={undefined}
+              onPanel={() => {}}
+              panelToggle={null}
+              onEditTeam={() => true}
+              previews={previews}
+            />
+          </TopbarSlotContext.Provider>
+        </IntlProvider>,
+      ),
+    );
+  const local = () =>
+    registeredCommands().filter((command) => command.id.startsWith('preview:candidate:'));
+  await draw({
+    candidates: [web, api, served],
+    leases: [{ state: 'ready', operationId: served.ownerId, port: served.port }] as never,
+    openCandidate,
+  });
+  expect(local().map((command) => [command.title, command.detail])).toEqual([
+    ['Open localhost:3000', 'Terminal 1'],
+    ['Open localhost:8080', 'Run #3'],
+  ]);
+  expect(local()[1]?.keywords).toEqual(
+    expect.arrayContaining(['로컬 앱', 'localhost', '미리보기', '8080']),
+  );
+  await act(async () => local()[1]?.run());
+  expect(openCandidate).toHaveBeenCalledWith(api);
+  await draw({ candidates: [web], leases: [] });
+  expect(local()).toEqual([]);
+});
+
 // The narrowest tier folds nothing (workbench.md 화면 틀, decision 24): the session's tools stay
 // in the bar at every width.
 it('the changes, the panel and the dock toggles sit in the bar, never in the session menu', async () => {

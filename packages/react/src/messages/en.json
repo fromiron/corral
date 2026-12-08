@@ -4828,7 +4828,8 @@
     "retryList": "Retry",
     "candidates": "Ports you can open",
     "candidateFailed": "Could not open {address}. The service stopped or its port owner could not be confirmed.",
-    "openCandidate": "Open preview (:{port})"
+    "openCandidate": "Open preview (:{port})",
+    "openLocalhost": "Open localhost:{port}"
   },
   "Packages": {
     "title": "Packages",

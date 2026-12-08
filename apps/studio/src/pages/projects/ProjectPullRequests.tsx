@@ -18,6 +18,11 @@ const FILTERS: ProjectPullRequestFilter[] = ['all', 'review_requested', 'mine'];
 const TODAY_TIME = { timeStyle: 'short' } as const;
 const OUTLINE = { className: 'border border-border', style: { backgroundColor: 'transparent' } };
 const rowInline = (variant: string) => (variant === 'compact' ? 'px-1.5' : 'px-2');
+const STRETCHED_ROW =
+  'relative overflow-hidden rounded-lg transition-colors hover:bg-hover has-[[data-row-target]:focus-visible]:outline-2 has-[[data-row-target]:focus-visible]:outline-solid has-[[data-row-target]:focus-visible]:-outline-offset-2 has-[[data-row-target]:focus-visible]:outline-[color:var(--focus-ring)]';
+const ROW_TARGET =
+  "after:absolute after:-inset-[100vmax] after:content-[''] focus-visible:outline-0";
+const ABOVE_ROW = 'relative z-10';
 
 export function ProjectPullRequests({ projectId }: { projectId: string }) {
   const t = useTranslations('PullRequests.list');
@@ -159,6 +164,7 @@ function PullRequestListRow({
           'flex flex-col gap-0.5 sm:col-span-full sm:grid sm:grid-cols-subgrid sm:items-center sm:gap-3',
           rowInline(size.variant),
           size.variant === 'compact' ? 'min-h-7 py-1' : 'min-h-9 py-1.5',
+          !item.isFork && STRETCHED_ROW,
         )}
       >
         <div className="flex min-w-0 items-baseline gap-2 sm:contents">
@@ -168,7 +174,7 @@ function PullRequestListRow({
               {item.title}
             </span>
             {item.isDraft ? (
-              <Badge size="compact" className="shrink-0">
+              <Badge size="compact" className={cn('shrink-0', ABOVE_ROW)}>
                 {t('state.draft')}
               </Badge>
             ) : null}
@@ -184,6 +190,7 @@ function PullRequestListRow({
                 variant="dot"
                 size="compact"
                 color={checks.failed ? 'red' : checks.pending ? 'amber' : 'green'}
+                className={ABOVE_ROW}
               >
                 {checks.failed
                   ? t('checksFailed', { count: checks.failed })
@@ -198,6 +205,7 @@ function PullRequestListRow({
               <Badge
                 variant="dot"
                 size="compact"
+                className={ABOVE_ROW}
                 color={
                   item.reviewDecision === 'approved'
                     ? 'green'
@@ -236,6 +244,8 @@ function PullRequestListRow({
               <Button
                 variant="tertiary"
                 size="compact"
+                data-row-target=""
+                className={ROW_TARGET}
                 title={item.linkedSession.title}
                 aria-label={tl('openSession', {
                   title: item.linkedSession.title,
@@ -255,6 +265,8 @@ function PullRequestListRow({
               <Button
                 variant="tertiary"
                 size="compact"
+                data-row-target=""
+                className={ROW_TARGET}
                 disabled={opening !== null && opening.failure === null}
                 onClick={() => void openReview()}
               >

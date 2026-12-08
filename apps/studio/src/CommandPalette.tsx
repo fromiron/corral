@@ -734,6 +734,7 @@ export function Palette({
     const run = runDetails[command.id];
     const detail =
       sessionProjects.get(command.id) ??
+      command.detail ??
       (run
         ? `${status(run.status)} · ${format.dateTime(new Date(run.startedAt), {
             dateStyle: 'short',
