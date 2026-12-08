@@ -293,6 +293,22 @@ it('records a Proof Brief decision against the displayed copy and comparison', a
   expect(await f.api.decisions(sessionId)).toMatchObject([
     { decisionId: result.body.decisionId, decision: 'approved', stale: false },
   ]);
+  const copy = f.files.copyOf(sessionId);
+  assert(copy);
+  writeFileSync(join(copy.worktree, 'local-note.txt'), 'edited locally\n');
+  const editedDiff = await f.api.changes(sessionId, { kind: 'session' });
+  expect(editedDiff.to).not.toBe(brief.headTree);
+  assert(editedDiff.from && editedDiff.to && editedDiff.reviewComparison);
+  expect(
+    await f.request(`sessions/${sessionId}/decisions`, {
+      from: editedDiff.from,
+      to: editedDiff.to,
+      decision: 'changes_requested',
+      note: 'local edit check',
+      expectedCopyGeneration: editedDiff.reviewComparison.copyGeneration,
+      expectedComparison: editedDiff.reviewComparison.origin,
+    }),
+  ).toMatchObject({ status: 201, body: { decisionId: expect.any(String) } });
 });
 
 it('rejects late Proof Brief decisions after a refresh with equal trees', async () => {

@@ -3245,16 +3245,36 @@ export class WorkspaceService implements FileTools {
     to: string | null;
     unavailable: string | null;
     row: WorktreeRow;
+    reviewComparison?: ChangeSet['reviewComparison'];
   }> {
     const row = this.worktree(sessionId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
+    const copy = scope.kind === 'session' ? this.copyOf(sessionId) : null;
+    const reviewComparison =
+      copy?.reviewPrOrigin && copy.pinnedHeadTree && copy.copyGeneration === row.copy_generation
+        ? {
+            copyGeneration: row.copy_generation,
+            origin: {
+              headSha: copy.reviewPrOrigin.headSha,
+              baseRefName: copy.reviewPrOrigin.baseRefName,
+              baseSha: copy.reviewPrOrigin.baseSha,
+              mergeBase: copy.reviewPrOrigin.mergeBase,
+            },
+          }
+        : undefined;
     const now = async () => {
       const tree = await this.lease(row.worktree_path, () => this.snapshotTree(row.worktree_path));
       await this.pin(row.worktree_path, `refs/corral/${sessionId}/latest`, tree);
       return tree;
     };
     if (scope.kind === 'session')
-      return { from: row.base_tree, to: await now(), unavailable: null, row };
+      return {
+        from: row.base_tree,
+        to: await now(),
+        unavailable: null,
+        row,
+        ...(reviewComparison ? { reviewComparison } : {}),
+      };
     if (scope.kind === 'review')
       return { from: row.reviewed_tree ?? row.base_tree, to: await now(), unavailable: null, row };
     const start = this.runTree(scope.runId, 'start');
@@ -3351,7 +3371,11 @@ export class WorkspaceService implements FileTools {
       group === 'run' && scope.kind === 'session'
         ? await this.runTimeline(sessionId, runEnded)
         : null;
-    const { from, to, unavailable, row } = await this.trees(sessionId, scope, runEnded);
+    const { from, to, unavailable, row, reviewComparison } = await this.trees(
+      sessionId,
+      scope,
+      runEnded,
+    );
     if (!from || !to) return { scope, from, to, unavailable, files: [] };
     const raw = (
       await git(row.worktree_path, ['diff-tree', '-r', '-z', '--no-renames', '--raw', from, to])
@@ -3416,19 +3440,6 @@ export class WorkspaceService implements FileTools {
       }
       file.provenance = actual === expected ? 'managed_agent' : 'mixed';
     }
-    const copy = scope.kind === 'session' ? this.copyOf(sessionId) : null;
-    const reviewComparison =
-      copy?.reviewPrOrigin && copy.pinnedHeadTree
-        ? {
-            copyGeneration: copy.copyGeneration,
-            origin: {
-              headSha: copy.reviewPrOrigin.headSha,
-              baseRefName: copy.reviewPrOrigin.baseRefName,
-              baseSha: copy.reviewPrOrigin.baseSha,
-              mergeBase: copy.reviewPrOrigin.mergeBase,
-            },
-          }
-        : undefined;
     if (!timeline)
       return {
         scope,

@@ -226,6 +226,54 @@ it('rereads the Proof Brief when a stale decision returns 409 REVISION_CONFLICT'
   expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
 });
 
+it('reloads decisions and re-shows Approve when copyGeneration advances with identical trees', async () => {
+  const origin = {
+    repository: 'acme/widget',
+    number: 128,
+    headRefName: 'feat/pr-128',
+    headSha: 'c'.repeat(40),
+    baseRefName: 'main',
+    baseSha: 'd'.repeat(40),
+    mergeBase: 'e'.repeat(40),
+    observedAt: '2026-12-08T08:00:00.000Z',
+  };
+  let generation = 1;
+  let staleDecision = false;
+  const workspaces = services(
+    briefView({
+      reviewComparison: { origin, copyGeneration: 1, workingTree: HEAD, remote: null },
+    }),
+  );
+  workspaces.proofBrief.mockImplementation(async () =>
+    briefView({
+      reviewComparison: { origin, copyGeneration: generation, workingTree: HEAD, remote: null },
+    }),
+  );
+  workspaces.decisions.mockImplementation(async () => [
+    {
+      decisionId: 'decision_1',
+      from: BASE,
+      to: HEAD,
+      decision: 'approved',
+      note: '',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      stale: staleDecision,
+    },
+  ]);
+  const view = await render(
+    <ProofBriefPanel session={{ ...session, reviewPrOrigin: origin }} copyChanged="gen-1" />,
+  );
+  await settle();
+  expect(button(bar(view.container), 'Approve these changes')).toBeUndefined();
+  generation = 2;
+  staleDecision = true;
+  await view.rerender(
+    <ProofBriefPanel session={{ ...session, reviewPrOrigin: origin }} copyChanged="gen-2" />,
+  );
+  await settle();
+  expect(button(bar(view.container), 'Approve these changes')).toBeDefined();
+});
+
 it('keeps capture and project tools on the panel frame only', async () => {
   const brief = briefView({ visualCompare: visualBlock({ provenance: unavailable('not_run') }) });
   services(brief);

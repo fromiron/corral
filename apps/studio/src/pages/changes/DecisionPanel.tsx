@@ -52,7 +52,7 @@ export function DecisionPanel({
   expectedCopyGeneration?: number | undefined;
   expectedComparison?: ReviewDecisionRequest['expectedComparison'] | undefined;
   onConflict?: (() => void) | undefined;
-  changed: number;
+  changed: number | string;
   linked: boolean;
   review?: boolean;
   folderFailed?: string | null | undefined;
@@ -126,8 +126,9 @@ export function DecisionPanel({
   useEffect(() => {
     void changed;
     void to;
+    void expectedCopyGeneration;
     void reload();
-  }, [reload, changed, to]);
+  }, [reload, changed, to, expectedCopyGeneration]);
   const latest = decisions[0] ?? null;
   const earlier = latest !== null && (latest.stale || latest.from !== from || latest.to !== to);
   const approved = latest && latest.decision === 'approved' && latest.from === from ? latest : null;

@@ -268,7 +268,6 @@ function PullRequestListRow({
           <button
             type="button"
             data-row-target=""
-            aria-label={tl('openReview')}
             disabled={opening !== null && opening.failure === null}
             onClick={() => void openReview()}
             className={cn(rowLayout, INTERACTIVE_ROW, 'w-full cursor-pointer')}

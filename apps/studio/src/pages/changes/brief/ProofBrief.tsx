@@ -358,7 +358,7 @@ export function ProofBriefPanel({
                   : undefined
               }
               onConflict={again}
-              changed={tick}
+              changed={`${copyChanged ?? ''}\n${tick}`}
               linked={Boolean(binding)}
               review={Boolean(session.reviewPrOrigin)}
               folderFailed={folderFailed}

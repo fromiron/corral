@@ -143,7 +143,10 @@ it('gives each row one action: its linked session, a review to open, or GitHub f
   expect(f.row(1)?.querySelectorAll('button, a')).toHaveLength(1);
   expect(linked?.textContent).toContain('Review the parser');
   expect(f.row(2)?.querySelectorAll('button, a')).toHaveLength(1);
-  expect(f.row(2)?.querySelector('button')?.getAttribute('aria-label')).toBe('Open review');
+  expect(f.row(2)?.querySelector('button')?.textContent).toContain('#2');
+  expect(f.row(2)?.querySelector('button')?.textContent).toContain('Change 2');
+  expect(f.row(2)?.querySelector('button')?.textContent).toContain('Open review');
+  expect(f.row(2)?.querySelector('button')?.getAttribute('aria-label')).toBeNull();
   const fork = f.row(3);
   expect(fork?.textContent).toContain('Fork');
   const link = fork?.querySelector('a');
@@ -169,7 +172,7 @@ it('makes each same-repo row one native link or button with title and badges ins
   const f = await render({ listProjectPullRequests: vi.fn(async () => list) });
   for (const [number, tag, label] of [
     [1, 'A', 'Open session: Review the parser'],
-    [2, 'BUTTON', 'Open review'],
+    [2, 'BUTTON', null],
   ] as const) {
     const row = f.row(number);
     const targets = [...(row?.querySelectorAll<HTMLElement>('[data-row-target]') ?? [])];
@@ -177,6 +180,11 @@ it('makes each same-repo row one native link or button with title and badges ins
     const target = targets[0];
     expect(target?.tagName).toBe(tag);
     expect(target?.getAttribute('aria-label')).toBe(label);
+    if (tag === 'BUTTON') {
+      expect(target?.textContent).toContain(`#${number}`);
+      expect(target?.textContent).toContain(`Change ${number}`);
+      expect(target?.textContent).toContain('Open review');
+    }
     expect(target?.querySelector(`[title="Change ${number}"]`)).not.toBeNull();
     expect(target?.querySelector('[data-slot="badge"]')).not.toBeNull();
     expect(target?.className).toContain('hover:bg-hover');
@@ -196,7 +204,7 @@ it('opens a review once and goes to its Changes brief, and says why on that row 
     listProjectPullRequests: vi.fn(async () => ready('all', [item(7), item(8)])),
     createPrReviewSession,
   });
-  const open = () => f.row(7)?.querySelector<HTMLButtonElement>('button[aria-label="Open review"]');
+  const open = () => f.row(7)?.querySelector<HTMLButtonElement>('button[data-row-target]');
   await act(async () => open()?.click());
   await settle();
   const alerts = [...f.container.querySelectorAll('[role="alert"]')];

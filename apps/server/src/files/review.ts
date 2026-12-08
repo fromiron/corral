@@ -390,8 +390,7 @@ export class ReviewService {
           expectedComparison.baseRefName !== pinned.baseRefName ||
           expectedComparison.baseSha !== pinned.baseSha ||
           expectedComparison.mergeBase !== pinned.mergeBase ||
-          input.from !== copy.baseTree ||
-          input.to !== copy.pinnedHeadTree))
+          input.from !== copy.baseTree))
     )
       throw new WorkspaceError(
         'REVISION_CONFLICT',
