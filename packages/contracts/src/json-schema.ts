@@ -27,6 +27,7 @@ import { ReviewArtifact } from './review.ts';
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
 
 import { SecretResponseSubmission } from './secret-requests.ts';
+import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 
 const SOURCES = {
   'project-pull-request-filter.schema.json': [
@@ -44,6 +45,12 @@ const SOURCES = {
     'urn:corral:project-pull-request-list:1',
     'ProjectPullRequestList',
   ],
+  'git-write-command.schema.json': [
+    GitWriteCommand,
+    'urn:corral:git-write-command:1',
+    'GitWriteCommand',
+  ],
+  'rewritten-push.schema.json': [RewrittenPush, 'urn:corral:rewritten-push:1', 'RewrittenPush'],
   'review-pr-origin.schema.json': [
     ReviewPrOrigin,
     'urn:corral:review-pr-origin:1',

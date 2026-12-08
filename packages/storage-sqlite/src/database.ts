@@ -1079,6 +1079,10 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     ) STRICT;
     ALTER TABLE review_decisions ADD COLUMN review_copy_generation INTEGER;`,
   },
+  {
+    name: '0067_worktree_rebase_lease',
+    sql: 'ALTER TABLE session_worktrees ADD COLUMN last_corral_rebase_json TEXT CHECK(json_valid(last_corral_rebase_json));',
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

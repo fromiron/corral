@@ -220,6 +220,24 @@ export function planGitWrite(
   if (command.kind === 'fetch') return plain(['fetch', command.remote]);
   if (command.kind === 'pull')
     return plain(['pull', '--ff-only', '--no-rebase', command.remote, command.branch]);
+  if (command.kind === 'push' && command.lease) {
+    const ref = `refs/heads/${command.branch}`;
+    const plan = plain(
+      [
+        'push',
+        `--force-with-lease=${ref}:${command.lease.expectedRemoteOid}`,
+        'origin',
+        `${command.lease.submittedHead}:${ref}`,
+      ],
+      command.runHooks,
+    );
+    plan.config.push(
+      'push.followTags=false',
+      'remote.origin.mirror=false',
+      'push.recurseSubmodules=no',
+    );
+    return plan;
+  }
   if (command.kind === 'push')
     return plain(
       ['push', command.remote, `refs/heads/${command.branch}:refs/heads/${command.branch}`],
@@ -360,18 +378,20 @@ export async function indexLocked(root: string) {
 /** A commit's first parent and whether it carries a signature, read back after the effect. */
 /** The remote branch as the remote reports it now (null when it does not exist). */
 export async function remoteBranch(root: string, remote: string, branch: string) {
-  const { stdout } = await gitRemoteRead(root, [
-    'ls-remote',
-    '--heads',
-    remote,
-    `refs/heads/${branch}`,
-  ]);
-  return stdout.toString('utf8').split(/\s/)[0] || null;
+  const ref = `refs/heads/${branch}`;
+  const { stdout } = await gitRemoteRead(root, ['ls-remote', '--heads', remote, ref]);
+  for (const line of stdout.toString('utf8').split('\n')) {
+    const [oid, name] = line.split('\t');
+    if (name === ref && oid) return oid;
+  }
+  return null;
 }
 
 /** A remote read with the same environment as fetch/pull/push. */
 export function gitRemoteRead(root: string, args: string[]) {
-  return git(root, args, { env: environment(false, true) as Record<string, string> });
+  return git(root, args, {
+    env: { GIT_CONFIG_NOSYSTEM: '0', ...environment(false, true) } as Record<string, string>,
+  });
 }
 
 export async function commitFacts(root: string, oid: string) {

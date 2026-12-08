@@ -326,6 +326,19 @@ describe('the PR row', () => {
     expect(await f.service.view('s1', true)).toMatchObject({ kind: 'open', push: true });
   });
 
+  it('offers Git sync for an open PR after its local history was rewritten', async () => {
+    const f = fixture();
+    const pushed = f.commit('b.txt', 'one');
+    f.setPrs([pr('OPEN', 12, { headRefOid: pushed })]);
+    git(f.copy, 'reset', '-q', '--hard', 'HEAD~1');
+    f.commit('b.txt', 'rewritten');
+    expect(await f.service.view('s1', true)).toMatchObject({
+      kind: 'open',
+      push: false,
+      sync: true,
+    });
+  });
+
   it('offers a new PR after the last one merged, naming the merged one', async () => {
     const f = fixture();
     f.commit('b.txt', 'one');

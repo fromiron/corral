@@ -42,7 +42,18 @@ export interface GitStatusEntry {
   submodule: boolean;
 }
 
+const GitPushLease = z.strictObject({ expectedRemoteOid: GitOid, submittedHead: GitOid });
+type GitPushLease = z.infer<typeof GitPushLease>;
+
+export const RewrittenPush = GitPushLease.extend({
+  eligible: z.boolean(),
+  remoteCommitCount: z.number().int().nonnegative(),
+  reason: z.string().optional(),
+});
+export type RewrittenPush = z.infer<typeof RewrittenPush>;
+
 export interface GitStatus {
+  rewrittenPush?: RewrittenPush | null;
   target: UserGitTarget;
   head: GitHead;
   indexHash: string;
@@ -112,6 +123,7 @@ export const GitWriteCommand = z.discriminatedUnion('kind', [
   GitWriteBase.extend({ kind: z.literal('pull'), remote: RemoteName, branch: RefName }),
   GitWriteBase.extend({
     kind: z.literal('push'),
+    lease: GitPushLease.optional(),
     remote: RemoteName,
     branch: RefName,
     runHooks: z.boolean(),
@@ -126,6 +138,7 @@ export type GitWriteFailure =
   | 'author_missing'
   | 'branch_in_use'
   | 'dirty_tree'
+  | 'remote_ahead_unincorporated'
   | 'non_fast_forward'
   | 'remote_unavailable';
 export interface GitWriteIntent {
@@ -141,6 +154,8 @@ export interface GitWriteIntent {
   remote?: string;
   /** push: the remote branch before the push, read with ls-remote (null when absent). */
   remoteBefore?: GitOid | null;
+  lease?: GitPushLease;
+  pushDestinationHash?: string;
 }
 export type GitWriteResult = (
   | { kind: 'pending' }

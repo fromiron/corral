@@ -112,6 +112,7 @@ async function setup() {
       await service.dispose();
       service = make();
     },
+    db,
     root,
     remote,
     original,
@@ -264,3 +265,226 @@ it('an active terminal writer blocks a switch', async () => {
   });
   expect((await s.status()).head.branch).toBe('busy');
 });
+
+async function rebaseFixture(options: { terminal?: boolean; conflict?: boolean } = {}) {
+  const s = await setup();
+  const branch = 'topic';
+  s.git(s.copy, 'switch', '-qc', branch);
+  const file = options.conflict ? 'a.txt' : 'topic.txt';
+  writeFileSync(join(s.copy, file), 'topic\n');
+  s.git(s.copy, 'add', file);
+  s.git(s.copy, 'commit', '-qm', 'topic');
+  s.git(s.copy, 'push', '-q', 'origin', branch);
+  const before = s.git(s.copy, 'rev-parse', 'HEAD');
+  writeFileSync(join(s.original, 'a.txt'), 'new base\n');
+  s.git(s.original, 'commit', '-qam', 'new base');
+  const basis = async (operationId: string) => {
+    const state = await s.service.gitSequence('s1');
+    return {
+      operationId,
+      target: s.target,
+      expect: { head: state.head, indexHash: state.indexHash },
+      workingTreeHash: state.workingTreeHash,
+      sequenceIdentity: state.sequence?.identity ?? null,
+    };
+  };
+  if (options.terminal) s.git(s.copy, 'rebase', 'main');
+  else {
+    const result = await s.service.changeGitSequence('s1', {
+      kind: 'rebase',
+      ...(await basis('rebase_topic')),
+      branch: 'main',
+      branchCommit: s.git(s.original, 'rev-parse', 'HEAD'),
+      runHooks: false,
+    });
+    expect(result).toMatchObject({
+      state: 'succeeded',
+      result: { kind: options.conflict ? 'conflicted' : 'applied' },
+    });
+    if (options.conflict) {
+      writeFileSync(join(s.copy, file), 'resolved\n');
+      s.git(s.copy, 'add', file);
+      expect(
+        await s.service.changeGitSequence('s1', {
+          kind: 'continue',
+          ...(await basis('continue_topic')),
+          runHooks: false,
+        }),
+      ).toMatchObject({ state: 'succeeded', result: { kind: 'applied' } });
+    }
+  }
+  const head = () => s.git(s.copy, 'rev-parse', 'HEAD');
+  const remoteHead = () => s.git(s.remote, 'rev-parse', 'refs/heads/topic');
+  const push = (expectedRemoteOid = before, submittedHead = head()) =>
+    s.run({
+      kind: 'push',
+      remote: 'origin',
+      branch,
+      runHooks: false,
+      lease: { expectedRemoteOid, submittedHead },
+    });
+  const teammatePush = () => {
+    const other = join(s.root, 'teammate');
+    s.git(s.root, 'clone', '-qb', branch, s.remote, other);
+    s.git(other, 'commit', '-q', '--allow-empty', '-m', 'teammate');
+    s.git(other, 'push', '-q', 'origin', branch);
+    return remoteHead();
+  };
+  return {
+    ...s,
+    get service() {
+      return s.service;
+    },
+    before,
+    head,
+    push,
+    remoteHead,
+    teammatePush,
+  };
+}
+
+it('lease push refuses a fetched teammate commit and preserves the remote branch', async () => {
+  const s = await rebaseFixture();
+  const teammate = s.teammatePush();
+  s.git(s.copy, 'fetch', '-q', 'origin');
+  expect(await s.push(teammate)).toMatchObject({
+    state: 'failed',
+    result: {
+      code: 'CAPABILITY_DENIED',
+      reason: 'remote_ahead_unincorporated',
+      message: '원격에 이 워크트리에 없는 커밋이 있습니다. 먼저 가져오세요.',
+    },
+  });
+  expect(s.remoteHead()).toBe(teammate);
+  expect((await s.status()).rewrittenPush).toMatchObject({
+    eligible: false,
+    reason: 'remote_ahead_unincorporated',
+  });
+});
+
+it('lease push refuses a raced remote update even without a fetch', async () => {
+  const s = await rebaseFixture();
+  const confirmed = (await s.status()).rewrittenPush;
+  expect(confirmed?.eligible).toBe(true);
+  const teammate = s.teammatePush();
+  expect(await s.push(confirmed?.expectedRemoteOid, confirmed?.submittedHead)).toMatchObject({
+    state: 'failed',
+    result: { code: 'REVISION_CONFLICT' },
+  });
+  expect(s.remoteHead()).toBe(teammate);
+});
+
+it.each([false, true])(
+  'lease push accepts additional commits after a Corral rebase (conflict %s)',
+  async (conflict) => {
+    const s = await rebaseFixture({ conflict });
+    s.git(s.copy, 'commit', '-q', '--allow-empty', '-m', 'after rebase');
+    await s.restart();
+    expect((await s.status()).rewrittenPush).toMatchObject({
+      eligible: true,
+      expectedRemoteOid: s.before,
+      submittedHead: s.head(),
+      remoteCommitCount: 1,
+    });
+    expect(await s.push()).toMatchObject({ state: 'succeeded' });
+    expect(s.remoteHead()).toBe(s.head());
+  },
+);
+
+it('lease push refuses a terminal rebase and a terminal reset away from a recorded rebase', async () => {
+  const external = await rebaseFixture({ terminal: true });
+  expect(await external.push()).toMatchObject({
+    state: 'failed',
+    result: { code: 'CAPABILITY_DENIED' },
+  });
+  const s = await rebaseFixture();
+  s.git(s.copy, 'reset', '-q', '--hard', 'main');
+  s.git(s.copy, 'commit', '-q', '--allow-empty', '-m', 'different history');
+  expect(await s.push()).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  expect(s.remoteHead()).toBe(s.before);
+});
+
+it('lease push refuses the actual remote default branch and a PR review session', async () => {
+  const s = await rebaseFixture();
+  s.git(s.remote, 'symbolic-ref', 'HEAD', 'refs/heads/topic');
+  expect(await s.push()).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  s.git(s.remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  s.db.prepare("UPDATE work_sessions SET review_pr_origin_json='{}' WHERE id='s1'").run();
+  expect((await s.status()).rewrittenPush).toBeNull();
+  await expect(s.push()).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
+  expect(s.remoteHead()).toBe(s.before);
+});
+
+it('lease push refuses tags, mirror, multiple or changed push destinations, and an active sequencer', async () => {
+  const s = await rebaseFixture();
+  for (const [key, value] of [
+    ['push.followTags', 'true'],
+    ['remote.origin.mirror', 'true'],
+    ['remote.origin.push', 'refs/tags/*:refs/tags/*'],
+    ['remote.origin.pushurl', s.original],
+  ] as const) {
+    s.git(s.copy, 'config', key, value);
+    expect(await s.push()).toMatchObject({
+      state: 'failed',
+      result: { code: 'CAPABILITY_DENIED' },
+    });
+    s.git(s.copy, 'config', '--unset-all', key);
+  }
+  s.git(s.copy, 'config', '--add', 'remote.origin.pushurl', s.remote);
+  s.git(s.copy, 'config', '--add', 'remote.origin.pushurl', s.original);
+  expect(await s.push()).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  s.git(s.copy, 'config', '--unset-all', 'remote.origin.pushurl');
+  s.git(s.copy, 'update-ref', 'CHERRY_PICK_HEAD', s.before);
+  expect(await s.push()).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  expect(s.remoteHead()).toBe(s.before);
+});
+
+it('lease push refuses an uncertain writer', async () => {
+  const s = await rebaseFixture();
+  const ops = new WorkbenchOperations(s.db, new FakeClock());
+  ops.admit(
+    { operationId: 'writer', target: s.target, kind: 'terminal', requestHash: 'h' },
+    s.copy,
+  );
+  ops.finish('writer', 'uncertain', {});
+  expect((await s.status()).rewrittenPush).toBeNull();
+  await expect(s.push()).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
+  expect(s.remoteHead()).toBe(s.before);
+});
+
+it.each(['submitted', 'expected', 'unrelated'] as const)(
+  'lease push reconciles a lost receipt with %s remote OID after HEAD moves',
+  async (observed) => {
+    const s = await rebaseFixture();
+    const submittedHead = s.head();
+    const command = {
+      kind: 'push' as const,
+      operationId: 'lost_lease',
+      target: s.target,
+      expect: await s.expectOf(),
+      remote: 'origin',
+      branch: 'topic',
+      runHooks: false,
+      lease: { expectedRemoteOid: s.before, submittedHead },
+    };
+    vi.spyOn(WorkbenchOperations.prototype, 'finish').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    await expect(s.service.changeGit('s1', command)).rejects.toMatchObject({
+      code: 'STORAGE_UNAVAILABLE',
+    });
+    vi.restoreAllMocks();
+    s.git(s.copy, 'commit', '-q', '--allow-empty', '-m', 'later');
+    if (observed === 'expected') s.git(s.remote, 'update-ref', 'refs/heads/topic', s.before);
+    if (observed === 'unrelated') s.teammatePush();
+    writeFileSync(join(s.git(s.copy, 'rev-parse', '--absolute-git-dir'), 'index.lock'), '');
+    s.git(s.remote, 'update-ref', 'refs/heads/archive/refs/heads/topic', s.before);
+    const beforeRead = s.remoteHead();
+    await s.restart();
+    const receipt = await s.service.changeGit('s1', command);
+    if (observed === 'submitted')
+      expect(receipt).toMatchObject({ state: 'succeeded', result: { head: submittedHead } });
+    else expect(receipt.state).toBe(observed === 'expected' ? 'failed' : 'uncertain');
+    expect(s.remoteHead()).toBe(beforeRead);
+  },
+);

@@ -315,7 +315,7 @@ Git 패널은 기존 Corral snapshot 변경 검토와 별도로 실제 사용자
 
 같은 Git 창이 신뢰한 프로젝트의 Worktree에서 파일 단위 stage/unstage와 commit을 한다. 원본 폴더에는 쓰기 조작이 없다. commit은 확인한 staged 목록 그대로 index를 기록하고 unstaged·untracked 변경은 남긴다. 모든 쓰기는 인간 operation receipt로 접수해 공통 예약을 거치며 같은 ID 재요청은 원래 결과를 돌려준다. 응답을 받지 못한 변경은 다시 열 때 같은 ID로 조회하고 새로 보내지 않는다. hook은 "hook 실행"을 켠 commit에서만 저장소 설정대로 실행한다. 작성자·서명은 Git 설정의 허용 키(`user.name`, `user.email`, `commit.gpgsign`, `gpg.format`, `user.signingkey`, `gpg.program`, `gpg.ssh.program`)만 읽고, 서명이 요구됐는데 실패하면 서명 없는 commit을 만들지 않고 거절한다.
 
-"브랜치·원격" 접힘 영역은 detached 사본에 새 branch를 만들어 연결하고, 다른 local branch로 전환하며, fetch·fast-forward 전용 pull·force 없는 push를 같은 receipt 규칙으로 한다. 추적 변경이나 미저장 문서가 있으면 전환하지 않는다. 공유를 허용하지 않는 서버에서는 활성 writer가 있어도 전환하지 않는다(로컬 host는 [공유 개발 모드](#공유-개발-모드)). 원본이나 다른 사본에서 checkout 중인 branch는 Git의 거절을 그대로 보인다. 원격 작업은 신뢰 프로젝트에서 사용자의 credential helper·SSH agent를 쓰며 prompt를 띄우지 않는다. push 응답을 잃으면 원격 ref를 다시 읽어 판정하고 다시 보내지 않는다. force·reset·clean은 없다.
+"브랜치·원격" 접힘 영역은 detached 사본에 새 branch를 만들어 연결하고, 다른 local branch로 전환하며, fetch·fast-forward 전용 pull·force 없는 push를 같은 receipt 규칙으로 한다. 추적 변경이나 미저장 문서가 있으면 전환하지 않는다. 공유를 허용하지 않는 서버에서는 활성 writer가 있어도 전환하지 않는다(로컬 host는 [공유 개발 모드](#공유-개발-모드)). 원본이나 다른 사본에서 checkout 중인 branch는 Git의 거절을 그대로 보인다. 원격 작업은 신뢰 프로젝트에서 사용자의 credential helper·SSH agent를 쓰며 prompt를 띄우지 않는다. push 응답을 잃으면 원격 ref를 다시 읽어 판정하고 다시 보내지 않는다. 블라인드 `--force`와 범용 reset·clean은 금지한다.
 
 ## Git hunk와 충돌 해결
 
@@ -325,7 +325,18 @@ hunk는 실제 사용자 index의 선택 stage/unstage다. Corral snapshot의 hu
 
 merge/rebase는 깨끗한 Worktree의 local branch에서 사람이 선택한 다른 local branch commit을 대상으로 명시 시작한다. target·HEAD/index·작업 파일 hash·선택 branch OID와 sequencer identity를 확인하며 외부 원격 작업은 하지 않는다. continue/abort는 Corral이 시작하거나 이어서 실행한 소유 기록이 있는 지원 상태에만 제공한다. 지원 rebase는 `pick`만 있는 todo/done으로 제한하며 exec·편집 명령·squash/fixup·autostash·update-refs·사용자 지정 전략과 외부 sequencer는 이유를 표시하고 거절한다. Git의 `interactive` 표식 하나만으로 일반 merge-backend rebase를 interactive 작업으로 판정하지 않는다.
 
-시작·continue는 기존 작성자·서명·명시 hook 실행 정책과 소유 process group을 사용한다. 서명 정책이 맞지 않으면 서명 없이 계속하지 않는다. abort는 되돌릴 HEAD와 영향을 받는 파일을 확인하고 변경 손실에 명시 동의해야 하며 열린 dirty/pending 문서가 있으면 막는다. receipt는 command ID와 요청 내용에 고정하고 중복·응답 유실 때 같은 ID로 상태를 확인한다. 충돌로 멈춘 상태, 완료, 실패, 종료·결과 불확실을 구분하며 process 정리와 Git 재확인이 끝나기 전에 불확실 owner를 해제하지 않는다. 원본 폴더 쓰기·자동 merge·force push·범용 reset/clean은 추가하지 않는다.
+시작·continue는 기존 작성자·서명·명시 hook 실행 정책과 소유 process group을 사용한다. 서명 정책이 맞지 않으면 서명 없이 계속하지 않는다. abort는 되돌릴 HEAD와 영향을 받는 파일을 확인하고 변경 손실에 명시 동의해야 하며 열린 dirty/pending 문서가 있으면 막는다. receipt는 command ID와 요청 내용에 고정하고 중복·응답 유실 때 같은 ID로 상태를 확인한다. 충돌로 멈춘 상태, 완료, 실패, 종료·결과 불확실을 구분하며 process 정리와 Git 재확인이 끝나기 전에 불확실 owner를 해제하지 않는다. 원본 폴더 쓰기와 자동 merge는 제공하지 않는다.
+
+#### 리베이스 뒤 원격 브랜치 갱신
+
+Corral이 리베이스를 완료하면 사본에 `lastCorralRebase`를 저장한다. 작업 ID, 사본 세대, 브랜치, 시작 HEAD, 완료 HEAD, onto 커밋, 실제 push 목적지, 시작 직전 확인한 원격 추적 OID, 완료 시각을 기록한다. 충돌 뒤 마지막 continue도 시작 때의 정보를 이어받는다. 원격 추적 OID는 시작 HEAD와 같거나 그 조상일 때만 인정한다.
+
+Git 상태의 `rewrittenPush`는 바꿀 원격 커밋이 없거나 얕은 사본에서 전체 이력을 확인할 수 없으면 null이며, 대상이 있으면 허용 여부와 원격 추적 OID, 제출할 HEAD, 제출할 HEAD에서 도달할 수 없는 원격 커밋 수를 준다. 허용될 때 브랜치·원격에 `다시 쓴 이력 올리기`를 보인다. 확인 대화상자 제목은 `원격 브랜치의 이력을 바꾸시겠습니까?`이고, `origin/<branch> <expected> → <HEAD>`와 `원격의 커밋 N개가 리베이스한 커밋으로 바뀝니다.`를 보인다. 초기 포커스는 `그대로 두기`에 둔다. `이력 바꿔 올리기`는 기존 push 명령에 확인한 두 OID를 lease로 보낸다.
+
+서버는 신뢰한 일반 사본에서만 허용한다. 검토 세션, 원격의 실제 기본 브랜치, 진행 중인 sequencer, 종료 불확실 writer는 거절한다. 기록의 세대·브랜치·목적지, 실제 HEAD와 제출 OID, 실제 origin 추적 ref와 기대 OID가 일치해야 한다. 완료 HEAD는 제출 HEAD의 조상이고 시작 HEAD는 조상이 아니어야 한다. 기대 원격 OID가 시작 HEAD에 포함되지 않으면 `CAPABILITY_DENIED`와 `remote_ahead_unincorporated`로 거절하고 “원격에 이 워크트리에 없는 커밋이 있습니다. 먼저 가져오세요.”를 보인다.
+
+지원하는 단일 origin push URL에서만 기존 hook 동의를 적용해 `git push --force-with-lease=refs/heads/<branch>:<expectedRemoteOid> origin <submittedHead>:refs/heads/<branch>`를 실행한다. 태그, mirror, 다중 목적지와 암묵적 태그 푸시는 거절한다. 확인 뒤 원격이 바뀌면 Git의 lease가 쓰기를 거절한다. 응답을 잃으면 원래 목적지의 브랜치를 읽는다. 원격이 제출 OID면 성공, 기대 OID면 미적용, 그 밖의 값이거나 귀속을 확인할 수 없으면 불확실로 기록한다. 자동 재전송하지 않는다.
+
 
 ## 개발 task와 Problems
 
