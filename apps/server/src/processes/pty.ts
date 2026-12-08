@@ -28,6 +28,8 @@ import {
 import { canonicalJson, ToolRefusal } from '@corral/core';
 import type { IPty, IPtyForkOptions } from 'node-pty';
 import type { WorkbenchOperations } from '../files/workbench-operations.ts';
+import type { CandidateOutput } from '../preview/candidates.ts';
+import { attestTerminalConnection } from './connection-owner.ts';
 import { ptyForeground } from './pty-foreground.ts';
 import {
   cleanupPtyLaunch,
@@ -58,6 +60,7 @@ type Entry = {
   launch?: PtyLaunchEvidence;
   startupDiagnostic?: TerminalDiagnostic;
   child?: Pty;
+  candidates?: CandidateOutput;
   reservation?: HostProcessReservation;
   home?: string;
   stopped: boolean;
@@ -75,6 +78,7 @@ type Entry = {
 
 export interface PtyRuntimeOptions {
   operations: WorkbenchOperations;
+  observeCandidates?: (view: HeldView) => CandidateOutput;
   target(
     sessionId: string,
     expected?: WorkspaceTarget,
@@ -166,6 +170,31 @@ export class PtyRuntime {
       }
     }
     return { ...structuredClone(entry.view), foreground };
+  }
+
+  private running(sessionId: string, terminalId: string) {
+    const entry = this.entries.get(terminalId);
+    if (
+      entry?.view.target.sessionId === sessionId &&
+      entry.view.state === 'running' &&
+      entry.identity &&
+      !entry.stopped
+    )
+      return entry;
+    return undefined;
+  }
+
+  completion(sessionId: string, terminalId: string) {
+    return this.running(sessionId, terminalId)?.completion;
+  }
+
+  async attestConnection(sessionId: string, terminalId: string, port: number, peerPort: number) {
+    const entry = this.running(sessionId, terminalId);
+    return Boolean(
+      entry?.identity &&
+        (await attestTerminalConnection(entry.identity, port, peerPort)) &&
+        this.running(sessionId, terminalId) === entry,
+    );
   }
 
   async create(sessionId: string, raw: TerminalCreate): Promise<TerminalView> {
@@ -543,7 +572,10 @@ export class PtyRuntime {
         owner,
         bootId,
       );
-      entry.child.onData((data) => this.event(entry, { type: 'output', data }));
+      entry.child.onData((data) => {
+        entry.candidates?.write('stdout', data);
+        this.event(entry, { type: 'output', data });
+      });
       entry.child.onExit(({ exitCode }) => {
         entry.view.exitCode = exitCode;
         if (entry.view.state === 'starting' && !entry.stopped) {
@@ -564,6 +596,7 @@ export class PtyRuntime {
         return;
       }
       entry.view.state = 'running';
+      entry.candidates = this.options.observeCandidates?.(entry.view);
       if (!this.options.operations.updateRunning(input.operationId, this.stored(entry)))
         throw new Error('receipt changed');
       this.emit(entry, { type: 'status', terminal: this.present(entry) });
@@ -585,6 +618,8 @@ export class PtyRuntime {
 
   private settle(entry: Entry): Promise<void> {
     if (entry.settling) return entry.settling;
+    entry.candidates?.close();
+    delete entry.candidates;
     entry.view.state = 'stopping';
     entry.view.controller = null;
     this.emit(entry, { type: 'status', terminal: this.present(entry) });

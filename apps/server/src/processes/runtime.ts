@@ -6,6 +6,7 @@ import type { Scheduler } from '@corral/contracts';
 import type { ToolCancellation } from '@corral/core';
 import { CheckOutput } from '../files/check-output.ts';
 import { killProcessGroup, processGroupGone } from '../files/process-group.ts';
+import type { CandidateOutput } from '../preview/candidates.ts';
 import { attestProcessConnection } from './connection-owner.ts';
 import {
   HostProcessCapacityError,
@@ -100,7 +101,11 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     return this.startService(input, cancellation).completion;
   }
 
-  startService(input: OwnedCommandInput<Owner>, cancellation: ToolCancellation) {
+  startService(
+    input: OwnedCommandInput<Owner>,
+    cancellation: ToolCancellation,
+    observe?: () => CandidateOutput,
+  ) {
     const key = JSON.stringify(input);
     const existing = this.operations.get(input.operationId);
     if (existing) {
@@ -131,7 +136,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     this.operations.set(input.operationId, operation);
     // Reserve before the first filesystem/spawn await; pending starts also consume capacity.
     this.activeProcesses += 1;
-    operation.completion = this.execute(operation, cancellation).then((report) => {
+    operation.completion = this.execute(operation, cancellation, observe).then((report) => {
       operation.report = report;
       // Uncertain termination must keep its reservation even after completion settles.
       if (report.cleanupConfirmed) this.activeProcesses -= 1;
@@ -211,7 +216,9 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
   private async execute(
     operation: Operation<Owner>,
     cancellation: ToolCancellation,
+    observe?: () => CandidateOutput,
   ): Promise<OwnedCommandReport> {
+    let candidates: CandidateOutput | undefined;
     const { input, output } = operation;
     let child: ChildProcess | undefined;
     let cancelled = cancellation.aborted;
@@ -228,6 +235,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     operation.stop = () => {
       if (operation.report) return;
       cancelled = true;
+      candidates?.close();
       if (child) killProcessGroup(child);
       cancelWatchdog();
       cancelWatchdog = timers.after(8000, () =>
@@ -254,12 +262,21 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
           operation.child = child;
           void ownedProcessStarted(child).then(operation.resolveStarted);
           cleanupConfirmed = !child.pid;
-          child.stdout?.on('data', (chunk: Buffer) => output.add('stdout', chunk));
-          child.stderr?.on('data', (chunk: Buffer) => output.add('stderr', chunk));
+          candidates = observe?.();
+          for (const stream of ['stdout', 'stderr'] as const) {
+            child[stream]?.once('end', () => candidates?.end(stream));
+            child[stream]?.on('data', (chunk: Buffer) => {
+              output.add(stream, chunk);
+              candidates?.write(stream, chunk);
+            });
+          }
           child.once('error', () => {
             failure = true;
           });
-          child.once('exit', () => killProcessGroup(child as ChildProcess));
+          child.once('exit', () => {
+            candidates?.close();
+            killProcessGroup(child as ChildProcess);
+          });
           child.once('close', (code, signal) => resolve({ code, signal, closed: true }));
           cancelDeadline = timers.after(
             Math.max(100, Math.min(input.timeoutMs ?? 120000, 3600000)),
@@ -282,6 +299,8 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
         cleanupConfirmed = false;
       }
     } finally {
+      candidates?.close();
+      candidates = undefined;
       operation.resolveStarted(false);
       off();
       cancelDeadline();

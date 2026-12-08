@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { PreviewCandidateList } from '@corral/contracts';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -28,6 +29,11 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
   const root = mkdtempSync(join(tmpdir(), 'corral-task-http-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', original]);
+  const foreign = createServer((socket) => socket.resume());
+  await new Promise<void>((resolve) => foreign.listen(0, '127.0.0.1', resolve));
+  const address = foreign.address();
+  assert(address && typeof address === 'object');
+  cleanups.push(() => new Promise<void>((resolve) => foreign.close(() => resolve())));
   const port = await freePort();
   writeFileSync(
     join(original, 'package.json'),
@@ -35,7 +41,7 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
   );
   writeFileSync(
     join(original, 'server.js'),
-    `require('http').createServer((q,s)=>{s.setHeader('content-type','text/html');s.end('<h1>hello from task</h1>')}).listen(${port},'127.0.0.1',()=>console.log('ready'));\n`,
+    `require('http').createServer((q,s)=>{s.setHeader('content-type','text/html');s.end('<h1>hello from task</h1>')}).listen(${port},'127.0.0.1',()=>console.log('ready http://localhost:${port}/ http://localhost:${address.port}/'));\n`,
   );
   execFileSync('git', ['add', '.'], { cwd: original });
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'first'], {
@@ -80,6 +86,25 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
   const listed = await workspaces.tasks(sessionId);
   expect(listed.candidates.scripts).toEqual([{ name: 'dev', command: 'node server.js' }]);
   expect(listed.tasks).toEqual([]);
+  const previews = `${server.url}/api/v1/sessions/${sessionId}/previews`;
+  const events = await call(`${previews}/events`, { signal: AbortSignal.timeout(30000) });
+  if (!events.body) throw new Error('Missing preview events');
+  const reader = events.body.pipeThrough(new TextDecoderStream()).getReader();
+  cleanups.unshift(() => reader.cancel());
+  let pending = '';
+  const snapshot = async () => {
+    while (!pending.includes('\n\n')) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error('Preview events ended');
+      pending += value;
+    }
+    const end = pending.indexOf('\n\n');
+    const frame = pending.slice(0, end);
+    pending = pending.slice(end + 2);
+    expect(frame).toMatch(/^event: workspace\.preview\ndata: /);
+    return PreviewCandidateList.parse(JSON.parse(frame.slice(frame.indexOf('data: ') + 6)));
+  };
+  expect(await snapshot()).toEqual({ candidates: [] });
   const task = await workspaces.startTask(sessionId, {
     operationId: 'task_http',
     target: document.target,
@@ -91,6 +116,34 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
       expect((await workspaces.taskOutput(sessionId, 'task_http')).text).toContain('ready'),
     { timeout: 15_000 },
   );
+  await snapshot();
+  const detected = await snapshot();
+  const [candidate, unowned] = detected.candidates;
+  assert(candidate && unowned);
+  expect(candidate).toMatchObject({
+    ownerId: 'task_http',
+    ownerKind: 'task',
+    port,
+    copyGeneration: document.target.copyGeneration,
+  });
+  expect(await (await call(`${previews}/candidates`)).json()).toEqual(detected);
+  const openCandidate = (selected = candidate) =>
+    call(previews, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        candidateId: selected.id,
+        copyGeneration: selected.copyGeneration,
+        ownerKind: selected.ownerKind,
+      }),
+    });
+  expect(unowned.port).toBe(address.port);
+  const denied = await openCandidate(unowned);
+  expect(denied.status).toBe(403);
+  expect(await denied.json()).toMatchObject({ code: 'CAPABILITY_DENIED' });
+  const opened = await openCandidate();
+  expect(opened.status).toBe(201);
+  expect(await opened.json()).toMatchObject({ operationId: 'task_http', port, state: 'ready' });
   const preview = await call(`${server.url}/api/v1/sessions/${sessionId}/previews`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -107,4 +160,10 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
     'hello from task',
   );
   expect(await workspaces.stopTask(sessionId, 'task_http')).toMatchObject({ state: 'cancelled' });
+  expect(await (await call(`${previews}/candidates`)).json()).toEqual({ candidates: [] });
+  let current = await snapshot();
+  while (current.candidates.length) current = await snapshot();
+  const late = await openCandidate();
+  expect(late.status).toBe(403);
+  expect(await late.json()).toMatchObject({ code: 'CAPABILITY_DENIED' });
 });

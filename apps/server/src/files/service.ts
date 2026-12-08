@@ -92,6 +92,7 @@ import {
   LspReport,
   PiEditInput,
   PiWriteInput,
+  type PortCandidate,
   type PreviewServiceRegistration,
   ProjectToolConfig,
   type RegisteredCheck,
@@ -121,6 +122,7 @@ import {
   ToolTerminationUnconfirmed,
 } from '@corral/core';
 import { type Db, SqliteHarnessStore, SqliteProjectToolStore } from '@corral/storage-sqlite';
+import { PreviewCandidates } from '../preview/candidates.ts';
 import { confirmOwnedProcessCleanup } from '../processes/owned-process.ts';
 import { PtyRuntime, type PtyRuntimeOptions } from '../processes/pty.ts';
 import {
@@ -499,6 +501,7 @@ interface WorktreeRow {
 
 export class WorkspaceService implements FileTools {
   readonly terminals: PtyRuntime;
+  readonly previewCandidates: PreviewCandidates;
   private readonly commandRuntime = new CommandRuntime();
   /** Development tasks people start; the host process cap is still shared. */
   private readonly taskRuntime = new CommandRuntime<UserTaskOwner>();
@@ -673,7 +676,21 @@ export class WorkspaceService implements FileTools {
     this.edit = options.edit ?? ((request, cancellation) => editText(request, { cancellation }));
     this.worktreeRoot = resolve(options.worktreeRoot);
     this.forbidden = [...options.forbidden, this.worktreeRoot].map((p) => resolve(p));
+    this.previewCandidates = new PreviewCandidates(
+      (sessionId) => this.worktree(sessionId)?.copy_generation,
+      () => this.clock.nowIso(),
+    );
     this.terminals = new PtyRuntime({
+      observeCandidates: (view) => {
+        const list = this.workbenchOperations.list('terminal', view.target.sessionId);
+        const number = list.findIndex((receipt) => receipt.operationId === view.terminalId) + 1;
+        return this.previewCandidates.observe(view.target.sessionId, {
+          ownerKind: 'terminal',
+          ownerId: view.terminalId,
+          ownerLabel: `Terminal ${number}`,
+          copyGeneration: view.target.copyGeneration,
+        });
+      },
       ...options.pty,
       operations: this.workbenchOperations,
       timers: options.timers,
@@ -1337,6 +1354,7 @@ export class WorkspaceService implements FileTools {
            COALESCE((SELECT copy_generation+1 FROM session_worktrees WHERE session_id=?),1), ?, ?)`,
       )
       .run(sessionId, binding.id, path, head, tree, this.clock.nowIso(), sessionId, branch, branch);
+    this.previewCandidates.refresh(sessionId);
     return this.worktreeView(sessionId) as WorktreeView;
   }
 
@@ -1538,6 +1556,7 @@ export class WorkspaceService implements FileTools {
         this.db
           .prepare('UPDATE session_worktrees SET removed_at = ? WHERE session_id = ?')
           .run(this.clock.nowIso(), sessionId);
+        this.previewCandidates.refresh(sessionId);
       });
     } finally {
       this.removingWorktrees.delete(sessionId);
@@ -5746,6 +5765,21 @@ export class WorkspaceService implements FileTools {
               timeoutMs: plan.timeoutMs,
             },
             cancellation,
+            gitSnapshot
+              ? () => {
+                  const rank = this.db
+                    .prepare(`SELECT count(*) AS n FROM runs older JOIN runs current ON current.id=?
+                WHERE older.session_id=current.session_id AND COALESCE(json_extract(older.snapshot_json,'$.aside'),0)=0
+                AND (older.started_at,older.rowid)<=(current.started_at,current.rowid)`)
+                    .get(input.runId) as { n: number };
+                  return this.previewCandidates.observe(sessionId, {
+                    ownerKind: 'command',
+                    ownerId: plan.operationId,
+                    ownerLabel: `Run #${rank.n}`,
+                    copyGeneration: row.copy_generation,
+                  });
+                }
+              : undefined,
           );
         } catch (error) {
           if (!(error instanceof CommandCapacityError)) throw error;
@@ -5977,12 +6011,21 @@ export class WorkspaceService implements FileTools {
     }
   }
 
-  attestCommandConnection(sessionId: string, operationId: string, port: number, peerPort: number) {
+  attestCommandConnection(
+    sessionId: string,
+    operationId: string,
+    port: number,
+    peerPort: number,
+    kind?: PortCandidate['ownerKind'],
+  ) {
+    if (kind === 'terminal')
+      return this.terminals.attestConnection(sessionId, operationId, port, peerPort);
     const row = this.db
       .prepare("SELECT id FROM command_operations WHERE id=? AND session_id=? AND state='running'")
       .get(operationId, sessionId);
-    if (row) return this.commandRuntime.attestConnection(operationId, port, peerPort);
-    return this.userTaskRunning(sessionId, operationId)
+    if (kind !== 'task' && row)
+      return this.commandRuntime.attestConnection(operationId, port, peerPort);
+    return kind !== 'command' && this.userTaskRunning(sessionId, operationId)
       ? this.taskRuntime.attestConnection(operationId, port, peerPort)
       : Promise.resolve(false);
   }
@@ -6100,6 +6143,13 @@ export class WorkspaceService implements FileTools {
           timeoutMs: 3_600_000,
         },
         { aborted: false, onCancel: () => () => {} },
+        () =>
+          this.previewCandidates.observe(sessionId, {
+            ownerKind: 'task',
+            ownerId: input.operationId,
+            ownerLabel: script.name,
+            copyGeneration: input.target.copyGeneration,
+          }),
       );
     } catch (error) {
       this.workbenchOperations.finish(input.operationId, 'failed', {
@@ -6159,7 +6209,14 @@ export class WorkspaceService implements FileTools {
     return this.taskRuntime.read(operationId, offset);
   }
 
-  previewProcessCompletion(operationId: string): Promise<unknown> | undefined {
+  previewProcessCompletion(
+    operationId: string,
+    sessionId: string,
+    kind?: PortCandidate['ownerKind'],
+  ): Promise<unknown> | undefined {
+    if (kind === 'terminal') return this.terminals.completion(sessionId, operationId);
+    if (kind === 'task') return this.taskRuntime.completion(operationId);
+    if (kind === 'command') return this.commandRuntime.completion(operationId);
     return (
       this.commandServices.get(operationId)?.completion ?? this.taskRuntime.completion(operationId)
     );

@@ -72,7 +72,10 @@ describe('primary working copy command broker', () => {
       ...s.input,
       request: {
         mode: 'service' as const,
-        command: process.platform === 'win32' ? 'Start-Sleep -Seconds 60' : 'sleep 60',
+        command:
+          process.platform === 'win32'
+            ? "Write-Output 'http://localhost:5173/'; Start-Sleep -Seconds 60"
+            : 'echo http://localhost:5173/; sleep 60',
         timeoutMs: 20000,
       },
     };
@@ -100,7 +103,13 @@ describe('primary working copy command broker', () => {
       live(),
     );
     expect(s.service.commandReport('session_1', plan.operationId).state).toBe('running');
+    await expect
+      .poll(() => s.service.previewCandidates.list('session_1'))
+      .toMatchObject([
+        { ownerKind: 'command', ownerId: plan.operationId, port: 5173, ownerLabel: 'Run #1' },
+      ]);
     await s.service.stopRunServices('run_1');
+    expect(s.service.previewCandidates.list('session_1')).toEqual([]);
     expect(s.service.commandReport('session_1', plan.operationId)).toMatchObject({
       state: 'cancelled',
       cleanupConfirmed: true,

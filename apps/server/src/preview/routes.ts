@@ -1,5 +1,7 @@
 import {
   Identifier,
+  OpenPreviewCandidate,
+  type PreviewCandidateList,
   PreviewControlError,
   PreviewControlRequest,
   PreviewControlState,
@@ -79,6 +81,18 @@ export function registerPreviewRoutes(
       .header('cache-control', 'private, no-store')
       .send(previews.list(parsed.data.sessionId));
   });
+  const candidateList = (sessionId: string): PreviewCandidateList => ({
+    candidates: previews.candidates?.list(sessionId) ?? [],
+  });
+  app.get('/api/v1/sessions/:sessionId/previews/candidates', async (request, reply) => {
+    const parsed = params.safeParse(request.params);
+    if (!parsed.success) return reply.code(400).send({ code: 'SCHEMA_INVALID' });
+    if (!sessionExists(parsed.data.sessionId))
+      return reply.code(404).send({ code: 'TARGET_NOT_FOUND' });
+    return reply
+      .header('cache-control', 'private, no-store')
+      .send(candidateList(parsed.data.sessionId));
+  });
   app.get('/api/v1/sessions/:sessionId/previews/events', async (request, reply) => {
     const parsed = params.safeParse(request.params);
     if (!parsed.success) return reply.code(400).send({ code: 'SCHEMA_INVALID' });
@@ -95,13 +109,16 @@ export function registerPreviewRoutes(
     });
     const close = () => res.destroy();
     const send = boundedSseWriter(res, close);
-    const changed = () => send('event: workspace.preview\ndata: {}\n\n');
+    const changed = () =>
+      send(`event: workspace.preview\ndata: ${JSON.stringify(candidateList(sessionId))}\n\n`);
     const unsubscribe = previews.onChange(sessionId, changed);
+    const offCandidates = previews.candidates?.onChange(sessionId, changed);
     const heartbeat = setInterval(() => send(': ping\n\n'), 15_000);
     heartbeat.unref();
     streams.add(close);
     res.once('close', () => {
       unsubscribe();
+      offCandidates?.();
       clearInterval(heartbeat);
       streams.delete(close);
     });
@@ -111,6 +128,7 @@ export function registerPreviewRoutes(
     const parsed = params.safeParse(request.params);
     const input = z
       .union([
+        OpenPreviewCandidate,
         z.strictObject({
           path: z.string().min(1).max(4096),
           runId: z.string().min(1).max(200).optional(),
@@ -128,7 +146,10 @@ export function registerPreviewRoutes(
     } catch {
       return reply.code(403).send({
         code: 'CAPABILITY_DENIED',
-        message: 'Preview requires a supported file in a trusted session working copy.',
+        message:
+          'path' in input.data
+            ? 'Preview requires a supported file in a trusted session working copy.'
+            : 'The service is unavailable or its socket ownership could not be confirmed.',
       });
     }
   });
