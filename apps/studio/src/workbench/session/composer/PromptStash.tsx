@@ -11,7 +11,8 @@ import {
 import { Archive, FileText, ImageIcon } from '@corral/react/icons';
 import { useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
-import { promptStash, type StashEntry, usePromptStash } from '../../promptStash.ts';
+import { useServices } from '../../../services.tsx';
+import { type StashEntry, usePromptStash } from '../../promptStash.ts';
 
 const TODAY = { timeStyle: 'short' } as const;
 const OTHER_DAY = { dateStyle: 'short' } as const;
@@ -36,6 +37,7 @@ export function PromptStash({
   const tc = useTranslations('Composer');
   const ts = useTranslations('Sessions');
   const format = useFormatter();
+  const { promptStash } = useServices();
   const entries = usePromptStash(promptStash, sessionId);
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);

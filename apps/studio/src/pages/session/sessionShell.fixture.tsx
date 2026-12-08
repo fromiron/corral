@@ -24,6 +24,7 @@ import { ServicesProvider, type StudioServices } from '../../services.tsx';
 import type { RecoveryDraft } from '../../workbench/documents/recovery.ts';
 import { type DocumentStore, documentKey, documentStore } from '../../workbench/documents/store.ts';
 import { WorkAreaWidthContext } from '../../workbench/panel/workAreaWidth.ts';
+import { memoryPromptStash } from '../../workbench/promptStash.testing.ts';
 import { StudioDesignKit } from '../../workbench/StudioDesignKit.tsx';
 import { type TerminalStore, terminalStore } from '../../workbench/terminals/store.ts';
 
@@ -247,6 +248,7 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     harnesses: null,
     live: false,
     repository,
+    promptStash: memoryPromptStash().stash,
     agents: createKeyValueAgentLibrary(window.localStorage, {
       projects: repository,
       clock,

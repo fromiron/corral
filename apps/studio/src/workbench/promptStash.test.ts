@@ -10,9 +10,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { memoryStashStore } from './promptStash.testing.ts';
 import {
   createPromptStash,
+  type HeldImage,
   PROMPT_STASH_MAX_ENTRIES,
   type RestoreHost,
-  type StashImage,
 } from './promptStash.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -24,10 +24,11 @@ function setup(seed = memoryStashStore()) {
   const clock = { now: START };
   let next = 0;
   const stash = createPromptStash({
+    namespace: 'test',
     open: async () => seed.store,
     now: () => clock.now,
     newId: () => `stash-${++next}`,
-    legacy: () => localStorage,
+    storage: () => localStorage,
   });
   return { stash, clock, ...seed };
 }
@@ -51,7 +52,7 @@ const png = (index: number, size = 8) => ({
   sha256: sha(index),
   blob: new Blob([new Uint8Array(size)], { type: 'image/png' }),
 });
-const uploaded = (image: StashImage): ImageAttachment => ({
+const uploaded = (image: HeldImage): ImageAttachment => ({
   kind: 'image_attachment',
   imageId: `image_${image.sha256}`,
   name: image.name,
@@ -84,10 +85,10 @@ function host(current: Draft) {
   const committed: Parameters<RestoreHost['commit']>[0][] = [];
   const value: RestoreHost = {
     current: () => box.current,
-    upload: vi.fn(async (image: StashImage) => uploaded(image)),
+    upload: vi.fn(async (image: HeldImage) => uploaded(image)),
     commit: (next) => {
       committed.push(next);
-      return true;
+      return 'committed';
     },
   };
   return { host: value, box, committed };
@@ -115,7 +116,11 @@ describe('prompt stash', () => {
     const [entry] = await listed(stash, 'session-a');
     expect(entry?.images[0]?.sha256).toBe(sha(1));
     const { host: h, committed } = host(draft());
-    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({ ok: true, expired: 0 });
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({
+      ok: true,
+      expired: 0,
+      removed: true,
+    });
     expect(committed).toHaveLength(1);
     expect(committed[0]?.attachments).toEqual([thread]);
     expect(committed[0]?.attachments[0]?.provenance).toEqual(thread.provenance);
@@ -253,9 +258,48 @@ describe('prompt stash', () => {
     await stash.stash('session-a', { text: 'x', textAttachments: [], pinTokens: {}, images: [] });
     const [entry] = await listed(stash, 'session-a');
     const { host: h } = host(draft());
-    h.commit = () => false;
+    h.commit = () => 'failed';
     expect((await stash.restore('session-a', entry?.id ?? '', h)).ok).toBe(false);
     expect(records.size).toBe(1);
+  });
+
+  it('hands an entry over once when its removal fails, and removes it on a later access', async () => {
+    const seed = memoryStashStore();
+    const { stash, records, control } = setup(seed);
+    await stash.stash('session-a', {
+      text: 'once',
+      textAttachments: [],
+      pinTokens: {},
+      images: [],
+    });
+    const [entry] = await listed(stash, 'session-a');
+    control.refuseRemove = true;
+    const { host: h, committed } = host(draft());
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({
+      ok: true,
+      expired: 0,
+      removed: false,
+    });
+    expect(committed.map((next) => next.text)).toEqual(['once']);
+    expect(stash.entries('session-a')).toEqual([]);
+    expect(records.size).toBe(1);
+    expect((await stash.restore('session-a', entry?.id ?? '', h)).ok).toBe(false);
+    expect(committed).toHaveLength(1);
+
+    const reloaded = setup(seed);
+    expect(await listed(reloaded.stash, 'session-a')).toEqual([]);
+    const again = host(draft());
+    expect((await reloaded.stash.restore('session-a', entry?.id ?? '', again.host)).ok).toBe(false);
+    expect(again.committed).toEqual([]);
+    control.refuseRemove = false;
+    await reloaded.stash.stash('session-a', {
+      text: 'next',
+      textAttachments: [],
+      pinTokens: {},
+      images: [],
+    });
+    expect([...records.values()].map((item) => item.text)).toEqual(['next']);
+    expect(localStorage.getItem('corral:prompt-stash-handoff:test:session-a')).toBeNull();
   });
 
   it('refuses the 21st entry without deleting an older one', async () => {
@@ -309,11 +353,42 @@ describe('prompt stash', () => {
     const [entry] = await listed(stash, 'session-a');
     expect(entry && stash.restorable(entry)).toEqual({ attachments: 1, expired: 1 });
     const { host: h, committed } = host(draft());
-    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({ ok: true, expired: 1 });
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({
+      ok: true,
+      expired: 1,
+      removed: true,
+    });
     expect(h.upload).not.toHaveBeenCalled();
     expect(committed[0]?.text).toBe('old note');
     expect(committed[0]?.attachments).toEqual([file(1)]);
     expect(committed[0]?.images).toEqual([]);
+  });
+
+  it('drops the bytes of expired images on the next read, keeping their names and count', async () => {
+    const { stash, clock, records } = setup();
+    const heavy = (index: number) => ({
+      text: '',
+      textAttachments: [],
+      pinTokens: {},
+      images: [0, 1, 2].map((n) => png(index * 3 + n, IMAGE_MAX_BYTES)),
+    });
+    for (let index = 0; index < 10; index += 1)
+      expect((await stash.stash('session-a', heavy(index))).ok).toBe(true);
+    clock.now = START + 8 * DAY;
+    await listed(stash, 'session-a');
+    await vi.waitFor(() =>
+      expect(
+        [...records.values()].flatMap((entry) => entry.images).every((image) => !image.blob),
+      ).toBe(true),
+    );
+    expect((await stash.stash('session-a', heavy(10))).ok).toBe(true);
+    const first = stash
+      .entries('session-a')
+      .find((entry) => entry.images[0]?.name === 'shot-0.png');
+    expect(first && stash.restorable(first)).toEqual({ attachments: 0, expired: 3 });
+    expect(first?.images.map((image) => [image.name, image.sha256])).toEqual(
+      [0, 1, 2].map((n) => [`shot-${n}.png`, sha(n)]),
+    );
   });
 
   it('removes the old browser-storage stash the first time it opens', async () => {
@@ -339,8 +414,78 @@ describe('prompt stash', () => {
       'session-b',
       'session-c',
     ]);
-    await stash.sweep(new Set(['session-b']));
+    const asked: string[] = [];
+    await stash.sweep({
+      live: new Set(['session-b']),
+      since: START + 1,
+      gone: async (sessionId) => {
+        asked.push(sessionId);
+        return true;
+      },
+    });
+    expect(asked).toEqual(['session-c']);
     expect([...records.values()].map((entry) => entry.sessionId)).toEqual(['session-b']);
     expect(stash.entries('session-c')).toEqual([]);
+  });
+
+  describe('the sweep of conversations that are gone', () => {
+    const note = (text: string) => ({ text, textAttachments: [], pinTokens: {}, images: [] });
+    function owners() {
+      const memory = memoryStashStore();
+      const clock = { now: START };
+      let next = 0;
+      const of = (namespace: string) =>
+        createPromptStash({
+          namespace,
+          open: async () => memory.scoped(namespace),
+          now: () => clock.now,
+          newId: () => `stash-${++next}`,
+        });
+      return { memory, clock, demo: of('demo'), server: of('server:workspace') };
+    }
+    const sessionsOf = (memory: ReturnType<typeof memoryStashStore>, namespace: string) =>
+      [...memory.records.values()]
+        .filter((entry) => entry.namespace === namespace)
+        .map((entry) => entry.sessionId)
+        .sort();
+
+    it('in the demo never sees or takes the server stashes, nor the reverse', async () => {
+      const { memory, demo, server } = owners();
+      await server.stash('session-real', note('real'));
+      await demo.stash('session-demo', note('demo'));
+      expect(await listed(demo, 'session-real')).toEqual([]);
+      const everything = { live: new Set<string>(), since: START + 1, gone: async () => true };
+      await demo.sweep(everything);
+      expect(sessionsOf(memory, 'server:workspace')).toEqual(['session-real']);
+      expect(sessionsOf(memory, 'demo')).toEqual([]);
+      await demo.stash('session-demo', note('demo again'));
+      await server.sweep(everything);
+      expect(sessionsOf(memory, 'demo')).toEqual(['session-demo']);
+      expect(sessionsOf(memory, 'server:workspace')).toEqual([]);
+    });
+
+    it('keeps what was stashed at or after the inventory started', async () => {
+      const { memory, clock, server } = owners();
+      await server.stash('session-old', note('old'));
+      clock.now = START + 5;
+      await server.stash('session-new', note('new'));
+      await server.sweep({ live: new Set(), since: START + 5, gone: async () => true });
+      expect(sessionsOf(memory, 'server:workspace')).toEqual(['session-new']);
+    });
+
+    it('keeps the stash when the conversation is not confirmed gone', async () => {
+      const { memory, server } = owners();
+      await server.stash('session-failed', note('failed'));
+      await server.stash('session-there', note('there'));
+      await server.sweep({
+        live: new Set(),
+        since: START + 1,
+        gone: async (sessionId) => {
+          if (sessionId === 'session-failed') throw new Error('offline');
+          return false;
+        },
+      });
+      expect(sessionsOf(memory, 'server:workspace')).toEqual(['session-failed', 'session-there']);
+    });
   });
 });

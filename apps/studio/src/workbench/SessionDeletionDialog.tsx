@@ -42,7 +42,7 @@ export function SessionDeletionDialog({
 }) {
   const t = useTranslations('Sessions');
   const files = useTranslations('Files');
-  const { sessionDeletion, workspaces, workspaceId, transport } = useServices();
+  const { sessionDeletion, workspaces, workspaceId, transport, promptStash } = useServices();
   const [seen, setSeen] = useState<Seen | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -73,7 +73,7 @@ export function SessionDeletionDialog({
     } catch {
       // The session is already gone. This browser still drops what it can.
     }
-    clearDeletedSessionLocal(sessionId);
+    clearDeletedSessionLocal(sessionId, promptStash);
     onDeleted();
   };
   const stop = async () => {

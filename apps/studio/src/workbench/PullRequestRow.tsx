@@ -1,4 +1,3 @@
-import { ApiError } from '@corral/client';
 import type {
   PullRequestSummary,
   PullRequestView,
@@ -183,23 +182,48 @@ function WakeLogPopover({ wakes }: { wakes: readonly PullRequestWakeEvent[] }) {
   );
 }
 
+const FINAL_REFRESH_REFUSAL = 'Git refused checkout and the original review copy is intact';
+const heldRefreshes = new Map<string, string>();
+const inSessionStorage = <T,>(use: (storage: Storage) => T) => {
+  try {
+    return use(window.sessionStorage);
+  } catch {
+    return null;
+  }
+};
+const pendingRefresh = (key: string) => {
+  const operation =
+    inSessionStorage((storage) => storage.getItem(key)) ??
+    heldRefreshes.get(key) ??
+    newId('review');
+  heldRefreshes.set(key, operation);
+  inSessionStorage((storage) => storage.setItem(key, operation));
+  return operation;
+};
+const settleRefresh = (key: string) => {
+  heldRefreshes.delete(key);
+  inSessionStorage((storage) => storage.removeItem(key));
+};
+const finallyRefused = (cause: unknown) =>
+  conflictCode(cause) === 'REVISION_CONFLICT' && failureText(cause) === FINAL_REFRESH_REFUSAL;
+
 function useFetchLatest(sessionId: string, onChanged: () => void) {
   const t = useTranslations('PullRequests');
-  const { automation } = useServices();
+  const { automation, workspaceId } = useServices();
   const [fetching, setFetching] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [operation, setOperation] = useState(() => newId('review'));
+  const key = `corral:pr-review-refresh:${workspaceId ?? ''}:${sessionId}`;
   const fetchLatest = async () => {
     if (!automation) return;
     setFetching(true);
     setFailure(null);
     try {
-      await automation.refreshPrReviewSession(sessionId, { operationId: operation });
-      setOperation(newId('review'));
+      await automation.refreshPrReviewSession(sessionId, { operationId: pendingRefresh(key) });
+      settleRefresh(key);
       readWorkspaceAgain();
       onChanged();
     } catch (cause) {
-      if (cause instanceof ApiError) setOperation(newId('review'));
+      if (finallyRefused(cause)) settleRefresh(key);
       setFailure(
         conflictCode(cause) === 'REVISION_CONFLICT' && failureText(cause).includes('local changes')
           ? t('fetchUncommitted')

@@ -3348,7 +3348,8 @@
       "restoredExpired": "Restored without {count} expired {count, plural, one {image} other {images}}.",
       "restoreAttachments": "Restoring would pass {max} text attachments. Remove some from the input, then restore.",
       "restoreImages": "Restoring would pass {max} images. Remove some from the input, then restore.",
-      "restoreFailed": "Could not restore. The stash and the input are unchanged."
+      "restoreFailed": "Could not restore. The stash and the input are unchanged.",
+      "restoreChanged": "The draft changed in another window, so nothing was restored. The stash and the input are unchanged."
     },
     "aside": {
       "command": "Ask aside",

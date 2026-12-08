@@ -3348,7 +3348,8 @@
       "restoredExpired": "만료된 이미지 {count}개를 제외하고 꺼냈습니다.",
       "restoreAttachments": "꺼내면 텍스트 첨부가 {max}개를 넘습니다. 입력창의 첨부를 줄인 뒤 꺼내세요.",
       "restoreImages": "꺼내면 이미지가 {max}개를 넘습니다. 입력창의 이미지를 줄인 뒤 꺼내세요.",
-      "restoreFailed": "꺼내지 못했습니다. 보관함과 입력창은 그대로입니다."
+      "restoreFailed": "꺼내지 못했습니다. 보관함과 입력창은 그대로입니다.",
+      "restoreChanged": "다른 창에서 초안이 바뀌어 꺼내지 않았습니다. 보관함과 입력창은 그대로입니다."
     },
     "aside": {
       "command": "곁질문",

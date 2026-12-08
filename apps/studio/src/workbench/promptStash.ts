@@ -15,16 +15,20 @@ export const PROMPT_STASH_MAX_TEXT_BYTES = 32 * 1024;
 export const PROMPT_STASH_MAX_SESSION_BYTES = 32 * 1024 * 1024;
 const IMAGE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const LEGACY_PREFIX = 'corral:prompt-stash:v1:';
-const DATABASE = 'corral-prompt-stash-v2';
+const HANDOFF_PREFIX = 'corral:prompt-stash-handoff:';
+const LEGACY_DATABASE = 'corral-prompt-stash-v2';
+const DATABASE = 'corral-prompt-stash-v3';
 const ENTRIES = 'entries';
 
 export interface StashImage {
   name: string;
   sha256: string;
   mime: 'image/png';
-  blob: Blob;
+  blob: Blob | null;
   expiresAt: string;
 }
+
+export type HeldImage = StashImage & { blob: Blob };
 
 export interface StashEntry {
   sessionId: string;
@@ -48,7 +52,7 @@ export type StashResult = { ok: true; entry: StashEntry } | { ok: false; reason:
 
 export interface StashChange<T> {
   result: T;
-  put?: StashEntry;
+  put?: readonly StashEntry[];
   remove?: readonly string[];
 }
 
@@ -66,29 +70,49 @@ export interface RestoredDraft {
 
 export interface RestoreHost {
   current(): RestoredDraft & { sessionId: string; revision: number };
-  upload(image: StashImage): Promise<ImageAttachment>;
-  commit(draft: RestoredDraft): boolean;
+  upload(image: HeldImage): Promise<ImageAttachment>;
+  commit(draft: RestoredDraft): 'committed' | 'changed' | 'failed';
 }
 
 export type RestoreResult =
-  | { ok: true; expired: number }
-  | { ok: false; reason: 'attachments' | 'images' | 'failed' };
+  | { ok: true; expired: number; removed: boolean }
+  | { ok: false; reason: 'attachments' | 'images' | 'changed' | 'failed' };
+
+export interface StashInventory {
+  live: ReadonlySet<string>;
+  since: number;
+  gone(sessionId: string): Promise<boolean>;
+}
 
 export interface PromptStashDeps {
+  namespace: string;
   open(): Promise<StashStore>;
   now(): number;
   newId(): string;
-  legacy?: () => Storage;
+  storage?: () => Storage;
 }
 
 const NONE: StashEntry[] = [];
 const utf8 = (text: string) => new TextEncoder().encode(text).length;
 
-const entryBytes = (entry: StashEntry) =>
+const isHeld = (image: StashImage, now: number): image is HeldImage =>
+  image.blob !== null && Date.parse(image.expiresAt) > now;
+
+const entryBytes = (entry: StashEntry, now: number) =>
   utf8(entry.text) +
   utf8(JSON.stringify(entry.textAttachments)) +
   utf8(JSON.stringify(entry.pinTokens)) +
-  entry.images.reduce((sum, image) => sum + image.blob.size, 0);
+  entry.images.reduce((sum, image) => sum + (isHeld(image, now) ? image.blob.size : 0), 0);
+
+const pruned = (entry: StashEntry, now: number): StashEntry =>
+  entry.images.some((image) => image.blob && !isHeld(image, now))
+    ? {
+        ...entry,
+        images: entry.images.map((image) =>
+          isHeld(image, now) ? image : { ...image, blob: null },
+        ),
+      }
+    : entry;
 
 const validDate = (value: unknown) => typeof value === 'string' && !Number.isNaN(Date.parse(value));
 
@@ -100,7 +124,7 @@ const isImage = (value: unknown): value is StashImage => {
     typeof image.name === 'string' &&
     typeof image.sha256 === 'string' &&
     image.mime === 'image/png' &&
-    image.blob instanceof Blob &&
+    (image.blob instanceof Blob || image.blob === null) &&
     validDate(image.expiresAt)
   );
 };
@@ -157,11 +181,34 @@ export function createPromptStash(deps: PromptStashDeps) {
   let loading: Promise<void> | null = null;
   let opened: Promise<StashStore> | null = null;
   const restoring = new Set<string>();
+  const handedInMemory = new Map<string, Set<string>>();
+  const handoffKey = (sessionId: string) => `${HANDOFF_PREFIX}${deps.namespace}:${sessionId}`;
+  const handedOff = (sessionId: string) => {
+    const ids = new Set(handedInMemory.get(sessionId));
+    try {
+      const saved: unknown = JSON.parse(deps.storage?.().getItem(handoffKey(sessionId)) ?? '[]');
+      if (Array.isArray(saved)) for (const id of saved) if (typeof id === 'string') ids.add(id);
+    } catch {
+      return ids;
+    }
+    return ids;
+  };
+  const saveHandedOff = (sessionId: string, ids: ReadonlySet<string>) => {
+    if (ids.size) handedInMemory.set(sessionId, new Set(ids));
+    else handedInMemory.delete(sessionId);
+    try {
+      const storage = deps.storage?.();
+      if (ids.size) storage?.setItem(handoffKey(sessionId), JSON.stringify([...ids]));
+      else storage?.removeItem(handoffKey(sessionId));
+    } catch {
+      return;
+    }
+  };
 
   const storeOf = () => {
     opened ??= deps.open().then(
       (store) => {
-        dropLegacy(deps.legacy);
+        dropLegacy(deps.storage);
         return store;
       },
       (error: unknown) => {
@@ -176,7 +223,8 @@ export function createPromptStash(deps: PromptStashDeps) {
   };
   const publish = (sessionId: string, entries: StashEntry[]) => {
     const next = new Map(snapshot);
-    const sorted = newestFirst(entries);
+    const handed = handedOff(sessionId);
+    const sorted = newestFirst(entries.filter((entry) => !handed.has(entry.id)));
     if (sorted.length) next.set(sessionId, sorted);
     else next.delete(sessionId);
     snapshot = next;
@@ -189,13 +237,28 @@ export function createPromptStash(deps: PromptStashDeps) {
       .then((store) => store.all())
       .then(
         (all) => {
+          const now = deps.now();
+          for (const sessionId of new Set(
+            all
+              .filter(
+                (entry) => pruned(entry, now) !== entry || handedOff(entry.sessionId).has(entry.id),
+              )
+              .map((entry) => entry.sessionId),
+          ))
+            void change(sessionId, () => ({ result: undefined })).catch(() => undefined);
           if (version !== started) return;
           const grouped = new Map<string, StashEntry[]>();
           for (const entry of all)
             grouped.set(entry.sessionId, [...(grouped.get(entry.sessionId) ?? []), entry]);
           snapshot = new Map(
             [...grouped]
-              .map(([sessionId, entries]) => [sessionId, newestFirst(entries)] as const)
+              .map(([sessionId, entries]) => {
+                const handed = handedOff(sessionId);
+                return [
+                  sessionId,
+                  newestFirst(entries.filter((entry) => !handed.has(entry.id))),
+                ] as const;
+              })
               .filter(([, entries]) => entries.length > 0),
           );
           emit();
@@ -214,18 +277,32 @@ export function createPromptStash(deps: PromptStashDeps) {
     decide: (entries: StashEntry[]) => StashChange<T>,
   ): Promise<T> => {
     const store = await storeOf();
+    const now = deps.now();
+    const handed = handedOff(sessionId);
     let after: StashEntry[] = [];
     let changed = false;
-    const result = await store.change(sessionId, (entries) => {
+    const result = await store.change(sessionId, (stored) => {
+      const entries = stored
+        .map((entry) => pruned(entry, now))
+        .filter((entry) => !handed.has(entry.id));
       const decision = decide(entries);
-      const removed = new Set(decision.remove ?? []);
-      changed = Boolean(decision.put || removed.size);
-      after = [
-        ...(decision.put ? [decision.put] : []),
-        ...entries.filter((entry) => !removed.has(entry.id) && entry.id !== decision.put?.id),
-      ];
-      return decision;
+      const removed = new Set([
+        ...(decision.remove ?? []),
+        ...stored.filter((entry) => handed.has(entry.id)).map((entry) => entry.id),
+      ]);
+      const put = decision.put ?? [];
+      const replaced = new Set([...removed, ...put.map((entry) => entry.id)]);
+      const kept = entries.filter((entry) => !replaced.has(entry.id));
+      const writes = [...put, ...kept.filter((entry) => !stored.includes(entry))];
+      changed = Boolean(writes.length || removed.size);
+      after = [...put, ...kept];
+      return { result: decision.result, put: writes, remove: [...removed] };
     });
+    if (handed.size) {
+      const still = handedOff(sessionId);
+      for (const id of handed) still.delete(id);
+      saveHandedOff(sessionId, still);
+    }
     if (changed) publish(sessionId, after);
     return result;
   };
@@ -248,7 +325,7 @@ export function createPromptStash(deps: PromptStashDeps) {
     }
   };
   const restorable = (entry: StashEntry, now = deps.now()) => {
-    const kept = entry.images.filter((image) => Date.parse(image.expiresAt) > now).length;
+    const kept = entry.images.filter((image) => isHeld(image, now)).length;
     return {
       attachments: entry.textAttachments.length + kept,
       expired: entry.images.length - kept,
@@ -274,36 +351,37 @@ export function createPromptStash(deps: PromptStashDeps) {
       if (!draft.text.trim() && !draft.textAttachments.length && !draft.images.length)
         return { ok: false, reason: 'empty' };
       const now = deps.now();
+      const images: HeldImage[] = draft.images.map((image) => ({
+        name: image.name,
+        sha256: image.sha256,
+        mime: 'image/png',
+        blob: image.blob,
+        expiresAt: new Date(now + IMAGE_LIFETIME_MS).toISOString(),
+      }));
       const entry: StashEntry = {
         sessionId,
         id: deps.newId(),
         text: draft.text,
         textAttachments: [...draft.textAttachments],
         pinTokens: { ...draft.pinTokens },
-        images: draft.images.map((image) => ({
-          name: image.name,
-          sha256: image.sha256,
-          mime: 'image/png',
-          blob: image.blob,
-          expiresAt: new Date(now + IMAGE_LIFETIME_MS).toISOString(),
-        })),
+        images,
         createdAt: new Date(now).toISOString(),
       };
       if (
         utf8(entry.text) > PROMPT_STASH_MAX_TEXT_BYTES ||
         entry.textAttachments.length > TEXT_ATTACHMENT_MAX_COUNT ||
         !validTextAttachments(entry.textAttachments) ||
-        entry.images.length > IMAGE_MAX_COUNT ||
-        entry.images.some((image) => image.blob.size > IMAGE_MAX_BYTES)
+        images.length > IMAGE_MAX_COUNT ||
+        images.some((image) => image.blob.size > IMAGE_MAX_BYTES)
       )
         return { ok: false, reason: 'tooLarge' };
       try {
         const refused = await change(sessionId, (entries) => {
           if (entries.length >= PROMPT_STASH_MAX_ENTRIES) return { result: 'full' as const };
-          const total = entries.reduce((sum, item) => sum + entryBytes(item), 0);
-          if (total + entryBytes(entry) > PROMPT_STASH_MAX_SESSION_BYTES)
+          const total = entries.reduce((sum, item) => sum + entryBytes(item, now), 0);
+          if (total + entryBytes(entry, now) > PROMPT_STASH_MAX_SESSION_BYTES)
             return { result: 'overTotal' as const };
-          return { result: null, put: entry };
+          return { result: null, put: [entry] };
         });
         return refused ? { ok: false, reason: refused } : { ok: true, entry };
       } catch {
@@ -328,7 +406,7 @@ export function createPromptStash(deps: PromptStashDeps) {
         }
         if (!entry) return { ok: false, reason: 'failed' };
         const now = deps.now();
-        const kept = entry.images.filter((image) => Date.parse(image.expiresAt) > now);
+        const kept = entry.images.filter((image) => isHeld(image, now));
         const held = new Set(start.attachments.map(textAttachmentKey));
         const attachments =
           start.attachments.length +
@@ -371,31 +449,38 @@ export function createPromptStash(deps: PromptStashDeps) {
             keys.has(attachment),
           ),
         );
-        if (
-          !host.commit({
-            text: merged.text,
-            attachments: merged.attachments,
-            images: merged.images,
-            pinTokens,
-          })
-        )
-          return { ok: false, reason: 'failed' };
-        await remove(sessionId, entryId);
-        return { ok: true, expired: entry.images.length - kept.length };
+        const committed = host.commit({
+          text: merged.text,
+          attachments: merged.attachments,
+          images: merged.images,
+          pinTokens,
+        });
+        if (committed !== 'committed') return { ok: false, reason: committed };
+        saveHandedOff(sessionId, new Set([...handedOff(sessionId), entryId]));
+        publish(sessionId, snapshot.get(sessionId) ?? NONE);
+        const removed = await remove(sessionId, entryId);
+        return { ok: true, expired: entry.images.length - kept.length, removed };
       } finally {
         restoring.delete(key);
       }
     },
 
-    async sweep(live: ReadonlySet<string>) {
+    async sweep({ live, since, gone }: StashInventory) {
       let all: StashEntry[];
       try {
         all = await (await storeOf()).all();
       } catch {
         return;
       }
-      for (const sessionId of new Set(all.map((entry) => entry.sessionId)))
-        if (!live.has(sessionId)) await removeSession(sessionId);
+      for (const sessionId of new Set(all.map((entry) => entry.sessionId))) {
+        if (live.has(sessionId) || !(await gone(sessionId).catch(() => false))) continue;
+        await change(sessionId, (entries) => ({
+          result: undefined,
+          remove: entries
+            .filter((entry) => !(Date.parse(entry.createdAt) >= since))
+            .map((entry) => entry.id),
+        })).catch(() => undefined);
+      }
     },
   };
 }
@@ -411,11 +496,13 @@ const done = <T>(request: IDBRequest<T>) =>
 export async function openIndexedDbStash(
   factory: IDBFactory | undefined,
   keyRange: typeof IDBKeyRange | undefined,
+  namespace: string,
 ): Promise<StashStore> {
   if (!factory || !keyRange) throw new Error('IndexedDB is unavailable in this browser.');
+  factory.deleteDatabase(LEGACY_DATABASE);
   const opening = factory.open(DATABASE, 1);
   opening.onupgradeneeded = () => {
-    opening.result.createObjectStore(ENTRIES, { keyPath: ['sessionId', 'id'] });
+    opening.result.createObjectStore(ENTRIES, { keyPath: ['namespace', 'sessionId', 'id'] });
   };
   const database = await done(opening);
   const finished = (transaction: IDBTransaction) =>
@@ -428,7 +515,9 @@ export async function openIndexedDbStash(
   return {
     async all() {
       const transaction = database.transaction(ENTRIES, 'readonly');
-      const read = done(transaction.objectStore(ENTRIES).getAll());
+      const read = done(
+        transaction.objectStore(ENTRIES).getAll(keyRange.bound([namespace], [namespace, []])),
+      );
       await finished(transaction);
       return (await read) as StashEntry[];
     },
@@ -436,13 +525,13 @@ export async function openIndexedDbStash(
       const transaction = database.transaction(ENTRIES, 'readwrite');
       const store = transaction.objectStore(ENTRIES);
       const committed = finished(transaction);
-      const read = store.getAll(keyRange.bound([sessionId], [sessionId, []]));
+      const read = store.getAll(keyRange.bound([namespace, sessionId], [namespace, sessionId, []]));
       const decided = new Promise<ReturnType<typeof decide>>((resolve, reject) => {
         read.onsuccess = () => {
           try {
             const decision = decide(read.result as StashEntry[]);
-            for (const id of decision.remove ?? []) store.delete([sessionId, id]);
-            if (decision.put) store.put(decision.put);
+            for (const id of decision.remove ?? []) store.delete([namespace, sessionId, id]);
+            for (const entry of decision.put ?? []) store.put({ ...entry, namespace });
             resolve(decision);
           } catch (error) {
             transaction.abort();
@@ -457,12 +546,14 @@ export async function openIndexedDbStash(
   };
 }
 
-export const promptStash = createPromptStash({
-  open: () => openIndexedDbStash(globalThis.indexedDB, globalThis.IDBKeyRange),
-  now: () => Date.now(),
-  newId: () => crypto.randomUUID(),
-  legacy: () => localStorage,
-});
+export const createBrowserPromptStash = (namespace: string) =>
+  createPromptStash({
+    namespace,
+    open: () => openIndexedDbStash(globalThis.indexedDB, globalThis.IDBKeyRange, namespace),
+    now: () => Date.now(),
+    newId: () => crypto.randomUUID(),
+    storage: () => localStorage,
+  });
 
 export function usePromptStash(stash: PromptStash, sessionId: string): StashEntry[] {
   return useSyncExternalStore(

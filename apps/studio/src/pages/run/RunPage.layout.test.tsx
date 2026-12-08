@@ -1009,6 +1009,100 @@ it('sets the response area close on the area first row, never on a row of its ow
   expect(side?.hidden).toBe(true);
 });
 
+it('forgets a typed secret and its reveal when the response area is left for Run info', async () => {
+  fixture.pending = 1;
+  const projection: RunProjection = {
+    ...emptyProjection('run_layout'),
+    corralId: 'inline_team',
+    status: 'awaiting_user',
+    startedAt: '2026-10-26T09:05:00.000Z',
+    approvals: {
+      approval_secret: {
+        approvalId: 'approval_secret',
+        kind: 'user_action',
+        subjectVersionIds: ['secret_body'],
+        criteriaVersionId: null,
+        status: 'pending',
+        tool: {
+          purpose: 'secret',
+          executionId: 'exec_1',
+          attemptNo: 1,
+          effectId: 'effect_1',
+          toolCallId: 'tool_1',
+          bodyRef: 'secret_body',
+          fingerprint: 'a'.repeat(64),
+          deadline: '2099-10-18T00:00:00.000Z',
+        },
+        secretRequest: {
+          requestId: 'approval_secret',
+          hostId: 'host',
+          runId: 'run_layout',
+          executionId: 'exec_1',
+          attemptNo: 1,
+          effectId: 'effect_1',
+          operationId: 'op_1',
+          workspaceRef: { kind: 'session', sessionId: 'session_1' },
+          copyGeneration: 1,
+          planFingerprint: 'c'.repeat(64),
+          commandPreview: 'npm publish',
+          shell: 'bash',
+          cwd: '.',
+          envSlots: ['NPM_TOKEN'],
+          reason: 'Publishing needs your npm token.',
+          revision: 3,
+        },
+      } as unknown as RunProjection['approvals'][string],
+    },
+  };
+  const { container } = await mount(
+    'inline_team',
+    null,
+    {},
+    undefined,
+    false,
+    ['worker'],
+    undefined,
+    undefined,
+    {
+      projection,
+      locale: 'en',
+    },
+  );
+  const respond = () =>
+    act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
+    );
+  const field = () =>
+    container.querySelector<HTMLInputElement>('[data-testid="run-side"] input[autocomplete="off"]');
+  await respond();
+  const input = field();
+  expect(input).not.toBeNull();
+  await act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    set?.call(input, 'npm_s3cret');
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>(
+        `[data-testid="run-side"] button[aria-label="${messages.SecretRequest.show}"]`,
+      )
+      ?.click(),
+  );
+  expect(field()?.value).toBe('npm_s3cret');
+  expect(field()?.type).toBe('text');
+
+  await act(async () =>
+    [...container.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Run info')
+      ?.click(),
+  );
+  expect(container.innerHTML).not.toContain('npm_s3cret');
+  await respond();
+  expect(field()?.value).toBe('');
+  expect(field()?.type).toBe('password');
+});
+
 it('returns focus to Run info after closing it even if a node was selected earlier', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container } = await mount('inline_team', null, {});

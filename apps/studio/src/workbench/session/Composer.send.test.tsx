@@ -12,6 +12,7 @@ import messages from '../../../../../packages/react/src/messages/en.json' with {
 import { runShortcut, setCommands } from '../../commandRegistry.ts';
 import { appendComposerAttachment, beginAttachmentCapture } from '../context/bridge.ts';
 import { changePreferences } from '../preferences.ts';
+import { memoryPromptStash } from '../promptStash.testing.ts';
 import { editRequest } from '../RefusalHelp.tsx';
 import { readComposerDraft, writeComposerDraft } from '../sessionDraft.ts';
 import type { FolderState } from '../WorkFolderNotice.tsx';
@@ -242,6 +243,7 @@ async function mount({
     autoRoute: null,
   }));
   fixture.services = {
+    promptStash: memoryPromptStash().stash,
     repository,
     transport: {
       sendCommand,

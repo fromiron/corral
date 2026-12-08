@@ -1,21 +1,40 @@
-import type { StashEntry, StashStore } from './promptStash.ts';
+import { createPromptStash, type StashEntry, type StashStore } from './promptStash.ts';
 
 export function memoryStashStore(seed: StashEntry[] = []) {
-  const at = (sessionId: string, id: string) => `${sessionId}\u0000${id}`;
-  const records = new Map(seed.map((entry) => [at(entry.sessionId, entry.id), entry]));
-  const control = { refuse: false };
-  const store: StashStore = {
-    all: async () => [...records.values()],
+  const at = (namespace: string, sessionId: string, id: string) =>
+    `${namespace}\u0000${sessionId}\u0000${id}`;
+  const records = new Map<string, StashEntry & { namespace: string }>(
+    seed.map((entry) => [at('test', entry.sessionId, entry.id), { ...entry, namespace: 'test' }]),
+  );
+  const control = { refuse: false, refuseRemove: false };
+  const scoped = (namespace: string): StashStore => ({
+    all: async () => [...records.values()].filter((entry) => entry.namespace === namespace),
     change: async (sessionId, decide) => {
       if (control.refuse)
         throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
       const decision = decide(
-        [...records.values()].filter((entry) => entry.sessionId === sessionId),
+        [...records.values()].filter(
+          (entry) => entry.namespace === namespace && entry.sessionId === sessionId,
+        ),
       );
-      for (const id of decision.remove ?? []) records.delete(at(sessionId, id));
-      if (decision.put) records.set(at(sessionId, decision.put.id), decision.put);
+      if (control.refuseRemove && decision.remove?.length)
+        throw new DOMException('The entry could not be deleted.', 'UnknownError');
+      for (const id of decision.remove ?? []) records.delete(at(namespace, sessionId, id));
+      for (const entry of decision.put ?? [])
+        records.set(at(namespace, sessionId, entry.id), { ...entry, namespace });
       return decision.result;
     },
-  };
-  return { store, records, control };
+  });
+  return { store: scoped('test'), scoped, records, control };
+}
+
+export function memoryPromptStash() {
+  const memory = memoryStashStore();
+  const stash = createPromptStash({
+    namespace: 'test',
+    open: async () => memory.store,
+    now: () => Date.now(),
+    newId: () => crypto.randomUUID(),
+  });
+  return { stash, ...memory };
 }

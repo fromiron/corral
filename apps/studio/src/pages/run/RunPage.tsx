@@ -1088,6 +1088,7 @@ function RunWorkspace({
                   session={session}
                   sessionId={sessionId}
                   focusRef={response}
+                  secretsShown={responseShown}
                   onOpenArtifact={openArtifact}
                   {...(panel === 'approval' ? { action: closeDetails } : {})}
                   {...(respondElsewhere ? { onRespond: respondElsewhere } : {})}
