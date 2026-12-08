@@ -8,6 +8,11 @@ import { requestCard } from './RequestCard.tsx';
 export type JoinBranch = { armIndex: number; branch: string };
 export type MergeInGit = (approval: ApprovalView, armIndex?: number) => Promise<JoinBranch[]>;
 
+const byArm = (items: readonly JoinBranch[]) =>
+  [...new Map(items.map((item) => [item.armIndex, item])).values()].sort(
+    (a, b) => a.armIndex - b.armIndex,
+  );
+
 export function JoinWorktreesCard({
   approval,
   join,
@@ -17,6 +22,7 @@ export function JoinWorktreesCard({
   busy,
   onDecide,
   onMergeInGit,
+  knownBranches,
 }: {
   approval: ApprovalView;
   join: JoinWorktrees;
@@ -26,12 +32,14 @@ export function JoinWorktreesCard({
   busy: boolean;
   onDecide: (routeId: JoinWorktreeChoice) => void;
   onMergeInGit?: MergeInGit | undefined;
+  knownBranches?: readonly JoinBranch[] | undefined;
 }) {
   const t = useTranslations('Approvals.join');
   const reason = useId();
   const [merging, setMerging] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [branches, setBranches] = useState<JoinBranch[]>([]);
+  const [created, setCreated] = useState<JoinBranch[]>([]);
+  const branches = byArm([...(knownBranches ?? []), ...created]);
   const conflicts = new Set(join.conflictFiles);
   const ready = join.canApply && join.mergeStatus === 'clean';
   const blocked =
@@ -47,12 +55,8 @@ export function JoinWorktreesCard({
     setMerging(true);
     setFailure(null);
     try {
-      const created = await onMergeInGit(approval, armIndex);
-      setBranches((previous) => {
-        const byArm = new Map(previous.map((item) => [item.armIndex, item]));
-        for (const item of created) byArm.set(item.armIndex, item);
-        return [...byArm.values()].sort((a, b) => a.armIndex - b.armIndex);
-      });
+      const made = await onMergeInGit(approval, armIndex);
+      setCreated((previous) => byArm([...previous, ...made]));
     } catch (cause) {
       setFailure(
         t('materializeFailed', {

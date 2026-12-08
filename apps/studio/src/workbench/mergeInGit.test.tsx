@@ -16,7 +16,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { projectionWith, sessionStore } from '../../../../packages/react/src/stories/fixtures.tsx';
-import { branchToMerge, useMergeInGit } from './mergeInGit.ts';
+import { branchToMerge, useJoinBranches, useMergeInGit } from './mergeInGit.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
@@ -117,7 +117,12 @@ it('falls back to the first branch with changes, and names no branch when none c
   expect(branchToMerge(join(), [])).toBeUndefined();
 });
 
-async function mountCard(value: JoinWorktrees, onMergeInGit?: MergeInGit, readOnly = false) {
+async function mountCard(
+  value: JoinWorktrees,
+  onMergeInGit?: MergeInGit,
+  readOnly = false,
+  runId?: string,
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const resolveApproval = vi.fn(async () => ({ status: 'applied' }) as Receipt);
   const session = sessionStore({
@@ -144,15 +149,22 @@ async function mountCard(value: JoinWorktrees, onMergeInGit?: MergeInGit, readOn
     await act(async () => root.unmount());
     container.remove();
   });
+  const Panel = () => {
+    const joinBranches = useJoinBranches(runId);
+    return (
+      <ApprovalPanel
+        session={session}
+        onOpenArtifact={() => {}}
+        readOnly={readOnly}
+        {...(onMergeInGit ? { onMergeInGit } : {})}
+        {...(runId ? { joinBranches } : {})}
+      />
+    );
+  };
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <ApprovalPanel
-          session={session}
-          onOpenArtifact={() => {}}
-          readOnly={readOnly}
-          {...(onMergeInGit ? { onMergeInGit } : {})}
-        />
+        <Panel />
       </IntlProvider>,
     ),
   );
@@ -183,6 +195,19 @@ it('leads a blocked Join to the Git view first, then to continuing with the curr
   expect(apply?.dataset.approvalAction).toBe('route');
   expect(apply?.disabled).toBe(true);
   expect(view.resolveApproval).not.toHaveBeenCalled();
+});
+
+it('a Join card opened again after its branches were made keeps continuing as its primary action', async () => {
+  const { handOff } = await mountHook();
+  await handOff({ approvalId: 'approval_join', joinWorktrees: join() } as ApprovalView);
+  const view = await mountCard(
+    join(),
+    vi.fn<MergeInGit>(async () => made),
+    false,
+    'run_1',
+  );
+  expect(view.primaries()).toEqual(['Continue with the current worktree']);
+  expect(view.card.textContent).toContain('corral/run_1/split_1/arm-1');
 });
 
 it('keeps apply the one primary action while the Join applies cleanly', async () => {

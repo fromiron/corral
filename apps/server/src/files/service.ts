@@ -630,6 +630,7 @@ export class WorkspaceService implements FileTools {
     forbidden: string[];
     hostId?: string;
     allowSharedDevelopment?: boolean;
+    lendsSessionCopy?: (runId: string) => boolean;
     timers?: Scheduler;
     newVerificationId?: () => string;
     newLspProposalId?: () => string;
@@ -645,11 +646,16 @@ export class WorkspaceService implements FileTools {
     this.hostId = options.hostId ?? 'local';
     this.allowSharedDevelopment = options.allowSharedDevelopment === true;
     this.runAccess = new RunAccessStore(this.db, this.allowSharedDevelopment);
-    this.workspaceAccess = new WorkspaceAccessStore(this.db, this.allowSharedDevelopment);
+    this.workspaceAccess = new WorkspaceAccessStore(
+      this.db,
+      this.allowSharedDevelopment,
+      options.lendsSessionCopy,
+    );
     this.workbenchOperations = new WorkbenchOperations(
       this.db,
       options.clock,
       this.allowSharedDevelopment,
+      options.lendsSessionCopy,
     );
     this.workbenchOperations.recover();
     this.db.exec(
@@ -7036,6 +7042,11 @@ export class WorkspaceService implements FileTools {
     if (choice === 'continue_without_apply') {
       if (record.outcome === 'applying')
         throw new ToolRefusal('REVISION_CONFLICT', 'Join apply is in progress');
+      if (!this.allowSharedDevelopment && this.otherBranchWriter(runId, row))
+        throw new ToolRefusal(
+          'RUN_ALREADY_ACTIVE',
+          "a person's work still holds the session working copy; continue after it ends",
+        );
       return;
     }
     if (record.outcome || !gate.mergedTreeHash || gate.mergeStatus !== 'clean')

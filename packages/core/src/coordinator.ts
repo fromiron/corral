@@ -3575,6 +3575,19 @@ export class Coordinator {
 
   // ── run commands ──────────────────────────────────────────────────────────
 
+  lendsSessionCopy(runId: string): boolean {
+    const run = this.live.get(runId);
+    if (!run || run.projection.status !== 'awaiting_user' || this.sessionWriterActive(run))
+      return false;
+    if ([...this.joinDecisions.keys()].some((key) => key.startsWith(`${runId}/`))) return false;
+    return Object.values(run.projection.approvals).some(
+      (approval) =>
+        approval.status === 'pending' &&
+        approval.joinWorktrees !== undefined &&
+        run.approvals.has(approval.approvalId),
+    );
+  }
+
   private sessionWriterActive(run: LiveRun) {
     return Object.values(run.projection.executions).some((execution) => {
       if (execution.workspaceRef || TERMINAL_EXECUTION_STATUSES.has(execution.status)) return false;

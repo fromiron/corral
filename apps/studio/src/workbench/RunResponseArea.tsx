@@ -13,7 +13,7 @@ import {
 import { type ReactNode, type Ref, useContext } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { useMergeInGit } from './mergeInGit.ts';
+import { useJoinBranches, useMergeInGit } from './mergeInGit.ts';
 
 /**
  * A run's one response area: its approvals, questions, extension requests and continue-or-stop
@@ -56,6 +56,7 @@ export function RunResponseArea({
   const run = useContext(RequestRunContext);
   const waiting = useStore(session, (s) => pendingInteractions(s.events, s.projection).length);
   const onMergeInGit = useMergeInGit(runId, sessionId);
+  const joinBranches = useJoinBranches(runId);
   return (
     <section
       data-testid="run-needs-you"
@@ -72,7 +73,7 @@ export function RunResponseArea({
             {...(onRespond ? {} : { skip: isContinueDecision })}
             {...(action ? { action } : {})}
             {...(policySettingsAction && !onRespond ? { policySettingsAction } : {})}
-            {...(onMergeInGit ? { onMergeInGit } : {})}
+            {...(onMergeInGit ? { onMergeInGit, joinBranches } : {})}
           />
           {secretsShown ? (
             <SecretRequestCard session={session} readOnly={Boolean(onRespond)} />

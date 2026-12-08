@@ -269,3 +269,72 @@ it('materializes a selected branch over HTTP while the Join stays open and fence
   await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
   expect((await post(endpoint, {})).status).toBe(404);
 });
+
+it('a server without sharing lends a Join-waiting run’s copy to the person, and continues once their work ends', async () => {
+  const { call, url, sessionId, coordinator, workspaces } = await setup(false);
+  await workspaces.stopTask(sessionId, 'dev');
+  const transport = new InProcessTransport(coordinator);
+  const { runId, receipt } = await transport.startRun({
+    schemaVersion: '0.1',
+    commandId: 'split_crew_single',
+    definition: crew(),
+    sessionId,
+    mode: 'mock',
+  });
+  assert(runId, JSON.stringify(receipt));
+  const waiting = await waitForProjection(
+    transport,
+    runId,
+    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
+  );
+  const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees);
+  assert(approval?.joinWorktrees);
+  // The person merges by hand while the run waits: their writes are not refused by it.
+  const document = await workspaces.readDocument(sessionId, 'a.txt');
+  expect(
+    await workspaces.changeDocument(sessionId, {
+      operationId: 'merge_by_hand',
+      kind: 'save',
+      target: document.target,
+      path: 'a.txt',
+      baseHash: hash('two\n'),
+      text: 'merged\n',
+      editVersion: 2,
+    }),
+  ).toMatchObject({ state: 'succeeded' });
+  await workspaces.startTask(sessionId, {
+    operationId: 'dev_beside_join',
+    target: document.target,
+    script: 'serve',
+  });
+  const choose = (commandId: string) =>
+    call(`${url}/api/v1/runs/${runId}/commands`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        schemaVersion: '0.1',
+        runId,
+        commandId,
+        type: 'resolve_approval',
+        expectedControlRevision: waiting.controlRevision,
+        payload: {
+          approvalId: approval.approvalId,
+          decision: 'approve',
+          routeId: 'continue_without_apply',
+          subjectVersionId: approval.subjectVersionIds[0],
+        },
+      }),
+    }).then((response) => response.json());
+  // The run writes alone again: it continues only once the person's task has ended.
+  expect(await choose('continue_held')).toMatchObject({
+    status: 'rejected',
+    error: { code: 'RUN_ALREADY_ACTIVE' },
+  });
+  await workspaces.stopTask(sessionId, 'dev_beside_join');
+  expect(await choose('continue_free')).toMatchObject({ status: 'applied' });
+  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+  expect((await workspaces.readDocument(sessionId, 'a.txt')).content).toEqual({
+    kind: 'text',
+    text: 'merged\n',
+  });
+});

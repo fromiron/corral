@@ -638,6 +638,7 @@ async function createCorralServer(
     clock,
     hostId: workspace.id,
     allowSharedDevelopment: options.allowSharedDevelopment,
+    lendsSessionCopy: (runId) => coordinator.lendsSessionCopy(runId),
     worktreeRoot,
     forbidden: [join(workspace.root, '.corral'), userConfigDir()],
     setup: { ended: (sessionId) => void sessionQueue?.onSetupEnded(sessionId) },

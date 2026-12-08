@@ -25,9 +25,20 @@ type Holder = NonNullable<CommandError['owner']>;
 export class WorkspaceAccessStore {
   private readonly db: Db;
   private readonly shares: boolean;
-  constructor(db: Db, shares = false) {
+  private readonly lends: (runId: string) => boolean;
+  constructor(db: Db, shares = false, lends: (runId: string) => boolean = () => false) {
     this.db = db;
     this.shares = shares;
+    this.lends = lends;
+  }
+
+  private lent(access: WorkspaceAccess, sessionId: string) {
+    return (
+      access.owner_kind === 'run' &&
+      access.state === 'active' &&
+      access.session_id === sessionId &&
+      this.lends(access.owner_id)
+    );
   }
 
   recover() {
@@ -132,13 +143,21 @@ export class WorkspaceAccessStore {
           return;
         }
         const held = this.writerAt(key);
-        const holder = held ? this.holder(held) : undefined;
-        if (writer && held && holder) {
+        const blocking =
+          !writer || !held
+            ? undefined
+            : owner.kind === 'user'
+              ? this.ownersAt(key).find(
+                  (access) => access.writer === 1 && !this.lent(access, sessionId),
+                )
+              : held;
+        if (blocking) {
+          const holder = this.holder(blocking);
           throw new ToolRefusal(
             'RUN_ALREADY_ACTIVE',
             holder.kind === 'terminal' && holder.state === 'uncertain'
               ? 'Terminal writer termination is unconfirmed; the working copy remains protected'
-              : `working copy ${holder.kind === 'terminal' ? 'terminal ' : ''}writer ${held.owner_id} has not released ownership`,
+              : `working copy ${holder.kind === 'terminal' ? 'terminal ' : ''}writer ${blocking.owner_id} has not released ownership`,
             holder,
           );
         }
@@ -146,7 +165,7 @@ export class WorkspaceAccessStore {
           throw new ToolRefusal(
             'RESOURCE_CAPACITY',
             'working copy termination is unconfirmed',
-            holder,
+            this.holder(held),
           );
         insert(!writer && held?.copy_generation === copyGeneration ? held.tree : null);
       })

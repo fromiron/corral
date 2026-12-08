@@ -1029,6 +1029,47 @@ describe('Mod+S in the composer', () => {
     expect(input.value).toBe('한글');
   });
 
+  const otherWindowWrites = (text: string) => {
+    const theirs = JSON.stringify({
+      v: 2,
+      text,
+      intent: null,
+      target: null,
+      targetLabel: null,
+      references: [],
+    });
+    window.localStorage.setItem('corral:session-draft-revision:session', 'another-window');
+    window.localStorage.setItem('corral:session-draft:session', theirs);
+    return theirs;
+  };
+
+  it('stashes nothing when another window wrote the draft since, and keeps both drafts', async () => {
+    const { container } = await mount(null);
+    const input = await typeOnly(container, 'older here');
+    const theirs = otherWindowWrites('newer there');
+    await pressStash(input);
+    expect(stashed()).toEqual([]);
+    expect(window.localStorage.getItem('corral:session-draft:session')).toBe(theirs);
+    expect(input.value).toBe('older here');
+    expect(document.body.textContent).toContain(messages.Composer.stash.changed);
+  });
+
+  it('keeps the input and the other window’s draft when it changes while stashing', async () => {
+    const { container } = await mount(null);
+    const input = await typeOnly(container, 'older here');
+    const store = promptStash.stash.bind(promptStash);
+    let theirs = '';
+    vi.spyOn(promptStash, 'stash').mockImplementationOnce(async (...args) => {
+      theirs = otherWindowWrites('newer there');
+      return store(...args);
+    });
+    await pressStash(input);
+    expect(stashed().map((entry) => entry.text)).toEqual(['older here']);
+    expect(window.localStorage.getItem('corral:session-draft:session')).toBe(theirs);
+    expect(input.value).toBe('older here');
+    expect(document.body.textContent).toContain(messages.Composer.stash.changedWhileStashing);
+  });
+
   it('brings the one stashed draft back into an empty box', async () => {
     await keep('only one');
     const { container } = await mount(null);

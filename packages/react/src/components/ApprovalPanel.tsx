@@ -29,7 +29,7 @@ import {
   fontWeights,
   SizeScope,
 } from './index.ts';
-import { JoinWorktreesCard, type MergeInGit } from './JoinWorktreesCard.tsx';
+import { type JoinBranch, JoinWorktreesCard, type MergeInGit } from './JoinWorktreesCard.tsx';
 import { RecipeStatusPanel, recipeStatusShown } from './RecipeStatusPanel.tsx';
 import {
   RequestAreaContext,
@@ -174,6 +174,7 @@ export function ApprovalPanel({
   readOnly = false,
   skip,
   onMergeInGit,
+  joinBranches,
 }: {
   session: RunSessionStore;
   onOpenArtifact: (artifactVersionId: string) => void;
@@ -207,6 +208,7 @@ export function ApprovalPanel({
   /** Approvals another part of the host draws and answers (continue-or-stop decisions). */
   skip?: (approval: ApprovalView) => boolean;
   onMergeInGit?: MergeInGit;
+  joinBranches?: (approval: ApprovalView) => readonly JoinBranch[] | undefined;
 }) {
   const t = useTranslations('Approvals');
   const headingId = useId();
@@ -668,6 +670,7 @@ export function ApprovalPanel({
               readOnly={readOnly}
               busy={busy}
               onMergeInGit={onMergeInGit}
+              knownBranches={joinBranches?.(approval)}
               onDecide={(routeId) => void decide(approval.approvalId, 'approve', { routeId })}
               head={
                 <RequestCardHead

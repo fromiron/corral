@@ -3345,6 +3345,8 @@
       "keptAttachments": "Stashed the text. Attachments and images stay in the input.",
       "nothing": "There is nothing to stash.",
       "overTotal": "The stash would pass {size}. Restore or delete one, then stash.",
+      "changed": "The draft changed in another window, so nothing was stashed. The input is unchanged.",
+      "changedWhileStashing": "The draft changed in another window while stashing. The draft is in the stash and the input is unchanged.",
       "keptReferences": "Stashed the draft. The picked references stay in the input.",
       "expired": "{count, plural, one {# image} other {# images}} expired",
       "restoredExpired": "Restored without {count} expired {count, plural, one {image} other {images}}.",

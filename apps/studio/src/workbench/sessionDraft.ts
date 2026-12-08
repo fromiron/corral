@@ -194,14 +194,22 @@ export function writeComposerDraft(sessionId: string, draft: ComposerDraft) {
 
 export type StoredDraft = 'stored' | 'changed' | 'unavailable';
 
+const writtenElsewhere = (sessionId: string) =>
+  !derived.has(sessionId) ||
+  window.localStorage.getItem(revisionKey(sessionId)) !== derived.get(sessionId);
+
+export function isComposerDraftChangedElsewhere(sessionId: string) {
+  try {
+    return writtenElsewhere(sessionId);
+  } catch {
+    return false;
+  }
+}
+
 export function storeComposerDraft(sessionId: string, draft: ComposerDraft): StoredDraft {
   const value = serializeComposerDraft(draft);
   try {
-    if (
-      !derived.has(sessionId) ||
-      window.localStorage.getItem(revisionKey(sessionId)) !== derived.get(sessionId)
-    )
-      return 'changed';
+    if (writtenElsewhere(sessionId)) return 'changed';
     persistDraft(sessionId, value);
   } catch {
     return 'unavailable';

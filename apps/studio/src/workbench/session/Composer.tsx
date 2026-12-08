@@ -72,6 +72,7 @@ import {
 import {
   clearSentComposerDraft,
   composerDraftRevision,
+  isComposerDraftChangedElsewhere,
   readComposerDraft,
   storeComposerDraft,
 } from '../sessionDraft.ts';
@@ -810,6 +811,13 @@ function SessionComposer({
     const current = draft.currentDraft.current.draft;
     return JSON.stringify([current.text, current.attachments, current.images]);
   };
+  const mayEmptyAfterStash = (sessionId: string, text: string, whole: boolean) => {
+    const current = draft.currentDraft.current.draft;
+    const emptied = whole ? { attachments: [], images: [], pinTokens: {} } : {};
+    if (storeComposerDraft(sessionId, { ...current, ...emptied, text }) !== 'changed') return true;
+    setNotice(tc('stash.changedWhileStashing'));
+    return false;
+  };
   const stashText = async (source: string) => {
     const sessionId = session.sessionId;
     const pinned: string[] = [];
@@ -823,6 +831,7 @@ function SessionComposer({
     const named = withoutMentions(unpinned, picked);
     const tokens = [...pinned, ...named.tokens];
     if (!named.rest.trim()) return setNotice(tc('stash.empty'));
+    if (isComposerDraftChangedElsewhere(sessionId)) return setNotice(tc('stash.changed'));
     const before = draftShape();
     setStashing(true);
     try {
@@ -835,7 +844,9 @@ function SessionComposer({
       if (!stillHere(sessionId)) return;
       if (!result.ok) return setNotice(stashRefusal(result.reason));
       if (draftShape() !== before) return;
-      applyText(tokens.length ? `${tokens.join(' ')} ` : '', null);
+      const kept = tokens.length ? `${tokens.join(' ')} ` : '';
+      if (!mayEmptyAfterStash(sessionId, kept, false)) return;
+      applyText(kept, null);
       setNotice(
         draft.attachmentsRef.current.length || images.length || tokens.length
           ? tc('stash.keptAttachments')
@@ -856,6 +867,7 @@ function SessionComposer({
     );
     if (!named.rest.trim() && !textAttachments.length && !images.length)
       return setNotice(tc('stash.nothing'));
+    if (isComposerDraftChangedElsewhere(sessionId)) return setNotice(tc('stash.changed'));
     const before = draftShape();
     const workspaces = services.workspaces;
     setStashing(true);
@@ -885,10 +897,12 @@ function SessionComposer({
       if (!stillHere(sessionId)) return;
       if (!result.ok) return setNotice(stashRefusal(result.reason));
       if (draftShape() !== before) return;
+      const kept = named.tokens.length ? `${named.tokens.join(' ')} ` : '';
+      if (!mayEmptyAfterStash(sessionId, kept, true)) return;
       draft.resetAttachments();
       draft.setAttachments([]);
       draft.setImages([]);
-      applyText(named.tokens.length ? `${named.tokens.join(' ')} ` : '', null);
+      applyText(kept, null);
       setNotice(named.tokens.length ? tc('stash.keptReferences') : null);
       input.current?.focus();
     } finally {

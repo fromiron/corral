@@ -29,10 +29,10 @@ export class WorkbenchOperations {
   private readonly db: Db;
   private readonly clock: Clock;
   /** `shares`: this host shares the copy (workbench.md 공유 개발 모드). */
-  constructor(db: Db, clock: Clock, shares = false) {
+  constructor(db: Db, clock: Clock, shares = false, lends?: (runId: string) => boolean) {
     this.db = db;
     this.clock = clock;
-    this.access = new WorkspaceAccessStore(db, shares);
+    this.access = new WorkspaceAccessStore(db, shares, lends);
   }
 
   get(operationId: string): WorkbenchOperation | undefined {
