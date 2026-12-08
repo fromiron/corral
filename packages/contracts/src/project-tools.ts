@@ -5,6 +5,8 @@ import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { VisualScenarioConfig } from './proof-brief.ts';
 
+import { SecretEnvName } from './secret-requests.ts';
+
 const Launch = {
   id: Identifier,
   name: z.string().trim().min(1).max(80),
@@ -108,6 +110,7 @@ export const McpChallenge = z.strictObject({
 export type McpChallenge = z.infer<typeof McpChallenge>;
 export const ProjectToolConfig = z
   .strictObject({
+    allowedSecretEnvVars: z.array(SecretEnvName).optional(),
     checks: z.array(RegisteredCheck).max(64),
     lspServers: z.array(RegisteredLspServer).max(16),
     mcpServers: z.array(RegisteredMcpServer).max(16).optional(),

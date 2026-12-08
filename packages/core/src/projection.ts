@@ -219,6 +219,8 @@ export interface ApprovalView {
   subjectVersionIds: string[];
   criteriaVersionId: string | null;
   tool?: EventPayload<'approval.requested'>['tool'];
+  secretRequest?: EventPayload<'approval.requested'>['secretRequest'];
+  secretResponse?: EventPayload<'approval.resolved'>['secretResponse'];
   /**
    * The run limit this decision pauses for: the `limit.reached` fact committed immediately before
    * a plain `user_action` approval (the no-progress pause). Absent for every other approval.
@@ -800,6 +802,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         criteriaVersionId,
         status: 'pending',
         ...(event.payload.tool ? { tool: event.payload.tool } : {}),
+        ...(event.payload.secretRequest ? { secretRequest: event.payload.secretRequest } : {}),
         ...(event.payload.routes ? { routes: event.payload.routes } : {}),
         ...(event.payload.nodeId ? { nodeId: event.payload.nodeId } : {}),
         ...(limit ? { limit } : {}),
@@ -810,6 +813,17 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       return { ...p, breakpoints: event.payload.nodeIds };
     case 'limit.reached':
       return { ...p, lastLimit: { runSeq: event.runSeq, ...event.payload } };
+    case 'secret.injected': {
+      const approval = p.approvals[event.payload.requestId];
+      if (!approval?.secretResponse) return p;
+      return {
+        ...p,
+        approvals: {
+          ...p.approvals,
+          [approval.approvalId]: { ...approval, secretResponse: event.payload },
+        },
+      };
+    }
     case 'approval.resolved': {
       const approval = p.approvals[event.payload.approvalId];
       if (!approval) return p;
@@ -820,6 +834,9 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
           ...p.approvals,
           [approval.approvalId]: {
             ...approval,
+            ...(event.payload.secretResponse
+              ? { secretResponse: event.payload.secretResponse }
+              : {}),
             status,
             resolvedBy: event.actor.kind === 'user' ? 'person' : 'runtime',
             ...(event.payload.routeId ? { routeId: event.payload.routeId } : {}),

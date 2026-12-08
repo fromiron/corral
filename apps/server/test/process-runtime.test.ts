@@ -249,8 +249,8 @@ describe('owned command runtime (real OS processes)', () => {
         live(),
       );
       expect(result, shell.id).toMatchObject({ exitCode: 9, cleanupConfirmed: true });
-      expect(result.output.text, shell.id).toContain('quoted-output');
-      expect(result.output.text, shell.id).toContain('한글');
+      expect(result.output?.text, shell.id).toContain('quoted-output');
+      expect(result.output?.text, shell.id).toContain('한글');
     }
   }, 60000);
   it('runs a real shell in the chosen worktree, retains native exit code and does not replay duplicate effects', async () => {
@@ -280,7 +280,7 @@ describe('owned command runtime (real OS processes)', () => {
     ]);
     expect(first).toEqual(duplicate);
     expect(first).toMatchObject({ state: 'completed', exitCode: 7, cleanupConfirmed: true });
-    expect(first.output.text).toContain('stderr');
+    expect(first.output?.text).toContain('stderr');
     expect((await readFile(join(directory, 'result.txt'), 'utf8')).trim()).toBe('hello');
     expect(() =>
       runtime.startService(
@@ -359,8 +359,8 @@ describe('owned command runtime (real OS processes)', () => {
       live(),
     );
     expect(report).toMatchObject({ state: 'failed', timedOut: true, cleanupConfirmed: true });
-    expect(report.output.truncated).toBe(true);
-    expect(report.output.text.length).toBeLessThan(33000);
+    expect(report.output?.truncated).toBe(true);
+    expect(report.output?.text.length).toBeLessThan(33000);
     expect(runtime.read('large', 0, 100000)?.text.length).toBeLessThanOrEqual(8192);
     expect(Object.keys(commandEnvironment(directory))).not.toContain('OPENAI_API_KEY');
     expect((await listShells()).length).toBeGreaterThan(0);

@@ -2,8 +2,8 @@ import type { ChildProcess } from 'node:child_process';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Scheduler } from '@corral/contracts';
-import type { ToolCancellation } from '@corral/core';
+import type { CommandReport, Scheduler } from '@corral/contracts';
+import { type OneShotCommandEnvironment, type ToolCancellation, ToolRefusal } from '@corral/core';
 import { CheckOutput } from '../files/check-output.ts';
 import { killProcessGroup, processGroupGone } from '../files/process-group.ts';
 import type { CandidateOutput } from '../preview/candidates.ts';
@@ -43,14 +43,8 @@ export type OwnedCommandInput<Owner extends { sessionId: string } = CommandOwner
   hiddenPaths?: string[];
   secrets?: string[];
 };
-export type OwnedCommandReport = {
-  operationId: string;
-  state: 'completed' | 'failed' | 'cancelled' | 'uncertain';
-  exitCode: number | null;
-  signal: string | null;
-  timedOut: boolean;
-  cleanupConfirmed: boolean;
-  output: ReturnType<CheckOutput['finish']>;
+export type OwnedCommandReport = CommandReport & {
+  state: Exclude<CommandReport['state'], 'running'>;
 };
 type Operation<Owner extends { sessionId: string }> = {
   started: Promise<boolean>;
@@ -58,7 +52,7 @@ type Operation<Owner extends { sessionId: string }> = {
   child?: ChildProcess;
   input: OwnedCommandInput<Owner>;
   key: string;
-  output: CheckOutput;
+  output: CheckOutput | null;
   completion: Promise<OwnedCommandReport>;
   stop: () => void;
   report?: OwnedCommandReport;
@@ -105,8 +99,9 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     input: OwnedCommandInput<Owner>,
     cancellation: ToolCancellation,
     observe?: () => CandidateOutput,
+    secret?: OneShotCommandEnvironment & { revalidate: () => Promise<void> },
   ) {
-    const key = JSON.stringify(input);
+    const key = JSON.stringify([input, Boolean(secret)]);
     const existing = this.operations.get(input.operationId);
     if (existing) {
       if (existing.key !== key)
@@ -129,19 +124,37 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
       resolveStarted,
       input,
       key,
-      output: new CheckOutput([input.directory, ...(input.hiddenPaths ?? [])], input.secrets),
+      output: CheckOutput.forCommand(
+        Boolean(secret),
+        [input.directory, ...(input.hiddenPaths ?? [])],
+        input.secrets,
+      ),
       completion: Promise.resolve(null as unknown as OwnedCommandReport),
       stop: () => {},
     };
     this.operations.set(input.operationId, operation);
     // Reserve before the first filesystem/spawn await; pending starts also consume capacity.
     this.activeProcesses += 1;
-    operation.completion = this.execute(operation, cancellation, observe).then((report) => {
-      operation.report = report;
-      // Uncertain termination must keep its reservation even after completion settles.
-      if (report.cleanupConfirmed) this.activeProcesses -= 1;
-      return report;
-    });
+    operation.completion = this.execute(
+      operation,
+      cancellation,
+      secret ? undefined : observe,
+      secret,
+    ).then(
+      (report) => {
+        operation.report = report;
+        // Uncertain termination must keep its reservation even after completion settles.
+        if (report.cleanupConfirmed) this.activeProcesses -= 1;
+        return report;
+      },
+      (error) => {
+        if (error instanceof ToolRefusal && !operation.child) {
+          this.activeProcesses -= 1;
+          this.operations.delete(input.operationId);
+        }
+        throw error;
+      },
+    );
     return {
       operationId: input.operationId,
       completion: operation.completion,
@@ -164,6 +177,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     const operation = this.operations.get(operationId);
     if (!operation) return null;
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid output offset');
+    if (!operation.output) return { text: '', nextOffset: 0, truncated: false };
     const output = operation.report?.output ?? operation.output.snapshot();
     const text = output.text.slice(offset, offset + Math.max(1, Math.min(8192, limit)));
     return {
@@ -217,10 +231,12 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     operation: Operation<Owner>,
     cancellation: ToolCancellation,
     observe?: () => CandidateOutput,
+    secret?: OneShotCommandEnvironment & { revalidate: () => Promise<void> },
   ): Promise<OwnedCommandReport> {
     let candidates: CandidateOutput | undefined;
     const { input, output } = operation;
     let child: ChildProcess | undefined;
+    let started: Promise<void> | undefined;
     let cancelled = cancellation.aborted;
     let timedOut = false;
     let home: string | undefined;
@@ -248,27 +264,39 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
       const directory = await realpath(input.directory);
       home = await mkdtemp(join(tmpdir(), 'corral-command-'));
       off = cancellation.onCancel(operation.stop);
+      if (secret) await secret.revalidate();
       if (!cancelled && !cancellation.aborted) {
         outcome = await new Promise((resolve) => {
           finish = resolve;
           child = spawnOwnedProcess(input.command.executable, input.command.args, {
             cwd: directory,
-            env: input.ownEnvironment
-              ? { ...input.environment }
-              : { ...commandEnvironment(home as string), ...input.environment },
+            env: {
+              ...(input.ownEnvironment ? {} : commandEnvironment(home as string)),
+              ...input.environment,
+              ...secret?.take(),
+            },
             shell: false,
-            stdio: ['ignore', 'pipe', 'pipe'],
+            stdio: output ? ['ignore', 'pipe', 'pipe'] : 'ignore',
           });
           operation.child = child;
-          void ownedProcessStarted(child).then(operation.resolveStarted);
+          started = ownedProcessStarted(child, Boolean(secret)).then((confirmed) => {
+            if (confirmed) secret?.injected();
+            operation.resolveStarted(confirmed);
+          });
+          void started.catch(() => operation.stop());
           cleanupConfirmed = !child.pid;
-          candidates = observe?.();
-          for (const stream of ['stdout', 'stderr'] as const) {
-            child[stream]?.once('end', () => candidates?.end(stream));
-            child[stream]?.on('data', (chunk: Buffer) => {
-              output.add(stream, chunk);
-              candidates?.write(stream, chunk);
-            });
+          if (output) {
+            candidates = observe?.();
+            for (const stream of ['stdout', 'stderr'] as const) {
+              child[stream]?.once('end', () => candidates?.end(stream));
+              child[stream]?.on('data', (chunk: Buffer) => {
+                output.add(stream, chunk);
+                candidates?.write(stream, chunk);
+              });
+            }
+          } else {
+            child.stdout?.resume();
+            child.stderr?.resume();
           }
           child.once('error', () => {
             failure = true;
@@ -287,13 +315,15 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
           );
           if (cancellation.aborted) operation.stop();
         });
+        if (secret) await started;
         cleanupConfirmed =
           outcome.closed && (!child?.pid || (await processGroupGone(child.pid, timers)));
       } else cancelled = true;
     } catch (error) {
       failure = true;
+      if (!child && error instanceof ToolRefusal) throw error;
       if (error instanceof HostProcessCapacityError)
-        output.add('stderr', Buffer.from(error.message));
+        output?.add('stderr', Buffer.from(error.message));
       if (child) {
         killProcessGroup(child);
         cleanupConfirmed = false;
@@ -307,7 +337,10 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
       cancelWatchdog();
       if (home && cleanupConfirmed) await rm(home, { recursive: true, force: true });
     }
-    return {
+    const result: Pick<
+      OwnedCommandReport,
+      'operationId' | 'state' | 'exitCode' | 'cleanupConfirmed'
+    > = {
       operationId: input.operationId,
       state: !cleanupConfirmed
         ? 'uncertain'
@@ -317,10 +350,10 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
             ? 'cancelled'
             : 'completed',
       exitCode: outcome.code,
-      signal: outcome.signal,
-      timedOut,
       cleanupConfirmed,
-      output: output.finish(),
     };
+    return output
+      ? { ...result, signal: outcome.signal, timedOut, output: output.finish() }
+      : result;
   }
 }

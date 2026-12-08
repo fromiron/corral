@@ -30,6 +30,7 @@ export {
   type HarnessResolver,
   type ModelResolution,
   type ModelResolver,
+  type OneShotCommandEnvironment,
   SIMULATED_MODELS,
   type StartRunResult,
   type ToolCancellation,
