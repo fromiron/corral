@@ -269,7 +269,9 @@ it('an active terminal writer blocks a switch', async () => {
   expect((await s.status()).head.branch).toBe('busy');
 });
 
-async function rebaseFixture(options: { terminal?: boolean; conflict?: boolean } = {}) {
+async function rebaseFixture(
+  options: { terminal?: boolean; conflict?: boolean; unpublishedCommit?: boolean } = {},
+) {
   const s = await setup();
   const branch = 'topic';
   s.git(s.copy, 'switch', '-qc', branch);
@@ -279,6 +281,12 @@ async function rebaseFixture(options: { terminal?: boolean; conflict?: boolean }
   s.git(s.copy, 'commit', '-qm', 'topic');
   s.git(s.copy, 'push', '-q', 'origin', branch);
   const before = s.git(s.copy, 'rev-parse', 'HEAD');
+  if (options.unpublishedCommit) {
+    writeFileSync(join(s.copy, 'local.txt'), 'local\n');
+    s.git(s.copy, 'add', 'local.txt');
+    s.git(s.copy, 'commit', '-qm', 'local before rebase');
+  }
+  const beforeHead = s.git(s.copy, 'rev-parse', 'HEAD');
   writeFileSync(join(s.original, 'a.txt'), 'new base\n');
   s.git(s.original, 'commit', '-qam', 'new base');
   const basis = async (operationId: string) => {
@@ -339,12 +347,56 @@ async function rebaseFixture(options: { terminal?: boolean; conflict?: boolean }
       return s.service;
     },
     before,
+    beforeHead,
     head,
     push,
     remoteHead,
     teammatePush,
   };
 }
+
+it('lease push is ineligible when the branch tracks a non-origin remote', async () => {
+  const s = await rebaseFixture();
+  expect((await s.status()).rewrittenPush?.eligible).toBe(true);
+  s.git(s.copy, 'remote', 'add', 'fork', s.remote);
+  s.git(s.copy, 'fetch', '-q', 'fork');
+  s.git(s.copy, 'branch', '--set-upstream-to', 'fork/topic', 'topic');
+  const status = await s.status();
+  expect(status.head.upstream?.name).toBe('fork/topic');
+  expect(status.rewrittenPush).toBeNull();
+  expect(
+    await s.run({
+      kind: 'push',
+      remote: 'fork',
+      branch: 'topic',
+      runHooks: false,
+      lease: { expectedRemoteOid: s.before, submittedHead: s.head() },
+    }),
+  ).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  expect(await s.push()).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  expect(s.remoteHead()).toBe(s.before);
+});
+
+it('lease push offers a newly fetched incorporated OID and requires confirming it', async () => {
+  const s = await rebaseFixture({ unpublishedCommit: true });
+  s.git(s.copy, 'branch', '--set-upstream-to', 'origin/topic', 'topic');
+  const confirmed = (await s.status()).rewrittenPush;
+  expect(confirmed).toMatchObject({ eligible: true, expectedRemoteOid: s.before });
+
+  s.git(s.copy, 'push', '-q', 'origin', `${s.beforeHead}:refs/heads/topic`);
+  s.git(s.copy, 'fetch', '-q', 'origin');
+  const current = (await s.status()).rewrittenPush;
+  expect(current).toMatchObject({ eligible: true, expectedRemoteOid: s.beforeHead });
+  expect(await s.push(confirmed?.expectedRemoteOid, confirmed?.submittedHead)).toMatchObject({
+    state: 'failed',
+    result: { code: 'REVISION_CONFLICT' },
+  });
+  expect(s.remoteHead()).toBe(s.beforeHead);
+  expect(await s.push(current?.expectedRemoteOid, current?.submittedHead)).toMatchObject({
+    state: 'succeeded',
+  });
+  expect(s.remoteHead()).toBe(s.head());
+});
 
 it('lease push refuses a fetched teammate commit and preserves the remote branch', async () => {
   const s = await rebaseFixture();

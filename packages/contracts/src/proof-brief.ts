@@ -299,10 +299,25 @@ export const ReviewGuideFileView = ReviewGuideFileRequest.safeExtend({
   text: z.string(),
 });
 export type ReviewGuideFileView = z.infer<typeof ReviewGuideFileView>;
+export const ReviewDecisionRequest = z.strictObject({
+  from: TreeHash,
+  to: TreeHash,
+  decision: z.enum(['approved', 'changes_requested']),
+  note: z.string().max(2000),
+  expectedCopyGeneration: z.int().positive().optional(),
+  expectedComparison: ReviewPrOrigin.pick({
+    headSha: true,
+    baseRefName: true,
+    baseSha: true,
+    mergeBase: true,
+  }).optional(),
+});
+export type ReviewDecisionRequest = z.infer<typeof ReviewDecisionRequest>;
 export const ProofBriefView = z.strictObject({
   reviewComparison: z
     .strictObject({
       origin: ReviewPrOrigin,
+      copyGeneration: z.int().positive().optional(),
       workingTree: TreeHash,
       remote: ReviewPrOrigin.pick({
         headSha: true,

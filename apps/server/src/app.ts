@@ -62,6 +62,7 @@ import {
   RefreshPrReviewSessionRequest,
   RestoreCheckpoint,
   ResumeRuntimeRequest,
+  ReviewDecisionRequest,
   ReviewGuideFileRequest,
   type RunEvent,
   RunInput,
@@ -3810,16 +3811,7 @@ async function createCorralServer(
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/decisions',
     guarded(async (request, reply) => {
-      const body = parse(
-        z.strictObject({
-          from: Tree,
-          to: Tree,
-          decision: z.enum(['approved', 'changes_requested']),
-          note: z.string().max(2000),
-        }),
-        request,
-        reply,
-      );
+      const body = parse(ReviewDecisionRequest, request, reply);
       if (!body) return reply;
       return reply.code(201).send({ decisionId: review.decide(request.params.sessionId, body) });
     }),

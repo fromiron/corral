@@ -1,7 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { type AdviceSeverity, type Clock, RecipeStopReason } from '@corral/contracts';
+import {
+  type AdviceSeverity,
+  type Clock,
+  RecipeStopReason,
+  type ReviewDecisionRequest,
+} from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import { safeRelative, WorkspaceError, type WorkspaceService } from './service.ts';
 
@@ -372,11 +377,25 @@ export class ReviewService {
     };
   }
 
-  decide(
-    sessionId: string,
-    input: { from: string; to: string; decision: DecisionView['decision']; note: string },
-  ): string {
+  decide(sessionId: string, input: ReviewDecisionRequest): string {
     const copy = this.copy(sessionId);
+    const { expectedCopyGeneration, expectedComparison } = input;
+    const pinned = copy.reviewPrOrigin;
+    if (
+      (expectedCopyGeneration !== undefined && expectedCopyGeneration !== copy.copyGeneration) ||
+      (expectedComparison &&
+        (!pinned ||
+          expectedComparison.headSha !== pinned.headSha ||
+          expectedComparison.baseRefName !== pinned.baseRefName ||
+          expectedComparison.baseSha !== pinned.baseSha ||
+          expectedComparison.mergeBase !== pinned.mergeBase ||
+          input.from !== copy.baseTree ||
+          input.to !== copy.pinnedHeadTree))
+    )
+      throw new WorkspaceError(
+        'REVISION_CONFLICT',
+        'The displayed Proof Brief comparison changed.',
+      );
     const id = `decision_${randomUUID().slice(0, 8)}`;
     this.db
       .prepare(

@@ -11,7 +11,7 @@ import {
   PreviewControlState,
   PreviewControlViewer,
 } from './preview-control.ts';
-import { ProofBriefView, VisualScenarioConfig } from './proof-brief.ts';
+import { ProofBriefView, ReviewDecisionRequest, VisualScenarioConfig } from './proof-brief.ts';
 import {
   CreatePrReviewSessionRequest,
   ProjectPullRequestFilter,
@@ -82,6 +82,11 @@ const SOURCES = {
     'PlanExecutionOptions',
   ],
   'proof-brief.schema.json': [ProofBriefView, 'urn:corral:proof-brief:0.1', 'ProofBriefView'],
+  'review-decision-request.schema.json': [
+    ReviewDecisionRequest,
+    'urn:corral:review-decision-request:1',
+    'ReviewDecisionRequest',
+  ],
   'visual-scenario.schema.json': [
     VisualScenarioConfig,
     'urn:corral:visual-scenario:0.1',

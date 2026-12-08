@@ -83,9 +83,9 @@ export async function rebaseStart(
   };
 }
 
-async function remoteConfig(root: string, key: string, boolean = false) {
+async function remoteConfig(root: string, ...args: string[]) {
   try {
-    return await remoteText(root, ['config', ...(boolean ? ['--bool'] : []), '--get-all', key]);
+    return await remoteText(root, ['config', ...args]);
   } catch (error) {
     if (error instanceof GitError && error.code === 1) return '';
     throw error;
@@ -99,6 +99,8 @@ export async function rewrittenPush(
 ): Promise<{ view: RewrittenPush; destinationUrl?: string } | null> {
   const { branch, oid } = head;
   if (!branch || !oid || head.shallow || record.branch !== branch) return null;
+  const upstreamRemote = await remoteConfig(root, '--get', `branch.${branch}.remote`);
+  if (upstreamRemote && upstreamRemote !== 'origin') return null;
   const expectedRemoteOid = await trackingOid(root, branch);
   if (!expectedRemoteOid) return null;
   const remoteCommitCount = Number(
@@ -124,9 +126,13 @@ export async function rewrittenPush(
     return denied('destination_changed');
   if (
     !(await supportsPinnedOrigin(root, destination.url)) ||
-    (await remoteConfig(root, 'remote.origin.mirror', true)).split('\n').includes('true') ||
-    (await remoteConfig(root, 'push.followTags', true)).split('\n').includes('true') ||
-    (await remoteConfig(root, 'remote.origin.push')).includes('refs/tags/')
+    (await remoteConfig(root, '--bool', '--get-all', 'remote.origin.mirror'))
+      .split('\n')
+      .includes('true') ||
+    (await remoteConfig(root, '--bool', '--get-all', 'push.followTags'))
+      .split('\n')
+      .includes('true') ||
+    (await remoteConfig(root, '--get-all', 'remote.origin.push')).includes('refs/tags/')
   )
     return denied('unsupported_push_config');
   const info = (

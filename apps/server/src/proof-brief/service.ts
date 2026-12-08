@@ -57,12 +57,8 @@ export class ProofBriefService {
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
     let reviewComparison: ProofBriefView['reviewComparison'];
     let reviewDrift: ProofComparisonTrees['reviewDrift'];
-    if (copy.comparisonBaseCommit && copy.pinnedHeadTree) {
-      const raw = this.deps.db
-        .prepare('SELECT review_pr_origin_json FROM work_sessions WHERE id=?')
-        .pluck()
-        .get(sessionId) as string;
-      const origin: import('@corral/contracts').ReviewPrOrigin = JSON.parse(raw);
+    if (copy.reviewPrOrigin && copy.comparisonBaseCommit && copy.pinnedHeadTree) {
+      const origin = copy.reviewPrOrigin;
       const latest = lastPrReviewObservation(this.deps.db, sessionId);
       const remote = latest?.pr.headSha
         ? {
@@ -72,7 +68,12 @@ export class ProofBriefService {
             observedAt: latest.observedAt,
           }
         : null;
-      reviewComparison = { origin, workingTree: headTree, remote };
+      reviewComparison = {
+        origin,
+        copyGeneration: copy.copyGeneration,
+        workingTree: headTree,
+        remote,
+      };
       reviewDrift =
         headTree !== copy.pinnedHeadTree ? 'files_changed' : remoteReviewDrift(origin, latest);
     }

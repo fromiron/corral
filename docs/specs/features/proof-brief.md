@@ -20,6 +20,8 @@
 
 [외부 PR 검토 세션](pull-requests.md#같은-저장소-pr-검토-세션)의 Brief와 가이드는 고정한 merge base tree에서 고정한 PR head tree까지 비교한다. 각 캡처 서비스를 시작하기 직전에 처음 승인된 세션·사본 세대·고정 head tree·설정 해시가 유효한지 확인한다. 작업 사본이 달라지거나 원격 head·base가 이동하면 낡음을 표시한다. 작업 사본이 고정한 head tree 그대로이고 원격만 이동했으면, 기록한 tree와 지금 tree를 말하지 않고 “GitHub의 PR이 바뀌었습니다. 최신 PR 커밋을 가져온 뒤 판단하세요.”를 판단 막대에 한 번 말하며, 낡음 표시의 설명도 같은 문장이다. Brief의 `reviewComparison`은 고정한 출처, 현재 작업 tree와 마지막으로 관측한 원격 head·base를 제공한다. 비교를 갱신해도 이전 가이드와 결정은 당시 비교의 기록으로 남는다. 판단 막대에는 “이 판단은 Corral에만 기록됩니다. GitHub에는 리뷰를 남기지 않습니다.”를 모든 너비에서 글로 표시하고, 원본 폴더 반영은 보이지 않는다.
 
+PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(head 커밋, base 브랜치·커밋, merge base 커밋, 두 tree)를 보낸다. 호스트는 기록 직전에 이 값들을 현재 사본의 고정 비교와 대조한다. PR 갱신 뒤 앞선 화면의 판단이 도착하면 두 tree가 같아도 `REVISION_CONFLICT`를 반환하고 판단을 기록하지 않는다.
+
 ## 추가 블록의 근거
 
 `ProofBriefService.view`는 등록된 검사에서 얻은 지표를 먼저 싣고 최신 실행에서 제출된 텍스트 산출물의 시각 블록을 이어 싣는다. 합계는 12개까지다.
@@ -63,6 +65,7 @@
 
 | 상태 | 결정 막대 |
 |---|---|
+| `reviewObservation.stale`이 참인 PR | `최신 PR 커밋 가져오기`를 기본 동작으로 표시한다. |
 | 전체 출처가 `Stale` | 버튼 위에 `Stale evidence. {detail}` / `낡은 근거입니다. {detail}` 경고 줄을 두고 승인 버튼을 기본 강조에서 낮춘다. 결정은 막지 않는다. |
 | Base와 Head가 같음 | 버튼 없이 `No changes to judge yet.` / `아직 판단할 변경이 없습니다.` |
 | 읽기 전용으로 연 브리프 | 버튼 없이 `Read only on this device. Decide on the computer running Corral.` / `이 기기에서는 읽기 전용입니다. Corral을 실행 중인 컴퓨터에서 판단하세요.` |

@@ -100,6 +100,7 @@ import {
   type RegisteredCheck,
   type RegisteredMcpServer,
   RestoreCheckpoint,
+  type ReviewPrOrigin,
   ReviewRecipeRevision,
   RunCommandArgs,
   type Scheduler,
@@ -8863,6 +8864,7 @@ export class WorkspaceService implements FileTools {
     baseTree: string;
     pinnedHeadTree: string | null;
     comparisonBaseCommit: string | null;
+    reviewPrOrigin: ReviewPrOrigin | null;
     reviewedAt: string | null;
     copyGeneration: number;
   } | null {
@@ -8874,12 +8876,20 @@ export class WorkspaceService implements FileTools {
       .prepare('SELECT * FROM workspace_bindings WHERE id = ?')
       .get(row.binding_id) as BindingRow | undefined;
     if (!binding) return null;
+    const reviewOrigin = row.pinned_head_tree
+      ? this.db
+          .prepare<[string], { review_pr_origin_json: string | null }>(
+            'SELECT review_pr_origin_json FROM work_sessions WHERE id=?',
+          )
+          .get(sessionId)?.review_pr_origin_json
+      : null;
     return {
       worktree: row.worktree_path,
       root: binding.root_path,
       baseTree: row.base_tree,
       pinnedHeadTree: row.pinned_head_tree,
       comparisonBaseCommit: row.comparison_base_commit,
+      reviewPrOrigin: reviewOrigin ? JSON.parse(reviewOrigin) : null,
       reviewedAt: row.reviewed_at ?? null,
       copyGeneration: row.copy_generation,
     };

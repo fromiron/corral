@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import type { ReviewPrOrigin } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -251,6 +252,83 @@ it('publishes one named detached review, pins the real diff, and gates execution
   expect(await f.api.startSetup(id, { operationId: 'setup_2', target })).toMatchObject({
     state: expect.stringMatching(/running|succeeded/),
   });
+});
+
+const decisionComparison = ({ headSha, baseRefName, baseSha, mergeBase }: ReviewPrOrigin) => ({
+  headSha,
+  baseRefName,
+  baseSha,
+  mergeBase,
+});
+
+it('records a Proof Brief decision against the displayed copy and comparison', async () => {
+  const f = await fixture();
+  const sessionId = (await f.create()).body.session.sessionId;
+  const brief = await f.api.proofBrief(sessionId);
+  assert(brief.reviewComparison);
+  expect(brief.reviewComparison.copyGeneration).toBe(1);
+  const input = {
+    from: brief.baseTree,
+    to: brief.headTree,
+    decision: 'approved',
+    note: '',
+    expectedCopyGeneration: brief.reviewComparison.copyGeneration,
+    expectedComparison: decisionComparison(brief.reviewComparison.origin),
+  };
+  const result = await f.request(`sessions/${sessionId}/decisions`, input);
+  expect(result).toMatchObject({ status: 201, body: { decisionId: expect.any(String) } });
+  expect(await f.api.decisions(sessionId)).toMatchObject([
+    { decisionId: result.body.decisionId, decision: 'approved', stale: false },
+  ]);
+});
+
+it('rejects late Proof Brief decisions after a refresh with equal trees', async () => {
+  const f = await fixture();
+  const sessionId = (await f.create()).body.session.sessionId;
+  const path = `sessions/${sessionId}`;
+  const brief = await f.api.proofBrief(sessionId);
+  assert(brief.reviewComparison);
+  const trees = { from: brief.baseTree, to: brief.headTree };
+  const saved = await f.api.decide(sessionId, { ...trees, decision: 'approved', note: '' });
+  const late = {
+    ...trees,
+    decision: 'changes_requested',
+    note: '',
+    expectedCopyGeneration: brief.reviewComparison.copyGeneration,
+    expectedComparison: decisionComparison(brief.reviewComparison.origin),
+  };
+
+  f.git('commit', '--allow-empty', '-qm', 'base advanced without changing trees');
+  f.pr.baseRefOid = f.git('rev-parse', 'HEAD');
+  expect(
+    await f.request(`${path}/pr-review/refresh`, { operationId: 'refresh_decision' }),
+  ).toMatchObject({
+    status: 200,
+    body: { copyGeneration: 2 },
+  });
+  const refreshed = await f.api.proofBrief(sessionId);
+  assert(refreshed.reviewComparison);
+  expect(refreshed).toMatchObject({ baseTree: trees.from, headTree: trees.to });
+  expect(refreshed.reviewComparison.copyGeneration).toBe(2);
+  expect(refreshed.reviewComparison.origin.baseSha).not.toBe(late.expectedComparison.baseSha);
+
+  const conflict = { status: 409, body: { error: { code: 'REVISION_CONFLICT' } } };
+  expect(await f.request(`${path}/decisions`, late)).toMatchObject(conflict);
+  expect(
+    await f.request(`${path}/decisions`, {
+      ...late,
+      expectedCopyGeneration: refreshed.reviewComparison.copyGeneration,
+    }),
+  ).toMatchObject(conflict);
+  expect(
+    await f.request(`${path}/decisions`, {
+      ...late,
+      expectedComparison: decisionComparison(refreshed.reviewComparison.origin),
+    }),
+  ).toMatchObject(conflict);
+  expect(await f.api.decisions(sessionId)).toMatchObject([
+    { ...saved, decision: 'approved', stale: true },
+  ]);
 });
 
 it('observes by number, marks remote or local drift, guards writes and refreshes once', async () => {
