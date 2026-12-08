@@ -335,7 +335,7 @@ Git 상태의 `rewrittenPush`는 바꿀 원격 커밋이 없거나 얕은 사본
 
 서버는 신뢰한 일반 사본에서만 허용한다. 검토 세션, 원격의 실제 기본 브랜치, 진행 중인 sequencer, 종료 불확실 writer는 거절한다. 기록의 세대·브랜치·목적지, 실제 HEAD와 제출 OID, 실제 origin 추적 ref와 기대 OID가 일치해야 한다. 완료 HEAD는 제출 HEAD의 조상이고 시작 HEAD는 조상이 아니어야 한다. 기대 원격 OID가 시작 HEAD에 포함되지 않으면 `CAPABILITY_DENIED`와 `remote_ahead_unincorporated`로 거절하고 “원격에 이 워크트리에 없는 커밋이 있습니다. 먼저 가져오세요.”를 보인다.
 
-지원하는 단일 origin push URL에서만 기존 hook 동의를 적용해 `--force-with-lease=refs/heads/<branch>:<expectedRemoteOid>`와 명시적 refspec `<submittedHead>:refs/heads/<branch>`로 해당 브랜치를 갱신한다. 기본 브랜치 확인, push 실행, 응답 유실 후 조회는 모두 검증한 전송 URL에 고정한다. 그 사이 origin이나 URL 치환 설정이 바뀌어도 대상은 같다. Git이 작업 단위 설정으로 기존 push URL 목록을 비울 수 있어야 이력 바꿔 올리기를 허용한다. 허용된 `pre-push` 훅은 첫 인자로 `origin`, 둘째 인자로 검증한 전송 URL을 받는다. 태그, mirror, 다중 목적지와 암묵적 태그 푸시는 거절한다. 확인 뒤 원격 브랜치의 OID가 바뀌면 Git의 lease가 쓰기를 거절한다. 응답을 잃은 push를 복구할 때는 프로세스 그룹의 종료를 확인할 때까지 영수증과 writer 소유권을 불확실 상태로 유지한다. 종료가 확인되면 원래 목적지의 브랜치를 읽는다. 원격이 제출 OID면 성공, 기대 OID면 미적용, 그 밖의 값이거나 귀속을 확인할 수 없으면 불확실로 기록한다. 자동 재전송하지 않는다.
+지원하는 단일 origin push URL에서만 기존 hook 동의를 적용해 `--force-with-lease=refs/heads/<branch>:<expectedRemoteOid>`와 명시적 refspec `<submittedHead>:refs/heads/<branch>`로 해당 브랜치를 갱신한다. 기본 브랜치 확인, push 실행, 응답 유실 후 조회는 모두 검증한 전송 URL에 고정한다. 그 사이 origin이나 URL 치환 설정이 바뀌어도 대상은 같다. push가 성공한 뒤에도 origin이 검증한 목적지를 가리키고 로컬 추적 ref가 기대 OID를 가리킬 때만 해당 ref를 제출 OID로 갱신한다. Git이 작업 단위 설정으로 기존 push URL 목록을 비울 수 있어야 이력 바꿔 올리기를 허용한다. 허용된 `pre-push` 훅은 첫 인자로 `origin`, 둘째 인자로 검증한 전송 URL을 받는다. 태그, mirror, 다중 목적지와 암묵적 태그 푸시는 거절한다. 확인 뒤 원격 브랜치의 OID가 바뀌면 Git의 lease가 쓰기를 거절한다. 응답을 잃은 push를 복구할 때는 프로세스 그룹의 종료를 확인할 때까지 영수증과 writer 소유권을 불확실 상태로 유지한다. 종료가 확인되면 원래 목적지의 브랜치를 읽는다. 원격이 제출 OID면 성공, 기대 OID면 미적용, 그 밖의 값이거나 귀속을 확인할 수 없으면 불확실로 기록한다. 자동 재전송하지 않는다.
 
 
 ## 개발 task와 Problems

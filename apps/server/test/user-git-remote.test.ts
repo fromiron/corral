@@ -492,48 +492,67 @@ it.each(['submitted', 'expected', 'unrelated'] as const)(
   },
 );
 
-it('keeps the validated lease destination through launch and restart despite new origin and URL rewrites', async () => {
-  const s = await rebaseFixture();
-  const replacement = join(s.root, 'replacement.git');
-  s.git(s.root, 'clone', '-q', '--bare', s.remote, replacement);
-  const hook = s.git(s.copy, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push');
-  writeFileSync(hook, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\n');
-  chmodSync(hook, 0o755);
-  const command: GitWriteCommand = {
-    kind: 'push',
-    operationId: 'pinned',
-    target: s.target,
-    expect: await s.expectOf(),
-    remote: 'origin',
-    branch: 'topic',
-    runHooks: true,
-    lease: { expectedRemoteOid: s.before, submittedHead: s.head() },
-  };
-  const update = WorkbenchOperations.prototype.updateRunning;
-  vi.spyOn(WorkbenchOperations.prototype, 'updateRunning').mockImplementationOnce(function (
-    this: WorkbenchOperations,
-    id,
-    result,
-  ) {
-    s.git(s.copy, 'remote', 'set-url', 'origin', replacement);
-    s.git(s.copy, 'config', '--add', 'remote.origin.pushurl', replacement);
-    s.git(s.copy, 'config', `url.${replacement}.insteadOf`, s.remote);
-    s.git(s.copy, 'config', `url.${replacement}.pushInsteadOf`, s.remote);
-    return update.call(this, id, result);
-  });
-  vi.spyOn(WorkbenchOperations.prototype, 'finish').mockImplementation(() => {
-    throw new Error('disk full');
-  });
-  await expect(s.service.changeGit('s1', command)).rejects.toMatchObject({
-    code: 'STORAGE_UNAVAILABLE',
-  });
-  vi.restoreAllMocks();
-  expect(s.git(replacement, 'rev-parse', 'refs/heads/topic')).toBe(s.before);
-  expect(s.remoteHead()).toBe(s.head());
-  expect(readFileSync(`${hook}.args`, 'utf8').trimEnd().split('\n')).toEqual(['origin', s.remote]);
-  await s.restart();
-  expect(await s.service.resolveGitOperation('s1', 'pinned')).toMatchObject({ state: 'succeeded' });
-});
+it.each([true, false])(
+  'keeps the validated lease destination through launch and restart (repoint origin and rewrite URLs: %s)',
+  async (repoint) => {
+    const s = await rebaseFixture();
+    const tracking = () => s.git(s.copy, 'rev-parse', 'refs/remotes/origin/topic');
+    expect(tracking()).toBe(s.before);
+    const replacement = join(s.root, 'replacement.git');
+    s.git(s.root, 'clone', '-q', '--bare', s.remote, replacement);
+    const hook = s.git(
+      s.copy,
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'hooks/pre-push',
+    );
+    writeFileSync(hook, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\n');
+    chmodSync(hook, 0o755);
+    const command: GitWriteCommand = {
+      kind: 'push',
+      operationId: 'pinned',
+      target: s.target,
+      expect: await s.expectOf(),
+      remote: 'origin',
+      branch: 'topic',
+      runHooks: true,
+      lease: { expectedRemoteOid: s.before, submittedHead: s.head() },
+    };
+    if (repoint) {
+      const update = WorkbenchOperations.prototype.updateRunning;
+      vi.spyOn(WorkbenchOperations.prototype, 'updateRunning').mockImplementationOnce(function (
+        this: WorkbenchOperations,
+        id,
+        result,
+      ) {
+        s.git(s.copy, 'remote', 'set-url', 'origin', replacement);
+        s.git(s.copy, 'config', '--add', 'remote.origin.pushurl', replacement);
+        s.git(s.copy, 'config', `url.${replacement}.insteadOf`, s.remote);
+        s.git(s.copy, 'config', `url.${replacement}.pushInsteadOf`, s.remote);
+        return update.call(this, id, result);
+      });
+    }
+    vi.spyOn(WorkbenchOperations.prototype, 'finish').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    await expect(s.service.changeGit('s1', command)).rejects.toMatchObject({
+      code: 'STORAGE_UNAVAILABLE',
+    });
+    vi.restoreAllMocks();
+    expect(s.git(replacement, 'rev-parse', 'refs/heads/topic')).toBe(s.before);
+    expect(s.remoteHead()).toBe(s.head());
+    expect(tracking()).toBe(repoint ? s.before : s.head());
+    expect(readFileSync(`${hook}.args`, 'utf8').trimEnd().split('\n')).toEqual([
+      'origin',
+      s.remote,
+    ]);
+    await s.restart();
+    expect(await s.service.resolveGitOperation('s1', 'pinned')).toMatchObject({
+      state: 'succeeded',
+    });
+  },
+);
 
 it.runIf(process.platform === 'linux')(
   'retains the restarted push writer at the expected OID until process cleanup is confirmed',

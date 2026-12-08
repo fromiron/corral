@@ -140,14 +140,12 @@ export class ProjectPullRequests {
     if (verified.account !== account)
       return { kind: verified.failure ?? 'read_failed', repository, filter, lastObserved: null };
     const observation = observed ?? account.observations.get(key);
-    const linked = observation ? await this.withSessions(project, observation) : null;
-    if (!observed && linked) {
-      const rechecked = await this.viewer();
-      if (rechecked.account !== account)
-        return { kind: failure, repository, filter, lastObserved: null };
-    } else if (this.account !== account)
-      return { kind: 'read_failed', repository, filter, lastObserved: null };
-    if (observed && linked) {
+    if (!observation) return { kind: failure, repository, filter, lastObserved: null };
+    const linked = await this.withSessions(project, observation);
+    const rechecked = await this.viewer();
+    if (rechecked.account !== account)
+      return { kind: failure, repository, filter, lastObserved: null };
+    if (observed) {
       account.observations.set(key, observed);
       return linked;
     }

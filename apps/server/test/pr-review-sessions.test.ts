@@ -833,11 +833,13 @@ it('isolates pending and cached PRs across account switches and failed authentic
 });
 
 it.each([
-  { code: 0, stdout: '202' },
-  { code: 4, stdout: '' },
+  { source: 'fresh', nextViewer: { code: 0, stdout: '202' } },
+  { source: 'fresh', nextViewer: { code: 4, stdout: '' } },
+  { source: 'cached', nextViewer: { code: 0, stdout: '202' } },
+  { source: 'cached', nextViewer: { code: 4, stdout: '' } },
 ])(
-  'suppresses the previous account observation when authentication changes during session linking (%j)',
-  async (nextViewer) => {
+  'suppresses the previous account $source observation when authentication changes during session linking ($nextViewer)',
+  async ({ source, nextViewer }) => {
     const f = await fixture();
     const session = await f.sessions.createSession({ projectId: 'default', title: 'Author' });
     assert(session.ok);
@@ -864,15 +866,24 @@ it.each([
       await release.wait();
       return gitText(...args);
     });
-    listing = { code: 1, stdout: '' };
-    const fallback = service.list(project, 'mine');
+    listing =
+      source === 'fresh'
+        ? { code: 0, stdout: JSON.stringify([listRow(8)]) }
+        : { code: 1, stdout: '' };
+    const pending = service.list(project, 'mine');
     await entered.wait();
     try {
       viewer = nextViewer;
     } finally {
       release.open();
     }
-    expect(await fallback).toMatchObject({ kind: 'read_failed', lastObserved: null });
+    expect(await pending).toMatchObject({ kind: 'read_failed', lastObserved: null });
+    viewer = { code: 0, stdout: '101' };
+    listing = { code: 1, stdout: '' };
+    expect(await service.list(project, 'mine')).toMatchObject({
+      kind: 'read_failed',
+      lastObserved: null,
+    });
   },
 );
 
