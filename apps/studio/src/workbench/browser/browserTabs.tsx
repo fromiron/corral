@@ -338,7 +338,10 @@ export function useBrowserTabs(input: BrowserTabsInput): BrowserTabs | null {
         own.add(leaseId);
         started.current.set(sessionId, own);
       },
-      visiting: () => value.current === visit && !left.current.has(visit),
+      visiting: () =>
+        value.current === visit &&
+        !left.current.has(visit) &&
+        leaving.current?.sessionId !== sessionId,
     };
     value.current = visit;
   }

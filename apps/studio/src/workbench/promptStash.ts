@@ -346,6 +346,15 @@ export function createPromptStash(deps: PromptStashDeps) {
     restorable,
     remove,
     removeSession,
+    async pruneExpired(sessionId: string) {
+      const now = deps.now();
+      const current = snapshot.get(sessionId);
+      if (!current?.some((entry) => entry.images.some((img) => img.blob && !isHeld(img, now))))
+        return;
+      try {
+        await change(sessionId, () => ({ result: undefined }));
+      } catch {}
+    },
 
     async stash(sessionId: string, draft: StashDraft): Promise<StashResult> {
       if (!draft.text.trim() && !draft.textAttachments.length && !draft.images.length)

@@ -46,7 +46,13 @@ export function PromptStash({
   const today = new Date(now).toDateString();
   if (!entries.length) return null;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) void promptStash.pruneExpired(sessionId);
+      }}
+    >
       <Tooltip content={tc('stash.title')}>
         <PopoverTrigger
           render={<button type="button" />}

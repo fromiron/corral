@@ -1660,6 +1660,7 @@ function RunTab({
           if (selected) writeTab({ panel: 'run', run: runId, ...patch }, options);
         }}
         operable={operable}
+        selected={selected}
         activeTabbed={activeTabbed}
         onOpenRun={onOpenRun}
       />

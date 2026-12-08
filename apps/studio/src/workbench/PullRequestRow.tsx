@@ -200,9 +200,11 @@ const pendingRefresh = (key: string) => {
   inSessionStorage((storage) => storage.setItem(key, operation));
   return operation;
 };
-const settleRefresh = (key: string) => {
-  heldRefreshes.delete(key);
-  inSessionStorage((storage) => storage.removeItem(key));
+const settleRefresh = (key: string, operationId: string) => {
+  if (heldRefreshes.get(key) === operationId) heldRefreshes.delete(key);
+  inSessionStorage((storage) => {
+    if (storage.getItem(key) === operationId) storage.removeItem(key);
+  });
 };
 const finallyRefused = (cause: unknown) =>
   conflictCode(cause) === 'REVISION_CONFLICT' && failureText(cause) === FINAL_REFRESH_REFUSAL;
@@ -217,13 +219,14 @@ function useFetchLatest(sessionId: string, onChanged: () => void) {
     if (!automation) return;
     setFetching(true);
     setFailure(null);
+    const operationId = pendingRefresh(key);
     try {
-      await automation.refreshPrReviewSession(sessionId, { operationId: pendingRefresh(key) });
-      settleRefresh(key);
+      await automation.refreshPrReviewSession(sessionId, { operationId });
+      settleRefresh(key, operationId);
       readWorkspaceAgain();
       onChanged();
     } catch (cause) {
-      if (finallyRefused(cause)) settleRefresh(key);
+      if (finallyRefused(cause)) settleRefresh(key, operationId);
       setFailure(
         conflictCode(cause) === 'REVISION_CONFLICT' && failureText(cause).includes('local changes')
           ? t('fetchUncommitted')
