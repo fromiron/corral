@@ -197,17 +197,43 @@ it('leads a blocked Join to the Git view first, then to continuing with the curr
   expect(view.resolveApproval).not.toHaveBeenCalled();
 });
 
-it('a Join card opened again after its branches were made keeps continuing as its primary action', async () => {
-  const { handOff } = await mountHook();
-  await handOff({ approvalId: 'approval_join', joinWorktrees: join() } as ApprovalView);
+it('a Join card opened in a fresh page continues as its primary action when its branches already exist', async () => {
+  const joinBranches = vi.fn(async () => ({
+    branches: [
+      ...made.map((item) => ({ ...item, splitActivationId: 'split_1' })),
+      { splitActivationId: 'split_2', armIndex: 0, branch: 'corral/run_1/split_2/arm-0' },
+    ],
+  }));
+  fixture.services = { workspaces: { joinBranches } };
   const view = await mountCard(
     join(),
     vi.fn<MergeInGit>(async () => made),
     false,
     'run_1',
   );
+  expect(joinBranches).toHaveBeenCalledWith('run_1');
   expect(view.primaries()).toEqual(['Continue with the current worktree']);
   expect(view.card.textContent).toContain('corral/run_1/split_1/arm-1');
+  expect(view.card.textContent).not.toContain('split_2');
+});
+
+it('leads to the Git view again when the run has no branch for this Join', async () => {
+  fixture.services = {
+    workspaces: {
+      joinBranches: async () => ({
+        branches: [
+          { splitActivationId: 'split_2', armIndex: 0, branch: 'corral/run_1/split_2/arm-0' },
+        ],
+      }),
+    },
+  };
+  const view = await mountCard(
+    join(),
+    vi.fn<MergeInGit>(async () => made),
+    false,
+    'run_1',
+  );
+  expect(view.primaries()).toEqual(['Merge in the Git view']);
 });
 
 it('keeps apply the one primary action while the Join applies cleanly', async () => {

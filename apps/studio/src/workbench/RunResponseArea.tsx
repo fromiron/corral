@@ -56,7 +56,12 @@ export function RunResponseArea({
   const run = useContext(RequestRunContext);
   const waiting = useStore(session, (s) => pendingInteractions(s.events, s.projection).length);
   const onMergeInGit = useMergeInGit(runId, sessionId);
-  const joinBranches = useJoinBranches(runId);
+  const joinWaiting = useStore(session, (s) =>
+    Object.values(s.projection?.approvals ?? {}).some(
+      (approval) => approval.status === 'pending' && approval.joinWorktrees,
+    ),
+  );
+  const joinBranches = useJoinBranches(joinWaiting ? runId : undefined);
   return (
     <section
       data-testid="run-needs-you"

@@ -2,9 +2,9 @@ import type { JoinWorktrees } from '@corral/contracts';
 import type { ApprovalView } from '@corral/core';
 import type { JoinBranch, MergeInGit } from '@corral/react/components';
 import { useNavigate } from '@tanstack/react-router';
-import { useSyncExternalStore } from 'react';
 import { useServices } from '../services.tsx';
-import { readWorkspaceAgain } from './workspaceEvents.ts';
+import { useReading } from './reading.ts';
+import { readWorkspaceAgain, useWorkspaceVersion } from './workspaceEvents.ts';
 
 export function branchToMerge(
   join: Pick<JoinWorktrees, 'arms' | 'conflictFiles'>,
@@ -21,39 +21,20 @@ export function branchToMerge(
   return arm ? branchOf(arm.armIndex) : undefined;
 }
 
-const madeBranches = new Map<string, readonly JoinBranch[]>();
-let madeVersion = 0;
-const listeners = new Set<() => void>();
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-};
-const joinKey = (runId: string, splitActivationId: string) => `${runId}/${splitActivationId}`;
-
-function rememberBranches(runId: string, splitActivationId: string, branches: JoinBranch[]) {
-  const key = joinKey(runId, splitActivationId);
-  const byArm = new Map((madeBranches.get(key) ?? []).map((item) => [item.armIndex, item]));
-  for (const item of branches) byArm.set(item.armIndex, item);
-  madeBranches.set(
-    key,
-    [...byArm.values()].sort((a, b) => a.armIndex - b.armIndex),
-  );
-  madeVersion += 1;
-  for (const listener of listeners) listener();
-}
-
 export function useJoinBranches(runId: string | undefined) {
-  useSyncExternalStore(
-    subscribe,
-    () => madeVersion,
-    () => madeVersion,
+  const { workspaces } = useServices();
+  const version = useWorkspaceVersion();
+  const read = useReading(`join-branches:${runId ?? ''}`, String(version), async () =>
+    runId && workspaces ? (await workspaces.joinBranches(runId)).branches : [],
   );
-  return (approval: ApprovalView) =>
-    runId && approval.joinWorktrees
-      ? madeBranches.get(joinKey(runId, approval.joinWorktrees.splitActivationId))
-      : undefined;
+  const made = read.value ?? [];
+  return (approval: ApprovalView): readonly JoinBranch[] | undefined => {
+    const split = approval.joinWorktrees?.splitActivationId;
+    const found = made
+      .filter((item) => item.splitActivationId === split)
+      .map(({ armIndex, branch }) => ({ armIndex, branch }));
+    return found.length ? found : undefined;
+  };
 }
 
 export function useMergeInGit(
@@ -71,7 +52,6 @@ export function useMergeInGit(
       join.splitActivationId,
       armIndex === undefined ? undefined : [armIndex],
     );
-    rememberBranches(runId, join.splitActivationId, branches);
     readWorkspaceAgain();
     const merge = branchToMerge(join, branches, armIndex);
     await navigate({

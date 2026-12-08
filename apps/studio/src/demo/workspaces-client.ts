@@ -39,6 +39,7 @@ export function createDemoWorkspaces(
     settleSession: noGit,
     sessionTriage: async () => [],
     exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
+    joinBranches: async () => ({ branches: [] }),
     materializeJoinBranches: noGit,
     registerInteractiveCanvas: noTasks,
     releaseInteractiveCanvas: async () => undefined,

@@ -237,10 +237,21 @@ it('materializes a selected branch over HTTP while the Join stays open and fence
     });
   const endpoint =
     '/join-worktrees/' + approval.joinWorktrees.splitActivationId + '/materialize-branches';
+  const made = async () => (await call(base + '/join-branches')).json();
+  expect(await made()).toEqual({ branches: [] });
   const response = await post(endpoint, { armIndices: [1] });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
     branches: [{ armIndex: 1, branch: expect.stringContaining(runId) }],
+  });
+  expect(await made()).toEqual({
+    branches: [
+      {
+        splitActivationId: approval.joinWorktrees.splitActivationId,
+        armIndex: 1,
+        branch: expect.stringContaining(runId),
+      },
+    ],
   });
   expect(coordinator.getSnapshot(runId).projection.approvals[approval.approvalId]?.status).toBe(
     'pending',

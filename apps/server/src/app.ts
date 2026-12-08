@@ -4761,6 +4761,13 @@ async function createCorralServer(
     if (!turn) return fail(reply, 'TARGET_NOT_FOUND', 'no conversation turn');
     return reply.header('Cache-Control', 'private, no-store').send(turn);
   });
+  app.get<RunParams>('/api/v1/runs/:runId/join-branches', async (request, reply) => {
+    try {
+      return await files.joinBranches(request.params.runId);
+    } catch (error) {
+      return documentFail(reply, error);
+    }
+  });
   app.post<{ Params: { runId: string; splitActivationId: string } }>(
     '/api/v1/runs/:runId/join-worktrees/:splitActivationId/materialize-branches',
     async (request, reply) => {

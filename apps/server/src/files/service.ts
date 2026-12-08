@@ -7142,6 +7142,30 @@ export class WorkspaceService implements FileTools {
     return receipt;
   }
 
+  async joinBranches(runId: string) {
+    const found = this.worktreeOfRun(runId);
+    if (!found) return { branches: [] };
+    const listed = await gitText(found.row.worktree_path, [
+      'for-each-ref',
+      '--format=%(refname)',
+      `refs/heads/corral/${runId}/`,
+    ]);
+    const present = new Set(listed.split('\n').filter(Boolean));
+    const rows = this.db
+      .prepare(
+        'SELECT split_id,arm_index FROM run_branch_worktrees WHERE run_id=? ORDER BY split_id,arm_index',
+      )
+      .all(runId) as Pick<BranchRow, 'split_id' | 'arm_index'>[];
+    return {
+      branches: rows.flatMap((arm) => {
+        const branch = `corral/${runId}/${arm.split_id}/arm-${arm.arm_index}`;
+        return present.has(`refs/heads/${branch}`)
+          ? [{ splitActivationId: arm.split_id, armIndex: arm.arm_index, branch }]
+          : [];
+      }),
+    };
+  }
+
   async materializeBranches(runId: string, splitId: string, indices?: number[]) {
     const { row } = this.branchSession(runId);
     const selected = this.branchRows(runId, splitId).filter(

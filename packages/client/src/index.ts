@@ -2660,6 +2660,11 @@ export class WorkspacesApi {
   exportRunArchive(runId: string): Promise<Extract<RunArchive, { visibility: 'public' }>> {
     return this.send(`/runs/${encodeURIComponent(runId)}/export`);
   }
+  joinBranches(
+    runId: string,
+  ): Promise<{ branches: { splitActivationId: string; armIndex: number; branch: string }[] }> {
+    return this.send(`/runs/${encodeURIComponent(runId)}/join-branches`);
+  }
   materializeJoinBranches(
     runId: string,
     splitActivationId: string,
