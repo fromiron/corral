@@ -41,7 +41,6 @@ import {
   validateRunSearch,
   validateSessionSearch,
 } from './workbench/panels/routes.ts';
-import { promptStash } from './workbench/promptStash.ts';
 import { SettingsContent } from './workbench/SettingsContent.tsx';
 
 export { type SessionSearch, validateSessionSearch } from './workbench/panels/routes.ts';
@@ -156,6 +155,8 @@ export const workspaceRoute = createRoute({
       });
   },
   loader: async ({ context, params }) => {
+    const { promptStash, repository } = context.services;
+    const inventoryStarted = promptStash.now();
     const [projects, allCorrals, allRuns, originRepository] = await Promise.all([
       context.services.repository.listProjects(),
       context.services.repository.list(),
@@ -174,7 +175,11 @@ export const workspaceRoute = createRoute({
     const sessionProjects = new Map(
       sessionLists.flat().map((x) => [x.sessionId, x.projectId] as const),
     );
-    void promptStash.sweep(new Set(sessionProjects.keys()));
+    void promptStash.sweep({
+      live: new Set(sessionProjects.keys()),
+      since: inventoryStarted,
+      gone: async (sessionId) => (await repository.getSession(sessionId)) === null,
+    });
     const project = projects.find((p) => p.projectId === params.projectId);
     if (!project) {
       // A remembered project that is gone: back to the default one.

@@ -13,7 +13,7 @@ import { createStore } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { setCommands } from '../../commandRegistry.ts';
 import { beginAttachmentCapture, COMPOSER_ATTACH } from '../context/bridge.ts';
-import { promptStash } from '../promptStash.ts';
+import { memoryPromptStash } from '../promptStash.testing.ts';
 import { Composer } from './Composer.tsx';
 
 const fixture = vi.hoisted(() => ({
@@ -27,7 +27,6 @@ const fixture = vi.hoisted(() => ({
     request: { kind: 'thread'; sessionId: string } | { kind: 'github_number'; number: number };
   }[],
 }));
-const stashFixture = vi.hoisted(() => ({ control: { refuse: false } }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../router.tsx', () => ({ sessionRoute: {}, runRoute: {} }));
 vi.mock('@tanstack/react-router', () => ({
@@ -48,20 +47,7 @@ vi.mock('../useModels.ts', () => ({
   useModelProfiles: () => null,
   useTeamRoles: () => [],
 }));
-vi.mock('../promptStash.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../promptStash.ts')>();
-  const { memoryStashStore } = await import('../promptStash.testing.ts');
-  const memory = memoryStashStore();
-  stashFixture.control = memory.control;
-  return {
-    ...actual,
-    promptStash: actual.createPromptStash({
-      open: async () => memory.store,
-      now: () => Date.now(),
-      newId: () => crypto.randomUUID(),
-    }),
-  };
-});
+const { stash: promptStash, control: stashControl } = memoryPromptStash();
 vi.mock('../useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [], pins: fixture.mentionPins }),
 }));
@@ -71,7 +57,7 @@ afterEach(async () => {
   for (const dispose of disposals.splice(0).reverse()) await dispose();
   setCommands('composer', null);
   fixture.mentionPins = [];
-  stashFixture.control.refuse = false;
+  stashControl.refuse = false;
   await promptStash.removeSession('session');
   window.localStorage.clear();
   vi.unstubAllGlobals();
@@ -156,6 +142,7 @@ async function mount(
     open: async () => {},
   }));
   fixture.services = {
+    promptStash,
     repository: {
       getSession: vi.fn(async () => session),
       get: vi.fn(async () => ({ ...team, definition: linearCorral(['writer']) })),
@@ -902,14 +889,14 @@ describe('the stash keeps whole drafts (transparent-context.md "프롬프트 보
     await seedEntry({ text: 'older' });
     const { container } = await mount(null);
     const input = container.querySelector('textarea');
-    stashFixture.control.refuse = true;
+    stashControl.refuse = true;
     await openStash(container);
     await press(messages.Composer.stash.save);
     expect(input?.value).toBe('look at @Other ');
     expect(container.textContent).toContain('Other.md');
     expect(document.body.textContent).toContain(messages.Composer.stash.unavailable);
     expect(stashed()).toHaveLength(1);
-    stashFixture.control.refuse = false;
+    stashControl.refuse = false;
     await openStash(container);
     await press(messages.Composer.stash.save);
     expect(input?.value).toBe('');

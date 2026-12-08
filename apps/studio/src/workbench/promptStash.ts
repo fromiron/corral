@@ -15,7 +15,8 @@ export const PROMPT_STASH_MAX_TEXT_BYTES = 32 * 1024;
 export const PROMPT_STASH_MAX_SESSION_BYTES = 32 * 1024 * 1024;
 const IMAGE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const LEGACY_PREFIX = 'corral:prompt-stash:v1:';
-const DATABASE = 'corral-prompt-stash-v2';
+const LEGACY_DATABASE = 'corral-prompt-stash-v2';
+const DATABASE = 'corral-prompt-stash-v3';
 const ENTRIES = 'entries';
 
 export interface StashImage {
@@ -73,6 +74,12 @@ export interface RestoreHost {
 export type RestoreResult =
   | { ok: true; expired: number }
   | { ok: false; reason: 'attachments' | 'images' | 'failed' };
+
+export interface StashInventory {
+  live: ReadonlySet<string>;
+  since: number;
+  gone(sessionId: string): Promise<boolean>;
+}
 
 export interface PromptStashDeps {
   open(): Promise<StashStore>;
@@ -387,15 +394,22 @@ export function createPromptStash(deps: PromptStashDeps) {
       }
     },
 
-    async sweep(live: ReadonlySet<string>) {
+    async sweep({ live, since, gone }: StashInventory) {
       let all: StashEntry[];
       try {
         all = await (await storeOf()).all();
       } catch {
         return;
       }
-      for (const sessionId of new Set(all.map((entry) => entry.sessionId)))
-        if (!live.has(sessionId)) await removeSession(sessionId);
+      for (const sessionId of new Set(all.map((entry) => entry.sessionId))) {
+        if (live.has(sessionId) || !(await gone(sessionId).catch(() => false))) continue;
+        await change(sessionId, (entries) => ({
+          result: undefined,
+          remove: entries
+            .filter((entry) => !(Date.parse(entry.createdAt) >= since))
+            .map((entry) => entry.id),
+        })).catch(() => undefined);
+      }
     },
   };
 }
@@ -411,11 +425,13 @@ const done = <T>(request: IDBRequest<T>) =>
 export async function openIndexedDbStash(
   factory: IDBFactory | undefined,
   keyRange: typeof IDBKeyRange | undefined,
+  namespace: string,
 ): Promise<StashStore> {
   if (!factory || !keyRange) throw new Error('IndexedDB is unavailable in this browser.');
+  factory.deleteDatabase(LEGACY_DATABASE);
   const opening = factory.open(DATABASE, 1);
   opening.onupgradeneeded = () => {
-    opening.result.createObjectStore(ENTRIES, { keyPath: ['sessionId', 'id'] });
+    opening.result.createObjectStore(ENTRIES, { keyPath: ['namespace', 'sessionId', 'id'] });
   };
   const database = await done(opening);
   const finished = (transaction: IDBTransaction) =>
@@ -428,7 +444,9 @@ export async function openIndexedDbStash(
   return {
     async all() {
       const transaction = database.transaction(ENTRIES, 'readonly');
-      const read = done(transaction.objectStore(ENTRIES).getAll());
+      const read = done(
+        transaction.objectStore(ENTRIES).getAll(keyRange.bound([namespace], [namespace, []])),
+      );
       await finished(transaction);
       return (await read) as StashEntry[];
     },
@@ -436,13 +454,13 @@ export async function openIndexedDbStash(
       const transaction = database.transaction(ENTRIES, 'readwrite');
       const store = transaction.objectStore(ENTRIES);
       const committed = finished(transaction);
-      const read = store.getAll(keyRange.bound([sessionId], [sessionId, []]));
+      const read = store.getAll(keyRange.bound([namespace, sessionId], [namespace, sessionId, []]));
       const decided = new Promise<ReturnType<typeof decide>>((resolve, reject) => {
         read.onsuccess = () => {
           try {
             const decision = decide(read.result as StashEntry[]);
-            for (const id of decision.remove ?? []) store.delete([sessionId, id]);
-            if (decision.put) store.put(decision.put);
+            for (const id of decision.remove ?? []) store.delete([namespace, sessionId, id]);
+            if (decision.put) store.put({ ...decision.put, namespace });
             resolve(decision);
           } catch (error) {
             transaction.abort();
@@ -457,12 +475,13 @@ export async function openIndexedDbStash(
   };
 }
 
-export const promptStash = createPromptStash({
-  open: () => openIndexedDbStash(globalThis.indexedDB, globalThis.IDBKeyRange),
-  now: () => Date.now(),
-  newId: () => crypto.randomUUID(),
-  legacy: () => localStorage,
-});
+export const createBrowserPromptStash = (namespace: string) =>
+  createPromptStash({
+    open: () => openIndexedDbStash(globalThis.indexedDB, globalThis.IDBKeyRange, namespace),
+    now: () => Date.now(),
+    newId: () => crypto.randomUUID(),
+    legacy: () => localStorage,
+  });
 
 export function usePromptStash(stash: PromptStash, sessionId: string): StashEntry[] {
   return useSyncExternalStore(

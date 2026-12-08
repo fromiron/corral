@@ -339,8 +339,77 @@ describe('prompt stash', () => {
       'session-b',
       'session-c',
     ]);
-    await stash.sweep(new Set(['session-b']));
+    const asked: string[] = [];
+    await stash.sweep({
+      live: new Set(['session-b']),
+      since: START + 1,
+      gone: async (sessionId) => {
+        asked.push(sessionId);
+        return true;
+      },
+    });
+    expect(asked).toEqual(['session-c']);
     expect([...records.values()].map((entry) => entry.sessionId)).toEqual(['session-b']);
     expect(stash.entries('session-c')).toEqual([]);
+  });
+
+  describe('the sweep of conversations that are gone', () => {
+    const note = (text: string) => ({ text, textAttachments: [], pinTokens: {}, images: [] });
+    function owners() {
+      const memory = memoryStashStore();
+      const clock = { now: START };
+      let next = 0;
+      const of = (namespace: string) =>
+        createPromptStash({
+          open: async () => memory.scoped(namespace),
+          now: () => clock.now,
+          newId: () => `stash-${++next}`,
+        });
+      return { memory, clock, demo: of('demo'), server: of('server:workspace') };
+    }
+    const sessionsOf = (memory: ReturnType<typeof memoryStashStore>, namespace: string) =>
+      [...memory.records.values()]
+        .filter((entry) => entry.namespace === namespace)
+        .map((entry) => entry.sessionId)
+        .sort();
+
+    it('in the demo never sees or takes the server stashes, nor the reverse', async () => {
+      const { memory, demo, server } = owners();
+      await server.stash('session-real', note('real'));
+      await demo.stash('session-demo', note('demo'));
+      expect(await listed(demo, 'session-real')).toEqual([]);
+      const everything = { live: new Set<string>(), since: START + 1, gone: async () => true };
+      await demo.sweep(everything);
+      expect(sessionsOf(memory, 'server:workspace')).toEqual(['session-real']);
+      expect(sessionsOf(memory, 'demo')).toEqual([]);
+      await demo.stash('session-demo', note('demo again'));
+      await server.sweep(everything);
+      expect(sessionsOf(memory, 'demo')).toEqual(['session-demo']);
+      expect(sessionsOf(memory, 'server:workspace')).toEqual([]);
+    });
+
+    it('keeps what was stashed at or after the inventory started', async () => {
+      const { memory, clock, server } = owners();
+      await server.stash('session-old', note('old'));
+      clock.now = START + 5;
+      await server.stash('session-new', note('new'));
+      await server.sweep({ live: new Set(), since: START + 5, gone: async () => true });
+      expect(sessionsOf(memory, 'server:workspace')).toEqual(['session-new']);
+    });
+
+    it('keeps the stash when the conversation is not confirmed gone', async () => {
+      const { memory, server } = owners();
+      await server.stash('session-failed', note('failed'));
+      await server.stash('session-there', note('there'));
+      await server.sweep({
+        live: new Set(),
+        since: START + 1,
+        gone: async (sessionId) => {
+          if (sessionId === 'session-failed') throw new Error('offline');
+          return false;
+        },
+      });
+      expect(sessionsOf(memory, 'server:workspace')).toEqual(['session-failed', 'session-there']);
+    });
   });
 });

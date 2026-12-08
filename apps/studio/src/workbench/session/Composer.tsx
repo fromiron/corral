@@ -64,7 +64,6 @@ import { usePreferences } from '../preferences.ts';
 import {
   PROMPT_STASH_MAX_ENTRIES,
   PROMPT_STASH_MAX_SESSION_BYTES,
-  promptStash,
   type StashEntry,
   type StashRefusal,
 } from '../promptStash.ts';
@@ -825,7 +824,7 @@ function SessionComposer({
     const before = draftShape();
     setStashing(true);
     try {
-      const result = await promptStash.stash(sessionId, {
+      const result = await services.promptStash.stash(sessionId, {
         text: named.rest,
         textAttachments: [],
         pinTokens: {},
@@ -875,7 +874,7 @@ function SessionComposer({
         if (stillHere(sessionId)) setNotice(tc('stash.unavailable'));
         return;
       }
-      const result = await promptStash.stash(sessionId, {
+      const result = await services.promptStash.stash(sessionId, {
         text: named.rest,
         textAttachments,
         pinTokens,
@@ -898,7 +897,7 @@ function SessionComposer({
     const sessionId = session.sessionId;
     setStashing(true);
     try {
-      const result = await promptStash.restore(sessionId, entry.id, {
+      const result = await services.promptStash.restore(sessionId, entry.id, {
         current: () => {
           const current = draft.currentDraft.current.draft;
           return {
