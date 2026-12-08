@@ -5,6 +5,10 @@ import { redactCredentialsAndPaths } from '@corral/core';
 
 /** Redact complete bounded lines before retaining head/tail, including split UTF-8/tokens. */
 export class CheckOutput {
+  static forCommand(suppressed: boolean, paths: string[], secrets?: string[]) {
+    return suppressed ? null : new CheckOutput(paths, secrets);
+  }
+
   private readonly digest = createHash('sha256');
   private bytes = 0;
   private head = '';

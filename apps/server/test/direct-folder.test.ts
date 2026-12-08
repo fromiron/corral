@@ -235,8 +235,8 @@ describe('direct folder file access', () => {
         live(),
       );
       expect(report).toMatchObject({ state: 'completed', exitCode: 0 });
-      expect(report.output.text).toBe('ok');
-      expect(report.output.text).not.toContain(s.root);
+      expect(report.output?.text).toBe('ok');
+      expect(report.output?.text).not.toContain(s.root);
       await expect(
         s.service.planCommand(
           { ...input, effectId: 'effect_out', request: { command: 'printf no', cwd: 'outside' } },

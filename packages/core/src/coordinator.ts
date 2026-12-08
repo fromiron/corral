@@ -97,6 +97,10 @@ import {
   RuntimeContext,
   type RuntimeFiles,
   type Scheduler,
+  SecretCommandReport,
+  SecretRequest,
+  type SecretResponseRecord,
+  SecretResponseSubmission,
   SentAttachments,
   SessionConversation,
   type SetBreakpointsCommand,
@@ -353,6 +357,11 @@ export interface ExternalTools {
   ): Promise<Record<string, unknown>>;
 }
 
+export interface OneShotCommandEnvironment {
+  take(): Record<string, string>;
+  injected(): void;
+}
+
 /**
  * Files in a session's managed worktree. The runtime that has worktrees provides it;
  * a run may use file tools only when `available` says its session has one.
@@ -390,6 +399,7 @@ export interface FileTools {
     plan: CommandPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    secret?: OneShotCommandEnvironment,
   ): Promise<CommandReport>;
   runStartFiles?(runId: string): RuntimeFiles | null;
   /** null when the run works in a folder that file checkpoints do not cover. */
@@ -665,6 +675,7 @@ interface LiveRun {
     {
       input: AgentStartInput;
       effectId: string | null;
+      revalidateSecret?: () => Promise<boolean>;
       due: number;
       expire(reason: 'cancelled' | 'timeout' | 'execution_ended'): void;
     }
@@ -998,6 +1009,8 @@ export class Coordinator {
   private readonly previewTools: CoordinatorDeps['previewTools'];
   private readonly harnesses: HarnessResolver | undefined;
   private readonly runtimeRecovery: CoordinatorDeps['runtimeRecovery'];
+  private secretRequestsClosed = false;
+  private readonly secretValues = new Map<string, Record<string, string>>();
   private readonly live = new Map<string, LiveRun>();
   private readonly codemodeWorkers = new Map<string, { runId: string; executionId: string }>();
   private readonly subscribers = new Set<Subscriber>();
@@ -3578,7 +3591,11 @@ export class Coordinator {
     return receipt;
   }
 
-  private refuseControl(command: RunCommand, payloadHash: string, error: CommandError): Receipt {
+  private refuseControl(
+    command: Pick<RunCommand, 'commandId' | 'runId'>,
+    payloadHash: string,
+    error: CommandError,
+  ): Receipt {
     const receipt = rejected(command.commandId, command.runId, error);
     this.persist(() =>
       this.store.putCommand({
@@ -5097,6 +5114,7 @@ export class Coordinator {
 
   /** A steer receipt follows its directive: queued until a request carries it. */
   private currentReceipt(record: StoredCommand): Receipt {
+    if (record.receipt.secretResponse) return record.receipt;
     if (!record.directiveId || !record.runId) {
       if (!record.runId || record.receipt.status !== 'accepted') return record.receipt;
       const events = this.store.readEvents(record.runId, 0);
@@ -8233,12 +8251,16 @@ export class Coordinator {
     run: LiveRun,
     kind: EventPayload<'approval.requested'>['kind'],
     subjectVersionIds: string[],
-    request?: { tool: NonNullable<EventPayload<'approval.requested'>['tool']>; body: string },
+    request?: {
+      tool: NonNullable<EventPayload<'approval.requested'>['tool']>;
+      body: string;
+      secretRequest?: SecretRequest;
+    },
     routes?: EventPayload<'approval.requested'>['routes'],
     /** The step that waits on it, so stopping that step's branch can withdraw it. */
     step?: string,
   ): { approvalId: string; decision: Promise<'approve' | 'reject'> } {
-    const approvalId = this.ids.next('approval');
+    const approvalId = request?.secretRequest?.requestId ?? this.ids.next('approval');
     if (step) {
       const owned = run.stepApprovals.get(step) ?? new Set<string>();
       owned.add(approvalId);
@@ -8260,6 +8282,7 @@ export class Coordinator {
               ? null
               : (run.pendingCriteriaVersionId ?? run.criteriaVersionId),
             ...(request ? { tool: request.tool } : {}),
+            ...(request?.secretRequest ? { secretRequest: request.secretRequest } : {}),
             ...(routes ? { routes } : {}),
             ...(kind === 'breakpoint' && step ? { nodeId: step } : {}),
           },
@@ -8412,6 +8435,7 @@ export class Coordinator {
     cancellation: ToolCancellation,
     /** What an approval for the run grants, when not the call's own fingerprint (commands). */
     grantFingerprint?: string,
+    secret?: { request: SecretRequest; revalidate: () => Promise<boolean> },
   ): Promise<boolean> {
     if (cancellation.aborted || run.stop.aborted) return false;
     const execution = run.projection.executions[input.executionId];
@@ -8426,7 +8450,7 @@ export class Coordinator {
       return false;
     // "Allow for this run": a call whose key an approval for the run granted passes without
     // asking, and the record names the approval it relied on and the key that matched.
-    const key = plan.purpose === 'tool' ? (grantFingerprint ?? plan.fingerprint) : null;
+    const key = !secret && plan.purpose === 'tool' ? (grantFingerprint ?? plan.fingerprint) : null;
     const grant = key ? toolRunGrant(run.projection, key) : null;
     if (grant && key) {
       this.commit(run, [
@@ -8448,18 +8472,20 @@ export class Coordinator {
     const timeoutMs = 300000;
     const request = this.requestApproval(run, 'user_action', [bodyRef], {
       tool: {
-        purpose: plan.purpose ?? 'check',
+        purpose: secret ? 'secret' : (plan.purpose ?? 'check'),
         executionId: input.executionId,
         attemptNo: input.attemptNo,
         ...(tool.effectId ? { effectId: tool.effectId } : {}),
         toolCallId: tool.toolCallId,
         bodyRef,
-        fingerprint: plan.fingerprint,
+        fingerprint: secret?.request.planFingerprint ?? plan.fingerprint,
+        ...(secret ? { effectId: secret.request.effectId } : {}),
         ...(plan.purpose === 'tool' && grantFingerprint ? { grantFingerprint } : {}),
         ...('tree' in plan ? { targetTree: plan.tree } : {}),
         deadline: new Date(Date.parse(this.clock.nowIso()) + timeoutMs).toISOString(),
       },
-      body: canonicalJson(plan),
+      body: canonicalJson(secret?.request ?? plan),
+      ...(secret ? { secretRequest: secret.request } : {}),
     });
     run.uiRequestCount += 1;
     let cancelTimer = () => {},
@@ -8492,7 +8518,13 @@ export class Coordinator {
     };
     run.toolApprovals.set(request.approvalId, {
       input,
-      effectId: tool.effectId ?? null,
+      effectId: secret?.request.effectId ?? tool.effectId ?? null,
+      ...(secret
+        ? {
+            revalidateSecret: () =>
+              Promise.race([secret.revalidate(), request.decision.then(() => false)]),
+          }
+        : {}),
       due: this.clock.monotonicMs() + timeoutMs,
       expire,
     });
@@ -8773,8 +8805,126 @@ export class Coordinator {
     return false;
   }
 
+  closeSecretRequests() {
+    this.secretRequestsClosed = true;
+    this.secretValues.clear();
+    for (const run of this.live.values())
+      for (const pending of run.toolApprovals.values())
+        if (pending.revalidateSecret) pending.expire('cancelled');
+  }
+
+  async submitSecretResponse(runId: string, raw: SecretResponseSubmission): Promise<Receipt> {
+    const parsed = SecretResponseSubmission.safeParse(raw);
+    if (!parsed.success)
+      return rejected(raw.commandId, runId, {
+        code: 'SCHEMA_INVALID',
+        message: 'Invalid secret response',
+      });
+    const { commandId, requestId, expectedRevision, decision } = parsed.data;
+    const payloadHash = hashOf({
+      type: 'secret_response',
+      runId,
+      requestId,
+      expectedRevision,
+      decision,
+    });
+    const prior = () => {
+      const saved = this.store.getCommand(runId, commandId);
+      return !saved
+        ? null
+        : saved.payloadHash === payloadHash
+          ? saved.receipt
+          : rejected(commandId, runId, {
+              code: 'IDEMPOTENCY_CONFLICT',
+              message: 'Command identity was reused',
+            });
+    };
+    const duplicate = prior();
+    if (duplicate) return duplicate;
+    const run = this.live.get(runId);
+    const approval = run?.projection.approvals[requestId];
+    const request = approval?.secretRequest;
+    const pending = run?.toolApprovals.get(requestId);
+    const refuse = (error: CommandError) =>
+      this.store.getRun(runId)
+        ? this.refuseControl({ commandId, runId }, payloadHash, error)
+        : rejected(commandId, runId, error);
+    const stale = () =>
+      refuse({
+        code: 'REVISION_CONFLICT',
+        message: 'Secret request is no longer current',
+      });
+    if (
+      this.secretRequestsClosed ||
+      !run ||
+      !approval ||
+      approval.status !== 'pending' ||
+      !request ||
+      !pending?.revalidateSecret
+    )
+      return stale();
+    if (request.revision !== expectedRevision || !this.toolApprovalCurrent(run, approval)) {
+      pending.expire('cancelled');
+      return stale();
+    }
+    if (parsed.data.decision === 'provide') {
+      const values = parsed.data.values;
+      if (
+        Object.keys(values).length !== request.envSlots.length ||
+        !request.envSlots.every((slot) => Object.hasOwn(values, slot))
+      )
+        return refuse({
+          code: 'SCHEMA_INVALID',
+          message: 'Values must match the requested slots',
+        });
+      const current = await pending.revalidateSecret().catch(() => false);
+      const concurrent = prior();
+      if (concurrent) return concurrent;
+      if (run.projection.approvals[requestId]?.status !== 'pending') return stale();
+      if (this.secretRequestsClosed || !current || !this.toolApprovalCurrent(run, approval)) {
+        pending.expire('cancelled');
+        return stale();
+      }
+    }
+    const record: SecretResponseRecord = {
+      requestId,
+      envSlots: request.envSlots,
+      outcome: decision === 'provide' ? 'provided' : 'declined',
+      injected: false,
+    };
+    const key = secretValueKey(request);
+    if (parsed.data.decision === 'provide') this.secretValues.set(key, parsed.data.values);
+    try {
+      const receipt = this.resolveApproval(
+        {
+          schemaVersion: '0.1',
+          commandId,
+          runId,
+          type: 'resolve_approval',
+          expectedControlRevision: run.projection.controlRevision,
+          payload: {
+            approvalId: requestId,
+            decision: decision === 'provide' ? 'approve' : 'reject',
+            subjectVersionId: approval.subjectVersionIds[0]!,
+          },
+        },
+        payloadHash,
+        record,
+      );
+      if (receipt.status !== 'accepted') this.secretValues.delete(key);
+      return receipt;
+    } catch (error) {
+      this.secretValues.delete(key);
+      throw error;
+    }
+  }
+
   /** The person's answer to a pending approval: once, for the exact subject. */
-  private resolveApproval(command: ResolveApprovalCommand, payloadHash: string): Receipt {
+  private resolveApproval(
+    command: ResolveApprovalCommand,
+    payloadHash: string,
+    secretResponse?: SecretResponseRecord,
+  ): Receipt {
     const { runId } = command;
     const { approvalId, decision, subjectVersionId, routeId } = command.payload;
     const run = this.live.get(runId);
@@ -8795,10 +8945,12 @@ export class Coordinator {
     };
     if (!approval)
       return refuse({ code: 'TARGET_NOT_FOUND', message: `no approval ${approvalId}` });
+    if (approval.secretRequest && !secretResponse)
+      return refuse({ code: 'CAPABILITY_DENIED', message: 'Respond using the secret request' });
     const resume = run?.approvals.get(approvalId);
     if (approval.status !== 'pending' || !run || !resume) {
       return refuse({
-        code: 'APPROVAL_STALE',
+        code: secretResponse ? 'REVISION_CONFLICT' : 'APPROVAL_STALE',
         message: `approval ${approvalId} is already ${approval.status}`,
       });
     }
@@ -8807,7 +8959,7 @@ export class Coordinator {
       if (pending && this.clock.monotonicMs() >= pending.due) pending.expire('timeout');
       if (!this.toolApprovalCurrent(run, approval))
         return refuse({
-          code: 'APPROVAL_STALE',
+          code: secretResponse ? 'REVISION_CONFLICT' : 'APPROVAL_STALE',
           message: 'the check approval owner is no longer current',
         });
     }
@@ -8840,7 +8992,8 @@ export class Coordinator {
           : `approval ${approvalId} takes no route`,
       });
     // Only approving a tool call reaches past it: for the rest of the Run, the same fingerprint.
-    const toolCall = approval.tool?.purpose === 'tool' && decision === 'approve';
+    const toolCall =
+      !approval.secretRequest && approval.tool?.purpose === 'tool' && decision === 'approve';
     if (command.payload.scope === 'run' && !toolCall)
       return refuse({
         code: 'SCHEMA_INVALID',
@@ -8858,6 +9011,7 @@ export class Coordinator {
             (other) =>
               other.approvalId !== approvalId &&
               other.status === 'pending' &&
+              !other.secretRequest &&
               other.tool?.purpose === 'tool' &&
               toolGrantKey(other.tool) === key &&
               run.approvals.has(other.approvalId) &&
@@ -8876,6 +9030,7 @@ export class Coordinator {
             decision,
             actor: USER.id,
             subjectVersionIds: approval.subjectVersionIds,
+            ...(secretResponse ? { secretResponse } : {}),
             ...(picksRoute && routeId ? { routeId } : {}),
             ...(toolCall ? { scope: command.payload.scope ?? 'once' } : {}),
           },
@@ -8927,7 +9082,8 @@ export class Coordinator {
           record({
             commandId: command.commandId,
             runId,
-            status: 'applied',
+            status: secretResponse ? 'accepted' : 'applied',
+            ...(secretResponse ? { secretResponse } : {}),
             acceptedSeq: first?.runSeq ?? null,
             target: `approval:${approvalId}`,
             requestedBoundary: 'immediate',
@@ -12485,6 +12641,7 @@ export class Coordinator {
     const scopeListeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
     run.cancelListeners.set(executionId, scopeListeners);
     const listeners = new Set<() => void>();
+    let discardSecret = () => {};
     let timedOut = false;
     let launchDispatched = false;
     const abort = () => {
@@ -12631,7 +12788,96 @@ export class Coordinator {
         if (decision === 'deny')
           throw new ToolRefusal('CAPABILITY_DENIED', 'command permission denied');
         let approved: string | null = null;
-        if (decision === 'ask') {
+        let secretEnvironment: OneShotCommandEnvironment | undefined;
+        if (command.request.requiredSecretEnvVars) {
+          if (
+            this.secretRequestsClosed ||
+            !plan.command ||
+            !plan.workspaceRef ||
+            plan.copyGeneration === undefined ||
+            canonicalJson(plan.requiredSecretEnvVars ?? []) !==
+              canonicalJson(command.request.requiredSecretEnvVars)
+          )
+            throw new ToolRefusal('CAPABILITY_DENIED', 'Missing host binding for secret command');
+          const request = SecretRequest.parse({
+            requestId: this.ids.next('approval'),
+            hostId: plan.hostId,
+            runId: input.runId,
+            executionId,
+            attemptNo: input.attemptNo,
+            effectId: tool.effectId,
+            operationId: plan.operationId,
+            workspaceRef: plan.workspaceRef,
+            copyGeneration: plan.copyGeneration,
+            planFingerprint: plan.fingerprint,
+            commandPreview: plan.command,
+            shell: plan.shellId,
+            cwd: plan.cwd,
+            envSlots: plan.requiredSecretEnvVars,
+            reason: command.request.reason ?? '',
+            revision: 1,
+          });
+          const key = secretValueKey(request);
+          const drop = () => {
+            this.secretValues.delete(key);
+          };
+          const due = this.clock.monotonicMs() + 300000;
+          const disarm = this.timers.after(300000, drop);
+          const off = cancellation.onCancel(drop);
+          discardSecret = () => {
+            drop();
+            disarm();
+            off();
+          };
+          const revalidate = async () =>
+            canonicalJson(await files.planCommand!(command, cancellation)) === canonicalJson(plan);
+          const allowed = await this.requestToolApproval(
+            run,
+            input,
+            { toolCallId: tool.toolCallId },
+            toolPermissionPlan(harness, descriptor, plan),
+            cancellation,
+            undefined,
+            { request, revalidate },
+          );
+          if (!allowed)
+            throw new ToolRefusal(
+              cancellation.aborted ? 'TARGET_TERMINAL' : 'CAPABILITY_DENIED',
+              'Secret command was not approved',
+            );
+          approved = plan.fingerprint;
+          secretEnvironment = {
+            take: () => {
+              const values = this.secretValues.get(key);
+              discardSecret();
+              if (
+                !values ||
+                this.clock.monotonicMs() >= due ||
+                cancellation.aborted ||
+                run.stop.aborted ||
+                run.projection.executions[executionId]?.attemptNo !== input.attemptNo ||
+                run.projection.tasks[input.taskId]?.activeExecutionId !== executionId ||
+                run.projection.effects[tool.effectId]?.status !== 'admitted' ||
+                !tool.stillAuthorized?.()
+              )
+                throw new ToolRefusal('REVISION_CONFLICT', 'Secret request is no longer current');
+              return values;
+            },
+            injected: () =>
+              this.commit(run, [
+                {
+                  type: 'secret.injected',
+                  executionId,
+                  payload: {
+                    requestId: request.requestId,
+                    envSlots: request.envSlots,
+                    outcome: 'provided',
+                    injected: true,
+                  },
+                },
+              ]),
+          };
+        } else if (decision === 'ask') {
           const approval = toolPermissionPlan(harness, descriptor, {
             ...plan,
             request: command.request,
@@ -12670,10 +12916,10 @@ export class Coordinator {
         launchDispatched = true;
         if (registration && lease && !approved && run.snapshot.permissionMode === 'accept_checks')
           recordMode(lease, plan.fingerprint, registration.configRevision);
-        result = CommandReport.parse(
+        result = (secretEnvironment ? SecretCommandReport : CommandReport).parse(
           registration
             ? await files.runPreviewService!(command, plan, registration, approved, cancellation)
-            : await files.runCommand(command, plan, approved, cancellation),
+            : await files.runCommand(command, plan, approved, cancellation, secretEnvironment),
         );
       } else if (proposal.name === 'run_check' || proposal.name === 'lsp_query') {
         const files = this.files,
@@ -12981,6 +13227,7 @@ export class Coordinator {
       };
     } finally {
       cancelTimer();
+      discardSecret();
       scopeListeners.delete(abort);
       offParent?.();
       listeners.clear();
@@ -12998,6 +13245,10 @@ export class Coordinator {
     }
   }
 }
+function secretValueKey(request: SecretRequest) {
+  return canonicalJson([request.runId, request.executionId, request.attemptNo, request.requestId]);
+}
+
 function runState(from: RunProjection['status'], to: RunProjection['status'], reasonCode: string) {
   return { type: 'run.state_changed', payload: { from, to, reasonCode } } satisfies EventDraft;
 }

@@ -17,7 +17,14 @@ import { ReviewArtifact } from './review.ts';
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
 
+import { SecretResponseSubmission } from './secret-requests.ts';
+
 const SOURCES = {
+  'secret-response.schema.json': [
+    SecretResponseSubmission,
+    'urn:corral:secret-response:0.1',
+    'SecretResponseSubmission',
+  ],
   'interactive-canvas.schema.json': [
     InteractiveCanvas,
     'urn:corral:interactive-canvas:1',

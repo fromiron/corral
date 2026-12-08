@@ -114,6 +114,7 @@ import {
 } from '@corral/contracts';
 import {
   type FileTools,
+  type OneShotCommandEnvironment,
   rankFuzzy,
   type SessionFiles,
   type ToolCancellation,
@@ -880,6 +881,9 @@ export class WorkspaceService implements FileTools {
           lspServers: previous?.lspServers ?? [],
           ...(previous?.mcpServers ? { mcpServers: previous.mcpServers } : {}),
           ...(previous?.visualScenarios ? { visualScenarios: previous.visualScenarios } : {}),
+          ...(previous?.allowedSecretEnvVars
+            ? { allowedSecretEnvVars: previous.allowedSecretEnvVars }
+            : {}),
           ...(previous?.previewServices ? { previewServices: previous.previewServices } : {}),
           ...(previous?.deployments ? { deployments: previous.deployments } : {}),
         });
@@ -5541,6 +5545,11 @@ export class WorkspaceService implements FileTools {
   private async commandPlanAt(input: CommandExecution): Promise<CommandPlan> {
     const { row, sessionId, binding, shared } = this.commandContext(input);
     const request = RunCommandArgs.parse(input.request);
+    if (request.requiredSecretEnvVars) {
+      const allowed = this.projectTools.latest(binding.project_id)?.allowedSecretEnvVars;
+      if (allowed && request.requiredSecretEnvVars.some((slot) => !allowed.includes(slot)))
+        throw new ToolRefusal('CAPABILITY_DENIED', 'Secret slot is not allowed by this project');
+    }
     const cwd = request.cwd && request.cwd !== '.' ? safeRelative(request.cwd) : '.';
     const root = await realpath(row.worktree_path);
     if (cwd !== '.') await assertPlainPath(root, cwd);
@@ -5558,6 +5567,11 @@ export class WorkspaceService implements FileTools {
     }).slice(0, 32)}`;
     // The launch, as "allow for this run" matches it: no call of its own, no working tree.
     const launch = {
+      ...(request.requiredSecretEnvVars
+        ? {
+            requiredSecretEnvVars: request.requiredSecretEnvVars,
+          }
+        : {}),
       hostId: 'local',
       sessionId,
       workspaceBindingId: binding.id,
@@ -5576,6 +5590,8 @@ export class WorkspaceService implements FileTools {
     // the launch does not fail the command (workbench.md 공유 개발 모드).
     const plan = {
       ...launch,
+      workspaceRef: { kind: 'session_paddock' as const, sessionId },
+      copyGeneration: row.copy_generation ?? 0,
       operationId,
       ...(shared ? {} : { tree: await this.commandTree(root, this.worktree(sessionId) !== null) }),
     };
@@ -5631,8 +5647,9 @@ export class WorkspaceService implements FileTools {
     plan: CommandPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    secret?: OneShotCommandEnvironment,
   ) {
-    return this.launchCommand(input, plan, approvedFingerprint, cancellation);
+    return this.launchCommand(input, plan, approvedFingerprint, cancellation, undefined, secret);
   }
 
   private launchCommand(
@@ -5641,8 +5658,27 @@ export class WorkspaceService implements FileTools {
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
     registration?: PreviewServiceRegistration,
+    secret?: OneShotCommandEnvironment,
   ): Promise<CommandReport> {
     const plan = CommandPlan.parse(rawPlan);
+    if (
+      Boolean(input.request.requiredSecretEnvVars) !== Boolean(secret) ||
+      (secret && (approvedFingerprint !== plan.fingerprint || !plan.requiredSecretEnvVars))
+    )
+      return Promise.reject(
+        new ToolRefusal('CAPABILITY_DENIED', 'Secret command requires one-use approval'),
+      );
+    const validatePlan = async () => {
+      let current: CommandPlan;
+      try {
+        current = await this.commandPlanAt(input);
+      } catch (error) {
+        if (secret) throw new ToolRefusal('REVISION_CONFLICT', 'Secret command target changed');
+        throw error;
+      }
+      if (canonicalJson(current) !== canonicalJson(plan))
+        throw new ToolRefusal('REVISION_CONFLICT', 'command target or launch identity changed');
+    };
     const requestHash = sha256(
       Buffer.from(canonicalJson(registration ? { input, registration } : input)),
     );
@@ -5674,7 +5710,7 @@ export class WorkspaceService implements FileTools {
     const completion = this.lease(row.worktree_path, async () => {
       if (folderKey) this.assertFolderFree(folderKey);
       const beforeTree = plan.tree ?? (await this.commandTree(row.worktree_path, gitSnapshot));
-      const current = await this.commandPlanAt(input);
+      await validatePlan();
       if (
         registration &&
         (canonicalJson(registration) !==
@@ -5682,8 +5718,6 @@ export class WorkspaceService implements FileTools {
           canonicalJson(input.request) !== canonicalJson(registration.request))
       )
         throw new ToolRefusal('REVISION_CONFLICT', 'registered service launch changed');
-      if (canonicalJson(current) !== canonicalJson(plan))
-        throw new ToolRefusal('REVISION_CONFLICT', 'command target or launch identity changed');
       if (approvedFingerprint !== plan.fingerprint) {
         const run = this.db
           .prepare('SELECT snapshot_json FROM runs WHERE id=?')
@@ -5746,6 +5780,20 @@ export class WorkspaceService implements FileTools {
               timeoutMs: plan.timeoutMs,
             },
             cancellation,
+            secret
+              ? {
+                  ...secret,
+                  revalidate: async () => {
+                    await validatePlan();
+                    if (
+                      cancellation.aborted ||
+                      this.disposing ||
+                      epoch !== (this.commandEpochs.get(input.runId) ?? 0)
+                    )
+                      throw new ToolRefusal('REVISION_CONFLICT', 'Secret command cancelled');
+                  },
+                }
+              : undefined,
           );
         } catch (error) {
           if (!(error instanceof CommandCapacityError)) throw error;
@@ -5753,15 +5801,18 @@ export class WorkspaceService implements FileTools {
             operationId: plan.operationId,
             state: 'failed',
             exitCode: null,
-            signal: null,
-            timedOut: false,
+            ...(secret ? {} : { signal: null, timedOut: false }),
             cleanupConfirmed: true,
-            output: {
-              text: error.message,
-              bytes: Buffer.byteLength(error.message),
-              hash: sha256(Buffer.from(error.message)),
-              truncated: false,
-            },
+            ...(secret
+              ? {}
+              : {
+                  output: {
+                    text: error.message,
+                    bytes: Buffer.byteLength(error.message),
+                    hash: sha256(Buffer.from(error.message)),
+                    truncated: false,
+                  },
+                }),
           });
           this.db
             .prepare(
@@ -5777,8 +5828,7 @@ export class WorkspaceService implements FileTools {
           releaseFolder(true);
           return report;
         }
-        const finish = async (initial: CommandReport) => {
-          let report = initial;
+        const finish = async (report: CommandReport) => {
           let after: string | null = null;
           try {
             if (report.cleanupConfirmed) {
@@ -5799,19 +5849,33 @@ export class WorkspaceService implements FileTools {
           releaseFolder(report.cleanupConfirmed);
           return CommandReport.parse(report);
         };
+        const settled = (lock: boolean) => {
+          const save = (report: CommandReport) =>
+            lock ? this.lease(row.worktree_path, () => finish(report)) : finish(report);
+          return lease.completion.then(save, async (error) => {
+            if (secret && error instanceof ToolRefusal)
+              await save({
+                operationId: plan.operationId,
+                state: 'failed',
+                exitCode: null,
+                cleanupConfirmed: true,
+              });
+            throw error;
+          });
+        };
         if (plan.mode === 'service') {
           // Keep the durable writer reservation, but free the per-operation mutex so the same
           // run can edit and rebuild while its development server is alive. In direct mode the
           // service's own reservation keeps other commands out of the folder until it stops.
-          const completion = lease.completion.then((report) =>
-            this.lease(row.worktree_path, () => finish(report)),
-          );
+          if (secret) await lease.started;
+          const completion = settled(true);
           this.commandServices.set(plan.operationId, {
             runId: input.runId,
             started: lease.started,
             completion,
           });
-          void completion.catch(() => {
+          void completion.catch((error) => {
+            if (secret && error instanceof ToolRefusal) return;
             if (folderOwner) releaseFolder(false);
             else this.runAccess.release(input.runId, false);
           });
@@ -5819,13 +5883,17 @@ export class WorkspaceService implements FileTools {
             operationId: plan.operationId,
             state: 'running',
             exitCode: null,
-            signal: null,
-            timedOut: false,
             cleanupConfirmed: false,
-            output: { text: '', bytes: 0, hash: sha256(Buffer.alloc(0)), truncated: false },
+            ...(secret
+              ? {}
+              : {
+                  signal: null,
+                  timedOut: false,
+                  output: { text: '', bytes: 0, hash: sha256(Buffer.alloc(0)), truncated: false },
+                }),
           });
         }
-        return finish(await lease.completion);
+        return await settled(false);
       } catch (error) {
         // Whatever failed after the reservation, the command's end is not confirmed.
         releaseFolder(false);
@@ -5887,26 +5955,34 @@ export class WorkspaceService implements FileTools {
 
   commandReport(sessionId: string, operationId: string): CommandReport {
     const row = this.db
-      .prepare('SELECT state,report_json FROM command_operations WHERE id=? AND session_id=?')
-      .get(operationId, sessionId) as { state: string; report_json: string | null } | undefined;
+      .prepare(
+        "SELECT state,report_json,json_type(plan_json,'$.requiredSecretEnvVars') IS NOT NULL AS secret FROM command_operations WHERE id=? AND session_id=?",
+      )
+      .get(operationId, sessionId) as
+      | { state: string; report_json: string | null; secret: number }
+      | undefined;
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'command operation is unavailable');
     if (row.report_json) return CommandReport.parse(JSON.parse(row.report_json));
     return CommandReport.parse({
       operationId,
       state: row.state === 'running' ? 'running' : 'uncertain',
       exitCode: null,
-      signal: null,
-      timedOut: false,
       cleanupConfirmed: false,
-      output: {
-        text:
-          row.state === 'running'
-            ? ''
-            : '[The host stopped before this command was confirmed. It was not replayed.]',
-        bytes: 0,
-        hash: sha256(Buffer.alloc(0)),
-        truncated: false,
-      },
+      ...(row.secret
+        ? {}
+        : {
+            signal: null,
+            timedOut: false,
+            output: {
+              text:
+                row.state === 'running'
+                  ? ''
+                  : '[The host stopped before this command was confirmed. It was not replayed.]',
+              bytes: 0,
+              hash: sha256(Buffer.alloc(0)),
+              truncated: false,
+            },
+          }),
     });
   }
 
@@ -5920,6 +5996,7 @@ export class WorkspaceService implements FileTools {
     const report = this.commandReport(sessionId, operationId);
     if (!Number.isSafeInteger(offset) || offset < 0)
       throw new WorkspaceError('SCHEMA_INVALID', 'invalid offset');
+    if (!report.output) return { text: '', nextOffset: 0, truncated: false };
     const text = report.output.text.slice(offset, offset + 8192);
     return {
       text,

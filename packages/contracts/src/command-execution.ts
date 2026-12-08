@@ -2,9 +2,14 @@ import { z } from 'zod';
 import { ContentHash, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 
+import { SecretEnvSlots } from './secret-requests.ts';
+import { WorkspaceRef } from './workspace-ref.ts';
+
 export const ShellId = z.enum(['powershell', 'pwsh', 'cmd', 'git-bash', 'bash', 'sh']);
 export type ShellId = z.infer<typeof ShellId>;
 export const RunCommandArgs = z.strictObject({
+  requiredSecretEnvVars: SecretEnvSlots.optional(),
+  reason: z.string().max(2000).optional(),
   command: z.string().min(1).max(32000),
   shellId: ShellId.optional(),
   cwd: z.union([z.literal('.'), ResourcePath]).optional(),
@@ -16,7 +21,11 @@ export const CommandProposalArgs = z.union([
   RunCommandArgs,
   z.strictObject({ previewServiceId: Identifier }),
 ]);
-export const RegisteredPreviewService = RunCommandArgs.omit({ mode: true }).extend({
+export const RegisteredPreviewService = RunCommandArgs.omit({
+  mode: true,
+  requiredSecretEnvVars: true,
+  reason: true,
+}).extend({
   id: Identifier,
 });
 export interface PreviewServiceRegistration {
@@ -36,6 +45,9 @@ export const CommandPlan = z.strictObject({
   operationId: Identifier,
   hostId: Identifier,
   sessionId: Identifier,
+  workspaceRef: WorkspaceRef.optional(),
+  copyGeneration: z.int().nonnegative().optional(),
+  requiredSecretEnvVars: SecretEnvSlots.optional(),
   workspaceBindingId: Identifier,
   worktreeId: Identifier,
   rootIdentity: ContentHash,
@@ -66,18 +78,27 @@ export const CommandPlan = z.strictObject({
   fingerprint: ContentHash,
 });
 export type CommandPlan = z.infer<typeof CommandPlan>;
-export const CommandReport = z.strictObject({
+export const SecretCommandReport = z.strictObject({
   operationId: Identifier,
   state: z.enum(['running', 'completed', 'failed', 'cancelled', 'uncertain']),
   exitCode: z.int().nullable(),
-  signal: z.string().nullable(),
-  timedOut: z.boolean(),
   cleanupConfirmed: z.boolean(),
-  output: z.strictObject({
-    text: z.string().max(65536),
-    bytes: z.int().min(0),
-    hash: ContentHash,
-    truncated: z.boolean(),
-  }),
 });
+export const CommandReport = z.union([
+  SecretCommandReport.extend({
+    signal: z.string().nullable(),
+    timedOut: z.boolean(),
+    output: z.strictObject({
+      text: z.string().max(65536),
+      bytes: z.int().min(0),
+      hash: ContentHash,
+      truncated: z.boolean(),
+    }),
+  }),
+  SecretCommandReport.extend({
+    signal: z.never().optional(),
+    timedOut: z.never().optional(),
+    output: z.never().optional(),
+  }),
+]);
 export type CommandReport = z.infer<typeof CommandReport>;

@@ -25,6 +25,7 @@ import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './re
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
 import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-checkpoints.ts';
+import { SecretRequest, SecretResponseRecord } from './secret-requests.ts';
 import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
 import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
 
@@ -426,6 +427,7 @@ export const ApprovalRequested = event(
   'approval.requested',
   z.strictObject({
     approvalId: Identifier,
+    secretRequest: SecretRequest.optional(),
     kind: z.enum(['final_output', 'user_action', 'route', 'check', 'breakpoint']),
     /** The step a `breakpoint` approval holds before it starts. */
     nodeId: Identifier.optional(),
@@ -439,7 +441,7 @@ export const ApprovalRequested = event(
     criteriaVersionId: Identifier.nullable(),
     tool: z
       .strictObject({
-        purpose: z.enum(['check', 'lsp', 'tool']).optional(),
+        purpose: z.enum(['check', 'lsp', 'tool', 'secret']).optional(),
         executionId: Identifier,
         attemptNo: z.int().min(1),
         effectId: Identifier.optional(),
@@ -459,20 +461,27 @@ export const ApprovalRequested = event(
       })
       .refine(
         (tool) =>
-          tool.purpose === 'tool'
-            ? tool.effectId === undefined && tool.targetTree === undefined
-            : tool.effectId !== undefined &&
-              tool.targetTree !== undefined &&
-              tool.grantFingerprint === undefined,
+          tool.purpose === 'secret'
+            ? tool.effectId !== undefined && tool.grantFingerprint === undefined
+            : tool.purpose === 'tool'
+              ? tool.effectId === undefined && tool.targetTree === undefined
+              : tool.effectId !== undefined &&
+                tool.targetTree !== undefined &&
+                tool.grantFingerprint === undefined,
         'invalid approval scope',
       )
       .optional(),
   }),
 );
+export const SecretInjected = event(
+  'secret.injected',
+  SecretResponseRecord.extend({ outcome: z.literal('provided'), injected: z.literal(true) }),
+);
 export const ApprovalResolved = event(
   'approval.resolved',
   z.strictObject({
     approvalId: Identifier,
+    secretResponse: SecretResponseRecord.optional(),
     decision: z.enum(['approve', 'reject']),
     actor: Identifier,
     subjectVersionIds: Ids,
@@ -989,6 +998,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   LoopEscalated,
   ApprovalRequested,
   ApprovalResolved,
+  SecretInjected,
   BreakpointsChanged,
   DirectiveAccepted,
   DirectiveAttached,

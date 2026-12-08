@@ -65,6 +65,7 @@ import {
   SCHEMA_VERSION,
   type Scheduler,
   SchemaVersion,
+  SecretResponseSubmission,
   SessionSearchRequest,
   StartFrom,
   SubSessionRequest,
@@ -822,6 +823,7 @@ async function createCorralServer(
     policy: workspace.policy,
     sessionId: backendSessionId,
   });
+  resources.defer(() => coordinator.closeSecretRequests());
   registry?.configureRequests({
     store: modelAttempts,
     quotaRevision,
@@ -4671,6 +4673,13 @@ async function createCorralServer(
     const turn = coordinator.getConversationTurn(request.params.runId);
     if (!turn) return fail(reply, 'TARGET_NOT_FOUND', 'no conversation turn');
     return reply.header('Cache-Control', 'private, no-store').send(turn);
+  });
+  app.post<RunParams>('/api/v1/runs/:runId/secret-responses', async (request, reply) => {
+    const parsed = SecretResponseSubmission.safeParse(request.body);
+    request.body = undefined;
+    if (!parsed.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid secret response');
+    const receipt = await coordinator.submitSecretResponse(request.params.runId, parsed.data);
+    return reply.header('Cache-Control', 'no-store').code(receiptStatus(receipt)).send(receipt);
   });
   app.post<RunParams>(
     '/api/v1/runs/:runId/commands',

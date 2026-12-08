@@ -192,7 +192,9 @@ it.skipIf(process.platform !== 'win32')(
       children.push(child);
       return child;
     });
-    expect(await Promise.all(processes.map(ownedProcessStarted))).toEqual(Array(12).fill(true));
+    expect(await Promise.all(processes.map((child) => ownedProcessStarted(child)))).toEqual(
+      Array(12).fill(true),
+    );
     const crashed = processes[0] as ChildProcess;
     const closed = once(crashed, 'close');
     crashed.kill('SIGKILL');
