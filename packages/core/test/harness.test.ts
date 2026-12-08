@@ -21,6 +21,7 @@ import {
   exportRunArchive,
   type FileTools,
   InMemoryRunStore,
+  InProcessTransport,
   openRunArchive,
   ToolTerminationUnconfirmed,
 } from '../src/index.ts';
@@ -54,7 +55,7 @@ const record: ModelRequestRecord = {
   contextBytes: 250,
   sections: [],
 };
-function setup(
+function harnessFixture(
   resolve = true,
   selected = snapshot,
   options: {
@@ -133,18 +134,18 @@ function setup(
   if (options.plans) definition.roles[0]!.allowedCollaborationTools.push('update_plan');
   if (options.fileTools) definition.roles[0]!.allowedWorkTools = ['read_file', 'write_file'];
   if (options.commandTools) definition.roles[0]!.allowedWorkTools.push('run_command');
-  const result = coordinator.startRun({
-    schemaVersion: '0.1',
+  const request = {
+    schemaVersion: '0.1' as const,
     commandId: 'start',
     definition,
-    mode: 'mock',
+    mode: 'mock' as const,
     ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
-  });
+  };
   return {
     coordinator,
     clock,
     store,
-    result,
+    request,
     started,
     done,
     host: () => host,
@@ -152,6 +153,12 @@ function setup(
     events: () => store.readEvents(result.runId!, 0),
   };
 }
+
+function setup(...args: Parameters<typeof harnessFixture>) {
+  const fixture = harnessFixture(...args);
+  return { ...fixture, result: fixture.coordinator.startRun(fixture.request) };
+}
+
 async function loaded() {
   const s = setup();
   await s.started.wait();
@@ -231,7 +238,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         : {}),
       allowedTools: service ? ['run_command', 'write_artifact', 'submit_result'] : ['run_command'],
     };
-    const s = setup(true, selected, {
+    const fixture = harnessFixture(true, selected, {
       permissionMode: mode,
       commandTools: true,
       reviewOnly,
@@ -252,6 +259,8 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         ...(service ? { stopRunServices: service.stop } : {}),
       },
     });
+    const result = await new InProcessTransport(fixture.coordinator).startRun(fixture.request);
+    const s = { ...fixture, result };
     if (!s.result.runId) throw new Error(s.result.receipt.error?.message);
     await s.started.wait();
     await s.host().reportHarness!({

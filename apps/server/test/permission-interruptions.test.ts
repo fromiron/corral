@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CommandReport, type RunEvent, TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import { Coordinator, exportRunArchive, openRunArchive } from '@corral/core';
+import { Coordinator, exportRunArchive, InProcessTransport, openRunArchive } from '@corral/core';
 import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
 import {
   FakeClock,
@@ -150,7 +150,7 @@ it.each(cases)(
         harnesses,
         agents,
       });
-      const { runId, receipt } = coordinator.startRun({
+      const { runId, receipt } = await new InProcessTransport(coordinator).startRun({
         schemaVersion: '0.1',
         commandId: 'report',
         sessionId,
