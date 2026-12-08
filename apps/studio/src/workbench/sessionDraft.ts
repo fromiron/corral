@@ -168,7 +168,12 @@ function recordRevision(sessionId: string, value: string | null) {
   return revision;
 }
 
-function persistDraft(sessionId: string, value: string | null) {
+const writtenElsewhere = (sessionId: string) =>
+  !derived.has(sessionId) ||
+  window.localStorage.getItem(revisionKey(sessionId)) !== derived.get(sessionId);
+
+function persistDraft(sessionId: string, value: string | null, checkRevision: boolean) {
+  if (checkRevision && writtenElsewhere(sessionId)) return 'changed';
   const storage = window.localStorage;
   if (storage.getItem(key(sessionId)) !== value) {
     try {
@@ -180,12 +185,17 @@ function persistDraft(sessionId: string, value: string | null) {
     else storage.removeItem(key(sessionId));
   }
   derived.set(sessionId, storage.getItem(revisionKey(sessionId)));
+  return 'stored';
 }
 
-export function writeComposerDraft(sessionId: string, draft: ComposerDraft) {
+export function writeComposerDraft(
+  sessionId: string,
+  draft: ComposerDraft,
+  guard?: { onChanged: (() => void) | null },
+) {
   const value = serializeComposerDraft(draft);
   try {
-    persistDraft(sessionId, value);
+    if (persistDraft(sessionId, value, guard !== undefined) === 'changed') guard?.onChanged?.();
   } catch {
     // The draft remains usable in the current page when storage is unavailable.
   }
@@ -193,10 +203,6 @@ export function writeComposerDraft(sessionId: string, draft: ComposerDraft) {
 }
 
 export type StoredDraft = 'stored' | 'changed' | 'unavailable';
-
-const writtenElsewhere = (sessionId: string) =>
-  !derived.has(sessionId) ||
-  window.localStorage.getItem(revisionKey(sessionId)) !== derived.get(sessionId);
 
 export function isComposerDraftChangedElsewhere(sessionId: string) {
   try {
@@ -209,8 +215,7 @@ export function isComposerDraftChangedElsewhere(sessionId: string) {
 export function storeComposerDraft(sessionId: string, draft: ComposerDraft): StoredDraft {
   const value = serializeComposerDraft(draft);
   try {
-    if (writtenElsewhere(sessionId)) return 'changed';
-    persistDraft(sessionId, value);
+    if (persistDraft(sessionId, value, true) === 'changed') return 'changed';
   } catch {
     return 'unavailable';
   }

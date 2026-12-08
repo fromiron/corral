@@ -291,6 +291,7 @@ it('a server without sharing lends a Join-waiting run’s copy to the person, an
   assert(approval?.joinWorktrees);
   // The person merges by hand while the run waits: their writes are not refused by it.
   const document = await workspaces.readDocument(sessionId, 'a.txt');
+  expect(document.writable).toBe(true);
   expect(
     await workspaces.changeDocument(sessionId, {
       operationId: 'merge_by_hand',
@@ -325,6 +326,7 @@ it('a server without sharing lends a Join-waiting run’s copy to the person, an
         },
       }),
     }).then((response) => response.json());
+  expect((await workspaces.readDocument(sessionId, 'a.txt')).writable).toBe(false);
   // The run writes alone again: it continues only once the person's task has ended.
   expect(await choose('continue_held')).toMatchObject({
     status: 'rejected',
@@ -339,19 +341,7 @@ it('a server without sharing lends a Join-waiting run’s copy to the person, an
   });
 });
 
-it('lends nothing while another step of the same run is still alive on the session copy', async () => {
-  const readerMayFinish = new Gate();
-  cleanups.push(async () => readerMayFinish.open());
-  const { sessionId, coordinator, workspaces } = await setup(
-    false,
-    new ScriptedAgentAdapter({
-      turns: 1,
-      beforeReply: async (_turn, input) => {
-        if (input.nodeId === 'reader') await readerMayFinish.wait();
-      },
-    }),
-  );
-  await workspaces.stopTask(sessionId, 'dev');
+function parallelWriterCrew() {
   const graph = linearCorral(['entry', 'split', 'arm_a', 'arm_b', 'reader', 'writer', 'after']);
   for (const node of graph.nodes)
     if (node.type === 'agent' && node.invocation !== 'observer')
@@ -380,6 +370,23 @@ it('lends nothing while another step of the same run is still alive on the sessi
     sourcePort: 'out',
     targetPort: 'in',
   }));
+  return graph;
+}
+
+it('lends nothing while another step of the same run is still alive on the session copy', async () => {
+  const readerMayFinish = new Gate();
+  cleanups.push(async () => readerMayFinish.open());
+  const { sessionId, coordinator, workspaces } = await setup(
+    false,
+    new ScriptedAgentAdapter({
+      turns: 1,
+      beforeReply: async (_turn, input) => {
+        if (input.nodeId === 'reader') await readerMayFinish.wait();
+      },
+    }),
+  );
+  await workspaces.stopTask(sessionId, 'dev');
+  const graph = parallelWriterCrew();
   const transport = new InProcessTransport(coordinator);
   const { runId, receipt } = await transport.startRun({
     schemaVersion: '0.1',
@@ -422,4 +429,131 @@ it('lends nothing while another step of the same run is still alive on the sessi
       { timeout: 10_000 },
     )
     .toBe('succeeded');
+});
+
+it('keeps the copy reserved while a sibling writer can resume at a breakpoint', async () => {
+  const { sessionId, coordinator, workspaces } = await setup(false);
+  await workspaces.stopTask(sessionId, 'dev');
+  const transport = new InProcessTransport(coordinator);
+  const { runId, receipt } = await transport.startRun({
+    schemaVersion: '0.1',
+    commandId: 'sibling_breakpoint',
+    definition: parallelWriterCrew(),
+    breakpoints: ['writer'],
+    sessionId,
+    mode: 'mock',
+  });
+  assert(runId, JSON.stringify(receipt));
+  const waiting = await waitForProjection(transport, runId, (p) => {
+    const pending = Object.values(p.approvals).filter((a) => a.status === 'pending');
+    return (
+      p.status === 'failed' ||
+      (pending.some((a) => a.joinWorktrees) && pending.some((a) => a.kind === 'breakpoint'))
+    );
+  });
+  expect(waiting.status).toBe('awaiting_user');
+  const breakpoint = Object.values(waiting.approvals).find((a) => a.kind === 'breakpoint');
+  assert(breakpoint?.subjectVersionIds[0]);
+  const { target } = await workspaces.readDocument(sessionId, 'a.txt');
+  await expect(
+    workspaces.startTask(sessionId, {
+      operationId: 'beside_breakpoint',
+      target,
+      script: 'serve',
+    }),
+  ).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE', owner: { kind: 'run', id: runId } });
+  expect(
+    coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: 'continue_writer',
+      runId,
+      type: 'resolve_approval',
+      expectedControlRevision: waiting.controlRevision,
+      payload: {
+        approvalId: breakpoint.approvalId,
+        decision: 'approve',
+        subjectVersionId: breakpoint.subjectVersionIds[0],
+      },
+    }),
+  ).toMatchObject({ status: 'applied' });
+  expect(coordinator.lendsSessionCopy(runId)).toBe(false);
+  await waitForProjection(transport, runId, (p) =>
+    Object.values(p.executions).some((e) => e.nodeId === 'writer' && e.status === 'succeeded'),
+  );
+  expect(
+    await workspaces.startTask(sessionId, {
+      operationId: 'after_breakpoint',
+      target,
+      script: 'serve',
+    }),
+  ).toMatchObject({ state: 'running' });
+});
+
+it('lends while both isolated Joins wait and fences each decision until the person releases the copy', async () => {
+  const { sessionId, coordinator, workspaces } = await setup(false);
+  await workspaces.stopTask(sessionId, 'dev');
+  const graph = parallelWriterCrew();
+  const writer = graph.nodes.find((node) => node.id === 'writer');
+  assert(writer?.type === 'agent');
+  graph.nodes.push(
+    { ...writer, id: 'other_writer' },
+    { id: 'second', type: 'join', label: 'Second', policy: 'all', branchWorktrees: 'isolated' },
+  );
+  graph.controlEdges.find((edge) => edge.source === 'writer')!.target = 'second';
+  for (const [source, target] of [
+    ['reader', 'other_writer'],
+    ['other_writer', 'second'],
+    ['second', 'outer'],
+  ] as const)
+    graph.controlEdges.push({
+      id: source + target,
+      source,
+      target,
+      sourcePort: 'out',
+      targetPort: 'in',
+    });
+  const transport = new InProcessTransport(coordinator);
+  const { runId, receipt } = await transport.startRun({
+    schemaVersion: '0.1',
+    commandId: 'two_joins',
+    definition: graph,
+    sessionId,
+    mode: 'mock',
+  });
+  assert(runId, JSON.stringify(receipt));
+  const waiting = await waitForProjection(
+    transport,
+    runId,
+    (p) =>
+      p.status === 'failed' ||
+      Object.values(p.approvals).filter((a) => a.joinWorktrees && a.status === 'pending').length ===
+        2,
+  );
+  expect(waiting.status).toBe('awaiting_user');
+  const joins = Object.values(waiting.approvals).filter((a) => a.joinWorktrees);
+  const { target } = await workspaces.readDocument(sessionId, 'a.txt');
+  await workspaces.startTask(sessionId, { operationId: 'beside_both', target, script: 'serve' });
+  const choose = (join: (typeof joins)[number], commandId: string) =>
+    transport.sendCommand({
+      schemaVersion: '0.1',
+      type: 'resolve_approval',
+      commandId,
+      runId,
+      expectedControlRevision: waiting.controlRevision,
+      payload: {
+        approvalId: join.approvalId,
+        decision: 'approve',
+        routeId: 'continue_without_apply',
+        subjectVersionId: join.subjectVersionIds[0]!,
+      },
+    });
+  for (const join of joins)
+    expect(await choose(join, 'held_' + join.approvalId)).toMatchObject({
+      status: 'rejected',
+      error: { code: 'RUN_ALREADY_ACTIVE' },
+    });
+  await workspaces.stopTask(sessionId, 'beside_both');
+  for (const join of joins)
+    expect(await choose(join, 'released_' + join.approvalId)).toMatchObject({ status: 'applied' });
+  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
 });

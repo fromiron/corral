@@ -816,7 +816,7 @@ function SessionComposer({
       setNotice(tc('stash.changedWhileStashing'));
       return false;
     }
-    draft.guardNextWrite();
+    draft.guardStashWrite(() => setNotice(tc('stash.changedAfterStashing')));
     return true;
   };
   const stashText = async (source: string) => {

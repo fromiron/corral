@@ -41,6 +41,14 @@ export class WorkspaceAccessStore {
     );
   }
 
+  userWriteBlocker(key: string, sessionId: string, owners = this.ownersAt(key)) {
+    return owners.find((access) =>
+      this.shares
+        ? access.state === 'uncertain'
+        : access.writer === 1 && !this.lent(access, sessionId),
+    );
+  }
+
   recover() {
     this.db.prepare("UPDATE workspace_access SET state='uncertain' WHERE state='active'").run();
   }
@@ -148,7 +156,7 @@ export class WorkspaceAccessStore {
           !writer || !held
             ? undefined
             : owner.kind === 'user'
-              ? writers.find((access) => !this.lent(access, sessionId))
+              ? this.userWriteBlocker(key, sessionId, writers)
               : held;
         if (blocking) {
           const holder = this.holder(blocking);

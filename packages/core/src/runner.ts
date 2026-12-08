@@ -25,6 +25,7 @@ export interface BranchArm {
 }
 
 export interface RunnerCallbacks {
+  observeBranches?(waitingOnlyAt: (splitIds: ReadonlySet<string>) => boolean): void;
   split?(splitActivationId: string, targets: PlanTarget[]): Promise<void>;
   /** Runs one scheduled agent step to a settled result. */
   activate(nodeId: string, iteration: IterationRef | null, arm?: BranchArm): Promise<StepOutcome>;
@@ -262,6 +263,7 @@ interface Fork {
 }
 
 interface Token {
+  waitingAtJoin?: string;
   target: PlanTarget;
   rounds: Record<string, number>;
   /** The marker of each Loop round the token is in, as the walk gave it when the round opened. */
@@ -292,6 +294,13 @@ export async function walkPlan(
   const joins = new Map<string, { arrived: Set<number>; fired: boolean }>();
   let result: RunnerResult | null = null;
   let failure: { error: unknown } | null = null;
+  callbacks.observeBranches?.(
+    (splits) =>
+      !result &&
+      !failure &&
+      live.length > 0 &&
+      live.every((token) => token.waitingAtJoin !== undefined && splits.has(token.waitingAtJoin)),
+  );
   let settle = () => {};
   const done = new Promise<void>((resolve) => {
     settle = resolve;
@@ -429,12 +438,12 @@ export async function walkPlan(
       winningArmIndex: step.policy === 'any' ? fork.index : null,
       isolated: fork.isolated,
     };
+    if (step.policy === 'all' && entry.arrived.size < gathers.width) return false;
+    entry.fired = true;
+    if (fork.isolated) token.waitingAtJoin = activation.splitActivationId;
     if (step.policy === 'all') {
-      if (entry.arrived.size < gathers.width) return false;
-      entry.fired = true;
       await guarded(token).joined(step.nodeId, iteration, [], [], activation);
     } else {
-      entry.fired = true;
       const stopped: StepRef[] = [];
       const loops = new Map<string, number>();
       for (const other of live) {
@@ -460,6 +469,7 @@ export async function walkPlan(
         activation,
       );
     }
+    delete token.waitingAtJoin;
     token.forks = token.forks.slice(0, -1);
     return true;
   };

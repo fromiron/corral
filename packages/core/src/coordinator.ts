@@ -393,6 +393,7 @@ export interface FileTools {
   prepareRun?(runId: string): Promise<void>;
   releaseRun?(runId: string, terminationConfirmed: boolean): void;
   stopRunServices?(runId: string): Promise<void>;
+  hasUnsettledCommand?(runId: string): boolean;
   worktreeScope?(sessionId: string): string | null;
   /**
    * What makes a copy's restore wait, as a refusal names it, or nothing. With `sharedDevelopment`
@@ -670,6 +671,7 @@ interface RecipeRun {
   failureSignature?: string;
 }
 interface LiveRun {
+  branchesWaitingOnlyAt?: (splitIds: ReadonlySet<string>) => boolean;
   preparingSplits: Set<string>;
   stepWorkspaces: Map<string, WorkspaceRef>;
   recipes: Map<string, RecipeRun>;
@@ -3577,21 +3579,28 @@ export class Coordinator {
 
   lendsSessionCopy(runId: string): boolean {
     const run = this.live.get(runId);
-    if (!run || run.projection.status !== 'awaiting_user') return false;
     if (
-      Object.values(run.projection.executions).some(
-        (execution) =>
-          !execution.workspaceRef && !TERMINAL_EXECUTION_STATUSES.has(execution.status),
-      )
+      !run ||
+      run.stop.aborted ||
+      run.projection.status !== 'awaiting_user' ||
+      !run.branchesWaitingOnlyAt
     )
       return false;
     if ([...this.joinDecisions.keys()].some((key) => key.startsWith(`${runId}/`))) return false;
-    return Object.values(run.projection.approvals).some(
-      (approval) =>
-        approval.status === 'pending' &&
-        approval.joinWorktrees !== undefined &&
-        run.approvals.has(approval.approvalId),
-    );
+    if (
+      Object.values(run.projection.executions).some(
+        (e) => !TERMINAL_EXECUTION_STATUSES.has(e.status),
+      ) ||
+      Object.values(run.advisors.schedule.advisors).some((slot) => slot.phase === 'reviewing')
+    )
+      return false;
+    const splits = new Set<string>();
+    for (const id of run.approvals.keys()) {
+      const approval = run.projection.approvals[id];
+      if (approval?.status !== 'pending' || !approval.joinWorktrees) return false;
+      splits.add(approval.joinWorktrees.splitActivationId);
+    }
+    return run.branchesWaitingOnlyAt(splits) && this.files?.hasUnsettledCommand?.(runId) === false;
   }
 
   private sessionWriterActive(run: LiveRun) {
@@ -6229,6 +6238,9 @@ export class Coordinator {
       else run.stepWorkspaces.delete(nodeId);
     };
     return {
+      observeBranches: (waitingOnlyAt) => {
+        run.branchesWaitingOnlyAt = waitingOnlyAt;
+      },
       split: async (id, targets) => {
         run.preparingSplits.add(id);
         try {

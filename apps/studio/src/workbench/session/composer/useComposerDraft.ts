@@ -31,10 +31,8 @@ import {
   CARRY_ANSWER,
   COMPOSER_DRAFT_SENT,
   type ComposerDraft,
-  composerDraftRevision,
   joinCarriedAnswer,
   mergeTakenBack,
-  storeComposerDraft,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
 
@@ -164,7 +162,7 @@ export function useComposerDraft({
   };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the label is read when the lock changes
-  const composerDraft = useMemo(() => {
+  const inputDraft = useMemo(() => {
     const activeKeys = new Set(attachments.map(textAttachmentKey));
     const activePinTokens = Object.fromEntries(
       Object.entries(pinTokens).filter(([key]) => activeKeys.has(key)),
@@ -174,13 +172,20 @@ export function useComposerDraft({
       intent: lock?.intent ?? null,
       target: lock?.target ?? null,
       targetLabel: lock?.target ? targetLabel(lock.target) : null,
-      references: picked.filter((item) => pickedReferences(text, [item]).length > 0),
+      references: [],
       ...(attachments.length ? { attachments } : {}),
       ...(Object.keys(activePinTokens).length ? { pinTokens: activePinTokens } : {}),
       ...(images.length ? { images } : {}),
       ...(permissionMode ? { permissionMode } : {}),
     };
-  }, [text, lock, picked, attachments, pinTokens, images, permissionMode]);
+  }, [text, lock, attachments, pinTokens, images, permissionMode]);
+  const composerDraft = useMemo(
+    () => ({
+      ...inputDraft,
+      references: picked.filter((item) => pickedReferences(inputDraft.text, [item]).length > 0),
+    }),
+    [inputDraft, picked],
+  );
   const draftRevision = useRef(0);
   const currentDraft = useRef({ draft: composerDraft, busy: false });
   currentDraft.current = {
@@ -280,19 +285,19 @@ export function useComposerDraft({
     window.addEventListener(COMPOSER_ATTACH, attach);
     return () => window.removeEventListener(COMPOSER_ATTACH, attach);
   }, [services.workspaceId, session.projectId, session.sessionId, input]);
-  const guardedWrite = useRef(false);
+  const lastInputDraft = useRef<typeof inputDraft | null>(null);
+  const stashConflict = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (guardedWrite.current) {
-      guardedWrite.current = false;
-      const stored = storeComposerDraft(session.sessionId, composerDraft);
-      if (stored === 'changed') return;
-      if (stored === 'stored') {
-        draftRevision.current = composerDraftRevision(session.sessionId);
-        return;
-      }
-    }
-    draftRevision.current = writeComposerDraft(session.sessionId, composerDraft);
-  }, [session.sessionId, composerDraft]);
+    const onConflict = stashConflict.current;
+    stashConflict.current = null;
+    const sameInput = lastInputDraft.current === inputDraft;
+    lastInputDraft.current = inputDraft;
+    draftRevision.current = writeComposerDraft(
+      session.sessionId,
+      composerDraft,
+      onConflict || sameInput ? { onChanged: onConflict } : undefined,
+    );
+  }, [session.sessionId, composerDraft, inputDraft]);
   useEffect(() => {
     const sent = (event: Event) => {
       const detail = (
@@ -461,8 +466,8 @@ export function useComposerDraft({
     takeBack,
     restore,
     applyRestored,
-    guardNextWrite: () => {
-      guardedWrite.current = true;
+    guardStashWrite: (onConflict: () => void) => {
+      stashConflict.current = onConflict;
     },
     currentDraft,
     references,

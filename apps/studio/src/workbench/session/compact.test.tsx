@@ -4,7 +4,7 @@ import { ApiError } from '@corral/client';
 import { textAttachmentKey } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { Gate, linearCorral } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -14,6 +14,7 @@ import messages from '../../../../../packages/react/src/messages/en.json' with {
 import { setCommands } from '../../commandRegistry.ts';
 import { beginAttachmentCapture, COMPOSER_ATTACH } from '../context/bridge.ts';
 import { memoryPromptStash } from '../promptStash.testing.ts';
+import { editRequest } from '../RefusalHelp.tsx';
 import { Composer } from './Composer.tsx';
 
 Element.prototype.getAnimations ??= () => [];
@@ -117,6 +118,7 @@ async function mount(
   running: RunSummary | null,
   snapshot = projection(),
   workspaces: Record<string, unknown> | null = null,
+  readTeam = async () => ({ ...team, definition: linearCorral(['writer']) }),
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', (query: string) => ({
@@ -147,7 +149,7 @@ async function mount(
     promptStash,
     repository: {
       getSession: vi.fn(async () => session),
-      get: vi.fn(async () => ({ ...team, definition: linearCorral(['writer']) })),
+      get: vi.fn(readTeam),
       updateSession: vi.fn(async () => ({ ok: true, session })),
     },
     transport: {
@@ -1070,9 +1072,18 @@ describe('Mod+S in the composer', () => {
     expect(document.body.textContent).toContain(messages.Composer.stash.changedWhileStashing);
   });
 
-  it('keeps a draft another window writes after the check and before the box is emptied', async () => {
-    const { container } = await mount(null);
-    const input = await typeOnly(container, 'older here');
+  it('preserves a concurrent post-stash draft through a late role lookup until the person edits', async () => {
+    const roleLookup = new Gate();
+    const { container } = await mount(null, projection(), null, async () => {
+      await roleLookup.wait();
+      return { ...team, definition: linearCorral(['writer']) };
+    });
+    const input = container.querySelector('textarea') as HTMLTextAreaElement;
+    const text = '@"writer" revise this';
+    await act(async () => {
+      editRequest(text, { references: [{ kind: 'role', roleId: 'writer_role' }] });
+    });
+    expect(input.value).toBe(text);
     const focus = HTMLTextAreaElement.prototype.focus;
     let theirs: string | undefined;
     const hook = vi.spyOn(HTMLTextAreaElement.prototype, 'focus').mockImplementation(function (
@@ -1086,9 +1097,16 @@ describe('Mod+S in the composer', () => {
     } finally {
       hook.mockRestore();
     }
-    expect(stashed().map((entry) => entry.text)).toEqual(['older here']);
+    expect(stashed().map((entry) => entry.text)).toEqual([text]);
+    expect(input.value).toBe('');
     expect(theirs).toBeDefined();
-    expect(window.localStorage.getItem('corral:session-draft:session')).toBe(theirs);
+    const storedDraft = () => window.localStorage.getItem('corral:session-draft:session');
+    expect(storedDraft()).toBe(theirs);
+    await act(async () => roleLookup.open());
+    expect(storedDraft()).toBe(theirs);
+    expect(container.textContent).toContain(messages.Composer.stash.changedAfterStashing);
+    await typeOnly(container, 'my next edit');
+    expect(JSON.parse(storedDraft()!).text).toBe('my next edit');
   });
 
   it('brings the one stashed draft back into an empty box', async () => {

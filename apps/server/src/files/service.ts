@@ -1767,9 +1767,7 @@ export class WorkspaceService implements FileTools {
         Boolean(current.binding.trusted) &&
         !this.disposing &&
         !this.removingWorktrees.has(sessionId) &&
-        (this.allowSharedDevelopment
-          ? !this.unsettledOwner(sessionId)
-          : !this.hasUnsafeWorktreeOwner(sessionId));
+        !this.workspaceAccess.userWriteBlocker(accessKey(row.worktree_path), sessionId);
       const kind = await assertPlainPath(row.worktree_path, path);
       if (kind === 'missing')
         return { target, path, content: { kind: 'absent' }, version: null, writable };
@@ -6984,11 +6982,9 @@ export class WorkspaceService implements FileTools {
     });
   }
 
-  private otherBranchWriter(runId: string, row: WorktreeRow) {
+  hasUnsettledCommand(runId: string) {
     return (
-      this.workspaceAccess
-        .ownersAt(accessKey(row.worktree_path))
-        .some((a) => a.writer && !(a.owner_kind === 'run' && a.owner_id === runId)) ||
+      [...this.pendingCommandRuns.values()].includes(runId) ||
       Boolean(
         this.db
           .prepare(
@@ -6996,6 +6992,15 @@ export class WorkspaceService implements FileTools {
           )
           .get(runId),
       )
+    );
+  }
+
+  private otherBranchWriter(runId: string, row: WorktreeRow) {
+    return (
+      this.workspaceAccess
+        .ownersAt(accessKey(row.worktree_path))
+        .some((a) => a.writer && !(a.owner_kind === 'run' && a.owner_id === runId)) ||
+      this.hasUnsettledCommand(runId)
     );
   }
 

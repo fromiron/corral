@@ -30,7 +30,11 @@ const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
 type MutationIo = ConstructorParameters<typeof WorkspaceService>[0]['io'];
 
-async function setup(shares: boolean, io?: MutationIo) {
+async function setup(
+  shares: boolean,
+  io?: MutationIo,
+  lendsSessionCopy?: (runId: string) => boolean,
+) {
   const root = mkdtempSync(join(tmpdir(), 'corral-shared-copy-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', '-b', 'main', original]);
@@ -64,6 +68,7 @@ async function setup(shares: boolean, io?: MutationIo) {
       io,
       hostId: 'host',
       allowSharedDevelopment: shares,
+      lendsSessionCopy,
     });
   let service = make();
   cleanups.push(async () => {
@@ -533,6 +538,59 @@ async function crewRun(
   if (!runId) throw new Error(JSON.stringify(receipt));
   return { runId, transport, coordinator: c };
 }
+
+it('keeps the copy reserved after the step that launched a service has finished', async () => {
+  let coordinator: Coordinator;
+  const s = await setup(false, undefined, (id) => coordinator.lendsSessionCopy(id));
+  let serviceId: string | undefined;
+  const agents = new ScriptedAgentAdapter({
+    turns: 1,
+    script: async (input) => {
+      if (input.nodeId === 'start') {
+        const command = {
+          runId: input.runId,
+          executionId: input.executionId,
+          attemptNo: input.attemptNo,
+          effectId: 'service',
+          request: { command: 'node server.cjs', mode: 'service' as const, timeoutMs: 30000 },
+        };
+        const plan = await s.service.planCommand(command, live());
+        const report = await s.service.runCommand(command, plan, plan.fingerprint, live());
+        expect(report.state).toBe('running');
+        serviceId = report.operationId;
+      }
+      return null;
+    },
+  });
+  const run = await crewRun(s, agents);
+  coordinator = run.coordinator;
+  const waiting = await waitForProjection(
+    run.transport,
+    run.runId,
+    (p) =>
+      p.status === 'failed' ||
+      (p.status === 'awaiting_user' && Object.values(p.approvals).some((a) => a.joinWorktrees)),
+  );
+  expect(waiting.status).toBe('awaiting_user');
+  if (!serviceId) throw new Error('the step did not start its service');
+  expect(s.service.commandReport('s1', serviceId).state).toBe('running');
+  expect(coordinator.lendsSessionCopy(run.runId)).toBe(false);
+  await expect(
+    s.service.startTask('s1', {
+      operationId: 'beside_service',
+      target: s.target,
+      script: 'serve',
+    }),
+  ).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE', owner: { kind: 'run', id: run.runId } });
+  await s.service.stopCommand('s1', serviceId);
+  expect(
+    await s.service.startTask('s1', {
+      operationId: 'after_service',
+      target: s.target,
+      script: 'serve',
+    }),
+  ).toMatchObject({ state: 'running' });
+});
 
 it.each(['continue_without_apply', 'apply_and_continue'] as const)(
   'resumes the Join after %s on the brokered execution path',
