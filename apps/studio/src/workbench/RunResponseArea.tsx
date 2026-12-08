@@ -35,6 +35,7 @@ export function RunResponseArea({
   policySettingsAction,
   onRespond,
   sessionId,
+  secretsShown = true,
 }: {
   session: RunSessionStore;
   onOpenArtifact: (artifactVersionId: string) => void;
@@ -46,6 +47,7 @@ export function RunResponseArea({
   policySettingsAction?: ReactNode;
   onRespond?: () => void;
   sessionId?: string | null;
+  secretsShown?: boolean;
 }) {
   const tp = useTranslations('Presence');
   const m = useTranslations('RunMonitor');
@@ -72,7 +74,9 @@ export function RunResponseArea({
             {...(policySettingsAction && !onRespond ? { policySettingsAction } : {})}
             {...(onMergeInGit ? { onMergeInGit } : {})}
           />
-          <SecretRequestCard session={session} readOnly={Boolean(onRespond)} />
+          {secretsShown ? (
+            <SecretRequestCard session={session} readOnly={Boolean(onRespond)} />
+          ) : null}
           {onRespond ? (
             waiting > 0 ? (
               <div className="mt-2 flex justify-end">
