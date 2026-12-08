@@ -34,14 +34,14 @@
 
 | Wave | 슬라이스 | 핵심 산출물 | 개정/신규 명세 | 의존성 | 상태 | 다음 단계 |
 |---|---|---|---|---|---|---|
-| **W4A** | 포트 후보 자동 감지 | 소유 명령·작업(1단계) 및 Linux PTY(2단계) 출력에서 루프백 HTTP 포트 후보 추출 + 소켓 소유권 검증 | `workbench.md`, `session-panel.md`, `browser-tab.md` | 없음 | 계획 확정 | 명세 개정 및 반례 테스트 작성 |
-| **W4B** | GitHub `#N` 통합 고정 (이슈+PR) | `#N` 단일 행에서 선택 시 이슈/PR 자동 판별(`gh api`), 가리기·잘림·실림 증명 | `transparent-context.md` | 없음 | 계획 확정 | 명세 개정 및 반례 테스트 작성 |
-| **W4C** | 외부 PR 검토 세션 (Proof Brief) | 같은 저장소 PR을 detached 워크트리(merge-base 고정)로 열어 수동 준비·무감시·Brief 검토 | `pull-requests.md`, `proof-brief.md`, `paddock-setup.md`, `workbench.md` | 없음 | 계획 확정 | 명세 개정 및 반례 테스트 작성 |
-| **W4D** | 비공개 시크릿 요청 카드 | `run_command` 승인 결합형 `RequestCard` + 메모리 일회성 전달 + 출력 억제 | **신규** `features/secret-requests.md`, `DESIGN.md`, `inbox.md`, `composer-flow.md` | 없음 | 계획 확정 | 명세 작성 및 반례 테스트 작성 |
-| **W5A** | 프로젝트 `풀 리퀘스트` 탭 | GitHub origin 프로젝트 5번째 탭(온디맨드 필터 조회, 1행 1행동, W4C 연결) | `pull-requests.md`, `workbench.md` | **W4C** | 계획 확정 | W4C 완료 후 명세 개정 |
-| **W5B** | Lease 가드 푸시 | `/worktree/git/operations` `push` 확장, 리베이스 전 원격 OID 고정 `--force-with-lease` | `workbench.md`, `pull-requests.md` | **W4C** | 계획 확정 | W4C 완료 후 명세 개정 |
-| **W5C** | 첨부 포함 프롬프트 보관함 | IndexedDB(`v2`), `pinTokens`·정규화 PNG `Blob`·복구 가능 꺼내기 핸드오프 | `transparent-context.md` | **W4B** | 계획 확정 | W4B 완료 후 명세 개정 |
-| **W5D** | Crew 분기별 워크트리 격리 | `Join.branchWorktrees: 'isolated'`, 분기 arm별 워크트리, `merge-tree` 사전 검사, `ApprovalPanel` 합류 승인 | `team-graph.md`, `canvas.md`, `execution-and-safety.md`, `execution-monitor.md`, `workbench.md` | 없음 (착수 전 `WorkspaceRef` 확정) | 계획 확정 | Wave 5 진입 시 명세 개정 |
+| **W4A** | 포트 후보 자동 감지 | 소유 명령·작업(1단계) 및 Linux PTY(2단계) 출력에서 루프백 HTTP 포트 후보 추출 + 소켓 소유권 검증 | `workbench.md`, `session-panel.md`, `browser-tab.md` | 없음 | 백엔드 통합 완료 · UI·리뷰 진행 | Fable→Opus UI 구현 및 Sol Max 리뷰 |
+| **W4B** | GitHub `#N` 통합 고정 (이슈+PR) | `#N` 단일 행에서 선택 시 이슈/PR 자동 판별(`gh api`), 가리기·잘림·실림 증명 | `transparent-context.md` | 없음 | 백엔드 통합 완료 · UI·리뷰 진행 | Fable→Opus UI 구현 및 Sol Max 리뷰 |
+| **W4C** | 외부 PR 검토 세션 (Proof Brief) | 같은 저장소 PR을 detached 워크트리(merge-base 고정)로 열어 수동 준비·무감시·Brief 검토 | `pull-requests.md`, `proof-brief.md`, `paddock-setup.md`, `workbench.md` | 없음 | 백엔드 통합 완료 · UI·리뷰 진행 | Fable→Opus UI 구현 및 Sol Max 리뷰 |
+| **W4D** | 비공개 시크릿 요청 카드 | `run_command` 승인 결합형 `RequestCard` + 메모리 일회성 전달 + 출력 억제 | **신규** `features/secret-requests.md`, `DESIGN.md`, `inbox.md`, `composer-flow.md` | 없음 | 백엔드 통합 완료 · UI·리뷰 진행 | Fable→Opus UI 구현 및 Sol Max 리뷰 |
+| **W5A** | 프로젝트 `풀 리퀘스트` 탭 | GitHub origin 프로젝트 5번째 탭(온디맨드 필터 조회, 1행 1행동, W4C 연결) | `pull-requests.md`, `workbench.md` | **W4C** | 백엔드 착수 | W5A 백엔드·명세·테스트 구현 |
+| **W5B** | Lease 가드 푸시 | `/worktree/git/operations` `push` 확장, 리베이스 전 원격 OID 고정 `--force-with-lease` | `workbench.md`, `pull-requests.md` | **W4C** | 백엔드 착수 | W5B 백엔드·명세·테스트 구현 |
+| **W5C** | 첨부 포함 프롬프트 보관함 | IndexedDB(`v2`), `pinTokens`·정규화 PNG `Blob`·복구 가능 꺼내기 핸드오프 | `transparent-context.md` | **W4B** | 대기 | Wave 4 UI 통합 후 착수 |
+| **W5D** | Crew 분기별 워크트리 격리 | `Join.branchWorktrees: 'isolated'`, 분기 arm별 워크트리, `merge-tree` 사전 검사, `ApprovalPanel` 합류 승인 | `team-graph.md`, `canvas.md`, `execution-and-safety.md`, `execution-monitor.md`, `workbench.md` | 없음 (착수 전 `WorkspaceRef` 확정) | 백엔드 착수 | W5D 코어·서버·명세·테스트 구현 |
 
 > **직렬 실행 순서**: `W4A → W4B → W4C → W4D` (Wave 4 검증·통합) → `W5A → W5B → W5C → W5D` (Wave 5 검증·통합).
 
