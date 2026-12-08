@@ -130,6 +130,19 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 ### 작업자가 잠근 계약
 
+#### Git 작성자 (M1-4a, 작업자 G) — 최종 보고와 병합 전까지 잠정
+
+- 훅: `useProjectGitAuthor(projectId)` (`apps/studio/src/workbench/useProjectGitAuthor.ts`). `read(): Promise<ProjectGitAuthor>`, `remember(author: GitAuthor): Promise<{ source: 'remembered', author: GitAuthor }>`.
+- 클라이언트: `WorkspacesApi.projectGitAuthor(projectId)`, `rememberProjectGitAuthor(projectId, author)`.
+- 경로: `GET`·`PUT /api/v1/projects/:projectId/git-author`. `PUT` 본문 `{ name, email }`. 읽기 결과는 `{ source: 'remembered' | 'git', author: { name, email } }` 또는 `{ source: 'none', author: null }`.
+- 기존 Git `POST` 본문의 `author`는 그대로 선택 항목이다. 사람이 직접 적었을 때만 싣는다. 화면에 보인 Git 설정의 기본값을 실어 보내지 않는다.
+- 작성자가 없을 때: HTTP 200의 받아들여진 영수증에 `GIT_AUTHOR_REQUIRED`. 커밋은 `result.code`, 합치기·리베이스는 `result.error.code`. Git에 쓰기 전에 실패한다.
+- 실제로 쓴 작성자: `result.intent.author = { name, email, source: 'provided' | 'remembered' | 'git' }`.
+- 끝난 합치기·리베이스·계속: `succeeded/applied`, `result.sequence === null`, `result.head`가 마지막 SHA. 충돌 없는 합치기는 명령 한 번에 끝난다.
+- 충돌: `succeeded/conflicted`와 살아 있는 sequence. 그때 사람이 적은 작성자는 기억된다.
+
+#### 권한 (M1-2a, 작업자 P)
+
 (작업자 보고를 받은 뒤 채운다.)
 
 ## 4. UX 재량 기록
