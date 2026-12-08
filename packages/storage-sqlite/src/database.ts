@@ -27,6 +27,16 @@ CREATE TRIGGER ${table}_no_delete BEFORE DELETE ON ${table}
 BEGIN SELECT RAISE(ABORT, '${table} rows are immutable'); END;
 `;
 
+function addColumns(db: Db, table: string, columns: Record<string, string>) {
+  const present = new Set(
+    (db.prepare(`PRAGMA table_xinfo(${table})`).all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  );
+  for (const [name, definition] of Object.entries(columns))
+    if (!present.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     name: '0001_initial',
@@ -1052,53 +1062,63 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
   },
   {
     name: '0066_pr_review_sessions',
-    sql: `ALTER TABLE work_sessions ADD COLUMN review_pr_origin_json TEXT CHECK(json_valid(review_pr_origin_json));
-    CREATE UNIQUE INDEX work_sessions_active_review_pr ON work_sessions(project_id,
-      lower(json_extract(review_pr_origin_json,'$.repository')), json_extract(review_pr_origin_json,'$.number'))
-      WHERE archived_at IS NULL AND review_pr_origin_json IS NOT NULL;
-    ALTER TABLE session_worktrees ADD COLUMN checkout_commit TEXT GENERATED ALWAYS AS (base_commit) VIRTUAL;
-    ALTER TABLE session_worktrees ADD COLUMN comparison_base_commit TEXT;
-    ALTER TABLE session_worktrees ADD COLUMN pinned_head_tree TEXT;
-    ALTER TABLE session_worktrees ADD COLUMN review_config_json TEXT;
-    CREATE TABLE pr_review_session_commands (
+    sql: `CREATE TABLE IF NOT EXISTS pr_review_session_commands (
       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, command_id TEXT NOT NULL,
       request_hash TEXT NOT NULL, session_id TEXT NOT NULL, binding_id TEXT NOT NULL,
       origin_json TEXT NOT NULL CHECK(json_valid(origin_json)), title TEXT NOT NULL, created INTEGER NOT NULL,
       published INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project_id,command_id)
     ) STRICT;
-    CREATE TABLE pr_review_refresh_receipts (
+    CREATE TABLE IF NOT EXISTS pr_review_refresh_receipts (
       operation_id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
       source_generation INTEGER NOT NULL, origin_json TEXT NOT NULL CHECK(json_valid(origin_json)), result_json TEXT
     ) STRICT;
-    CREATE UNIQUE INDEX pr_review_refresh_pending ON pr_review_refresh_receipts(session_id) WHERE result_json IS NULL;
-    CREATE TABLE pr_review_config_approvals (
+    CREATE UNIQUE INDEX IF NOT EXISTS pr_review_refresh_pending ON pr_review_refresh_receipts(session_id) WHERE result_json IS NULL;
+    CREATE TABLE IF NOT EXISTS pr_review_config_approvals (
       session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE, tree TEXT NOT NULL, digest TEXT NOT NULL
     ) STRICT;
-    CREATE TABLE pr_review_observations (
+    CREATE TABLE IF NOT EXISTS pr_review_observations (
       session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE, view_json TEXT NOT NULL CHECK(json_valid(view_json))
-    ) STRICT;
-    ALTER TABLE review_decisions ADD COLUMN review_copy_generation INTEGER;`,
+    ) STRICT;`,
+    data: (db) => {
+      addColumns(db, 'work_sessions', {
+        review_pr_origin_json: 'TEXT CHECK(json_valid(review_pr_origin_json))',
+      });
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS work_sessions_active_review_pr ON work_sessions(project_id,
+      lower(json_extract(review_pr_origin_json,'$.repository')), json_extract(review_pr_origin_json,'$.number'))
+      WHERE archived_at IS NULL AND review_pr_origin_json IS NOT NULL`);
+      addColumns(db, 'session_worktrees', {
+        checkout_commit: 'TEXT GENERATED ALWAYS AS (base_commit) VIRTUAL',
+        comparison_base_commit: 'TEXT',
+        pinned_head_tree: 'TEXT',
+        review_config_json: 'TEXT',
+      });
+      addColumns(db, 'review_decisions', { review_copy_generation: 'INTEGER' });
+    },
   },
   {
     name: '0067_worktree_rebase_lease',
-    sql: 'ALTER TABLE session_worktrees ADD COLUMN last_corral_rebase_json TEXT CHECK(json_valid(last_corral_rebase_json));',
+    sql: '',
+    data: (db) =>
+      addColumns(db, 'session_worktrees', {
+        last_corral_rebase_json: 'TEXT CHECK(json_valid(last_corral_rebase_json))',
+      }),
   },
   {
     name: '0068_run_branch_worktrees',
-    sql: `CREATE TABLE run_branch_worktrees (
+    sql: `CREATE TABLE IF NOT EXISTS run_branch_worktrees (
       run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, split_id TEXT NOT NULL, arm_index INTEGER NOT NULL,
       label TEXT NOT NULL, path TEXT NOT NULL UNIQUE, setup_id TEXT NOT NULL UNIQUE,
       split_commit TEXT NOT NULL, commit_hash TEXT,
       state TEXT NOT NULL CHECK(state IN ('creating','active','sealed','removed','uncertain')),
       PRIMARY KEY(run_id,split_id,arm_index)
     ) STRICT;
-    CREATE TABLE run_branch_joins (
+    CREATE TABLE IF NOT EXISTS run_branch_joins (
       run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, split_id TEXT NOT NULL,
       gate_json TEXT NOT NULL, target_json TEXT NOT NULL,
       outcome TEXT, operation_id TEXT,
       PRIMARY KEY(run_id,split_id)
-    ) STRICT;
-    ALTER TABLE file_operations ADD COLUMN workspace_ref_json TEXT;`,
+    ) STRICT;`,
+    data: (db) => addColumns(db, 'file_operations', { workspace_ref_json: 'TEXT' }),
   },
 ];
 

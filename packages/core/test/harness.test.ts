@@ -458,6 +458,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       plan,
       plan.fingerprint,
       { aborted: false, onCancel: expect.any(Function) },
+      undefined,
     ]);
     expect(s.coordinator.getRunSnapshot(s.input().runId)?.permissionMode).toBe('ask');
     s.done.open();

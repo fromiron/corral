@@ -21,7 +21,7 @@ const rowInline = (variant: string) => (variant === 'compact' ? 'px-1.5' : 'px-2
 const INTERACTIVE_ROW =
   'rounded-lg text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--focus-ring)] disabled:opacity-50';
 const ACTION_CHIP =
-  'inline-flex h-7 items-center rounded-md border border-border bg-background px-2 text-caption text-foreground';
+  'inline-flex h-7 items-center rounded-lg border border-border bg-background px-2 text-caption text-foreground';
 
 export function ProjectPullRequests({ projectId }: { projectId: string }) {
   const t = useTranslations('PullRequests.list');
