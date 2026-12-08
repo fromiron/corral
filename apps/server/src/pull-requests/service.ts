@@ -140,8 +140,7 @@ const failure = (result: GhResult): Failure =>
       ? { kind: 'gh_signed_out' }
       : { kind: 'read_failed' };
 
-export function summarize(raw: RawPr, branch: string): PullRequestSummary {
-  const rollup = raw.statusCheckRollup ?? [];
+export function summarizeChecks(rollup: NonNullable<RawPr['statusCheckRollup']> = []) {
   const checks = { passed: 0, failed: 0, pending: 0 };
   for (const check of rollup) {
     const outcome = (check.conclusion || check.state || '').toUpperCase();
@@ -150,18 +149,25 @@ export function summarize(raw: RawPr, branch: string): PullRequestSummary {
     else if ((status && status !== 'COMPLETED') || PENDING.has(outcome)) checks.pending += 1;
     else checks.passed += 1;
   }
-  const review = raw.reviewDecision?.toLowerCase();
+  return rollup.length ? checks : null;
+}
+
+export function summarizeReview(decision: string | undefined) {
+  const review = decision?.toLowerCase();
+  return review === 'approved' || review === 'changes_requested' || review === 'review_required'
+    ? review
+    : null;
+}
+
+export function summarize(raw: RawPr, branch: string): PullRequestSummary {
   return {
     number: raw.number,
     url: raw.url,
     title: raw.title,
     state: raw.state === 'MERGED' ? 'merged' : raw.state === 'CLOSED' ? 'closed' : 'open',
     isDraft: raw.isDraft,
-    checks: rollup.length ? checks : null,
-    review:
-      review === 'approved' || review === 'changes_requested' || review === 'review_required'
-        ? review
-        : null,
+    checks: summarizeChecks(raw.statusCheckRollup ?? []),
+    review: summarizeReview(raw.reviewDecision),
     conflicting: raw.mergeable === 'CONFLICTING',
     headSha: raw.headRefOid,
     baseRefName: raw.baseRefName,

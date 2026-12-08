@@ -51,6 +51,7 @@ import {
   type ModelProfileSnapshot,
   OpenPullRequest,
   PermissionMode,
+  ProjectPullRequestFilter,
   type PullRequestDraft,
   PullRequestDraftRequest,
   PullRequestImagesConfig,
@@ -196,6 +197,7 @@ import { ProofBriefService } from './proof-brief/service.ts';
 import { recordedRuns } from './pull-requests/evidence.ts';
 import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.ts';
 import { PrImagesError, PullRequestImages } from './pull-requests/images.ts';
+import { ProjectPullRequests } from './pull-requests/project-list.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
 import { PrReviewSessions } from './pull-requests/review-sessions.ts';
 import { type Ancestor, PullRequestService } from './pull-requests/service.ts';
@@ -1732,25 +1734,26 @@ async function createCorralServer(
     },
   );
   const gh = options.gh ?? ghRunner({ cwd: pullRequestData });
-  const prImages = new PullRequestImages({
-    db,
-    gh,
-    now,
-    project: async (projectId) => {
-      const binding = db
-        .prepare('SELECT trusted,root_path FROM workspace_bindings WHERE project_id=?')
-        .get(projectId) as { trusted: number; root_path: string } | undefined;
-      if (!binding) return null;
-      const url = await gitText(binding.root_path, ['config', '--get', 'remote.origin.url']).catch(
-        () => '',
-      );
-      const origin = parseGitHubRemote(url);
-      return {
-        trusted: binding.trusted === 1,
-        originRepository: origin ? origin.owner + '/' + origin.name : null,
-      };
-    },
-  });
+  const githubProject = async (projectId: string) => {
+    const binding = db
+      .prepare<[string], { id: string; trusted: number; root_path: string }>(
+        'SELECT id,trusted,root_path FROM workspace_bindings WHERE project_id=?',
+      )
+      .get(projectId);
+    if (!binding) return null;
+    const url = await gitText(binding.root_path, ['config', '--get', 'remote.origin.url']).catch(
+      () => '',
+    );
+    const origin = parseGitHubRemote(url);
+    return {
+      bindingId: binding.id,
+      root: binding.root_path,
+      trusted: binding.trusted === 1,
+      originRepository: origin ? origin.owner + '/' + origin.name : null,
+    };
+  };
+  const prImages = new PullRequestImages({ db, gh, now, project: githubProject });
+  const projectPullRequests = new ProjectPullRequests({ db, gh, now });
   const prReviews = new PrReviewSessions({
     db,
     sessions: corrals,
@@ -3056,6 +3059,21 @@ async function createCorralServer(
     const inspection = await prImages.inspectDestination(id);
     return { config: inspection.config, inspection };
   };
+  app.get<ProjectParams>('/api/v1/projects/:projectId/pull-requests', async (request, reply) => {
+    const { projectId } = request.params;
+    if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+    const query = z
+      .strictObject({ filter: ProjectPullRequestFilter.default('all') })
+      .safeParse(request.query);
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid pull request filter');
+    const project = await githubProject(projectId);
+    if (!project?.originRepository)
+      return fail(reply, 'CAPABILITY_DENIED', 'A GitHub origin is required');
+    return projectPullRequests.list(
+      { ...project, projectId, repository: project.originRepository },
+      query.data.filter,
+    );
+  });
   app.get<ProjectParams>(prImagesPath, async (request, reply) => {
     const { projectId } = request.params;
     if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');

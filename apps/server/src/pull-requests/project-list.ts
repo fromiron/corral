@@ -1,0 +1,176 @@
+import {
+  type ProjectPullRequestFilter,
+  ProjectPullRequestItem,
+  type ProjectPullRequestList,
+} from '@corral/contracts';
+import type { Db } from '@corral/storage-sqlite';
+import { gitText } from '../files/git.ts';
+import { type GhRunner, isGhSignedOut } from './gh.ts';
+import { type RawPr, summarizeChecks, summarizeReview } from './service.ts';
+import { headInRepository } from './stack.ts';
+
+const FIELDS =
+  'number,title,url,isDraft,author,headRefName,headRefOid,baseRefName,headRepositoryOwner,headRepository,statusCheckRollup,reviewDecision,updatedAt';
+const FILTER_ARGS: Record<ProjectPullRequestFilter, string[]> = {
+  all: [],
+  review_requested: ['--search', 'review-requested:@me'],
+  mine: ['--author', '@me'],
+};
+type Observation = Extract<ProjectPullRequestList, { kind: 'ready' }>;
+type Project = { bindingId: string; root: string; repository: string; projectId: string };
+type Candidate = {
+  sessionId: string;
+  title: string;
+  path: string;
+  generation: number;
+  reviewRepository: string | null;
+  reviewNumber: number | null;
+};
+type Link = NonNullable<ProjectPullRequestItem['linkedSession']>;
+type Dependencies = { db: Db; gh: GhRunner; now(): string };
+
+function projectItem(row: RawPr & { author?: { login: string } | null }, repository: string) {
+  return ProjectPullRequestItem.parse({
+    number: row.number,
+    title: row.title,
+    url: row.url,
+    isDraft: row.isDraft,
+    author: row.author?.login ?? null,
+    headRefName: row.headRefName,
+    headRefOid: row.headRefOid,
+    baseRefName: row.baseRefName,
+    isFork: !headInRepository(row, repository),
+    checks: summarizeChecks(row.statusCheckRollup ?? []),
+    reviewDecision: summarizeReview(row.reviewDecision),
+    updatedAt: row.updatedAt,
+    linkedSession: null,
+  });
+}
+
+export class ProjectPullRequests {
+  private readonly pending = new Map<string, Promise<ProjectPullRequestList>>();
+  private readonly observations = new Map<string, Observation>();
+
+  private readonly deps: Dependencies;
+
+  constructor(deps: Dependencies) {
+    this.deps = deps;
+  }
+
+  list(project: Project, filter: ProjectPullRequestFilter) {
+    const key = JSON.stringify([project.projectId, project.repository.toLowerCase(), filter]);
+    const pending = this.pending.get(key);
+    if (pending) return pending;
+    const request = this.read(project, filter, key).finally(() => this.pending.delete(key));
+    this.pending.set(key, request);
+    return request;
+  }
+
+  private async read(
+    project: Project,
+    filter: ProjectPullRequestFilter,
+    key: string,
+  ): Promise<ProjectPullRequestList> {
+    const { repository } = project;
+    let failure: 'read_failed' | 'gh_missing' | 'gh_signed_out' = 'read_failed';
+    let observed = this.observations.get(key);
+    try {
+      const result = await this.deps.gh([
+        'pr',
+        'list',
+        '--repo',
+        repository,
+        '--state',
+        'open',
+        ...FILTER_ARGS[filter],
+        '--limit',
+        '51',
+        '--json',
+        FIELDS,
+      ]);
+      if (result.code === 0) {
+        const rows = JSON.parse(result.stdout);
+        if (!Array.isArray(rows)) throw new Error('Expected an array of pull requests');
+        const items = rows.slice(0, 50).map((row) => projectItem(row, repository));
+        observed = {
+          kind: 'ready',
+          repository,
+          filter,
+          observedAt: this.deps.now(),
+          truncated: rows.length > 50,
+          items,
+        };
+        this.observations.set(key, observed);
+        return this.withSessions(project, observed);
+      }
+      if (result.code === 'missing') failure = 'gh_missing';
+      else if (isGhSignedOut(result)) failure = 'gh_signed_out';
+    } catch {}
+    return {
+      kind: failure,
+      repository,
+      filter,
+      lastObserved: observed ? await this.withSessions(project, observed) : null,
+    };
+  }
+
+  private candidates(project: Project) {
+    return this.deps.db
+      .prepare<[string, string], Candidate>(`
+      SELECT s.id AS sessionId, s.title, w.worktree_path AS path, w.copy_generation AS generation,
+        json_extract(s.review_pr_origin_json, '$.repository') AS reviewRepository,
+        json_extract(s.review_pr_origin_json, '$.number') AS reviewNumber
+      FROM work_sessions s JOIN session_worktrees w ON w.session_id=s.id
+      WHERE s.project_id=? AND w.binding_id=? AND s.archived_at IS NULL AND w.removed_at IS NULL
+      ORDER BY s.id`)
+      .all(project.projectId, project.bindingId);
+  }
+
+  private async withSessions(project: Project, observed: Observation): Promise<Observation> {
+    if (observed.items.every((item) => item.isFork)) return observed;
+    const generations = new Map(
+      this.candidates(project).map((row) => [row.sessionId, row.generation]),
+    );
+    if (!generations.size) return observed;
+    const registered = await gitText(project.root, ['worktree', 'list', '--porcelain', '-z']).catch(
+      () => '',
+    );
+    const branches = new Map<string, string | null>();
+    for (const record of registered.split('\0\0')) {
+      const [path, ...fields] = record.split('\0');
+      if (!path?.startsWith('worktree ') || fields.some((field) => field.startsWith('prunable')))
+        continue;
+      const branch = fields.find((field) => field.startsWith('branch refs/heads/'));
+      branches.set(
+        path.slice('worktree '.length),
+        branch?.slice('branch refs/heads/'.length) ?? null,
+      );
+    }
+    const reviews = new Map<number, Link>();
+    const authors = new Map<string, Link>();
+    for (const candidate of this.candidates(project)) {
+      const { sessionId, title, reviewRepository, reviewNumber } = candidate;
+      const branch = branches.get(candidate.path);
+      if (branch === undefined || generations.get(sessionId) !== candidate.generation) continue;
+      if (reviewRepository !== null) {
+        if (
+          reviewRepository.toLowerCase() === project.repository.toLowerCase() &&
+          reviewNumber !== null &&
+          !reviews.has(reviewNumber)
+        )
+          reviews.set(reviewNumber, { sessionId, title, kind: 'review' });
+      } else if (branch && !authors.has(branch)) {
+        authors.set(branch, { sessionId, title, kind: 'author' });
+      }
+    }
+    return {
+      ...observed,
+      items: observed.items.map((item) => ({
+        ...item,
+        linkedSession: item.isFork
+          ? null
+          : (reviews.get(item.number) ?? authors.get(item.headRefName) ?? null),
+      })),
+    };
+  }
+}

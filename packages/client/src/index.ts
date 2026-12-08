@@ -58,6 +58,8 @@ import type {
   ProfileContextOverrides,
   ProfileContextPolicy,
   ProfileContextResolution,
+  ProjectPullRequestFilter,
+  ProjectPullRequestList,
   PullRequestDraft,
   PullRequestDraftRequest,
   PullRequestImagesConfig,
@@ -2471,6 +2473,12 @@ export class ProjectAutomationApi {
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+  }
+  listProjectPullRequests(
+    projectId: string,
+    filter: ProjectPullRequestFilter,
+  ): Promise<ProjectPullRequestList> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/pull-requests?filter=${filter}`);
   }
   createPrReviewSession(
     projectId: string,
