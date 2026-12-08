@@ -674,15 +674,21 @@ async function createCorralServer(
     ...(options.desktopPreviewBrowser ? { desktopBrowser: options.desktopPreviewBrowser } : {}),
     now,
     observeControl: (runId, observation) => coordinator.observePreviewControl(runId, observation),
-    operationCompletion: (id) => files.previewProcessCompletion(id),
+    candidates: files.previewCandidates,
+    operationCompletion: (id, sessionId, kind) =>
+      files.previewProcessCompletion(id, sessionId, kind),
     readSnapshot: (_sessionId, runId, path) => files.readPreviewSnapshot(runId, path),
-    attestConnection: (sessionId, operationId, port, peerPort) =>
-      files.attestCommandConnection(sessionId, operationId, port, peerPort),
+    attestConnection: (sessionId, operationId, port, peerPort, kind) =>
+      files.attestCommandConnection(sessionId, operationId, port, peerPort, kind),
     // A Run's command, or a person's development task, which has no Run.
-    operationRun: async (sessionId, operationId) => {
+    operationRun: async (sessionId, operationId, kind) => {
+      if (kind === 'terminal') {
+        if (files.terminals.completion(sessionId, operationId)) return undefined;
+        throw new WorkspaceError('TARGET_NOT_FOUND', 'The preview terminal is not running');
+      }
       const operation = files.listCommands(sessionId).find((item) => item.id === operationId);
-      if (operation?.state === 'running') return operation.run_id;
-      if (files.userTaskRunning(sessionId, operationId)) return undefined;
+      if (kind !== 'task' && operation?.state === 'running') return operation.run_id;
+      if (kind !== 'command' && files.userTaskRunning(sessionId, operationId)) return undefined;
       throw new WorkspaceError('TARGET_NOT_FOUND', 'the preview process is not running');
     },
     resolveRoot: async (sessionId, runId) => {

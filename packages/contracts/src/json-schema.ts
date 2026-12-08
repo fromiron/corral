@@ -4,6 +4,7 @@ import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
+import { OpenPreviewCandidate, PreviewCandidateList } from './preview-candidates.ts';
 import {
   PreviewControlError,
   PreviewControlRequest,
@@ -42,6 +43,16 @@ const SOURCES = {
   'command.schema.json': [RunCommand, 'urn:corral:command:0.1', 'RunCommand'],
   'create-run.schema.json': [CreateRunRequest, 'urn:corral:create-run:0.1', 'CreateRunRequest'],
   'run-event.schema.json': [RunEvent, 'urn:corral:run-event:0.1', 'RunEvent'],
+  'preview-candidate-list.schema.json': [
+    PreviewCandidateList,
+    'urn:corral:preview-candidate-list:1',
+    'PreviewCandidateList',
+  ],
+  'open-preview-candidate.schema.json': [
+    OpenPreviewCandidate,
+    'urn:corral:open-preview-candidate:1',
+    'OpenPreviewCandidate',
+  ],
   'preview-control-request.schema.json': [
     PreviewControlRequest,
     'urn:corral:preview-control-request:0.1',

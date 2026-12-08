@@ -8,6 +8,7 @@ import {
 import { connect, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
+import { ToolRefusal } from '@corral/core';
 
 export type ConnectionAttestation = (
   operationId: string,
@@ -20,8 +21,10 @@ export async function ownedConnection(
   operationId: string,
   port: number,
   attest: ConnectionAttestation,
+  deadline?: AbortSignal,
 ): Promise<Socket> {
-  const pending = AbortSignal.timeout(5000);
+  const timeout = AbortSignal.timeout(5000);
+  const pending = deadline ? AbortSignal.any([deadline, timeout]) : timeout;
   const socket = connect({ host: '127.0.0.1', port });
   socket.setTimeout(5000, () => socket.destroy(new Error('preview connection timed out')));
   await new Promise<void>((resolve, reject) => {
@@ -40,9 +43,11 @@ export async function ownedConnection(
       }
       await delay(50, undefined, { signal: pending });
     }
-    throw new Error('service does not own this connection');
+    throw new ToolRefusal('CAPABILITY_DENIED', 'Service does not own this connection');
   } catch (error) {
     socket.destroy();
+    if (pending.aborted)
+      throw new ToolRefusal('CAPABILITY_DENIED', 'Socket ownership could not be confirmed');
     throw error;
   }
 }

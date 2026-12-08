@@ -6,11 +6,17 @@ import { extname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { StartPreviewInput, WorkspacePreview } from '@corral/client';
-import type { PreviewControlObservation } from '@corral/contracts';
+import type {
+  OpenPreviewCandidate,
+  PortCandidate,
+  PreviewControlObservation,
+} from '@corral/contracts';
+import { ToolRefusal } from '@corral/core';
 import { type DefaultTreeAdapterTypes, parse, serialize } from 'parse5';
 import { safeRelative } from '../files/service.ts';
+import type { PreviewCandidates } from './candidates.ts';
 import type { DesktopPreviewBrowser } from './desktop-channel.ts';
-import { ownedConnection, proxyHttp, proxyWebSocket } from './proxy.ts';
+import { type ConnectionAttestation, ownedConnection, proxyHttp, proxyWebSocket } from './proxy.ts';
 import { SessionControl } from './session-control.ts';
 
 type SessionConnectionAttestation = (
@@ -18,6 +24,7 @@ type SessionConnectionAttestation = (
   operationId: string,
   port: number,
   peerPort: number,
+  kind?: PortCandidate['ownerKind'],
 ) => Promise<boolean>;
 
 export interface DesktopPreviewTarget {
@@ -67,17 +74,28 @@ export class PreviewService {
       pending: boolean;
       prefix?: string;
       sockets: Set<Duplex>;
-      service?: { operationId: string; port: number };
+      service?: {
+        operationId: string;
+        port: number;
+        attest: ConnectionAttestation;
+        ownerKind?: PortCandidate['ownerKind'];
+      };
       control?: SessionControl;
     }
   >();
+  readonly candidates?: PreviewCandidates;
   private readonly resolveRoot: (sessionId: string, runId?: string) => Promise<string>;
   private readonly attest?: SessionConnectionAttestation;
   private readonly operationRun?: (
     sessionId: string,
     operationId: string,
+    kind?: PortCandidate['ownerKind'],
   ) => Promise<string | undefined>;
-  private readonly operationCompletion?: (operationId: string) => Promise<unknown> | undefined;
+  private readonly operationCompletion?: (
+    operationId: string,
+    sessionId: string,
+    kind?: PortCandidate['ownerKind'],
+  ) => Promise<unknown> | undefined;
   private readonly readSnapshot?: (
     sessionId: string,
     runId: string,
@@ -115,13 +133,23 @@ export class PreviewService {
   constructor(options: {
     resolveRoot: (sessionId: string, runId?: string) => Promise<string>;
     attestConnection?: SessionConnectionAttestation;
-    operationRun?: (sessionId: string, operationId: string) => Promise<string | undefined>;
-    operationCompletion?: (operationId: string) => Promise<unknown> | undefined;
+    candidates?: PreviewCandidates;
+    operationRun?: (
+      sessionId: string,
+      operationId: string,
+      kind?: PortCandidate['ownerKind'],
+    ) => Promise<string | undefined>;
+    operationCompletion?: (
+      operationId: string,
+      sessionId: string,
+      kind?: PortCandidate['ownerKind'],
+    ) => Promise<unknown> | undefined;
     readSnapshot?: (sessionId: string, runId: string, path: string) => Promise<Buffer | null>;
     desktopBrowser?: DesktopPreviewBrowser;
     observeControl?: (runId: string, observation: PreviewControlObservation) => void;
     now?: () => string;
   }) {
+    this.candidates = options.candidates;
     this.resolveRoot = options.resolveRoot;
     this.attest = options.attestConnection;
     this.operationRun = options.operationRun;
@@ -140,7 +168,7 @@ export class PreviewService {
 
   async start(
     sessionId: string,
-    input: StartPreviewInput,
+    input: StartPreviewInput | OpenPreviewCandidate,
     owner?: PreviewRunOwner,
   ): Promise<WorkspacePreview> {
     if (this.closed) throw new Error('preview service stopped');
@@ -157,6 +185,15 @@ export class PreviewService {
       throw new Error('preview capacity reached');
     this.pendingStarts.set(sessionId, pending + 1);
     try {
+      if ('candidateId' in input) {
+        const candidate = this.requireCandidate(sessionId, input);
+        return await this.startService(
+          sessionId,
+          { operationId: candidate.ownerId, port: candidate.port },
+          owner,
+          input,
+        );
+      }
       return 'operationId' in input
         ? await this.startService(sessionId, input, owner)
         : await this.startFile(sessionId, input, owner);
@@ -309,10 +346,17 @@ export class PreviewService {
     return { ...view };
   }
 
+  private requireCandidate(sessionId: string, input: OpenPreviewCandidate) {
+    if (!this.candidates)
+      throw new ToolRefusal('CAPABILITY_DENIED', 'Preview candidate unavailable');
+    return this.candidates.require(sessionId, input);
+  }
+
   private async startService(
     sessionId: string,
     input: Extract<StartPreviewInput, { operationId: string }>,
     owner?: PreviewRunOwner,
+    candidate?: OpenPreviewCandidate,
   ): Promise<WorkspacePreview> {
     const attestConnection = this.attest;
     const operationRun = this.operationRun;
@@ -320,21 +364,35 @@ export class PreviewService {
       throw new Error('owned service previews unavailable');
     if (!Number.isSafeInteger(input.port) || input.port < 1024 || input.port > 65535)
       throw new Error('invalid service port');
-    const runId = await operationRun(sessionId, input.operationId);
+    const runId = await operationRun(sessionId, input.operationId, candidate?.ownerKind);
     if (owner && owner.runId !== runId) throw new Error('preview target is outside this run');
     const root = await this.resolveRoot(sessionId, runId);
-    const attest = (operationId: string, port: number, peerPort: number) =>
-      attestConnection(sessionId, operationId, port, peerPort);
+    const requireCandidate = () => {
+      if (candidate) this.requireCandidate(sessionId, candidate);
+    };
+    const attest = async (operationId: string, port: number, peerPort: number) => {
+      requireCandidate();
+      const owned = await attestConnection(
+        sessionId,
+        operationId,
+        port,
+        peerPort,
+        candidate?.ownerKind,
+      );
+      requireCandidate();
+      return owned;
+    };
     // Process startup is not HTTP readiness. Use one bounded budget for bind and compilation.
     const startup = AbortSignal.timeout(15000);
     const requireLiveOwner = async () => {
       startup.throwIfAborted();
       if (
         this.closed ||
-        (await operationRun(sessionId, input.operationId)) !== runId ||
+        (await operationRun(sessionId, input.operationId, candidate?.ownerKind)) !== runId ||
         (await this.resolveRoot(sessionId, runId)) !== root
       )
         throw new Error('preview lease no longer owns this service');
+      requireCandidate();
       startup.throwIfAborted();
     };
     const retryStartup = async <T>(check: () => Promise<T>): Promise<T> => {
@@ -349,26 +407,9 @@ export class PreviewService {
         }
       }
     };
-    const test = await retryStartup(() => {
-      const probe = AbortSignal.any([startup, AbortSignal.timeout(1000)]);
-      return new Promise<import('node:net').Socket>((resolve, reject) => {
-        const aborted = () => reject(probe.reason);
-        probe.addEventListener('abort', aborted, { once: true });
-        void ownedConnection(input.operationId, input.port, attest).then(
-          (socket) => {
-            probe.removeEventListener('abort', aborted);
-            if (probe.aborted) {
-              socket.destroy();
-              reject(probe.reason);
-            } else resolve(socket);
-          },
-          (error: unknown) => {
-            probe.removeEventListener('abort', aborted);
-            reject(error);
-          },
-        );
-      });
-    });
+    const test = await retryStartup(() =>
+      ownedConnection(input.operationId, input.port, attest, startup),
+    );
     test.destroy();
     await requireLiveOwner();
     const path = input.entryPath ?? '/';
@@ -381,7 +422,8 @@ export class PreviewService {
       throw new Error('use a service-relative entry path');
     const secret = randomBytes(32).toString('base64url');
     const sockets = new Set<Duplex>();
-    const view: WorkspacePreview = {
+    const view: WorkspacePreview & { port: number } = {
+      port: input.port,
       leaseId: `preview_${randomUUID().replaceAll('-', '')}`,
       sessionId,
       runId,
@@ -408,7 +450,7 @@ export class PreviewService {
         request.headers['x-corral-preview'] !== secret ||
         new URL(request.url ?? '/', view.origin).origin !== view.origin ||
         (await this.resolveRoot(sessionId, runId)) !== root ||
-        (await operationRun(sessionId, input.operationId)) !== runId
+        (await operationRun(sessionId, input.operationId, candidate?.ownerKind)) !== runId
       )
         throw new Error('preview lease no longer owns this service');
     };
@@ -435,7 +477,9 @@ export class PreviewService {
         await authorized(request);
         await proxyHttp({ ...input, origin: view.origin, request, response, attest: liveAttest });
       } catch {
-        response.writeHead(403).end('Owned preview unavailable');
+        response
+          .writeHead(403, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ code: 'CAPABILITY_DENIED' }));
       }
     });
     server.on('upgrade', (request, client, head) => {
@@ -451,7 +495,11 @@ export class PreviewService {
             attest: liveAttest,
           }),
         )
-        .catch(() => client.destroy());
+        .catch(() =>
+          client.end(
+            'HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{"code":"CAPABILITY_DENIED"}',
+          ),
+        );
     });
     await new Promise<void>((done, reject) => {
       server.once('error', reject);
@@ -480,7 +528,12 @@ export class PreviewService {
       secret,
       pending: true,
       sockets,
-      service: { operationId: input.operationId, port: input.port },
+      service: {
+        operationId: input.operationId,
+        port: input.port,
+        attest: liveAttest,
+        ownerKind: candidate?.ownerKind,
+      },
       ...(control ? { control } : {}),
     });
     if (this.closed) {
@@ -499,7 +552,11 @@ export class PreviewService {
       await this.stop(sessionId, view.leaseId);
       throw error;
     }
-    const completion = this.operationCompletion?.(input.operationId);
+    const completion = this.operationCompletion?.(
+      input.operationId,
+      sessionId,
+      candidate?.ownerKind,
+    );
     if (completion) {
       const end = () => this.stop(sessionId, view.leaseId).catch(() => {});
       void completion.then(end, end);
@@ -530,17 +587,19 @@ export class PreviewService {
     try {
       if ((await this.resolveRoot(sessionId, lease.view.runId)) !== lease.root) return null;
       if (lease.service) {
-        const attestConnection = this.attest;
         if (
-          !attestConnection ||
           !this.operationRun ||
-          (await this.operationRun(sessionId, lease.service.operationId)) !== lease.view.runId
+          (await this.operationRun(
+            sessionId,
+            lease.service.operationId,
+            lease.service.ownerKind,
+          )) !== lease.view.runId
         )
           return null;
         const socket = await ownedConnection(
           lease.service.operationId,
           lease.service.port,
-          (operationId, port, peerPort) => attestConnection(sessionId, operationId, port, peerPort),
+          lease.service.attest,
         );
         socket.destroy();
       }

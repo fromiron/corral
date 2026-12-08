@@ -20,6 +20,21 @@ export interface PtySessionIdentity extends PtyLaunchEvidence {
   sessionId: number;
 }
 
+export function livePtyLeader(
+  owned: PtySessionIdentity,
+  bootId = linuxBootId,
+  identity = linuxProcessIdentity,
+) {
+  if (owned.pid !== owned.sessionId || !owned.bootId || bootId() !== owned.bootId) return false;
+  const current = identity(owned.pid);
+  return Boolean(
+    current &&
+      alive(current) &&
+      current.session === owned.sessionId &&
+      current.startTicks === owned.startTicks,
+  );
+}
+
 const timers: Scheduler = {
   after(ms, fn) {
     const timer = setTimeout(fn, ms);

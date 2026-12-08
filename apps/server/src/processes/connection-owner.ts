@@ -1,65 +1,98 @@
 import type { ChildProcess } from 'node:child_process';
 import { readdir, readFile, readlink } from 'node:fs/promises';
-import { linuxProcessIdentity } from '@corral/adapter-pi/processes';
+import { join } from 'node:path';
+import {
+  type LinuxProcessIdentity,
+  type linuxBootId,
+  linuxProcessIdentity,
+} from '@corral/adapter-pi/processes';
 import { attestOwnedWindowsConnection } from './owned-process.ts';
+import { livePtyLeader, type PtySessionIdentity } from './pty-session.ts';
 
-/** Attest a connected loopback TCP socket; no URL or numeric listener port confers trust. */
+const validPort = (port: number) => Number.isInteger(port) && port >= 1 && port <= 65535;
+
 export async function attestProcessConnection(child: ChildProcess, port: number, peerPort: number) {
-  if (
-    !child.pid ||
-    child.exitCode !== null ||
-    child.signalCode !== null ||
-    !Number.isInteger(port) ||
-    port < 1 ||
-    port > 65535 ||
-    !Number.isInteger(peerPort) ||
-    peerPort < 1 ||
-    peerPort > 65535
-  )
-    return false;
-  if (process.platform === 'win32') return attestOwnedWindowsConnection(child.pid, port, peerPort);
+  const leader = child.pid;
+  const live = () => child.exitCode === null && child.signalCode === null;
+  if (!leader || !live() || !validPort(port) || !validPort(peerPort)) return false;
+  if (process.platform === 'win32') return attestOwnedWindowsConnection(leader, port, peerPort);
+  return attestLinuxSocket(port, peerPort, live, (p) => p.group === leader);
+}
+
+type ProcHooks = {
+  procRoot?: string;
+  bootId?: typeof linuxBootId;
+  identity?: typeof linuxProcessIdentity;
+};
+export function attestTerminalConnection(
+  owned: PtySessionIdentity,
+  port: number,
+  peerPort: number,
+  hooks: ProcHooks = {},
+) {
+  if (!validPort(port) || !validPort(peerPort)) return Promise.resolve(false);
+  return attestLinuxSocket(
+    port,
+    peerPort,
+    () => livePtyLeader(owned, hooks.bootId, hooks.identity),
+    (p) => p.session === owned.sessionId,
+    hooks.procRoot,
+    hooks.identity,
+  );
+}
+
+async function attestLinuxSocket(
+  port: number,
+  peerPort: number,
+  live: () => boolean,
+  member: (process: LinuxProcessIdentity) => boolean,
+  root = '/proc',
+  identity = linuxProcessIdentity,
+) {
   if (process.platform !== 'linux') return false;
   const address = (number: number) =>
     `0100007F:${number.toString(16).padStart(4, '0').toUpperCase()}`;
   try {
-    const rows = (await readFile('/proc/net/tcp', 'utf8'))
+    if (!live()) return false;
+    const rows = (await readFile(join(root, 'net/tcp'), 'utf8'))
       .trim()
       .split('\n')
       .slice(1)
       .map((line) => line.trim().split(/\s+/));
-    const inodes = new Set(
+    const sockets = new Set(
       rows
         .filter(
-          (row) => row[1] === address(port) && row[2] === address(peerPort) && row[3] === '01',
+          (row) =>
+            row[1] === address(port) &&
+            row[2] === address(peerPort) &&
+            row[3] === '01' &&
+            row[9] &&
+            row[9] !== '0',
         )
-        .map((row) => row[9]),
+        .map((row) => `socket:[${row[9]}]`),
     );
-    if (!inodes.size) return false;
-    for (const pid of await readdir('/proc')) {
-      if (!/^\d+$/.test(pid)) continue;
+    if (!sockets.size) return false;
+    for (const name of await readdir(root)) {
+      if (!/^\d+$/.test(name)) continue;
+      const pid = Number(name);
       try {
-        const before = linuxProcessIdentity(Number(pid));
-        if (!before || before.group !== child.pid || ['Z', 'X'].includes(before.state)) continue;
-        for (const fd of await readdir(`/proc/${pid}/fd`)) {
-          const link = await readlink(`/proc/${pid}/fd/${fd}`).catch(() => '');
-          if (!inodes.has(/^socket:\[(\d+)\]$/.exec(link)?.[1])) continue;
-          const after = linuxProcessIdentity(Number(pid));
+        const before = identity(pid);
+        if (!before || !member(before) || ['Z', 'X'].includes(before.state)) continue;
+        const dir = join(root, name, 'fd');
+        for (const fd of await readdir(dir)) {
+          if (!sockets.has(await readlink(join(dir, fd)).catch(() => ''))) continue;
+          const after = identity(pid);
           if (
             after &&
-            before.startTicks === after.startTicks &&
-            before.group === after.group &&
-            !['Z', 'X'].includes(after.state ?? '') &&
-            child.exitCode === null &&
-            child.signalCode === null
+            after.startTicks === before.startTicks &&
+            member(after) &&
+            !['Z', 'X'].includes(after.state) &&
+            live()
           )
             return true;
         }
-      } catch {
-        /* A process exiting during inspection is not an ownership confirmation. */
-      }
+      } catch {}
     }
-  } catch {
-    /* Missing platform evidence means unconfirmed ownership. */
-  }
+  } catch {}
   return false;
 }
