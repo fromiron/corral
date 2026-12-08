@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { WorkspacePreview } from '@corral/client';
+import type { PortCandidate } from '@corral/contracts';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -72,6 +73,7 @@ afterEach(async () => {
 async function mount(
   props: Partial<ComponentProps<typeof WorkbenchToolsPanel>> = {},
   leases: WorkspacePreview[] = [],
+  candidates: PortCandidate[] = [],
 ) {
   const container = document.createElement('div');
   document.body.append(container);
@@ -88,6 +90,7 @@ async function mount(
             sessionId: 'session',
             state: 'ready',
             leases,
+            candidates,
             runIds: ['run_one'],
             open: () => {},
             retry: () => {},
@@ -134,6 +137,26 @@ it('switching tabs keeps a running task’s view and starts nothing again', asyn
   expect(fixture.workspaces.tasks.mock.calls.length).toBe(reads);
   expect(fixture.workspaces.startTask).not.toHaveBeenCalled();
   expect(fixture.workspaces.stopTask).not.toHaveBeenCalled();
+  expect(fixture.workspaces.startPreview).not.toHaveBeenCalled();
+});
+
+it('stays on Tasks when only port candidates are there as the pane opens', async () => {
+  const container = await mount(
+    {},
+    [],
+    [
+      {
+        id: 'candidate_dev',
+        ownerKind: 'task',
+        ownerId: 'task_dev',
+        ownerLabel: 'dev',
+        port: 5173,
+        copyGeneration: 1,
+        observedAt: '2026-12-08T00:00:00.000Z',
+      },
+    ],
+  );
+  expect(selected(container)).toBe(messages.DevTasks.title);
   expect(fixture.workspaces.startPreview).not.toHaveBeenCalled();
 });
 

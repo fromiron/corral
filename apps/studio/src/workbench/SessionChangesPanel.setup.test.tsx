@@ -9,11 +9,26 @@ import { SessionChangesPanel } from './SessionChangesPanel.tsx';
 // not a success.
 
 Element.prototype.getAnimations ??= () => [];
-const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
-vi.mock('use-intl', () => ({
-  useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
-    values ? `${namespace}.${key}(${Object.values(values).join(',')})` : `${namespace}.${key}`,
+const fixture = vi.hoisted(() => ({
+  services: {} as Record<string, unknown>,
+  binding: null as { setupCommand: string | null } | null,
 }));
+vi.mock('use-intl', () => {
+  const say = (namespace: string) => (key: string, values?: Record<string, unknown>) =>
+    values ? `${namespace}.${key}(${Object.values(values).join(',')})` : `${namespace}.${key}`;
+  return {
+    useTranslations: (namespace: string) =>
+      Object.assign(say(namespace), {
+        rich: (key: string, values: Record<string, unknown>) =>
+          say(namespace)(
+            key,
+            Object.fromEntries(
+              Object.entries(values).filter(([, value]) => typeof value !== 'function'),
+            ),
+          ),
+      }),
+  };
+});
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../router.tsx', () => ({ reviewRoute: {} }));
 vi.mock('@tanstack/react-router', () => ({
@@ -27,7 +42,22 @@ vi.mock('./documents/store.ts', () => ({
 }));
 vi.mock('../pages/FilesViews.tsx', () => ({
   WorkingCopyPanel: () => null,
-  useBinding: () => ({ binding: null }),
+  useBinding: () => ({ binding: fixture.binding }),
+}));
+vi.mock('../pages/settings/SettingsPage.tsx', () => ({
+  SharedConfigReview: ({
+    status,
+    onTrust,
+  }: {
+    status: { diskHash: string };
+    onTrust: (hash: string) => Promise<unknown>;
+  }) => (
+    <div role="dialog" data-reviewed-hash={status.diskHash}>
+      <button type="button" onClick={() => void onTrust(status.diskHash)}>
+        trust
+      </button>
+    </div>
+  ),
 }));
 vi.mock('./CheckpointPanel.tsx', () => ({ CheckpointPanel: () => null }));
 vi.mock('./GitPanel.tsx', () => ({ GitPanel: () => null }));
@@ -41,6 +71,7 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.unstubAllGlobals();
+  fixture.binding = null;
 });
 
 async function render(
@@ -136,4 +167,138 @@ it('a worktree that cannot be read says why with Try again, and offers no new wo
   await act(async () => retry?.click());
   for (let i = 0; i < 4; i++) await act(async () => {});
   expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+const config = (state: 'untrusted' | 'trusted' | 'absent') => ({
+  state,
+  diskHash: state === 'absent' ? null : 'f'.repeat(64),
+  versionHash: null,
+  trustedHash: state === 'trusted' ? 'f'.repeat(64) : null,
+  items: [],
+  trustedItems: [],
+  commands: [],
+  notLoaded: [],
+  invalid: [],
+  diffAgainstTrusted: { added: [], modified: [], removed: [] },
+});
+
+async function renderReview(
+  state: 'untrusted' | 'trusted' | 'absent',
+  { setupCommand = 'pnpm install', review = true } = {},
+) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  fixture.binding = { setupCommand };
+  let status = config(state);
+  const automation = {
+    reviewSharedConfig: vi.fn(async () => status),
+    trustReviewSharedConfig: vi.fn(async (_sessionId: string, _hash: string) => {
+      status = config('trusted');
+      return status;
+    }),
+  };
+  const startSetup = vi.fn(async () => ({ operationId: 'setup_1', state: 'running' }));
+  fixture.services = {
+    mode: 'server',
+    workspaceId: 'host',
+    automation,
+    workspaces: {
+      worktree: vi.fn(async () => ({
+        copyGeneration: 3,
+        bindingId: 'binding',
+        missing: false,
+        setup: null,
+      })),
+      gitStatus: vi.fn(async () => null),
+      parentMerge: vi.fn(async () => null),
+      pullRequest: vi.fn(async () => ({ kind: 'read_failed' })),
+      startSetup,
+    },
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const session = {
+    sessionId: 's1',
+    projectId: 'project',
+    ...(review ? { reviewPrOrigin: { number: 128 } } : {}),
+  } as WorkSession;
+  await act(async () =>
+    root.render(
+      <SessionChangesPanel session={session} onReviewChange={() => {}} onViewChange={() => {}} />,
+    ),
+  );
+  for (let i = 0; i < 4; i++) await act(async () => {});
+  const button = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (node) => node.textContent === label,
+    );
+  const press = async (label: string) => {
+    await act(async () => button(label)?.click());
+    for (let i = 0; i < 4; i++) await act(async () => {});
+  };
+  return { container, automation, startSetup, button, press };
+}
+
+const target = {
+  hostId: 'host',
+  projectId: 'project',
+  bindingId: 'binding',
+  sessionId: 's1',
+  copyGeneration: 3,
+};
+
+it('a review session never runs its setup on its own, and runs it once the person asks', async () => {
+  const f = await renderReview('trusted');
+  expect(f.startSetup).not.toHaveBeenCalled();
+  await f.press('Files.setupRun');
+  expect(f.startSetup).toHaveBeenCalledTimes(1);
+  expect(f.startSetup).toHaveBeenCalledWith('s1', {
+    operationId: expect.stringMatching(/^setup_/),
+    target,
+  });
+});
+
+it('an untrusted pinned .corral/ opens its review first, and setup runs only after trust with the hash read', async () => {
+  const f = await renderReview('untrusted');
+  await f.press('Files.setupRun');
+  expect(f.startSetup).not.toHaveBeenCalled();
+  const dialog = document.querySelector('[role="dialog"][data-reviewed-hash]');
+  expect(dialog?.getAttribute('data-reviewed-hash')).toBe('f'.repeat(64));
+  await f.press('trust');
+  expect(f.automation.trustReviewSharedConfig).toHaveBeenCalledWith('s1', 'f'.repeat(64));
+  expect(f.startSetup).toHaveBeenCalledTimes(1);
+});
+
+it('the worktree head offers the pinned .corral/ review the original folder offers', async () => {
+  const f = await renderReview('untrusted');
+  await f.press('SharedConfig.review');
+  expect(document.querySelector('[role="dialog"][data-reviewed-hash]')).not.toBeNull();
+  await f.press('trust');
+  expect(f.automation.trustReviewSharedConfig).toHaveBeenCalledWith('s1', 'f'.repeat(64));
+  expect(f.startSetup).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['an ordinary session', { review: false }],
+  ['a project without a setup command', { setupCommand: '' }],
+])('offers no setup run in %s', async (_, options) => {
+  const f = await renderReview('trusted', options);
+  expect(f.button('Files.setupRun')).toBeUndefined();
 });

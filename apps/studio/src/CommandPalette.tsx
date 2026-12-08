@@ -1,3 +1,4 @@
+import { ApiError } from '@corral/client';
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
 
 import {
@@ -20,6 +21,7 @@ import {
   Keycap,
   usePresenceWord,
 } from '@corral/react/components';
+import { GitPullRequest } from '@corral/react/icons';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   Fragment,
@@ -395,6 +397,32 @@ function useGlobalCommands(showHelp: () => void) {
 
 const everyRow = () => true;
 
+const PR_NUMBER = /^#([1-9]\d{0,8})$/;
+const PR_REVIEW = 'pr-review';
+
+function prReviewFailure(
+  failure: unknown,
+  number: number,
+  t: ReturnType<typeof useTranslations<'CommandPalette'>>,
+): string {
+  const message = failure instanceof Error ? failure.message : String(failure);
+  if (failure instanceof ApiError) {
+    if (failure.code === 'CAPABILITY_DENIED' && message.includes('same repository'))
+      return t('prReviewFork');
+    if (failure.code === 'CAPABILITY_DENIED' && message.includes('GitHub origin'))
+      return t('prReviewNotGithub', { remote: 'origin' });
+    if (failure.code === 'CAPABILITY_DENIED' && message.includes('Trust the project'))
+      return t('prReviewUntrusted');
+    if (failure.code === 'TARGET_NOT_FOUND')
+      return message.includes('project folder')
+        ? t('prReviewNoFolder')
+        : t('prReviewUnread', { number });
+    if (failure.code === 'REVISION_CONFLICT' && message.startsWith('Comparison unavailable'))
+      return t('prReviewComparison');
+  }
+  return t('prReviewFailed', { number, message });
+}
+
 /** While a dialog covers the screen a browser tab's page is a picture. */
 function HoldPages() {
   useEffect(() => holdPages(), []);
@@ -439,6 +467,10 @@ export function Palette({
   const [runDetails, setRunDetails] = useState<Record<string, RunSummary>>({});
   const registered = useRegisteredCommands();
   const inputRef = useRef<HTMLInputElement>(null);
+  const [reviewOpening, setReviewOpening] = useState<{
+    number: number;
+    failure: string | null;
+  } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -670,7 +702,40 @@ export function Palette({
           },
         ]
       : [];
-  const ranked = [...(rankCommands(query, commands) as AppCommand[]), ...textSearch];
+  const automation = services.mode === 'server' ? services.automation : undefined;
+  const prNumber = mode === 'commands' ? PR_NUMBER.exec(query)?.[1] : undefined;
+  const openReview = async (projectId: string, number: number) => {
+    if (!automation) return;
+    setReviewOpening({ number, failure: null });
+    try {
+      const { session } = await automation.createPrReviewSession(projectId, {
+        commandId: `review_${crypto.randomUUID().replaceAll('-', '')}`,
+        number,
+      });
+      onClose();
+      await navigate({
+        to: '/sessions/$sessionId',
+        params: { sessionId: session.sessionId },
+        search: { panel: 'changes', brief: true },
+      });
+    } catch (failure) {
+      setReviewOpening({ number, failure: prReviewFailure(failure, number, t) });
+    }
+  };
+  const reviewPending = reviewOpening !== null && reviewOpening.failure === null;
+  const prReview: AppCommand[] =
+    prNumber && hereProject && automation
+      ? [
+          {
+            id: PR_REVIEW,
+            title: t('prReviewOpen', { number: Number(prNumber) }),
+            group: t('groups.sessions'),
+            disabled: reviewPending,
+            run: () => openReview(hereProject.projectId, Number(prNumber)),
+          },
+        ]
+      : [];
+  const ranked = [...prReview, ...(rankCommands(query, commands) as AppCommand[]), ...textSearch];
   const byId = new Map(ranked.map((command) => [command.id, command]));
   const items = ranked.map((command): CommandMenuItemData => {
     const run = runDetails[command.id];
@@ -697,7 +762,7 @@ export function Palette({
   };
   const runCommand = async (command: AppCommand | undefined) => {
     if (!command || command.disabled) return;
-    onClose();
+    if (command.id !== PR_REVIEW) onClose();
     await command.run();
   };
   const placeholder = mode === 'sessions' ? t('sessionPlaceholder') : t('placeholder');
@@ -751,6 +816,9 @@ export function Palette({
             const command = byId.get(item.value);
             return (
               <CommandMenuItem value={item.value} className="text-foreground">
+                {item.value === PR_REVIEW ? (
+                  <GitPullRequest size={14} aria-hidden className="shrink-0" />
+                ) : null}
                 <span className="flex min-w-0 flex-1 items-baseline gap-2">
                   <span className="-my-1 truncate py-1 [text-box:trim-both_cap_alphabetic]">
                     {item.label}
@@ -775,6 +843,14 @@ export function Palette({
         >
           <CommandMenuEmpty>{t('none')}</CommandMenuEmpty>
         </CommandMenuList>
+        {reviewOpening?.failure && prNumber && Number(prNumber) === reviewOpening.number ? (
+          <p
+            role="alert"
+            className="shrink-0 border-t border-border/60 px-4 py-2 text-ui text-danger"
+          >
+            {reviewOpening.failure}
+          </p>
+        ) : null}
         {selectedRun ? (
           <details
             key={selectedRun.runId}

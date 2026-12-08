@@ -253,6 +253,7 @@ export {
   useRoundInspection,
 } from './RunView.tsx';
 export { SafeMarkdown } from './SafeMarkdown.tsx';
+export { SecretRequestCard } from './SecretRequestCard.tsx';
 export { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
 export { StatusBadge, StatusDot, statusTone } from './StatusBadge.tsx';
 export { SidebarSearchField } from './sidebar-app/search-field.tsx';

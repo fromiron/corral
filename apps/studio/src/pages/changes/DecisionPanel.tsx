@@ -33,6 +33,7 @@ export function DecisionPanel({
   to,
   changed,
   linked,
+  review = false,
   folderFailed,
   active,
   primary = true,
@@ -45,6 +46,7 @@ export function DecisionPanel({
   to: string;
   changed: number;
   linked: boolean;
+  review?: boolean;
   folderFailed?: string | null | undefined;
   active: boolean;
   primary?: boolean;
@@ -165,7 +167,9 @@ export function DecisionPanel({
         </p>
       ) : null}
       {readFailed}
-      {answered && pinned ? (
+      {answered && review ? (
+        <p className="m-0 text-caption text-muted-foreground">{t('decisionCorralOnly')}</p>
+      ) : answered && pinned ? (
         <p className="m-0 text-caption text-muted-foreground @min-[40rem]/brief:hidden">
           {t('decisionScope')}
         </p>
@@ -191,16 +195,18 @@ export function DecisionPanel({
           >
             {t('requestChanges')}
           </Button>
-          <Tooltip content={t('decisionScope')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t('decisionScope')}
-              className={pinned ? 'hidden @min-[40rem]/brief:inline-flex' : undefined}
-            >
-              <Info aria-hidden />
-            </Button>
-          </Tooltip>
+          {review ? null : (
+            <Tooltip content={t('decisionScope')}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t('decisionScope')}
+                className={pinned ? 'hidden @min-[40rem]/brief:inline-flex' : undefined}
+              >
+                <Info aria-hidden />
+              </Button>
+            </Tooltip>
+          )}
         </div>
       ) : null}
     </section>
@@ -216,7 +222,7 @@ export function DecisionPanel({
           </p>
         ) : null}
         {judged ? null : readFailed}
-        {approved && linked ? (
+        {approved && linked && !review ? (
           <div className="flex flex-col gap-2 fill-group p-3 text-caption">
             <div className="flex items-center gap-1">
               <h4 className="m-0" style={semibold}>

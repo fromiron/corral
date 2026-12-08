@@ -1,6 +1,7 @@
 export type { LucideIcon } from 'lucide-react';
 export {
   Activity,
+  AppWindow,
   Archive,
   ArchiveRestore,
   ArrowDown,
@@ -24,6 +25,7 @@ export {
   CircleAlert,
   CircleCheck,
   CircleDashed,
+  CircleDot,
   CircleHelp,
   ClipboardList,
   Clock3,

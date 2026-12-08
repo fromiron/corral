@@ -3,7 +3,8 @@ import type { TextAttachment } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AttachedReferences } from '../widgets/AttachedReferences.tsx';
 import { ContextAttachments, type ContextSourceStatus } from './ContextAttachments.tsx';
 
 vi.mock('use-intl', async (original) => {
@@ -188,4 +189,68 @@ it('marks a cut pin beside its size and keeps quiet while the pin holds', async 
   f.inspect.mockResolvedValue({ state: 'stale' });
   await act(async () => f.button(pin.name, 'openSource')?.click());
   expect(summary?.querySelector('[role="status"]')?.textContent).toBe('stale');
+});
+
+describe('a pinned issue and a pinned pull request tell themselves apart (transparent-context.md)', () => {
+  const issue = createTextAttachment('Issue-42.md', 'text/markdown', '# Flaky upload', {
+    kind: 'issue',
+    repository: 'owner/repo',
+    number: 42,
+    state: 'OPEN',
+    updatedAt: '2026-12-07T09:00:00.000Z',
+    observedAt: '2026-12-07T10:00:00.000Z',
+    truncated: true,
+  });
+  const pr = createTextAttachment('PR-128.md', 'text/markdown', '# Release notes', {
+    kind: 'pull_request',
+    repository: 'owner/repo',
+    number: 128,
+    headSha: `a1b2c3d${'0'.repeat(33)}`,
+    baseRefName: 'main',
+    observedAt: '2026-12-07T10:00:00.000Z',
+    truncated: false,
+  });
+  it('in the composer: the issue icon, its state and observed time, and the cut mark', async () => {
+    const f = await fixture([issue, pr], async () => null);
+    f.inspect.mockResolvedValue({ state: 'pinned' });
+    const issueSummary = f.row(issue.name)?.querySelector('summary');
+    const prSummary = f.row(pr.name)?.querySelector('summary');
+    expect(issueSummary?.querySelector('svg.lucide-circle-dot')).not.toBeNull();
+    expect(issueSummary?.querySelector('svg.lucide-git-pull-request')).toBeNull();
+    expect(prSummary?.querySelector('svg.lucide-git-pull-request')).not.toBeNull();
+    expect(issueSummary?.textContent).toContain('state.open · 12/7/26, 10:00 AM');
+    expect(issueSummary?.textContent).toContain('truncated');
+    expect(prSummary?.textContent).toContain('head a1b2c3d → main · 12/7/26, 10:00 AM');
+    expect(prSummary?.textContent).not.toContain('truncated');
+  });
+
+  it('in Overview’s attached references: the same icons and second lines', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    });
+    await act(async () =>
+      root.render(
+        <AttachedReferences
+          items={[issue, pr].map((item) => ({
+            sha256: item.sha256,
+            name: item.name,
+            bytes: item.bytes,
+            source: item.provenance ?? null,
+            state: { kind: 'unconfirmed' },
+          }))}
+        />,
+      ),
+    );
+    const [issueRow, prRow] = container.querySelectorAll('[data-testid="attached-reference"]');
+    expect(issueRow?.querySelector('svg.lucide-circle-dot')).not.toBeNull();
+    expect(prRow?.querySelector('svg.lucide-git-pull-request')).not.toBeNull();
+    expect(issueRow?.textContent).toContain('state.open · 12/7/26, 10:00 AM');
+    expect(issueRow?.textContent).toContain('truncated');
+    expect(prRow?.textContent).toContain('head a1b2c3d → main');
+  });
 });

@@ -92,9 +92,14 @@ export interface RunSessionState {
     decision: 'approve' | 'reject',
     options?: { routeId?: string; scope?: 'once' | 'run' },
   ): Promise<Receipt>;
+  respondToSecret(approvalId: string, response: SecretResponse): Promise<Receipt>;
   refreshReceipt(commandId: string): Promise<void>;
   dispose(): void;
 }
+
+export type SecretResponse =
+  | { decision: 'provide'; values: Record<string, string> }
+  | { decision: 'decline' };
 
 export type SessionCommand = {
   [K in RunCommand['type']]: Omit<
@@ -703,6 +708,19 @@ export function createRunSession(
             ...(routeId ? { routeId } : {}),
             ...(scope ? { scope } : {}),
           },
+        });
+      },
+
+      async respondToSecret(approvalId, response) {
+        const runId = get().runId;
+        const request = get().projection?.approvals[approvalId]?.secretRequest;
+        if (!runId || !request || !transport.sendSecretResponse)
+          throw new Error('no such secret request');
+        return transport.sendSecretResponse(runId, {
+          commandId: newCommandId(),
+          requestId: request.requestId,
+          expectedRevision: request.revision,
+          ...response,
         });
       },
 

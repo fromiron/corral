@@ -1679,7 +1679,15 @@
     "searchTextEmpty": "Search messages and results",
     "needsYou": "Needs you",
     "library": "Library",
-    "newMeeting": "New meeting in {name}"
+    "newMeeting": "New meeting in {name}",
+    "prReviewOpen": "Open PR #{number} for review",
+    "prReviewFork": "Pull requests from a fork cannot be opened for review. Only pull requests from this repository's own branches can.",
+    "prReviewUnread": "Could not read PR #{number}. Check the number and that gh is installed and signed in, then try again.",
+    "prReviewComparison": "Comparison unavailable: the PR's commits or the commit it branched from could not be confirmed. Try again in a moment.",
+    "prReviewNotGithub": "This project's {remote} remote is not a GitHub repository, so its PRs cannot be opened here. Set {remote} to the GitHub repository, then try again.",
+    "prReviewUntrusted": "This project is not trusted yet. Trust it in the project settings, then open the PR again.",
+    "prReviewNoFolder": "No folder is linked to this project. Link one, then open the PR again.",
+    "prReviewFailed": "Could not open PR #{number} for review: {message}"
   },
   "QuickOpen": {
     "title": "Quick open",
@@ -2760,7 +2768,8 @@
     "gitReadFailed": "Could not read the Git state: {message}",
     "mergeReadFailed": "Could not read the merge into the parent conversation: {message}",
     "checksReadFailed": "The check records could not be read: {message}",
-    "listReadFailed": "The file list could not be read: {message}"
+    "listReadFailed": "The file list could not be read: {message}",
+    "setupRun": "Run setup command"
   },
   "Review": {
     "commentLine": "Comment on line {line}",
@@ -2870,7 +2879,8 @@
       "summary": "{matches, plural, one {# match} other {# matches}} · {searched}/{total} files",
       "truncated": "Results were cut off",
       "open": "Open {path}, {side} line {line}"
-    }
+    },
+    "decisionCorralOnly": "This decision is recorded in Corral only. No review is left on GitHub."
   },
   "Workbench": {
     "sidebar": "Projects and conversations",
@@ -3087,7 +3097,7 @@
       "run": "Runs",
       "role": "Roles",
       "thread": "Conversations",
-      "pull_request": "Pull requests"
+      "github_number": "Issues and pull requests"
     },
     "fromRun": "from run-{number}",
     "placeholder": "Ask anything… / for commands, @ to reference",
@@ -3278,16 +3288,26 @@
       "busy": "Wait for the current attachment or send to finish, then paste again.",
       "invalid": "This paste contains characters that cannot be saved as a text attachment."
     },
-    "pullRequestPin": "Pull request #{number}",
     "pinDetail": {
       "thread": "Pinned snapshot",
-      "pull_request": "Read once from GitHub"
+      "github_number": "Read once from GitHub"
     },
     "pin": {
       "full": "All five text attachment slots are in use. Remove an attachment to pin this.",
       "denied": "This cannot be pinned. Pin another conversation in this project, or a pull request of a GitHub repository with gh signed in.",
       "missing": "The conversation or pull request was not found.",
-      "failed": "Could not pin this. Try again."
+      "failed": "Could not pin this. Try again.",
+      "github": {
+        "missing": "#{number} was not found in this repository.",
+        "not_github": "The {remote} remote is not a GitHub repository, so #{number} cannot be pinned.",
+        "gh_missing": "GitHub CLI (gh) was not found. Install gh, then pin again.",
+        "gh_signed_out": "gh is not signed in. Run {command} in a terminal, then pin again.",
+        "rate_limited": "GitHub's rate limit was reached, so #{number} was not read. Pin again in a while.",
+        "timeout": "GitHub did not answer within 30 seconds, so #{number} was not read. Pin again.",
+        "read_failed": "#{number} could not be read from GitHub. Pin again.",
+        "is_issue": "#{number} is an issue.",
+        "is_pull_request": "#{number} is a pull request."
+      }
     },
     "stash": {
       "open": "Stashed prompts: {count}",
@@ -4776,7 +4796,10 @@
     "liveWorktree": "live worktree",
     "runSnapshot": "Run snapshot",
     "readFailed": "Could not read running previews.",
-    "retryList": "Retry"
+    "retryList": "Retry",
+    "candidates": "Ports you can open",
+    "candidateFailed": "Could not open {address}. The service stopped or its port owner could not be confirmed.",
+    "openCandidate": "Open preview (:{port})"
   },
   "Packages": {
     "title": "Packages",
@@ -5324,7 +5347,8 @@
     "pullRequestSource": "Pull request",
     "threadTurns": "{count, plural, one {# turn} other {# turns}}",
     "truncated": "Truncated",
-    "pinned": "Pinned snapshot"
+    "pinned": "Pinned snapshot",
+    "issueSource": "Issue"
   },
   "Git": {
     "title": "Git",
@@ -5580,6 +5604,7 @@
     "openConversation": "Open conversation",
     "copyLink": "Copy link to Brief",
     "readOnly": "Read only on this device. Decide on the computer running Corral.",
+    "remoteMoved": "The PR changed on GitHub. Fetch the latest PR commits before deciding.",
     "staleEvidence": "Stale evidence. {detail}",
     "noChanges": "No changes to judge yet.",
     "noWorktree": "This conversation has no worktree, so there is no Brief.",
@@ -7416,7 +7441,10 @@
         }
       },
       "repositoryChanged": "This copy now pushes to another repository. Close this and open it again."
-    }
+    },
+    "fetchLatest": "Fetch latest PR commits",
+    "fetchUncommitted": "Uncommitted changes blocked the fetch. Commit or discard them, then try again.",
+    "fetchFailed": "Could not fetch the latest PR commits: {message}"
   },
   "PullRequestImages": {
     "title": "Captures in pull requests",
@@ -7832,5 +7860,17 @@
     "again": "New question",
     "cite": "Cite to composer",
     "citeFull": "All five text attachment slots are in use. Remove an attachment to cite."
+  },
+  "SecretRequest": {
+    "title": "Secret value request",
+    "titleOf": "{role} · Secret value request",
+    "notice": "Passed to this command once. Not kept in the conversation and erased when the command ends. The command can read this value.",
+    "value": "Value",
+    "show": "Show value",
+    "decline": "Decline",
+    "pass": "Pass",
+    "passed": "The value was passed",
+    "declined": "The request was declined",
+    "noLongerCurrent": "This request is no longer current. The value was not passed."
   }
 }

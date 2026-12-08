@@ -82,7 +82,8 @@ function CommandPanel({ sessionId }: { sessionId: string }) {
             report,
             output: output.text,
             truncated:
-              output.truncated || output.bytes > new TextEncoder().encode(output.text).length,
+              output.truncated ||
+              (output.bytes ?? 0) > new TextEncoder().encode(output.text).length,
           });
       } catch (reason) {
         if (live) setError(reason instanceof Error ? reason.message : String(reason));

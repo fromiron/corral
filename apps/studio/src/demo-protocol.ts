@@ -1,7 +1,7 @@
 import type { CorralDefinition, RunEvent, StreamFrame } from '@corral/contracts';
 import type { RuntimeTransport } from '@corral/core';
 
-export type DemoMethod = Exclude<keyof RuntimeTransport, 'subscribe'>;
+export type DemoMethod = Exclude<keyof RuntimeTransport, 'subscribe' | 'sendSecretResponse'>;
 export type DemoRequest = {
   [M in DemoMethod]: {
     type: 'request';

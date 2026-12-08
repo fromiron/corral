@@ -72,6 +72,7 @@ import type {
   RegisterExternalAgent,
   RegressionEval,
   RestoreCheckpoint,
+  SecretResponseSubmission,
   SharedConfigStatus,
   SkillAdoption,
   SkillAdoptRequest,
@@ -200,6 +201,8 @@ import {
   type LspProposalSummary,
   type ManagedHook,
   type McpServerDraft,
+  type PortCandidate,
+  PreviewCandidateList,
   type ProjectToolConfig,
   type ProjectToolConfigRevision,
   type Receipt,
@@ -707,6 +710,16 @@ export class HttpSseTransport implements RuntimeTransport {
     return body;
   }
 
+  async sendSecretResponse(runId: string, submission: SecretResponseSubmission): Promise<Receipt> {
+    const response = await this.http.request(
+      `/runs/${encodeURIComponent(runId)}/secret-responses`,
+      { method: 'POST', body: JSON.stringify(submission) },
+    );
+    const body = (await response.json()) as Receipt & { error?: unknown };
+    if (!('status' in body)) throw await apiErrorFrom(response, body);
+    return body;
+  }
+
   async getReceipt(runId: string, commandId: string): Promise<Receipt | null> {
     const response = await this.http.request(
       `/runs/${encodeURIComponent(runId)}/commands/${encodeURIComponent(commandId)}`,
@@ -1012,6 +1025,15 @@ function checkFrameSize(block: string, allowLargeDomain: boolean) {
   if (allowLargeDomain && header && block.indexOf('\n', header[0].length) === -1) return;
   if (new TextEncoder().encode(block).byteLength > 2 * 1024 * 1024)
     throw new InvalidEventStream('event stream frame exceeds the size limit');
+}
+
+function previewCandidates(data: string): PortCandidate[] | undefined {
+  try {
+    const parsed = PreviewCandidateList.safeParse(JSON.parse(data));
+    return parsed.success ? parsed.data.candidates : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseFrame(block: string): { event: string; data: string } | null {
@@ -2680,7 +2702,7 @@ export class WorkspacesApi {
     sessionId: string,
     operationId: string,
     offset = 0,
-  ): Promise<{ text: string; nextOffset: number; bytes: number; truncated: boolean }> {
+  ): Promise<{ text: string; nextOffset: number; bytes?: number; truncated: boolean }> {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/processes/${encodeURIComponent(operationId)}/output?offset=${offset}`,
     );
@@ -2697,9 +2719,17 @@ export class WorkspacesApi {
   previews(sessionId: string): Promise<import('./preview.ts').WorkspacePreview[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/previews`);
   }
+  previewCandidates(sessionId: string): Promise<PortCandidate[]> {
+    return this.send<PreviewCandidateList>(
+      `/sessions/${encodeURIComponent(sessionId)}/previews/candidates`,
+    ).then((list) => list.candidates);
+  }
   watchPreviews(
     sessionId: string,
-    handlers: { changed: () => void; error: () => void },
+    handlers: {
+      changed: (candidates?: PortCandidate[]) => void;
+      error: () => void;
+    },
   ): () => void {
     const controller = new AbortController();
     const { signal } = controller;
@@ -2713,7 +2743,8 @@ export class WorkspacesApi {
         await readSse(
           response.body,
           (frame) => {
-            if (frame.event === 'workspace.preview') handlers.changed();
+            if (frame.event === 'workspace.preview')
+              handlers.changed(previewCandidates(frame.data));
           },
           () => signal.aborted,
         );

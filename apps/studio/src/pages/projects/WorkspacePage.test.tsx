@@ -531,6 +531,31 @@ it('shows the source folder and each working copy, saying where nothing is known
   expect(panel.textContent).not.toContain(messages.Workspace.folder.ready);
 });
 
+it.each([
+  [true, messages.Git.detached],
+  [false, 'No information'],
+] as const)(
+  'a detached worktree says so in the branch cell only for a review session (%s)',
+  async (review, branch) => {
+    fixture.data.sessions = [
+      {
+        ...session('session_1', 'Fix the build'),
+        ...(review ? { reviewPrOrigin: { number: 128 } as WorkSession['reviewPrOrigin'] } : {}),
+      },
+    ];
+    const workspaces = fixture.services.workspaces as Record<string, unknown>;
+    workspaces.gitStatus = vi.fn(async () => ({ head: { branch: null }, entries: [] }));
+    const { container } = await render();
+    const environment = tabs(container).find((tab) => tabName(tab) === 'Environment');
+    await act(async () => environment?.click());
+    await settle();
+    const row = [...container.querySelectorAll('[role="tabpanel"] tr')].find((tr) =>
+      tr.textContent?.includes('Fix the build'),
+    );
+    expect(row?.querySelectorAll('td')[2]?.textContent).toBe(branch);
+  },
+);
+
 // glossary.md, "Terms with an explanation": the worktree list's section label explains the term by one
 // icon right after it, outside the heading.
 it('explains the worktree once, after the label of the worktree list', async () => {

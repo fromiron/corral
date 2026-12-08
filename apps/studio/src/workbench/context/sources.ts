@@ -39,10 +39,16 @@ async function hunkApplies(
 }
 const sameTarget = (left: WorkspaceTarget, right: WorkspaceTarget) =>
   canonicalJson(left) === canonicalJson(right);
-type PinnedSource = Extract<TextAttachmentProvenance, { kind: 'thread' | 'pull_request' }>;
+type PinnedSource = Extract<
+  TextAttachmentProvenance,
+  { kind: 'thread' | 'pull_request' | 'issue' }
+>;
 const ownsSource = (
   services: StudioServices,
-  source: Exclude<TextAttachmentProvenance, { kind: 'reply' | 'page' | 'thread' | 'pull_request' }>,
+  source: Exclude<
+    TextAttachmentProvenance,
+    { kind: 'reply' | 'page' | 'thread' | 'pull_request' | 'issue' }
+  >,
 ) =>
   services.mode === 'server' &&
   services.workspaceId === ('target' in source ? source.target.hostId : source.hostId);
@@ -124,7 +130,7 @@ async function repin(
     sessionId,
     source.kind === 'thread'
       ? { kind: 'thread', sessionId: source.sessionId }
-      : { kind: 'pull_request', number: source.number },
+      : { kind: source.kind, number: source.number },
   );
   return attachment;
 }
@@ -135,7 +141,7 @@ export async function readAttachmentSource(
   item: TextAttachment,
 ): Promise<SourceRead> {
   const source = item.provenance;
-  if (source?.kind === 'pull_request') return { state: 'pinned' };
+  if (source?.kind === 'pull_request' || source?.kind === 'issue') return { state: 'pinned' };
   if (source?.kind === 'thread') return readThread(services, source);
   // A reply quote and a page note name no workspace; they are never read back from one.
   if (!source || source.kind === 'reply' || source.kind === 'page' || !ownsSource(services, source))
@@ -262,7 +268,7 @@ export async function recaptureAttachmentSource(
   sessionId?: string,
 ): Promise<TextAttachment | null> {
   const source = item.provenance;
-  if (source?.kind === 'thread' || source?.kind === 'pull_request')
+  if (source?.kind === 'thread' || source?.kind === 'pull_request' || source?.kind === 'issue')
     return repin(services, source, sessionId);
   // A reply quote and a page note name no workspace; they are never read back from one.
   if (!source || source.kind === 'reply' || source.kind === 'page' || !ownsSource(services, source))

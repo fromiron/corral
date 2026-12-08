@@ -517,6 +517,7 @@ export function ReviewContent({
                   to={changes.to}
                   changed={version}
                   linked={Boolean(binding)}
+                  review={Boolean(session.reviewPrOrigin)}
                   folderFailed={folderFailed}
                   active={active}
                   primary={drafts === 0 && !composing}

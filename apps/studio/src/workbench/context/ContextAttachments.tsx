@@ -5,7 +5,14 @@ import {
 } from '@corral/contracts';
 import { validTextAttachments } from '@corral/core';
 import { Badge, Button, SizeScope } from '@corral/react/components';
-import { ChevronRight, GitPullRequest, MessagesSquare, X } from '@corral/react/icons';
+import {
+  ChevronRight,
+  CircleDot,
+  GitPullRequest,
+  type LucideIcon,
+  MessagesSquare,
+  X,
+} from '@corral/react/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 
@@ -29,12 +36,24 @@ export interface ContextAttachmentsProps {
 }
 
 export const isTruncated = (source: TextAttachmentProvenance | null | undefined) =>
-  (source?.kind === 'thread' || source?.kind === 'pull_request') && source.truncated;
+  (source?.kind === 'thread' || source?.kind === 'pull_request' || source?.kind === 'issue') &&
+  source.truncated;
+
+export const pinIcon = (source: TextAttachmentProvenance | null | undefined): LucideIcon | null =>
+  source?.kind === 'thread'
+    ? MessagesSquare
+    : source?.kind === 'pull_request'
+      ? GitPullRequest
+      : source?.kind === 'issue'
+        ? CircleDot
+        : null;
 
 export function usePinPoint() {
   const format = useFormatter();
+  const tp = useTranslations('PullRequests');
   return (source: TextAttachmentProvenance | undefined): string | null => {
-    if (source?.kind !== 'thread' && source?.kind !== 'pull_request') return null;
+    if (source?.kind !== 'thread' && source?.kind !== 'pull_request' && source?.kind !== 'issue')
+      return null;
     const at = format.dateTime(
       new Date(source.kind === 'thread' ? source.snapshotAt : source.observedAt),
       { dateStyle: 'short', timeStyle: 'short' },
@@ -42,7 +61,9 @@ export function usePinPoint() {
     return [
       source.kind === 'thread'
         ? `rev ${source.revision}`
-        : `head ${source.headSha.slice(0, 7)} → ${source.baseRefName}`,
+        : source.kind === 'issue'
+          ? tp(source.state === 'OPEN' ? 'state.open' : 'state.closed')
+          : `head ${source.headSha.slice(0, 7)} → ${source.baseRefName}`,
       at,
     ].join(' · ');
   };
@@ -81,6 +102,9 @@ export function AttachmentSource({ source }: { source: TextAttachmentProvenance 
       break;
     case 'pull_request':
       label = `${t('pullRequestSource')} · ${source.repository}#${source.number} · ${pinPoint(source)}`;
+      break;
+    case 'issue':
+      label = `${t('issueSource')} · ${source.repository}#${source.number} · ${pinPoint(source)}`;
       break;
   }
   return <p className="break-all text-caption text-muted-foreground">{label}</p>;
@@ -215,11 +239,10 @@ function CaptureRow({
   const label =
     applies && applies !== 'yes' ? `${stateLabel} · ${t(`applies.${applies}`)}` : stateLabel;
   const kind = item.provenance?.kind;
-  const pin = kind === 'thread' || kind === 'pull_request';
+  const pin = kind === 'thread' || kind === 'pull_request' || kind === 'issue';
   const holds =
     (status.state === 'current' || status.state === 'pinned') && (!applies || applies === 'yes');
-  const KindIcon =
-    kind === 'thread' ? MessagesSquare : kind === 'pull_request' ? GitPullRequest : null;
+  const KindIcon = pinIcon(item.provenance);
   return (
     <li className="flex min-w-0 flex-col gap-0.5 rounded-lg fill-group px-2 py-1">
       <div className="flex min-w-0 items-start gap-1">

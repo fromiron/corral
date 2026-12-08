@@ -84,6 +84,7 @@ import {
 import { type SetupWord, setupWord } from '../../workbench/PaddockSetupStatus.tsx';
 import { ProjectMaterials } from '../../workbench/ProjectMaterials.tsx';
 import { isSendKey, usePreferences } from '../../workbench/preferences.ts';
+import { ReviewSetup } from '../../workbench/ReviewSetup.tsx';
 import { RunList } from '../../workbench/RunList.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
@@ -904,14 +905,15 @@ type Copy =
 function useWorkingCopies(sessions: WorkSession[]) {
   const { workspaces } = useServices();
   const [copies, setCopies] = useState<Map<string, Copy> | null>(null);
+  const [version, setVersion] = useState(0);
   const ids = sessions
     .filter((session) => !session.archivedAt)
     .map((session) => session.sessionId)
     .join('\n');
   useEffect(() => {
+    void version;
     if (!workspaces) return setCopies(new Map());
     let live = true;
-    setCopies(null);
     const read = async (sessionId: string): Promise<Copy> => {
       const worktree = await workspaces.worktree(sessionId).catch(() => undefined);
       if (worktree === undefined) return { state: 'unknown' };
@@ -943,8 +945,8 @@ function useWorkingCopies(sessions: WorkSession[]) {
     return () => {
       live = false;
     };
-  }, [workspaces, ids]);
-  return copies;
+  }, [workspaces, ids, version]);
+  return { copies, reread: () => setVersion((value) => value + 1) };
 }
 
 const SETUP_COLOR = { setupRunning: 'blue', setupFailed: 'red', setupUncertain: 'amber' } as const;
@@ -962,8 +964,9 @@ function EnvironmentPanel({
   const t = useTranslations('Workspace.environment');
   const tf = useTranslations('Workspace.folder');
   const tFiles = useTranslations('Files');
+  const tGit = useTranslations('Git');
   const navigation = useSettingsNavigation();
-  const copies = useWorkingCopies(sessions);
+  const { copies, reread } = useWorkingCopies(sessions);
   const noInfo = t('noInfo');
   const binding = folder.state === 'ready' ? folder.binding : null;
   const rows = sessions.flatMap((session) => {
@@ -1043,6 +1046,16 @@ function EnvironmentPanel({
                         {t('copyMissing')}
                       </Badge>
                     ) : null}
+                    {session.reviewPrOrigin && copy.state === 'copy' && !copy.worktree.setup ? (
+                      <ReviewSetup
+                        sessionId={session.sessionId}
+                        projectId={projectId}
+                        setup={null}
+                        setupCommand={binding?.setupCommand}
+                        className="ml-2 inline-flex"
+                        onChanged={reread}
+                      />
+                    ) : null}
                     {copy.state === 'copy' && setupWord(copy.worktree.setup) ? (
                       <Badge
                         variant="dot"
@@ -1057,7 +1070,11 @@ function EnvironmentPanel({
                   {/* No API reports a copy's location; it is not guessed. */}
                   <TableCell>{noInfo}</TableCell>
                   <TableCell>
-                    {copy.state === 'copy' && copy.git?.branch ? copy.git.branch : noInfo}
+                    {copy.state === 'copy' && copy.git?.branch
+                      ? copy.git.branch
+                      : copy.state === 'copy' && copy.git && session.reviewPrOrigin
+                        ? tGit('detached')
+                        : noInfo}
                   </TableCell>
                   <TableCell>
                     {copy.state === 'copy' && copy.git

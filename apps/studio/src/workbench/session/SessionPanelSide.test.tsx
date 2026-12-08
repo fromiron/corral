@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
+import type { WorkspacePreview } from '@corral/client';
+import type { PortCandidate } from '@corral/contracts';
 import { emptyProjection, type RunSummary, type RuntimeTransport } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { createRunSessions } from '../../runSessions.ts';
+import { LivePreviewRows, type LivePreviews, LivePreviewsContext } from '../livePreviews.tsx';
 import { ctx, panel, run } from '../panel/fixtures.ts';
 import type { PanelState } from '../panel/model.ts';
 import type { PanelContext } from '../panel/tabs.ts';
@@ -39,11 +43,15 @@ async function show({
   context = ctx({ folder: false }),
   runs,
   names = {},
+  previews = null,
+  locale = 'en',
 }: {
   state: PanelState;
   context?: PanelContext;
   runs: RunSummary[];
   names?: Record<string, string | null>;
+  previews?: LivePreviews | null;
+  locale?: 'en' | 'ko';
 }) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   if (!('liveRun' in stores.services)) {
@@ -66,6 +74,7 @@ async function show({
   );
   const onPlus = vi.fn();
   const onOpenRun = vi.fn();
+  const onSelect = vi.fn();
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -73,34 +82,38 @@ async function show({
     await act(async () => root.unmount());
     container.remove();
   });
-  await act(async () =>
-    root.render(
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <SessionPanelSide
-          sessionId="session"
-          state={state}
-          ctx={context}
-          runs={runs}
-          runNames={names}
-          strip={{ current: null }}
-          onSelect={() => {}}
-          onClose={() => {}}
-          onCloseMany={() => {}}
-          onReorder={() => {}}
-          onMoveOut={() => {}}
-          onMoveIn={() => {}}
-          onPlus={onPlus}
-          terminalRow={null}
-          terminals={[]}
-          onTerminal={() => {}}
-          onOpenRun={onOpenRun}
-          onMaximize={() => {}}
-          renderTab={() => null}
-        />
-      </IntlProvider>,
-    ),
-  );
-  return { container, onPlus, onOpenRun };
+  const draw = (list: LivePreviews | null) =>
+    act(async () =>
+      root.render(
+        <IntlProvider locale={locale} messages={locale === 'ko' ? ko : messages} timeZone="UTC">
+          <LivePreviewsContext.Provider value={list}>
+            <SessionPanelSide
+              sessionId="session"
+              state={state}
+              ctx={context}
+              runs={runs}
+              runNames={names}
+              strip={{ current: null }}
+              onSelect={onSelect}
+              onClose={() => {}}
+              onCloseMany={() => {}}
+              onReorder={() => {}}
+              onMoveOut={() => {}}
+              onMoveIn={() => {}}
+              onPlus={onPlus}
+              terminalRow={null}
+              terminals={[]}
+              onTerminal={() => {}}
+              onOpenRun={onOpenRun}
+              onMaximize={() => {}}
+              renderTab={() => null}
+            />
+          </LivePreviewsContext.Provider>
+        </IntlProvider>,
+      ),
+    );
+  await draw(previews);
+  return { container, onPlus, onOpenRun, onSelect, draw };
 }
 
 /** Text a person reads: the kit draws some labels twice, once hidden to reserve their width. */
@@ -347,5 +360,161 @@ describe('a run tab and the run history say the state the run says live', () => 
       runs: [],
     });
     expect(mark(unanswered.container)).toBeNull();
+  });
+});
+
+describe('port candidates in the "+" list (features/session-panel.md, workbench.md 서비스 포트 후보)', () => {
+  const candidate = (over: Partial<PortCandidate>): PortCandidate => ({
+    id: 'candidate_dev',
+    ownerKind: 'task',
+    ownerId: 'task_dev',
+    ownerLabel: 'dev',
+    port: 5173,
+    copyGeneration: 1,
+    observedAt: '2026-12-08T00:00:00.000Z',
+    ...over,
+  });
+  const terminal = candidate({
+    id: 'candidate_terminal',
+    ownerKind: 'terminal',
+    ownerId: 'terminal_1',
+    ownerLabel: 'Terminal 1',
+    port: 3000,
+  });
+  const command = candidate({
+    id: 'candidate_run',
+    ownerKind: 'command',
+    ownerId: 'op_run',
+    ownerLabel: 'Run #2',
+    port: 5173,
+  });
+  const lease = (over: Partial<WorkspacePreview>): WorkspacePreview => ({
+    leaseId: 'lease_dev',
+    sessionId: 'session',
+    kind: 'service',
+    operationId: 'task_dev',
+    port: 5173,
+    url: 'http://127.0.0.2:4100/lease_dev/',
+    origin: 'http://127.0.0.2:4100',
+    path: '/',
+    state: 'ready',
+    createdAt: '2026-12-08T00:00:00.000Z',
+    ...over,
+  });
+  const list = (over: Partial<LivePreviews> = {}): LivePreviews => ({
+    sessionId: 'session',
+    state: 'ready',
+    leases: [],
+    candidates: [candidate({}), terminal, command],
+    runIds: [],
+    open: vi.fn(),
+    retry: vi.fn(),
+    openCandidate: vi.fn(),
+    ...over,
+  });
+  const busy = () => panel({ tabs: [run('run_1')], selected: 'run:run_1', presentation: 'beside' });
+
+  it('puts 로컬 앱 just before Running previews and hides a candidate a ready lease of the same owner and port shows', async () => {
+    const previews = list({ leases: [lease({})] });
+    const view = await show({
+      state: busy(),
+      context: ctx({ folder: false, runIds: ['run_1'] }),
+      runs: [],
+      previews,
+    });
+    await click(plusButton(view.container));
+    const names = menuRows().map(visibleText);
+    const local = names.indexOf(messages.Preview.service);
+    expect(local).toBeGreaterThan(-1);
+    expect(names[local + 1]).toBe(messages.Preview.running);
+    await click(rowNamed(messages.Preview.service));
+    const shown = [...document.querySelectorAll('[role="menuitem"]')]
+      .map((row) => row.getAttribute('aria-label') ?? '')
+      .filter((label) => label.startsWith('localhost:'));
+    expect(shown).toEqual(['localhost:3000 · Terminal 1', 'localhost:5173 · Run #2']);
+    await click(
+      [...document.querySelectorAll('[role="menuitem"]')].find(
+        (row) => row.getAttribute('aria-label') === 'localhost:3000 · Terminal 1',
+      ),
+    );
+    expect(previews.openCandidate).toHaveBeenCalledWith(terminal);
+  });
+
+  it('names owners in Korean by their number and never shows a command line', async () => {
+    const view = await show({
+      state: panel({ tabs: [] }),
+      runs: [],
+      previews: list(),
+      locale: 'ko',
+    });
+    const local = [...view.container.querySelectorAll('ul')].find(
+      (item) => item.getAttribute('aria-label') === ko.Preview.candidates,
+    );
+    expect(local).toBeDefined();
+    const labels = [...(local?.querySelectorAll('button') ?? [])].map((button) =>
+      button.getAttribute('aria-label'),
+    );
+    expect(labels).toEqual([
+      'localhost:5173 · dev',
+      'localhost:3000 · 터미널 1',
+      'localhost:5173 · 실행 #2',
+    ]);
+    expect(view.container.textContent).toContain(ko.Preview.service);
+    expect(view.container.textContent).not.toMatch(/Terminal 1|Run #2|pnpm|run dev/);
+  });
+
+  it('has no candidate section where a preview cannot open (web mode)', async () => {
+    const view = await show({
+      state: busy(),
+      runs: [],
+      previews: list({ openCandidate: undefined }),
+    });
+    expect(view.container.textContent).not.toContain('localhost:');
+    await click(plusButton(view.container));
+    expect(rowNamed(messages.Preview.service)).toBeUndefined();
+    const empty = await show({
+      state: panel({ tabs: [] }),
+      runs: [],
+      previews: list({ openCandidate: undefined }),
+    });
+    expect(empty.container.textContent).not.toContain('localhost:');
+    expect(empty.container.textContent).not.toContain(messages.Preview.service);
+  });
+
+  it('candidates arriving change no tab, no panel state and no focus', async () => {
+    const view = await show({
+      state: busy(),
+      runs: [],
+      previews: list({ candidates: [] }),
+    });
+    const button = plusButton(view.container);
+    button?.focus();
+    const before = tabs(view.container).map((tab) => tab.getAttribute('aria-selected'));
+    await view.draw(list());
+    expect(document.activeElement).toBe(button);
+    expect(tabs(view.container).map((tab) => tab.getAttribute('aria-selected'))).toEqual(before);
+    expect(view.onSelect).not.toHaveBeenCalled();
+    expect(menuRows()).toHaveLength(0);
+  });
+
+  it('Overview’s running previews carry no candidates', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    disposals.push(async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    });
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <LivePreviewsContext.Provider value={list()}>
+            <LivePreviewRows />
+          </LivePreviewsContext.Provider>
+        </IntlProvider>,
+      ),
+    );
+    expect(container.textContent).toBe('');
   });
 });

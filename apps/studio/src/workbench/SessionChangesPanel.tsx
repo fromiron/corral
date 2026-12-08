@@ -28,6 +28,7 @@ import { GitPanel } from './GitPanel.tsx';
 import { PaddockSetupStatus, setupWord } from './PaddockSetupStatus.tsx';
 import { PullRequestRow } from './PullRequestRow.tsx';
 import type { ReviewSearch } from './panels/routes.ts';
+import { ReviewSetup } from './ReviewSetup.tsx';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 /** The Changes tab's sub-views. All but Checkpoints have addresses. */
@@ -164,6 +165,28 @@ function useCopy(
         reread,
       }
     : { state: 'unknown', ...NOTHING_READ, reread };
+}
+
+function ReviewWorktreeHead({
+  session,
+  setup,
+  onChanged,
+}: {
+  session: WorkSession;
+  setup: PaddockSetup | null;
+  onChanged: () => void;
+}) {
+  const { binding } = useBinding(session.projectId);
+  return (
+    <ReviewSetup
+      sessionId={session.sessionId}
+      projectId={session.projectId}
+      setup={setup}
+      setupCommand={binding?.setupCommand}
+      configShown
+      onChanged={onChanged}
+    />
+  );
 }
 
 function ChecksView({
@@ -358,18 +381,28 @@ export function SessionChangesPanel({
           </Menu>
         </div>
       </div>
-      {setupWord(copy.setup) ? (
-        <div className="shrink-0 border-b border-border px-3 py-2">
-          <PaddockSetupStatus
-            sessionId={session.sessionId}
-            setup={copy.setup}
-            onChanged={() => copy.reread()}
-          />
+      {setupWord(copy.setup) || (session.reviewPrOrigin && ready) ? (
+        <div className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2 empty:hidden">
+          {setupWord(copy.setup) ? (
+            <PaddockSetupStatus
+              sessionId={session.sessionId}
+              setup={copy.setup}
+              onChanged={() => copy.reread()}
+            />
+          ) : null}
+          {session.reviewPrOrigin && ready ? (
+            <ReviewWorktreeHead
+              session={session}
+              setup={copy.setup}
+              onChanged={() => copy.reread()}
+            />
+          ) : null}
         </div>
       ) : null}
       <PullRequestRow
         sessionId={session.sessionId}
         view={copy.pr}
+        review={session.reviewPrOrigin}
         onSync={() => choose('git')}
         onChanged={() => copy.reread(true)}
       />

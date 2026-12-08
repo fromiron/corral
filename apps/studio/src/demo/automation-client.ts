@@ -78,6 +78,10 @@ export function createDemoAutomation({
     prImages: async () => ({ config: { mode: 'off' }, originRepository: null }),
     savePrImages: needsServer('Captures in pull requests'),
     checkPrImages: needsServer('Captures in pull requests'),
+    createPrReviewSession: needsServer('PR review'),
+    refreshPrReviewSession: needsServer('PR review'),
+    reviewSharedConfig: async () => ABSENT,
+    trustReviewSharedConfig: needsServer('PR review'),
     regressionEvals: async (sessionId) => evals.get(sessionId) ?? [],
     createRegressionEval: async (sessionId, input) => {
       const saved = evals.get(sessionId) ?? [];

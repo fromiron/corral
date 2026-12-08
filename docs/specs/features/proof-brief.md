@@ -18,7 +18,7 @@
 - 외부 에이전트가 맡은 실행 단위는 추가 블록 뒤에 [ACP 어댑터](acp-adapter.md)의 미관측 구분으로 보인다.
 - **세션 Brief 비교와 PR 비교.** 세션 Brief는 Paddock의 기준 tree(`base_tree`)에서 작업 tree까지를 견준다. [PR](pull-requests.md#계약)의 `## Proof Brief` 절과 캡처 첨부는 PR의 비교, 곧 고른 base 브랜치와 head 커밋의 merge base tree에서 head 커밋 tree까지에 묶인다. 두 비교의 tree가 같을 때만 그 절이 관측을 싣는다. 다르면 절은 `Stale`이고, 세션 Brief가 견주는 두 tree와 PR이 견주는 base 브랜치·두 tree를 함께 적어 어느 비교가 다른지 말한다. 캡처 동의는 PR 저장소, base 브랜치, head 브랜치와 커밋, merge base 커밋과 두 tree를 함께 묶고, 어느 증빙이 이 비교의 것인지는 tree로 정한다. PR의 base를 바꾸면 그 비교에 묶인 절과 캡처 동의는 새 base로 다시 만들고, 앞의 base로 만든 동의는 쓰지 않는다. 리뷰 가이드는 세션 Brief의 비교에 묶이므로 PR의 base를 바꿔도 낡지 않는다.
 
-[외부 PR 검토 세션](pull-requests.md#같은-저장소-pr-검토-세션)의 Brief와 가이드는 고정한 merge base tree에서 고정한 PR head tree까지 비교한다. 각 캡처 서비스를 시작하기 직전에 처음 승인된 세션·사본 세대·고정 head tree·설정 해시가 유효한지 확인한다. 작업 사본이 달라지거나 원격 head·base가 이동하면 낡음을 표시한다. Brief의 `reviewComparison`은 고정한 출처, 현재 작업 tree와 마지막으로 관측한 원격 head·base를 제공한다. 비교를 갱신해도 이전 가이드와 결정은 당시 비교의 기록으로 남는다. 판단 막대에는 “이 판단은 Corral에만 기록됩니다. GitHub에는 리뷰를 남기지 않습니다.”를 표시한다.
+[외부 PR 검토 세션](pull-requests.md#같은-저장소-pr-검토-세션)의 Brief와 가이드는 고정한 merge base tree에서 고정한 PR head tree까지 비교한다. 각 캡처 서비스를 시작하기 직전에 처음 승인된 세션·사본 세대·고정 head tree·설정 해시가 유효한지 확인한다. 작업 사본이 달라지거나 원격 head·base가 이동하면 낡음을 표시한다. 작업 사본이 고정한 head tree 그대로이고 원격만 이동했으면, 기록한 tree와 지금 tree를 말하지 않고 “GitHub의 PR이 바뀌었습니다. 최신 PR 커밋을 가져온 뒤 판단하세요.”를 판단 막대에 한 번 말하며, 낡음 표시의 설명도 같은 문장이다. Brief의 `reviewComparison`은 고정한 출처, 현재 작업 tree와 마지막으로 관측한 원격 head·base를 제공한다. 비교를 갱신해도 이전 가이드와 결정은 당시 비교의 기록으로 남는다. 판단 막대에는 “이 판단은 Corral에만 기록됩니다. GitHub에는 리뷰를 남기지 않습니다.”를 모든 너비에서 글로 표시하고, 원본 폴더 반영은 보이지 않는다.
 
 ## 추가 블록의 근거
 
