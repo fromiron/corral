@@ -3588,10 +3588,16 @@ export class Coordinator {
       return false;
     if ([...this.joinDecisions.keys()].some((key) => key.startsWith(`${runId}/`))) return false;
     if (
-      Object.values(run.projection.executions).some(
-        (e) => !TERMINAL_EXECUTION_STATUSES.has(e.status),
-      ) ||
-      Object.values(run.advisors.schedule.advisors).some((slot) => slot.phase === 'reviewing')
+      Object.values(run.advisors.schedule.advisors).some((slot) => slot.phase === 'reviewing') ||
+      Object.values(run.projection.executions).some((execution) => {
+        if (TERMINAL_EXECUTION_STATUSES.has(execution.status)) return false;
+        const betweenReviews =
+          execution.status === 'waiting_message' &&
+          execution.waitingOn?.reasonCode === 'advisor_between_reviews' &&
+          run.advisors.advisors.get(execution.nodeId)?.executionId === execution.executionId &&
+          run.advisors.schedule.advisors[execution.nodeId]?.phase === 'idle';
+        return !betweenReviews;
+      })
     )
       return false;
     const splits = new Set<string>();

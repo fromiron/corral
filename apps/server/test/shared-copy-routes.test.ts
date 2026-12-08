@@ -4,9 +4,14 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { probeServer, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { HttpSseTransport, probeServer, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { SCHEMA_VERSION } from '@corral/contracts';
-import { InProcessTransport, waitForProjection } from '@corral/core';
+import {
+  InProcessTransport,
+  SESSION_ADVISOR_ID,
+  waitForProjection,
+  withSessionAdvisor,
+} from '@corral/core';
 import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -281,49 +286,89 @@ it('materializes a selected branch over HTTP while the Join stays open and fence
   expect((await post(endpoint, {})).status).toBe(404);
 });
 
-it('a server without sharing lends a Join-waiting run’s copy to the person, and continues once their work ends', async () => {
-  const { call, url, sessionId, coordinator, workspaces } = await setup(false);
-  await workspaces.stopTask(sessionId, 'dev');
-  const transport = new InProcessTransport(coordinator);
-  const { runId, receipt } = await transport.startRun({
-    schemaVersion: '0.1',
-    commandId: 'split_crew_single',
-    definition: crew(),
-    sessionId,
-    mode: 'mock',
-  });
-  assert(runId, JSON.stringify(receipt));
-  const waiting = await waitForProjection(
-    transport,
-    runId,
-    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
-  );
-  const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees);
-  assert(approval?.joinWorktrees);
-  // The person merges by hand while the run waits: their writes are not refused by it.
-  const document = await workspaces.readDocument(sessionId, 'a.txt');
-  expect(document.writable).toBe(true);
-  expect(
-    await workspaces.changeDocument(sessionId, {
-      operationId: 'merge_by_hand',
-      kind: 'save',
-      target: document.target,
-      path: 'a.txt',
-      baseHash: hash('two\n'),
-      text: 'merged\n',
-      editVersion: 2,
-    }),
-  ).toMatchObject({ state: 'succeeded' });
-  await workspaces.startTask(sessionId, {
-    operationId: 'dev_beside_join',
-    target: document.target,
-    script: 'serve',
-  });
-  const choose = (commandId: string) =>
-    call(`${url}/api/v1/runs/${runId}/commands`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
+it.each(['continue_without_apply', 'apply_and_continue'] as const)(
+  'lends the copy between Outrider reviews and resumes the isolated Join with %s',
+  async (routeId) => {
+    const manualMerge = routeId === 'continue_without_apply';
+    const finishReview = new Gate();
+    cleanups.push(async () => finishReview.open());
+    const agents = new ScriptedAgentAdapter({
+      turns: 1,
+      beforeReply: async (_turn, input) => {
+        if (input.assignment.kind === 'advisor') await finishReview.wait();
+      },
+      script: async (input, host) => {
+        if (input.nodeId === 'a1' || (manualMerge && input.nodeId === 'b')) {
+          await host.invokeTool({ name: 'read_file', args: { path: 'a.txt' } });
+          await host.invokeTool({
+            name: 'write_file',
+            args: { path: 'a.txt', text: `${input.nodeId}\n` },
+          });
+        }
+        return null;
+      },
+    });
+    const { call, url, sessionId, coordinator, workspaces } = await setup(false, agents);
+    await workspaces.stopTask(sessionId, 'dev');
+    const transport = new InProcessTransport(coordinator);
+    const { runId, receipt } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'split_crew_single',
+      definition: withSessionAdvisor(crew(), { modelProfile: 'model-a' }, ['start', 'after']),
+      sessionId,
+      mode: 'mock',
+    });
+    assert(runId, JSON.stringify(receipt));
+    const waiting = await waitForProjection(
+      transport,
+      runId,
+      (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
+    );
+    const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees);
+    assert(approval?.joinWorktrees);
+    expect(approval.joinWorktrees).toMatchObject(
+      manualMerge
+        ? { mergeStatus: 'conflict', conflictFiles: ['a.txt'] }
+        : { mergeStatus: 'clean', canApply: true },
+    );
+    const advisor = Object.values(waiting.executions).find((e) => e.nodeId === SESSION_ADVISOR_ID);
+    assert(advisor);
+    expect(advisor.status).toBe('active');
+    const { target } = await workspaces.readDocument(sessionId, 'a.txt');
+    const save = (operationId: string) =>
+      workspaces.changeDocument(sessionId, {
+        operationId,
+        kind: 'save',
+        target,
+        path: 'a.txt',
+        baseHash: hash('two\n'),
+        text: 'merged\n',
+        editVersion: 2,
+      });
+    await expect(save('during_review')).rejects.toMatchObject({
+      status: 409,
+      code: 'RUN_ALREADY_ACTIVE',
+      owner: { kind: 'run', id: runId },
+    });
+    finishReview.open();
+    await waitForProjection(
+      transport,
+      runId,
+      (p) => p.executions[advisor.executionId]?.waitingOn?.reasonCode === 'advisor_between_reviews',
+    );
+    if (manualMerge) expect(await save('merge_by_hand')).toMatchObject({ state: 'succeeded' });
+    expect((await workspaces.readDocument(sessionId, 'a.txt')).writable).toBe(true);
+    await workspaces.startTask(sessionId, {
+      operationId: 'dev_beside_join',
+      target,
+      script: 'serve',
+    });
+    expect((await workspaces.readDocument(sessionId, 'a.txt')).writable).toBe(false);
+    const http = new HttpSseTransport({ baseUrl: url, fetch: call });
+    const [subjectVersionId] = approval.subjectVersionIds;
+    assert(subjectVersionId);
+    const choose = (commandId: string) =>
+      http.sendCommand({
         schemaVersion: '0.1',
         runId,
         commandId,
@@ -332,25 +377,25 @@ it('a server without sharing lends a Join-waiting run’s copy to the person, an
         payload: {
           approvalId: approval.approvalId,
           decision: 'approve',
-          routeId: 'continue_without_apply',
-          subjectVersionId: approval.subjectVersionIds[0],
+          routeId,
+          subjectVersionId,
         },
-      }),
-    }).then((response) => response.json());
-  expect((await workspaces.readDocument(sessionId, 'a.txt')).writable).toBe(false);
-  // The run writes alone again: it continues only once the person's task has ended.
-  expect(await choose('continue_held')).toMatchObject({
-    status: 'rejected',
-    error: { code: 'RUN_ALREADY_ACTIVE' },
-  });
-  await workspaces.stopTask(sessionId, 'dev_beside_join');
-  expect(await choose('continue_free')).toMatchObject({ status: 'applied' });
-  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
-  expect((await workspaces.readDocument(sessionId, 'a.txt')).content).toEqual({
-    kind: 'text',
-    text: 'merged\n',
-  });
-});
+      });
+    expect(await choose('while_task_runs')).toMatchObject({
+      status: 'rejected',
+      error: { code: manualMerge ? 'RUN_ALREADY_ACTIVE' : 'REVISION_CONFLICT' },
+    });
+    await workspaces.stopTask(sessionId, 'dev_beside_join');
+    expect(await choose('after_task_ends')).toMatchObject({ status: 'applied' });
+    const ended = await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+    expect(ended.output?.nodeId).toBe('output');
+    expect(ended.executions[advisor.executionId]?.status).toBe('succeeded');
+    expect((await workspaces.readDocument(sessionId, 'a.txt')).content).toEqual({
+      kind: 'text',
+      text: manualMerge ? 'merged\n' : 'a1\n',
+    });
+  },
+);
 
 function parallelWriterCrew() {
   const graph = linearCorral(['entry', 'split', 'arm_a', 'arm_b', 'reader', 'writer', 'after']);
