@@ -3,18 +3,20 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WorkspacesApi } from '@corral/client';
+import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { openDatabase } from '@corral/storage-sqlite';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
+import type { GhResult, GhRunner } from '../src/pull-requests/gh.ts';
+import { ProjectPullRequests } from '../src/pull-requests/project-list.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
 });
 
-async function fixture(shallow = false) {
+async function fixture(shallow = false, list?: GhRunner) {
   const root = mkdtempSync(join(tmpdir(), 'corral-review-'));
   const original = join(root, 'original');
   const git = (...args: string[]) =>
@@ -90,6 +92,7 @@ async function fixture(shallow = false) {
       }),
     gh: async (args) => {
       calls.push(args);
+      if (list && args[1] === 'list') return list(args);
       return { code: 0, stdout: JSON.stringify(pr) };
     },
   });
@@ -111,7 +114,10 @@ async function fixture(shallow = false) {
     headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
     return fetch(url, { ...init, headers });
   };
-  const api = new WorkspacesApi({ baseUrl: server.url, fetch: call });
+  const options = { baseUrl: server.url, fetch: call };
+  const api = new WorkspacesApi(options);
+  const automation = new ProjectAutomationApi(options);
+  const sessions = new RestCorralRepository(options);
   await api.bind('default', linked);
   await api.configure('default', { trusted: true });
   await api.configure('default', { setupCommand: 'touch setup-ran', setupRevision: 0 });
@@ -130,7 +136,22 @@ async function fixture(shallow = false) {
   };
   const create = (commandId = 'review_1', number = 7) =>
     request('projects/default/pr-review-sessions', { number, commandId });
-  return { git, api, create, request, db, root, head, base, pr, calls, original, linked };
+  return {
+    git,
+    api,
+    automation,
+    sessions,
+    create,
+    request,
+    db,
+    root,
+    head,
+    base,
+    pr,
+    calls,
+    original,
+    linked,
+  };
 }
 
 it('rejects a fork before reserving a worktree', async () => {
@@ -370,4 +391,185 @@ it('deepens a shallow clone and advances the detached head only on a human refre
     next,
   );
   expect((await f.api.proofBrief(id)).headTree).toBe(f.git('rev-parse', 'HEAD^{tree}'));
+});
+
+function listRow(number: number) {
+  return {
+    number,
+    title: 'PR ' + number,
+    url: 'https://github.com/acme/widgets/pull/' + number,
+    isDraft: false,
+    author: { login: 'octo' },
+    headRefName: 'topic',
+    headRefOid: '1'.repeat(40),
+    baseRefName: 'main',
+    headRepositoryOwner: { login: 'ACME' },
+    headRepository: { name: 'Widgets' },
+    statusCheckRollup: [{ conclusion: 'SUCCESS' }, { state: 'PENDING' }],
+    reviewDecision: 'REVIEW_REQUIRED',
+    updatedAt: '2026-12-01T00:00:00Z',
+  };
+}
+
+it('denies the project PR list without a GitHub origin and rejects unknown filters before calling gh', async () => {
+  const f = await fixture();
+  const path = 'projects/default/pull-requests';
+  expect((await f.request(path + '?filter=unknown')).body.error.code).toBe('SCHEMA_INVALID');
+  f.git('remote', 'set-url', 'origin', 'https://example.com/acme/widgets');
+  expect((await f.request(path + '?filter=all')).body.error.code).toBe('CAPABILITY_DENIED');
+  expect(f.calls).toEqual([]);
+});
+
+it('filters the project PR list in gh before the limit and only truncates on a 51st row', async () => {
+  const rows = Array.from({ length: 51 }, (_, i) => listRow(i + 1));
+  const f = await fixture(false, async () => ({ code: 0, stdout: JSON.stringify(rows) }));
+  for (const [filter, args, count] of [
+    ['mine', ['--author', '@me'], 51],
+    ['review_requested', ['--search', 'review-requested:@me'], 50],
+    ['all', [], 0],
+  ] as const) {
+    rows.length = count;
+    const list = await f.automation.listProjectPullRequests('default', filter);
+    expect(list).toMatchObject({
+      kind: 'ready',
+      repository: 'acme/widgets',
+      filter,
+      truncated: count > 50,
+    });
+    assert(list.kind === 'ready');
+    expect(list.items.map((item) => item.number)).toEqual(
+      rows.slice(0, 50).map((item) => item.number),
+    );
+    if (count)
+      expect(list.items[0]).toEqual({
+        number: 1,
+        title: 'PR 1',
+        url: 'https://github.com/acme/widgets/pull/1',
+        isDraft: false,
+        author: 'octo',
+        headRefName: 'topic',
+        headRefOid: '1'.repeat(40),
+        baseRefName: 'main',
+        isFork: false,
+        checks: { passed: 1, pending: 1, failed: 0 },
+        reviewDecision: 'review_required',
+        updatedAt: '2026-12-01T00:00:00Z',
+        linkedSession: null,
+      });
+    expect(f.calls.at(-1)).toEqual([
+      'pr',
+      'list',
+      '--repo',
+      'acme/widgets',
+      '--state',
+      'open',
+      ...args,
+      '--limit',
+      '51',
+      '--json',
+      'number,title,url,isDraft,author,headRefName,headRefOid,baseRefName,headRepositoryOwner,headRepository,statusCheckRollup,reviewDecision,updatedAt',
+    ]);
+  }
+  expect(f.calls).toHaveLength(3);
+});
+
+it('merges concurrent project PR list reads and retains only the matching last observation on failure', async () => {
+  let result: GhResult = { code: 0, stdout: JSON.stringify([listRow(7)]) };
+  const db = openDatabase(':memory:');
+  cleanup.push(async () => {
+    db.close();
+  });
+  let calls = 0;
+  const service = new ProjectPullRequests({
+    db,
+    now: () => '2026-12-02T00:00:00Z',
+    gh: async () => {
+      calls++;
+      return result;
+    },
+  });
+  const project = {
+    projectId: 'default',
+    bindingId: 'binding',
+    root: '.',
+    repository: 'acme/widgets',
+  };
+  const list = () => service.list(project, 'all');
+  const [first, second] = await Promise.all([list(), list(), service.list(project, 'mine')]);
+  expect(calls).toBe(2);
+  expect(second).toEqual(first);
+  expect(first.kind).toBe('ready');
+  result = { code: 1, stdout: '', stderr: 'HTTP 403: rate limit exceeded' };
+  expect(await list()).toEqual({
+    kind: 'read_failed',
+    repository: 'acme/widgets',
+    filter: 'all',
+    lastObserved: first,
+  });
+  expect(await service.list(project, 'review_requested')).toMatchObject({
+    kind: 'read_failed',
+    lastObserved: null,
+  });
+  expect(await service.list({ ...project, projectId: 'other' }, 'all')).toMatchObject({
+    kind: 'read_failed',
+    lastObserved: null,
+  });
+  result = { code: 'missing', stdout: '' };
+  expect(await list()).toMatchObject({ kind: 'gh_missing', lastObserved: first });
+  result = { code: 4, stdout: '' };
+  expect(await list()).toMatchObject({ kind: 'gh_signed_out', lastObserved: first });
+});
+
+it('links the current review before the author in the project PR list and excludes forks, archived and replaced copies', async () => {
+  const row = listRow(7);
+  let response: GhResult | undefined;
+  const f = await fixture(
+    false,
+    async () => response ?? { code: 0, stdout: JSON.stringify([row]) },
+  );
+  const list = () => f.automation.listProjectPullRequests('default', 'all');
+  const author = await f.sessions.createSession({ projectId: 'default', title: 'Author' });
+  assert(author.ok);
+  const authorId = author.session.sessionId;
+  const copy = await f.api.createWorktree(authorId);
+  row.headRefName = f.git(
+    '-C',
+    join(f.root, 'copies', copy.bindingId, authorId),
+    'branch',
+    '--show-current',
+  );
+  const authorLink = { sessionId: authorId, title: 'Author', kind: 'author' };
+  expect(await list()).toMatchObject({ items: [{ linkedSession: authorLink }] });
+  const review = (await f.create()).body.session;
+  expect(await list()).toMatchObject({
+    items: [{ linkedSession: { sessionId: review.sessionId, kind: 'review' } }],
+  });
+  row.headRepository.name = 'other';
+  expect(await list()).toMatchObject({ items: [{ isFork: true, linkedSession: null }] });
+  row.headRepository.name = 'Widgets';
+  expect(
+    await f.sessions.updateSession(review.sessionId, {
+      archived: true,
+      expectedRevision: review.revision,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await list()).toMatchObject({ items: [{ linkedSession: authorLink }] });
+  await f.api.removeWorktree(authorId);
+  const next = await f.api.createWorktree(authorId);
+  expect(next.copyGeneration).toBeGreaterThan(copy.copyGeneration);
+  f.git('-C', join(f.root, 'copies', next.bindingId, authorId), 'switch', '-qc', 'replacement');
+  response = { code: 1, stdout: '', stderr: 'HTTP 403: rate limit exceeded' };
+  expect(await list()).toMatchObject({
+    kind: 'read_failed',
+    lastObserved: { items: [{ linkedSession: null }] },
+  });
+  response = { code: 0, stdout: JSON.stringify([row]) };
+  expect(await list()).toMatchObject({ items: [{ linkedSession: null }] });
+  expect(f.db.prepare('SELECT count(*) FROM pull_request_watches').pluck().get()).toBe(0);
+  expect(
+    (await f.request('projects/default/inbox')).body.filter(
+      (i: { kind: string }) => i.kind === 'pull_request',
+    ),
+  ).toEqual([]);
+  expect(f.calls.filter((args) => args[1] === 'list')).toHaveLength(6);
 });

@@ -14,6 +14,9 @@ import {
 import { ProofBriefView, VisualScenarioConfig } from './proof-brief.ts';
 import {
   CreatePrReviewSessionRequest,
+  ProjectPullRequestFilter,
+  ProjectPullRequestItem,
+  ProjectPullRequestList,
   RefreshPrReviewSessionRequest,
   ReviewPrOrigin,
 } from './pull-requests.ts';
@@ -26,6 +29,21 @@ import { ReviewArtifact } from './review.ts';
 import { SecretResponseSubmission } from './secret-requests.ts';
 
 const SOURCES = {
+  'project-pull-request-filter.schema.json': [
+    ProjectPullRequestFilter,
+    'urn:corral:project-pull-request-filter:1',
+    'ProjectPullRequestFilter',
+  ],
+  'project-pull-request-item.schema.json': [
+    ProjectPullRequestItem,
+    'urn:corral:project-pull-request-item:1',
+    'ProjectPullRequestItem',
+  ],
+  'project-pull-request-list.schema.json': [
+    ProjectPullRequestList,
+    'urn:corral:project-pull-request-list:1',
+    'ProjectPullRequestList',
+  ],
   'review-pr-origin.schema.json': [
     ReviewPrOrigin,
     'urn:corral:review-pr-origin:1',

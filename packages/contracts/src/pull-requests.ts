@@ -44,6 +44,51 @@ export const PullRequestSummary = z.strictObject({
 });
 export type PullRequestSummary = z.infer<typeof PullRequestSummary>;
 
+export const ProjectPullRequestFilter = z.enum(['all', 'review_requested', 'mine']);
+export type ProjectPullRequestFilter = z.infer<typeof ProjectPullRequestFilter>;
+
+export const ProjectPullRequestItem = PullRequestSummary.pick({
+  number: true,
+  title: true,
+  url: true,
+  isDraft: true,
+  headRefName: true,
+  baseRefName: true,
+  checks: true,
+}).extend({
+  author: z.string().nullable(),
+  headRefOid: CommitSha,
+  isFork: z.boolean(),
+  reviewDecision: PullRequestSummary.shape.review,
+  updatedAt: z.iso.datetime(),
+  linkedSession: z
+    .strictObject({
+      sessionId: Identifier,
+      title: z.string(),
+      kind: z.enum(['review', 'author']),
+    })
+    .nullable(),
+});
+export type ProjectPullRequestItem = z.infer<typeof ProjectPullRequestItem>;
+
+const projectListScope = { repository: z.string().min(1), filter: ProjectPullRequestFilter };
+const projectListObservation = z.strictObject({
+  kind: z.literal('ready'),
+  ...projectListScope,
+  observedAt: z.iso.datetime(),
+  truncated: z.boolean(),
+  items: z.array(ProjectPullRequestItem).max(50),
+});
+export const ProjectPullRequestList = z.discriminatedUnion('kind', [
+  projectListObservation,
+  z.strictObject({
+    kind: z.enum(['gh_missing', 'gh_signed_out', 'read_failed']),
+    ...projectListScope,
+    lastObserved: projectListObservation.nullable(),
+  }),
+]);
+export type ProjectPullRequestList = z.infer<typeof ProjectPullRequestList>;
+
 export const PullRequestHead = z.strictObject({
   branch: z.string().min(1).max(255),
   commit: CommitSha,
