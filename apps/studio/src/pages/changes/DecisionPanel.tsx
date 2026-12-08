@@ -3,6 +3,7 @@ import type {
   IntegrationResultView,
   ReviewDecisionView,
 } from '@corral/client';
+import type { ReviewDecisionRequest } from '@corral/contracts';
 import {
   Button,
   cn,
@@ -31,6 +32,8 @@ export function DecisionPanel({
   sessionId,
   from,
   to,
+  expectedCopyGeneration,
+  expectedComparison,
   changed,
   linked,
   review = false,
@@ -44,6 +47,8 @@ export function DecisionPanel({
   sessionId: string;
   from: string;
   to: string;
+  expectedCopyGeneration?: number | undefined;
+  expectedComparison?: ReviewDecisionRequest['expectedComparison'] | undefined;
   changed: number;
   linked: boolean;
   review?: boolean;
@@ -131,7 +136,15 @@ export function DecisionPanel({
     node.focus();
   }, []);
   const decide = async (decision: 'approved' | 'changes_requested') => {
-    await workspaces?.decide(sessionId, { from, to, decision, note: '' });
+    const request: ReviewDecisionRequest = {
+      from,
+      to,
+      decision,
+      note: '',
+      ...(expectedCopyGeneration !== undefined ? { expectedCopyGeneration } : {}),
+      ...(expectedComparison ? { expectedComparison } : {}),
+    };
+    await workspaces?.decide(sessionId, request);
     focusNext.current = true;
     setPlan(null);
     await reload();

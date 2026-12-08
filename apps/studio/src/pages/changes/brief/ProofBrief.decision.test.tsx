@@ -171,6 +171,48 @@ it('records the decision for the compared trees and moves focus to its state', a
   expect(document.activeElement).toBe(state);
 });
 
+it('binds review decisions to the displayed copy generation and pinned PR comparison', async () => {
+  const origin = {
+    repository: 'acme/widget',
+    number: 128,
+    headRefName: 'feat/pr-128',
+    headSha: 'c'.repeat(40),
+    baseRefName: 'main',
+    baseSha: 'd'.repeat(40),
+    mergeBase: 'e'.repeat(40),
+    observedAt: '2026-12-08T08:00:00.000Z',
+  };
+  const workspaces = services(
+    briefView({
+      reviewComparison: {
+        origin,
+        copyGeneration: 4,
+        workingTree: HEAD,
+        remote: null,
+      },
+    }),
+  );
+  const { container } = await render(
+    <ProofBriefPanel session={{ ...session, reviewPrOrigin: origin }} />,
+  );
+  await settle();
+  await click(button(bar(container), 'Approve these changes'));
+  await settle();
+  expect(workspaces.decide).toHaveBeenCalledWith('session', {
+    from: BASE,
+    to: HEAD,
+    decision: 'approved',
+    note: '',
+    expectedCopyGeneration: 4,
+    expectedComparison: {
+      headSha: origin.headSha,
+      baseRefName: origin.baseRefName,
+      baseSha: origin.baseSha,
+      mergeBase: origin.mergeBase,
+    },
+  });
+});
+
 it('keeps capture and project tools on the panel frame only', async () => {
   const brief = briefView({ visualCompare: visualBlock({ provenance: unavailable('not_run') }) });
   services(brief);

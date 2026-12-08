@@ -477,8 +477,11 @@ export function GitPanel({
       setSummaryFocus(revealBranch);
     }
   }
+  const remote =
+    status?.head.upstream?.name.split('/')[0] ??
+    (status?.remotes?.includes('origin') ? 'origin' : status?.remotes?.[0]);
   const eligibleKey = status ? `${sessionId}:${source}` : null;
-  const eligible = Boolean(status?.rewrittenPush?.eligible);
+  const eligible = Boolean(status?.rewrittenPush?.eligible && remote === 'origin');
   const [eligibleSeen, setEligibleSeen] = useState<{ key: string; eligible: boolean } | null>(null);
   const [pushFocus, setPushFocus] = useState(0);
   if (eligibleKey && (eligibleSeen?.key !== eligibleKey || eligibleSeen.eligible !== eligible)) {
@@ -506,9 +509,6 @@ export function GitPanel({
     },
     [pushFocus],
   );
-  const remote =
-    status?.head.upstream?.name.split('/')[0] ??
-    (status?.remotes?.includes('origin') ? 'origin' : status?.remotes?.[0]);
   const upstreamBranch = status?.head.upstream?.name.split('/').slice(1).join('/');
   const others = status?.branches?.filter((branch) => branch !== status.head.branch) ?? [];
   /** Unsaved documents of this copy stay unsaved; switching would read the other branch. */
@@ -786,7 +786,7 @@ export function GitPanel({
                     >
                       {t('push')}
                     </Button>
-                    {status.rewrittenPush?.eligible && status.head.branch ? (
+                    {status.rewrittenPush?.eligible && remote === 'origin' && status.head.branch ? (
                       <Button
                         ref={focusPushRewritten}
                         variant="tertiary"

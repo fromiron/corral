@@ -3430,12 +3430,7 @@ export class WorkspacesApi {
   }
   decide(
     sessionId: string,
-    decision: {
-      from: string;
-      to: string;
-      decision: 'approved' | 'changes_requested';
-      note: string;
-    },
+    decision: import('@corral/contracts').ReviewDecisionRequest,
   ): Promise<{ decisionId: string }> {
     return this.send(`${this.s(sessionId)}/decisions`, 'POST', decision);
   }

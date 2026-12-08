@@ -346,6 +346,17 @@ export function ProofBriefPanel({
               sessionId={session.sessionId}
               from={brief.baseTree}
               to={brief.headTree}
+              expectedCopyGeneration={brief.reviewComparison?.copyGeneration}
+              expectedComparison={
+                brief.reviewComparison
+                  ? {
+                      headSha: brief.reviewComparison.origin.headSha,
+                      baseRefName: brief.reviewComparison.origin.baseRefName,
+                      baseSha: brief.reviewComparison.origin.baseSha,
+                      mergeBase: brief.reviewComparison.origin.mergeBase,
+                    }
+                  : undefined
+              }
               changed={tick}
               linked={Boolean(binding)}
               review={Boolean(session.reviewPrOrigin)}

@@ -16,6 +16,8 @@ import { beginAttachmentCapture, COMPOSER_ATTACH } from '../context/bridge.ts';
 import { memoryPromptStash } from '../promptStash.testing.ts';
 import { Composer } from './Composer.tsx';
 
+Element.prototype.getAnimations ??= () => [];
+
 const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
   navigate: vi.fn(),

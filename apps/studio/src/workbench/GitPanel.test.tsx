@@ -822,3 +822,22 @@ it('leaves the branch section closed when the first read already allows a rewrit
   expect(control(f.container, 'Git.pushRewritten')).toHaveLength(1);
   expect(branchSection(f.container)?.open).toBe(false);
 });
+
+it('hides rewritten push and keeps the branch section closed when tracking a non-origin remote', async () => {
+  sessionStorage.clear();
+  documents.value = {};
+  const base = branchStatus();
+  const f = await mount({
+    gitStatus: vi.fn(async () => ({
+      ...base,
+      remotes: ['origin', 'upstream'],
+      head: { ...base.head, upstream: { name: 'upstream/feat', ahead: 1, behind: 1 } },
+      rewrittenPush: { ...lease, eligible: true, remoteCommitCount: 2 },
+    })),
+    gitChange: vi.fn(),
+    binding: vi.fn(async () => ({ trusted: true })),
+  });
+  await settled();
+  expect(control(f.container, 'Git.pushRewritten')).toHaveLength(0);
+  expect(branchSection(f.container)?.open).toBe(false);
+});

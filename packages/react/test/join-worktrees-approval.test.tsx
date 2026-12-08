@@ -96,8 +96,8 @@ it('names each branch by its first step in arm order and decides by its own two 
       routeId: 'apply_and_continue',
     }),
   );
-  await vi.waitFor(() => expect(f.button('Continue without applying')).toBeEnabled());
-  fireEvent.click(f.button('Continue without applying') as HTMLElement);
+  await vi.waitFor(() => expect(f.button('Continue with the current worktree')).toBeEnabled());
+  fireEvent.click(f.button('Continue with the current worktree') as HTMLElement);
   await vi.waitFor(() =>
     expect(f.resolveApproval).toHaveBeenLastCalledWith('approval_join', 'approve', {
       routeId: 'continue_without_apply',
@@ -117,7 +117,9 @@ it('holds the apply back with its reason on a conflict, counting each branch’s
   const apply = f.button('Apply to the worktree and continue');
   expect(apply).toBeDisabled();
   const reason = within(f.card).getByRole('status');
-  expect(reason.textContent).toBe('1 conflicting file: merge the branches in the Git view.');
+  expect(reason.textContent).toBe(
+    '1 conflicting file: merge in the Git view, then continue with the current worktree.',
+  );
   expect(apply?.getAttribute('aria-describedby')).toBe(reason.id);
   const counts = [...f.card.querySelectorAll('[data-join-arm]')].map(
     (row) => row.querySelector('[data-slot="badge"]')?.textContent ?? null,
@@ -142,7 +144,7 @@ it.each([
   const f = setup(value);
   expect(f.button('Apply to the worktree and continue')).toBeDisabled();
   expect(within(f.card).getByRole('status').textContent).toBe(line);
-  expect(f.button('Continue without applying')).toBeEnabled();
+  expect(f.button('Continue with the current worktree')).toBeEnabled();
 });
 
 it('creates the branches once for the Git view, leaves the decision open and names them', async () => {
@@ -207,6 +209,6 @@ it('says which way a decided Join went', () => {
     </IntlProvider>,
   );
   expect(screen.getByTestId('approved-approval_join').textContent).toBe(
-    'Continued without applying the branch changes',
+    'Continued with the current worktree',
   );
 });
