@@ -469,12 +469,15 @@ export function GitPanel({
     if (mergeBranch) setBranchOpen(true);
   }
   const [revealSeen, setRevealSeen] = useState(0);
-  const [summaryFocus, setSummaryFocus] = useState(0);
+  const [summaryFocus, setSummaryFocus] = useState<{ token: number; bodyOnly: boolean }>({
+    token: 0,
+    bodyOnly: false,
+  });
   if (revealBranch !== revealSeen) {
     setRevealSeen(revealBranch);
     if (revealBranch) {
       setBranchOpen(true);
-      setSummaryFocus(revealBranch);
+      setSummaryFocus((previous) => ({ token: previous.token + 1, bodyOnly: false }));
     }
   }
   const remote =
@@ -483,31 +486,25 @@ export function GitPanel({
   const eligibleKey = status ? `${sessionId}:${source}` : null;
   const eligible = Boolean(status?.rewrittenPush?.eligible && remote === 'origin');
   const [eligibleSeen, setEligibleSeen] = useState<{ key: string; eligible: boolean } | null>(null);
-  const [pushFocus, setPushFocus] = useState(0);
   if (eligibleKey && (eligibleSeen?.key !== eligibleKey || eligibleSeen.eligible !== eligible)) {
     setEligibleSeen({ key: eligibleKey, eligible });
     if (eligible && eligibleSeen?.key === eligibleKey) {
       setBranchOpen(true);
-      setPushFocus((count) => count + 1);
+      setSummaryFocus((previous) => ({ token: previous.token + 1, bodyOnly: true }));
     }
   }
   const summaryFocused = useRef(0);
   const focusSummary = useCallback(
     (node: HTMLElement | null) => {
-      if (!node || !summaryFocus || summaryFocused.current === summaryFocus) return;
-      summaryFocused.current = summaryFocus;
-      if (!typingElsewhere()) node.focus();
+      if (!node || !summaryFocus.token || summaryFocused.current === summaryFocus.token) return;
+      summaryFocused.current = summaryFocus.token;
+      if (summaryFocus.bodyOnly) {
+        if (!document.activeElement || document.activeElement === document.body) node.focus();
+      } else if (!typingElsewhere()) {
+        node.focus();
+      }
     },
     [summaryFocus],
-  );
-  const pushFocused = useRef(0);
-  const focusPushRewritten = useCallback(
-    (node: HTMLButtonElement | null) => {
-      if (!node || !pushFocus || pushFocused.current === pushFocus) return;
-      pushFocused.current = pushFocus;
-      if (!document.activeElement || document.activeElement === document.body) node.focus();
-    },
-    [pushFocus],
   );
   const upstreamBranch = status?.head.upstream?.name.split('/').slice(1).join('/');
   const others = status?.branches?.filter((branch) => branch !== status.head.branch) ?? [];
@@ -788,7 +785,6 @@ export function GitPanel({
                     </Button>
                     {status.rewrittenPush?.eligible && remote === 'origin' && status.head.branch ? (
                       <Button
-                        ref={focusPushRewritten}
                         variant="tertiary"
                         tone="warning"
                         disabled={Boolean(busy || unconfirmed)}

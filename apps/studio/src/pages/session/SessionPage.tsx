@@ -1409,6 +1409,11 @@ function WorkSessionPage() {
         }}
       />
       <ArchivedSessionNotice key={session.sessionId} session={session} />
+      {!onScreen && candidateFailed?.sessionId === session.sessionId ? (
+        <p role="alert" className="shrink-0 px-4 py-1.5 text-caption text-destructive">
+          {tpreview('candidateFailed', { address: `localhost:${candidateFailed.port}` })}
+        </p>
+      ) : null}
       {session.triage?.reason && !session.archivedAt ? (
         <p role="status" className="shrink-0 px-4 py-1.5 text-caption text-muted-foreground">
           <SessionTriageStatus triage={session.triage} />

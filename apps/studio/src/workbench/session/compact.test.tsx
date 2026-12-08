@@ -1039,6 +1039,30 @@ describe('Mod+S in the composer', () => {
     expect(stashed()).toEqual([]);
   });
 
+  it('reads current IndexedDB entries on Mod+S before deciding whether to restore directly or open the picker', async () => {
+    await keep('cached entry');
+    const { container } = await mount(null);
+    const refresh = vi.spyOn(promptStash, 'refresh').mockImplementationOnce(async () => [
+      {
+        sessionId: 'session',
+        id: 'other-window',
+        text: 'from second window',
+        textAttachments: [],
+        pinTokens: {},
+        images: [],
+        createdAt: '2026-12-08T09:00:00.000Z',
+      },
+      ...stashed(),
+    ]);
+    const input = container.querySelector('textarea') as HTMLTextAreaElement;
+    input.focus();
+    await pressStash(input);
+    expect(refresh).toHaveBeenCalledWith('session');
+    expect(input.value).toBe('');
+    expect(stashed()).toHaveLength(1);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
   it('opens the stash on the newest draft when several are kept', async () => {
     await keep('older draft');
     await keep('newer draft');

@@ -2421,6 +2421,15 @@ export interface ChangeSetView {
   unavailable: string | null;
   files: FileChangeView[];
   runs?: string[];
+  reviewComparison?: {
+    copyGeneration: number;
+    origin: {
+      headSha: string;
+      baseRefName: string;
+      baseSha: string;
+      mergeBase: string;
+    };
+  };
 }
 
 export type FileSideView =
@@ -2654,11 +2663,12 @@ export class WorkspacesApi {
   materializeJoinBranches(
     runId: string,
     splitActivationId: string,
+    armIndices?: number[],
   ): Promise<{ branches: { armIndex: number; branch: string }[] }> {
     return this.send(
       `/runs/${encodeURIComponent(runId)}/join-worktrees/${encodeURIComponent(splitActivationId)}/materialize-branches`,
       'POST',
-      {},
+      armIndices ? { armIndices } : {},
     );
   }
   registerInteractiveCanvas(registration: {

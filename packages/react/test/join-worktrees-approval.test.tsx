@@ -212,3 +212,25 @@ it('says which way a decided Join went', () => {
     'Continued with the current worktree',
   );
 });
+
+it('marks the active primary button for response focus when apply is blocked', async () => {
+  const onMergeInGit = vi.fn(async () => [{ armIndex: 0, branch: 'corral/run_1/split_1/arm-0' }]);
+  const f = setup(
+    join({
+      mergeStatus: 'conflict',
+      mergedTreeHash: null,
+      conflictFiles: ['src/a.ts'],
+      canApply: false,
+    }),
+    onMergeInGit,
+  );
+  expect(f.card.querySelector('[data-approval-action="primary"]')?.textContent?.trim()).toBe(
+    'Merge in the Git view',
+  );
+  fireEvent.click(f.button('Merge in the Git view') as HTMLElement);
+  await vi.waitFor(() =>
+    expect(f.card.querySelector('[data-approval-action="primary"]')?.textContent?.trim()).toBe(
+      'Continue with the current worktree',
+    ),
+  );
+});

@@ -382,6 +382,7 @@ export class ReviewService {
     const { expectedCopyGeneration, expectedComparison } = input;
     const pinned = copy.reviewPrOrigin;
     if (
+      (pinned && (expectedCopyGeneration === undefined || !expectedComparison)) ||
       (expectedCopyGeneration !== undefined && expectedCopyGeneration !== copy.copyGeneration) ||
       (expectedComparison &&
         (!pinned ||

@@ -515,6 +515,9 @@ export function ReviewContent({
                   sessionId={session.sessionId}
                   from={changes.from}
                   to={changes.to}
+                  expectedCopyGeneration={changes.reviewComparison?.copyGeneration}
+                  expectedComparison={changes.reviewComparison?.origin}
+                  onConflict={() => setVersion((value) => value + 1)}
                   changed={version}
                   linked={Boolean(binding)}
                   review={Boolean(session.reviewPrOrigin)}

@@ -2,6 +2,7 @@ import type { JoinWorktrees } from '@corral/contracts';
 import type { JoinBranch, MergeInGit } from '@corral/react/components';
 import { useNavigate } from '@tanstack/react-router';
 import { useServices } from '../services.tsx';
+import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 export function branchToMerge(
   join: Pick<JoinWorktrees, 'arms' | 'conflictFiles'>,
@@ -28,7 +29,12 @@ export function useMergeInGit(
   return async (approval, armIndex) => {
     const join = approval.joinWorktrees;
     if (!join) return [];
-    const { branches } = await workspaces.materializeJoinBranches(runId, join.splitActivationId);
+    const { branches } = await workspaces.materializeJoinBranches(
+      runId,
+      join.splitActivationId,
+      armIndex === undefined ? undefined : [armIndex],
+    );
+    readWorkspaceAgain();
     const merge = branchToMerge(join, branches, armIndex);
     await navigate({
       to: '/sessions/$sessionId',

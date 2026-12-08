@@ -288,6 +288,8 @@ export function SessionChangesPanel({
   if (!visited.has(shown)) setVisited(new Set([...visited, shown]));
   const [rangeSlot, setRangeSlot] = useState<HTMLDivElement | null>(null);
   const [revealBranch, setRevealBranch] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const childCopyChanged = refreshTick ? `${copyChanged ?? ''}\n${refreshTick}` : copyChanged;
   const choose = (next: ChangesView) => {
     setView(next);
     if (next === 'review') onReviewChange(search);
@@ -408,7 +410,10 @@ export function SessionChangesPanel({
           setRevealBranch((count) => count + 1);
           choose('git');
         }}
-        onChanged={() => copy.reread(true)}
+        onChanged={() => {
+          setRefreshTick((count) => count + 1);
+          copy.reread(true);
+        }}
       />
       {failed ? (
         <div className="flex shrink-0 flex-col items-start gap-2 p-3">
@@ -447,7 +452,7 @@ export function SessionChangesPanel({
             key={session.sessionId}
             session={session}
             shown={visible && shown === 'brief'}
-            copyChanged={copyChanged}
+            copyChanged={childCopyChanged}
           />
         ) : null}
       </TabPanel>
@@ -461,7 +466,7 @@ export function SessionChangesPanel({
             onPrepareCopy={() => choose('git')}
             onSessionChange={onSessionChange}
             shown={visible && shown === 'review'}
-            copyChanged={copyChanged}
+            copyChanged={childCopyChanged}
             onAttach={onAttach}
           />
         ) : null}

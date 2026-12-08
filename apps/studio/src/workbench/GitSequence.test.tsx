@@ -250,3 +250,10 @@ it('picks the branch a later address names while the view stays open', async () 
     expect.objectContaining({ branch: 'corral/run_1/split_1/arm-1', branchCommit: '8'.repeat(40) }),
   );
 });
+
+it('disables merge preparation while a requested branch is missing instead of falling back', async () => {
+  const view = await mount(state, status, 'corral/run_1/split_1/arm-missing');
+  expect(view.button('reviewMerge')?.disabled).toBe(true);
+  await view.click('reviewMerge');
+  expect(view.onCommand).not.toHaveBeenCalled();
+});

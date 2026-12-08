@@ -47,7 +47,12 @@ export function JoinWorktreesCard({
     setMerging(true);
     setFailure(null);
     try {
-      setBranches(await onMergeInGit(approval, armIndex));
+      const created = await onMergeInGit(approval, armIndex);
+      setBranches((previous) => {
+        const byArm = new Map(previous.map((item) => [item.armIndex, item]));
+        for (const item of created) byArm.set(item.armIndex, item);
+        return [...byArm.values()].sort((a, b) => a.armIndex - b.armIndex);
+      });
     } catch (cause) {
       setFailure(
         t('materializeFailed', {
@@ -67,6 +72,7 @@ export function JoinWorktreesCard({
         <span className={compact ? 'flex basis-full' : 'mr-auto flex'}>
           <Button
             variant={mergeFirst ? 'primary' : 'tertiary'}
+            data-approval-action={mergeFirst ? 'primary' : undefined}
             disabled={busy || merging}
             onClick={() => void mergeInGit()}
           >
@@ -78,14 +84,14 @@ export function JoinWorktreesCard({
         <Button
           variant={blocked && !mergeFirst ? 'primary' : 'secondary'}
           disabled={busy}
-          data-approval-action="route"
+          data-approval-action={blocked && !mergeFirst ? 'primary' : 'route'}
           onClick={() => onDecide('continue_without_apply')}
         >
           {t('continue')}
         </Button>
         <Button
           variant={!blocked ? 'primary' : mergeFirst ? 'tertiary' : 'secondary'}
-          data-approval-action="primary"
+          data-approval-action={!blocked ? 'primary' : 'route'}
           disabled={busy || !ready}
           {...(blocked ? { 'aria-describedby': reason } : {})}
           onClick={() => onDecide('apply_and_continue')}

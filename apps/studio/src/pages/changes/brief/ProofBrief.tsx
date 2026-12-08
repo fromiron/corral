@@ -357,6 +357,7 @@ export function ProofBriefPanel({
                     }
                   : undefined
               }
+              onConflict={again}
               changed={tick}
               linked={Boolean(binding)}
               review={Boolean(session.reviewPrOrigin)}

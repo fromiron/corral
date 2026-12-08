@@ -949,13 +949,23 @@ function SessionComposer({
   const [stashRequest, setStashRequest] = useState(0);
   const stashByKey = () => {
     if (busy || stashing) return;
-    const [only, ...more] = stashEntries;
-    if (canStash) void stashDraft();
-    else if (only && !more.length) void restoreStashed(only);
-    else if (only) {
-      void services.promptStash.pruneExpired(session.sessionId);
-      setStashRequest((count) => count + 1);
+    if (canStash) {
+      void stashDraft();
+      return;
     }
+    const sessionId = session.sessionId;
+    const before = draftShape();
+    setStashing(true);
+    void services.promptStash.refresh(sessionId).then((current) => {
+      if (mounted.current) setStashing(false);
+      if (!stillHere(sessionId) || draftShape() !== before) return;
+      const [only, ...more] = current;
+      if (only && !more.length) void restoreStashed(only);
+      else if (only) {
+        void services.promptStash.pruneExpired(sessionId);
+        setStashRequest((count) => count + 1);
+      }
+    });
   };
   const aside = useAside({
     sessionId: session.sessionId,

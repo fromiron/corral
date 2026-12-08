@@ -303,6 +303,15 @@ export interface ChangeSet {
   unavailable: string | null;
   files: FileChange[];
   runs?: string[];
+  reviewComparison?: {
+    copyGeneration: number;
+    origin: {
+      headSha: string;
+      baseRefName: string;
+      baseSha: string;
+      mergeBase: string;
+    };
+  };
 }
 
 export interface FileVersions {
@@ -3407,9 +3416,38 @@ export class WorkspaceService implements FileTools {
       }
       file.provenance = actual === expected ? 'managed_agent' : 'mixed';
     }
-    if (!timeline) return { scope, from, to, unavailable: null, files };
+    const copy = scope.kind === 'session' ? this.copyOf(sessionId) : null;
+    const reviewComparison =
+      copy?.reviewPrOrigin && copy.pinnedHeadTree
+        ? {
+            copyGeneration: copy.copyGeneration,
+            origin: {
+              headSha: copy.reviewPrOrigin.headSha,
+              baseRefName: copy.reviewPrOrigin.baseRefName,
+              baseSha: copy.reviewPrOrigin.baseSha,
+              mergeBase: copy.reviewPrOrigin.mergeBase,
+            },
+          }
+        : undefined;
+    if (!timeline)
+      return {
+        scope,
+        from,
+        to,
+        unavailable: null,
+        files,
+        ...(reviewComparison ? { reviewComparison } : {}),
+      };
     const runs = await this.groupByRun(row.worktree_path, from, to, files, timeline);
-    return { scope, from, to, unavailable: null, files, runs };
+    return {
+      scope,
+      from,
+      to,
+      unavailable: null,
+      files,
+      runs,
+      ...(reviewComparison ? { reviewComparison } : {}),
+    };
   }
 
   /** Each path Corral changed, with the content hash its last applied operation left (null: none). */

@@ -140,8 +140,10 @@ it('gives each row one action: its linked session, a review to open, or GitHub f
   const linked = f.row(1)?.querySelector('a');
   expect(linked?.getAttribute('href')).toBe('/sessions/session_9');
   expect(linked?.getAttribute('aria-label')).toBe('Open session: Review the parser');
-  expect(f.buttons(f.row(1))).toEqual(['Review the parser']);
-  expect(f.buttons(f.row(2))).toEqual(['Open review']);
+  expect(f.row(1)?.querySelectorAll('button, a')).toHaveLength(1);
+  expect(linked?.textContent).toContain('Review the parser');
+  expect(f.row(2)?.querySelectorAll('button, a')).toHaveLength(1);
+  expect(f.row(2)?.querySelector('button')?.getAttribute('aria-label')).toBe('Open review');
   const fork = f.row(3);
   expect(fork?.textContent).toContain('Fork');
   const link = fork?.querySelector('a');
@@ -155,7 +157,7 @@ it('gives each row one action: its linked session, a review to open, or GitHub f
   );
 });
 
-it('stretches the one action over its row, but never a fork’s GitHub link', async () => {
+it('makes each same-repo row one native link or button with title and badges inside, never a fork', async () => {
   const list = ready('all', [
     item(1, {
       linkedSession: { sessionId: 'session_9', title: 'Review the parser', kind: 'review' },
@@ -165,23 +167,24 @@ it('stretches the one action over its row, but never a fork’s GitHub link', as
     item(3, { isFork: true }),
   ]);
   const f = await render({ listProjectPullRequests: vi.fn(async () => list) });
-  for (const [number, action] of [
-    [1, 'Review the parser'],
-    [2, 'Open review'],
+  for (const [number, tag, label] of [
+    [1, 'A', 'Open session: Review the parser'],
+    [2, 'BUTTON', 'Open review'],
   ] as const) {
     const row = f.row(number);
     const targets = [...(row?.querySelectorAll<HTMLElement>('[data-row-target]') ?? [])];
-    expect(targets.map((node) => node.textContent?.trim())).toEqual([action]);
-    expect(targets[0]?.className).toContain('after:absolute');
-    expect(row?.className).toContain('relative');
-    expect(row?.className).toContain('has-[[data-row-target]:focus-visible]:outline-2');
-    for (const badge of row?.querySelectorAll('[data-slot="badge"]') ?? [])
-      expect(badge.className).toContain('z-10');
+    expect(targets).toHaveLength(1);
+    const target = targets[0];
+    expect(target?.tagName).toBe(tag);
+    expect(target?.getAttribute('aria-label')).toBe(label);
+    expect(target?.querySelector(`[title="Change ${number}"]`)).not.toBeNull();
+    expect(target?.querySelector('[data-slot="badge"]')).not.toBeNull();
+    expect(target?.className).toContain('hover:bg-hover');
   }
   const fork = f.row(3);
   expect(fork?.querySelector('[data-row-target]')).toBeNull();
-  expect(fork?.className).not.toContain('hover:bg-hover');
-  expect(fork?.querySelector('a')?.className).not.toContain('after:');
+  expect(fork?.firstElementChild?.className).not.toContain('hover:bg-hover');
+  expect(fork?.querySelector('a')?.textContent?.trim()).toBe('View on GitHub');
 });
 
 it('opens a review once and goes to its Changes brief, and says why on that row when it cannot', async () => {
@@ -193,10 +196,7 @@ it('opens a review once and goes to its Changes brief, and says why on that row 
     listProjectPullRequests: vi.fn(async () => ready('all', [item(7), item(8)])),
     createPrReviewSession,
   });
-  const open = () =>
-    [...(f.row(7)?.querySelectorAll('button') ?? [])].find(
-      (button) => button.textContent === 'Open review',
-    );
+  const open = () => f.row(7)?.querySelector<HTMLButtonElement>('button[aria-label="Open review"]');
   await act(async () => open()?.click());
   await settle();
   const alerts = [...f.container.querySelectorAll('[role="alert"]')];

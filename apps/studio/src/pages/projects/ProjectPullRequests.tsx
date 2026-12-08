@@ -18,11 +18,10 @@ const FILTERS: ProjectPullRequestFilter[] = ['all', 'review_requested', 'mine'];
 const TODAY_TIME = { timeStyle: 'short' } as const;
 const OUTLINE = { className: 'border border-border', style: { backgroundColor: 'transparent' } };
 const rowInline = (variant: string) => (variant === 'compact' ? 'px-1.5' : 'px-2');
-const STRETCHED_ROW =
-  'relative overflow-hidden rounded-lg transition-colors hover:bg-hover has-[[data-row-target]:focus-visible]:outline-2 has-[[data-row-target]:focus-visible]:outline-solid has-[[data-row-target]:focus-visible]:-outline-offset-2 has-[[data-row-target]:focus-visible]:outline-[color:var(--focus-ring)]';
-const ROW_TARGET =
-  "after:absolute after:-inset-[100vmax] after:content-[''] focus-visible:outline-0";
-const ABOVE_ROW = 'relative z-10';
+const INTERACTIVE_ROW =
+  'rounded-lg text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--focus-ring)] disabled:opacity-50';
+const ACTION_CHIP =
+  'inline-flex h-7 items-center rounded-md border border-border bg-background px-2 text-caption text-foreground';
 
 export function ProjectPullRequests({ projectId }: { projectId: string }) {
   const t = useTranslations('PullRequests.list');
@@ -156,125 +155,127 @@ function PullRequestListRow({
     }
   };
   const checks = item.checks;
+  const rowLayout = cn(
+    'flex flex-col gap-0.5 sm:col-span-full sm:grid sm:grid-cols-subgrid sm:items-center sm:gap-3',
+    rowInline(size.variant),
+    size.variant === 'compact' ? 'min-h-7 py-1' : 'min-h-9 py-1.5',
+  );
+  const cells = (
+    <>
+      <div className="flex min-w-0 items-baseline gap-2 sm:contents">
+        <span className="shrink-0 text-muted-foreground tabular-nums">#{item.number}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span title={item.title} className="line-clamp-2 min-w-0 text-foreground sm:truncate">
+            {item.title}
+          </span>
+          {item.isDraft ? (
+            <Badge size="compact" className="shrink-0">
+              {t('state.draft')}
+            </Badge>
+          ) : null}
+        </span>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:contents">
+        <span className="min-w-0 truncate text-caption text-muted-foreground empty:hidden sm:empty:block">
+          {item.author}
+        </span>
+        <span className="flex empty:hidden sm:empty:flex">
+          {checks ? (
+            <Badge
+              variant="dot"
+              size="compact"
+              color={checks.failed ? 'red' : checks.pending ? 'amber' : 'green'}
+            >
+              {checks.failed
+                ? t('checksFailed', { count: checks.failed })
+                : checks.pending
+                  ? t('checksPending')
+                  : t('checksPassed')}
+            </Badge>
+          ) : null}
+        </span>
+        <span className="flex empty:hidden sm:empty:flex">
+          {item.reviewDecision ? (
+            <Badge
+              variant="dot"
+              size="compact"
+              color={
+                item.reviewDecision === 'approved'
+                  ? 'green'
+                  : item.reviewDecision === 'changes_requested'
+                    ? 'red'
+                    : 'gray'
+              }
+            >
+              {t(`review.${item.reviewDecision}`)}
+            </Badge>
+          ) : null}
+        </span>
+        <div className="ml-auto flex min-h-7 items-center justify-end gap-2 sm:ml-0">
+          {item.isFork ? (
+            <>
+              <Tooltip content={tl('forkDetail')}>
+                <Badge size="compact" {...OUTLINE}>
+                  {tl('fork')}
+                </Badge>
+              </Tooltip>
+              <span id={described} className="sr-only">
+                {tl('forkDetail')}
+              </span>
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-describedby={described}
+                className="inline-flex items-center gap-1 whitespace-nowrap text-caption text-muted-foreground hover:text-foreground"
+              >
+                {t('viewOnGitHub')}
+                <ExternalLink size={12} aria-hidden />
+              </a>
+            </>
+          ) : item.linkedSession ? (
+            <span title={item.linkedSession.title} className={ACTION_CHIP}>
+              <span className="block max-w-40 truncate sm:max-w-48">
+                {item.linkedSession.title}
+              </span>
+            </span>
+          ) : (
+            <span className={ACTION_CHIP}>{tl('openReview')}</span>
+          )}
+        </div>
+      </div>
+    </>
+  );
   return (
     <li className="sm:col-span-full sm:grid sm:grid-cols-subgrid">
       <div
         data-pull-request-number={item.number}
-        className={cn(
-          'flex flex-col gap-0.5 sm:col-span-full sm:grid sm:grid-cols-subgrid sm:items-center sm:gap-3',
-          rowInline(size.variant),
-          size.variant === 'compact' ? 'min-h-7 py-1' : 'min-h-9 py-1.5',
-          !item.isFork && STRETCHED_ROW,
-        )}
+        className="sm:col-span-full sm:grid sm:grid-cols-subgrid"
       >
-        <div className="flex min-w-0 items-baseline gap-2 sm:contents">
-          <span className="shrink-0 text-muted-foreground tabular-nums">#{item.number}</span>
-          <span className="flex min-w-0 items-center gap-2">
-            <span title={item.title} className="line-clamp-2 min-w-0 text-foreground sm:truncate">
-              {item.title}
-            </span>
-            {item.isDraft ? (
-              <Badge size="compact" className={cn('shrink-0', ABOVE_ROW)}>
-                {t('state.draft')}
-              </Badge>
-            ) : null}
-          </span>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:contents">
-          <span className="min-w-0 truncate text-caption text-muted-foreground empty:hidden sm:empty:block">
-            {item.author}
-          </span>
-          <span className="flex empty:hidden sm:empty:flex">
-            {checks ? (
-              <Badge
-                variant="dot"
-                size="compact"
-                color={checks.failed ? 'red' : checks.pending ? 'amber' : 'green'}
-                className={ABOVE_ROW}
-              >
-                {checks.failed
-                  ? t('checksFailed', { count: checks.failed })
-                  : checks.pending
-                    ? t('checksPending')
-                    : t('checksPassed')}
-              </Badge>
-            ) : null}
-          </span>
-          <span className="flex empty:hidden sm:empty:flex">
-            {item.reviewDecision ? (
-              <Badge
-                variant="dot"
-                size="compact"
-                className={ABOVE_ROW}
-                color={
-                  item.reviewDecision === 'approved'
-                    ? 'green'
-                    : item.reviewDecision === 'changes_requested'
-                      ? 'red'
-                      : 'gray'
-                }
-              >
-                {t(`review.${item.reviewDecision}`)}
-              </Badge>
-            ) : null}
-          </span>
-          <div className="ml-auto flex min-h-7 items-center justify-end gap-2 sm:ml-0">
-            {item.isFork ? (
-              <>
-                <Tooltip content={tl('forkDetail')}>
-                  <Badge size="compact" {...OUTLINE}>
-                    {tl('fork')}
-                  </Badge>
-                </Tooltip>
-                <span id={described} className="sr-only">
-                  {tl('forkDetail')}
-                </span>
-                <a
-                  href={item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-describedby={described}
-                  className="inline-flex items-center gap-1 whitespace-nowrap text-caption text-muted-foreground hover:text-foreground"
-                >
-                  {t('viewOnGitHub')}
-                  <ExternalLink size={12} aria-hidden />
-                </a>
-              </>
-            ) : item.linkedSession ? (
-              <Button
-                variant="tertiary"
-                size="compact"
-                data-row-target=""
-                className={ROW_TARGET}
-                title={item.linkedSession.title}
-                aria-label={tl('openSession', {
-                  title: item.linkedSession.title,
-                })}
-                render={
-                  <Link
-                    to="/sessions/$sessionId"
-                    params={{ sessionId: item.linkedSession.sessionId }}
-                  />
-                }
-              >
-                <span className="block max-w-40 truncate sm:max-w-48">
-                  {item.linkedSession.title}
-                </span>
-              </Button>
-            ) : (
-              <Button
-                variant="tertiary"
-                size="compact"
-                data-row-target=""
-                className={ROW_TARGET}
-                disabled={opening !== null && opening.failure === null}
-                onClick={() => void openReview()}
-              >
-                {tl('openReview')}
-              </Button>
-            )}
-          </div>
-        </div>
+        {item.isFork ? (
+          <div className={rowLayout}>{cells}</div>
+        ) : item.linkedSession ? (
+          <Link
+            to="/sessions/$sessionId"
+            params={{ sessionId: item.linkedSession.sessionId }}
+            data-row-target=""
+            aria-label={tl('openSession', { title: item.linkedSession.title })}
+            className={cn(rowLayout, INTERACTIVE_ROW)}
+          >
+            {cells}
+          </Link>
+        ) : (
+          <button
+            type="button"
+            data-row-target=""
+            aria-label={tl('openReview')}
+            disabled={opening !== null && opening.failure === null}
+            onClick={() => void openReview()}
+            className={cn(rowLayout, INTERACTIVE_ROW, 'w-full cursor-pointer')}
+          >
+            {cells}
+          </button>
+        )}
       </div>
       {opening?.failure ? (
         <p role="alert" className="col-span-full px-2 pb-1 text-caption text-destructive">

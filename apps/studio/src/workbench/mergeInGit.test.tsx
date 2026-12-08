@@ -17,6 +17,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { projectionWith, sessionStore } from '../../../../packages/react/src/stories/fixtures.tsx';
 import { branchToMerge, useMergeInGit } from './mergeInGit.ts';
+import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -87,20 +88,26 @@ async function mountHook() {
 
 it('makes the Join’s branches once and opens the Git view on the first conflicting branch, deciding nothing', async () => {
   const { materializeJoinBranches, router, handOff } = await mountHook();
+  const changed = vi.fn();
+  window.addEventListener(WORKSPACE_CHANGED, changed);
   const approval = { approvalId: 'approval_join', joinWorktrees: join() } as ApprovalView;
   expect(await handOff(approval)).toEqual(made);
   expect(materializeJoinBranches).toHaveBeenCalledTimes(1);
-  expect(materializeJoinBranches).toHaveBeenCalledWith('run_1', 'split_1');
+  expect(materializeJoinBranches).toHaveBeenCalledWith('run_1', 'split_1', undefined);
+  expect(changed).toHaveBeenCalledTimes(1);
   expect(router.state.location.pathname).toBe('/sessions/session_1');
   expect(router.state.location.search).toEqual({
     panel: 'git',
     merge: 'corral/run_1/split_1/arm-1',
   });
   await handOff(approval, 2);
+  expect(materializeJoinBranches).toHaveBeenLastCalledWith('run_1', 'split_1', [2]);
+  expect(changed).toHaveBeenCalledTimes(2);
   expect(router.state.location.search).toEqual({
     panel: 'git',
     merge: 'corral/run_1/split_1/arm-2',
   });
+  window.removeEventListener(WORKSPACE_CHANGED, changed);
 });
 
 it('falls back to the first branch with changes, and names no branch when none changed', () => {
@@ -167,12 +174,13 @@ it('leads a blocked Join to the Git view first, then to continuing with the curr
     '1 conflicting file: merge in the Git view, then continue with the current worktree.',
   );
   expect(view.primaries()).toEqual(['Merge in the Git view']);
+  expect(view.button('Merge in the Git view')?.dataset.approvalAction).toBe('primary');
   await act(async () => view.button('Merge in the Git view')?.click());
   expect(onMergeInGit).toHaveBeenCalledTimes(1);
   expect(view.primaries()).toEqual(['Continue with the current worktree']);
-  expect(view.button('Continue with the current worktree')?.dataset.approvalAction).toBe('route');
+  expect(view.button('Continue with the current worktree')?.dataset.approvalAction).toBe('primary');
   const apply = view.button('Apply to the worktree and continue');
-  expect(apply?.dataset.approvalAction).toBe('primary');
+  expect(apply?.dataset.approvalAction).toBe('route');
   expect(apply?.disabled).toBe(true);
   expect(view.resolveApproval).not.toHaveBeenCalled();
 });

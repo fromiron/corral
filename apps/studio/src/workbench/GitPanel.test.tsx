@@ -804,7 +804,7 @@ it('opens the branch section when a rewritten push becomes possible, taking focu
   rewrittenPush = { ...lease, eligible: true, remoteCommitCount: 2 };
   await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
   await settled();
-  expect(document.activeElement).toBe(control(f.container, 'Git.pushRewritten')[0]);
+  expect(document.activeElement).toBe(branchSection(f.container)?.querySelector('summary'));
 });
 
 it('leaves the branch section closed when the first read already allows a rewritten push', async () => {

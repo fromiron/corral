@@ -109,7 +109,9 @@ function SequenceControls({
     sequence && (sequence.kind === 'unsupported' || sequence.reason || !state.ownerOperationId);
   const branches =
     state?.localBranches.filter((branch) => branch.name !== status.head.branch) ?? [];
-  const branch = branches.find((branch) => branch.name === selected) ?? branches[0];
+  const branch =
+    branches.find((branch) => branch.name === selected) ??
+    (preferredBranch && selected === preferredBranch ? undefined : branches[0]);
   const clean =
     !status.entries.length && !status.head.detached && !status.head.unborn && !status.truncated;
   const blocked = disabled || sending || !!drafts || !matches || !!unsupported || status.truncated;

@@ -1,7 +1,8 @@
-import type {
-  IntegrationPlanFile,
-  IntegrationResultView,
-  ReviewDecisionView,
+import {
+  ApiError,
+  type IntegrationPlanFile,
+  type IntegrationResultView,
+  type ReviewDecisionView,
 } from '@corral/client';
 import type { ReviewDecisionRequest } from '@corral/contracts';
 import {
@@ -34,6 +35,7 @@ export function DecisionPanel({
   to,
   expectedCopyGeneration,
   expectedComparison,
+  onConflict,
   changed,
   linked,
   review = false,
@@ -49,6 +51,7 @@ export function DecisionPanel({
   to: string;
   expectedCopyGeneration?: number | undefined;
   expectedComparison?: ReviewDecisionRequest['expectedComparison'] | undefined;
+  onConflict?: (() => void) | undefined;
   changed: number;
   linked: boolean;
   review?: boolean;
@@ -144,7 +147,15 @@ export function DecisionPanel({
       ...(expectedCopyGeneration !== undefined ? { expectedCopyGeneration } : {}),
       ...(expectedComparison ? { expectedComparison } : {}),
     };
-    await workspaces?.decide(sessionId, request);
+    try {
+      await workspaces?.decide(sessionId, request);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 409) {
+        onConflict?.();
+        await reload();
+      }
+      throw failure;
+    }
     focusNext.current = true;
     setPlan(null);
     await reload();

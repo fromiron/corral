@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReviewDecisionView } from '@corral/client';
+import { ApiError, type ReviewDecisionView } from '@corral/client';
 import type { ProofBriefView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { Button } from '@corral/react/components';
@@ -211,6 +211,19 @@ it('binds review decisions to the displayed copy generation and pinned PR compar
       mergeBase: origin.mergeBase,
     },
   });
+});
+
+it('rereads the Proof Brief when a stale decision returns 409 REVISION_CONFLICT', async () => {
+  const workspaces = services(briefView());
+  workspaces.decide.mockRejectedValueOnce(
+    new ApiError(409, 'REVISION_CONFLICT', 'The displayed Proof Brief comparison changed.'),
+  );
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  await settle();
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(1);
+  await click(button(bar(container), 'Approve these changes'));
+  await settle();
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
 });
 
 it('keeps capture and project tools on the panel frame only', async () => {

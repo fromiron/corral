@@ -267,6 +267,11 @@ it('records a Proof Brief decision against the displayed copy and comparison', a
   const brief = await f.api.proofBrief(sessionId);
   assert(brief.reviewComparison);
   expect(brief.reviewComparison.copyGeneration).toBe(1);
+  const diff = await f.api.changes(sessionId, { kind: 'session' });
+  expect(diff.reviewComparison).toEqual({
+    copyGeneration: 1,
+    origin: decisionComparison(brief.reviewComparison.origin),
+  });
   const input = {
     from: brief.baseTree,
     to: brief.headTree,
@@ -275,6 +280,14 @@ it('records a Proof Brief decision against the displayed copy and comparison', a
     expectedCopyGeneration: brief.reviewComparison.copyGeneration,
     expectedComparison: decisionComparison(brief.reviewComparison.origin),
   };
+  expect(
+    await f.request(`sessions/${sessionId}/decisions`, {
+      from: brief.baseTree,
+      to: brief.headTree,
+      decision: 'approved',
+      note: '',
+    }),
+  ).toMatchObject({ status: 409, body: { error: { code: 'REVISION_CONFLICT' } } });
   const result = await f.request(`sessions/${sessionId}/decisions`, input);
   expect(result).toMatchObject({ status: 201, body: { decisionId: expect.any(String) } });
   expect(await f.api.decisions(sessionId)).toMatchObject([
@@ -289,7 +302,13 @@ it('rejects late Proof Brief decisions after a refresh with equal trees', async 
   const brief = await f.api.proofBrief(sessionId);
   assert(brief.reviewComparison);
   const trees = { from: brief.baseTree, to: brief.headTree };
-  const saved = await f.api.decide(sessionId, { ...trees, decision: 'approved', note: '' });
+  const saved = await f.api.decide(sessionId, {
+    ...trees,
+    decision: 'approved',
+    note: '',
+    expectedCopyGeneration: brief.reviewComparison.copyGeneration,
+    expectedComparison: decisionComparison(brief.reviewComparison.origin),
+  });
   const late = {
     ...trees,
     decision: 'changes_requested',
@@ -400,11 +419,14 @@ it('observes by number, marks remote or local drift, guards writes and refreshes
   rmSync(join(directory, 'local'));
   const brief = await f.api.proofBrief(id);
   expect(brief.reviewGuide?.status).toBe('current');
+  assert(brief.reviewComparison);
   await f.api.decide(id, {
     from: brief.baseTree,
     to: brief.headTree,
     decision: 'approved',
     note: '',
+    expectedCopyGeneration: brief.reviewComparison.copyGeneration,
+    expectedComparison: decisionComparison(brief.reviewComparison.origin),
   });
   f.git('commit', '--allow-empty', '-qm', 'base advanced');
   f.pr.baseRefOid = f.git('rev-parse', 'HEAD');
