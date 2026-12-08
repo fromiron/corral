@@ -197,12 +197,7 @@ function pinnedTransport(url: string, origin = false) {
     remote,
     config: [
       ...(origin
-        ? [
-            'remote.origin.url=',
-            'remote.origin.pushurl=',
-            'remote.origin.fetch=',
-            'remote.origin.mirror=false',
-          ]
+        ? ['remote.origin.url=', 'remote.origin.pushurl=', 'remote.origin.mirror=false']
         : []),
       `remote.${remote}.url=${token}`,
       `remote.${remote}.pushurl=${token}`,
@@ -295,7 +290,13 @@ export function planGitWrite(
       command.runHooks,
     );
     plan.env = transport.env;
-    plan.config.push(...transport.config, 'push.followTags=false', 'push.recurseSubmodules=no');
+    plan.config.push(
+      ...transport.config,
+      `remote.origin.fetch=${ref}`,
+      `remote.origin.fetch=^${ref}`,
+      'push.followTags=false',
+      'push.recurseSubmodules=no',
+    );
     return plan;
   }
   if (command.kind === 'push')
