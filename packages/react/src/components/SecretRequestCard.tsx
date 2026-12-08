@@ -1,5 +1,5 @@
 import type { ApprovalView } from '@corral/core';
-import { useId, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { Eye, EyeOff } from '../icons.ts';
@@ -91,7 +91,32 @@ function SecretCard({
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const card = useRef<HTMLDivElement>(null);
+  const slots = useRef<(HTMLInputElement | null)[]>([]);
+  const pass = useRef<HTMLButtonElement>(null);
+  const [retry, setRetry] = useState(0);
+  const retried = useRef(0);
+  const firstSlot = useCallback(
+    (node: HTMLInputElement | null) => {
+      slots.current[0] = node;
+      if (!node || !retry || retried.current === retry) return;
+      retried.current = retry;
+      node.focus({ preventScroll: true });
+    },
+    [retry],
+  );
   const filled = request.envSlots.every((slot) => values[slot]);
+  const advance = (event: KeyboardEvent<HTMLInputElement>, index: number) => {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    const order = [...request.envSlots.keys()].map(
+      (step) => (index + 1 + step) % request.envSlots.length,
+    );
+    const empty = order.find((at) => !values[request.envSlots[at] ?? '']);
+    if (empty === undefined) pass.current?.focus();
+    else slots.current[empty]?.focus();
+  };
   const send = async (response: SecretResponse) => {
     setValues({});
     setRevealed({});
@@ -101,26 +126,22 @@ function SecretCard({
     const focused = Boolean(here?.contains(document.activeElement));
     const chat = here?.closest('[data-chat-view]') ?? null;
     const place = here?.closest('[data-pending-tray]') ?? here?.closest('[data-run-response]');
+    const stillHere = () =>
+      focused &&
+      (document.activeElement === document.body || here?.contains(document.activeElement));
+    const refuse = (code: unknown, message: string) => {
+      if (noLongerCurrent(code)) return setRefusal(t('noLongerCurrent'));
+      setRefusal(ta('refused', { message }));
+      if (stillHere()) setRetry((count) => count + 1);
+    };
     try {
       const receipt = await session.getState().respondToSecret(approval.approvalId, response);
-      if (receipt.error)
-        setRefusal(
-          noLongerCurrent(receipt.error.code)
-            ? t('noLongerCurrent')
-            : ta('refused', { message: receipt.error.message }),
-        );
-      else if (
-        focused &&
-        (document.activeElement === document.body || here?.contains(document.activeElement))
-      )
-        nextResponseTarget(place, chat, here)?.focus({ preventScroll: true });
+      if (receipt.error) refuse(receipt.error.code, receipt.error.message);
+      else if (stillHere()) nextResponseTarget(place, chat, here)?.focus({ preventScroll: true });
     } catch (failure) {
-      setRefusal(
-        noLongerCurrent((failure as { code?: unknown } | null)?.code)
-          ? t('noLongerCurrent')
-          : ta('refused', {
-              message: failure instanceof Error ? failure.message : String(failure),
-            }),
+      refuse(
+        (failure as { code?: unknown } | null)?.code,
+        failure instanceof Error ? failure.message : String(failure),
       );
     } finally {
       setBusy(false);
@@ -159,6 +180,14 @@ function SecretCard({
                 <div className="flex items-center gap-1">
                   <Input
                     id={`${id}-${index}`}
+                    ref={
+                      index === 0
+                        ? firstSlot
+                        : (node: HTMLInputElement | null) => {
+                            slots.current[index] = node;
+                          }
+                    }
+                    onKeyDown={(event) => advance(event, index)}
                     type={revealed[slot] ? 'text' : 'password'}
                     value={values[slot] ?? ''}
                     onChange={(event) =>
@@ -204,8 +233,12 @@ function SecretCard({
             {t('decline')}
           </Button>
           <Button
+            ref={pass}
             variant="primary"
             data-approval-action="primary"
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && event.repeat) event.preventDefault();
+            }}
             disabled={busy || !filled}
             onClick={() =>
               void send({
