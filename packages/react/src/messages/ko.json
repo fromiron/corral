@@ -4829,7 +4829,7 @@
     "candidates": "열 수 있는 포트",
     "candidateFailed": "{address}를 열지 못했습니다. 서비스가 멈췄거나 포트의 소유를 확인하지 못했습니다.",
     "openCandidate": "미리보기 열기 (:{port})",
-    "openLocalhost": "localhost:{port} 열기"
+    "openLocalhost": "로컬 앱 열기 (:{port})"
   },
   "Packages": {
     "title": "패키지",
