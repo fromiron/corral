@@ -1753,6 +1753,7 @@
     "recall": "Earlier request (empty box)",
     "mention": "Reference a file, folder, result, run or role",
     "slash": "Commands (at the start of a request)",
+    "stash": "Stash or restore the draft",
     "groups": {
       "app": "App and dialogs",
       "session": "Conversations and runs",

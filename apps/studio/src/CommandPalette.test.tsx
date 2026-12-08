@@ -466,6 +466,12 @@ it('lists shortcuts with a keycap per key, and names a key button by the keys it
   expect(buttons.length).toBeGreaterThan(5);
   for (const button of buttons)
     expect(button.getAttribute('aria-label')?.startsWith(`${button.textContent}, `)).toBe(true);
+  const stash = [...container.querySelectorAll('dt')].find(
+    (term) => term.textContent === 'Stash or restore the draft',
+  );
+  expect(stash?.closest('section')?.querySelector('h3')?.textContent).toBe('Request input');
+  expect(stash?.nextElementSibling?.textContent).toBe('Ctrl+S');
+  expect(stash?.nextElementSibling?.querySelector('button')).toBeNull();
 });
 
 const optionNamed = (container: HTMLElement, name: string) =>

@@ -39,6 +39,7 @@ import { useRemembered } from '../../pages/Workbench.tsx';
 import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
+import { isStashChord } from '../../shortcuts.ts';
 import { sessionRunMode } from '../autoChoice.ts';
 import { usePublishComposerAnnotate } from '../browser/annotate.tsx';
 import { noteNumber } from '../browser/noteChips.ts';
@@ -66,6 +67,7 @@ import {
   PROMPT_STASH_MAX_SESSION_BYTES,
   type StashEntry,
   type StashRefusal,
+  usePromptStash,
 } from '../promptStash.ts';
 import {
   clearSentComposerDraft,
@@ -943,6 +945,18 @@ function SessionComposer({
       if (mounted.current) setStashing(false);
     }
   };
+  const stashEntries = usePromptStash(services.promptStash, session.sessionId);
+  const [stashRequest, setStashRequest] = useState(0);
+  const stashByKey = () => {
+    if (busy || stashing) return;
+    const [only, ...more] = stashEntries;
+    if (canStash) void stashDraft();
+    else if (only && !more.length) void restoreStashed(only);
+    else if (only) {
+      void services.promptStash.pruneExpired(session.sessionId);
+      setStashRequest((count) => count + 1);
+    }
+  };
   const aside = useAside({
     sessionId: session.sessionId,
     modelProfile: autoChoice.modelProfile,
@@ -1073,6 +1087,11 @@ function SessionComposer({
       text={text}
       onText={onText}
       onKeyDown={(event) => {
+        if (!event.nativeEvent.isComposing && event.keyCode !== 229 && isStashChord(event)) {
+          event.preventDefault();
+          if (!event.repeat) stashByKey();
+          return;
+        }
         if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v')
           inlinePasteKeyAt.current = performance.now();
         else inlinePasteKeyAt.current = null;
@@ -1164,6 +1183,7 @@ function SessionComposer({
             sessionId={session.sessionId}
             canStash={canStash}
             disabled={busy || stashing}
+            openRequest={stashRequest}
             onStash={() => void stashDraft()}
             onRestore={(entry) => void restoreStashed(entry)}
           />

@@ -9,9 +9,10 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import { Archive, FileText, ImageIcon } from '@corral/react/icons';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
+import { stashKeyLabel } from '../../../shortcuts.ts';
 import { type StashEntry, usePromptStash } from '../../promptStash.ts';
 
 const TODAY = { timeStyle: 'short' } as const;
@@ -25,12 +26,14 @@ export function PromptStash({
   sessionId,
   canStash,
   disabled,
+  openRequest = 0,
   onStash,
   onRestore,
 }: {
   sessionId: string;
   canStash: boolean;
   disabled: boolean;
+  openRequest?: number;
   onStash: () => void;
   onRestore: (entry: StashEntry) => void;
 }) {
@@ -42,6 +45,16 @@ export function PromptStash({
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const locked = disabled || deleting;
+  const [requestSeen, setRequestSeen] = useState(openRequest);
+  const [fromKey, setFromKey] = useState(false);
+  const newest = useRef<HTMLButtonElement>(null);
+  if (openRequest !== requestSeen) {
+    setRequestSeen(openRequest);
+    if (entries.length && !locked) {
+      setOpen(true);
+      setFromKey(true);
+    }
+  }
   const now = promptStash.now();
   const today = new Date(now).toDateString();
   if (!entries.length) return null;
@@ -50,10 +63,11 @@ export function PromptStash({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
+        setFromKey(false);
         if (next) void promptStash.pruneExpired(sessionId);
       }}
     >
-      <Tooltip content={tc('stash.title')}>
+      <Tooltip content={tc('stash.title')} shortcut={stashKeyLabel()}>
         <PopoverTrigger
           render={<button type="button" />}
           disabled={locked}
@@ -65,7 +79,13 @@ export function PromptStash({
           <span className="tabular-nums">{entries.length}</span>
         </PopoverTrigger>
       </Tooltip>
-      <PopoverPopup width="md" padding="compact" side="top" aria-label={tc('stash.title')}>
+      <PopoverPopup
+        width="md"
+        padding="compact"
+        side="top"
+        aria-label={tc('stash.title')}
+        {...(fromKey ? { initialFocus: newest } : {})}
+      >
         <SizeScope size="compact">
           <div className="flex min-w-0 flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
@@ -84,7 +104,7 @@ export function PromptStash({
               </Button>
             </div>
             <ul className="flex max-h-72 min-w-0 flex-col gap-1 overflow-y-auto">
-              {entries.map((entry) => {
+              {entries.map((entry, index) => {
                 const title = titleOf(entry);
                 const short = title.slice(0, 40);
                 const { attachments, expired } = promptStash.restorable(entry, now);
@@ -130,6 +150,7 @@ export function PromptStash({
                       <Button
                         variant="tertiary"
                         disabled={locked}
+                        {...(index === 0 ? { ref: newest } : {})}
                         aria-label={tc('stash.restoreOne', { text: short })}
                         onClick={() => {
                           onRestore(entry);

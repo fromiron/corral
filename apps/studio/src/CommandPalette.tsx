@@ -959,7 +959,16 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
     { id: 'session', rows: commands(true) },
     {
       id: 'composer',
-      rows: local(['send', 'interrupt', 'queueNext', 'newline', 'recall', 'mention', 'slash']),
+      rows: local([
+        'send',
+        'interrupt',
+        'queueNext',
+        'newline',
+        'recall',
+        'mention',
+        'slash',
+        'stash',
+      ]),
     },
     { id: 'editor', rows: local(['save', 'undo', 'redo']) },
   ] as const;

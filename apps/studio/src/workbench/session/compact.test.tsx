@@ -971,3 +971,93 @@ describe('the stash keeps whole drafts (transparent-context.md "프롬프트 보
     expect(document.body.textContent).toContain(messages.Composer.stash.keptAttachments);
   });
 });
+
+async function typeOnly(container: HTMLElement, text: string) {
+  const input = container.querySelector('textarea') as HTMLTextAreaElement;
+  await act(async () => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, text);
+    input.setSelectionRange(text.length, text.length);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return input;
+}
+
+async function pressStash(input: HTMLTextAreaElement, init: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent('keydown', {
+    key: 's',
+    code: 'KeyS',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  await act(async () => {
+    input.dispatchEvent(event);
+  });
+  await settle();
+  return event;
+}
+
+const keep = async (text: string) => {
+  await promptStash.stash('session', { text, textAttachments: [], pinTokens: {}, images: [] });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+};
+
+describe('Mod+S in the composer', () => {
+  it('stashes the draft and keeps the browser from saving the page', async () => {
+    const { container } = await mount(null);
+    const input = await typeOnly(container, 'keep this for later');
+    const event = await pressStash(input);
+    expect(event.defaultPrevented).toBe(true);
+    expect(stashed().map((entry) => entry.text)).toEqual(['keep this for later']);
+    expect(input.value).toBe('');
+  });
+
+  it('does nothing while a word is being composed, and nothing on a held key or another chord', async () => {
+    const { container } = await mount(null);
+    const input = await typeOnly(container, '한글');
+    const composing = await pressStash(input, { isComposing: true });
+    expect(composing.defaultPrevented).toBe(false);
+    const held = await pressStash(input, { repeat: true });
+    expect(held.defaultPrevented).toBe(true);
+    const shifted = await pressStash(input, { shiftKey: true });
+    expect(shifted.defaultPrevented).toBe(false);
+    expect(stashed()).toEqual([]);
+    expect(input.value).toBe('한글');
+  });
+
+  it('brings the one stashed draft back into an empty box', async () => {
+    await keep('only one');
+    const { container } = await mount(null);
+    const input = container.querySelector('textarea') as HTMLTextAreaElement;
+    input.focus();
+    await pressStash(input);
+    expect(input.value).toBe('only one');
+    expect(stashed()).toEqual([]);
+  });
+
+  it('opens the stash on the newest draft when several are kept', async () => {
+    await keep('older draft');
+    await keep('newer draft');
+    const { container } = await mount(null);
+    const input = container.querySelector('textarea') as HTMLTextAreaElement;
+    input.focus();
+    await pressStash(input);
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Restore “newer draft”');
+    expect(input.value).toBe('');
+    expect(stashed()).toHaveLength(2);
+  });
+
+  it('names its key beside the + menu’s stash item', async () => {
+    const { container } = await mount(null);
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Attachments"]')?.click(),
+    );
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) =>
+      node.textContent?.includes('Stash this draft'),
+    );
+    expect(item?.querySelector('[data-slot="menu-shortcut"]')?.textContent).toBe('Ctrl+S');
+  });
+});

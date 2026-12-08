@@ -8,6 +8,7 @@ import {
   MenuItem,
   MenuPopup,
   MenuSeparator,
+  MenuShortcut,
   MenuTrigger,
   ModelPicker,
   Select,
@@ -17,6 +18,7 @@ import {
 import { Archive, AtSign, FolderOpen, Plus, Users } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
+import { stashKeyLabel } from '../../../shortcuts.ts';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { FOLD_CHIP, FOLD_MARK } from '../../chipFold.ts';
 import { PermissionModePicker } from '../../PermissionModePicker.tsx';
@@ -130,8 +132,16 @@ export function AttachMenu({
         {onStash ? (
           <>
             <MenuSeparator />
-            <MenuItem icon={Archive} disabled={stashDisabled} onClick={onStash}>
-              {tc('stash.save')}
+            <MenuItem
+              icon={Archive}
+              label={tc('stash.save')}
+              disabled={stashDisabled}
+              onClick={onStash}
+            >
+              <span className="flex w-full items-center gap-6">
+                {tc('stash.save')}
+                <MenuShortcut>{stashKeyLabel()}</MenuShortcut>
+              </span>
             </MenuItem>
           </>
         ) : null}
