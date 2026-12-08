@@ -10,6 +10,7 @@ export {
   ArrowUp,
   ArrowUpRight,
   AtSign,
+  Ban,
   BookOpen,
   BookPlus,
   Bot,

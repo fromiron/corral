@@ -1,6 +1,11 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { pendingInteractions, type RunSummary, type SessionEntry } from '@corral/core';
-import { AnswerDraftTarget, firstLine, type RunSessionStore } from '@corral/react';
+import {
+  AnswerDraftTarget,
+  firstLine,
+  type RunSessionStore,
+  restartableTasks,
+} from '@corral/react';
 import {
   answeredExtensionNotices,
   Button,
@@ -20,6 +25,7 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { runShortcut } from '../../commandRegistry.ts';
 import { useServices } from '../../services.tsx';
 import { RunResponseArea } from '../RunResponseArea.tsx';
 import { type TrayPlacement, useTrayStore } from './pendingTrayState.ts';
@@ -48,7 +54,8 @@ function waitingOf(stores: readonly (readonly [string, RunSessionStore])[]) {
     .flatMap(([runId, store]) => {
       const { events, projection } = store.getState();
       if (projection?.runId !== runId) return [];
-      const count = pendingInteractions(events, projection).length;
+      const count =
+        pendingInteractions(events, projection).length + restartableTasks(projection).length;
       const notices = answeredExtensionNotices(events, projection).length > 0;
       return count || notices ? [`${runId}:${count}:${notices ? 1 : 0}`] : [];
     })
@@ -219,11 +226,15 @@ export function PendingTray({
     let frame = 0;
     let tries = 0;
     const attempt = () => {
-      const element = reveal.runId
-        ? [...(root.current?.querySelectorAll<HTMLElement>('[data-run-response]') ?? [])].find(
-            (area) => area.dataset.runResponse === reveal.runId,
-          )
-        : root.current;
+      const element = reveal.executionId
+        ? [...(root.current?.querySelectorAll<HTMLElement>('[data-restart-task]') ?? [])]
+            .find((card) => card.dataset.restartTask === reveal.executionId)
+            ?.querySelector<HTMLElement>('textarea')
+        : reveal.runId
+          ? [...(root.current?.querySelectorAll<HTMLElement>('[data-run-response]') ?? [])].find(
+              (area) => area.dataset.runResponse === reveal.runId,
+            )
+          : root.current;
       if (!element || performance.now() - reveal.at > REVEAL_WINDOW_MS) return;
       if (typeof element.checkVisibility === 'function' && !element.checkVisibility()) {
         if (tries++ < 20) frame = requestAnimationFrame(attempt);
@@ -271,6 +282,7 @@ export function PendingTray({
                 session={runFor(runId)}
                 sessionId={sessionId}
                 onOpenArtifact={(artifactVersionId) => onOpenArtifact(runId, artifactVersionId)}
+                onStopRun={() => void runShortcut('run.stop')}
                 policySettingsAction={
                   // A way out of a tool card, quieter than its decisions.
                   <Button

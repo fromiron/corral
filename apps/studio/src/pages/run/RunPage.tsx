@@ -111,6 +111,7 @@ import { toolMarks } from '../../workbench/toolMarks.ts';
 import { useContainerAtLeast } from '../../workbench/useContainerAtLeast.ts';
 import { failedExecutionId } from '../../workbench/widgets/selectors.ts';
 import { markRunReviewed } from '../GettingStarted.tsx';
+import { ExecutionControls } from './ExecutionControls.tsx';
 import { RunForkOrigin } from './RunForkOrigin.tsx';
 import { loopRounds, type RoundForkPreview, RunRounds, roundWaits } from './RunRounds.tsx';
 import { RunTimePoint } from './RunTimePoint.tsx';
@@ -1118,14 +1119,20 @@ function RunWorkspace({
                     onChoose={(id) => chooseExecution(id, trigger.current)}
                   />
                 ) : null}
-                {selected &&
-                !past &&
-                !selected.finished &&
-                takesInstruction(selectedExecution) &&
-                panel === 'selection' ? (
-                  <Button variant="primary" onClick={() => openSteering(selected.executionId)}>
-                    {m('steer')}
-                  </Button>
+                {selected && !past && panel === 'selection' ? (
+                  <ExecutionControls
+                    session={session}
+                    executionId={selected.executionId}
+                    name={[
+                      selected.nodeLabel,
+                      selectedExecution && shown?.tasks[selectedExecution.taskId]?.label,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    steer={!selected.finished && takesInstruction(selectedExecution)}
+                    cancel={!selectedExecution?.advisor}
+                    onSteer={() => openSteering(selected.executionId)}
+                  />
                 ) : null}
                 {selected && panel === 'selection' ? (
                   <StepFork

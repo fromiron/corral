@@ -235,7 +235,7 @@
     "packages/react/src/components/ReasoningSummary.tsx": 13,
     "packages/react/src/components/RecipeStatusPanel.tsx": 2,
     "packages/react/src/components/ReinsPanel.stories.tsx": 1,
-    "packages/react/src/components/ReinsPanel.tsx": 29,
+    "packages/react/src/components/ReinsPanel.tsx": 28,
     "packages/react/src/components/RequestCard.tsx": 25,
     "packages/react/src/components/RequestCards.stories.tsx": 18,
     "packages/react/src/components/ReviewVersion.tsx": 1,

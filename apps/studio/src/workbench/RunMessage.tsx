@@ -675,8 +675,7 @@ export function RunMessage({
       ).length +
       exposed.filter(
         (execution) =>
-          execution.executionId !== lead &&
-          (!cancelledRun || executionViewPresence(execution).kind === 'failed'),
+          execution.executionId !== lead && executionViewPresence(execution).kind === 'failed',
       ).length;
     const leadExecution = lead ? projection.executions[lead] : undefined;
     // The state's name alone is the run's label; its detail (a loop that ran out of rounds
@@ -819,6 +818,7 @@ export function RunMessage({
                 runId={runId}
                 sessionId={sessionId}
                 label={label}
+                session={store}
               />
             }
           >

@@ -1,0 +1,100 @@
+import {
+  type ReceiptStatus,
+  TERMINAL_EXECUTION_STATUSES,
+  TERMINAL_RUN_STATUSES,
+} from '@corral/contracts';
+import type { RunProjection } from '@corral/core';
+import { createStore, useStore } from 'zustand';
+import type { RunSessionStore } from './session.ts';
+
+type Projection = RunProjection | null | undefined;
+
+const runOpen = (projection: Projection): projection is RunProjection =>
+  Boolean(projection) && !TERMINAL_RUN_STATUSES.has((projection as RunProjection).status);
+
+export function executionCancellable(projection: Projection, executionId: string): boolean {
+  if (!runOpen(projection) || projection.status === 'cancelling') return false;
+  const status = projection.executions?.[executionId]?.status;
+  return (
+    status !== undefined && status !== 'cancelling' && !TERMINAL_EXECUTION_STATUSES.has(status)
+  );
+}
+
+export function taskRestartable(projection: Projection, executionId: string): boolean {
+  if (!runOpen(projection)) return false;
+  const execution = projection.executions?.[executionId];
+  const task = execution ? projection.tasks?.[execution.taskId] : undefined;
+  const parent = execution?.parentExecutionId
+    ? projection.executions[execution.parentExecutionId]
+    : undefined;
+  return Boolean(
+    execution?.status === 'cancelled' &&
+      task?.status === 'blocked' &&
+      task.activeExecutionId === null &&
+      task.attemptCount === execution.attemptNo &&
+      parent?.status === 'waiting_children' &&
+      parent.waitingOn?.targetIds.includes(execution.executionId),
+  );
+}
+
+export function restartableTasks(projection: Projection): string[] {
+  return projection
+    ? (projection.executionOrder ?? []).filter((id) => taskRestartable(projection, id))
+    : [];
+}
+
+export function cancelledByPerson(projection: Projection, executionId: string): boolean {
+  if (!projection || projection.status === 'cancelling' || projection.status === 'cancelled')
+    return false;
+  const status = projection.executions?.[executionId]?.status;
+  return status === 'cancelling' || status === 'cancelled';
+}
+
+const HELD = new Set<ReceiptStatus>(['accepted', 'queued', 'applied']);
+const sent = createStore<Record<string, true>>(() => ({}));
+const sentKey = (runId: string | null, executionId: string) => `${runId ?? ''}\n${executionId}`;
+
+const unconfirmedCancel = (
+  commands: ReturnType<RunSessionStore['getState']>['unconfirmedCommands'],
+  executionId: string,
+) =>
+  Object.values(commands).some(
+    ({ command }) =>
+      command.type === 'cancel' &&
+      command.payload.scope.kind === 'execution' &&
+      command.payload.scope.executionId === executionId,
+  );
+
+export function cancelExecution(session: RunSessionStore, executionId: string): void {
+  const { runId, projection, unconfirmedCommands, sendCommand } = session.getState();
+  const key = sentKey(runId, executionId);
+  if (
+    sent.getState()[key] ||
+    unconfirmedCancel(unconfirmedCommands, executionId) ||
+    !executionCancellable(projection, executionId)
+  )
+    return;
+  sent.setState({ [key]: true });
+  const release = () => {
+    const { [key]: _released, ...rest } = sent.getState();
+    sent.setState(rest, true);
+  };
+  void sendCommand({
+    type: 'cancel',
+    payload: {
+      scope: { kind: 'execution', executionId },
+      reason: 'User cancelled the selected execution',
+    },
+  }).then((receipt) => {
+    if (!HELD.has(receipt.status)) release();
+  }, release);
+}
+
+export function useCancelWaits(session: RunSessionStore, executionId: string): boolean {
+  const runId = useStore(session, (state) => state.runId);
+  const inFlight = useStore(sent, (state) => Boolean(state[sentKey(runId, executionId)]));
+  const unconfirmed = useStore(session, (state) =>
+    unconfirmedCancel(state.unconfirmedCommands, executionId),
+  );
+  return inFlight || unconfirmed;
+}

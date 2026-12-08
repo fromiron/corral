@@ -14,7 +14,7 @@
 | `awaiting_user` | Run이 `awaiting_user`이거나, 실행 단위가 `waiting_approval`이거나, 그 Run에 열린 사용자 질문·확장 요청이 있다 | 응답 대기 / Waiting for you | warning | waiting |
 | `failed` | `failed` | 실패 / Failed | danger | failed |
 | `interrupted` | Run이 `interrupted` | 중단됨 / Interrupted | danger | failed |
-| `stopping` | `cancelling` | 중지하는 중 / Stopping | active | running |
+| `stopping` | `cancelling` | Run은 중지하는 중 / Stopping, 실행 단위는 취소하는 중 / Cancelling | active | running |
 | `pausing` | `pausing` | 일시정지하는 중 / Pausing | active | running |
 | `paused` | `paused` | 일시정지됨 / Paused | warning | stopped |
 | `starting` | Run이 `created`·`validating`, 실행 단위가 `queued`·`ready` | 시작하는 중 / Starting | active | queued |
@@ -26,7 +26,7 @@
 
 Run의 표시 상태는 Run의 상태가 정한다. 그 Run의 실행 단위와 열린 요청은 응답 대기를 찾는 데만 쓴다. 끝나지 않은 Run 안에서 실패했거나 취소된 실행 단위는 Run을 실패나 취소됨으로 보이게 하지 않는다. 그 사실은 그 실행 단위의 행이 보인다. 실행 단위의 표시 상태는 그 실행 단위의 상태가 정한다.
 
-`pausing`과 `stopping`은 요청을 접수했고 아직 적용되지 않았다는 뜻이다. `paused`와 `cancelled`로 바뀌기 전에 적용된 것처럼 보이지 않는다.
+`pausing`과 `stopping`은 요청을 접수했고 아직 적용되지 않았다는 뜻이다. `stopping`의 이름은 끝내는 조작의 이름을 따른다: Run 전체는 "실행 중지"로 끝내므로 중지하는 중이고, 실행 단위 하나는 "취소"로 끝내므로 취소하는 중이다. 전체 중지로 함께 끝나는 실행 단위도 제 행에서는 취소하는 중이다. `paused`와 `cancelled`로 바뀌기 전에 적용된 것처럼 보이지 않는다.
 
 `awaiting_user`는 무엇을 기다리는지를 함께 갖는다. 열린 요청 가운데 가장 먼저 생긴 것의 종류다. 열린 요청이 없고 승인을 기다리는 실행 단위가 있으면 `approval`이다. 열린 요청도 승인 대기도 없이 `awaiting_user`인 Run(필수 작업이 취소돼 다시 시작할지 끝낼지를 기다리는 Run)은 `continue`다.
 

@@ -106,6 +106,7 @@ export interface ActivityBarRole {
   target: boolean;
   onShow?: () => void;
   onJoin?: () => void;
+  end?: ReactNode;
 }
 
 export interface ActivityBarControls {
@@ -583,23 +584,27 @@ function RoleList({ roles }: { roles: ActivityBarRole[] }) {
   const t = useTranslations('Activity');
   const shows = roles.some((role) => role.onShow);
   const joins = roles.some((role) => role.target || role.onJoin);
+  const ends = roles.some((role) => role.end);
+  const columns = ends
+    ? shows && joins
+      ? 'grid-cols-[minmax(0,1fr)_auto_minmax(7rem,auto)_auto] @max-sm/roles:grid-cols-[minmax(0,1fr)_auto_auto_auto]'
+      : shows
+        ? 'grid-cols-[minmax(0,1fr)_auto_auto]'
+        : joins
+          ? 'grid-cols-[minmax(0,1fr)_minmax(7rem,auto)_auto] @max-sm/roles:grid-cols-[minmax(0,1fr)_auto_auto]'
+          : 'grid-cols-[minmax(0,1fr)_auto]'
+    : shows && joins
+      ? 'grid-cols-[minmax(0,1fr)_auto_minmax(7rem,auto)] @max-sm/roles:grid-cols-[minmax(0,1fr)_auto_auto]'
+      : shows
+        ? 'grid-cols-[minmax(0,1fr)_auto]'
+        : joins
+          ? 'grid-cols-[minmax(0,1fr)_minmax(7rem,auto)] @max-sm/roles:grid-cols-[minmax(0,1fr)_auto]'
+          : 'grid-cols-[minmax(0,1fr)]';
   return (
     <div className="@container/roles">
-      <ul
-        aria-label={t('roles')}
-        className={cn(
-          'grid gap-x-2 gap-y-0.5',
-          shows && joins
-            ? 'grid-cols-[minmax(0,1fr)_auto_minmax(7rem,auto)] @max-sm/roles:grid-cols-[minmax(0,1fr)_auto_auto]'
-            : shows
-              ? 'grid-cols-[minmax(0,1fr)_auto]'
-              : joins
-                ? 'grid-cols-[minmax(0,1fr)_minmax(7rem,auto)] @max-sm/roles:grid-cols-[minmax(0,1fr)_auto]'
-                : 'grid-cols-[minmax(0,1fr)]',
-        )}
-      >
+      <ul aria-label={t('roles')} className={cn('grid gap-x-2 gap-y-0.5', columns)}>
         {roles.map((role) => (
-          <RoleRow key={role.id} role={role} shows={shows} joins={joins} />
+          <RoleRow key={role.id} role={role} shows={shows} joins={joins} ends={ends} />
         ))}
       </ul>
     </div>
@@ -647,10 +652,12 @@ function RoleRow({
   role,
   shows,
   joins,
+  ends,
 }: {
   role: ActivityBarRole;
   shows: boolean;
   joins: boolean;
+  ends: boolean;
 }) {
   const t = useTranslations('Activity');
   const place = role.place && role.name.endsWith(role.place) ? role.place : null;
@@ -739,6 +746,11 @@ function RoleRow({
               {t('join')}
             </Button>
           ) : null}
+        </span>
+      ) : null}
+      {ends ? (
+        <span data-activity-end="" className="flex justify-end">
+          {role.end}
         </span>
       ) : null}
     </li>
