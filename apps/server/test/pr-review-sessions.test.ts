@@ -7,6 +7,7 @@ import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corr
 import { openDatabase } from '@corral/storage-sqlite';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as git from '../src/files/git.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 import * as preflight from '../src/preview/preflight.ts';
@@ -830,6 +831,51 @@ it('isolates pending and cached PRs across account switches and failed authentic
   listing = { code: 1, stdout: '' };
   expect(await list()).toMatchObject({ kind: 'read_failed', lastObserved: null });
 });
+
+it.each([
+  { code: 0, stdout: '202' },
+  { code: 4, stdout: '' },
+])(
+  'suppresses the previous account observation when authentication changes during session linking (%j)',
+  async (nextViewer) => {
+    const f = await fixture();
+    const session = await f.sessions.createSession({ projectId: 'default', title: 'Author' });
+    assert(session.ok);
+    const copy = await f.api.createWorktree(session.session.sessionId);
+    const project = {
+      projectId: 'default',
+      bindingId: copy.bindingId,
+      root: f.original,
+      repository: 'acme/widgets',
+    };
+    let viewer: GhResult = { code: 0, stdout: '101' };
+    let listing: GhResult = { code: 0, stdout: JSON.stringify([listRow(7)]) };
+    const service = new ProjectPullRequests({
+      db: f.db,
+      now: () => '2026-12-02T00:00:00Z',
+      gh: async (args) => (args[0] === 'api' ? viewer : listing),
+    });
+    expect((await service.list(project, 'mine')).kind).toBe('ready');
+    const entered = new Gate(),
+      release = new Gate();
+    const gitText = git.gitText;
+    vi.spyOn(git, 'gitText').mockImplementationOnce(async (...args) => {
+      entered.open();
+      await release.wait();
+      return gitText(...args);
+    });
+    listing = { code: 1, stdout: '' };
+    const fallback = service.list(project, 'mine');
+    await entered.wait();
+    try {
+      viewer = nextViewer;
+      await service.list(project, 'all');
+    } finally {
+      release.open();
+    }
+    expect(await fallback).toMatchObject({ kind: 'read_failed', lastObserved: null });
+  },
+);
 
 it('links the current review before the author in the project PR list and excludes forks, archived and replaced copies', async () => {
   const row = listRow(7);

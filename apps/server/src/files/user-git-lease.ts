@@ -4,7 +4,13 @@ import { isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { GitHead, RewrittenPush } from '@corral/contracts';
 import { GitError, git, gitText } from './git.ts';
-import { GitWriteError, gitDir, gitRemoteRead, readPinnedRemote } from './user-git-write.ts';
+import {
+  GitWriteError,
+  gitDir,
+  gitRemoteRead,
+  readPinnedRemote,
+  supportsPinnedOrigin,
+} from './user-git-write.ts';
 
 export interface RebaseStart {
   branch: string;
@@ -117,6 +123,7 @@ export async function rewrittenPush(
   if (!destination || destination.hash !== record.canonicalPushDestination)
     return denied('destination_changed');
   if (
+    !(await supportsPinnedOrigin(root, destination.url)) ||
     (await remoteConfig(root, 'remote.origin.mirror', true)).split('\n').includes('true') ||
     (await remoteConfig(root, 'push.followTags', true)).split('\n').includes('true') ||
     (await remoteConfig(root, 'remote.origin.push')).includes('refs/tags/')

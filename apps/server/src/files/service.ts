@@ -140,7 +140,11 @@ import { commandEnvironment, listShells, resolveShellCommand } from '../processe
 import { requireReviewConfig } from '../repo-config/review-tree.ts';
 import { systemTimers } from '../runtime.ts';
 import { branchCommit, mergeBranchTrees } from './branch-merge.ts';
-import { isolatedCheckLaunch, isolatedChecksAvailable } from './check-isolation.ts';
+import {
+  detachArmHardlinks,
+  isolatedCheckLaunch,
+  isolatedChecksAvailable,
+} from './check-isolation.ts';
 import { redactToolText } from './check-output.ts';
 import { searchComparison } from './comparison-search.ts';
 import { DeploymentTasks } from './deployment-tasks.ts';
@@ -6146,6 +6150,8 @@ export class WorkspaceService implements FileTools {
         )
           throw new ToolRefusal('CAPABILITY_DENIED', 'command requires exact launch approval');
       }
+      const arm = input.workspaceRef?.kind === 'run_arm_paddock';
+      if (arm && !cancellation.aborted) await detachArmHardlinks(row.worktree_path);
       if (
         cancellation.aborted ||
         this.disposing ||
@@ -6156,7 +6162,6 @@ export class WorkspaceService implements FileTools {
         this.assertFolderFree(folderKey);
         this.workspaceAccess.acquire(folderOwner, sessionId, row.worktree_path, true, 1);
       }
-      const arm = input.workspaceRef?.kind === 'run_arm_paddock';
       try {
         this.db
           .prepare(`INSERT INTO command_operations
@@ -7554,7 +7559,6 @@ export class WorkspaceService implements FileTools {
   async recoverSealedBranches(excludedRuns: readonly string[]) {
     const arms = this.db
       .prepare(`SELECT b.* FROM run_branch_worktrees b
-      JOIN run_branch_joins j ON j.run_id=b.run_id AND j.split_id=b.split_id
       WHERE b.state='uncertain' AND b.commit_hash IS NOT NULL
         AND b.run_id NOT IN (SELECT value FROM json_each(?))
         AND NOT EXISTS (SELECT 1 FROM workspace_access a WHERE a.worktree_key=b.path AND a.state!='released')

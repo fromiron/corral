@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { link, rename } from 'node:fs/promises';
+import { link, open, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentAdapter, ToolOutcome } from '@corral/contracts';
@@ -10,6 +10,7 @@ import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isolatedChecksAvailable } from '../src/files/check-isolation.ts';
+import * as git from '../src/files/git.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
 import { startCorralServer } from '../src/index.ts';
@@ -995,6 +996,43 @@ it.each(['delete', 'replace'])(
   },
 );
 
+it.each([2, 3])(
+  'restores a save through the first displaced handle during verification pass %i of the second file',
+  async (pass) => {
+    const { s, seal } = await split(2);
+    const arm = s.db
+      .prepare('SELECT path FROM run_branch_worktrees WHERE arm_index=0')
+      .pluck()
+      .get() as string;
+    writeFileSync(join(arm, 'a.txt'), 'from arm');
+    rmSync(join(arm, 'server.cjs'));
+    const gate = await seal();
+    const editor = await open(join(s.path, 'a.txt'), 'r+');
+    const gitText = git.gitText;
+    let checks = 0;
+    const read = vi.spyOn(git, 'gitText').mockImplementation(async (root, args, env) => {
+      if (
+        args[0] === 'hash-object' &&
+        args.at(-1)?.endsWith('/before/server.cjs') &&
+        ++checks === pass
+      )
+        await editor.write('editor save', 0, 'utf8');
+      return gitText(root, args, env);
+    });
+    try {
+      await expect(
+        s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'late-save', () => {}),
+      ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+      expect(checks).toBeGreaterThanOrEqual(pass);
+      expect(readFileSync(join(s.path, 'a.txt'), 'utf8')).toBe('editor save');
+      expect(s.service.checkpointRestores('s1')[0]?.state).toBe('partial');
+    } finally {
+      read.mockRestore();
+      await editor.close();
+    }
+  },
+);
+
 it('preserves a file created at the install path and records a partial Join', async () => {
   let target = '';
   const { s, call, seal } = await split(2, {
@@ -1021,6 +1059,9 @@ it.skipIf(!isolatedChecksAvailable())(
       path: string;
     }[];
     mkdirSync(join(arms[0]!.path, 'sub'));
+    const store = join(s.root, 'store-file');
+    writeFileSync(store, 'from setup');
+    await link(store, join(arms[0]!.path, 'sub/result'));
     const workspaceRef = {
       kind: 'run_arm_paddock',
       runId: 'crew',
@@ -1034,7 +1075,7 @@ it.skipIf(!isolatedChecksAvailable())(
       attemptNo: 1,
       workspaceRef,
       request: {
-        command: `test "$PWD" = /workspace/sub && test ! -e "${s.path}" && printf confined > result`,
+        command: `test "$PWD" = /workspace/sub && test ! -e "${s.path}" && test "$(stat -c %h result)" = 1 && printf confined > result`,
         cwd: 'sub',
       },
     };
@@ -1046,6 +1087,7 @@ it.skipIf(!isolatedChecksAvailable())(
       cleanupConfirmed: true,
     });
     expect(readFileSync(join(arms[0]!.path, 'sub/result'), 'utf8')).toBe('confined');
+    expect(readFileSync(store, 'utf8')).toBe('from setup');
     for (const path of [s.path, arms[1]!.path])
       expect(existsSync(join(path, 'sub/result'))).toBe(false);
   },
@@ -1113,27 +1155,44 @@ it('pauses at the end of in-flight arm setup and dispatches the arms after Resum
   await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
 });
 
-it.each([false, true])(
-  'recovers a sealed Join at server startup according to outstanding arm ownership (%s)',
-  async (held) => {
+it.each([
+  { held: false, joined: true },
+  { held: true, joined: true },
+  { held: false, joined: false },
+  { held: true, joined: false },
+])(
+  'recovers sealed arms at startup with owner held=$held and Join recorded=$joined',
+  async ({ held, joined }) => {
     const s = await setup(true);
+    const workspace = join(s.root, 'restart');
+    mkdirSync(join(workspace, '.corral'), { recursive: true });
+    const file = join(workspace, '.corral/corral.db');
+    const prepare = s.db.prepare.bind(s.db);
+    const snapshot = vi.spyOn(s.db, 'prepare').mockImplementation((sql) => {
+      if (!joined && sql.startsWith('INSERT INTO run_branch_joins'))
+        writeFileSync(file, s.db.serialize());
+      return prepare(sql);
+    });
     const { runId, transport } = await crewRun(s, new ScriptedAgentAdapter({ turns: 1 }));
     await waitForProjection(transport, runId, (p) =>
       Object.values(p.approvals).some((a) => a.joinWorktrees),
     );
-    const [arm, sibling] = s.db
+    snapshot.mockRestore();
+    if (joined) await s.db.backup(file);
+    const interrupted = openDatabase(file);
+    expect(interrupted.prepare('SELECT count(*) FROM run_branch_joins').pluck().get()).toBe(
+      Number(joined),
+    );
+    const [arm, sibling] = interrupted
       .prepare("SELECT path FROM run_branch_worktrees WHERE state='sealed' ORDER BY arm_index")
       .all() as [{ path: string }, { path: string }];
     if (held)
-      s.db
+      interrupted
         .prepare(
           "INSERT INTO workspace_access(owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state) VALUES('user','setup','s1',?,1,1,'active')",
         )
         .run(arm.path);
-    const workspace = join(s.root, 'restart');
-    mkdirSync(join(workspace, '.corral'), { recursive: true });
-    const file = join(workspace, '.corral/corral.db');
-    await s.db.backup(file);
+    interrupted.close();
     const server = await startCorralServer({
       workspace,
       worktreeRoot: join(s.root, 'copies'),
