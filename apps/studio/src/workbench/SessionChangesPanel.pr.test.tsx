@@ -13,7 +13,10 @@ import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 // and the dialog that pushes and opens.
 
 Element.prototype.getAnimations ??= () => [];
-const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
+const fixture = vi.hoisted(() => ({
+  services: {} as Record<string, unknown>,
+  gitPanel: null as { revealBranch?: number } | null,
+}));
 vi.mock('use-intl', () => {
   const say = (namespace: string) => (key: string, values?: Record<string, unknown>) =>
     values ? `${namespace}.${key}(${Object.values(values).join(',')})` : `${namespace}.${key}`;
@@ -48,7 +51,12 @@ vi.mock('../pages/FilesViews.tsx', () => ({
   useBinding: () => ({ binding: null }),
 }));
 vi.mock('./CheckpointPanel.tsx', () => ({ CheckpointPanel: () => null }));
-vi.mock('./GitPanel.tsx', () => ({ GitPanel: () => null }));
+vi.mock('./GitPanel.tsx', () => ({
+  GitPanel: (props: { revealBranch?: number }) => {
+    fixture.gitPanel = props;
+    return null;
+  },
+}));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
   ReviewContent: () => null,
   Checks: () => null,
@@ -58,6 +66,7 @@ vi.mock('../pages/changes/ReviewPage.tsx', () => ({
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
+  fixture.gitPanel = null;
   vi.unstubAllGlobals();
 });
 const settle = async () => {
@@ -199,6 +208,9 @@ it('sends the person to the Git view when the remote branch differs', async () =
   });
   await act(async () => f.button('PullRequests.sync')?.click());
   expect(f.onViewChange).toHaveBeenCalledWith('git');
+  expect(fixture.gitPanel?.revealBranch).toBe(1);
+  await act(async () => f.button('PullRequests.sync')?.click());
+  expect(fixture.gitPanel?.revealBranch).toBe(2);
 });
 
 it('offers the Git view for an open PR whose branch was rewritten, in its own session only', async () => {
@@ -1174,6 +1186,11 @@ it('marks a moved PR stale from the pinned head to GitHub’s, and fetches it wi
   expect(stale?.textContent).toContain('aaaaaaa → bbbbbbb');
   const fetch = f.button('PullRequests.fetchLatest');
   expect(fetch).toBeTruthy();
+  expect(
+    [...(f.row()?.querySelectorAll('button') ?? [])]
+      .filter((node) => node.className.includes('text-background'))
+      .map((node) => node.textContent),
+  ).toEqual(['PullRequests.fetchLatest']);
   const reads = f.pullRequest.mock.calls.length;
   await act(async () => fetch?.click());
   await settle();

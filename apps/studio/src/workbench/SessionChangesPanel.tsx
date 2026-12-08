@@ -287,6 +287,7 @@ export function SessionChangesPanel({
   const [visited, setVisited] = useState<ReadonlySet<ChangesView>>(() => new Set([shown]));
   if (!visited.has(shown)) setVisited(new Set([...visited, shown]));
   const [rangeSlot, setRangeSlot] = useState<HTMLDivElement | null>(null);
+  const [revealBranch, setRevealBranch] = useState(0);
   const choose = (next: ChangesView) => {
     setView(next);
     if (next === 'review') onReviewChange(search);
@@ -403,7 +404,10 @@ export function SessionChangesPanel({
         sessionId={session.sessionId}
         view={copy.pr}
         review={session.reviewPrOrigin}
-        onSync={() => choose('git')}
+        onSync={() => {
+          setRevealBranch((count) => count + 1);
+          choose('git');
+        }}
         onChanged={() => copy.reread(true)}
       />
       {failed ? (
@@ -473,6 +477,7 @@ export function SessionChangesPanel({
               projectId={session.projectId}
               onRefresh={() => copy.reread(true)}
               paddockFailureSaid={copy.gitFailure !== null}
+              revealBranch={revealBranch}
               {...(mergeBranch ? { mergeBranch } : {})}
             />
           </div>

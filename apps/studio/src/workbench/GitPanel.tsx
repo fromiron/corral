@@ -87,6 +87,15 @@ const FAILURE_KEYS = {
   remote_ahead_unincorporated: 'remoteAheadUnincorporated',
 } as const;
 
+const typingElsewhere = () => {
+  const active = document.activeElement;
+  return (
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement ||
+    (active instanceof HTMLElement && active.isContentEditable)
+  );
+};
+
 /**
  * User Git observations are separate from Corral's internal snapshot comparisons. In a trusted
  * session copy the same view stages, unstages and commits with a receipt.
@@ -95,12 +104,14 @@ export function GitPanel({
   sessionId,
   projectId,
   mergeBranch,
+  revealBranch = 0,
   onRefresh,
   paddockFailureSaid = false,
 }: {
   sessionId: string;
   projectId: string;
   mergeBranch?: string;
+  revealBranch?: number;
   onRefresh?: () => void;
   paddockFailureSaid?: boolean;
 }) {
@@ -457,6 +468,44 @@ export function GitPanel({
     setMergeSeen(mergeBranch);
     if (mergeBranch) setBranchOpen(true);
   }
+  const [revealSeen, setRevealSeen] = useState(0);
+  const [summaryFocus, setSummaryFocus] = useState(0);
+  if (revealBranch !== revealSeen) {
+    setRevealSeen(revealBranch);
+    if (revealBranch) {
+      setBranchOpen(true);
+      setSummaryFocus(revealBranch);
+    }
+  }
+  const eligibleKey = status ? `${sessionId}:${source}` : null;
+  const eligible = Boolean(status?.rewrittenPush?.eligible);
+  const [eligibleSeen, setEligibleSeen] = useState<{ key: string; eligible: boolean } | null>(null);
+  const [pushFocus, setPushFocus] = useState(0);
+  if (eligibleKey && (eligibleSeen?.key !== eligibleKey || eligibleSeen.eligible !== eligible)) {
+    setEligibleSeen({ key: eligibleKey, eligible });
+    if (eligible && eligibleSeen?.key === eligibleKey) {
+      setBranchOpen(true);
+      setPushFocus((count) => count + 1);
+    }
+  }
+  const summaryFocused = useRef(0);
+  const focusSummary = useCallback(
+    (node: HTMLElement | null) => {
+      if (!node || !summaryFocus || summaryFocused.current === summaryFocus) return;
+      summaryFocused.current = summaryFocus;
+      if (!typingElsewhere()) node.focus();
+    },
+    [summaryFocus],
+  );
+  const pushFocused = useRef(0);
+  const focusPushRewritten = useCallback(
+    (node: HTMLButtonElement | null) => {
+      if (!node || !pushFocus || pushFocused.current === pushFocus) return;
+      pushFocused.current = pushFocus;
+      if (!document.activeElement || document.activeElement === document.body) node.focus();
+    },
+    [pushFocus],
+  );
   const remote =
     status?.head.upstream?.name.split('/')[0] ??
     (status?.remotes?.includes('origin') ? 'origin' : status?.remotes?.[0]);
@@ -659,6 +708,7 @@ export function GitPanel({
               onToggle={(event) => setBranchOpen(event.currentTarget.open)}
             >
               <summary
+                ref={focusSummary}
                 className="cursor-pointer select-none py-1"
                 style={{ fontVariationSettings: fontWeights.semibold }}
               >
@@ -738,6 +788,7 @@ export function GitPanel({
                     </Button>
                     {status.rewrittenPush?.eligible && status.head.branch ? (
                       <Button
+                        ref={focusPushRewritten}
                         variant="tertiary"
                         tone="warning"
                         disabled={Boolean(busy || unconfirmed)}

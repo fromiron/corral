@@ -310,7 +310,7 @@ export function PullRequestRow({
       >
         {latest.offered && view.kind === 'open' && review && view.reviewObservation?.stale ? (
           <Button
-            variant="tertiary"
+            variant="primary"
             disabled={latest.fetching}
             onClick={() => void latest.fetchLatest()}
           >
