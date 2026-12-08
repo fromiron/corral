@@ -27,6 +27,10 @@ export type ProjectAutomationClient = Pick<
   | 'prImages'
   | 'savePrImages'
   | 'checkPrImages'
+  | 'createPrReviewSession'
+  | 'refreshPrReviewSession'
+  | 'reviewSharedConfig'
+  | 'trustReviewSharedConfig'
 >;
 
 export const shortHash = (hash: string | null | undefined) => (hash ? hash.slice(0, 7) : '');

@@ -1676,7 +1676,15 @@
     "searchTextEmpty": "메시지와 결과 검색",
     "needsYou": "확인 필요",
     "library": "라이브러리",
-    "newMeeting": "{name}에서 새 회의"
+    "newMeeting": "{name}에서 새 회의",
+    "prReviewOpen": "PR #{number} 검토 열기",
+    "prReviewFork": "포크에서 온 PR은 검토로 열 수 없습니다. 이 저장소의 브랜치에서 연 PR만 열 수 있습니다.",
+    "prReviewUnread": "PR #{number} 정보를 읽지 못했습니다. 번호가 맞는지, gh가 설치되어 로그인되어 있는지 확인한 뒤 다시 시도하세요.",
+    "prReviewComparison": "비교할 수 없습니다. PR의 커밋이나 갈라져 나온 기준 커밋을 확인하지 못했습니다. 잠시 뒤 다시 시도하세요.",
+    "prReviewNotGithub": "이 프로젝트의 {remote}이 GitHub 저장소가 아니라 PR을 열 수 없습니다. {remote}을 GitHub 저장소로 바꾼 뒤 다시 시도하세요.",
+    "prReviewUntrusted": "아직 신뢰하지 않은 프로젝트입니다. 프로젝트 설정에서 신뢰한 뒤 PR을 다시 여세요.",
+    "prReviewNoFolder": "이 프로젝트에 연결된 폴더가 없습니다. 폴더를 연결한 뒤 PR을 다시 여세요.",
+    "prReviewFailed": "PR #{number} 검토를 열지 못했습니다: {message}"
   },
   "QuickOpen": {
     "title": "빠른 열기",
@@ -2757,7 +2765,8 @@
     "gitReadFailed": "Git 상태를 읽지 못했습니다: {message}",
     "mergeReadFailed": "부모 대화로의 병합을 읽지 못했습니다: {message}",
     "checksReadFailed": "검사 기록을 읽지 못했습니다: {message}",
-    "listReadFailed": "파일 목록을 읽지 못했습니다: {message}"
+    "listReadFailed": "파일 목록을 읽지 못했습니다: {message}",
+    "setupRun": "준비 명령 실행"
   },
   "Review": {
     "commentLine": "{line}번째 줄에 의견",
@@ -2867,7 +2876,8 @@
       "summary": "일치 {matches}개 · 파일 {searched}/{total}",
       "truncated": "결과가 잘렸습니다",
       "open": "{path}의 {side} {line}번째 줄 열기"
-    }
+    },
+    "decisionCorralOnly": "이 판단은 Corral에만 기록됩니다. GitHub에는 리뷰를 남기지 않습니다."
   },
   "Workbench": {
     "sidebar": "프로젝트와 대화",
@@ -5591,6 +5601,7 @@
     "openConversation": "대화 열기",
     "copyLink": "브리프 링크 복사",
     "readOnly": "이 기기에서는 읽기 전용입니다. Corral을 실행 중인 컴퓨터에서 판단하세요.",
+    "remoteMoved": "GitHub의 PR이 바뀌었습니다. 최신 PR 커밋을 가져온 뒤 판단하세요.",
     "staleEvidence": "낡은 근거입니다. {detail}",
     "noChanges": "아직 판단할 변경이 없습니다.",
     "noWorktree": "이 대화에는 워크트리가 없어 브리프가 없습니다.",
@@ -7427,7 +7438,10 @@
         }
       },
       "repositoryChanged": "이 사본이 이제 다른 저장소로 올립니다. 닫고 다시 여세요."
-    }
+    },
+    "fetchLatest": "최신 PR 커밋 가져오기",
+    "fetchUncommitted": "커밋하지 않은 변경이 있어 가져오지 못했습니다. 변경을 커밋하거나 되돌린 뒤 다시 시도하세요.",
+    "fetchFailed": "최신 PR 커밋을 가져오지 못했습니다: {message}"
   },
   "PullRequestImages": {
     "title": "PR에 올리는 캡처 쌍",

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+
+import { ApiError } from '@corral/client';
 import type { PullRequestView, PullRequestWakeEvent } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act, StrictMode } from 'react';
@@ -62,7 +64,12 @@ const settle = async () => {
   for (let i = 0; i < 4; i++) await act(async () => {});
 };
 
-async function render(view: PullRequestView, extra: Record<string, unknown> = {}) {
+async function render(
+  view: PullRequestView,
+  extra: Record<string, unknown> = {},
+  { session: own = {}, automation }: { session?: Partial<WorkSession>; automation?: unknown } = {},
+) {
+  const session = { sessionId: 's1', projectId: 'project', ...own } as WorkSession;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -92,6 +99,7 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
       pullRequest,
       ...extra,
     },
+    ...(automation ? { automation } : {}),
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -104,7 +112,7 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
   await act(async () =>
     root.render(
       <SessionChangesPanel
-        session={{ sessionId: 's1', projectId: 'project' } as WorkSession}
+        session={session}
         onReviewChange={() => {}}
         onViewChange={onViewChange}
       />,
@@ -120,7 +128,7 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
     await act(async () =>
       root.render(
         <SessionChangesPanel
-          session={{ sessionId: 's1', projectId: 'project' } as WorkSession}
+          session={session}
           visible={visible}
           onReviewChange={() => {}}
           onViewChange={onViewChange}
@@ -1095,4 +1103,118 @@ it('does not take an open PR into another base as the outcome of a lost open', a
   );
   expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
   expect(document.querySelector('[role="dialog"]')?.hasAttribute('data-closed')).toBe(false);
+});
+
+const ORIGIN = {
+  repository: 'acme/widgets',
+  number: 128,
+  headRefName: 'feature/widgets',
+  headSha: 'a'.repeat(40),
+  baseRefName: 'main',
+  baseSha: 'e'.repeat(40),
+  mergeBase: 'e'.repeat(40),
+  observedAt: '2026-12-07T09:30:00.000Z',
+};
+const reviewed = (github: string, stale: boolean): PullRequestView =>
+  ({
+    ...open,
+    branch: '',
+    push: true,
+    pr: { ...open.pr, number: 128, headSha: github },
+    head: ORIGIN.headSha,
+    reviewObservation: { baseSha: ORIGIN.baseSha, stale },
+    wakes: [wake({ outcome: 'woke', reason: 'new_change' })],
+    lineage: lineage({ position: 2, total: 3, layers: [] }),
+  }) as PullRequestView;
+const reviewSession = { session: { reviewPrOrigin: ORIGIN } };
+const texts = (row: HTMLElement | null) =>
+  [...(row?.querySelectorAll('button, a') ?? [])].map((node) => node.textContent);
+
+it('shows a review session its PR facts and observed head, and none of the actions of its own branch', async () => {
+  const f = await render(reviewed(ORIGIN.headSha, false), {}, reviewSession);
+  const row = f.row();
+  expect(row?.textContent).toContain('PullRequests.number(128)');
+  expect(row?.textContent).toContain('PullRequests.state.open');
+  expect(row?.textContent).toContain('PullRequests.checksFailed(1)');
+  expect(row?.textContent).toContain('PullRequests.review.changes_requested');
+  expect(row?.querySelector('[data-provenance="observed"]')?.textContent).toContain('aaaaaaa');
+  expect(row?.querySelector('[data-provenance="stale"]')).toBeNull();
+  expect(row?.querySelector('[data-pull-request-lineage]')).toBeNull();
+  expect(texts(row)).toEqual(['PullRequests.viewOnGitHub']);
+});
+
+it('marks a moved PR stale from the pinned head to GitHub’s, and fetches it with one operation', async () => {
+  const refreshPrReviewSession = vi.fn(
+    async (_sessionId: string, _input: { operationId: string }) => ({
+      session: {},
+      copyGeneration: 2,
+    }),
+  );
+  const f = await render(
+    reviewed('b'.repeat(40), true),
+    {},
+    {
+      ...reviewSession,
+      automation: { refreshPrReviewSession },
+    },
+  );
+  const stale = f.row()?.querySelector<HTMLElement>('[data-provenance="stale"]');
+  expect(stale?.textContent).toContain('aaaaaaa → bbbbbbb');
+  const fetch = f.button('PullRequests.fetchLatest');
+  expect(fetch).toBeTruthy();
+  const reads = f.pullRequest.mock.calls.length;
+  await act(async () => fetch?.click());
+  await settle();
+  expect(refreshPrReviewSession).toHaveBeenCalledTimes(1);
+  expect(refreshPrReviewSession.mock.calls[0]?.[0]).toBe('s1');
+  expect(refreshPrReviewSession.mock.calls[0]?.[1].operationId).toMatch(/\S/);
+  expect(f.pullRequest.mock.calls.length).toBeGreaterThan(reads);
+  expect(f.pullRequest.mock.calls.at(-1)?.[1]).toBe(true);
+});
+
+it.each([
+  ['its base branch name', { baseRefName: 'release' }, ORIGIN.baseSha, 'base main → release'],
+  ['its base commit', {}, 'f'.repeat(40), 'base eeeeeee → fffffff'],
+] as const)(
+  'marks a PR whose head stayed but %s moved stale by the base, never by the same head twice',
+  async (_, pr, baseSha, chip) => {
+    const view = reviewed(ORIGIN.headSha, true) as Extract<PullRequestView, { kind: 'open' }>;
+    const f = await render(
+      { ...view, pr: { ...view.pr, ...pr }, reviewObservation: { baseSha, stale: true } },
+      {},
+      reviewSession,
+    );
+    const stale = f.row()?.querySelector<HTMLElement>('[data-provenance="stale"]');
+    expect(stale?.textContent).toContain(chip);
+    expect(stale?.textContent).not.toContain('aaaaaaa → aaaaaaa');
+  },
+);
+
+it('offers no fetch while the pinned comparison is current', async () => {
+  const f = await render(reviewed(ORIGIN.headSha, false), {}, reviewSession);
+  expect(f.button('PullRequests.fetchLatest')).toBeUndefined();
+});
+
+it('says why uncommitted changes blocked the fetch, and lets it be tried again', async () => {
+  const refreshPrReviewSession = vi.fn(async () => {
+    throw new ApiError(
+      409,
+      'REVISION_CONFLICT',
+      'Commit or remove local changes and finish active writes before refreshing',
+    );
+  });
+  const f = await render(
+    reviewed('b'.repeat(40), true),
+    {},
+    {
+      ...reviewSession,
+      automation: { refreshPrReviewSession },
+    },
+  );
+  await act(async () => f.button('PullRequests.fetchLatest')?.click());
+  await settle();
+  const alerts = f.row()?.querySelectorAll('[role="alert"]');
+  expect(alerts).toHaveLength(1);
+  expect(alerts?.[0]?.textContent).toBe('PullRequests.fetchUncommitted');
+  expect(f.button('PullRequests.fetchLatest')?.disabled).toBe(false);
 });

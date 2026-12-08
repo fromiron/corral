@@ -1679,7 +1679,15 @@
     "searchTextEmpty": "Search messages and results",
     "needsYou": "Needs you",
     "library": "Library",
-    "newMeeting": "New meeting in {name}"
+    "newMeeting": "New meeting in {name}",
+    "prReviewOpen": "Open PR #{number} for review",
+    "prReviewFork": "Pull requests from a fork cannot be opened for review. Only pull requests from this repository's own branches can.",
+    "prReviewUnread": "Could not read PR #{number}. Check the number and that gh is installed and signed in, then try again.",
+    "prReviewComparison": "Comparison unavailable: the PR's commits or the commit it branched from could not be confirmed. Try again in a moment.",
+    "prReviewNotGithub": "This project's {remote} remote is not a GitHub repository, so its PRs cannot be opened here. Set {remote} to the GitHub repository, then try again.",
+    "prReviewUntrusted": "This project is not trusted yet. Trust it in the project settings, then open the PR again.",
+    "prReviewNoFolder": "No folder is linked to this project. Link one, then open the PR again.",
+    "prReviewFailed": "Could not open PR #{number} for review: {message}"
   },
   "QuickOpen": {
     "title": "Quick open",
@@ -2760,7 +2768,8 @@
     "gitReadFailed": "Could not read the Git state: {message}",
     "mergeReadFailed": "Could not read the merge into the parent conversation: {message}",
     "checksReadFailed": "The check records could not be read: {message}",
-    "listReadFailed": "The file list could not be read: {message}"
+    "listReadFailed": "The file list could not be read: {message}",
+    "setupRun": "Run setup command"
   },
   "Review": {
     "commentLine": "Comment on line {line}",
@@ -2870,7 +2879,8 @@
       "summary": "{matches, plural, one {# match} other {# matches}} · {searched}/{total} files",
       "truncated": "Results were cut off",
       "open": "Open {path}, {side} line {line}"
-    }
+    },
+    "decisionCorralOnly": "This decision is recorded in Corral only. No review is left on GitHub."
   },
   "Workbench": {
     "sidebar": "Projects and conversations",
@@ -5594,6 +5604,7 @@
     "openConversation": "Open conversation",
     "copyLink": "Copy link to Brief",
     "readOnly": "Read only on this device. Decide on the computer running Corral.",
+    "remoteMoved": "The PR changed on GitHub. Fetch the latest PR commits before deciding.",
     "staleEvidence": "Stale evidence. {detail}",
     "noChanges": "No changes to judge yet.",
     "noWorktree": "This conversation has no worktree, so there is no Brief.",
@@ -7430,7 +7441,10 @@
         }
       },
       "repositoryChanged": "This copy now pushes to another repository. Close this and open it again."
-    }
+    },
+    "fetchLatest": "Fetch latest PR commits",
+    "fetchUncommitted": "Uncommitted changes blocked the fetch. Commit or discard them, then try again.",
+    "fetchFailed": "Could not fetch the latest PR commits: {message}"
   },
   "PullRequestImages": {
     "title": "Captures in pull requests",

@@ -7,11 +7,11 @@
 
 ## 같은 저장소 PR 검토 세션
 
-명령 팔레트에서 `#N`을 입력하고 **PR #N 검토 열기**를 선택하면 변경 탭의 브리프로 간다. 입력 중에는 GitHub를 조회하지 않는다. `POST /api/v1/projects/:projectId/pr-review-sessions`는 `{ commandId, number }`를 받아 `{ session, created }`를 반환한다. 같은 명령 ID에 다른 요청을 보내면 거절한다. 같은 저장소·번호의 미보관 검토 세션은 재사용한다. Git 사본을 만든 뒤 게시가 끊겨도 같은 예약 ID로 복구한다.
+명령 팔레트에서 `#N`을 입력하고 **PR #N 검토 열기**를 선택하면 변경 탭의 브리프로 간다. 입력 중에는 GitHub를 조회하지 않는다. 열지 못하면 팔레트는 닫히지 않고 원인과 다음 할 일을 한 줄로 말한다. `POST /api/v1/projects/:projectId/pr-review-sessions`는 `{ commandId, number }`를 받아 `{ session, created }`를 반환한다. 같은 명령 ID에 다른 요청을 보내면 거절한다. 같은 저장소·번호의 미보관 검토 세션은 재사용한다. Git 사본을 만든 뒤 게시가 끊겨도 같은 예약 ID로 복구한다.
 
 서버는 origin의 GitHub 저장소에서 번호로 PR을 관측하고 포크는 사본 생성 전에 거절한다. 독립된 임시 ref로 PR head와 base 브랜치를 가져와 두 OID를 확인한다. 얕은 저장소는 제한된 범위에서 이력을 더 가져온다. 유일한 merge base를 확인할 수 없으면 `Comparison unavailable`을 반환한다. 세션의 `reviewPrOrigin`은 저장소·번호, head와 base의 브랜치·SHA, merge base, 관측 시각을 기록한다. 이름은 [가리기 규칙](transparent-context.md)에 따라 `PR #N · <제목>`으로 확정한다.
 
-검토 세션은 detached 상태에서도 변경 탭을 열거나 새로 고칠 때 번호로만 읽는다. PR 줄에는 번호·상태·검사·리뷰 결정·관측 커밋과 시각·GitHub 링크를 보인다. 감시 등록, 주기·재시작 폴링, 깨우기, 확인 필요 항목, 대화 작업 칩과 커밋 수 행동은 없다. 서버는 push·PR 열기·원본 폴더 반영을 거절한다. 원격 head 또는 base 이름·커밋이 바뀌면 고정한 비교가 낡았다고 표시한다.
+검토 세션은 detached 상태에서도 변경 탭을 열거나 새로 고칠 때 번호로만 읽는다. PR 줄에는 번호·상태·검사·리뷰 결정·관측 커밋과 시각·GitHub 링크를 보인다. 감시 등록, 주기·재시작 폴링, 깨우기, 확인 필요 항목, 대화 작업 칩과 커밋 수 행동은 없다. 프로젝트 환경 탭의 워크트리 목록은 detached인 검토 세션의 브랜치 칸에 “브랜치에서 분리된 HEAD”를 보인다. 서버는 push·PR 열기·원본 폴더 반영을 거절한다. 원격 head 또는 base 이름·커밋이 바뀌면 고정한 비교가 낡았다고 표시한다. 낡은 표시는 GitHub head가 고정한 head와 다르면 `낡음 · <고정 head> → <GitHub head>`, head는 같고 base 이름이 다르면 `낡음 · base <고정 base 이름> → <GitHub base 이름>`, 이름도 같고 base 커밋만 다르면 `낡음 · base <고정 base> → <GitHub base>`로 보이며, 양쪽에 같은 값을 보이지 않는다. 고정한 쪽은 세션의 PR 출처에서 읽는다. 이 표시가 서면 그때만 PR 줄에 **최신 PR 커밋 가져오기**가 선다.
 
 **최신 PR 커밋 가져오기**는 `POST /api/v1/sessions/:sessionId/pr-review/refresh`에 사람의 `operationId`를 보낸다. 미커밋 변경이 있으면 거절한다. 검증한 새 비교를 적용하면 사본 세대가 올라간다. 같은 작업을 다시 보내면 영수증을 재사용한다.
 
