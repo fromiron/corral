@@ -62,7 +62,7 @@ export function resolvePermissionMode(
 }
 
 type PolicyAction = 'allow' | 'ask' | 'deny';
-export function toolPermissionDecision(
+export function toolPermission(
   policies: EffectiveHarnessSnapshot['permissionPolicies'],
   proposal: ToolProposal,
   descriptorHash: string | undefined,
@@ -102,10 +102,6 @@ export function toolPermissionDecision(
     action: action === 'ask' ? action : modePermission(proposal, mode, descriptor, target),
     matches,
   };
-}
-
-export function toolPermission(...args: Parameters<typeof toolPermissionDecision>): PolicyAction {
-  return toolPermissionDecision(...args).action;
 }
 
 function modePermission(

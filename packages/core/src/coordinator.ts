@@ -248,7 +248,7 @@ import {
   resolvePermissionMode,
   type ToolApprovalGrant,
   toolGrantPayload,
-  toolPermissionDecision,
+  toolPermission,
   toolPermissionPlan,
 } from './tool-policy.ts';
 import {
@@ -10475,7 +10475,7 @@ export class Coordinator {
         : null;
     const permissionDecision = (proposal: ToolProposal, lease = modeLease(proposal.name)) => {
       const descriptor = permissionDescriptor(proposal.name);
-      const decision = toolPermissionDecision(
+      const decision = toolPermission(
         permissionPolicies,
         proposal,
         descriptor ? hashOf(descriptor) : undefined,
@@ -13216,7 +13216,7 @@ export class Coordinator {
         if (tool.modeLease && lease !== tool.modeLease)
           throw new ToolRefusal('REVISION_CONFLICT', 'file target changed');
         return lease
-          ? { kind: 'worktree', id: lease, targetLease: lease }
+          ? { kind: 'worktree', id: lease, ...(tool.modeLease ? { targetLease: lease } : {}) }
           : { kind: 'execution', id: executionId };
       };
       let result: Record<string, unknown>;
@@ -13282,7 +13282,7 @@ export class Coordinator {
           proposal,
           ...(registration ? [{ ...proposal, args: command.request }] : []),
         ].map((call) =>
-          toolPermissionDecision(
+          toolPermission(
             harness.permissionPolicies,
             call,
             hashOf(descriptor),

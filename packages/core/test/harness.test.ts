@@ -512,6 +512,16 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     const auth = await s
       .host()
       .authorizeTool({ name: 'run_command', args: { command: 'echo hello' } });
+    const launch = s.runCommand.getMockImplementation()!;
+    s.runCommand.mockImplementationOnce((...args) => {
+      expect(
+        s
+          .events()
+          .filter((e) => e.type === 'tool.authorized' && e.payload.toolCallId === auth.toolCallId)
+          .map((e) => e.payload),
+      ).toMatchObject([{ attemptNo: 1, basis: { kind: 'mode', mode: 'auto', source: 'request' } }]);
+      return launch(...args);
+    });
     expect((await s.host().executeTool(auth.toolCallId)).ok).toBe(true);
     expect(s.events().filter((e) => e.type === 'approval.requested')).toHaveLength(0);
     s.done.open();
@@ -537,6 +547,11 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         payload: { scope: { kind: 'run' }, reason: 'cancel launch' },
       });
       expect((await pending).ok).toBe(false);
+      expect(
+        s
+          .events()
+          .filter((e) => e.type === 'tool.authorized' && e.payload.toolCallId === auth.toolCallId),
+      ).toEqual([]);
       expect(s.runCommand).not.toHaveBeenCalled();
       const finished = s
         .events()

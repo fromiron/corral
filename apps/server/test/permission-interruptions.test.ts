@@ -81,6 +81,24 @@ it.each(cases)(
       role.allowedCollaborationTools.push('ask_user');
       role.harness = harnesses.sessionDefault()!;
       const store = new SqliteRunStore(db);
+      const launch = files.runCommand.bind(files);
+      vi.spyOn(files, 'runCommand').mockImplementation((...args) => {
+        const [call] = args;
+        const events = store.readEvents(call.runId, 0);
+        const started = events.find(
+          (e) => e.type === 'tool.started' && e.payload.effectId === call.effectId,
+        );
+        if (started?.type !== 'tool.started') throw new Error('Command plan missing');
+        expect(
+          events
+            .filter(
+              (e) =>
+                e.type === 'tool.authorized' && e.payload.toolCallId === started.payload.toolCallId,
+            )
+            .map((e) => e.payload),
+        ).toMatchObject([{ attemptNo: call.attemptNo, target: { tool: 'run_command' } }]);
+        return launch(...args);
+      });
       const agents = new ScriptedAgentAdapter({
         turns: 0,
         script: async (input, host) => {
