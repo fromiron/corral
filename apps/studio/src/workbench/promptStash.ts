@@ -23,9 +23,11 @@ export interface StashImage {
   name: string;
   sha256: string;
   mime: 'image/png';
-  blob: Blob;
+  blob: Blob | null;
   expiresAt: string;
 }
+
+export type HeldImage = StashImage & { blob: Blob };
 
 export interface StashEntry {
   sessionId: string;
@@ -49,7 +51,7 @@ export type StashResult = { ok: true; entry: StashEntry } | { ok: false; reason:
 
 export interface StashChange<T> {
   result: T;
-  put?: StashEntry;
+  put?: readonly StashEntry[];
   remove?: readonly string[];
 }
 
@@ -67,7 +69,7 @@ export interface RestoredDraft {
 
 export interface RestoreHost {
   current(): RestoredDraft & { sessionId: string; revision: number };
-  upload(image: StashImage): Promise<ImageAttachment>;
+  upload(image: HeldImage): Promise<ImageAttachment>;
   commit(draft: RestoredDraft): boolean;
 }
 
@@ -91,11 +93,24 @@ export interface PromptStashDeps {
 const NONE: StashEntry[] = [];
 const utf8 = (text: string) => new TextEncoder().encode(text).length;
 
-const entryBytes = (entry: StashEntry) =>
+const isHeld = (image: StashImage, now: number): image is HeldImage =>
+  image.blob !== null && Date.parse(image.expiresAt) > now;
+
+const entryBytes = (entry: StashEntry, now: number) =>
   utf8(entry.text) +
   utf8(JSON.stringify(entry.textAttachments)) +
   utf8(JSON.stringify(entry.pinTokens)) +
-  entry.images.reduce((sum, image) => sum + image.blob.size, 0);
+  entry.images.reduce((sum, image) => sum + (isHeld(image, now) ? image.blob.size : 0), 0);
+
+const pruned = (entry: StashEntry, now: number): StashEntry =>
+  entry.images.some((image) => image.blob && !isHeld(image, now))
+    ? {
+        ...entry,
+        images: entry.images.map((image) =>
+          isHeld(image, now) ? image : { ...image, blob: null },
+        ),
+      }
+    : entry;
 
 const validDate = (value: unknown) => typeof value === 'string' && !Number.isNaN(Date.parse(value));
 
@@ -107,7 +122,7 @@ const isImage = (value: unknown): value is StashImage => {
     typeof image.name === 'string' &&
     typeof image.sha256 === 'string' &&
     image.mime === 'image/png' &&
-    image.blob instanceof Blob &&
+    (image.blob instanceof Blob || image.blob === null) &&
     validDate(image.expiresAt)
   );
 };
@@ -196,6 +211,11 @@ export function createPromptStash(deps: PromptStashDeps) {
       .then((store) => store.all())
       .then(
         (all) => {
+          const now = deps.now();
+          for (const sessionId of new Set(
+            all.filter((entry) => pruned(entry, now) !== entry).map((entry) => entry.sessionId),
+          ))
+            void change(sessionId, () => ({ result: undefined })).catch(() => undefined);
           if (version !== started) return;
           const grouped = new Map<string, StashEntry[]>();
           for (const entry of all)
@@ -221,17 +241,20 @@ export function createPromptStash(deps: PromptStashDeps) {
     decide: (entries: StashEntry[]) => StashChange<T>,
   ): Promise<T> => {
     const store = await storeOf();
+    const now = deps.now();
     let after: StashEntry[] = [];
     let changed = false;
-    const result = await store.change(sessionId, (entries) => {
+    const result = await store.change(sessionId, (stored) => {
+      const entries = stored.map((entry) => pruned(entry, now));
       const decision = decide(entries);
       const removed = new Set(decision.remove ?? []);
-      changed = Boolean(decision.put || removed.size);
-      after = [
-        ...(decision.put ? [decision.put] : []),
-        ...entries.filter((entry) => !removed.has(entry.id) && entry.id !== decision.put?.id),
-      ];
-      return decision;
+      const put = decision.put ?? [];
+      const replaced = new Set([...removed, ...put.map((entry) => entry.id)]);
+      const kept = entries.filter((entry) => !replaced.has(entry.id));
+      const writes = [...put, ...kept.filter((entry) => !stored.includes(entry))];
+      changed = Boolean(writes.length || removed.size);
+      after = [...put, ...kept];
+      return { result: decision.result, put: writes, remove: [...removed] };
     });
     if (changed) publish(sessionId, after);
     return result;
@@ -255,7 +278,7 @@ export function createPromptStash(deps: PromptStashDeps) {
     }
   };
   const restorable = (entry: StashEntry, now = deps.now()) => {
-    const kept = entry.images.filter((image) => Date.parse(image.expiresAt) > now).length;
+    const kept = entry.images.filter((image) => isHeld(image, now)).length;
     return {
       attachments: entry.textAttachments.length + kept,
       expired: entry.images.length - kept,
@@ -281,36 +304,37 @@ export function createPromptStash(deps: PromptStashDeps) {
       if (!draft.text.trim() && !draft.textAttachments.length && !draft.images.length)
         return { ok: false, reason: 'empty' };
       const now = deps.now();
+      const images: HeldImage[] = draft.images.map((image) => ({
+        name: image.name,
+        sha256: image.sha256,
+        mime: 'image/png',
+        blob: image.blob,
+        expiresAt: new Date(now + IMAGE_LIFETIME_MS).toISOString(),
+      }));
       const entry: StashEntry = {
         sessionId,
         id: deps.newId(),
         text: draft.text,
         textAttachments: [...draft.textAttachments],
         pinTokens: { ...draft.pinTokens },
-        images: draft.images.map((image) => ({
-          name: image.name,
-          sha256: image.sha256,
-          mime: 'image/png',
-          blob: image.blob,
-          expiresAt: new Date(now + IMAGE_LIFETIME_MS).toISOString(),
-        })),
+        images,
         createdAt: new Date(now).toISOString(),
       };
       if (
         utf8(entry.text) > PROMPT_STASH_MAX_TEXT_BYTES ||
         entry.textAttachments.length > TEXT_ATTACHMENT_MAX_COUNT ||
         !validTextAttachments(entry.textAttachments) ||
-        entry.images.length > IMAGE_MAX_COUNT ||
-        entry.images.some((image) => image.blob.size > IMAGE_MAX_BYTES)
+        images.length > IMAGE_MAX_COUNT ||
+        images.some((image) => image.blob.size > IMAGE_MAX_BYTES)
       )
         return { ok: false, reason: 'tooLarge' };
       try {
         const refused = await change(sessionId, (entries) => {
           if (entries.length >= PROMPT_STASH_MAX_ENTRIES) return { result: 'full' as const };
-          const total = entries.reduce((sum, item) => sum + entryBytes(item), 0);
-          if (total + entryBytes(entry) > PROMPT_STASH_MAX_SESSION_BYTES)
+          const total = entries.reduce((sum, item) => sum + entryBytes(item, now), 0);
+          if (total + entryBytes(entry, now) > PROMPT_STASH_MAX_SESSION_BYTES)
             return { result: 'overTotal' as const };
-          return { result: null, put: entry };
+          return { result: null, put: [entry] };
         });
         return refused ? { ok: false, reason: refused } : { ok: true, entry };
       } catch {
@@ -335,7 +359,7 @@ export function createPromptStash(deps: PromptStashDeps) {
         }
         if (!entry) return { ok: false, reason: 'failed' };
         const now = deps.now();
-        const kept = entry.images.filter((image) => Date.parse(image.expiresAt) > now);
+        const kept = entry.images.filter((image) => isHeld(image, now));
         const held = new Set(start.attachments.map(textAttachmentKey));
         const attachments =
           start.attachments.length +
@@ -460,7 +484,7 @@ export async function openIndexedDbStash(
           try {
             const decision = decide(read.result as StashEntry[]);
             for (const id of decision.remove ?? []) store.delete([namespace, sessionId, id]);
-            if (decision.put) store.put({ ...decision.put, namespace });
+            for (const entry of decision.put ?? []) store.put({ ...entry, namespace });
             resolve(decision);
           } catch (error) {
             transaction.abort();

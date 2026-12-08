@@ -10,9 +10,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { memoryStashStore } from './promptStash.testing.ts';
 import {
   createPromptStash,
+  type HeldImage,
   PROMPT_STASH_MAX_ENTRIES,
   type RestoreHost,
-  type StashImage,
 } from './promptStash.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -51,7 +51,7 @@ const png = (index: number, size = 8) => ({
   sha256: sha(index),
   blob: new Blob([new Uint8Array(size)], { type: 'image/png' }),
 });
-const uploaded = (image: StashImage): ImageAttachment => ({
+const uploaded = (image: HeldImage): ImageAttachment => ({
   kind: 'image_attachment',
   imageId: `image_${image.sha256}`,
   name: image.name,
@@ -84,7 +84,7 @@ function host(current: Draft) {
   const committed: Parameters<RestoreHost['commit']>[0][] = [];
   const value: RestoreHost = {
     current: () => box.current,
-    upload: vi.fn(async (image: StashImage) => uploaded(image)),
+    upload: vi.fn(async (image: HeldImage) => uploaded(image)),
     commit: (next) => {
       committed.push(next);
       return true;
@@ -314,6 +314,33 @@ describe('prompt stash', () => {
     expect(committed[0]?.text).toBe('old note');
     expect(committed[0]?.attachments).toEqual([file(1)]);
     expect(committed[0]?.images).toEqual([]);
+  });
+
+  it('drops the bytes of expired images on the next read, keeping their names and count', async () => {
+    const { stash, clock, records } = setup();
+    const heavy = (index: number) => ({
+      text: '',
+      textAttachments: [],
+      pinTokens: {},
+      images: [0, 1, 2].map((n) => png(index * 3 + n, IMAGE_MAX_BYTES)),
+    });
+    for (let index = 0; index < 10; index += 1)
+      expect((await stash.stash('session-a', heavy(index))).ok).toBe(true);
+    clock.now = START + 8 * DAY;
+    await listed(stash, 'session-a');
+    await vi.waitFor(() =>
+      expect(
+        [...records.values()].flatMap((entry) => entry.images).every((image) => !image.blob),
+      ).toBe(true),
+    );
+    expect((await stash.stash('session-a', heavy(10))).ok).toBe(true);
+    const first = stash
+      .entries('session-a')
+      .find((entry) => entry.images[0]?.name === 'shot-0.png');
+    expect(first && stash.restorable(first)).toEqual({ attachments: 0, expired: 3 });
+    expect(first?.images.map((image) => [image.name, image.sha256])).toEqual(
+      [0, 1, 2].map((n) => [`shot-${n}.png`, sha(n)]),
+    );
   });
 
   it('removes the old browser-storage stash the first time it opens', async () => {

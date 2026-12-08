@@ -18,8 +18,8 @@ export function memoryStashStore(seed: StashEntry[] = []) {
         ),
       );
       for (const id of decision.remove ?? []) records.delete(at(namespace, sessionId, id));
-      if (decision.put)
-        records.set(at(namespace, sessionId, decision.put.id), { ...decision.put, namespace });
+      for (const entry of decision.put ?? [])
+        records.set(at(namespace, sessionId, entry.id), { ...entry, namespace });
       return decision.result;
     },
   });
