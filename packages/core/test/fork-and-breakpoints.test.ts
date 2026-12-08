@@ -20,6 +20,7 @@ import { describe, expect, it, vi } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import {
   Coordinator,
+  createAutoStarter,
   type DecisionPolicy,
   type FileTools,
   InMemoryRunStore,
@@ -154,7 +155,68 @@ const forkedFrom = (events: RunEvent[]) => {
 
 const abc = () => linearCorral(['a', 'b', 'c'], 'abc');
 
+async function crewConversation(r: ReturnType<typeof runtime>, crew: CorralDefinition) {
+  const result = await createAutoStarter({
+    corral: () => ({ definition: crew, definitionRevision: 1 }),
+    startRun: (request) => r.coordinator.startRun(request),
+  }).start(
+    {
+      commandId: commandId(),
+      sessionId: SESSION,
+      brief: 'Compare the drafts.',
+      mode: 'mock',
+      choice: { modelProfile: 'model-a' },
+      team: { corralId: crew.id },
+    },
+    { fileTools: false },
+  );
+  if (!result.runId) throw new Error(JSON.stringify(result.receipt.error));
+  const done = await r.wait(result.runId, finished);
+  expect(done.status).toBe('succeeded');
+  return done;
+}
+
 describe('fork', () => {
+  it('the borrowed crew contributes no intermediate step, and rerunning its request keeps the recorded graph after an edit', async () => {
+    const r = runtime({ files: paddock().files });
+    const crew = linearCorral(['draft'], 'crew');
+    r.save(crew.id, 1, crew);
+    const source = await crewConversation(r, crew);
+    const original = r.coordinator.getRunSnapshot(source.runId);
+    if (!original) throw new Error('Missing source run');
+    const snapshot = JSON.stringify(original);
+    const definition = original.definition;
+    expect(
+      definition.nodes
+        .filter((node) => node.type === 'agent' && node.invocation === 'scheduled')
+        .map((node) => node.id),
+    ).toEqual(['work']);
+    const versionId = source.output!.artifactVersionIds[0]!;
+    const text = r.store.getArtifactText(source.runId, versionId);
+    expect(text).toBeTruthy();
+
+    const body = filesForkBody(crew.id, source.runId, 'work');
+    const issue = { code: 'TARGET_NOT_FOUND', message: 'TARGET_NOT_FOUND' };
+    expect(r.coordinator.stepStartFork(body)).toEqual({ error: issue });
+    expect(
+      (await r.start(crew.id, 1, { forkFrom: { runId: source.runId, nodeId: 'work' } })).receipt
+        .error,
+    ).toEqual(issue);
+    r.save(crew.id, 2, linearCorral(['work'], crew.id));
+    const point = { sourceRunId: source.runId, requestStart: true as const };
+    const rerun = await r.coordinator.branchRun(
+      { ...point, commandId: commandId(), expectedHash: r.coordinator.branchPreview(point).hash },
+      async () => ({ sessionId: 'session_branch' }),
+    );
+    expect(rerun.receipt.error).toBeUndefined();
+    const done = await r.wait(rerun.runId!, finished);
+    expect(done.status).toBe('succeeded');
+    expect(done.branchedFrom).toMatchObject({ runId: source.runId, artifactVersionId: null });
+    expect(r.coordinator.getRunSnapshot(done.runId)?.definition).toEqual(definition);
+    expect(JSON.stringify(r.coordinator.getRunSnapshot(source.runId))).toBe(snapshot);
+    expect(r.store.getArtifactText(source.runId, versionId)).toBe(text);
+  });
+
   it('starts a new run at a middle step with the edited team and copies earlier results', async () => {
     const r = runtime();
     r.save('abc', 1, abc());

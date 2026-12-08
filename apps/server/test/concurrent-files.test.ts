@@ -1,14 +1,28 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDatabase } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
-import { expect, it } from 'vitest';
+import { recoverSdkWorkers, sdkProcessChannel } from '@corral/adapter-pi';
+import type { MessageBranchRequest } from '@corral/contracts';
+import { Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
+import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import {
+  FakeClock,
+  Gate,
+  linearCorral,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
+import { expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
+import { ImageStore } from '../src/images.ts';
+import { prepareBranchSession } from '../src/session-branches.ts';
 
-async function setup() {
+async function setup(setupEnded?: (sessionId: string) => void) {
   const root = mkdtempSync(join(tmpdir(), 'corral-concurrent-'));
   const db = openDatabase(':memory:');
   const original = join(root, 'original');
@@ -23,6 +37,7 @@ async function setup() {
     clock: new FakeClock(),
     worktreeRoot: join(root, 'copies'),
     forbidden: [],
+    ...(setupEnded ? { setup: { ended: setupEnded } } : {}),
   });
   const cancel = { aborted: false, onCancel: () => () => {} };
   await service.bind('default', original);
@@ -35,6 +50,168 @@ async function setup() {
   }
   return { root, db, service, cancel };
 }
+
+it.skipIf(process.platform !== 'linux')(
+  'reruns a settled live request without sweeping an unrelated worker lease or changing the source files',
+  async () => {
+    const setupDone = new Gate();
+    const { root, db, service } = await setup(() => setupDone.open());
+    const clock = new FakeClock();
+    const images = new ImageStore(db, clock);
+    const leases = join(root, 'workers');
+    const ready = new Gate();
+    const hold = new Gate();
+    const confirm = vi.fn(() => recoverSdkWorkers(leases));
+    const c = new Coordinator({
+      clock,
+      timers: clock,
+      ids: new SequentialIdFactory(),
+      store: new SqliteRunStore(db),
+      files: service,
+      runtimeRecovery: { confirm },
+      models: {
+        resolve: (profile) => ({
+          ok: true,
+          snapshot: { profile, provider: 'fixture', modelId: 'fixture', auth: 'api_key' },
+        }),
+      },
+      agents: new ScriptedAgentAdapter({
+        turns: 1,
+        beforeReply: async (_turn, input) => {
+          if (input.sessionId !== 's2') return;
+          const worker = sdkProcessChannel(
+            join(
+              import.meta.dirname,
+              '../../../packages/adapter-pi/test/fixtures/orphan-worker.ts',
+            ),
+            { leaseDirectory: leases },
+          );
+          const exited = new Promise<void>((resolve) => worker.onExit(() => resolve()));
+          worker.onFrame(() => ready.open());
+          try {
+            await hold.wait();
+          } finally {
+            worker.kill();
+            await exited;
+          }
+        },
+      }),
+    });
+    const transport = new InProcessTransport(c);
+    const finish = (id: string) =>
+      waitForProjection(transport, id, (p) =>
+        ['succeeded', 'failed', 'cancelled'].includes(p.status),
+      );
+    const start = (sessionId: string) =>
+      c.startRun({
+        schemaVersion: '0.1',
+        commandId: sessionId,
+        sessionId,
+        definition: linearCorral(['worker']),
+        mode: 'live',
+      });
+    const send = (request: MessageBranchRequest) =>
+      c.branchRun(request, (plan) =>
+        prepareBranchSession(db, clock, service, images, request, plan),
+      );
+    let other: string | null = null;
+    try {
+      const source = start('s1').runId;
+      assert(source);
+      expect((await finish(source)).status).toBe('succeeded');
+      const baseline = await service.currentTree('s1');
+      assert(baseline);
+      await service.recordRunStart(source, 's1', baseline);
+      const copy = service.copyOf('s1')?.worktree;
+      assert(copy);
+      const sourceFile = join(copy, 'a.txt');
+      writeFileSync(sourceFile, 'after\n');
+      other = start('s2').runId;
+      assert(other);
+      await ready.wait();
+      const leaseName = readdirSync(leases).find((name) => name.endsWith('.json'));
+      assert(leaseName);
+      const lease = join(leases, leaseName);
+      const originalLease = readFileSync(lease, 'utf8');
+      const request = (contextOnly: boolean, commandId: string) => {
+        const point = { sourceRunId: source, requestStart: true as const, contextOnly };
+        const preview = c.branchPreview(point);
+        expect(preview.kind).toBe(contextOnly ? 'context_only' : 'checkpoint');
+        return { ...point, commandId, expectedHash: preview.hash };
+      };
+      const then = request(false, 'again_then');
+      const fifo = join(root, 'finish-setup');
+      execFileSync('mkfifo', [fifo]);
+      await service.configure('default', {
+        setupCommand: `read ready < '${fifo.replaceAll("'", "'\\''")}'`,
+        setupRevision: 0,
+      });
+      const waiting = await send(then);
+      expect(waiting.receipt.error).toMatchObject({
+        code: 'RUN_ALREADY_ACTIVE',
+        owner: { operationKind: 'setup' },
+      });
+      const child = waiting.receipt.error?.owner?.sessionId;
+      assert(child);
+      await writeFile(fifo, 'ready\n');
+      await setupDone.wait();
+      await service.configure('default', { setupCommand: null, setupRevision: 1 });
+      const result = await send(then);
+      expect(result.receipt.error).toBeUndefined();
+      assert(result.runId);
+      expect((await finish(result.runId)).branchedFrom?.kind).toBe('checkpoint');
+      expect(await send(then)).toEqual(result);
+      expect(c.listRuns().filter((run) => run.sessionId === child)).toHaveLength(1);
+      expect(
+        db.prepare('SELECT id FROM work_sessions WHERE parent_session_id=?').all('s1'),
+      ).toHaveLength(1);
+      const childCopy = service.copyOf(child);
+      assert(childCopy);
+      expect(readFileSync(join(childCopy.worktree, 'a.txt'), 'utf8')).toBe('before\n');
+      const now = await send(request(true, 'again_now'));
+      expect(now.receipt.error).toBeUndefined();
+      assert(now.runId);
+      expect((await finish(now.runId)).branchedFrom?.kind).toBe('context_only');
+      const current = service.sessionOfRun(now.runId);
+      const currentCopy = current && service.copyOf(current);
+      assert(currentCopy);
+      expect(readFileSync(join(currentCopy.worktree, 'a.txt'), 'utf8')).toBe('after\n');
+      const checkpoint = service.runStartFiles(source);
+      assert(checkpoint);
+      const ref = `refs/corral/s1/checkpoints/${createHash('sha256').update(checkpoint.checkpointId).digest('hex')}`;
+      const empty = execFileSync('git', ['hash-object', '-w', '-t', 'tree', '--stdin'], {
+        cwd: copy,
+        input: '',
+        encoding: 'utf8',
+      }).trim();
+      for (const [commandId, update] of [
+        ['moved', [ref, empty]],
+        ['removed', ['-d', ref]],
+      ] as const) {
+        const stale = request(false, commandId);
+        execFileSync('git', ['update-ref', ...update], { cwd: copy });
+        expect(await send(stale)).toMatchObject({
+          runId: null,
+          receipt: { error: { code: 'REVISION_CONFLICT' } },
+        });
+      }
+      expect(
+        db.prepare('SELECT id FROM work_sessions WHERE parent_session_id=?').all('s1'),
+      ).toHaveLength(2);
+      expect(readFileSync(sourceFile, 'utf8')).toBe('after\n');
+      expect(confirm).not.toHaveBeenCalled();
+      expect(c.getSnapshot(other).projection.status).toBe('running');
+      expect(readFileSync(lease, 'utf8')).toBe(originalLease);
+      expect(() => process.kill(JSON.parse(originalLease).pid, 0)).not.toThrow();
+    } finally {
+      hold.open();
+      if (other) await finish(other);
+      await service.dispose();
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it('parallel reader pins writer input; same tree rejects second writer; other tree proceeds', async () => {
   const { root, db, service, cancel } = await setup();

@@ -15,6 +15,7 @@ import {
   Coordinator,
   createTextAttachment,
   exportRunArchive,
+  type FileTools,
   InMemoryRunStore,
   InProcessTransport,
   openRunArchive,
@@ -34,6 +35,7 @@ function setup(
   options: {
     maxArtifactBytes?: number;
     gate?: Gate;
+    files?: FileTools;
     namespace?: string;
     providers?: true;
     resolveModel?: (profile: string) => ModelProfileSnapshot;
@@ -48,6 +50,7 @@ function setup(
     clock: new FakeClock(),
     // A second Coordinator on the same store needs its own IDs.
     ids: new SequentialIdFactory(options.namespace),
+    ...(options.files ? { files: options.files } : {}),
     ...(options.checkpoint ? { runtimeRecovery: { confirm: async () => {} } } : {}),
     ...(options.providers || options.resolveModel
       ? {
@@ -687,6 +690,113 @@ describe('session conversation continuity', () => {
       ['하이', 'Answer to: 하이'],
     ]);
     expect(later?.conversation?.turns[0]).toEqual(input?.conversation?.turns[0]);
+  });
+
+  it('reruns a finished request while a different working copy has an active run', async () => {
+    const gate = new Gate();
+    const s = setup({ gate, providers: true });
+    const origin = await turn(s, 'original', 'Keep this request', {
+      mode: 'live',
+      profile: 'first',
+    });
+    const other = begin(s, 'unrelated', 'HOLD', { sessionId: 'session_other' });
+    expect(other.receipt.status).toBe('applied');
+    const point = { sourceRunId: origin.runId, requestStart: true as const, contextOnly: true };
+    const request = {
+      ...point,
+      commandId: 'again',
+      expectedHash: s.coordinator.branchPreview(point).hash,
+    };
+    const prepare = async () => ({ sessionId: 'session_branch' });
+    try {
+      const started = await s.coordinator.branchRun(request, prepare);
+      expect(started.receipt.error).toBeUndefined();
+      const done = await waitForProjection(s.transport, started.runId!, (p) => ended(p.status));
+      expect(done.branchedFrom).toMatchObject({ runId: origin.runId, kind: 'context_only' });
+      expect(done.status).toBe('succeeded');
+      expect(s.store.getRun(other.runId!)?.projection.status).toBe('running');
+      expect(await s.coordinator.branchRun(request, prepare)).toEqual(started);
+    } finally {
+      gate.open();
+      await waitForProjection(s.transport, other.runId!, (p) => ended(p.status));
+    }
+  });
+
+  it('holds a request rerun for a writer on the same copy and for an in-progress restore on the branch copy', async () => {
+    const writer = new Gate();
+    const s = setup({
+      gate: writer,
+      files: {
+        available: () => false,
+        execute: async () => ({}),
+        worktreeScope: (id) => (id === 'session_alias' ? SESSION : id),
+      },
+    });
+    const origin = await turn(s, 'original', 'Make a copy');
+    const point = { sourceRunId: origin.runId, requestStart: true as const };
+    const request = {
+      ...point,
+      commandId: 'again',
+      expectedHash: s.coordinator.branchPreview(point).hash,
+    };
+    const prepare = async () => ({ sessionId: 'session_branch' });
+    const held = begin(s, 'writer', 'HOLD', { sessionId: 'session_alias' });
+    try {
+      expect(await s.coordinator.branchRun(request, prepare)).toMatchObject({
+        runId: null,
+        receipt: {
+          error: {
+            code: 'RUN_ALREADY_ACTIVE',
+            owner: { id: held.runId, sessionId: 'session_alias' },
+          },
+        },
+      });
+    } finally {
+      writer.open();
+      await waitForProjection(s.transport, held.runId!, (p) => ended(p.status));
+    }
+    const release = new Gate();
+    const restoring = s.coordinator.withFileRestore(() => release.wait(), 'session_branch');
+    try {
+      expect(await s.coordinator.branchRun(request, prepare)).toMatchObject({
+        runId: null,
+        receipt: { error: { code: 'RUN_ALREADY_ACTIVE' } },
+      });
+    } finally {
+      release.open();
+      await restoring;
+    }
+    const started = await s.coordinator.branchRun(request, prepare);
+    expect(started.receipt.error).toBeUndefined();
+    expect(
+      (await waitForProjection(s.transport, started.runId!, (p) => ended(p.status))).status,
+    ).toBe('succeeded');
+  });
+
+  it('identifies an unfinished request even when shared development permits readers on that copy', async () => {
+    const gate = new Gate();
+    const s = setup({
+      gate,
+      files: { available: () => false, execute: async () => ({}), sharedDevelopment: true },
+    });
+    const held = begin(s, 'active', 'HOLD');
+    const point = { sourceRunId: held.runId!, requestStart: true as const };
+    const error = {
+      code: 'RUN_ALREADY_ACTIVE',
+      owner: { kind: 'run', id: held.runId, sessionId: SESSION, state: 'active' },
+    };
+    try {
+      expect(() => s.coordinator.branchPreview(point)).toThrowError(expect.objectContaining(error));
+      expect(
+        await s.coordinator.branchRun(
+          { ...point, commandId: 'again', expectedHash: '0'.repeat(64) },
+          async () => ({ sessionId: 'session_branch' }),
+        ),
+      ).toMatchObject({ runId: null, receipt: { error } });
+    } finally {
+      gate.open();
+      await waitForProjection(s.transport, held.runId!, (p) => ended(p.status));
+    }
   });
 
   it('a request run again from its start carries the turns the original began with, and no later ones', async () => {
