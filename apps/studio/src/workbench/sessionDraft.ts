@@ -254,12 +254,13 @@ export function clearSentComposerDraft(
 export function clearSessionDraft(sessionId: string) {
   revisions.delete(sessionId);
   consumed.delete(sessionId);
+  derived.delete(sessionId);
   try {
-    persistDraft(sessionId, null);
+    window.localStorage.removeItem(key(sessionId));
+    window.localStorage.removeItem(revisionKey(sessionId));
   } catch {
     // Storage can be refused; the in-memory revision is already gone.
   }
-  derived.delete(sessionId);
 }
 
 /** The text of a draft (older callers and the new-session purpose). */

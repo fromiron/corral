@@ -178,7 +178,8 @@ describe('the shared draft revision', () => {
     writeComposerDraft('shared', draft('one'));
     readComposerDraft('shared');
     expect(revision()).toBe(first);
-    clearSessionDraft('shared');
+    writeComposerDraft('shared', draft(''));
+    expect(localStorage.getItem('corral:session-draft:shared')).toBeNull();
     const cleared = revision();
     expect([null, first]).not.toContain(cleared);
     writeComposerDraft('shared', draft('one'));
@@ -192,5 +193,9 @@ describe('the shared draft revision', () => {
     expect(storeComposerDraft('shared', draft('one\n\nrestored'))).toBe('changed');
     expect(readComposerDraft('shared').text).toBe('theirs');
     expect(revision()).toBe('another-window');
+
+    clearSessionDraft('shared');
+    expect(localStorage.getItem('corral:session-draft:shared')).toBeNull();
+    expect(revision()).toBeNull();
   });
 });
