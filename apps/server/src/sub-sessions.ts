@@ -6,6 +6,7 @@ import {
   canonicalJson,
   type MeetingHandoffOrigin,
   type ModelProfileSnapshot,
+  type ResolvedPermissionMode,
   type SubSessionRequest,
 } from '@corral/contracts';
 import { type CorralRepository, planSessionCreate, type RunProjection } from '@corral/core';
@@ -189,6 +190,7 @@ export async function openComparison(
   parentId: string,
   request: CompareLaunchRequest,
   prepareModels: () => Record<string, ModelProfileSnapshot>,
+  permission: (worktree: boolean) => ResolvedPermissionMode,
 ) {
   const requestHash = digest(canonicalJson({ parentId, ...request }));
   const read = () => {
@@ -230,11 +232,14 @@ export async function openComparison(
         created: false,
       };
     readParent(db, parentId);
-    db.prepare('INSERT INTO comparison_commands VALUES (?, ?, ?, ?)').run(
+    db.prepare(
+      'INSERT INTO comparison_commands(command_id,parent_session_id,request_hash,source_json,permission_json) VALUES (?, ?, ?, ?, ?)',
+    ).run(
       request.commandId,
       parentId,
       requestHash,
       source ? canonicalJson(source) : null,
+      canonicalJson(permission(Boolean(source))),
     );
     const title = Array.from(request.prompt.split('\n')[0] ?? request.prompt)
       .slice(0, 60)

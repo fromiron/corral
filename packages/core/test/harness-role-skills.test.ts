@@ -577,10 +577,12 @@ describe('role-selected skills at the Coordinator boundary', () => {
           : null,
     };
     const deps = { models: fixtureModel(), runtimeRecovery: { confirm: async () => {} } };
-    const source = setup(resolver, deps);
+    const source = setup(resolver, {
+      ...deps,
+      permissionDefaults: () => ({ kind: 'worktree', project: 'accept_checks' }),
+    });
     const result = source.start(definition, {
       mode: 'live',
-      permissionMode: 'accept_checks',
       harnessOverrides: { writer_role: override },
     });
     expect(result.receipt.error).toBeUndefined();
@@ -626,7 +628,11 @@ describe('role-selected skills at the Coordinator boundary', () => {
     expect(resume.receipt.error).toBeUndefined();
     expect(recovered.store.getRun(resume.runId!)).toMatchObject({
       sessionId,
-      snapshot: { permissionMode: 'accept_checks', harnesses: { writer_role: effective } },
+      snapshot: {
+        permissionMode: 'accept_checks',
+        permissionModeSource: 'project',
+        harnesses: { writer_role: effective },
+      },
     });
     expect((await recovered.execution()).input.sessionId).toBe(sessionId);
     recovered.stop.open();
@@ -671,6 +677,7 @@ describe('role-selected skills at the Coordinator boundary', () => {
       sessionId: 'child',
       snapshot: {
         permissionMode: 'accept_checks',
+        permissionModeSource: 'request',
         harnesses: { writer_role: effective },
         trustedCheckFingerprints: ['a'.repeat(64)],
       },

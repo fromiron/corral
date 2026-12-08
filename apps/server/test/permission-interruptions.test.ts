@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CommandReport, type RunEvent, TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import { Coordinator } from '@corral/core';
+import { Coordinator, exportRunArchive, openRunArchive } from '@corral/core';
 import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
 import {
   FakeClock,
@@ -14,11 +14,12 @@ import {
 import { expect, it, vi } from 'vitest';
 import { WorkspaceError, WorkspaceService } from '../src/files/service.ts';
 import { HarnessService } from '../src/harness/service.ts';
+import { PermissionSettings } from '../src/permission-settings.ts';
 
 const cases = [
-  { setting: 'trusted worktree', approvals: 2, questions: 1, trust: 0, total: 3 },
+  { setting: 'trusted worktree', approvals: 0, questions: 1, trust: 0, total: 1 },
   { setting: 'direct folder', approvals: 2, questions: 1, trust: 0, total: 3 },
-  { setting: 'new project', approvals: 2, questions: 1, trust: 1, total: 4 },
+  { setting: 'new project', approvals: 0, questions: 1, trust: 1, total: 2 },
 ] as const;
 
 it.each(cases)(
@@ -123,6 +124,7 @@ it.each(cases)(
       });
       const coordinator = new Coordinator({
         clock,
+        permissionDefaults: new PermissionSettings(db, files).defaults,
         timers: clock,
         ids,
         store,
@@ -192,6 +194,56 @@ it.each(cases)(
         coordinator.getSnapshot(runId).projection.status,
         JSON.stringify(store.readEvents(runId, 0).slice(-10)),
       ).toBe('succeeded');
+      const snapshot = coordinator.getRunSnapshot(runId)!;
+      const mode = expected.setting === 'direct folder' ? 'legacy' : 'auto';
+      expect(snapshot).toMatchObject({ permissionMode: mode, permissionModeSource: 'builtin' });
+      const events = store.readEvents(runId, 0);
+      const approved = new Map(
+        events.flatMap((event) =>
+          event.type === 'approval.requested' && event.payload.tool
+            ? [[event.payload.tool.toolCallId, event.payload.approvalId] as const]
+            : [],
+        ),
+      );
+      const executed = events.flatMap((event) =>
+        event.type === 'tool.started' ? [event.payload.toolCallId] : [],
+      );
+      const grants = events.filter((event) => event.type === 'tool.authorized');
+      expect(grants.map((event) => event.payload.toolCallId).sort()).toEqual(executed.sort());
+      for (const { payload } of grants) {
+        const approvalId = approved.get(payload.toolCallId);
+        expect(payload).toMatchObject({
+          attemptNo: 1,
+          ...(approvalId
+            ? { approvalId, basis: { kind: 'approval' } }
+            : { basis: { kind: 'mode', mode, source: 'builtin' } }),
+          target: { tool: expect.any(String), id: expect.any(String) },
+        });
+        if (payload.target.tool === 'run_command')
+          expect(payload.target.kind).toBe(
+            expected.setting === 'direct folder' ? 'project_folder' : 'worktree',
+          );
+      }
+      const publicRecord = JSON.stringify(openRunArchive(exportRunArchive(store, runId)));
+      for (const privateText of [repo, 'git rev-parse --short HEAD', 'Which report format?'])
+        expect(publicRecord).not.toContain(privateText);
+      const archive = exportRunArchive(store, runId, { privateTranscript: true });
+      if (archive.visibility !== 'private') throw new Error('private archive expected');
+      expect(openRunArchive(archive)).toMatchObject({
+        snapshot: { permissionMode: mode, permissionModeSource: 'builtin' },
+      });
+      expect(() =>
+        openRunArchive({
+          ...archive,
+          snapshot: { ...archive.snapshot, permissionModeSource: 'request' },
+        }),
+      ).toThrow();
+      expect(() =>
+        openRunArchive({
+          ...archive,
+          snapshot: { ...archive.snapshot, permissionModeSource: undefined },
+        }),
+      ).toThrow();
       expect(waits.filter((kind) => kind === 'approval')).toHaveLength(expected.approvals);
       expect(waits.filter((kind) => kind === 'question')).toHaveLength(expected.questions);
       expect(waits.filter((kind) => kind === 'trust')).toHaveLength(expected.trust);

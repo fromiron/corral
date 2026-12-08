@@ -18,6 +18,7 @@ import {
   MeetingRunOrigin,
   ModelProfileSnapshot,
   PermissionMode,
+  PermissionModeSource,
   ProviderContinuationTarget,
   ProviderHandoffMetadata,
   PublicProofBriefView,
@@ -47,7 +48,8 @@ const Snapshot = z.strictObject({
   meeting: MeetingRunOrigin.optional(),
   meetingHandoff: MeetingHandoffOrigin.optional(),
   aside: z.literal(true).optional(),
-  permissionMode: PermissionMode.optional(),
+  permissionMode: PermissionMode,
+  permissionModeSource: PermissionModeSource,
   trustedCheckFingerprints: z.array(ContentHash).optional(),
   checks: EffectiveHarnessSnapshot.shape.projectTools,
   imageProfiles: z.record(Identifier, ImageGenerationProfile).optional(),
@@ -256,6 +258,7 @@ export function openRunArchive(input: unknown) {
     first.payload.corralId !== snapshot.definition.id ||
     first.payload.mode !== snapshot.mode ||
     first.payload.permissionMode !== snapshot.permissionMode ||
+    first.payload.permissionModeSource !== snapshot.permissionModeSource ||
     canonicalJson(first.payload.trustedCheckFingerprints ?? []) !==
       canonicalJson(snapshot.trustedCheckFingerprints ?? []) ||
     canonicalJson(first.payload.checks ?? null) !== canonicalJson(snapshot.checks ?? null) ||

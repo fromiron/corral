@@ -12,8 +12,11 @@ import {
   HarnessToolsUpdate,
   ModelRequestRecord,
   PermissionMode,
+  PermissionModeSource,
   ProviderPayloadRecord,
+  ResolvedPermissionMode,
   SentAttachments,
+  ToolDescriptor,
 } from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
 import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
@@ -101,7 +104,8 @@ export const MAX_FORK_SOURCES = 200;
 export const RunStarted = event(
   'run.started',
   z.strictObject({
-    permissionMode: PermissionMode.optional(),
+    permissionMode: PermissionMode,
+    permissionModeSource: PermissionModeSource,
     trustedCheckFingerprints: z.array(ContentHash).optional(),
     imageProfiles: z.record(Identifier, ImageGenerationProfile).optional(),
     corralId: Identifier,
@@ -720,19 +724,57 @@ export const ToolAllowed = event(
       .optional(),
   }),
 );
+export const ToolRuleMatch = z.strictObject({
+  policyIndex: z.int().nonnegative(),
+  ruleIndex: z.int().nonnegative(),
+});
+export type ToolRuleMatch = z.infer<typeof ToolRuleMatch>;
+export const ToolGrantTarget = z.strictObject({
+  tool: ToolDescriptor.shape.name,
+  kind: z.enum([
+    'execution',
+    'worktree',
+    'project_folder',
+    'preview',
+    'project_tool',
+    'image_profile',
+    'artifact',
+  ]),
+  id: Identifier,
+  name: z.string().min(1).max(200).optional(),
+  argumentsHash: ContentHash,
+});
+export type ToolGrantTarget = z.infer<typeof ToolGrantTarget>;
+const policyBasis = ResolvedPermissionMode.extend({
+  policyVersion: z.enum(['role-allowlist@1', 'role-allowlist@2']),
+  harness: z
+    .strictObject({ snapshotHash: ContentHash, policyRevision: z.int().positive() })
+    .optional(),
+});
+export const ToolGrantBasis = z.discriminatedUnion('kind', [
+  policyBasis.extend({ kind: z.literal('mode') }),
+  policyBasis.extend({ kind: z.literal('rule'), matches: z.array(ToolRuleMatch).min(1) }),
+  policyBasis.extend({ kind: z.literal('trust') }),
+]);
+export type ToolGrantBasis = z.infer<typeof ToolGrantBasis>;
 const authorization = z.strictObject({
   executionId: Identifier,
+  attemptNo: z.int().positive(),
   toolCallId: Identifier,
   fingerprint: ContentHash,
+  target: ToolGrantTarget,
 });
 export const ToolAuthorized = event(
   'tool.authorized',
   z.union([
-    authorization.extend({ approvalId: Identifier }),
     authorization.extend({
-      mode: z.literal('accept_checks'),
+      approvalId: Identifier,
+      basis: z.strictObject({ kind: z.enum(['approval', 'run_grant']) }),
+    }),
+    authorization.extend({
+      basis: ToolGrantBasis,
       configRevision: z.int().positive().optional(),
-      targetLease: Identifier,
+      targetLease: Identifier.optional(),
     }),
   ]),
 );

@@ -152,3 +152,21 @@ it('accept_checks only delegates registered checks and previews to their owned b
     ),
   ).toBe('ask');
 });
+
+it('keeps legacy preview and image prompts while every auto source respects policy asks and denials', () => {
+  for (const name of ['generate_image', 'preview_app', 'preview_action']) {
+    const proposal = { name, args: {} };
+    expect(toolPermission([], proposal, undefined, 'legacy')).toBe('ask');
+    expect(toolPermission([], proposal, undefined, 'auto')).toBe('allow');
+    for (const action of ['ask', 'deny'] as const) {
+      expect(
+        toolPermission(
+          [{ default: 'ask', rules: [{ tool: name, action }] }],
+          proposal,
+          undefined,
+          'auto',
+        ),
+      ).toBe(action);
+    }
+  }
+});

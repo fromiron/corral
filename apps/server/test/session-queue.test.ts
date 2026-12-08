@@ -980,3 +980,42 @@ it('with autoStart on, a request carried from a run the person cancelled starts 
   expect(started).toMatchObject({ state: 'started' });
   expect(s.runsOf(s.session.sessionId)).toHaveLength(2);
 });
+
+it('freezes the composer choice at start and never remembers a queued override or a replayed send', async () => {
+  const s = await setup();
+  const session = await s.session();
+  const id = session.sessionId;
+  const path = `/sessions/${id}/permission-mode`;
+  expect(
+    (await s.send('POST', path, { permissionMode: 'accept_edits', expectedRevision: 0 })).status,
+  ).toBe(200);
+  const gate = s.hold();
+  const first = await s.ask(id, 'permission_first');
+  expect(s.server.coordinator.getRunSnapshot(first.runId!)).toMatchObject({
+    permissionMode: 'accept_edits',
+    permissionModeSource: 'conversation',
+  });
+  const queued = await s.queue(id, 'Run the queue.', {
+    start: { ...START, permissionMode: 'ask' },
+    permissionMode: 'ask',
+  });
+  expect((await s.send('POST', path, { permissionMode: 'auto', expectedRevision: 1 })).status).toBe(
+    200,
+  );
+  expect((await s.ask(id, 'permission_first')).runId).toBe(first.runId);
+  gate.open();
+  await s.ended(first.runId);
+  await vi.waitFor(async () => {
+    const entry = await s.entryOf(id, queued.entryId);
+    expect(entry?.runId).toBeTruthy();
+    expect(s.server.coordinator.getRunSnapshot(entry!.runId!)).toMatchObject({
+      permissionMode: 'ask',
+      permissionModeSource: 'request',
+    });
+  });
+  expect((await s.send('GET', path)).body).toMatchObject({ permissionMode: 'auto', revision: 2 });
+  expect(s.server.coordinator.getRunSnapshot(first.runId!)).toMatchObject({
+    permissionMode: 'accept_edits',
+    permissionModeSource: 'conversation',
+  });
+});

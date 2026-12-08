@@ -242,6 +242,17 @@ function setup(
       if ('error' in result) throw result.error;
       outcome = result.value;
     }
+    const grants = events(runId).filter(
+      (e) => e.type === 'tool.authorized' && e.payload.toolCallId === auth.toolCallId,
+    );
+    if (outcome.ok) {
+      expect(grants).toHaveLength(1);
+      if (asked)
+        expect(grants[0]!.payload).toMatchObject({
+          approvalId: asked,
+          basis: { kind: 'approval' },
+        });
+    } else if (answer === 'reject') expect(grants).toHaveLength(0);
     return {
       outcome,
       asked,
@@ -318,6 +329,8 @@ function setup(
     ask,
     startAll,
     authorized,
+    runGrants: (runId: string) =>
+      authorized(runId).filter((event) => event.payload.basis.kind === 'run_grant'),
     written,
   };
 }
@@ -384,11 +397,11 @@ it('records the owned file edit as mode-authorized without creating a human appr
   expect(call.outcome.ok).toBe(true);
   expect(s.written).toEqual([{ path: 'notes.md', text: 'notes' }]);
   expect(s.approvals(runId)).toHaveLength(0);
-  expect(s.authorized(runId).map((e) => e.payload)).toEqual([
+  expect(s.authorized(runId).map((e) => e.payload)).toMatchObject([
     {
       executionId: writer.input.executionId,
       toolCallId: call.toolCallId,
-      mode: 'accept_checks',
+      basis: { kind: 'mode', mode: 'accept_checks', source: 'request' },
       targetLease: 'copy_one',
       fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
     },
@@ -411,7 +424,7 @@ describe('allow for this run', () => {
     expect(second.outcome.ok).toBe(true);
     expect(second.newApprovals).toBe(0);
     const fingerprint = s.approvals(runId)[0]!.payload.tool!.fingerprint;
-    expect(s.authorized(runId).map((event) => event.payload)).toEqual([
+    expect(s.runGrants(runId).map((event) => event.payload)).toMatchObject([
       {
         executionId: writer.input.executionId,
         toolCallId: second.toolCallId,
@@ -444,7 +457,7 @@ describe('allow for this run', () => {
     expect(other.newApprovals).toBe(1);
     const changed = await s.call(runId, writer, write('notes.md', 'changed'), 'once');
     expect(changed.newApprovals).toBe(1);
-    expect(s.authorized(runId)).toHaveLength(0);
+    expect(s.runGrants(runId)).toHaveLength(0);
     writer.settle({ outcome: 'cancelled' });
   });
 
@@ -455,7 +468,7 @@ describe('allow for this run', () => {
     await s.call(runId, writer, write('notes.md'), 'once');
     const again = await s.call(runId, writer, write('notes.md'), 'once');
     expect(again.newApprovals).toBe(1);
-    expect(s.authorized(runId)).toHaveLength(0);
+    expect(s.runGrants(runId)).toHaveLength(0);
     expect(
       s
         .events(runId)
@@ -503,7 +516,7 @@ describe('allow for this run', () => {
       const later = await s.call(runId, editor, write('notes.md'), asks ? 'once' : undefined);
       expect(later.outcome.ok).toBe(true);
       expect(later.newApprovals).toBe(asks);
-      expect(s.authorized(runId)).toHaveLength(1 - asks);
+      expect(s.runGrants(runId)).toHaveLength(1 - asks);
       editor.settle({ outcome: 'cancelled' });
     },
   );
@@ -526,7 +539,7 @@ describe('allow for this run', () => {
     });
     const again = await s.call(runId, writer, write('notes.md'), 'once');
     expect(again.newApprovals).toBe(1);
-    expect(s.authorized(runId)).toHaveLength(0);
+    expect(s.runGrants(runId)).toHaveLength(0);
     writer.settle({ outcome: 'cancelled' });
   });
 
@@ -548,7 +561,9 @@ describe('allow for this run', () => {
     const again = await s.call(second, next, write('notes.md'), 'once');
     expect(again.newApprovals).toBe(1);
     expect(s.approvals(second)[0]!.payload.tool!.fingerprint).toBe(fingerprint);
-    expect(s.authorized(second)).toHaveLength(0);
+    expect(s.authorized(second).map((e) => e.payload)).toMatchObject([
+      { approvalId: again.asked, basis: { kind: 'approval' } },
+    ]);
     next.settle({ outcome: 'cancelled' });
   });
 
@@ -653,7 +668,7 @@ describe('allow for this run', () => {
         reason: 'allowed_for_run',
       }),
     ]);
-    expect(s.authorized(runId).map((event) => event.payload)).toEqual([
+    expect(s.runGrants(runId).map((event) => event.payload)).toMatchObject([
       {
         executionId: b.input.executionId,
         toolCallId: other.toolCallId,
@@ -688,7 +703,7 @@ describe('allow for this run', () => {
     expect(
       s.coordinator.getSnapshot(runId).projection.approvals[other.approval.approvalId],
     ).toMatchObject(closed);
-    expect(s.authorized(runId)).toHaveLength(0);
+    expect(s.runGrants(runId)).toHaveLength(0);
     expect(s.written).toEqual([{ path: 'notes.md', text: 'notes' }]);
     a.settle({ outcome: 'cancelled' });
   });
@@ -743,7 +758,7 @@ describe('allow for this run', () => {
       expect((await pending).ok).toBe(true);
     }
     expect(runLsp).toHaveBeenCalledTimes(2);
-    expect(s.authorized(runId)).toHaveLength(0);
+    expect(s.runGrants(runId)).toHaveLength(0);
     writer.settle({ outcome: 'cancelled' });
   });
 
@@ -1164,7 +1179,7 @@ describe('allow for this run on a command', () => {
     expect(second.outcome.ok).toBe(true);
     expect(second.newApprovals).toBe(0);
     expect(s.plans[1]!.fingerprint).not.toBe(s.plans[0]!.fingerprint);
-    expect(s.authorized(runId).map((event) => event.payload)).toEqual([
+    expect(s.runGrants(runId).map((event) => event.payload)).toMatchObject([
       {
         executionId: writer.input.executionId,
         toolCallId: second.toolCallId,
@@ -1207,7 +1222,7 @@ describe('allow for this run on a command', () => {
     change(s.world);
     const again = await s.call(runId, writer, next, 'reject');
     expect(again.newApprovals).toBe(1);
-    expect(s.authorized(runId)).toHaveLength(0);
+    expect(s.runGrants(runId)).toHaveLength(0);
     expect(s.runCommand).toHaveBeenCalledTimes(1);
     writer.settle({ outcome: 'cancelled' });
   });
@@ -1219,7 +1234,7 @@ describe('allow for this run on a command', () => {
     await s.call(runId, writer, command(), 'once');
     const again = await s.call(runId, writer, command(), 'once');
     expect(again.newApprovals).toBe(1);
-    expect(s.authorized(runId)).toHaveLength(0);
+    expect(s.runGrants(runId)).toHaveLength(0);
     writer.settle({ outcome: 'cancelled' });
   });
 
@@ -1239,7 +1254,9 @@ describe('allow for this run on a command', () => {
     expect(s.approvals(second)[0]!.payload.tool!.grantFingerprint).toBe(
       s.approvals(first)[0]!.payload.tool!.grantFingerprint,
     );
-    expect(s.authorized(second)).toHaveLength(0);
+    expect(s.authorized(second).map((e) => e.payload)).toMatchObject([
+      { approvalId: again.asked, basis: { kind: 'approval' } },
+    ]);
     next.settle({ outcome: 'cancelled' });
   });
 
@@ -1256,7 +1273,7 @@ describe('allow for this run on a command', () => {
     const [commandGrant, writeGrant] = s.approvals(runId).map((event) => event.payload);
     expect(commandGrant!.tool!.grantFingerprint).toBeDefined();
     expect(writeGrant!.tool!.grantFingerprint).toBeUndefined();
-    expect(s.authorized(runId).map((event) => event.payload)).toEqual([
+    expect(s.runGrants(runId).map((event) => event.payload)).toMatchObject([
       expect.objectContaining({
         approvalId: commandGrant!.approvalId,
         fingerprint: commandGrant!.tool!.grantFingerprint,
@@ -1317,7 +1334,7 @@ describe('allow for this run on a command', () => {
         reason: 'allowed_for_run',
       }),
     ]);
-    expect(s.authorized(runId).map((event) => event.payload)).toEqual([
+    expect(s.runGrants(runId).map((event) => event.payload)).toMatchObject([
       expect.objectContaining({
         toolCallId: calls[0]!.toolCallId,
         approvalId: two!.approvalId,
@@ -1361,7 +1378,7 @@ describe('allow for this run on a command', () => {
     expect(s.coordinator.getSnapshot(runId).projection.approvals[first!.approvalId]?.status).toBe(
       'pending',
     );
-    expect(s.authorized(runId)).toHaveLength(0);
+    expect(s.runGrants(runId)).toHaveLength(0);
     // Its own deadline ends it as a refusal; only the allowed call launched.
     late.fire(300_000);
     expect((await calls[0]!.outcome).ok).toBe(false);
@@ -1422,13 +1439,11 @@ describe('allow for this run on a command', () => {
       }).status,
     ).not.toBe('rejected');
     hold.open();
-    await vi.waitFor(() =>
-      expect(s.authorized(runId).map((event) => event.payload.toolCallId)).toEqual([
-        auth.toolCallId,
-      ]),
-    );
+    await vi.waitFor(() => expect(s.plans).toHaveLength(2));
+    expect(s.runGrants(runId)).toHaveLength(0);
     expect(s.cancel(runId, writer.input.executionId).status).not.toBe('rejected');
     expect((await pending).ok).toBe(false);
+    expect(s.authorized(runId).some((e) => e.payload.toolCallId === auth.toolCallId)).toBe(false);
     expect(s.runCommand).toHaveBeenCalledTimes(1);
     expect(s.approvals(runId)).toHaveLength(1);
   });
@@ -1454,7 +1469,7 @@ describe('allow for this run on a command', () => {
       const later = await s.call(runId, editor, command(), asks ? 'once' : undefined);
       expect(later.outcome.ok).toBe(true);
       expect(later.newApprovals).toBe(asks);
-      expect(s.authorized(runId)).toHaveLength(1 - asks);
+      expect(s.runGrants(runId)).toHaveLength(1 - asks);
       // The launch is the same; only the registration and policy around it differ.
       expect(s.plans[1]!.launchFingerprint).toBe(s.plans[0]!.launchFingerprint);
       editor.settle({ outcome: 'cancelled' });
@@ -1476,7 +1491,7 @@ describe('allow for this run on a command', () => {
     if (!auth.ok) throw new Error(auth.error.message);
     const pending = writer.host.executeTool(auth.toolCallId);
     await entered.wait();
-    expect(s.authorized(runId)).toHaveLength(1);
+    expect(s.runGrants(runId)).toHaveLength(1);
     s.coordinator.submit({
       schemaVersion: '0.1',
       commandId: 'cancel_granted',
@@ -1509,4 +1524,60 @@ describe('allow for this run on a command', () => {
     expect(s.approvals(runId)).toHaveLength(1);
     writer.settle({ outcome: 'cancelled' });
   });
+});
+
+it('records the exact scoped rule once at dispatch and gives refused or cancelled calls no automatic grant', async () => {
+  const broad = { tool: 'write_file', descriptorHash: hash(writeFile), action: 'allow' as const };
+  const s = setup({
+    permissionMode: 'auto',
+    resolve: () => ({
+      ...harness(),
+      permissionPolicies: [
+        {
+          default: 'deny',
+          rules: [
+            broad,
+            { ...broad, path: { argument: 'path', prefix: 'docs' } },
+            { ...broad, action: 'deny', path: { argument: 'path', prefix: 'protected' } },
+          ],
+        },
+      ],
+    }),
+    files: { ownedWorktree: () => 'copy_1' },
+  });
+  const runId = s.start();
+  const writer = await s.next(0);
+  const proposal = { name: 'write_file', args: { path: 'docs/new.md', text: 'private body' } };
+  const allowed = await writer.host.authorizeTool(proposal);
+  if (!allowed.ok) throw new Error(allowed.error.message);
+  expect(s.authorized(runId)).toEqual([]);
+  expect((await writer.host.executeTool(allowed.toolCallId)).ok).toBe(true);
+  expect((await writer.host.executeTool(allowed.toolCallId)).ok).toBe(false);
+  expect(
+    (
+      await writer.host.invokeTool({
+        ...proposal,
+        args: { ...proposal.args, path: 'protected/new.md' },
+      })
+    ).ok,
+  ).toBe(false);
+  const pending = await writer.host.authorizeTool(proposal);
+  if (!pending.ok) throw new Error(pending.error.message);
+  s.cancel(runId, writer.input.executionId);
+  await expect(writer.host.executeTool(pending.toolCallId)).rejects.toThrow();
+  const grants = s.authorized(runId);
+  expect(grants).toHaveLength(1);
+  expect(grants[0]?.payload).toMatchObject({
+    toolCallId: allowed.toolCallId,
+    basis: {
+      kind: 'rule',
+      mode: 'auto',
+      source: 'request',
+      harness: { snapshotHash: harness().snapshotHash },
+      matches: [{ policyIndex: 0, ruleIndex: 1 }],
+    },
+    target: { tool: 'write_file', kind: 'worktree', id: 'copy_1' },
+  });
+  expect(JSON.stringify(grants)).not.toContain('private body');
+  writer.settle({ outcome: 'cancelled' });
 });

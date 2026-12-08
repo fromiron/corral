@@ -2,9 +2,41 @@ import { z } from 'zod';
 import { Identifier } from './ids.ts';
 import { ReasoningWire } from './reasoning.ts';
 
-/** A Run-scoped restriction, never an expansion of capability or existing policies. */
-export const PermissionMode = z.enum(['ask', 'accept_edits', 'accept_checks', 'auto']);
+export const PermissionMode = z.enum(['legacy', 'ask', 'accept_edits', 'accept_checks', 'auto']);
 export type PermissionMode = z.infer<typeof PermissionMode>;
+
+export const PermissionModeSource = z.enum([
+  'request',
+  'conversation',
+  'project',
+  'personal',
+  'builtin',
+]);
+export type PermissionModeSource = z.infer<typeof PermissionModeSource>;
+export const ResolvedPermissionMode = z.strictObject({
+  mode: PermissionMode,
+  source: PermissionModeSource,
+});
+export type ResolvedPermissionMode = z.infer<typeof ResolvedPermissionMode>;
+
+export const PermissionSetting = z.strictObject({
+  permissionMode: PermissionMode.nullable(),
+  revision: z.int().nonnegative(),
+});
+export type PermissionSetting = z.infer<typeof PermissionSetting>;
+export const ProjectPermissionSetting = PermissionSetting.extend({
+  inherited: ResolvedPermissionMode,
+});
+export type ProjectPermissionSetting = z.infer<typeof ProjectPermissionSetting>;
+export const SessionPermissionSetting = PermissionSetting.extend({
+  effective: ResolvedPermissionMode,
+});
+export type SessionPermissionSetting = z.infer<typeof SessionPermissionSetting>;
+export const SetPermissionMode = z.strictObject({
+  permissionMode: PermissionMode.nullable(),
+  expectedRevision: z.int().nonnegative(),
+});
+export type SetPermissionMode = z.infer<typeof SetPermissionMode>;
 
 /** An immutable profile revision, never a path or a mutable "latest" alias. */
 export const HarnessBindingRef = z.strictObject({

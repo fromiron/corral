@@ -49,6 +49,8 @@ function database() {
     runId: 'run_one',
     projection: emptyProjection('run_one'),
     snapshot: {
+      permissionMode: 'legacy',
+      permissionModeSource: 'builtin',
       definition,
       definitionHash: definitionHash(definition),
       criteriaVersionId: 'criteria_one',
@@ -167,7 +169,7 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
       db.close();
     }
   });
-  it('Coordinator capability, effect, published artifact and private export include verified original bytes', async () => {
+  it.each(['request', 'builtin'] as const)('audits %s image grants', async (source) => {
     const db = database(),
       bytes = png(),
       started = new Gate(),
@@ -186,6 +188,7 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
       const store = new SqliteRunStore(db),
         clock = new FakeClock();
       const coordinator = new Coordinator({
+        permissionDefaults: () => ({ kind: 'worktree' }),
         clock,
         timers: clock,
         store,
@@ -248,13 +251,26 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
         commandId: 'start_image',
         definition,
         mode: 'mock',
-        permissionMode: 'auto',
+        sessionId: 'session_images',
+        ...(source === 'request' ? { permissionMode: 'auto' as const } : {}),
       });
       if (!startedRun.runId) throw new Error(startedRun.receipt.error?.message);
       await started.wait();
       const result = await host.invokeTool({ name: 'generate_image', args });
       expect(result.ok).toBe(true);
       if (!result.ok) throw new Error(result.error.message);
+      expect(
+        store
+          .readEvents(startedRun.runId, 0)
+          .filter((e) => e.type === 'tool.authorized' && e.payload.toolCallId === result.toolCallId)
+          .map((e) => e.payload),
+      ).toMatchObject([
+        {
+          attemptNo: 1,
+          basis: { kind: 'mode', mode: 'auto', source },
+          target: { kind: 'image_profile', id: profile.profileId },
+        },
+      ]);
       const versionId = String(result.result.artifactVersionId);
       expect(
         coordinator.getSnapshot(startedRun.runId).projection.artifacts[versionId]?.media,
@@ -279,7 +295,9 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
         .readEvents(startedRun.runId, 0)
         .find((event) => event.type === 'usage.recorded' && event.payload.kind === 'image');
       expect(record?.type === 'usage.recorded' && record.payload.costMicros).toBeNull();
-      const activeArchive = exportRunArchive(store, startedRun.runId, { privateTranscript: true });
+      const activeArchive = exportRunArchive(store, startedRun.runId, {
+        privateTranscript: true,
+      });
       if (activeArchive.visibility !== 'private') throw new Error('private archive missing');
       expect(activeArchive.media?.[versionId]).toBeUndefined();
       expect(activeArchive.unavailableBodyRefs).toContain(versionId);

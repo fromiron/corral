@@ -186,7 +186,7 @@ it('starts two different model runs with one exact prompt, independent copies an
   for (const [index, { sessionId, runId }] of sides.entries()) {
     const snapshot = s.server.coordinator.getRunSnapshot(runId);
     expect(snapshot?.definition.input.brief).toBe(input.prompt);
-    expect(snapshot?.permissionMode).toBe('ask');
+    expect(snapshot).toMatchObject({ permissionMode: 'ask', permissionModeSource: 'request' });
     expect(new Set(snapshot?.definition.roles.map((role) => role.modelProfile))).toEqual(
       new Set([input.modelProfiles[index]]),
     );
@@ -263,9 +263,16 @@ it('checks an outstanding comparison model against its sibling Run after both bi
       modelProfiles: ['model-a', 'model-b'],
       mode: 'live',
     };
+    const setting = `/sessions/${s.parent}/permission-mode`;
+    expect(
+      (await s.post(setting, { permissionMode: 'accept_edits', expectedRevision: 0 })).status,
+    ).toBe(200);
     const first = (await (await s.post(path, body)).json()).sides;
     expect(first).toHaveLength(2);
     expect(first.filter((side: { runId: string | null }) => side.runId)).toHaveLength(1);
+    expect((await s.post(setting, { permissionMode: 'ask', expectedRevision: 1 })).status).toBe(
+      200,
+    );
     const configure = async (modelProfiles: typeof FAKE_PROFILES) => {
       const url = `${s.server.url}/api/v1/model-config`;
       const { revision } = await (await s.call(url)).json();
@@ -293,6 +300,11 @@ it('checks an outstanding comparison model against its sibling Run after both bi
     expect(s.server.coordinator.listRuns()).toHaveLength(1);
     await configure(FAKE_PROFILES);
     const retried = (await (await s.post(path, body)).json()).sides;
+    for (const side of retried)
+      expect(s.server.coordinator.getRunSnapshot(side.runId)).toMatchObject({
+        permissionMode: 'accept_edits',
+        permissionModeSource: 'conversation',
+      });
     expect(retried.every((side: { runId: string | null }) => side.runId)).toBe(true);
     expect(s.server.coordinator.listRuns()).toHaveLength(2);
   } finally {

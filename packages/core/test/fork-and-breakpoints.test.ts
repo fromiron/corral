@@ -20,6 +20,7 @@ import { describe, expect, it, vi } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import {
   Coordinator,
+  type CoordinatorDeps,
   type DecisionPolicy,
   type FileTools,
   InMemoryRunStore,
@@ -46,6 +47,7 @@ function runtime(
   options: {
     held?: Record<string, Gate>;
     decisions?: DecisionPolicy;
+    permissionDefaults?: NonNullable<CoordinatorDeps['permissionDefaults']>;
     files?: FileTools;
     script?: ConstructorParameters<typeof ScriptedAgentAdapter>[0]['script'];
   } = {},
@@ -62,6 +64,7 @@ function runtime(
     ids: new SequentialIdFactory(),
     corrals: { getDefinition: (id, revision) => saved.get(`${id}@${revision}`) ?? null },
     ...(options.decisions ? { decisions: options.decisions } : {}),
+    ...(options.permissionDefaults ? { permissionDefaults: options.permissionDefaults } : {}),
     ...(options.files ? { files: options.files } : {}),
     agents: new ScriptedAgentAdapter({
       turns: 1,
@@ -138,6 +141,32 @@ function runtime(
   };
 }
 
+it('a fork of an omitted-mode source keeps legacy even when its target now defaults to auto', async () => {
+  const r = runtime({ permissionDefaults: () => ({ kind: 'worktree' }) });
+  r.save('old', 1, linearCorral(['a', 'b'], 'old'));
+  const source = await r.run('old', 1);
+  await r.wait(source, finished);
+  const read = r.store.getRun.bind(r.store);
+  const old = vi.spyOn(r.store, 'getRun').mockImplementation((id) => {
+    const record = read(id);
+    if (record && id === source) {
+      Reflect.deleteProperty(record.snapshot, 'permissionMode');
+      Reflect.deleteProperty(record.snapshot, 'permissionModeSource');
+    }
+    return record;
+  });
+  try {
+    const fork = await r.run('old', 1, { forkFrom: { runId: source, nodeId: 'b' } });
+    expect(r.coordinator.getRunSnapshot(fork)).toMatchObject({
+      permissionMode: 'legacy',
+      permissionModeSource: 'builtin',
+    });
+    expect((await r.wait(fork, finished)).status).toBe('succeeded');
+  } finally {
+    old.mockRestore();
+  }
+});
+
 /** The last completed submission of a node in a run. */
 function submitted(p: RunProjection, nodeId: string): string[] {
   for (const id of [...(p.nodeExecutions[nodeId] ?? [])].reverse()) {
@@ -189,7 +218,10 @@ describe('fork', () => {
     });
     // The request and criteria come from the source run.
     const snapshot = r.coordinator.getRunSnapshot(fork);
-    expect(snapshot?.permissionMode).toBe('accept_checks');
+    expect(snapshot).toMatchObject({
+      permissionMode: 'accept_checks',
+      permissionModeSource: 'request',
+    });
     expect(snapshot?.definition.input).toEqual(
       r.coordinator.getRunSnapshot(source)?.definition.input,
     );

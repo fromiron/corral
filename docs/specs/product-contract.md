@@ -166,7 +166,7 @@ flowchart LR
 ## 6. 대표 협업 시나리오
 
 1. 사용자가 Research, Writer, Reviewer, Review Decision, Loop, Final Approval, Output을 연결한다. Research가 Research Helper를 호출할 수 있도록 capability link를 만든다.
-2. Run 시작 시 정의·프롬프트·허용 도구·모델 해석·입력 자료의 스냅샷을 고정한다.
+2. Run 시작 시 정의·프롬프트·허용 도구·모델 해석·입력 자료와 [실행 권한 방식 및 출처](execution-and-safety.md#실행-권한의-기본값과-허용-근거)를 고정한다.
 3. Research가 Helper 두 개를 병렬 소환한다. 부모는 자식 대기 상태지만 모델 실행 슬롯을 점유하지 않는다.
 4. 두 결과를 읽고 Research가 `notes@1`을 제출한다. 단순 초안 쓰기가 아니라 제출이 완료돼야 Writer에 전달한다.
 5. 회차 1의 Writer가 특정 근거에 관해 Research 역할에 질문한다. 이미 끝난 Research 실행을 몰래 다시 열지 않고, 질문에 답할 새 작업·응답 실행을 생성한다.

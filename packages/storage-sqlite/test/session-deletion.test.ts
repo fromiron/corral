@@ -50,6 +50,8 @@ function addRun(store: SqliteRunStore, id: string, sessionId: string | null, sta
     sessionId,
     projection,
     snapshot: {
+      permissionMode: 'legacy',
+      permissionModeSource: 'builtin',
       definition: linearCorral(['writer']),
       definitionHash: 'b'.repeat(64),
       criteriaVersionId: 'crit_1',

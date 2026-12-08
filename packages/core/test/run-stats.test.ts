@@ -47,6 +47,8 @@ function stored({
   return {
     runId,
     snapshot: {
+      permissionMode: 'legacy',
+      permissionModeSource: 'builtin',
       definition: { ...corral, id: corralId },
       definitionHash: 'hash',
       source: { corralId, definitionRevision: revision },

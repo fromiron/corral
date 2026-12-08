@@ -5,6 +5,7 @@
     "permissionMode": {
       "type": "string",
       "enum": [
+        "legacy",
         "ask",
         "accept_edits",
         "accept_checks",

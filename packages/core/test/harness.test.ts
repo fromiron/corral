@@ -192,7 +192,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     mode: PermissionMode,
     reviewOnly = false,
     strict = false,
-    service?: { stop: () => Promise<void>; denyResolved?: boolean },
+    service?: { stop: () => Promise<void>; denyResolved?: boolean; askResolved?: boolean },
   ) {
     const acquireRun = vi.fn<NonNullable<FileTools['acquireRun']>>(() => {});
     const runCommand = vi.fn<NonNullable<FileTools['runCommand']>>(async () => ({
@@ -208,7 +208,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       ...snapshot,
       policy: strict ? ('strict' as const) : ('trusted-native' as const),
       resources: [],
-      ...(service?.denyResolved
+      ...(service?.denyResolved || service?.askResolved
         ? {
             permissionPolicies: [
               {
@@ -219,7 +219,11 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
                     action: 'allow' as const,
                     descriptorHash: hash(commandDescriptor),
                   },
-                  { tool: 'run_command', arguments: { command: 'serve' }, action: 'deny' as const },
+                  {
+                    tool: 'run_command',
+                    arguments: { command: 'serve' },
+                    action: service.askResolved ? ('ask' as const) : ('deny' as const),
+                  },
                 ],
               },
             ],
@@ -283,7 +287,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
           expect.objectContaining({
             type: 'tool.authorized',
             payload: expect.objectContaining({
-              mode: 'accept_checks',
+              basis: expect.objectContaining({ mode: 'accept_checks', source: 'request' }),
               configRevision: 3,
               targetLease: 'copy_one',
               fingerprint: plan.fingerprint,
@@ -416,6 +420,46 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       expect(s.coordinator.getSnapshot(s.input().runId).projection.status).toBe('succeeded'),
     );
   });
+  it.each(['ask', 'deny'] as const)(
+    'honors %s on the resolved command of a registered service under auto',
+    async (action) => {
+      const s = await commandSetup('auto', false, false, {
+        stop: async () => {},
+        askResolved: action === 'ask',
+        denyResolved: action === 'deny',
+      });
+      const pending = s
+        .host()
+        .invokeTool({ name: 'run_command', args: { previewServiceId: 'web' } });
+      if (action === 'ask') {
+        const approval = await vi.waitFor(() => {
+          const event = s.events().find((e) => e.type === 'approval.requested');
+          if (!event) throw new Error('Waiting for final-command approval');
+          return event.payload;
+        });
+        expect(s.runCommand).not.toHaveBeenCalled();
+        expect(
+          s.coordinator.submit({
+            schemaVersion: '0.1',
+            runId: s.input().runId,
+            commandId: 'reject_service',
+            type: 'resolve_approval',
+            expectedControlRevision: s.coordinator.getSnapshot(s.input().runId).projection
+              .controlRevision,
+            payload: {
+              approvalId: approval.approvalId,
+              decision: 'reject',
+              subjectVersionId: approval.subjectVersionIds[0]!,
+            },
+          }).status,
+        ).toBe('applied');
+      }
+      expect((await pending).ok).toBe(false);
+      expect(s.runCommand).not.toHaveBeenCalled();
+      expect(s.events().filter((e) => e.type === 'tool.authorized')).toEqual([]);
+      s.done.open();
+    },
+  );
   it('asks once using resolved launch identity and duplicate execution cannot spawn twice', async () => {
     const s = await commandSetup('ask');
     const auth = await s
@@ -885,8 +929,23 @@ describe('Coordinator harness boundary (H2)', () => {
     expect(call.ok).toBe(true);
     trusted = false;
     await expect(s.host().beginNativeTool!(call.toolCallId, hash({}))).rejects.toThrow('revoked');
+    expect(s.events().filter((e) => e.type === 'tool.authorized')).toEqual([]);
     trusted = true;
     await s.host().beginNativeTool!(call.toolCallId, hash({}));
+    expect(
+      s
+        .events()
+        .filter((e) => e.type === 'tool.authorized')
+        .map((e) => e.payload),
+    ).toMatchObject([
+      {
+        toolCallId: call.toolCallId,
+        attemptNo: 1,
+        basis: { kind: 'trust', mode: 'legacy', source: 'builtin' },
+        target: { tool: 'mcp__docs__echo', kind: 'project_tool' },
+        configRevision: 1,
+      },
+    ]);
     await s.host().finishNativeTool!(call.toolCallId, 'succeeded');
     s.done.open();
   });
@@ -907,6 +966,19 @@ describe('Coordinator harness boundary (H2)', () => {
     await expect(
       s.host().beginNativeTool!(calls[2]!.toolCallId, hash({ code: 'text(1)' })),
     ).rejects.toThrow(/capacity/i);
+    expect(
+      s
+        .events()
+        .filter((e) => e.type === 'tool.authorized')
+        .map((e) => e.payload),
+    ).toMatchObject(
+      calls.slice(0, 2).map((call) => ({
+        toolCallId: call.toolCallId,
+        attemptNo: 1,
+        basis: { kind: 'mode', mode: 'legacy', source: 'builtin' },
+        target: { kind: 'execution', tool: 'codemode' },
+      })),
+    );
     await s.host().finishNativeTool!(calls[0]!.toolCallId, 'succeeded');
     await expect(s.host().finishNativeTool!(calls[0]!.toolCallId, 'succeeded')).rejects.toThrow();
     await s.host().beginNativeTool!(calls[2]!.toolCallId, hash({ code: 'text(1)' }));
@@ -1386,7 +1458,11 @@ describe('Coordinator harness boundary (H2)', () => {
         type: 'tool.authorized',
         payload: expect.objectContaining({
           toolCallId: trusted.toolCallId,
-          mode: 'accept_checks',
+          basis: expect.objectContaining({
+            kind: 'trust',
+            mode: 'accept_checks',
+            source: 'request',
+          }),
           fingerprint: plan.fingerprint,
           configRevision: 1,
         }),
