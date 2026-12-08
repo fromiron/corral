@@ -19,6 +19,7 @@ import {
   appendComposerAttachment,
   beginAttachmentCapture,
 } from '../../workbench/context/bridge.ts';
+import { memoryPromptStash } from '../../workbench/promptStash.testing.ts';
 import { readComposerDraft, writeComposerDraft } from '../../workbench/sessionDraft.ts';
 import { Composer } from './SessionPage.tsx';
 
@@ -289,6 +290,7 @@ async function mount(
     return created;
   });
   fixture.services = {
+    promptStash: memoryPromptStash().stash,
     repository,
     transport,
     runFor,

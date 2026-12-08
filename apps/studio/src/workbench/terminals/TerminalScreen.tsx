@@ -13,6 +13,7 @@ import {
   Menu,
   MenuItem,
   MenuPopup,
+  MenuSeparator,
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
@@ -23,6 +24,7 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { type AttachmentCapture, beginAttachmentCapture } from '../context/bridge.ts';
 import type { DocumentStore } from '../documents/store.ts';
+import { shownCandidates, useLivePreviews } from '../livePreviews.tsx';
 import { panelKey } from '../panels/registry.ts';
 import type { TerminalProvenance, TerminalSourceState, TerminalStore } from './store.ts';
 
@@ -57,7 +59,16 @@ export function TerminalScreen({
   revealSource,
 }: TerminalScreenProps) {
   const t = useTranslations('Terminals');
+  const tPreview = useTranslations('Preview');
   const recovery = useTranslations('RuntimeRecovery');
+  const previews = useLivePreviews();
+  const openCandidate = previews?.sessionId === sessionId ? previews.openCandidate : undefined;
+  const ports =
+    openCandidate && previews
+      ? shownCandidates(previews).filter(
+          (candidate) => candidate.ownerKind === 'terminal' && candidate.ownerId === terminalId,
+        )
+      : [];
   const hintId = useId();
   const [actionError, setActionError] = useState(false);
   const [capturing, setCapturing] = useState(false);
@@ -171,6 +182,12 @@ export function TerminalScreen({
             </MenuTrigger>
           </Tooltip>
           <MenuPopup align="end" className="w-[260px]">
+            {ports.map((candidate) => (
+              <MenuItem key={candidate.id} onClick={() => openCandidate?.(candidate)}>
+                {tPreview('openCandidate', { port: candidate.port })}
+              </MenuItem>
+            ))}
+            {ports.length ? <MenuSeparator /> : null}
             {inputRow}
             {entry && current && onAttach ? (
               <MenuItem

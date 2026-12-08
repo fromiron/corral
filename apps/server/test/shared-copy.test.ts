@@ -1,13 +1,20 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { link, open, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDatabase } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
+import type { AgentAdapter, ToolOutcome } from '@corral/contracts';
+import { Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
+import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isolatedChecksAvailable } from '../src/files/check-isolation.ts';
+import * as git from '../src/files/git.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
+import { startCorralServer } from '../src/index.ts';
+import { crew } from './fixtures/branch-crew.ts';
 
 // A local host shares the Paddock (workbench.md 공유 개발 모드): agent writing runs, tasks,
 // terminals, documents, Git work and checks run side by side, the compare-and-swap protections
@@ -21,7 +28,13 @@ afterEach(async () => {
 const live = () => ({ aborted: false, onCancel: (_fn: () => void) => () => {} });
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
-async function setup(shares: boolean) {
+type MutationIo = ConstructorParameters<typeof WorkspaceService>[0]['io'];
+
+async function setup(
+  shares: boolean,
+  io?: MutationIo,
+  lendsSessionCopy?: (runId: string) => boolean,
+) {
   const root = mkdtempSync(join(tmpdir(), 'corral-shared-copy-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', '-b', 'main', original]);
@@ -52,8 +65,10 @@ async function setup(shares: boolean) {
       clock,
       worktreeRoot: join(root, 'copies'),
       forbidden: [],
+      io,
       hostId: 'host',
       allowSharedDevelopment: shares,
+      lendsSessionCopy,
     });
   let service = make();
   cleanups.push(async () => {
@@ -113,6 +128,7 @@ async function setup(shares: boolean) {
       await service.dispose();
       service = make();
     },
+    root,
     db,
     clock,
     target,
@@ -378,3 +394,884 @@ describe('a server without sharing keeps the single writer', () => {
     );
   });
 });
+
+async function split(width: number, io?: MutationIo) {
+  const s = await setup(true, io);
+  s.run('crew');
+  s.service.acquireRun('crew', 's1', true);
+  await s.service.prepareRun('crew');
+  const labels = Array.from({ length: width }, (_, i) => 'Writer ' + i);
+  await s.service.createBranchWorktrees('crew', 'split1', labels);
+  const call = (
+    armIndex: number,
+    executionId: string,
+    name: 'write_file' | 'read_file',
+    path: string,
+    text?: string,
+  ) =>
+    s.service.execute(
+      {
+        runId: 'crew',
+        executionId,
+        toolCallId: executionId + name,
+        name,
+        workspaceRef: {
+          kind: 'run_arm_paddock',
+          runId: 'crew',
+          splitActivationId: 'split1',
+          armIndex,
+        },
+        args: { path, ...(text === undefined ? {} : { text }) },
+      },
+      live(),
+    );
+  return { s, call, seal: () => s.service.sealBranchWorktrees('crew', 'split1', null, 0) };
+}
+
+it('keeps consecutive steps in one arm and fences native commands', async () => {
+  const { s, call, seal } = await split(2);
+  await call(0, 'a1', 'write_file', 'proposal', 'draft');
+  expect(await call(0, 'a2', 'read_file', 'proposal')).toMatchObject({ text: 'draft' });
+  await expect(call(1, 'b', 'read_file', 'proposal')).rejects.toThrow();
+  s.service.isolatedChecksAvailable = () => false;
+  await expect(
+    s.service.planCommand(
+      {
+        runId: 'crew',
+        executionId: 'a2',
+        effectId: 'cmd',
+        attemptNo: 1,
+        workspaceRef: {
+          kind: 'run_arm_paddock',
+          runId: 'crew',
+          splitActivationId: 'split1',
+          armIndex: 0,
+        },
+        request: { command: 'pwd' },
+      },
+      live(),
+    ),
+  ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
+  const gate = await seal();
+  expect(gate.mergeStatus).toBe('clean');
+  await s.service.finishBranchJoin('crew', gate, 'continue_without_apply', 'skip', () => {});
+  expect(
+    execFileSync('git', ['show', gate.arms[0]!.ref + ':proposal'], {
+      cwd: s.path,
+      encoding: 'utf8',
+    }),
+  ).toBe('draft');
+  expect(existsSync(join(s.path, 'proposal'))).toBe(false);
+});
+
+it.each([2, 3])('reports the exact conflict in a %i-arm fold', async (width) => {
+  const { s, call, seal } = await split(width);
+  for (let i = 0; i < width; i++) {
+    const path = width === 3 && i === 1 ? 'other' : 'a.txt';
+    if (path === 'a.txt') await call(i, 'writer' + i, 'read_file', path);
+    await call(i, 'writer' + i, 'write_file', path, 'arm ' + i + '\n');
+  }
+  const gate = await seal();
+  expect(gate).toMatchObject({
+    mergeStatus: 'conflict',
+    conflictFiles: ['a.txt'],
+    mergedTreeHash: null,
+  });
+  await expect(
+    s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'apply', () => {}),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+});
+
+it('preserves a human edit and the retained arm after a clean preflight', async () => {
+  const { s, call, seal } = await split(2);
+  await call(0, 'writer', 'read_file', 'a.txt');
+  await call(0, 'writer', 'write_file', 'a.txt', 'proposed\n');
+  const gate = await seal();
+  expect(gate.mergeStatus).toBe('clean');
+  writeFileSync(join(s.path, 'a.txt'), 'human\n');
+  await expect(
+    s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'apply', () => {}),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(readFileSync(join(s.path, 'a.txt'), 'utf8')).toBe('human\n');
+  expect(
+    execFileSync('git', ['show', gate.arms[0]!.ref + ':a.txt'], { cwd: s.path, encoding: 'utf8' }),
+  ).toBe('proposed\n');
+});
+
+it('retains unconfirmed arm ownership and its worktree across host restart', async () => {
+  const { s } = await split(2);
+  s.service.releaseRun('crew', false);
+  await s.restart();
+  const rows = s.db
+    .prepare('SELECT path,state FROM run_branch_worktrees WHERE run_id=?')
+    .all('crew') as { path: string; state: string }[];
+  expect(rows).toHaveLength(2);
+  for (const arm of rows) {
+    expect(arm.state).toBe('uncertain');
+    expect(existsSync(arm.path)).toBe(true);
+  }
+});
+
+async function crewRun(
+  s: Awaited<ReturnType<typeof setup>>,
+  agents: AgentAdapter,
+  definition = crew(),
+  decisions?: import('@corral/core').DecisionPolicy,
+) {
+  const c = new Coordinator({
+    clock: s.clock,
+    timers: s.clock,
+    ids: new SequentialIdFactory(),
+    agents,
+    decisions,
+    store: new SqliteRunStore(s.db),
+    files: s.service,
+  });
+  const transport = new InProcessTransport(c);
+  const { runId, receipt } = await transport.startRun({
+    schemaVersion: '0.1',
+    commandId: 'start_crew',
+    sessionId: 's1',
+    definition,
+    mode: 'mock',
+  });
+  if (!runId) throw new Error(JSON.stringify(receipt));
+  return { runId, transport, coordinator: c };
+}
+
+it('keeps the copy reserved after the step that launched a service has finished', async () => {
+  let coordinator: Coordinator;
+  const s = await setup(false, undefined, (id) => coordinator.lendsSessionCopy(id));
+  let serviceId: string | undefined;
+  const agents = new ScriptedAgentAdapter({
+    turns: 1,
+    script: async (input) => {
+      if (input.nodeId === 'start') {
+        const command = {
+          runId: input.runId,
+          executionId: input.executionId,
+          attemptNo: input.attemptNo,
+          effectId: 'service',
+          request: { command: 'node server.cjs', mode: 'service' as const, timeoutMs: 30000 },
+        };
+        const plan = await s.service.planCommand(command, live());
+        const report = await s.service.runCommand(command, plan, plan.fingerprint, live());
+        expect(report.state).toBe('running');
+        serviceId = report.operationId;
+      }
+      return null;
+    },
+  });
+  const run = await crewRun(s, agents);
+  coordinator = run.coordinator;
+  const waiting = await waitForProjection(
+    run.transport,
+    run.runId,
+    (p) =>
+      p.status === 'failed' ||
+      (p.status === 'awaiting_user' && Object.values(p.approvals).some((a) => a.joinWorktrees)),
+  );
+  expect(waiting.status).toBe('awaiting_user');
+  if (!serviceId) throw new Error('the step did not start its service');
+  expect(s.service.commandReport('s1', serviceId).state).toBe('running');
+  expect(coordinator.lendsSessionCopy(run.runId)).toBe(false);
+  await expect(
+    s.service.startTask('s1', {
+      operationId: 'beside_service',
+      target: s.target,
+      script: 'serve',
+    }),
+  ).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE', owner: { kind: 'run', id: run.runId } });
+  await s.service.stopCommand('s1', serviceId);
+  expect(
+    await s.service.startTask('s1', {
+      operationId: 'after_service',
+      target: s.target,
+      script: 'serve',
+    }),
+  ).toMatchObject({ state: 'running' });
+});
+
+it.each(['continue_without_apply', 'apply_and_continue'] as const)(
+  'resumes the Join after %s on the brokered execution path',
+  async (choice) => {
+    const s = await setup(true);
+    const observations: ToolOutcome[] = [];
+    const adapter = new ScriptedAgentAdapter({
+      turns: 1,
+      script: async (input, host) => {
+        if (input.nodeId === 'a1')
+          observations.push(
+            await host.invokeTool({
+              name: 'write_file',
+              args: { path: 'draft', text: 'arm zero' },
+            }),
+          );
+        if (input.nodeId === 'a2' || input.nodeId === 'b')
+          observations.push(await host.invokeTool({ name: 'read_file', args: { path: 'draft' } }));
+        return null;
+      },
+    });
+    const { runId, transport, coordinator } = await crewRun(s, adapter);
+    const waiting = await waitForProjection(
+      transport,
+      runId,
+      (p) => Object.values(p.approvals).some((a) => a.joinWorktrees) || p.status === 'failed',
+    );
+    const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees);
+    expect(approval, JSON.stringify(observations)).toBeDefined();
+    if (!approval?.joinWorktrees) throw new Error('expected a pending Join');
+    const gate = approval.joinWorktrees;
+    expect(gate.arms.map((a) => [a.armIndex, a.firstStepLabel, a.changedFiles])).toEqual([
+      [0, 'a1', ['draft', 'notes/a1.md', 'notes/a2.md']],
+      [1, 'b', ['notes/b.md']],
+    ]);
+    expect(observations).toContainEqual(
+      expect.objectContaining({ ok: true, result: expect.objectContaining({ text: 'arm zero' }) }),
+    );
+    expect(observations).toContainEqual(expect.objectContaining({ ok: false }));
+    const ref = gate.arms[0]!.ref;
+    const local = await s.service.materializeBranches(runId, gate.splitActivationId, [0]);
+    expect(
+      execFileSync('git', ['show', local.branches[0]!.branch + ':draft'], {
+        cwd: s.path,
+        encoding: 'utf8',
+      }),
+    ).toBe('arm zero');
+    expect(
+      (await transport.getSnapshot(runId)).projection.approvals[approval.approvalId]?.status,
+    ).toBe('pending');
+    const command = {
+      schemaVersion: '0.1',
+      type: 'resolve_approval',
+      runId,
+      commandId: 'join_choice',
+      expectedControlRevision: waiting.controlRevision,
+      payload: {
+        approvalId: approval.approvalId,
+        decision: 'approve',
+        routeId: choice,
+        subjectVersionId: approval.subjectVersionIds[0]!,
+      },
+    } as const;
+    expect(coordinator.submit(command).status).toBe('accepted');
+    const receipts = await Promise.all([
+      transport.sendCommand(command),
+      transport.sendCommand(command),
+    ]);
+    expect(receipts[1]).toEqual(receipts[0]);
+    const receipt = receipts[0];
+    expect(receipt, JSON.stringify(receipt)).toMatchObject({ status: 'applied' });
+    if (choice === 'apply_and_continue')
+      expect(receipt.joinApply).toMatchObject({
+        state: 'applied',
+        beforeCheckpointId: expect.any(String),
+      });
+    await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+    expect(execFileSync('git', ['show', ref + ':draft'], { cwd: s.path, encoding: 'utf8' })).toBe(
+      'arm zero',
+    );
+    expect(existsSync(join(s.path, 'draft'))).toBe(choice === 'apply_and_continue');
+  },
+);
+
+it('retains the isolated arm when a nested any loser cannot confirm exit', async () => {
+  const s = await setup(true);
+  const slowStarted = new Gate();
+  const cancelled = new Gate();
+  const scripted = new ScriptedAgentAdapter({
+    turns: 1,
+    script: async (input) => {
+      if (input.nodeId === 'fast') await slowStarted.wait();
+      return null;
+    },
+  });
+  const agents: AgentAdapter = {
+    start: async (input, host) => {
+      if (input.nodeId !== 'slow') return scripted.start(input, host);
+      slowStarted.open();
+      return {
+        cancel: async () => {
+          cancelled.open();
+        },
+        waitForSettlement: async () => {
+          await cancelled.wait();
+          return {
+            outcome: 'failed',
+            terminationMode: 'unconfirmed',
+            error: 'termination unconfirmed',
+          };
+        },
+      };
+    },
+  };
+  const { runId, transport } = await crewRun(s, agents, crew(true));
+  const end = await waitForProjection(
+    transport,
+    runId,
+    (p) => p.status === 'failed' || p.status === 'succeeded',
+  );
+  expect(end.status).toBe('failed');
+  const refs = end.nodeExecutions.slow!.map((id) => end.executions[id]!.workspaceRef);
+  expect(refs).toMatchObject([{ kind: 'run_arm_paddock', armIndex: 0 }]);
+  await s.restart();
+  const arm = s.db
+    .prepare('SELECT path,state FROM run_branch_worktrees WHERE run_id=? AND arm_index=0')
+    .get(runId) as { path: string; state: string };
+  expect(arm.state).toBe('uncertain');
+  expect(existsSync(arm.path)).toBe(true);
+  expect(Object.values(end.approvals).some((a) => a.joinWorktrees)).toBe(false);
+  expect(s.service.confirmWorkerRecovery([], runId)).toBe(0);
+  expect(s.service.confirmWorkerRecovery([], runId, true)).toBe(1);
+  await vi.waitFor(() => expect(existsSync(arm.path)).toBe(false));
+  expect(
+    execFileSync('git', ['for-each-ref', '--format=%(refname)', `refs/corral/run/${runId}/arm`], {
+      cwd: s.path,
+      encoding: 'utf8',
+    }),
+  ).toContain('/arm/split_1/0');
+});
+
+it('runs the trusted setup once in each newly created arm using a common dirty split', async () => {
+  const s = await setup(true);
+  await s.service.configure('default', {
+    setupRevision: 0,
+    setupCommand: "printf 'ready\\n' >> setup.txt",
+  });
+  writeFileSync(join(s.path, '.gitignore'), 'ignored\n');
+  writeFileSync(join(s.path, 'untracked'), 'seed');
+  writeFileSync(join(s.path, 'ignored'), 'private');
+  writeFileSync(join(s.path, 'a.txt'), 'dirty tracked');
+  s.run('crew');
+  s.service.acquireRun('crew', 's1', true);
+  await s.service.createBranchWorktrees('crew', 'split1', ['A', 'B']);
+  const arms = s.db
+    .prepare('SELECT path,split_commit FROM run_branch_worktrees ORDER BY arm_index')
+    .all() as { path: string; split_commit: string }[];
+  expect(new Set(arms.map((a) => a.split_commit)).size).toBe(1);
+  for (const arm of arms) {
+    expect(readFileSync(join(arm.path, 'setup.txt'), 'utf8')).toBe('ready\n');
+    expect(readFileSync(join(arm.path, 'untracked'), 'utf8')).toBe('seed');
+    expect(readFileSync(join(arm.path, 'a.txt'), 'utf8')).toBe('dirty tracked');
+    expect(existsSync(join(arm.path, 'ignored'))).toBe(false);
+  }
+  expect(existsSync(join(s.path, 'setup.txt'))).toBe(false);
+});
+
+it('records the checkpoint result and preserves an edit during apply', async () => {
+  const { s, call, seal } = await split(2);
+  await call(0, 'author', 'read_file', 'a.txt');
+  await call(0, 'author', 'write_file', 'a.txt', 'crew\n');
+  const gate = await seal();
+  await expect(
+    s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'race', () => {
+      if (s.db.prepare('SELECT 1 FROM checkpoint_restores WHERE id=?').get('race'))
+        writeFileSync(join(s.path, 'a.txt'), 'human during apply\n');
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  const restore = s.service.checkpointRestores('s1').find((r) => r.operationId === 'race');
+  if (!restore) throw new Error('missing apply receipt');
+  expect(restore.state).toBe('partial');
+  expect(
+    s.service
+      .checkpoints('s1')
+      .some((c) => c.checkpointId === restore.beforeCheckpointId && c.state === 'ready'),
+  ).toBe(true);
+  expect(readFileSync(join(s.path, 'a.txt'), 'utf8')).toBe('human during apply\n');
+  expect(
+    execFileSync('git', ['show', gate.arms[0]!.ref + ':a.txt'], { cwd: s.path, encoding: 'utf8' }),
+  ).toBe('crew\n');
+});
+
+it('an isolated any Join records arm one as the winner and retains both final refs', async () => {
+  const s = await setup(true);
+  const definition = crew();
+  const gather = definition.nodes.find((n) => n.type === 'join');
+  if (!gather || gather.type !== 'join') throw new Error('Join missing');
+  gather.policy = 'any';
+  const started = new Gate();
+  const stop = new Gate();
+  const scripted = new ScriptedAgentAdapter({
+    turns: 1,
+    script: async (input) => {
+      if (input.nodeId === 'b') await started.wait();
+      return null;
+    },
+  });
+  const agents: AgentAdapter = {
+    start: async (input, host) => {
+      if (input.nodeId !== 'a1') return scripted.start(input, host);
+      started.open();
+      return {
+        cancel: async () => stop.open(),
+        waitForSettlement: async () => {
+          await stop.wait();
+          return { outcome: 'cancelled' };
+        },
+      };
+    },
+  };
+  const { runId, transport } = await crewRun(s, agents, definition);
+  const view = await waitForProjection(
+    transport,
+    runId,
+    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
+  );
+  const approval = Object.values(view.approvals).find((a) => a.joinWorktrees);
+  if (!approval?.joinWorktrees) throw new Error('missing Join');
+  const splitId = approval.joinWorktrees.splitActivationId;
+  expect(approval.joinWorktrees.arms.map((a) => a.armIndex)).toEqual([1]);
+  await transport.sendCommand({
+    schemaVersion: '0.1',
+    type: 'resolve_approval',
+    runId,
+    commandId: 'accept_winner',
+    expectedControlRevision: view.controlRevision,
+    payload: {
+      approvalId: approval.approvalId,
+      decision: 'approve',
+      routeId: 'continue_without_apply',
+      subjectVersionId: approval.subjectVersionIds[0]!,
+    },
+  });
+  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+  const joined = new SqliteRunStore(s.db)
+    .readEvents(runId, 0)
+    .find((e) => e.type === 'workflow.joined');
+  expect(joined?.payload).toMatchObject({
+    splitActivationId: splitId,
+    winningArmIndex: 1,
+    cancelledNodeIds: ['a1'],
+  });
+  expect(
+    execFileSync(
+      'git',
+      ['for-each-ref', '--format=%(refname)', `refs/corral/run/${runId}/arm/${splitId}`],
+      { cwd: s.path, encoding: 'utf8' },
+    )
+      .trim()
+      .split('\n'),
+  ).toHaveLength(2);
+});
+
+it('reuses the arm across a retry, delegated executions and two Loop rounds', async () => {
+  const s = await setup(true);
+  const d = crew();
+  for (const node of d.nodes) if (node.id === 'a1' || node.id === 'a2') node.parentId = 'loop';
+  const a1 = d.nodes.find((n) => n.id === 'a1');
+  if (a1?.type !== 'agent' || a1.invocation === 'observer') throw new Error('writer missing');
+  a1.retry = { maxAttempts: 1 };
+  d.roles
+    .find((r) => r.id === a1.roleId)!
+    .allowedCollaborationTools.push('spawn_subagents', 'await_tasks', 'read_artifact');
+  d.nodes.push(
+    { type: 'loop', id: 'loop', label: 'Write', maxIterations: 2 },
+    {
+      type: 'decision',
+      mode: 'approval',
+      id: 'roundEnd',
+      label: 'Round end',
+      parentId: 'loop',
+      rule: 'human_approval',
+      inputBindings: [{ kind: 'task_output', name: 'draft', sourceNodeId: 'a2' }],
+    },
+    {
+      id: 'helper',
+      label: 'Helper',
+      type: 'agent',
+      invocation: 'callable',
+      roleId: 'b_role',
+      outputName: 'draft',
+      inputBindings: [{ kind: 'run_input', name: 'brief' }],
+    },
+  );
+  d.capabilityLinks.push({
+    id: 'delegate',
+    kind: 'delegate',
+    sourceNodeId: 'a1',
+    targetNodeId: 'helper',
+  });
+  for (const e of d.controlEdges) {
+    if (e.target === 'a1') {
+      e.target = 'loop';
+      e.targetPort = 'enter';
+    }
+    if (e.source === 'a2') e.target = 'roundEnd';
+  }
+  d.controlEdges.push(
+    { id: 'body', source: 'loop', sourcePort: 'body', target: 'a1', targetPort: 'in' },
+    {
+      id: 'repeat',
+      source: 'roundEnd',
+      sourcePort: 'approve',
+      target: 'loop',
+      targetPort: 'repeat',
+    },
+    { id: 'exit', source: 'roundEnd', sourcePort: 'reject', target: 'loop', targetPort: 'exit' },
+    { id: 'next', source: 'loop', sourcePort: 'next', target: 'gather', targetPort: 'in' },
+  );
+  const seen: { node: string; text: unknown }[] = [];
+  const agents = new ScriptedAgentAdapter({
+    turns: 1,
+    script: async (input, host) => {
+      if (input.nodeId === 'a1' && input.round === 1 && input.attemptNo === 1) {
+        const write = await host.invokeTool({
+          name: 'write_file',
+          args: { path: 'carry', text: 'first attempt' },
+        });
+        if (!write.ok) throw new Error(write.error.message);
+        return { outcome: 'failed', error: 'retry requested' };
+      }
+      if (input.nodeId === 'helper' || input.nodeId === 'a1' || input.nodeId === 'a2') {
+        const read = await host.invokeTool({ name: 'read_file', args: { path: 'carry' } });
+        seen.push({ node: input.nodeId, text: read.ok ? read.result.text : null });
+      }
+      return null;
+    },
+  });
+  const { runId, transport } = await crewRun(s, agents, d, {
+    decide: async ({ iteration }) => (iteration?.no === 1 ? 'approve' : 'reject'),
+  });
+  const view = await waitForProjection(
+    transport,
+    runId,
+    (p) =>
+      p.status === 'failed' ||
+      (p.status === 'awaiting_user' && Object.values(p.approvals).some((a) => a.joinWorktrees)),
+  );
+  expect(view.status).toBe('awaiting_user');
+  expect(view.loopIterations.loop).toHaveLength(2);
+  expect(view.nodeExecutions.a1).toHaveLength(3);
+  expect(seen.filter((x) => x.node === 'helper')).toHaveLength(2);
+  expect(seen.every((x) => x.text === 'first attempt')).toBe(true);
+  const arm = view.executions[view.nodeExecutions.a1![0]!]!.workspaceRef;
+  for (const id of [...view.nodeExecutions.a2!, ...view.nodeExecutions.helper!])
+    expect(view.executions[id]?.workspaceRef).toEqual(arm);
+  const gate = Object.values(view.approvals).find((a) => a.joinWorktrees)!;
+  await transport.sendCommand({
+    schemaVersion: '0.1',
+    type: 'resolve_approval',
+    runId,
+    commandId: 'finish_rounds',
+    expectedControlRevision: view.controlRevision,
+    payload: {
+      approvalId: gate.approvalId,
+      decision: 'approve',
+      routeId: 'continue_without_apply',
+      subjectVersionId: gate.subjectVersionIds[0]!,
+    },
+  });
+  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+});
+
+it('continues an independent branch while the isolated Join awaits a choice', async () => {
+  const s = await setup(true);
+  const d = crew();
+  const first = d.nodes.find((n) => n.id === 'start');
+  if (first?.type !== 'agent') throw new Error('entry missing');
+  d.nodes.push(
+    { ...first, id: 'outer', label: 'Outer' },
+    { ...first, id: 'neighbor', label: 'Neighbor' },
+    { type: 'join', id: 'end', label: 'End', policy: 'all' },
+  );
+  d.entryNodeId = 'outer';
+  d.controlEdges.find((e) => e.source === 'gather')!.target = 'end';
+  for (const [source, target] of [
+    ['outer', 'start'],
+    ['outer', 'neighbor'],
+    ['neighbor', 'end'],
+    ['end', 'after'],
+  ] as const)
+    d.controlEdges.push({
+      id: source + target,
+      source,
+      target,
+      sourcePort: 'out',
+      targetPort: 'in',
+    });
+  const release = new Gate();
+  const agents = new ScriptedAgentAdapter({
+    turns: 1,
+    beforeReply: async (_turn, input) => {
+      if (input.nodeId === 'neighbor') await release.wait();
+    },
+  });
+  const { runId, transport } = await crewRun(s, agents, d);
+  const open = await waitForProjection(
+    transport,
+    runId,
+    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
+  );
+  const gate = Object.values(open.approvals).find((a) => a.joinWorktrees);
+  release.open();
+  if (!gate) throw new Error('missing Join approval');
+  const advanced = await waitForProjection(transport, runId, (p) =>
+    Object.values(p.executions).some((e) => e.nodeId === 'neighbor' && e.status === 'succeeded'),
+  );
+  expect(advanced.approvals[gate.approvalId]?.status).toBe('pending');
+  const result = await transport.sendCommand({
+    schemaVersion: '0.1',
+    type: 'resolve_approval',
+    runId,
+    commandId: 'finish_neighbor',
+    expectedControlRevision: advanced.controlRevision,
+    payload: {
+      approvalId: gate.approvalId,
+      decision: 'approve',
+      routeId: 'continue_without_apply',
+      subjectVersionId: gate.subjectVersionIds[0]!,
+    },
+  });
+  expect(result.status).toBe('applied');
+  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+});
+
+it.each(['delete', 'replace'])(
+  'preserves a save at displacement during Join %s',
+  async (change) => {
+    let target = '';
+    const { s, seal } = await split(2, {
+      rename: async (from, to) => {
+        if (from === target) writeFileSync(target, 'editor save');
+        return rename(from, to);
+      },
+    });
+    target = join(s.path, 'a.txt');
+    const { path } = s.db
+      .prepare('SELECT path FROM run_branch_worktrees WHERE arm_index=0')
+      .get() as { path: string };
+    if (change === 'delete') rmSync(join(path, 'a.txt'));
+    else writeFileSync(join(path, 'a.txt'), 'replacement');
+    const gate = await seal();
+    await expect(
+      s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'race', () => {}),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(readFileSync(target, 'utf8')).toBe('editor save');
+    expect(s.service.checkpointRestores('s1')[0]).toMatchObject({
+      operationId: 'race',
+      state: 'partial',
+    });
+  },
+);
+
+it.each([2, 3])(
+  'restores a save through the first displaced handle during verification pass %i of the second file',
+  async (pass) => {
+    const { s, seal } = await split(2);
+    const arm = s.db
+      .prepare('SELECT path FROM run_branch_worktrees WHERE arm_index=0')
+      .pluck()
+      .get() as string;
+    writeFileSync(join(arm, 'a.txt'), 'from arm');
+    rmSync(join(arm, 'server.cjs'));
+    const gate = await seal();
+    const editor = await open(join(s.path, 'a.txt'), 'r+');
+    const gitText = git.gitText;
+    let checks = 0;
+    const read = vi.spyOn(git, 'gitText').mockImplementation(async (root, args, env) => {
+      if (
+        args[0] === 'hash-object' &&
+        args.at(-1)?.endsWith('/before/server.cjs') &&
+        ++checks === pass
+      )
+        await editor.write('editor save', 0, 'utf8');
+      return gitText(root, args, env);
+    });
+    try {
+      await expect(
+        s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'late-save', () => {}),
+      ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+      expect(checks).toBeGreaterThanOrEqual(pass);
+      expect(readFileSync(join(s.path, 'a.txt'), 'utf8')).toBe('editor save');
+      expect(s.service.checkpointRestores('s1')[0]?.state).toBe('partial');
+    } finally {
+      read.mockRestore();
+      await editor.close();
+    }
+  },
+);
+
+it('preserves a file created at the install path and records a partial Join', async () => {
+  let target = '';
+  const { s, call, seal } = await split(2, {
+    link: async (from, to) => {
+      if (to === target) writeFileSync(target, 'saved during install', { flag: 'wx' });
+      return link(from, to);
+    },
+  });
+  target = join(s.path, 'new.txt');
+  await call(0, 'author', 'write_file', 'new.txt', 'from arm');
+  const gate = await seal();
+  await expect(
+    s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'install', () => {}),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(readFileSync(target, 'utf8')).toBe('saved during install');
+  expect(s.service.checkpointRestores('s1')[0]?.state).toBe('partial');
+});
+
+it.skipIf(!isolatedChecksAvailable())(
+  'runs a confined foreground command in its isolated arm',
+  async () => {
+    const { s } = await split(2);
+    const arms = s.db.prepare('SELECT path FROM run_branch_worktrees ORDER BY arm_index').all() as {
+      path: string;
+    }[];
+    mkdirSync(join(arms[0]!.path, 'sub'));
+    const store = join(s.root, 'store-file');
+    writeFileSync(store, 'from setup');
+    await link(store, join(arms[0]!.path, 'sub/result'));
+    const workspaceRef = {
+      kind: 'run_arm_paddock',
+      runId: 'crew',
+      splitActivationId: 'split1',
+      armIndex: 0,
+    } as const;
+    const input = {
+      runId: 'crew',
+      executionId: 'a',
+      effectId: 'command',
+      attemptNo: 1,
+      workspaceRef,
+      request: {
+        command: `test "$PWD" = /workspace/sub && test ! -e "${s.path}" && test "$(stat -c %h result)" = 1 && printf confined > result`,
+        cwd: 'sub',
+      },
+    };
+    const plan = await s.service.planCommand(input, live());
+    expect(plan.workspaceRef).toEqual(workspaceRef);
+    expect(await s.service.runCommand(input, plan, plan.fingerprint, live())).toMatchObject({
+      state: 'completed',
+      exitCode: 0,
+      cleanupConfirmed: true,
+    });
+    expect(readFileSync(join(arms[0]!.path, 'sub/result'), 'utf8')).toBe('confined');
+    expect(readFileSync(store, 'utf8')).toBe('from setup');
+    for (const path of [s.path, arms[1]!.path])
+      expect(existsSync(join(path, 'sub/result'))).toBe(false);
+  },
+);
+
+it('pauses at the end of in-flight arm setup and dispatches the arms after Resume', async () => {
+  const s = await setup(true);
+  const ready = join(s.root, 'setup-started');
+  const release = join(s.root, 'setup-release');
+  await s.service.configure('default', {
+    setupRevision: 0,
+    setupCommand: `touch '${ready}'; while [ ! -f '${release}' ]; do sleep 0.05; done; echo ok > ready.txt`,
+  });
+  const { runId, transport, coordinator } = await crewRun(
+    s,
+    new ScriptedAgentAdapter({ turns: 1 }),
+  );
+  await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 10000 });
+  const control = (type: 'pause' | 'resume') =>
+    coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: type,
+      runId,
+      type,
+      payload: { scope: 'run' },
+    });
+  try {
+    control('pause');
+    expect(coordinator.getSnapshot(runId).projection.status).toBe('pausing');
+  } finally {
+    writeFileSync(release, '');
+  }
+  const paused = await waitForProjection(transport, runId, (p) =>
+    ['failed', 'paused'].includes(p.status),
+  );
+  expect(paused.status).toBe('paused');
+  expect(Object.values(paused.executions).map((e) => e.nodeId)).not.toContain('a1');
+  const rows = s.db.prepare('SELECT state,path FROM run_branch_worktrees').all() as {
+    state: string;
+    path: string;
+  }[];
+  expect(rows.map((r) => r.state)).toEqual(['active', 'active']);
+  for (const arm of rows) expect(readFileSync(join(arm.path, 'ready.txt'), 'utf8')).toBe('ok\n');
+  control('resume');
+  const waiting = await waitForProjection(
+    transport,
+    runId,
+    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
+  );
+  const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees)!;
+  expect(approval.joinWorktrees?.arms).toHaveLength(2);
+  await transport.sendCommand({
+    schemaVersion: '0.1',
+    runId,
+    type: 'resolve_approval',
+    commandId: 'join',
+    expectedControlRevision: waiting.controlRevision,
+    payload: {
+      approvalId: approval.approvalId,
+      decision: 'approve',
+      routeId: 'continue_without_apply',
+      subjectVersionId: approval.subjectVersionIds[0]!,
+    },
+  });
+  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+});
+
+it.each([
+  { held: false, joined: true },
+  { held: true, joined: true },
+  { held: false, joined: false },
+  { held: true, joined: false },
+])(
+  'recovers sealed arms at startup with owner held=$held and Join recorded=$joined',
+  async ({ held, joined }) => {
+    const s = await setup(true);
+    const workspace = join(s.root, 'restart');
+    mkdirSync(join(workspace, '.corral'), { recursive: true });
+    const file = join(workspace, '.corral/corral.db');
+    const prepare = s.db.prepare.bind(s.db);
+    const snapshot = vi.spyOn(s.db, 'prepare').mockImplementation((sql) => {
+      if (!joined && sql.startsWith('INSERT INTO run_branch_joins'))
+        writeFileSync(file, s.db.serialize());
+      return prepare(sql);
+    });
+    const { runId, transport } = await crewRun(s, new ScriptedAgentAdapter({ turns: 1 }));
+    await waitForProjection(transport, runId, (p) =>
+      Object.values(p.approvals).some((a) => a.joinWorktrees),
+    );
+    snapshot.mockRestore();
+    if (joined) await s.db.backup(file);
+    const interrupted = openDatabase(file);
+    expect(interrupted.prepare('SELECT count(*) FROM run_branch_joins').pluck().get()).toBe(
+      Number(joined),
+    );
+    const [arm, sibling] = interrupted
+      .prepare("SELECT path FROM run_branch_worktrees WHERE state='sealed' ORDER BY arm_index")
+      .all() as [{ path: string }, { path: string }];
+    if (held)
+      interrupted
+        .prepare(
+          "INSERT INTO workspace_access(owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state) VALUES('user','setup','s1',?,1,1,'active')",
+        )
+        .run(arm.path);
+    interrupted.close();
+    const server = await startCorralServer({
+      workspace,
+      worktreeRoot: join(s.root, 'copies'),
+      port: 0,
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+    });
+    const db = openDatabase(file);
+    try {
+      expect(
+        db
+          .prepare("SELECT state FROM workspace_access WHERE owner_kind='run' AND owner_id=?")
+          .get(runId),
+      ).toEqual({ state: held ? 'uncertain' : 'released' });
+      expect(existsSync(arm.path)).toBe(held);
+      expect(existsSync(sibling.path)).toBe(false);
+      expect(
+        db.prepare('SELECT state FROM run_branch_worktrees WHERE path=?').get(arm.path),
+      ).toEqual({ state: held ? 'uncertain' : 'removed' });
+    } finally {
+      db.close();
+      await server.close();
+    }
+  },
+);

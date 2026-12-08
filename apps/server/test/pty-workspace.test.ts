@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TerminalView } from '@corral/contracts';
@@ -115,6 +117,39 @@ it.skipIf(process.platform !== 'linux')(
         data: "stty -echo; printf 'after\\n' > a.txt; printf '\\nRESULT=%s\\n' ready\r",
       });
       await until(() => output.includes('\r\nRESULT=ready\r\n'));
+      service.terminals.input('session', terminal.terminalId, {
+        ...identity,
+        attachmentId: 'fixture_view',
+        controllerGeneration: controller.controllerGeneration,
+        sequence: 2,
+        data: `node -e "const s=require('net').createServer(c=>c.resume()); s.listen(0,'127.0.0.1',()=>console.log('http://localhost:'+s.address().port+'/'))"\r`,
+      });
+      await until(() => service.previewCandidates.list('session').length > 0);
+      const [candidate] = service.previewCandidates.list('session');
+      if (!candidate) throw new Error('Missing PTY port');
+      expect(candidate).toMatchObject({
+        ownerKind: 'terminal',
+        ownerId: terminal.terminalId,
+        ownerLabel: 'Terminal 1',
+        copyGeneration: document.target.copyGeneration,
+      });
+      const socket = connect(candidate.port, '127.0.0.1');
+      try {
+        await once(socket, 'connect');
+        await expect
+          .poll(() =>
+            service.attestCommandConnection(
+              'session',
+              terminal.terminalId,
+              candidate.port,
+              socket.localPort ?? 0,
+              'terminal',
+            ),
+          )
+          .toBe(true);
+      } finally {
+        socket.destroy();
+      }
       expect((await service.readDocument('session', 'a.txt')).content).toEqual({
         kind: 'text',
         text: 'after\n',
@@ -124,6 +159,7 @@ it.skipIf(process.platform !== 'linux')(
       expect((await service.terminals.stop('session', terminal.terminalId, identity)).state).toBe(
         'exited',
       );
+      expect(service.previewCandidates.list('session')).toEqual([]);
       expect((await service.readDocument('session', 'a.txt')).writable).toBe(true);
       expect(service.terminals.get('session', terminal.terminalId).exitCode).not.toBeUndefined();
     } finally {

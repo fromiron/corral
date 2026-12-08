@@ -36,6 +36,7 @@ vi.mock('@tanstack/react-router', () => ({
     fixture.links.push(search);
     return <a href="#run">{children}</a>;
   },
+  useNavigate: () => () => {},
 }));
 
 const cleanup: (() => void)[] = [];

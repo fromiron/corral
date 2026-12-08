@@ -266,6 +266,7 @@ describe('SQLite database', () => {
     const repo = repository(upgraded);
     expect(await repo.getSession('session_before')).toMatchObject({
       title: 'Before',
+      reviewPrOrigin: null,
       objective: 'Old purpose',
       revision: 3,
       criteria: [],

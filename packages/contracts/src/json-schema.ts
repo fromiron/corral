@@ -4,20 +4,73 @@ import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
+import { OpenPreviewCandidate, PreviewCandidateList } from './preview-candidates.ts';
 import {
   PreviewControlError,
   PreviewControlRequest,
   PreviewControlState,
   PreviewControlViewer,
 } from './preview-control.ts';
-import { ProofBriefView, VisualScenarioConfig } from './proof-brief.ts';
+import { ProofBriefView, ReviewDecisionRequest, VisualScenarioConfig } from './proof-brief.ts';
+import {
+  CreatePrReviewSessionRequest,
+  ProjectPullRequestFilter,
+  ProjectPullRequestItem,
+  ProjectPullRequestList,
+  RefreshPrReviewSessionRequest,
+  ReviewPrOrigin,
+} from './pull-requests.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
 
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
 
+import { SecretResponseSubmission } from './secret-requests.ts';
+import { GitWriteCommand, RewrittenPush } from './user-git.ts';
+
 const SOURCES = {
+  'project-pull-request-filter.schema.json': [
+    ProjectPullRequestFilter,
+    'urn:corral:project-pull-request-filter:1',
+    'ProjectPullRequestFilter',
+  ],
+  'project-pull-request-item.schema.json': [
+    ProjectPullRequestItem,
+    'urn:corral:project-pull-request-item:1',
+    'ProjectPullRequestItem',
+  ],
+  'project-pull-request-list.schema.json': [
+    ProjectPullRequestList,
+    'urn:corral:project-pull-request-list:1',
+    'ProjectPullRequestList',
+  ],
+  'git-write-command.schema.json': [
+    GitWriteCommand,
+    'urn:corral:git-write-command:1',
+    'GitWriteCommand',
+  ],
+  'rewritten-push.schema.json': [RewrittenPush, 'urn:corral:rewritten-push:1', 'RewrittenPush'],
+  'review-pr-origin.schema.json': [
+    ReviewPrOrigin,
+    'urn:corral:review-pr-origin:1',
+    'ReviewPrOrigin',
+  ],
+  'create-pr-review-session.schema.json': [
+    CreatePrReviewSessionRequest,
+    'urn:corral:create-pr-review-session:1',
+    'CreatePrReviewSessionRequest',
+  ],
+  'refresh-pr-review-session.schema.json': [
+    RefreshPrReviewSessionRequest,
+    'urn:corral:refresh-pr-review-session:1',
+    'RefreshPrReviewSessionRequest',
+  ],
+  'secret-response.schema.json': [
+    SecretResponseSubmission,
+    'urn:corral:secret-response:0.1',
+    'SecretResponseSubmission',
+  ],
   'interactive-canvas.schema.json': [
     InteractiveCanvas,
     'urn:corral:interactive-canvas:1',
@@ -29,6 +82,11 @@ const SOURCES = {
     'PlanExecutionOptions',
   ],
   'proof-brief.schema.json': [ProofBriefView, 'urn:corral:proof-brief:0.1', 'ProofBriefView'],
+  'review-decision-request.schema.json': [
+    ReviewDecisionRequest,
+    'urn:corral:review-decision-request:1',
+    'ReviewDecisionRequest',
+  ],
   'visual-scenario.schema.json': [
     VisualScenarioConfig,
     'urn:corral:visual-scenario:0.1',
@@ -42,6 +100,16 @@ const SOURCES = {
   'command.schema.json': [RunCommand, 'urn:corral:command:0.1', 'RunCommand'],
   'create-run.schema.json': [CreateRunRequest, 'urn:corral:create-run:0.1', 'CreateRunRequest'],
   'run-event.schema.json': [RunEvent, 'urn:corral:run-event:0.1', 'RunEvent'],
+  'preview-candidate-list.schema.json': [
+    PreviewCandidateList,
+    'urn:corral:preview-candidate-list:1',
+    'PreviewCandidateList',
+  ],
+  'open-preview-candidate.schema.json': [
+    OpenPreviewCandidate,
+    'urn:corral:open-preview-candidate:1',
+    'OpenPreviewCandidate',
+  ],
   'preview-control-request.schema.json': [
     PreviewControlRequest,
     'urn:corral:preview-control-request:0.1',

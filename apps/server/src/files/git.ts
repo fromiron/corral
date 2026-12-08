@@ -22,9 +22,11 @@ const SAFE_CONFIG = [
 
 export class GitError extends Error {
   readonly code: number | null;
-  constructor(message: string, code: number | null) {
+  readonly stdout?: Buffer;
+  constructor(message: string, code: number | null, stdout?: Buffer) {
     super(message);
     this.code = code;
+    this.stdout = stdout;
   }
 }
 
@@ -69,7 +71,11 @@ export function git(
           const code = typeof error.code === 'number' ? error.code : null;
           // Git's own words name the step that failed; callers decide what to show.
           reject(
-            new GitError(`git ${args[0]} failed: ${stderr.toString().trim().slice(0, 300)}`, code),
+            new GitError(
+              `git ${args[0]} failed: ${stderr.toString().trim().slice(0, 300)}`,
+              code,
+              code === 1 && stdout.length <= 1024 * 1024 ? stdout : undefined,
+            ),
           );
           return;
         }

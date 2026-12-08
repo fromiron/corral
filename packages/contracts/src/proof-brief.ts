@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ContentHash, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { ExternalTurnView } from './model-requests.ts';
+import { ReviewPrOrigin } from './pull-requests.ts';
 
 export const TreeHash = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export type TreeHash = z.infer<typeof TreeHash>;
@@ -11,6 +12,7 @@ const Source = {
     'checkpoint',
     'capture',
     'review_record',
+    'pr_review',
     'artifact_version',
   ]),
   sourceId: Identifier,
@@ -297,7 +299,34 @@ export const ReviewGuideFileView = ReviewGuideFileRequest.safeExtend({
   text: z.string(),
 });
 export type ReviewGuideFileView = z.infer<typeof ReviewGuideFileView>;
+export const ReviewDecisionRequest = z.strictObject({
+  from: TreeHash,
+  to: TreeHash,
+  decision: z.enum(['approved', 'changes_requested']),
+  note: z.string().max(2000),
+  expectedCopyGeneration: z.int().positive().optional(),
+  expectedComparison: ReviewPrOrigin.pick({
+    headSha: true,
+    baseRefName: true,
+    baseSha: true,
+    mergeBase: true,
+  }).optional(),
+});
+export type ReviewDecisionRequest = z.infer<typeof ReviewDecisionRequest>;
 export const ProofBriefView = z.strictObject({
+  reviewComparison: z
+    .strictObject({
+      origin: ReviewPrOrigin,
+      copyGeneration: z.int().positive().optional(),
+      workingTree: TreeHash,
+      remote: ReviewPrOrigin.pick({
+        headSha: true,
+        baseRefName: true,
+        baseSha: true,
+        observedAt: true,
+      }).nullable(),
+    })
+    .optional(),
   externalTurns: z.array(ExternalTurnView).optional(),
   sessionId: Identifier,
   baseTree: TreeHash,
@@ -313,4 +342,7 @@ export const ProofBriefView = z.strictObject({
   reviewGuide: ReviewGuideView.nullable().optional(),
 });
 export type ProofBriefView = z.infer<typeof ProofBriefView>;
-export const PublicProofBriefView = ProofBriefView.omit({ reviewGuide: true });
+export const PublicProofBriefView = ProofBriefView.omit({
+  reviewGuide: true,
+  reviewComparison: true,
+});

@@ -60,13 +60,24 @@ const TerminalRange = z
   );
 
 const GitHubRepository = z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/);
-const PullRequestNumber = z.int().min(1).max(100_000_000);
+const GitHubNumber = z.int().min(1).max(100_000_000);
 
 export const ContextPinRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('thread'), sessionId: Identifier }),
-  z.strictObject({ kind: z.literal('pull_request'), number: PullRequestNumber }),
+  z.strictObject({ kind: z.literal('github_number'), number: GitHubNumber }),
+  z.strictObject({ kind: z.literal('issue'), number: GitHubNumber }),
+  z.strictObject({ kind: z.literal('pull_request'), number: GitHubNumber }),
 ]);
 export type ContextPinRequest = z.infer<typeof ContextPinRequest>;
+export type GitHubPinDeniedReason =
+  | 'not_github'
+  | 'gh_missing'
+  | 'gh_signed_out'
+  | 'rate_limited'
+  | 'timeout'
+  | 'read_failed'
+  | 'is_issue'
+  | 'is_pull_request';
 export const CONTEXT_PIN_MAX_BYTES = 24 * 1024;
 
 export const REPLY_QUOTE_CONTEXT_MAX = 32;
@@ -170,9 +181,18 @@ export const TextAttachmentProvenance = z.discriminatedUnion('kind', [
     truncated: z.boolean(),
   }),
   z.strictObject({
+    kind: z.literal('issue'),
+    repository: GitHubRepository,
+    number: GitHubNumber,
+    state: z.enum(['OPEN', 'CLOSED']),
+    updatedAt: z.iso.datetime(),
+    observedAt: z.iso.datetime(),
+    truncated: z.boolean(),
+  }),
+  z.strictObject({
     kind: z.literal('pull_request'),
     repository: GitHubRepository,
-    number: PullRequestNumber,
+    number: GitHubNumber,
     headSha: z.string().regex(/^[a-f0-9]{40}$/),
     baseRefName: z.string().min(1).max(255),
     observedAt: z.iso.datetime(),

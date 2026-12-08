@@ -2862,3 +2862,17 @@ describe('parallel structure', () => {
     });
   });
 });
+
+it('refuses an isolated Join without a Git Paddock at admission', async () => {
+  const definition = forked('all');
+  const j = definition.nodes.find((n) => n.type === 'join')!;
+  Object.assign(j, { branchWorktrees: 'isolated' });
+  const result = await runtime({}).startRun({
+    schemaVersion: '0.1',
+    commandId: 'isolation',
+    definition,
+    mode: 'mock',
+  });
+  expect(result.runId).toBeNull();
+  expect(result.receipt.error?.code).toBe('CAPABILITY_DENIED');
+});

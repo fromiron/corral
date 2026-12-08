@@ -80,6 +80,7 @@ export const LOCAL_KEYS = [
   { id: 'recall', keys: () => '↑' },
   { id: 'mention', keys: () => '@' },
   { id: 'slash', keys: () => '/' },
+  { id: 'stash', keys: () => stashKeyLabel() },
   { id: 'save', keys: () => formatChord({ mod: true, key: 's' }) },
   { id: 'undo', keys: () => formatChord({ mod: true, key: 'z' }) },
   { id: 'redo', keys: () => formatChord({ mod: true, shift: true, key: 'z' }) },
@@ -181,6 +182,20 @@ export function shortcutFor(event: KeyboardEvent): { id: ShortcutId; digit?: num
     if (pressed.toLowerCase() === chord.key.toLowerCase()) return { id: shortcut.id };
   }
   return null;
+}
+
+export const stashKeyLabel = () => formatChord({ mod: true, key: 's' });
+
+export function isStashChord(
+  event: Pick<KeyboardEvent, 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>,
+): boolean {
+  const mac = isMac();
+  return (
+    event.code === 'KeyS' &&
+    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey
+  );
 }
 
 /** The key that sends a request, as the person chose it (Settings › General). */

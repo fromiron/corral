@@ -217,3 +217,175 @@ export const NoCheckVerdict: Story = {
     await expect(rerun).toHaveBeenCalledWith('approval_checks', 'approve');
   },
 };
+
+const joinTree = 'f'.repeat(40);
+const joinWorktrees = (
+  extra: Partial<NonNullable<Approval['joinWorktrees']>> = {},
+): NonNullable<Approval['joinWorktrees']> => ({
+  purpose: 'join_worktrees',
+  splitActivationId: 'split_1',
+  arms: [
+    {
+      armIndex: 0,
+      firstStepLabel: 'Fix the parser',
+      ref: 'refs/corral/run/run_1/arm/split_1/0',
+      treeHash: joinTree,
+      changedFiles: ['src/parser/index.ts', 'src/parser/tokens.ts', 'docs/parser.md'],
+    },
+    {
+      armIndex: 1,
+      firstStepLabel: 'Write the parser tests',
+      ref: 'refs/corral/run/run_1/arm/split_1/1',
+      treeHash: joinTree,
+      changedFiles: ['src/parser/index.ts', 'test/parser.test.ts'],
+    },
+    {
+      armIndex: 2,
+      firstStepLabel: 'Read the release notes',
+      ref: 'refs/corral/run/run_1/arm/split_1/2',
+      treeHash: joinTree,
+      changedFiles: [],
+    },
+  ],
+  canApply: true,
+  mergeStatus: 'clean',
+  mergedTreeHash: joinTree,
+  conflictFiles: [],
+  controlRevision: 4,
+  ...extra,
+});
+const joinApproval = (join: NonNullable<Approval['joinWorktrees']>): Approval => ({
+  approvalId: 'approval_join',
+  kind: 'route',
+  joinWorktrees: join,
+  routes: [
+    { id: 'apply_and_continue', label: 'apply_and_continue' },
+    { id: 'continue_without_apply', label: 'continue_without_apply' },
+  ],
+  subjectVersionIds: [],
+  criteriaVersionId: null,
+  status: 'pending',
+});
+const joined = fn();
+const branchesMade = fn();
+const mergeInGit = async () => {
+  branchesMade();
+  return [
+    { armIndex: 0, branch: 'corral/run_1/split_1/arm-0' },
+    { armIndex: 1, branch: 'corral/run_1/split_1/arm-1' },
+    { armIndex: 2, branch: 'corral/run_1/split_1/arm-2' },
+  ];
+};
+
+export const JoinClean: Story = {
+  args: { session: store([joinApproval(joinWorktrees())], joined), onMergeInGit: mergeInGit },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const apply = await canvas.findByRole('button', { name: 'Apply to the worktree and continue' });
+    await expect(apply).toBeEnabled();
+    fireEvent.click(apply);
+    await expect(joined).toHaveBeenCalledWith('approval_join', 'approve', {
+      routeId: 'apply_and_continue',
+    });
+  },
+};
+
+export const JoinConflict: Story = {
+  args: {
+    session: store([
+      joinApproval(
+        joinWorktrees({
+          mergeStatus: 'conflict',
+          mergedTreeHash: null,
+          canApply: false,
+          conflictFiles: ['src/parser/index.ts'],
+        }),
+      ),
+    ]),
+    onMergeInGit: mergeInGit,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByRole('button', { name: 'Apply to the worktree and continue' }),
+    ).toBeDisabled();
+  },
+};
+
+export const JoinIndeterminate: Story = {
+  args: {
+    session: store([
+      joinApproval(
+        joinWorktrees({ mergeStatus: 'indeterminate', mergedTreeHash: null, canApply: false }),
+      ),
+    ]),
+    onMergeInGit: mergeInGit,
+  },
+};
+
+export const JoinCannotApply: Story = {
+  args: {
+    session: store([joinApproval(joinWorktrees({ canApply: false }))]),
+    onMergeInGit: mergeInGit,
+  },
+};
+
+export const JoinAfterMaterialize: Story = {
+  args: {
+    session: store([
+      joinApproval(
+        joinWorktrees({
+          mergeStatus: 'conflict',
+          mergedTreeHash: null,
+          canApply: false,
+          conflictFiles: ['src/parser/index.ts'],
+        }),
+      ),
+    ]),
+    onMergeInGit: mergeInGit,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    fireEvent.click(await canvas.findByRole('button', { name: 'Merge in the Git view' }));
+    await expect(await canvas.findByText('corral/run_1/split_1/arm-0')).toBeVisible();
+    await expect(branchesMade).toHaveBeenCalledTimes(1);
+  },
+};
+
+export const JoinCompact: Story = {
+  args: {
+    compact: true,
+    session: store([joinApproval(joinWorktrees())]),
+    onMergeInGit: mergeInGit,
+  },
+};
+
+export const JoinCompactConflict: Story = {
+  args: {
+    compact: true,
+    session: store([
+      joinApproval(
+        joinWorktrees({
+          mergeStatus: 'conflict',
+          mergedTreeHash: null,
+          canApply: false,
+          conflictFiles: ['src/parser/index.ts'],
+        }),
+      ),
+    ]),
+    onMergeInGit: mergeInGit,
+  },
+};
+
+export const JoinDecided: Story = {
+  args: {
+    session: store([
+      {
+        ...joinApproval(joinWorktrees()),
+        status: 'approved',
+        routeId: 'apply_and_continue',
+      },
+      outputApproval,
+    ]),
+  },
+};

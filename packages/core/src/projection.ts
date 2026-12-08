@@ -29,6 +29,7 @@ import { applyUsageRecord, type UsageRecordView } from './usage.ts';
 // coordinator and in every client, so a replayed log and a live view cannot drift.
 
 export interface ExecutionView {
+  workspaceRef?: EventPayload<'execution.created'>['workspaceRef'];
   item?: ItemRef;
   /** An advisor's execution: its replies are not the run's work. */
   advisor?: true;
@@ -204,6 +205,7 @@ export interface QuestionView {
 }
 
 export interface ApprovalView {
+  joinWorktrees?: EventPayload<'approval.requested'>['joinWorktrees'];
   approvalId: string;
   kind: EventPayload<'approval.requested'>['kind'];
   routes?: EventPayload<'approval.requested'>['routes'];
@@ -219,6 +221,8 @@ export interface ApprovalView {
   subjectVersionIds: string[];
   criteriaVersionId: string | null;
   tool?: EventPayload<'approval.requested'>['tool'];
+  secretRequest?: EventPayload<'approval.requested'>['secretRequest'];
+  secretResponse?: EventPayload<'approval.resolved'>['secretResponse'];
   /**
    * The run limit this decision pauses for: the `limit.reached` fact committed immediately before
    * a plain `user_action` approval (the no-progress pause). Absent for every other approval.
@@ -800,6 +804,8 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         criteriaVersionId,
         status: 'pending',
         ...(event.payload.tool ? { tool: event.payload.tool } : {}),
+        ...(event.payload.secretRequest ? { secretRequest: event.payload.secretRequest } : {}),
+        ...(event.payload.joinWorktrees ? { joinWorktrees: event.payload.joinWorktrees } : {}),
         ...(event.payload.routes ? { routes: event.payload.routes } : {}),
         ...(event.payload.nodeId ? { nodeId: event.payload.nodeId } : {}),
         ...(limit ? { limit } : {}),
@@ -810,6 +816,17 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       return { ...p, breakpoints: event.payload.nodeIds };
     case 'limit.reached':
       return { ...p, lastLimit: { runSeq: event.runSeq, ...event.payload } };
+    case 'secret.injected': {
+      const approval = p.approvals[event.payload.requestId];
+      if (!approval?.secretResponse) return p;
+      return {
+        ...p,
+        approvals: {
+          ...p.approvals,
+          [approval.approvalId]: { ...approval, secretResponse: event.payload },
+        },
+      };
+    }
     case 'approval.resolved': {
       const approval = p.approvals[event.payload.approvalId];
       if (!approval) return p;
@@ -820,6 +837,9 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
           ...p.approvals,
           [approval.approvalId]: {
             ...approval,
+            ...(event.payload.secretResponse
+              ? { secretResponse: event.payload.secretResponse }
+              : {}),
             status,
             resolvedBy: event.actor.kind === 'user' ? 'person' : 'runtime',
             ...(event.payload.routeId ? { routeId: event.payload.routeId } : {}),
@@ -1114,6 +1134,7 @@ function executionCreated(p: RunProjection, event: EventOf<'execution.created'>)
     attemptNo,
     parentExecutionId,
     previousExecutionId: event.payload.previousExecutionId ?? null,
+    ...(event.payload.workspaceRef ? { workspaceRef: event.payload.workspaceRef } : {}),
     ...(event.payload.item ? { item: event.payload.item } : {}),
     ...(event.payload.advisor ? { advisor: true as const } : {}),
     ...(event.payload.start ? { start: event.payload.start } : {}),

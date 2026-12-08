@@ -803,3 +803,38 @@ it('reads back an older wake log row in the same redacted, bounded shape', async
   ]);
   expect(events.every((event) => PullRequestWakeEvent.safeParse(event).success)).toBe(true);
 });
+
+it('excludes review sessions from registration, restart polling, wake enqueue and inbox even with a leftover watch', async () => {
+  const f = await setup({ started: false });
+  const origin = JSON.stringify({
+    repository: 'acme/widgets',
+    number: 12,
+    baseRefName: 'main',
+    headRefName: 'topic',
+    baseSha: HEAD_B,
+    headSha: HEAD_A,
+    mergeBase: HEAD_B,
+    observedAt: '2026-11-25T00:00:00.000Z',
+  });
+  const originUpdate = f.db.prepare('UPDATE work_sessions SET review_pr_origin_json=? WHERE id=?');
+  originUpdate.run(origin, f.sessionId);
+  await f.screen(pr());
+  expect(f.watch()).toBeUndefined();
+  originUpdate.run(null, f.sessionId);
+  await f.screen(pr());
+  f.watcher.close();
+  originUpdate.run(origin, f.sessionId);
+  f.db
+    .prepare("UPDATE pull_request_watches SET needs='no_start' WHERE session_id=?")
+    .run(f.sessionId);
+  const restarted = await setup({ db: f.db, sessionId: f.sessionId, started: false });
+  restarted.watcher.resume();
+  await restarted.watcher.onRunEnded(f.sessionId);
+  await restarted.screen(pr({ statusCheckRollup: failing('CI') }));
+  expect(restarted.timers).toHaveLength(0);
+  expect(restarted.queued).not.toHaveBeenCalled();
+  expect(await restarted.wakes()).toEqual([]);
+  expect(restarted.watcher.inboxItems(await f.repository.listSessions('default'))).toEqual([]);
+  restarted.watcher.close();
+  f.db.close();
+});

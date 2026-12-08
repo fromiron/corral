@@ -63,6 +63,11 @@ function SequenceControls({
   const t = useTranslations('GitSequence');
   const { documents } = useSyncExternalStore(owner.subscribe, owner.getState, owner.getState);
   const [selected, setSelected] = useState(preferredBranch ?? '');
+  const [preferredSeen, setPreferredSeen] = useState(preferredBranch);
+  if (preferredBranch !== preferredSeen) {
+    setPreferredSeen(preferredBranch);
+    if (preferredBranch) setSelected(preferredBranch);
+  }
   const [review, setReview] = useState<Review | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [sending, setSending] = useState(false);
@@ -104,7 +109,9 @@ function SequenceControls({
     sequence && (sequence.kind === 'unsupported' || sequence.reason || !state.ownerOperationId);
   const branches =
     state?.localBranches.filter((branch) => branch.name !== status.head.branch) ?? [];
-  const branch = branches.find((branch) => branch.name === selected) ?? branches[0];
+  const branch =
+    branches.find((branch) => branch.name === selected) ??
+    (preferredBranch && selected === preferredBranch ? undefined : branches[0]);
   const clean =
     !status.entries.length && !status.head.detached && !status.head.unborn && !status.truncated;
   const blocked = disabled || sending || !!drafts || !matches || !!unsupported || status.truncated;

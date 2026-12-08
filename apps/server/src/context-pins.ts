@@ -2,8 +2,10 @@ import {
   CONTEXT_PIN_MAX_BYTES,
   type ContextPinRequest,
   type ErrorCode,
+  type GitHubPinDeniedReason,
   TERMINAL_RUN_STATUSES,
   type TextAttachment,
+  type TextAttachmentProvenance,
 } from '@corral/contracts';
 import {
   createTextAttachment,
@@ -12,7 +14,8 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { gitText } from './files/git.ts';
-import { type GhRunner, isGhSignedOut, parseGitHubRemote } from './pull-requests/gh.ts';
+import { denyGitHubPin, readGitHubPin } from './github-pin-read.ts';
+import { type GhRunner, parseGitHubRemote } from './pull-requests/gh.ts';
 
 export const CONTEXT_PIN_LIMITS = {
   turns: 8,
@@ -38,7 +41,7 @@ export interface ContextPinDeps {
 
 export type ContextPinResult =
   | { ok: true; attachment: TextAttachment }
-  | { ok: false; code: ErrorCode; message: string };
+  | { ok: false; code: ErrorCode; message: string; reason?: GitHubPinDeniedReason };
 
 const refuse = (code: ErrorCode, message: string): ContextPinResult => ({
   ok: false,
@@ -62,19 +65,21 @@ function cut(text: string, max: number) {
 
 function fitBytes(text: string, max: number) {
   if (bytesOf(text) <= max) return text;
-  const bytes = Buffer.from(text, 'utf8').subarray(0, Math.max(0, max - 3));
-  return `${new TextDecoder('utf-8').decode(bytes).replace(/�$/u, '')}…`;
+  const bytes = Buffer.from(text);
+  let end = max - Buffer.byteLength('…');
+  while ((bytes.readUInt8(end) & 0xc0) === 0x80) end--;
+  return `${bytes.toString('utf8', 0, end)}…`;
 }
 
 function attachmentName(base: string) {
-  const name = sliceChars(
-    base
-      .replace(/[/\\\p{Cc}]+/gu, ' ')
-      .replace(/\s+/g, ' ')
-      .trim(),
-    100,
-  ).trim();
-  return `${name || 'conversation'}.md`;
+  const name = base
+    .replace(/[/\\\p{Cc}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return {
+    value: `${sliceChars(name, 100).trim() || 'conversation'}.md`,
+    cut: name.length > 100,
+  };
 }
 
 export async function pinContext(
@@ -84,9 +89,14 @@ export async function pinContext(
 ): Promise<ContextPinResult> {
   const requester = await deps.session(sessionId);
   if (!requester) return refuse('TARGET_NOT_FOUND', 'no such session');
-  return request.kind === 'thread'
-    ? pinThread(deps, requester, request.sessionId)
-    : pinPullRequest(deps, requester, request.number);
+  switch (request.kind) {
+    case 'thread':
+      return pinThread(deps, requester, request.sessionId);
+    case 'issue':
+    case 'pull_request':
+    case 'github_number':
+      return pinGitHubNumber(deps, requester, request);
+  }
 }
 
 async function pinThread(
@@ -150,137 +160,133 @@ async function pinThread(
     : null;
   return {
     ok: true,
-    attachment: createTextAttachment(attachmentName(clean(target.title)), 'text/markdown', text, {
-      kind: 'thread',
-      projectId: target.projectId,
-      sessionId: target.sessionId,
-      revision: target.revision,
-      throughEntryId,
-      throughRunId: ended.at(-1)?.runId ?? null,
-      turns: blocks.length,
-      snapshotAt,
-      truncated,
-    }),
+    attachment: createTextAttachment(
+      attachmentName(clean(target.title)).value,
+      'text/markdown',
+      text,
+      {
+        kind: 'thread',
+        projectId: target.projectId,
+        sessionId: target.sessionId,
+        revision: target.revision,
+        throughEntryId,
+        throughRunId: ended.at(-1)?.runId ?? null,
+        turns: blocks.length,
+        snapshotAt,
+        truncated,
+      },
+    ),
   };
 }
 
-interface GhPullRequest {
-  number?: unknown;
-  title?: unknown;
-  state?: unknown;
-  isDraft?: unknown;
-  body?: unknown;
-  url?: unknown;
-  baseRefName?: unknown;
-  headRefName?: unknown;
-  headRefOid?: unknown;
-  files?: unknown;
-}
-
-const PR_FIELDS = 'number,title,state,isDraft,body,url,baseRefName,headRefName,headRefOid,files';
-const text = (value: unknown) => (typeof value === 'string' ? value : '');
-
-async function pinPullRequest(
+async function pinGitHubNumber(
   deps: ContextPinDeps,
   requester: WorkSession,
-  number: number,
+  request: Exclude<ContextPinRequest, { kind: 'thread' }>,
 ): Promise<ContextPinResult> {
   const { repository: folder, roots } = await deps.folders(
     requester.sessionId,
     requester.projectId,
   );
-  const clean = (value: unknown, max: number) =>
-    cut(redactCredentialsAndPaths(text(value), roots), max);
   const origin = folder
     ? parseGitHubRemote(
         await gitText(folder, ['config', '--get', 'remote.origin.url']).catch(() => ''),
       )
     : null;
-  if (!origin) return refuse('CAPABILITY_DENIED', 'the work folder is not a GitHub repository');
+  if (!origin) return denyGitHubPin('not_github');
+  const clean = (value: string) =>
+    redactCredentialsAndPaths(value, roots).replace(/[\p{Cs}\0]/gu, '�');
   const repository = `${origin.owner}/${origin.name}`;
-  const viewed = await deps.gh([
-    'pr',
-    'view',
-    String(number),
-    '--repo',
-    repository,
-    '--json',
-    PR_FIELDS,
-  ]);
-  if (viewed.code === 'missing') return refuse('CAPABILITY_DENIED', 'gh is not installed');
-  if (isGhSignedOut(viewed)) return refuse('CAPABILITY_DENIED', 'gh is not signed in');
-  if (viewed.code !== 0)
-    return /\b(HTTP\s+404|no pull requests found|Could not resolve to a PullRequest)\b/i.test(
-      viewed.stderr ?? '',
-    )
-      ? refuse('TARGET_NOT_FOUND', 'no such pull request')
-      : refuse('CAPABILITY_DENIED', 'GitHub could not be read');
-  let pr: GhPullRequest;
-  try {
-    pr = JSON.parse(viewed.stdout) as GhPullRequest;
-  } catch {
-    return refuse('CAPABILITY_DENIED', 'GitHub could not be read');
-  }
-  const headSha = text(pr.headRefOid);
-  const baseRef = redactCredentialsAndPaths(text(pr.baseRefName), roots);
-  const baseRefName = sliceChars(baseRef, 255);
-  if (pr.number !== number || !/^[a-f0-9]{40}$/.test(headSha) || !baseRefName)
-    return refuse('CAPABILITY_DENIED', 'GitHub could not be read');
+  if (clean(repository) !== repository || origin.owner.length > 100 || origin.name.length > 100)
+    return denyGitHubPin('read_failed');
+  const { number, kind } = request;
+  const read = await readGitHubPin(deps.gh, origin.owner, origin.name, number);
+  if (!read.ok) return read;
+  const { target } = read;
+  if (kind === 'issue' && target.__typename === 'PullRequest')
+    return denyGitHubPin('is_pull_request');
+  if (kind === 'pull_request' && target.__typename === 'Issue') return denyGitHubPin('is_issue');
+
+  const title = cut(clean(target.title), 300);
+  const isPR = target.__typename === 'PullRequest';
+  const name = attachmentName(`${isPR ? 'PR' : 'Issue'}-${number} ${title.text}`);
   const observedAt = deps.now();
-  const listed = Array.isArray(pr.files) ? pr.files : [];
-  const paths = listed.slice(0, CONTEXT_PIN_LIMITS.files).map((file) => {
-    const entry = (file ?? {}) as { path?: unknown; additions?: unknown; deletions?: unknown };
-    const path = clean(entry.path, 300);
-    return {
-      cut: path.cut,
-      line: `- ${path.text} (+${Number(entry.additions) || 0} −${Number(entry.deletions) || 0})`,
-    };
-  });
-  const files = paths.map((path) => path.line);
-  const title = clean(pr.title, 300);
-  const headRef = clean(pr.headRefName, 255);
-  const body = clean(pr.body, CONTEXT_PIN_LIMITS.body);
+  const labels = (target.labels?.nodes ?? [])
+    .filter((node) => node !== null)
+    .slice(0, 100)
+    .map((label) => clean(label.name));
+  const comments = (target.comments.nodes ?? [])
+    .filter((node) => node !== null)
+    .slice(-10)
+    .map((comment) => clean(comment.body));
   let truncated =
-    baseRefName !== baseRef ||
-    body.cut ||
+    name.cut ||
     title.cut ||
-    headRef.cut ||
-    paths.some((path) => path.cut) ||
-    listed.length > files.length;
-  const render = (description: string) =>
-    [
-      `# Pull request #${number}: ${title.text}`,
-      `Repository: ${repository}`,
-      `State: ${text(pr.state)}${pr.isDraft === true ? ' (draft)' : ''}`,
-      `Base: ${baseRefName}; head: ${headRef.text} at ${headSha}`,
-      `Observed: ${observedAt}`,
-      ...(typeof pr.url === 'string' ? [`URL: ${pr.url}`] : []),
+    !target.labels?.nodes ||
+    !target.comments.nodes ||
+    target.labels.totalCount > labels.length ||
+    target.comments.totalCount > comments.length;
+  const state = isPR ? target.prState : target.state;
+  const lines = [
+    `# ${isPR ? 'Pull request' : 'Issue'} #${number}: ${title.text}`,
+    `Repository: ${repository}`,
+    `State: ${state}${isPR && target.isDraft ? ' (draft)' : ''}`,
+    `Observed: ${observedAt}`,
+    `URL: https://github.com/${repository}/${isPR ? 'pull' : 'issues'}/${number}`,
+  ];
+  if (labels.length) lines.push(`Labels: ${labels.join(', ')}`);
+  const source = { repository, number, observedAt };
+  let provenance: Extract<TextAttachmentProvenance, { kind: 'issue' | 'pull_request' }>;
+  let body = clean(target.body);
+  if (target.__typename === 'Issue') {
+    lines.push(`Updated: ${target.updatedAt}`);
+    provenance = {
+      ...source,
+      kind: 'issue',
+      truncated,
+      state: target.state,
+      updatedAt: target.updatedAt,
+    };
+  } else {
+    const base = clean(target.baseRefName);
+    const baseRefName = sliceChars(base, 255);
+    const head = cut(clean(target.headRefName), 255);
+    const description = cut(body, CONTEXT_PIN_LIMITS.body);
+    body = description.text;
+    const files = (target.files?.nodes ?? [])
+      .filter((node) => node !== null)
+      .slice(0, CONTEXT_PIN_LIMITS.files);
+    truncated ||=
+      baseRefName !== base ||
+      head.cut ||
+      description.cut ||
+      !target.files?.nodes ||
+      files.length < target.files.totalCount;
+    lines.push(
+      `Base: ${baseRefName}; head: ${head.text} at ${target.headRefOid}`,
       '',
-      '## Description',
-      description || '(empty)',
-      '',
-      `## Changed files (${files.length} of ${listed.length})`,
-      ...files,
-    ].join('\n');
-  let rendered = render(body.text);
-  if (bytesOf(rendered) > CONTEXT_PIN_LIMITS.bytes) {
-    truncated = true;
-    const room = CONTEXT_PIN_LIMITS.bytes - bytesOf(render(''));
-    rendered = fitBytes(
-      render(fitBytes(body.text, Math.max(0, room - 16))),
-      CONTEXT_PIN_LIMITS.bytes,
+      `## Changed files (${files.length} of ${target.files?.totalCount ?? 'unknown'})`,
     );
+    for (const file of files) {
+      const path = cut(clean(file.path), 300);
+      truncated ||= path.cut;
+      lines.push(`- ${path.text} (+${file.additions} −${file.deletions})`);
+    }
+    provenance = {
+      ...source,
+      kind: 'pull_request',
+      truncated,
+      headSha: target.headRefOid,
+      baseRefName,
+    };
   }
+  lines.push('', '## Description', body || '(empty)');
+  if (comments.length) lines.push('', '## Comments', comments.join('\n\n'));
+  const rendered = lines.join('\n');
+  const snapshot = fitBytes(rendered, CONTEXT_PIN_LIMITS.bytes);
+  provenance.truncated ||= snapshot !== rendered;
   return {
     ok: true,
-    attachment: createTextAttachment(`PR-${number}.md`, 'text/markdown', rendered, {
-      kind: 'pull_request',
-      repository,
-      number,
-      headSha,
-      baseRefName,
-      observedAt,
-      truncated,
-    }),
+    attachment: createTextAttachment(name.value, 'text/markdown', snapshot, provenance),
   };
 }

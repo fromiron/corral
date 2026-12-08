@@ -450,7 +450,14 @@ describe('create proposals and human decisions', () => {
     await f.send('Review the pull request.');
     const preview = f.state().proposal!;
     expect(preview).toMatchObject({ origin: 'model', plan: crew, canApply: true });
-    expect(compileDefinition(preview.result.definition).diagnostics).toEqual([]);
+    expect(
+      compileDefinition(preview.result.definition).diagnostics.map(
+        ({ code, severity, nodeId }) => ({ code, severity, nodeId }),
+      ),
+    ).toEqual([
+      { code: 'PARALLEL_WRITERS', severity: 'warning', nodeId: 'seat_2' },
+      { code: 'PARALLEL_WRITERS', severity: 'warning', nodeId: 'seat_3' },
+    ]);
     expect(f.actions.apply()).toBe(preview.focus);
     expect(f.editor.getState().draft.definition.roles.map((r) => r.name)).toEqual(
       crew.seats.map((seat) => seat.name),

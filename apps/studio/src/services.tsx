@@ -47,6 +47,7 @@ import { createDemoRuntime } from './runtime.ts';
 import { sessionFetch } from './sessionConnection.ts';
 import type { ProjectAutomationClient } from './workbench/automation.ts';
 import { showDefaultTitles } from './workbench/defaultTitle.ts';
+import { createBrowserPromptStash, type PromptStash } from './workbench/promptStash.ts';
 
 // App-wide services. Studio served by the local server talks to it (saved Corrals, persistent
 // runs); opened any other way it runs the in-browser runtime with simulated agents.
@@ -67,6 +68,7 @@ export interface StudioServices {
   pathEngine?: () => Promise<PathEngineStatus>;
   workspaceId?: string;
   repository: CorralRepository;
+  promptStash: PromptStash;
   cliImports?: Pick<
     RestCorralRepository,
     'scanCliSessions' | 'importCliSession' | 'importedHistory'
@@ -201,6 +203,7 @@ export async function createStudioServices(): Promise<StudioServices> {
       },
       workspaceId,
       repository,
+      promptStash: createBrowserPromptStash(`server:${workspaceId ?? window.location.origin}`),
       cliImports: repository,
       providerHandoff: (runId) => transport.providerHandoff(runId),
       newCorralId,
@@ -279,6 +282,7 @@ export async function createStudioServices(): Promise<StudioServices> {
     harnesses: null,
     live: false,
     repository,
+    promptStash: createBrowserPromptStash(persistent ? 'browser' : 'demo'),
     newCorralId,
     agents: createKeyValueAgentLibrary(store, {
       projects: repository,

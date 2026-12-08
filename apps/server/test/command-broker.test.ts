@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { canonicalJson } from '@corral/contracts';
+import { ToolRefusal } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -72,7 +73,10 @@ describe('primary working copy command broker', () => {
       ...s.input,
       request: {
         mode: 'service' as const,
-        command: process.platform === 'win32' ? 'Start-Sleep -Seconds 60' : 'sleep 60',
+        command:
+          process.platform === 'win32'
+            ? "Write-Output 'http://localhost:5173/'; Start-Sleep -Seconds 60"
+            : 'echo http://localhost:5173/; sleep 60',
         timeoutMs: 20000,
       },
     };
@@ -100,7 +104,13 @@ describe('primary working copy command broker', () => {
       live(),
     );
     expect(s.service.commandReport('session_1', plan.operationId).state).toBe('running');
+    await expect
+      .poll(() => s.service.previewCandidates.list('session_1'))
+      .toMatchObject([
+        { ownerKind: 'command', ownerId: plan.operationId, port: 5173, ownerLabel: 'Run #1' },
+      ]);
     await s.service.stopRunServices('run_1');
+    expect(s.service.previewCandidates.list('session_1')).toEqual([]);
     expect(s.service.commandReport('session_1', plan.operationId)).toMatchObject({
       state: 'cancelled',
       cleanupConfirmed: true,
@@ -292,3 +302,129 @@ it('only a host-resolved preview registration can start a service under accept_c
   ).resolves.toMatchObject({ state: 'running' });
   await service.stopRunServices(input.runId);
 });
+
+it('drops secret-only stdout before capture and requires fresh one-use values at spawn', async () => {
+  const { service, input, db } = await setup();
+  const value = 'synthetic-private-fixture';
+  const command = {
+    ...input,
+    request: {
+      command:
+        process.platform === 'win32'
+          ? 'if (!$env:SECRET_VAR) { exit 5 }; echo $env:SECRET_VAR'
+          : 'test -n "$SECRET_VAR" || exit 5; echo "$SECRET_VAR"',
+      requiredSecretEnvVars: ['SECRET_VAR'],
+    },
+  };
+  const plan = await service.planCommand(command, live());
+  expect(plan.requiredSecretEnvVars).toEqual(['SECRET_VAR']);
+  await expect(service.runCommand(command, plan, plan.fingerprint, live())).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+  });
+  let takes = 0;
+  let injections = 0;
+  const secret = {
+    take: () => {
+      takes++;
+      return { SECRET_VAR: value };
+    },
+    injected: () => {
+      injections++;
+    },
+  };
+  for (const [owner, target] of [
+    [{ ...command, attemptNo: command.attemptNo + 1 }, plan],
+    [command, { ...plan, copyGeneration: (plan.copyGeneration ?? 0) + 1 }],
+    [command, { ...plan, workspaceRef: { kind: 'session_paddock', sessionId: 'another_session' } }],
+  ] as const) {
+    await expect(
+      service.runCommand(owner, target, plan.fingerprint, live(), secret),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  }
+  expect(takes).toBe(0);
+  const report = await service.runCommand(command, plan, plan.fingerprint, live(), secret);
+  expect(report).toMatchObject({ exitCode: 0, cleanupConfirmed: true });
+  expect(report).not.toHaveProperty('output');
+  expect(service.commandReport('session_1', plan.operationId)).toEqual(report);
+  expect(service.readCommandOutput('session_1', plan.operationId)).toEqual({
+    text: '',
+    nextOffset: 0,
+    truncated: false,
+  });
+  expect(await service.runCommand(command, plan, plan.fingerprint, live(), secret)).toEqual(report);
+  expect([takes, injections]).toEqual([1, 1]);
+  const retained = service['commandRuntime']['operations'].get(plan.operationId);
+  expect(retained).toBeDefined();
+  expect(JSON.stringify(retained?.input)).not.toContain(value);
+  expect(retained?.key).not.toContain(value);
+  expect(retained?.output).toBeNull();
+  const saved = JSON.stringify(db.prepare('SELECT * FROM command_operations').all());
+  expect(saved).not.toContain(value);
+  expect(saved).not.toContain(
+    createHash('sha256')
+      .update(value + '\n')
+      .digest('hex'),
+  );
+});
+
+it('checks the project slot allowlist when planning and again before launch', async () => {
+  const { service, input } = await setup();
+  const config = { checks: [], lspServers: [], allowedSecretEnvVars: ['API_TOKEN'] };
+  const revision = service.configureProjectTools(
+    'default',
+    service.projectTools.latest('default')?.revision ?? 0,
+    config,
+  );
+  const command = { ...input, request: { ...input.request, requiredSecretEnvVars: ['OTHER'] } };
+  await expect(service.planCommand(command, live())).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+  });
+  command.request.requiredSecretEnvVars = ['API_TOKEN'];
+  const plan = await service.planCommand(command, live());
+  service.configureProjectTools('default', revision.revision, {
+    ...config,
+    allowedSecretEnvVars: [],
+  });
+  await expect(
+    service.runCommand(command, plan, plan.fingerprint, live(), {
+      take: () => {
+        throw new Error('unexpected injection');
+      },
+      injected: () => {},
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+});
+
+it.each(['foreground', 'service'] as const)(
+  'releases the writer when a %s command loses its secret immediately before spawn',
+  async (mode) => {
+    const { service, input } = await setup();
+    const command = {
+      ...input,
+      request: { command: 'echo unexpected', mode, requiredSecretEnvVars: ['TOKEN'] },
+    };
+    const plan = await service.planCommand(command, live());
+    await expect(
+      service.runCommand(command, plan, plan.fingerprint, live(), {
+        take: () => {
+          throw new ToolRefusal('REVISION_CONFLICT', 'Expired request');
+        },
+        injected: () => {
+          throw new Error('Unexpected spawn');
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(service.commandReport('session_1', plan.operationId)).toEqual({
+      operationId: plan.operationId,
+      state: 'failed',
+      exitCode: null,
+      cleanupConfirmed: true,
+    });
+    const next = { ...input, effectId: 'next_command' };
+    const fresh = await service.planCommand(next, live());
+    expect(await service.runCommand(next, fresh, fresh.fingerprint, live())).toMatchObject({
+      exitCode: 0,
+      cleanupConfirmed: true,
+    });
+  },
+);

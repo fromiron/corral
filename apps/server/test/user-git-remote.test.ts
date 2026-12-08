@@ -1,13 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GitWriteCommand, WorkspaceTarget } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
+import { FakeClock, Gate } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
+import * as gitWrite from '../src/files/user-git-write.ts';
 import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
+import * as pty from '../src/processes/pty-session.ts';
 
 // Real Git subprocesses share CI workers; this is a runaway limit, not a latency assertion.
 vi.setConfig({ testTimeout: 30_000 });
@@ -108,10 +110,12 @@ async function setup() {
     get service() {
       return service;
     },
+    openService: make,
     restart: async () => {
       await service.dispose();
       service = make();
     },
+    db,
     root,
     remote,
     original,
@@ -263,4 +267,421 @@ it('an active terminal writer blocks a switch', async () => {
     code: 'RUN_ALREADY_ACTIVE',
   });
   expect((await s.status()).head.branch).toBe('busy');
+});
+
+async function rebaseFixture(
+  options: { terminal?: boolean; conflict?: boolean; unpublishedCommit?: boolean } = {},
+) {
+  const s = await setup();
+  const branch = 'topic';
+  s.git(s.copy, 'switch', '-qc', branch);
+  const file = options.conflict ? 'a.txt' : 'topic.txt';
+  writeFileSync(join(s.copy, file), 'topic\n');
+  s.git(s.copy, 'add', file);
+  s.git(s.copy, 'commit', '-qm', 'topic');
+  s.git(s.copy, 'push', '-q', 'origin', branch);
+  const before = s.git(s.copy, 'rev-parse', 'HEAD');
+  if (options.unpublishedCommit) {
+    writeFileSync(join(s.copy, 'local.txt'), 'local\n');
+    s.git(s.copy, 'add', 'local.txt');
+    s.git(s.copy, 'commit', '-qm', 'local before rebase');
+  }
+  const beforeHead = s.git(s.copy, 'rev-parse', 'HEAD');
+  writeFileSync(join(s.original, 'a.txt'), 'new base\n');
+  s.git(s.original, 'commit', '-qam', 'new base');
+  const basis = async (operationId: string) => {
+    const state = await s.service.gitSequence('s1');
+    return {
+      operationId,
+      target: s.target,
+      expect: { head: state.head, indexHash: state.indexHash },
+      workingTreeHash: state.workingTreeHash,
+      sequenceIdentity: state.sequence?.identity ?? null,
+    };
+  };
+  if (options.terminal) s.git(s.copy, 'rebase', 'main');
+  else {
+    const result = await s.service.changeGitSequence('s1', {
+      kind: 'rebase',
+      ...(await basis('rebase_topic')),
+      branch: 'main',
+      branchCommit: s.git(s.original, 'rev-parse', 'HEAD'),
+      runHooks: false,
+    });
+    expect(result).toMatchObject({
+      state: 'succeeded',
+      result: { kind: options.conflict ? 'conflicted' : 'applied' },
+    });
+    if (options.conflict) {
+      writeFileSync(join(s.copy, file), 'resolved\n');
+      s.git(s.copy, 'add', file);
+      expect(
+        await s.service.changeGitSequence('s1', {
+          kind: 'continue',
+          ...(await basis('continue_topic')),
+          runHooks: false,
+        }),
+      ).toMatchObject({ state: 'succeeded', result: { kind: 'applied' } });
+    }
+  }
+  const head = () => s.git(s.copy, 'rev-parse', 'HEAD');
+  const remoteHead = () => s.git(s.remote, 'rev-parse', 'refs/heads/topic');
+  const push = (expectedRemoteOid = before, submittedHead = head()) =>
+    s.run({
+      kind: 'push',
+      remote: 'origin',
+      branch,
+      runHooks: false,
+      lease: { expectedRemoteOid, submittedHead },
+    });
+  const teammatePush = () => {
+    const other = join(s.root, 'teammate');
+    s.git(s.root, 'clone', '-qb', branch, s.remote, other);
+    s.git(other, 'commit', '-q', '--allow-empty', '-m', 'teammate');
+    s.git(other, 'push', '-q', 'origin', branch);
+    return remoteHead();
+  };
+  return {
+    ...s,
+    get service() {
+      return s.service;
+    },
+    before,
+    beforeHead,
+    head,
+    push,
+    remoteHead,
+    teammatePush,
+  };
+}
+
+it('lease push is ineligible when the branch tracks a non-origin remote', async () => {
+  const s = await rebaseFixture();
+  expect((await s.status()).rewrittenPush?.eligible).toBe(true);
+  s.git(s.copy, 'remote', 'add', 'fork', s.remote);
+  s.git(s.copy, 'fetch', '-q', 'fork');
+  s.git(s.copy, 'branch', '--set-upstream-to', 'fork/topic', 'topic');
+  const status = await s.status();
+  expect(status.head.upstream?.name).toBe('fork/topic');
+  expect(status.rewrittenPush).toBeNull();
+  expect(
+    await s.run({
+      kind: 'push',
+      remote: 'fork',
+      branch: 'topic',
+      runHooks: false,
+      lease: { expectedRemoteOid: s.before, submittedHead: s.head() },
+    }),
+  ).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  expect(await s.push()).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  expect(s.remoteHead()).toBe(s.before);
+});
+
+it('lease push offers a newly fetched incorporated OID and requires confirming it', async () => {
+  const s = await rebaseFixture({ unpublishedCommit: true });
+  s.git(s.copy, 'branch', '--set-upstream-to', 'origin/topic', 'topic');
+  const confirmed = (await s.status()).rewrittenPush;
+  expect(confirmed).toMatchObject({ eligible: true, expectedRemoteOid: s.before });
+
+  s.git(s.copy, 'push', '-q', 'origin', `${s.beforeHead}:refs/heads/topic`);
+  s.git(s.copy, 'fetch', '-q', 'origin');
+  const current = (await s.status()).rewrittenPush;
+  expect(current).toMatchObject({ eligible: true, expectedRemoteOid: s.beforeHead });
+  expect(await s.push(confirmed?.expectedRemoteOid, confirmed?.submittedHead)).toMatchObject({
+    state: 'failed',
+    result: { code: 'REVISION_CONFLICT' },
+  });
+  expect(s.remoteHead()).toBe(s.beforeHead);
+  expect(await s.push(current?.expectedRemoteOid, current?.submittedHead)).toMatchObject({
+    state: 'succeeded',
+  });
+  expect(s.remoteHead()).toBe(s.head());
+});
+
+it('lease push refuses a fetched teammate commit and preserves the remote branch', async () => {
+  const s = await rebaseFixture();
+  const teammate = s.teammatePush();
+  s.git(s.copy, 'fetch', '-q', 'origin');
+  expect(await s.push(teammate)).toMatchObject({
+    state: 'failed',
+    result: {
+      code: 'CAPABILITY_DENIED',
+      reason: 'remote_ahead_unincorporated',
+      message: '원격에 이 워크트리에 없는 커밋이 있습니다. 먼저 가져오세요.',
+    },
+  });
+  expect(s.remoteHead()).toBe(teammate);
+  expect((await s.status()).rewrittenPush).toMatchObject({
+    eligible: false,
+    reason: 'remote_ahead_unincorporated',
+  });
+});
+
+it('lease push refuses a raced remote update even without a fetch', async () => {
+  const s = await rebaseFixture();
+  const confirmed = (await s.status()).rewrittenPush;
+  expect(confirmed?.eligible).toBe(true);
+  const teammate = s.teammatePush();
+  expect(await s.push(confirmed?.expectedRemoteOid, confirmed?.submittedHead)).toMatchObject({
+    state: 'failed',
+    result: { code: 'REVISION_CONFLICT' },
+  });
+  expect(s.remoteHead()).toBe(teammate);
+});
+
+it.each([false, true])(
+  'lease push accepts additional commits after a Corral rebase (conflict %s)',
+  async (conflict) => {
+    const s = await rebaseFixture({ conflict });
+    s.git(s.copy, 'commit', '-q', '--allow-empty', '-m', 'after rebase');
+    await s.restart();
+    expect((await s.status()).rewrittenPush).toMatchObject({
+      eligible: true,
+      expectedRemoteOid: s.before,
+      submittedHead: s.head(),
+      remoteCommitCount: 1,
+    });
+    expect(await s.push()).toMatchObject({ state: 'succeeded' });
+    expect(s.remoteHead()).toBe(s.head());
+  },
+);
+
+it('lease push refuses a terminal rebase and a terminal reset away from a recorded rebase', async () => {
+  const external = await rebaseFixture({ terminal: true });
+  expect(await external.push()).toMatchObject({
+    state: 'failed',
+    result: { code: 'CAPABILITY_DENIED' },
+  });
+  const s = await rebaseFixture();
+  s.git(s.copy, 'reset', '-q', '--hard', 'main');
+  s.git(s.copy, 'commit', '-q', '--allow-empty', '-m', 'different history');
+  expect(await s.push()).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  expect(s.remoteHead()).toBe(s.before);
+});
+
+it('lease push refuses the actual remote default branch and a PR review session', async () => {
+  const s = await rebaseFixture();
+  s.git(s.remote, 'symbolic-ref', 'HEAD', 'refs/heads/topic');
+  expect(await s.push()).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  s.git(s.remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  s.db.prepare("UPDATE work_sessions SET review_pr_origin_json='{}' WHERE id='s1'").run();
+  expect((await s.status()).rewrittenPush).toBeNull();
+  await expect(s.push()).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
+  expect(s.remoteHead()).toBe(s.before);
+});
+
+it('lease push refuses tags, mirror, multiple or changed push destinations, and an active sequencer', async () => {
+  const s = await rebaseFixture();
+  for (const [key, value] of [
+    ['push.followTags', 'true'],
+    ['remote.origin.mirror', 'true'],
+    ['remote.origin.push', 'refs/tags/*:refs/tags/*'],
+    ['remote.origin.pushurl', s.original],
+  ] as const) {
+    s.git(s.copy, 'config', key, value);
+    expect(await s.push()).toMatchObject({
+      state: 'failed',
+      result: { code: 'CAPABILITY_DENIED' },
+    });
+    s.git(s.copy, 'config', '--unset-all', key);
+  }
+  s.git(s.copy, 'config', '--add', 'remote.origin.pushurl', s.remote);
+  s.git(s.copy, 'config', '--add', 'remote.origin.pushurl', s.original);
+  expect(await s.push()).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  s.git(s.copy, 'config', '--unset-all', 'remote.origin.pushurl');
+  s.git(s.copy, 'update-ref', 'CHERRY_PICK_HEAD', s.before);
+  expect(await s.push()).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  expect(s.remoteHead()).toBe(s.before);
+});
+
+it('lease push refuses an uncertain writer', async () => {
+  const s = await rebaseFixture();
+  const ops = new WorkbenchOperations(s.db, new FakeClock());
+  ops.admit(
+    { operationId: 'writer', target: s.target, kind: 'terminal', requestHash: 'h' },
+    s.copy,
+  );
+  ops.finish('writer', 'uncertain', {});
+  expect((await s.status()).rewrittenPush).toBeNull();
+  await expect(s.push()).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
+  expect(s.remoteHead()).toBe(s.before);
+});
+
+it.each(['submitted', 'expected', 'unrelated'] as const)(
+  'lease push reconciles a lost receipt with %s remote OID after HEAD moves',
+  async (observed) => {
+    const s = await rebaseFixture();
+    const submittedHead = s.head();
+    const command = {
+      kind: 'push' as const,
+      operationId: 'lost_lease',
+      target: s.target,
+      expect: await s.expectOf(),
+      remote: 'origin',
+      branch: 'topic',
+      runHooks: false,
+      lease: { expectedRemoteOid: s.before, submittedHead },
+    };
+    vi.spyOn(WorkbenchOperations.prototype, 'finish').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    await expect(s.service.changeGit('s1', command)).rejects.toMatchObject({
+      code: 'STORAGE_UNAVAILABLE',
+    });
+    vi.restoreAllMocks();
+    s.git(s.copy, 'commit', '-q', '--allow-empty', '-m', 'later');
+    if (observed === 'expected') s.git(s.remote, 'update-ref', 'refs/heads/topic', s.before);
+    if (observed === 'unrelated') s.teammatePush();
+    writeFileSync(join(s.git(s.copy, 'rev-parse', '--absolute-git-dir'), 'index.lock'), '');
+    s.git(s.remote, 'update-ref', 'refs/heads/archive/refs/heads/topic', s.before);
+    const beforeRead = s.remoteHead();
+    await s.restart();
+    const receipt = await s.service.changeGit('s1', command);
+    if (observed === 'submitted')
+      expect(receipt).toMatchObject({ state: 'succeeded', result: { head: submittedHead } });
+    else expect(receipt.state).toBe(observed === 'expected' ? 'failed' : 'uncertain');
+    expect(s.remoteHead()).toBe(beforeRead);
+  },
+);
+
+it.each([true, false])(
+  'keeps the validated lease destination through launch and restart (repoint origin and rewrite URLs: %s)',
+  async (repoint) => {
+    const s = await rebaseFixture();
+    const tracking = () => s.git(s.copy, 'rev-parse', 'refs/remotes/origin/topic');
+    expect(tracking()).toBe(s.before);
+    const replacement = join(s.root, 'replacement.git');
+    s.git(s.root, 'clone', '-q', '--bare', s.remote, replacement);
+    const hook = s.git(
+      s.copy,
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'hooks/pre-push',
+    );
+    writeFileSync(hook, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\n');
+    chmodSync(hook, 0o755);
+    const command: GitWriteCommand = {
+      kind: 'push',
+      operationId: 'pinned',
+      target: s.target,
+      expect: await s.expectOf(),
+      remote: 'origin',
+      branch: 'topic',
+      runHooks: true,
+      lease: { expectedRemoteOid: s.before, submittedHead: s.head() },
+    };
+    if (repoint) {
+      const update = WorkbenchOperations.prototype.updateRunning;
+      vi.spyOn(WorkbenchOperations.prototype, 'updateRunning').mockImplementationOnce(function (
+        this: WorkbenchOperations,
+        id,
+        result,
+      ) {
+        s.git(s.copy, 'remote', 'set-url', 'origin', replacement);
+        s.git(s.copy, 'config', '--add', 'remote.origin.pushurl', replacement);
+        s.git(s.copy, 'config', `url.${replacement}.insteadOf`, s.remote);
+        s.git(s.copy, 'config', `url.${replacement}.pushInsteadOf`, s.remote);
+        return update.call(this, id, result);
+      });
+    }
+    vi.spyOn(WorkbenchOperations.prototype, 'finish').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    await expect(s.service.changeGit('s1', command)).rejects.toMatchObject({
+      code: 'STORAGE_UNAVAILABLE',
+    });
+    vi.restoreAllMocks();
+    expect(s.git(replacement, 'rev-parse', 'refs/heads/topic')).toBe(s.before);
+    expect(s.remoteHead()).toBe(s.head());
+    expect(tracking()).toBe(repoint ? s.before : s.head());
+    expect(readFileSync(`${hook}.args`, 'utf8').trimEnd().split('\n')).toEqual([
+      'origin',
+      s.remote,
+    ]);
+    await s.restart();
+    expect(await s.service.resolveGitOperation('s1', 'pinned')).toMatchObject({
+      state: 'succeeded',
+    });
+  },
+);
+
+it.runIf(process.platform === 'linux')(
+  'retains the restarted push writer at the expected OID until process cleanup is confirmed',
+  async () => {
+    const s = await rebaseFixture();
+    const hook = s.git(
+      s.copy,
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'hooks/pre-push',
+    );
+    writeFileSync(
+      hook,
+      '#!/bin/sh\ntouch "$0.ready"\nwhile [ ! -e "$0.release" ]; do sleep 0.05; done\n',
+    );
+    chmodSync(hook, 0o755);
+    const operationId = 'slow_push';
+    const pushing = s.service.changeGit('s1', {
+      kind: 'push',
+      operationId,
+      target: s.target,
+      expect: await s.expectOf(),
+      remote: 'origin',
+      branch: 'topic',
+      runHooks: true,
+      lease: { expectedRemoteOid: s.before, submittedHead: s.head() },
+    });
+    let recovered: WorkspaceService | undefined;
+    const ownerState = () =>
+      s.db.prepare('SELECT state FROM workspace_access WHERE owner_id=?').pluck().get(operationId);
+    try {
+      await vi.waitFor(() => expect(existsSync(hook + '.ready')).toBe(true), { timeout: 10000 });
+      recovered = s.openService();
+      expect(s.remoteHead()).toBe(s.before);
+      const cleanup = vi.spyOn(pty, 'cleanupPtySession').mockResolvedValue(false);
+      const receipt = await recovered.resolveGitOperation('s1', operationId);
+      expect(receipt.state).toBe('uncertain');
+      expect(receipt.result).not.toHaveProperty('destinationUrl');
+      expect(ownerState()).toBe('uncertain');
+      expect(cleanup).toHaveBeenCalledWith(
+        expect.objectContaining({ owner: operationId }),
+        expect.anything(),
+      );
+      cleanup.mockRestore();
+      writeFileSync(hook + '.release', '');
+      await pushing;
+      expect((await recovered.resolveGitOperation('s1', operationId)).state).toBe('succeeded');
+      expect(s.remoteHead()).toBe(s.head());
+      expect(ownerState()).toBe('released');
+    } finally {
+      writeFileSync(hook + '.release', '');
+      await pushing;
+      await recovered?.dispose();
+    }
+  },
+);
+
+it('allows another worktree read while status awaits the remote default branch', async () => {
+  const s = await rebaseFixture();
+  const entered = new Gate(),
+    release = new Gate();
+  const read = gitWrite.readPinnedRemote;
+  vi.spyOn(gitWrite, 'readPinnedRemote').mockImplementationOnce(async (...args) => {
+    entered.open();
+    await release.wait();
+    return read(...args);
+  });
+  const status = s.status();
+  await entered.wait();
+  const completed = Promise.all([s.service.gitSequence('s1'), s.status()]);
+  try {
+    const [sequence, secondStatus] = await completed;
+    expect(sequence.head).toBe(s.head());
+    expect(secondStatus.rewrittenPush?.eligible).toBe(true);
+  } finally {
+    release.open();
+    await status;
+  }
 });

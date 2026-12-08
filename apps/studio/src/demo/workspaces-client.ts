@@ -39,6 +39,8 @@ export function createDemoWorkspaces(
     settleSession: noGit,
     sessionTriage: async () => [],
     exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
+    joinBranches: async () => ({ branches: [] }),
+    materializeJoinBranches: noGit,
     registerInteractiveCanvas: noTasks,
     releaseInteractiveCanvas: async () => undefined,
     proofBrief: noGit,
@@ -76,6 +78,7 @@ export function createDemoWorkspaces(
     commandOutput: noCheckpoints,
     stopCommand: noCheckpoints,
     previews: async () => [],
+    previewCandidates: async () => [],
     watchPreviews: (_sessionId, { changed }) => {
       let active = true;
       queueMicrotask(() => {
@@ -90,6 +93,9 @@ export function createDemoWorkspaces(
     },
     stopPreview: async () => {},
     uploadImage: async () => {
+      throw new Error('Image attachments require the local server.');
+    },
+    imageBlob: async () => {
       throw new Error('Image attachments require the local server.');
     },
     imageUrl: () => '',

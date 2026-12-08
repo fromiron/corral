@@ -84,6 +84,38 @@ describe('HTTP boundaries and replay', () => {
     expect(requests[2]?.headers.get('x-corral-csrf')).toBe('csrf-test');
   });
 
+  it('posts a secret response to its own path and never keeps it for command recovery', async () => {
+    const requests: { path: string; method?: string; body?: string }[] = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      const path = String(input);
+      requests.push({
+        path,
+        ...(init?.method ? { method: init.method } : {}),
+        ...(typeof init?.body === 'string' ? { body: init.body } : {}),
+      });
+      if (path.endsWith('/session')) return Response.json({ ok: true, csrfToken: 'csrf-test' });
+      return Response.json({ status: 'applied' });
+    };
+    const pending = vi.fn();
+    const transport = new HttpSseTransport(
+      { baseUrl: 'http://localhost', fetch: fetcher },
+      { commands: { pending, confirmed: vi.fn(), commands: () => [] } as never },
+    );
+    const submission = {
+      commandId: 'cmd_secret',
+      requestId: 'approval_secret',
+      expectedRevision: 3,
+      decision: 'provide' as const,
+      values: { NPM_TOKEN: 'npm_s3cret' },
+    };
+    await transport.sendSecretResponse('run_test', submission);
+    const sent = requests.at(-1);
+    expect(sent?.path).toBe('http://localhost/api/v1/runs/run_test/secret-responses');
+    expect(sent?.method).toBe('POST');
+    expect(JSON.parse(sent?.body ?? '')).toEqual(submission);
+    expect(pending).not.toHaveBeenCalled();
+  });
+
   it('sends the stable createId only when requested on a first save', async () => {
     const definition: CorralDefinition = {
       schemaVersion: '0.1',

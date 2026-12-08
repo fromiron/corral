@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+
+import { ApiError } from '@corral/client';
 import type { ProjectSummary, WorkSession } from '@corral/core';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -31,6 +33,16 @@ const services = vi.hoisted(() => {
       save: vi.fn(async () => ({ ok: false, message: 'Must not save on entry' })),
     },
     transport: { listRuns: async () => [], getRunDefinition: async () => null },
+    automation: {
+      prImages: vi.fn(async (_projectId: string) => ({
+        config: { mode: 'off' },
+        originRepository: null as string | null,
+      })),
+      createPrReviewSession: vi.fn(
+        async (_projectId: string, _input: { commandId: string; number: number }) =>
+          ({ session: { sessionId: 'review' }, created: false }) as unknown,
+      ),
+    },
   });
   return { server: make('server'), browser: make('browser') };
 });
@@ -73,6 +85,16 @@ beforeEach(() => {
   fixture.navigate.mockClear();
   fixture.mode = 'server';
   services.server.repository.save.mockClear();
+  services.server.automation.prImages.mockClear();
+  services.server.automation.prImages.mockImplementation(async () => ({
+    config: { mode: 'off' },
+    originRepository: null,
+  }));
+  services.server.automation.createPrReviewSession.mockReset();
+  services.server.automation.createPrReviewSession.mockImplementation(async () => ({
+    session: { sessionId: 'review' },
+    created: false,
+  }));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   Element.prototype.getAnimations ??= () => [];
   vi.stubGlobal('matchMedia', () => ({
@@ -453,4 +475,127 @@ it('lists shortcuts with a keycap per key, and names a key button by the keys it
   expect(buttons.length).toBeGreaterThan(5);
   for (const button of buttons)
     expect(button.getAttribute('aria-label')?.startsWith(`${button.textContent}, `)).toBe(true);
+  const stash = [...container.querySelectorAll('dt')].find(
+    (term) => term.textContent === 'Stash or restore the draft',
+  );
+  expect(stash?.closest('section')?.querySelector('h3')?.textContent).toBe('Request input');
+  expect(stash?.nextElementSibling?.textContent).toBe('Ctrl+S');
+  expect(stash?.nextElementSibling?.querySelector('button')).toBeNull();
+});
+
+const optionNamed = (container: HTMLElement, name: string) =>
+  [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (option) => option.textContent?.trim() === name,
+  );
+const press = async (option: HTMLElement | undefined) => {
+  if (!option) throw new Error('Missing the option');
+  await act(async () => {
+    option.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+};
+
+it('offers one PR review row for #N in a project, reading nothing until it runs, then opens its Brief', async () => {
+  const onClose = vi.fn();
+  const container = await mount({ initialQuery: '#128', onClose });
+  const create = services.server.automation.createPrReviewSession;
+  expect(options(container).filter((text) => text?.startsWith('Open PR'))).toEqual([
+    'Open PR #128 for review',
+  ]);
+  expect(create).not.toHaveBeenCalled();
+  await press(optionNamed(container, 'Open PR #128 for review'));
+  await act(async () => {});
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(create.mock.calls[0]?.[0]).toBe('alpha');
+  expect(create.mock.calls[0]?.[1]).toEqual({ commandId: expect.any(String), number: 128 });
+  expect(fixture.navigate).toHaveBeenCalledWith({
+    to: '/sessions/$sessionId',
+    params: { sessionId: 'review' },
+    search: { panel: 'changes', brief: true },
+  });
+  expect(onClose).toHaveBeenCalled();
+});
+
+it.each([
+  ['#0', 'alpha'],
+  ['#0128', 'alpha'],
+  ['#12a', 'alpha'],
+  ['#1234567890', 'alpha'],
+  ['#128', undefined],
+])('offers no PR review row for %s in project %s', async (query, projectId) => {
+  const container = await mount({ initialQuery: query, projectId });
+  expect(options(container).some((text) => text?.startsWith('Open PR #'))).toBe(false);
+});
+
+it('keeps the palette open and says why a fork PR cannot be reviewed, without a second call while pending', async () => {
+  let refuse: (failure: unknown) => void = () => {};
+  services.server.automation.createPrReviewSession.mockImplementation(
+    () => new Promise((_, reject) => (refuse = reject)),
+  );
+  const onClose = vi.fn();
+  const container = await mount({ initialQuery: '#128', onClose });
+  await press(optionNamed(container, 'Open PR #128 for review'));
+  await press(optionNamed(container, 'Open PR #128 for review'));
+  expect(services.server.automation.createPrReviewSession).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    refuse(
+      new ApiError(
+        403,
+        'CAPABILITY_DENIED',
+        'Only pull requests from the same repository can be reviewed',
+      ),
+    ),
+  );
+  const alerts = container.querySelectorAll('[role="alert"]');
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]?.textContent).toBe(messages.CommandPalette.prReviewFork);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(fixture.navigate).not.toHaveBeenCalled();
+});
+
+it('goes to the project’s pull requests only when the project has a GitHub origin', async () => {
+  const plain = await mount();
+  await act(async () => {});
+  expect(services.server.automation.prImages).toHaveBeenCalledWith('alpha');
+  expect(optionNamed(plain, 'Pull requests')).toBeUndefined();
+  for (const dispose of disposals.splice(0)) await dispose();
+  services.server.automation.prImages.mockImplementation(async () => ({
+    config: { mode: 'off' },
+    originRepository: 'acme/widgets',
+  }));
+  const github = await mount();
+  await act(async () => {});
+  const row = optionNamed(github, 'Pull requests');
+  const group = row?.closest('[role="group"]');
+  const heading = group?.getAttribute('aria-labelledby');
+  expect(
+    heading ? document.getElementById(heading)?.textContent : group?.textContent?.slice(0, 5),
+  ).toBe('Go to');
+  await press(row);
+  expect(fixture.navigate).toHaveBeenCalledWith({
+    to: '/projects/$projectId',
+    params: { projectId: 'alpha' },
+    hash: 'pull-requests',
+  });
+});
+
+it('shows a registered command’s detail on its row, such as who serves a local app', async () => {
+  setCommands('session', [
+    {
+      id: 'preview:candidate:c1',
+      title: 'Open localhost:3000',
+      group: 'Panel',
+      detail: 'Terminal 1',
+      keywords: ['localhost'],
+      run: () => {},
+    },
+  ]);
+  try {
+    const container = await mount({ initialQuery: 'localhost' });
+    const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
+      option.textContent?.includes('Open localhost:3000'),
+    );
+    expect(row?.textContent).toContain('Terminal 1');
+  } finally {
+    setCommands('session', null);
+  }
 });

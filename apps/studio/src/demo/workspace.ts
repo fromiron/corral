@@ -625,12 +625,27 @@ export class DemoWorkspace implements FileTools {
 
   decide(
     sessionId: string,
-    input: { from: string; to: string; decision: ReviewDecisionView['decision']; note: string },
+    input: {
+      from: string;
+      to: string;
+      decision: ReviewDecisionView['decision'];
+      note: string;
+      expectedCopyGeneration?: number;
+      expectedComparison?: {
+        headSha: string;
+        baseRefName: string;
+        baseSha: string;
+        mergeBase: string;
+      };
+    },
   ) {
     this.copy(sessionId);
     const decisionId = this.id('decision');
     this.decisionsList.push({
-      ...input,
+      from: input.from,
+      to: input.to,
+      decision: input.decision,
+      note: input.note,
       decisionId,
       sessionId,
       createdAt: new Date().toISOString(),

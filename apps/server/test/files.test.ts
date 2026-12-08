@@ -1636,7 +1636,7 @@ describe('file broker', () => {
   it('[WB-WSP-005] a write planned before a stop is uncertain afterwards, never redone', async () => {
     const { db } = await setup();
     db.prepare(
-      `INSERT INTO file_operations VALUES ('op_1', 'session_1', 'run_1', 'exec_1', 'tool_1', 'write',
+      `INSERT INTO file_operations (id,session_id,run_id,execution_id,tool_call_id,kind,path,to_path,before_hash,after_hash,state,detail,created_at,updated_at) VALUES ('op_1', 'session_1', 'run_1', 'exec_1', 'tool_1', 'write',
          'a.txt', NULL, NULL, 'h', 'planned', NULL, 'x', 'x')`,
     ).run();
     new WorkspaceService({ db, clock: new FakeClock(), worktreeRoot: temp(), forbidden: [] });

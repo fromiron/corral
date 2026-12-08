@@ -689,6 +689,7 @@ function DecisionResponse({
       <AnswerDraftTarget.Provider value={sessionId}>
         <RunResponseArea
           session={session}
+          sessionId={sessionId}
           receipts
           onOpenArtifact={(artifact) =>
             void navigate({

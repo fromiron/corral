@@ -479,8 +479,11 @@ it('offers `#N` as one pull request pin without reading anything, and choosing i
     await open();
     const options = [...document.querySelectorAll('[role="listbox"] [role="option"]')];
     expect(options.map((option) => option.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-      `Pull request #12${messages.Composer.pinDetail.pull_request}`,
+      `#12${messages.Composer.pinDetail.github_number}`,
     ]);
+    expect(
+      document.querySelector('[role="listbox"] [role="group"]')?.getAttribute('aria-label'),
+    ).toBe(messages.Composer.group.github_number);
     expect(searchMentions).not.toHaveBeenCalled();
     await act(async () => {
       input.current?.dispatchEvent(
@@ -491,7 +494,7 @@ it('offers `#N` as one pull request pin without reading anything, and choosing i
     expect(onPin).toHaveBeenCalledTimes(1);
     expect(onPin.mock.calls[0]?.[0]).toMatchObject({
       token: '#12',
-      request: { kind: 'pull_request', number: 12 },
+      request: { kind: 'github_number', number: 12 },
     });
     expect(onChange).toHaveBeenLastCalledWith('see #12 ');
   } finally {

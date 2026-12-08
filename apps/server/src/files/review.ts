@@ -1,7 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { type AdviceSeverity, type Clock, RecipeStopReason } from '@corral/contracts';
+import {
+  type AdviceSeverity,
+  type Clock,
+  RecipeStopReason,
+  type ReviewDecisionRequest,
+} from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import { safeRelative, WorkspaceError, type WorkspaceService } from './service.ts';
 
@@ -333,6 +338,7 @@ export class ReviewService {
     const rows = this.db
       .prepare('SELECT * FROM review_decisions WHERE session_id = ? ORDER BY created_at DESC')
       .all(sessionId) as Record<string, string>[];
+    const generation = this.files.worktreeView(sessionId)?.copyGeneration;
     return rows.map((r) => ({
       decisionId: String(r.id),
       from: String(r.from_tree),
@@ -340,7 +346,9 @@ export class ReviewService {
       decision: r.decision as DecisionView['decision'],
       note: String(r.note),
       createdAt: String(r.created_at),
-      stale: latest !== null && latest !== r.to_tree,
+      stale:
+        (r.review_copy_generation != null && Number(r.review_copy_generation) !== generation) ||
+        (latest !== null && latest !== r.to_tree),
     }));
   }
 
@@ -349,24 +357,50 @@ export class ReviewService {
   ): Promise<{ decision: DecisionView['decision']; stale: boolean } | null> {
     const row = this.db
       .prepare(
-        'SELECT decision, to_tree FROM review_decisions WHERE session_id = ? ORDER BY created_at DESC LIMIT 1',
+        'SELECT decision, to_tree, review_copy_generation FROM review_decisions WHERE session_id = ? ORDER BY created_at DESC LIMIT 1',
       )
-      .get(sessionId) as { decision: DecisionView['decision']; to_tree: string } | undefined;
+      .get(sessionId) as
+      | {
+          decision: DecisionView['decision'];
+          to_tree: string;
+          review_copy_generation: number | null;
+        }
+      | undefined;
     if (!row) return null;
     const observed = await this.files.observedTree(sessionId);
-    return { decision: row.decision, stale: observed !== null && observed !== row.to_tree };
+    return {
+      decision: row.decision,
+      stale:
+        (row.review_copy_generation != null &&
+          row.review_copy_generation !== this.files.worktreeView(sessionId)?.copyGeneration) ||
+        (observed !== null && observed !== row.to_tree),
+    };
   }
 
-  decide(
-    sessionId: string,
-    input: { from: string; to: string; decision: DecisionView['decision']; note: string },
-  ): string {
-    this.copy(sessionId);
+  decide(sessionId: string, input: ReviewDecisionRequest): string {
+    const copy = this.copy(sessionId);
+    const { expectedCopyGeneration, expectedComparison } = input;
+    const pinned = copy.reviewPrOrigin;
+    if (
+      (pinned && (expectedCopyGeneration === undefined || !expectedComparison)) ||
+      (expectedCopyGeneration !== undefined && expectedCopyGeneration !== copy.copyGeneration) ||
+      (expectedComparison &&
+        (!pinned ||
+          expectedComparison.headSha !== pinned.headSha ||
+          expectedComparison.baseRefName !== pinned.baseRefName ||
+          expectedComparison.baseSha !== pinned.baseSha ||
+          expectedComparison.mergeBase !== pinned.mergeBase ||
+          input.from !== copy.baseTree))
+    )
+      throw new WorkspaceError(
+        'REVISION_CONFLICT',
+        'The displayed Proof Brief comparison changed.',
+      );
     const id = `decision_${randomUUID().slice(0, 8)}`;
     this.db
       .prepare(
-        `INSERT INTO review_decisions (id, session_id, from_tree, to_tree, decision, note, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO review_decisions (id, session_id, from_tree, to_tree, decision, note, created_at, review_copy_generation)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -376,6 +410,7 @@ export class ReviewService {
         input.decision,
         input.note.slice(0, 2000),
         now(this.clock),
+        copy.pinnedHeadTree ? copy.copyGeneration : null,
       );
     return id;
   }
@@ -437,6 +472,7 @@ export class ReviewService {
   }
 
   async integrate(sessionId: string, decisionId: string): Promise<IntegrationView> {
+    this.files.assertReviewWritable(sessionId);
     return this.files.withOriginalCheckpoint(
       sessionId,
       'Before whole-file integration',

@@ -448,7 +448,7 @@ export class PaddockSetups {
       reason: state === 'uncertain' ? null : reason,
       exitCode: report.exitCode,
       cleanupConfirmed: report.cleanupConfirmed,
-      output: { text: report.output.text, truncated: report.output.truncated },
+      output: { text: report.output?.text ?? '', truncated: report.output?.truncated ?? false },
     });
   }
 

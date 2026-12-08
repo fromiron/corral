@@ -32,6 +32,7 @@ import {
   COMPOSER_DRAFT_SENT,
   type ComposerDraft,
   joinCarriedAnswer,
+  mergeTakenBack,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
 
@@ -161,7 +162,7 @@ export function useComposerDraft({
   };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the label is read when the lock changes
-  const composerDraft = useMemo(() => {
+  const inputDraft = useMemo(() => {
     const activeKeys = new Set(attachments.map(textAttachmentKey));
     const activePinTokens = Object.fromEntries(
       Object.entries(pinTokens).filter(([key]) => activeKeys.has(key)),
@@ -171,13 +172,20 @@ export function useComposerDraft({
       intent: lock?.intent ?? null,
       target: lock?.target ?? null,
       targetLabel: lock?.target ? targetLabel(lock.target) : null,
-      references: picked.filter((item) => pickedReferences(text, [item]).length > 0),
+      references: [],
       ...(attachments.length ? { attachments } : {}),
       ...(Object.keys(activePinTokens).length ? { pinTokens: activePinTokens } : {}),
       ...(images.length ? { images } : {}),
       ...(permissionMode ? { permissionMode } : {}),
     };
-  }, [text, lock, picked, attachments, pinTokens, images, permissionMode]);
+  }, [text, lock, attachments, pinTokens, images, permissionMode]);
+  const composerDraft = useMemo(
+    () => ({
+      ...inputDraft,
+      references: picked.filter((item) => pickedReferences(inputDraft.text, [item]).length > 0),
+    }),
+    [inputDraft, picked],
+  );
   const draftRevision = useRef(0);
   const currentDraft = useRef({ draft: composerDraft, busy: false });
   currentDraft.current = {
@@ -277,9 +285,19 @@ export function useComposerDraft({
     window.addEventListener(COMPOSER_ATTACH, attach);
     return () => window.removeEventListener(COMPOSER_ATTACH, attach);
   }, [services.workspaceId, session.projectId, session.sessionId, input]);
+  const lastInputDraft = useRef<typeof inputDraft | null>(null);
+  const stashConflict = useRef<(() => void) | null>(null);
   useEffect(() => {
-    draftRevision.current = writeComposerDraft(session.sessionId, composerDraft);
-  }, [session.sessionId, composerDraft]);
+    const onConflict = stashConflict.current;
+    stashConflict.current = null;
+    const sameInput = lastInputDraft.current === inputDraft;
+    lastInputDraft.current = inputDraft;
+    draftRevision.current = writeComposerDraft(
+      session.sessionId,
+      composerDraft,
+      onConflict || sameInput ? { onChanged: onConflict } : undefined,
+    );
+  }, [session.sessionId, composerDraft, inputDraft]);
   useEffect(() => {
     const sent = (event: Event) => {
       const detail = (
@@ -403,23 +421,25 @@ export function useComposerDraft({
   };
   const bringBack = (request: TakenBackRequest) => {
     resetAttachments();
-    if (!text.trim() && !attachments.length && !images.length) {
-      setText(request.text);
-      restore(request);
-      return;
-    }
-    setText(joinCarriedAnswer(text, request.text));
+    const merged = mergeTakenBack({ text, attachments, images }, request);
+    setText(merged.text);
     setPermissionMode(request.permissionMode);
-    const held = new Set(attachments.map(textAttachmentKey));
-    setAttachments([
-      ...attachments,
-      ...(request.attachments ?? []).filter((item) => !held.has(textAttachmentKey(item))),
-    ]);
-    setImages([
-      ...images,
-      ...(request.images ?? []).filter((item) => !images.some((x) => x.imageId === item.imageId)),
-    ]);
-    restoreChips(request.text, request.references ?? [], picked);
+    setAttachments(merged.attachments);
+    setImages(merged.images);
+    restoreChips(request.text, request.references ?? [], merged.fresh ? [] : picked);
+  };
+  const applyRestored = (restored: {
+    text: string;
+    attachments: TextAttachment[];
+    images: ImageAttachment[];
+    pinTokens: Record<string, string>;
+  }) => {
+    resetAttachments();
+    pinTokensRef.current = restored.pinTokens;
+    setPinTokensState(restored.pinTokens);
+    setText(restored.text);
+    setAttachments(restored.attachments);
+    setImages(restored.images);
   };
   const bringBackNow = useRef(bringBack);
   bringBackNow.current = bringBack;
@@ -445,6 +465,11 @@ export function useComposerDraft({
   return {
     takeBack,
     restore,
+    applyRestored,
+    guardStashWrite: (onConflict: () => void) => {
+      stashConflict.current = onConflict;
+    },
+    currentDraft,
     references,
     chips,
     missingChips,

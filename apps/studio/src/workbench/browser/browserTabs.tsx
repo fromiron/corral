@@ -200,6 +200,7 @@ export interface BrowserTabs {
    * the conversation, stops it. Kept for the page's life only.
    */
   started(leaseId: string): void;
+  visiting(): boolean;
 }
 
 const BrowserTabsContext = createContext<BrowserTabs | null>(null);
@@ -310,13 +311,14 @@ export function useBrowserTabs(input: BrowserTabsInput): BrowserTabs | null {
   /** Service previews the 작업 tab started, by conversation (닫기와 떠나기). */
   const started = useRef(new Map<string, Set<string>>());
   const value = useRef<BrowserTabs | null>(null);
+  const left = useRef(new WeakSet<BrowserTabs>());
   if (
     bridge &&
     (value.current?.bridge !== bridge ||
       value.current.sessionId !== sessionId ||
       value.current.projectId !== projectId)
-  )
-    value.current = {
+  ) {
+    const visit: BrowserTabs = {
       bridge,
       pages,
       sessionId,
@@ -336,7 +338,13 @@ export function useBrowserTabs(input: BrowserTabsInput): BrowserTabs | null {
         own.add(leaseId);
         started.current.set(sessionId, own);
       },
+      visiting: () =>
+        value.current === visit &&
+        !left.current.has(visit) &&
+        leaving.current?.sessionId !== sessionId,
     };
+    value.current = visit;
+  }
   if (!bridge) value.current = null;
 
   // One subscription for the page: events of other conversations' tabs are not this one's.
@@ -505,9 +513,11 @@ export function useBrowserTabs(input: BrowserTabsInput): BrowserTabs | null {
       leaving.current = null;
     }
     if (!bridge) return;
+    const visit = value.current;
     return () => {
       const timer = window.setTimeout(() => {
         if (leaving.current?.timer === timer) leaving.current = null;
+        if (visit) left.current.add(visit);
         for (const [tabId, visit] of [...loaded.current]) {
           if (visit !== sessionId) continue;
           loaded.current.delete(tabId);

@@ -594,3 +594,29 @@ describe('team graph: what runs today', () => {
     expect(codes(warningsOf(inlineTeam()))).not.toContain('SPAWNS_CAPPED');
   });
 });
+
+describe('isolated Join', () => {
+  it('counts command-capable roles as writers until their fork is isolated', () => {
+    const doc = fanOut(join());
+    doc.roles[0].allowedWorkTools = ['run_command'];
+    expect(codes(warningsOf(doc))).toContain('PARALLEL_WRITERS');
+    doc.nodes.find((node: Doc) => node.id === 'M').branchWorktrees = 'isolated';
+    expect(compile(doc).ok).toBe(true);
+    expect(codes(warningsOf(doc))).not.toContain('PARALLEL_WRITERS');
+  });
+
+  it('refuses an isolated Join inside an isolated arm', () => {
+    const doc = fanOut({ ...join(), branchWorktrees: 'isolated' });
+    doc.nodes.push(agent('X'), agent('Y'), { ...join(), id: 'inner', branchWorktrees: 'isolated' });
+    doc.controlEdges = doc.controlEdges.filter((e: Doc) => e.id !== 'eAM');
+    for (const [s, t] of [
+      ['A', 'X'],
+      ['A', 'Y'],
+      ['X', 'inner'],
+      ['Y', 'inner'],
+      ['inner', 'M'],
+    ] as const)
+      doc.controlEdges.push(edge(s + t, s, 'out', t, 'in'));
+    expect(codes(errorsOf(doc))).toContain('JOIN_ISOLATION_NESTED');
+  });
+});

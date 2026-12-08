@@ -77,7 +77,12 @@ function clean(schema: Field, value: unknown): unknown {
     return Object.fromEntries(
       Object.entries(schema.properties)
         .filter(([key]) => Object.hasOwn(value, key) && key !== 'autoRoute')
-        .map(([key, field]) => [key, clean(field, Reflect.get(value, key))]),
+        .map(([key, field]) => {
+          const input = Reflect.get(value, key);
+          if (key === 'envSlots' && Array.isArray(input))
+            return [key, input.map((_, index) => `ENV_${index + 1}`)];
+          return [key, clean(field, input)];
+        }),
     );
   }
   if (schema.type === 'array' && Array.isArray(value))

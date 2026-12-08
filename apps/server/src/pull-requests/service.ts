@@ -14,6 +14,7 @@ import {
   type PullRequestView,
   type PullRequestWakeEvent,
 } from '@corral/contracts';
+import type { WorkSession } from '@corral/core';
 import { git, gitText } from '../files/git.ts';
 import {
   decisionSection,
@@ -59,6 +60,8 @@ export interface PullRequestDraftInput {
 }
 
 export interface PullRequestDeps {
+  reviewSession?(id: string): WorkSession | null;
+  reviewView?(session: WorkSession, remote: boolean): Promise<PullRequestView>;
   copyOf(sessionId: string): { worktree: string; root: string; copyGeneration: number } | null;
   gh: GhRunner;
   draft(
@@ -137,8 +140,7 @@ const failure = (result: GhResult): Failure =>
       ? { kind: 'gh_signed_out' }
       : { kind: 'read_failed' };
 
-export function summarize(raw: RawPr, branch: string): PullRequestSummary {
-  const rollup = raw.statusCheckRollup ?? [];
+export function summarizeChecks(rollup: NonNullable<RawPr['statusCheckRollup']> = []) {
   const checks = { passed: 0, failed: 0, pending: 0 };
   for (const check of rollup) {
     const outcome = (check.conclusion || check.state || '').toUpperCase();
@@ -147,18 +149,25 @@ export function summarize(raw: RawPr, branch: string): PullRequestSummary {
     else if ((status && status !== 'COMPLETED') || PENDING.has(outcome)) checks.pending += 1;
     else checks.passed += 1;
   }
-  const review = raw.reviewDecision?.toLowerCase();
+  return rollup.length ? checks : null;
+}
+
+export function summarizeReview(decision: string | undefined) {
+  const review = decision?.toLowerCase();
+  return review === 'approved' || review === 'changes_requested' || review === 'review_required'
+    ? review
+    : null;
+}
+
+export function summarize(raw: RawPr, branch: string): PullRequestSummary {
   return {
     number: raw.number,
     url: raw.url,
     title: raw.title,
     state: raw.state === 'MERGED' ? 'merged' : raw.state === 'CLOSED' ? 'closed' : 'open',
     isDraft: raw.isDraft,
-    checks: rollup.length ? checks : null,
-    review:
-      review === 'approved' || review === 'changes_requested' || review === 'review_required'
-        ? review
-        : null,
+    checks: summarizeChecks(raw.statusCheckRollup ?? []),
+    review: summarizeReview(raw.reviewDecision),
     conflicting: raw.mergeable === 'CONFLICTING',
     headSha: raw.headRefOid,
     baseRefName: raw.baseRefName,
@@ -248,6 +257,11 @@ export class PullRequestService {
     readRemote: boolean,
     source: PullRequestRead = 'screen',
   ): Promise<PullRequestView> {
+    const review = this.deps.reviewSession?.(sessionId);
+    if (review)
+      return source === 'screen' && this.deps.reviewView
+        ? this.deps.reviewView(review, readRemote)
+        : { kind: 'hidden', reason: 'detached' };
     const before = await this.local(sessionId);
     const on =
       'branch' in before
@@ -328,15 +342,20 @@ export class PullRequestService {
     };
     const lineage = await this.lineage(sessionId, local, ancestors, open);
     if (open) {
-      const push =
-        open.headRefOid !== local.head &&
-        (await isAncestor(local.worktree, open.headRefOid, 'HEAD'));
+      const common =
+        open.headRefOid === local.head
+          ? local.head
+          : await gitText(local.worktree, ['merge-base', open.headRefOid, local.head]).catch(
+              () => null,
+            );
+      const push = open.headRefOid !== local.head && common === open.headRefOid;
       return {
         kind: 'open',
         branch,
         base: local.base,
         pr: summarize(open, branch),
         push,
+        ...(common && common !== local.head && !push ? { sync: true as const } : {}),
         ...observed(open.number),
         ...lineage,
       };
@@ -676,6 +695,12 @@ export class PullRequestService {
   }
 
   async open(sessionId: string, request: OpenPullRequest): Promise<OpenResult> {
+    if (this.deps.reviewSession?.(sessionId))
+      return {
+        ok: false,
+        code: 'CAPABILITY_DENIED',
+        message: 'This PR review is observation only',
+      };
     const key = JSON.stringify([sessionId, request.operationId]);
     const settled = this.opened.get(key);
     if (settled) return settled;
@@ -702,6 +727,12 @@ export class PullRequestService {
     sessionId: string,
     request: PullRequestPushCheck,
   ): Promise<{ ok: true } | Refusal> {
+    if (this.deps.reviewSession?.(sessionId))
+      return {
+        ok: false,
+        code: 'CAPABILITY_DENIED',
+        message: 'This PR review is observation only',
+      };
     const copy = this.deps.copyOf(sessionId);
     if (!copy) return NO_BRANCH;
     const url = await gitText(copy.root, ['config', '--get', 'remote.origin.url']).catch(() => '');

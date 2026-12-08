@@ -188,7 +188,16 @@ it('builds a create preview with the real draft compiler, retaining the editor i
 it('assembles side-by-side seats and a judged loop that compile, each seat with its agent’s tools', () => {
   const preview = createProposal(fresh(), crew, create);
   const { definition } = preview.result;
-  expect(compileDefinition(definition).diagnostics).toEqual([]);
+  expect(
+    compileDefinition(definition).diagnostics.map(({ code, severity, nodeId }) => ({
+      code,
+      severity,
+      nodeId,
+    })),
+  ).toEqual([
+    { code: 'PARALLEL_WRITERS', severity: 'warning', nodeId: 'seat_2' },
+    { code: 'PARALLEL_WRITERS', severity: 'warning', nodeId: 'seat_3' },
+  ]);
   expect(definition.nodes.map((node) => node.type)).toEqual(
     expect.arrayContaining(['join', 'loop', 'decision', 'output']),
   );

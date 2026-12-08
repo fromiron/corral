@@ -1,12 +1,14 @@
 import type { WorkspacePreview, WorkspacesApi } from '@corral/client';
+import type { PortCandidate } from '@corral/contracts';
 import { Button, cn, SectionLabel } from '@corral/react/components';
-import { Globe } from '@corral/react/icons';
+import { AppWindow, Globe } from '@corral/react/icons';
 import { createContext, useContext } from 'react';
 import { useTranslations } from 'use-intl';
 
 export interface PreviewList {
   state: 'loading' | 'ready' | 'failed';
   leases: WorkspacePreview[];
+  candidates: PortCandidate[];
 }
 
 export interface LivePreviews extends PreviewList {
@@ -14,13 +16,15 @@ export interface LivePreviews extends PreviewList {
   runIds: readonly string[];
   open: (leaseId: string) => void;
   retry: () => void;
+  openCandidate?: ((candidate: PortCandidate) => void) | undefined;
 }
 
 export const LivePreviewsContext = createContext<LivePreviews | null>(null);
 export const useLivePreviews = () => useContext(LivePreviewsContext);
 
 export function watchLivePreviews(
-  workspaces: Pick<WorkspacesApi, 'previews'> & Partial<Pick<WorkspacesApi, 'watchPreviews'>>,
+  workspaces: Pick<WorkspacesApi, 'previews'> &
+    Partial<Pick<WorkspacesApi, 'watchPreviews' | 'previewCandidates'>>,
   sessionId: string,
   receive: (result: PreviewList) => void,
 ) {
@@ -28,14 +32,21 @@ export function watchLivePreviews(
   let generation = 0;
   const failed = () => {
     generation += 1;
-    if (live) receive({ state: 'failed', leases: [] });
+    if (live) receive({ state: 'failed', leases: [], candidates: [] });
   };
-  const changed = () => {
+  const changed = (snapshot?: PortCandidate[]) => {
     const current = ++generation;
-    void workspaces.previews(sessionId).then(
-      (items) => {
+    void Promise.all([
+      workspaces.previews(sessionId),
+      snapshot ?? workspaces.previewCandidates?.(sessionId) ?? [],
+    ]).then(
+      ([items, candidates]) => {
         if (live && current === generation)
-          receive({ state: 'ready', leases: items.filter((lease) => lease.state === 'ready') });
+          receive({
+            state: 'ready',
+            leases: items.filter((lease) => lease.state === 'ready'),
+            candidates,
+          });
       },
       () => {
         if (current === generation) failed();
@@ -48,6 +59,74 @@ export function watchLivePreviews(
     live = false;
     close?.();
   };
+}
+
+export const shownCandidates = ({
+  leases,
+  candidates,
+}: Pick<PreviewList, 'leases' | 'candidates'>) =>
+  candidates.filter(
+    (candidate) =>
+      !leases.some(
+        (lease) =>
+          lease.state === 'ready' &&
+          lease.operationId === candidate.ownerId &&
+          lease.port === candidate.port,
+      ),
+  );
+
+export function useCandidateOwner() {
+  const t = useTranslations('Preview');
+  const tp = useTranslations('SessionPanel');
+  return (candidate: PortCandidate) => {
+    const terminal =
+      candidate.ownerKind === 'terminal' && /^Terminal (\d+)$/.exec(candidate.ownerLabel);
+    if (terminal) return tp('terminalTab', { number: Number(terminal[1]) });
+    const run = candidate.ownerKind === 'command' && /^Run #(\d+)$/.exec(candidate.ownerLabel);
+    if (run) return t('ownerRun', { number: Number(run[1]) });
+    return candidate.ownerLabel;
+  };
+}
+
+export function CandidateRows({
+  candidates,
+  onOpen,
+  disabled,
+  className,
+}: {
+  candidates: readonly PortCandidate[];
+  onOpen: (candidate: PortCandidate) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const t = useTranslations('Preview');
+  const owner = useCandidateOwner();
+  if (!candidates.length) return null;
+  return (
+    <ul aria-label={t('candidates')} className={cn('flex min-w-0 flex-col', className)}>
+      {candidates.map((candidate) => {
+        const address = `localhost:${candidate.port}`;
+        const name = owner(candidate);
+        return (
+          <li key={candidate.id}>
+            <Button
+              variant="ghost"
+              className="h-auto w-full justify-start gap-2 py-1.5"
+              aria-label={`${address} · ${name}`}
+              disabled={disabled}
+              onClick={() => onOpen(candidate)}
+            >
+              <AppWindow aria-hidden="true" />
+              <span className="flex min-w-0 flex-col items-start text-left">
+                <span className="max-w-full truncate">{address}</span>
+                <span className="whitespace-normal text-caption text-muted-foreground">{name}</span>
+              </span>
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 export const previewPath = (lease: WorkspacePreview) =>

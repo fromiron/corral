@@ -564,6 +564,9 @@ export class HarnessService {
           checks: config?.checks ?? [],
           lspServers: config?.lspServers ?? [],
           ...(config?.visualScenarios ? { visualScenarios: config.visualScenarios } : {}),
+          ...(config?.allowedSecretEnvVars
+            ? { allowedSecretEnvVars: config.allowedSecretEnvVars }
+            : {}),
           ...(config?.previewServices ? { previewServices: config.previewServices } : {}),
           ...(config?.deployments ? { deployments: config.deployments } : {}),
           mcpServers: [
@@ -647,6 +650,9 @@ export class HarnessService {
           checks: config?.checks ?? [],
           lspServers: config?.lspServers ?? [],
           ...(config?.visualScenarios ? { visualScenarios: config.visualScenarios } : {}),
+          ...(config?.allowedSecretEnvVars
+            ? { allowedSecretEnvVars: config.allowedSecretEnvVars }
+            : {}),
           ...(config?.previewServices ? { previewServices: config.previewServices } : {}),
           ...(config?.deployments ? { deployments: config.deployments } : {}),
           mcpServers: servers,
@@ -907,7 +913,8 @@ export class HarnessService {
   }
 
   async runtimeResources(
-    input: Pick<AgentStartInput, 'harness' | 'inputs'> & Partial<Pick<AgentStartInput, 'runId'>>,
+    input: Pick<AgentStartInput, 'harness' | 'inputs'> &
+      Partial<Pick<AgentStartInput, 'runId' | 'workspaceRef'>>,
   ): Promise<SdkResources> {
     if (!input.harness) throw new Error('harness snapshot missing');
     const { snapshotHash, ...body } = input.harness;
@@ -996,10 +1003,15 @@ export class HarnessService {
       ]) {
         resources.startupCommands.push(...this.profile(layer.binding).startupCommands);
       }
+      if (input.workspaceRef?.kind === 'run_arm_paddock' && resources.startupCommands.length)
+        throw new Error('unconfined startup commands are unavailable in branch worktrees');
       if (resources.startupCommands.length > 16) throw new Error('too many startup commands');
     }
     if (input.runId && this.mcp)
-      Object.assign(resources, await this.mcp.resources(input.runId, input.harness));
+      Object.assign(
+        resources,
+        await this.mcp.resources(input.runId, input.harness, input.workspaceRef),
+      );
     else if (input.harness.projectTools?.mcpServerIds?.length)
       throw new Error('MCP runtime unavailable');
     return resources;

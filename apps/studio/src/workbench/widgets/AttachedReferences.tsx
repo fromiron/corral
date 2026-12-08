@@ -1,12 +1,13 @@
 import type { TextAttachmentProvenance } from '@corral/contracts';
 import { Badge, SizeScope } from '@corral/react/components';
 import { useFormatter, useTranslations } from 'use-intl';
-import { isTruncated, usePinPoint } from '../context/ContextAttachments.tsx';
+import { isTruncated, pinIcon, usePinPoint } from '../context/ContextAttachments.tsx';
 import type { AttachedReference, AttachedState } from './attachedReferences.ts';
 
 const KIND_LABEL = {
   thread: 'threadSource',
   pull_request: 'pullRequestSource',
+  issue: 'issueSource',
   code: 'savedCode',
   terminal: 'terminalSource',
   hunk: 'hunkSource',
@@ -40,6 +41,7 @@ export function AttachedReferences({ items }: { items: AttachedReference[] }) {
                   ? tb('noteSource')
                   : tc(KIND_LABEL[item.source.kind])
                 : t('attached.plain'));
+            const KindIcon = pinIcon(item.source);
             return (
               <li
                 key={item.sha256}
@@ -48,6 +50,9 @@ export function AttachedReferences({ items }: { items: AttachedReference[] }) {
                 className="flex min-w-0 flex-col gap-0.5 text-caption"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
+                  {KindIcon ? (
+                    <KindIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                  ) : null}
                   <span className="min-w-0 flex-1 truncate" title={item.name}>
                     {item.name}
                   </span>

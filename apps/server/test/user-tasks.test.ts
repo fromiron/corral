@@ -48,7 +48,7 @@ async function setup() {
   );
   writeFileSync(
     join(original, 'server.js'),
-    `require('http').createServer((q,s)=>s.end('hello from task')).listen(${port},'127.0.0.1',()=>console.log('listening ${port}'));\n`,
+    `require('http').createServer((q,s)=>s.end('hello from task')).listen(${port},'127.0.0.1',()=>console.log('listening ${port} http://localhost:${port}/'));\n`,
   );
   writeFileSync(join(original, 'a.txt'), 'one\n');
   git('add', '.');
@@ -139,6 +139,15 @@ it('lists scripts without running them, runs one on request, attests its port an
   expect((await s.service.tasks('s1')).map((task) => [task.operationId, task.state])).toEqual([
     ['task_serve', 'running'],
   ]);
+  expect(s.service.previewCandidates.list('s1')).toMatchObject([
+    {
+      ownerKind: 'task',
+      ownerId: 'task_serve',
+      ownerLabel: 'serve',
+      port: s.port,
+      copyGeneration: s.target.copyGeneration,
+    },
+  ]);
   const socket = await connection(s.port);
   expect(
     await s.service.attestCommandConnection('s1', 'task_serve', s.port, socket.localPort ?? 0),
@@ -176,6 +185,7 @@ it('lists scripts without running them, runs one on request, attests its port an
     });
   await expect(save('save_blocked')).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE' });
   const stopped = await s.service.stopTask('s1', 'task_serve');
+  expect(s.service.previewCandidates.list('s1')).toEqual([]);
   expect(stopped).toMatchObject({ state: 'cancelled', cleanupConfirmed: true });
   expect(await save('save_after')).toMatchObject({ state: 'succeeded' });
 });
@@ -205,7 +215,17 @@ it('after a restart, a task whose process group is gone is settled and frees the
   await s.output('task_r', 'listening');
   const pid = (await s.service.tasks('s1'))[0]?.pid;
   expect(pid).toBeGreaterThan(0);
+  const original = s.service.previewCandidates;
+  const [observed] = original.list('s1');
+  if (!observed) throw new Error('Missing task port before restart');
+  const selected = {
+    candidateId: observed.id,
+    ownerKind: observed.ownerKind,
+    copyGeneration: observed.copyGeneration,
+  };
   s.restart();
+  expect(s.service.previewCandidates.list('s1')).toEqual([]);
+  expect(() => s.service.previewCandidates.require('s1', selected)).toThrow();
   // The process is still alive: the receipt stays unconfirmed and keeps the writer.
   expect((await s.service.tasks('s1'))[0]).toMatchObject({ state: 'uncertain' });
   process.kill(-(pid as number), 'SIGKILL');
@@ -213,6 +233,8 @@ it('after a restart, a task whose process group is gone is settled and frees the
     async () => expect((await s.service.tasks('s1'))[0]).toMatchObject({ state: 'cancelled' }),
     { timeout: 15_000 },
   );
+  await expect.poll(() => original.list('s1')).toEqual([]);
+  expect(() => original.require('s1', selected)).toThrow();
   // The writer was returned.
   expect(
     await s.service.startTask('s1', {

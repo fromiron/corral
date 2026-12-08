@@ -32,6 +32,7 @@ export function RunPanel({
   search,
   setSearch,
   operable,
+  selected = true,
   activeTabbed,
   onOpenRun,
 }: {
@@ -49,6 +50,7 @@ export function RunPanel({
    * the panel covers it (maximized, a drawer).
    */
   operable: boolean;
+  selected?: boolean;
   /** The session's run going has a tab of its own in the strip. */
   activeTabbed: boolean;
   /** Opens (or selects) another run's tab: "현재 실행 보기". */
@@ -75,6 +77,7 @@ export function RunPanel({
           key={runId}
           sessionId={shown?.sessionId ?? null}
           conversationOperable={operable}
+          tabSelected={selected}
           runId={runId}
           request={
             entries.find((entry) => entry.runId === runId && entry.intent !== 'steer')?.text ?? null

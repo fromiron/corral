@@ -10,6 +10,7 @@ import { createStore } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { setCommands } from '../../commandRegistry.ts';
 import { changePreferences } from '../preferences.ts';
+import { memoryPromptStash } from '../promptStash.testing.ts';
 import { Composer } from './Composer.tsx';
 import { openAdvisorControl } from './composer/AdvisorControl.tsx';
 
@@ -165,6 +166,7 @@ async function mount({
     sendCommand,
   }));
   fixture.services = {
+    promptStash: memoryPromptStash().stash,
     repository,
     transport: {
       sendCommand,

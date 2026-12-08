@@ -20,6 +20,7 @@ import {
   Keycap,
   usePresenceWord,
 } from '@corral/react/components';
+import { GitPullRequest } from '@corral/react/icons';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   Fragment,
@@ -75,6 +76,7 @@ import {
 } from './workbench/navigation.ts';
 import { deviceStorage, readSeenMemory } from './workbench/panel/memory.ts';
 import { usePreferences } from './workbench/preferences.ts';
+import { openPrReview, prReviewFailure } from './workbench/prReview.ts';
 import { loadRunIdentities, runIdentity, runIdentityText } from './workbench/runIdentity.ts';
 import { SessionSearchDialog } from './workbench/SessionSearchDialog.tsx';
 import { useSettingsSectionLabel } from './workbench/SettingsNavigation.tsx';
@@ -395,6 +397,9 @@ function useGlobalCommands(showHelp: () => void) {
 
 const everyRow = () => true;
 
+const PR_NUMBER = /^#([1-9]\d{0,8})$/;
+const PR_REVIEW = 'pr-review';
+
 /** While a dialog covers the screen a browser tab's page is a picture. */
 function HoldPages() {
   useEffect(() => holdPages(), []);
@@ -436,12 +441,24 @@ export function Palette({
   const searchAll = scope === 'all' || !hereProject;
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const [dynamic, setDynamic] = useState<AppCommand[]>([]);
+  const [pullRequestsIn, setPullRequestsIn] = useState<string | null>(null);
   const [runDetails, setRunDetails] = useState<Record<string, RunSummary>>({});
   const registered = useRegisteredCommands();
   const inputRef = useRef<HTMLInputElement>(null);
+  const [reviewOpening, setReviewOpening] = useState<{
+    number: number;
+    failure: string | null;
+  } | null>(null);
 
   useEffect(() => {
     let live = true;
+    const automation = services.mode === 'server' ? services.automation : undefined;
+    void automation?.prImages(here).then(
+      (images) => {
+        if (live) setPullRequestsIn(images.originRepository ? here : null);
+      },
+      () => {},
+    );
     void Promise.all([
       services.repository.list(),
       services.transport.listRuns(),
@@ -505,7 +522,7 @@ export function Palette({
     return () => {
       live = false;
     };
-  }, [services, navigate, t, tp, ti]);
+  }, [services, navigate, t, tp, ti, here]);
 
   // Session search matches titles and purposes (keywords) in the chosen scope.
   const names = useMemo(
@@ -583,6 +600,22 @@ export function Palette({
         keywords: ['inbox', 'pending', '확인'],
         run: () => navigate({ to: '/inbox' }),
       },
+      ...(pullRequestsIn && pullRequestsIn === here
+        ? [
+            {
+              id: 'go:pull-requests',
+              title: tp('tab.pullRequests'),
+              group: t('groups.go'),
+              keywords: ['pull request', 'PR', 'GitHub', '풀 리퀘스트'],
+              run: () =>
+                navigate({
+                  to: '/projects/$projectId',
+                  params: { projectId: pullRequestsIn },
+                  hash: 'pull-requests',
+                }),
+            } satisfies AppCommand,
+          ]
+        : []),
       {
         id: 'go:library',
         title: t('library'),
@@ -646,6 +679,7 @@ export function Palette({
     here,
     hereProject,
     dynamic,
+    pullRequestsIn,
     registered,
     services,
     navigate,
@@ -670,12 +704,37 @@ export function Palette({
           },
         ]
       : [];
-  const ranked = [...(rankCommands(query, commands) as AppCommand[]), ...textSearch];
+  const automation = services.mode === 'server' ? services.automation : undefined;
+  const prNumber = mode === 'commands' ? PR_NUMBER.exec(query)?.[1] : undefined;
+  const openReview = async (projectId: string, number: number) => {
+    if (!automation) return;
+    setReviewOpening({ number, failure: null });
+    try {
+      await openPrReview(automation, navigate, projectId, number, onClose);
+    } catch (failure) {
+      setReviewOpening({ number, failure: prReviewFailure(failure, number, t) });
+    }
+  };
+  const reviewPending = reviewOpening !== null && reviewOpening.failure === null;
+  const prReview: AppCommand[] =
+    prNumber && hereProject && automation
+      ? [
+          {
+            id: PR_REVIEW,
+            title: t('prReviewOpen', { number: Number(prNumber) }),
+            group: t('groups.sessions'),
+            disabled: reviewPending,
+            run: () => openReview(hereProject.projectId, Number(prNumber)),
+          },
+        ]
+      : [];
+  const ranked = [...prReview, ...(rankCommands(query, commands) as AppCommand[]), ...textSearch];
   const byId = new Map(ranked.map((command) => [command.id, command]));
   const items = ranked.map((command): CommandMenuItemData => {
     const run = runDetails[command.id];
     const detail =
       sessionProjects.get(command.id) ??
+      command.detail ??
       (run
         ? `${status(run.status)} · ${format.dateTime(new Date(run.startedAt), {
             dateStyle: 'short',
@@ -697,7 +756,7 @@ export function Palette({
   };
   const runCommand = async (command: AppCommand | undefined) => {
     if (!command || command.disabled) return;
-    onClose();
+    if (command.id !== PR_REVIEW) onClose();
     await command.run();
   };
   const placeholder = mode === 'sessions' ? t('sessionPlaceholder') : t('placeholder');
@@ -751,6 +810,9 @@ export function Palette({
             const command = byId.get(item.value);
             return (
               <CommandMenuItem value={item.value} className="text-foreground">
+                {item.value === PR_REVIEW ? (
+                  <GitPullRequest size={14} aria-hidden className="shrink-0" />
+                ) : null}
                 <span className="flex min-w-0 flex-1 items-baseline gap-2">
                   <span className="-my-1 truncate py-1 [text-box:trim-both_cap_alphabetic]">
                     {item.label}
@@ -775,6 +837,14 @@ export function Palette({
         >
           <CommandMenuEmpty>{t('none')}</CommandMenuEmpty>
         </CommandMenuList>
+        {reviewOpening?.failure && prNumber && Number(prNumber) === reviewOpening.number ? (
+          <p
+            role="alert"
+            className="shrink-0 border-t border-border/60 px-4 py-2 text-ui text-danger"
+          >
+            {reviewOpening.failure}
+          </p>
+        ) : null}
         {selectedRun ? (
           <details
             key={selectedRun.runId}
@@ -915,7 +985,16 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
     { id: 'session', rows: commands(true) },
     {
       id: 'composer',
-      rows: local(['send', 'interrupt', 'queueNext', 'newline', 'recall', 'mention', 'slash']),
+      rows: local([
+        'send',
+        'interrupt',
+        'queueNext',
+        'newline',
+        'recall',
+        'mention',
+        'slash',
+        'stash',
+      ]),
     },
     { id: 'editor', rows: local(['save', 'undo', 'redo']) },
   ] as const;

@@ -10,6 +10,7 @@
   --destructive-contrast: light-dark(#ffffff, #171717);
   --success: light-dark(#166534, #86efac);
   --warning: light-dark(#92400e, #fcd34d);
+  --warning-contrast: var(--destructive-contrast);
   --info: light-dark(#1d4ed8, #93c5fd);
   --focus-ring: light-dark(#2563eb, #6b97ff);
   /* Light emphasis text must also pass 4.5:1 on its own 14% fill (the timeline "Now" chip). */

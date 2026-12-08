@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AgentRole, type RunLimits } from './definition.ts';
 import { ContentHash, ProtectedContext } from './harness.ts';
 import { Identifier } from './ids.ts';
+import { WorkspaceRef } from './workspace-ref.ts';
 
 export const RuntimeContext = z.strictObject({
   version: z.literal(1),
@@ -12,6 +13,7 @@ export const RuntimeContext = z.strictObject({
 });
 export type RuntimeContext = z.infer<typeof RuntimeContext>;
 export const RuntimeFiles = z.strictObject({
+  workspaceRef: WorkspaceRef.optional(),
   checkpointId: Identifier,
   manifestHash: ContentHash,
   tree: z.string().regex(/^[a-f0-9]{40,64}$/),

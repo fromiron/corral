@@ -115,6 +115,11 @@
     "status": "payload_schema_to_implement"
   },
   {
+    "type": "secret.injected",
+    "requiredContent": "requestId,envSlots,outcome,injected",
+    "status": "implemented"
+  },
+  {
     "type": "approval.resolved",
     "requiredContent": "decision,actor,subjectVersions",
     "status": "payload_schema_to_implement"
